@@ -2175,3 +2175,33 @@ def test_location_preview_keeps_nonconsecutive_path_order_and_rejects_mixed_cont
     assert preview.full.index("first") < preview.full.index("second") < preview.full.index("third")
     for text in ("https://example.com:1:alpha\nhttps://example.com:2:beta", "src/a.py:1:first\nno matches"):
         assert render_generic_tool_result_preview(text).shell_format is None
+
+
+
+@pytest.mark.parametrize("width", (8, 10, 12, 18, 40))
+@pytest.mark.parametrize("surface", ("generic", "javascript", "batch"))
+def test_composed_summary_keeps_field_count_at_narrow_width(width, surface) -> None:
+    output = '{\n"a": 1,\n"b": 2,\n"c": 3,\n"d": 4,\n"e": 5,\n"f": 6\n}'
+    if surface == "generic":
+        view = build_generic_tool_result_view("remote_tool", output, ok=True)
+    elif surface == "javascript":
+        view = build_native_tool_result_view(
+            "js_repl", {"code": "read()"}, ok=True, data={"output": output},
+        )
+    else:
+        view = build_batch_completed_view((("remote_tool", True, output),))
+    block = render_presentation_view(view, terminal_width=width)[0]
+    display = _rendered_text(block)
+    assert "6 fields" in display
+    if width >= 18:
+        assert "+3 fields" in display
+    assert all(text_display_width(line) <= width for line in display.splitlines())
+
+
+def test_batch_plain_preview_reuses_normalized_lines_and_preserves_whitespace() -> None:
+    output = "\n  \nfirst  value\n  indented\n\nlast\n  \n"
+    view = build_batch_completed_view((("remote_tool", True, output),))
+    block = render_presentation_view(view, terminal_width=80)[0]
+    assert "└ first  value" in _rendered_text(block)
+    assert "  indented" in _rendered_text(block)
+    assert "last" in _rendered_text(block)

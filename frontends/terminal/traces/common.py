@@ -49,7 +49,14 @@ def _normalize_preview_lines(value: typing.Any) -> list[str]:
     text = sanitize_terminal_text(value).strip("\n")
     if not text:
         return []
-    return text.split("\n")
+    lines = text.split("\n")
+    start = 0
+    end = len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return lines[start:end]
 
 
 def _format_preview_lines(lines: list[str], *, max_lines: int) -> tuple[str, int]:

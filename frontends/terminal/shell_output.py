@@ -3,6 +3,7 @@
 
 import json
 import re
+import typing
 from collections.abc import Sequence
 from dataclasses import replace
 from enum import Enum
@@ -18,6 +19,11 @@ from frontends.terminal.semantic_styles import (
     TerminalThemeTone,
     semantic_text_style,
     shell_syntax_style,
+)
+
+from frontends.terminal.text_layout import (
+    clip_display_text,
+    text_display_width,
 )
 
 MAX_FORMAT_LINES = 2000
@@ -44,9 +50,9 @@ _SEARCH_LOCATION = re.compile(
     r"(?P<path>(?:[A-Za-z]:[\\/])?[^:\r\n]+?):"
     r"(?P<position>[1-9][0-9]*(?::[1-9][0-9]*)?):(?P<body>.*)"
 )
-_LOCATION_SUMMARY = re.compile(r"^\d+ location rows · \d+ paths$")
-_JSON_SUMMARY = re.compile(r"^JSON (?:object · \d+ fields|array · \d+ items)$")
-_COMPOSED_OMISSION = re.compile(r"^… \+\d+ (?:fields|items|location rows)$")
+_LOCATION_SUMMARY = re.compile(r"^(?P<rows>\d+) (?:location )?rows · (?P<paths>\d+) paths$")
+_JSON_SUMMARY = re.compile(r"^(?:JSON(?: (?:object|array))? · )?(?P<count>\d+) (?P<unit>fields|items)$")
+_COMPOSED_OMISSION = re.compile(r"^(?:… )?\+(?P<count>\d+) (?P<unit>fields|items|location rows|rows|lines)$")
 _LEVEL = r"TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|CRITICAL"
 _LOG = re.compile(
     rf"^(?P<time>\d{{4}}-\d{{2}}-\d{{2}}[T ]\d{{2}}:\d{{2}}:\d{{2}}"
@@ -166,6 +172,45 @@ def json_collection_entries(lines: Sequence[str]) -> tuple[str, tuple[str, ...]]
     return kind, tuple(entries)
 
 
+def fit_structured_preview_line(
+    line: str,
+    *,
+    output_format: ShellOutputFormat,
+    width: int,
+    measure_width: typing.Callable[[str], int] | None = None,
+) -> str:
+    """先收缩明确的摘要文案，再按显示宽度裁剪，尽量保留数量及单位。"""
+    width_of = measure_width or text_display_width
+    if width_of(line) <= width:
+        return line
+
+    candidates: tuple[str, ...] = ()
+    omission = _COMPOSED_OMISSION.fullmatch(line)
+    if omission:
+        count, unit = omission.group("count", "unit")
+        if unit == "location rows":
+            unit = "rows"
+        candidates = (f"… +{count} {unit}", f"+{count} {unit}")
+    elif output_format is ShellOutputFormat.JSON:
+        summary = _JSON_SUMMARY.fullmatch(line)
+        if summary:
+            count, unit = summary.group("count", "unit")
+            candidates = (f"JSON · {count} {unit}", f"{count} {unit}")
+    elif output_format is ShellOutputFormat.LOCATIONS:
+        summary = _LOCATION_SUMMARY.fullmatch(line)
+        if summary:
+            rows, paths = summary.group("rows", "paths")
+            candidates = (f"{rows} rows · {paths} paths", f"{rows} rows")
+
+    for candidate in candidates:
+        if width_of(candidate) <= width:
+            return candidate
+    # 不使用不完整数字冒充摘要；有明确数量的摘要无法容纳时只提示省略。
+    if candidates:
+        return clip_display_text("…", width=width, measure_width=width_of)
+    return clip_display_text(line, width=width, measure_width=width_of)
+
+
 def _syntax(role: ShellTokenRole, theme: SyntaxTheme) -> TextStyle:
     """复用 Shell 光谱主题，不增加新的颜色所有者。"""
     tone = {
@@ -210,7 +255,7 @@ def shell_output_line_parts(
     if _OMITTED.fullmatch(line) or _COMPOSED_OMISSION.fullmatch(line):
         return (TextSpan(line, _semantic(TerminalSemanticRole.SECONDARY, theme)),)
     if output_format is ShellOutputFormat.LOCATIONS:
-        if _LOCATION_SUMMARY.fullmatch(line):
+        if _LOCATION_SUMMARY.fullmatch(line) or re.fullmatch(r"\d+ rows", line):
             return (TextSpan(line, _semantic(TerminalSemanticRole.ACCENT, theme)),)
         if line.startswith("  "):
             position, sep, body = line[2:].partition(" · ")

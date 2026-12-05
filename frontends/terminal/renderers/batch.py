@@ -14,7 +14,10 @@ from agent.ports.presentation import (
     TextSpan,
 )
 from frontends.terminal.highlighting import SyntaxTheme
-from frontends.terminal.shell_output import shell_output_line_parts
+from frontends.terminal.shell_output import (
+    fit_structured_preview_line,
+    shell_output_line_parts,
+)
 from frontends.terminal.text import sanitize_terminal_line
 from frontends.terminal.traces.generic import render_generic_tool_result_preview
 from frontends.terminal.text_layout import (
@@ -34,8 +37,6 @@ from ..styles import (
 
 _BATCH_PREVIEW_CALLS = 4
 _BATCH_PREVIEW_ARGUMENTS = 3
-_BATCH_RESULT_PREVIEW_LINES = 5
-_BATCH_PREVIEW_WIDTH = 120
 
 
 def render_batch_start_view(
@@ -194,21 +195,25 @@ def render_batch_completed_view(
             result.text, ok=result.ok, adaptive=result.name != "view_image",
         )
         output_format = preview.shell_format
-        lines = (
-            preview.screen.splitlines() if output_format is not None
-            else _result_preview_lines(result.text)
-        )
+        lines = preview.screen.split("\n") if preview.screen else []
+        width_of = measure_width or text_display_width
         for line_index, line in enumerate(lines):
             marker = "└ " if line_index == 0 else "  "
             prefix = f"{detail_prefix}{marker}"
             if output_format is None:
-                detail_spans = (TextSpan(_display_line(
-                    line, prefix=prefix, terminal_width=terminal_width,
-                    measure_width=measure_width,
-                ), PREVIEW_TEXT_STYLE),)
+                # 共享预览已过滤控制序列；不要再次压缩正文内部空白。
+                detail_spans = (TextSpan(line, PREVIEW_TEXT_STYLE),)
             else:
-                # 结构化行已在共享预览边界清理；保留缩进和字符串内部空白。
-                # 整块最后统一执行显示宽度裁剪。
+                # 窄窗口先释放树形装饰，再收缩摘要文案。
+                if isinstance(terminal_width, int) and terminal_width > 0:
+                    prefix = prefix if terminal_width >= 14 else " " * min(
+                        width_of(prefix), max(0, terminal_width - 8),
+                    )
+                    line = fit_structured_preview_line(
+                        line, output_format=output_format,
+                        width=max(0, terminal_width - width_of(prefix)),
+                        measure_width=width_of,
+                    )
                 detail_spans = shell_output_line_parts(
                     line, output_format=output_format, theme=syntax_theme,
                     base_style=PREVIEW_TEXT_STYLE,
@@ -341,24 +346,6 @@ def _argument_lines(arguments: dict[str, typing.Any]) -> list[str]:
         lines.append(
             f"… +{len(arguments) - _BATCH_PREVIEW_ARGUMENTS} args"
         )
-
-    return lines
-
-
-def _result_preview_lines(value: typing.Any) -> list[str]:
-    """把并行工具结果压缩为有界多行预览。"""
-    source = _trim_outer_blank_lines(value)
-    if not source:
-        return []
-
-    lines = [
-        _short_text(line, _BATCH_PREVIEW_WIDTH)
-        for line in source[:_BATCH_RESULT_PREVIEW_LINES]
-    ]
-
-    omitted = len(source) - len(lines)
-    if omitted:
-        lines.append(f"… +{omitted} lines")
 
     return lines
 

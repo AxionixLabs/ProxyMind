@@ -134,3 +134,22 @@ def test_composed_output_styles_preserve_text(theme) -> None:
         assert "".join(span.text for span in parts) == line
         if theme is SyntaxTheme.NONE:
             assert all(span.style.foreground is None for span in parts)
+
+
+
+@pytest.mark.parametrize(("fmt", "line", "width", "expected"), (
+    (ShellOutputFormat.JSON, "JSON object · 123 fields", 10, "123 fields"),
+    (ShellOutputFormat.JSON, "JSON array · 12 items", 8, "12 items"),
+    (ShellOutputFormat.JSON, "JSON array · 12 items", 3, "…"),
+    (ShellOutputFormat.LOCATIONS, "123 location rows · 7 paths", 18, "123 rows · 7 paths"),
+    (ShellOutputFormat.LOCATIONS, "123 location rows · 7 paths", 8, "123 rows"),
+    (ShellOutputFormat.LOCATIONS, "… +123 location rows", 9, "+123 rows"),
+    (ShellOutputFormat.TEXT, "… +123 lines", 10, "+123 lines"),
+    (ShellOutputFormat.JSON, '"name": "abcdef"', 6, '"name…'),
+))
+def test_structured_summary_fits_without_partial_counts(fmt, line, width, expected):
+    from frontends.terminal.shell_output import fit_structured_preview_line
+
+    assert fit_structured_preview_line(
+        line, output_format=fmt, width=width,
+    ) == expected

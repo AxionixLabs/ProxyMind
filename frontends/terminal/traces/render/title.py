@@ -14,6 +14,7 @@ from frontends.terminal.highlighting import (
 )
 from frontends.terminal.shell_output import (
     ShellOutputFormat,
+    fit_structured_preview_line,
     shell_output_line_parts,
 )
 from frontends.terminal.styles import (
@@ -66,7 +67,11 @@ def render_tool_trace_parts(
 
     shell_format = preview.shell_format if isinstance(preview, TracePreview) else None
     if isinstance(terminal_width, int) and terminal_width > 0:
-        gutter = min(4, terminal_width - 1)
+        gutter = (
+            min(4, max(0, terminal_width - 8))
+            if shell_format in {ShellOutputFormat.JSON, ShellOutputFormat.LOCATIONS}
+            else min(4, terminal_width - 1)
+        )
     else:
         gutter = 4
     prefix = "  └ " if gutter == 4 else " " * gutter
@@ -76,6 +81,7 @@ def render_tool_trace_parts(
         measure_width=measure_width,
         prefix=prefix,
         continuation_prefix=" " * gutter,
+        output_format=shell_format,
     )
     if preview_text:
         if parts:
@@ -169,6 +175,7 @@ def _clip_text_preview(
     measure_width: typing.Callable[[str], int] | None,
     prefix: str = "  └ ",
     continuation_prefix: str = "    ",
+    output_format: ShellOutputFormat | None = None,
 ) -> str:
     """按轨迹前缀后的可用宽度裁剪文本预览行。"""
     lines = str(preview_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -187,10 +194,10 @@ def _clip_text_preview(
     available = max(0, terminal_width - prefix_width)
 
     return "\n".join(
-        clip_display_text(
-            line,
-            width=available,
-            measure_width=width_of,
+        fit_structured_preview_line(
+            line, output_format=output_format, width=available, measure_width=width_of,
+        ) if output_format is not None else clip_display_text(
+            line, width=available, measure_width=width_of,
         )
         for line in lines
     )
