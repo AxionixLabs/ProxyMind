@@ -14,6 +14,8 @@ from frontends.terminal.shell_output import (
     detect_shell_output,
     evidence_preview_lines,
     important_shell_output_line,
+    json_collection_entries,
+    search_location_rows,
 )
 from .models import TracePreview
 
@@ -127,10 +129,20 @@ def _adaptive_result_preview(
 ) -> TracePreview:
     """明确结构使用共享语义预览，未知格式保留既有正文语法。"""
     output_format = detect_shell_output(lines)
+    if output_format is ShellOutputFormat.JSON and (
+        len(lines) > SCREEN_PREVIEW_LINES or any(len(line) > MAX_PREVIEW_WIDTH for line in lines)
+    ):
+        unit, entries = json_collection_entries(lines)
+        if len(entries) >= 2:
+            return _json_collection_preview(unit, entries)
     if output_format is not ShellOutputFormat.TEXT:
         return _structured_trace_preview_from_lines(
             lines, output_format=output_format,
         )
+    if ok:
+        locations = search_location_rows(lines)
+        if locations:
+            return _location_collection_preview(locations)
 
     # 失败时只在明确证据需要保留的情况下改变普通首屏折叠策略。
     if (
@@ -155,6 +167,61 @@ def _adaptive_result_preview(
     if plain_fallback:
         return _plain_trace_preview_from_lines(lines)
     return _trace_preview_from_lines(lines)
+
+
+def _json_collection_preview(unit: str, entries: tuple[str, ...]) -> TracePreview:
+    """按顶层成员而非原始换行分配展示预算，不重写完整 JSON。"""
+    label = "object" if unit == "fields" else "array"
+    summary = f"JSON {label} · {len(entries)} {unit}"
+
+    def compose(limit: int) -> str:
+        retained = min(len(entries), limit - 1)
+        if retained < len(entries):
+            retained -= 1
+        rows = [summary, *(_short_line(entry, MAX_PREVIEW_WIDTH) for entry in entries[:retained])]
+        if retained < len(entries):
+            rows.append(f"… +{len(entries) - retained} {unit}")
+        return "\n".join(rows)
+
+    return TracePreview(
+        full=compose(MAX_PREVIEW_LINES),
+        screen=compose(SCREEN_PREVIEW_LINES),
+        shell_format=ShellOutputFormat.JSON,
+    )
+
+
+def _location_collection_preview(
+    locations: tuple[tuple[str, str, str], ...],
+) -> TracePreview:
+    """按连续文件位置分组，重复出现的路径不重排或合并。"""
+    summary = f"{len(locations)} location rows · {len({path for path, _, _ in locations})} paths"
+
+    def compose(limit: int) -> tuple[str, int]:
+        rows = [summary]
+        previous_path = ""
+        retained = 0
+        for index, (path, position, body) in enumerate(locations):
+            new_path = path != previous_path
+            needed = 1 + int(new_path)
+            reserve = int(index < len(locations) - 1)
+            if len(rows) + needed + reserve > limit:
+                break
+            if new_path:
+                rows.append(_short_line(path, MAX_PREVIEW_WIDTH))
+            rows.append(_short_line(f"  {position} · {body}", MAX_PREVIEW_WIDTH))
+            previous_path = path
+            retained += 1
+        omitted = len(locations) - retained
+        if omitted:
+            rows.append(f"… +{omitted} location rows")
+        return "\n".join(rows), omitted
+
+    full, _ = compose(MAX_PREVIEW_LINES)
+    screen, omitted = compose(SCREEN_PREVIEW_LINES)
+    return TracePreview(
+        full=full, screen=screen, omitted_lines=omitted,
+        shell_format=ShellOutputFormat.LOCATIONS,
+    )
 
 
 def _structured_trace_preview_from_lines(

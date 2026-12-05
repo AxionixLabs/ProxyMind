@@ -32,6 +32,7 @@ class ShellOutputFormat(str, Enum):
     JSON = "json"
     DIFF = "diff"
     TRACEBACK = "traceback"
+    LOCATIONS = "locations"
 
 
 _JSON_TOKEN = re.compile(
@@ -39,6 +40,13 @@ _JSON_TOKEN = re.compile(
     r'-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|'
     r'\b(?:true|false|null)\b|[{}\[\]:,]'
 )
+_SEARCH_LOCATION = re.compile(
+    r"(?P<path>(?:[A-Za-z]:[\\/])?[^:\r\n]+?):"
+    r"(?P<position>[1-9][0-9]*(?::[1-9][0-9]*)?):(?P<body>.*)"
+)
+_LOCATION_SUMMARY = re.compile(r"^\d+ location rows · \d+ paths$")
+_JSON_SUMMARY = re.compile(r"^JSON (?:object · \d+ fields|array · \d+ items)$")
+_COMPOSED_OMISSION = re.compile(r"^… \+\d+ (?:fields|items|location rows)$")
 _LEVEL = r"TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|CRITICAL"
 _LOG = re.compile(
     rf"^(?P<time>\d{{4}}-\d{{2}}-\d{{2}}[T ]\d{{2}}:\d{{2}}:\d{{2}}"
@@ -105,6 +113,59 @@ def detect_shell_output(lines: Sequence[str]) -> ShellOutputFormat:
     return ShellOutputFormat.TEXT
 
 
+def search_location_rows(lines: Sequence[str]) -> tuple[tuple[str, str, str], ...]:
+    """仅识别全部由明确文件位置构成的有界结果，不推断搜索工具能力。"""
+    if (
+        len(lines) < 2 or len(lines) > MAX_FORMAT_LINES
+        or sum(len(line) + 1 for line in lines) > MAX_FORMAT_CHARS
+    ):
+        return ()
+    result: list[tuple[str, str, str]] = []
+    for line in lines:
+        match = _SEARCH_LOCATION.fullmatch(line)
+        if not match:
+            return ()
+        path, position, body = match.groups()
+        if (
+            path != path.strip()
+            or path.startswith(("[", "{", "<", "-"))
+            or not ("/" in path or "\\" in path or re.search(r"\.[A-Za-z0-9_+-]{1,12}$", path))
+        ):
+            return ()
+        result.append((path, position, body))
+    return tuple(result)
+
+
+def json_collection_entries(lines: Sequence[str]) -> tuple[str, tuple[str, ...]]:
+    """切分已确认 JSON 的顶层成员，保持字符串和数字的原始词法文本。"""
+    source = "\n".join(lines).strip()
+    if not source or source[0] not in "{[":
+        return "", ()
+    kind = "fields" if source[0] == "{" else "items"
+    depth = 0
+    start = 1
+    entries: list[str] = []
+    for match in _JSON_TOKEN.finditer(source):
+        token = match.group()
+        if token in ("{", "["):
+            depth += 1
+            continue
+        elif token in ("}", "]"):
+            depth -= 1
+            if depth != 0:
+                continue
+        elif token != "," or depth != 1:
+            continue
+        value = source[start:match.start()].strip()
+        if value:
+            # JSON 字符串不能含有未转义换行；仅压缩成员间的换行。
+            entries.append(" ".join(part.strip() for part in value.split("\n")))
+        start = match.end()
+        if depth == 0:
+            break
+    return kind, tuple(entries)
+
+
 def _syntax(role: ShellTokenRole, theme: SyntaxTheme) -> TextStyle:
     """复用 Shell 光谱主题，不增加新的颜色所有者。"""
     tone = {
@@ -146,9 +207,23 @@ def shell_output_line_parts(
     """返回保持文本不变的行片段；调用方负责过滤控制字符和限制宽度。"""
     if not line or len(line) > MAX_STYLED_LINE_CHARS or line.endswith(("…", "...")):
         return (TextSpan(line, base_style),)
-    if _OMITTED.fullmatch(line):
+    if _OMITTED.fullmatch(line) or _COMPOSED_OMISSION.fullmatch(line):
         return (TextSpan(line, _semantic(TerminalSemanticRole.SECONDARY, theme)),)
+    if output_format is ShellOutputFormat.LOCATIONS:
+        if _LOCATION_SUMMARY.fullmatch(line):
+            return (TextSpan(line, _semantic(TerminalSemanticRole.ACCENT, theme)),)
+        if line.startswith("  "):
+            position, sep, body = line[2:].partition(" · ")
+            if sep:
+                return (
+                    TextSpan("  ", base_style),
+                    TextSpan(position, _syntax(ShellTokenRole.NUMBER, theme)),
+                    TextSpan(sep + body, base_style),
+                )
+        return (TextSpan(line, _syntax(ShellTokenRole.PATH, theme)),)
     if output_format is ShellOutputFormat.JSON:
+        if _JSON_SUMMARY.fullmatch(line):
+            return (TextSpan(line, _semantic(TerminalSemanticRole.ACCENT, theme)),)
         parts: list[TextSpan] = []
         cursor = 0
         for match in _JSON_TOKEN.finditer(line):

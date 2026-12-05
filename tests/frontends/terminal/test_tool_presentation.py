@@ -2110,3 +2110,68 @@ def test_adaptive_javascript_preview_keeps_display_width_and_text_consistent(wid
     block = render_presentation_view(view, terminal_width=width)[0]
     assert block.plain_text == _rendered_text(block)
     assert all(text_display_width(line) <= width for line in block.plain_text.splitlines())
+
+
+
+@pytest.mark.parametrize("surface", ("generic", "javascript", "batch"))
+def test_large_json_composition_uses_member_budget_not_original_line_count(surface) -> None:
+    output = '{"first": "two  spaces", "nested": [1, {"x": "a,b"}], "n": 1e+02, "four": 4, "five": 5, "six": 6, "last": 7}'
+    # 同一行的较大集合也应按成员数量编排。
+    output = output.replace('"last": 7', '"last": "long-' + 'x' * 40 + '"')
+    if surface == "generic":
+        view = build_generic_tool_result_view("remote_tool", output, ok=True)
+    elif surface == "javascript":
+        view = build_native_tool_result_view("js_repl", {"code": "read()"}, ok=True, data={"output": output})
+    else:
+        view = build_batch_completed_view((("remote_tool", True, output),))
+    text = _rendered_text(render_presentation_view(view, terminal_width=100)[0])
+    assert "JSON object · 7 fields" in text
+    assert '"first": "two  spaces"' in text
+    assert '"nested": [1, {"x": "a,b"}]' in text
+    assert '"n": 1e+02' in text
+    assert "… +4 fields" in text
+    assert output in render_presentation_transcript_view(view)[0].plain_text
+    if surface != "batch":
+        assert render_presentation_raw_view(view) == (output,)
+
+
+@pytest.mark.parametrize("surface", ("generic", "batch"))
+def test_location_composition_groups_consecutive_paths_and_keeps_full_record(surface) -> None:
+    lines = ["src/a.py:12:alpha", "src/a.py:16:4:beta", "src/b.py:3:gamma", "src/a.py:20:delta"]
+    output = "\n".join(lines)
+    if surface == "generic":
+        view = build_generic_tool_result_view("search", output, ok=True)
+    else:
+        view = build_batch_completed_view((("search", True, output),))
+    display = _rendered_text(render_presentation_view(view, terminal_width=80)[0])
+    assert "4 location rows · 2 paths" in display
+    assert display.count("src/a.py") == 1
+    assert "12 · alpha" in display
+    assert "16:4 · beta" in display
+    assert "… +2 location rows" in display
+    transcript = render_presentation_transcript_view(view)[0].plain_text
+    assert all(line in transcript for line in lines)
+    if surface == "generic":
+        assert render_presentation_raw_view(view) == (output,)
+
+
+def test_json_collection_preview_preserves_array_items_and_duplicate_field_members() -> None:
+    from frontends.terminal.traces.generic import render_generic_tool_result_preview
+
+    array = render_generic_tool_result_preview('[\n  1,\n  2,\n  {"x": "a,b"},\n  4,\n  5,\n  6\n]')
+    assert array.screen.splitlines() == [
+        "JSON array · 6 items", "1", "2", '{"x": "a,b"}', "… +3 items",
+    ]
+    duplicate = render_generic_tool_result_preview('{\n"a": 1,\n"a": 2,\n"b": 3,\n"c": 4,\n"d": 5\n}')
+    assert "JSON object · 5 fields" in duplicate.screen
+    assert '"a": 1' in duplicate.screen and '"a": 2' in duplicate.screen
+
+
+def test_location_preview_keeps_nonconsecutive_path_order_and_rejects_mixed_content() -> None:
+    from frontends.terminal.traces.generic import render_generic_tool_result_preview
+
+    preview = render_generic_tool_result_preview("src/a.py:1:first\nsrc/b.py:2:second\nsrc/a.py:3:third")
+    assert preview.full.count("src/a.py") == 2
+    assert preview.full.index("first") < preview.full.index("second") < preview.full.index("third")
+    for text in ("https://example.com:1:alpha\nhttps://example.com:2:beta", "src/a.py:1:first\nno matches"):
+        assert render_generic_tool_result_preview(text).shell_format is None

@@ -106,3 +106,31 @@ def test_truncated_json_line_does_not_highlight_inside_incomplete_string() -> No
         theme=SyntaxTheme.MOCHA, base_style=BASE,
     )
     assert len(parts) == 1 and parts[0].style == BASE
+
+
+
+def test_location_parser_handles_windows_paths_without_reordering() -> None:
+    from frontends.terminal.shell_output import search_location_rows
+
+    assert search_location_rows([
+        r"C:\work\source file.py:12:3:  first",
+        r"D:\other\source.py:2:second",
+    ]) == (
+        (r"C:\work\source file.py", "12:3", "  first"),
+        (r"D:\other\source.py", "2", "second"),
+    )
+
+
+@pytest.mark.parametrize("theme", tuple(SyntaxTheme))
+def test_composed_output_styles_preserve_text(theme) -> None:
+    for fmt, line in (
+        (ShellOutputFormat.LOCATIONS, "4 location rows · 2 paths"),
+        (ShellOutputFormat.LOCATIONS, "src/a.py"),
+        (ShellOutputFormat.LOCATIONS, "  12:4 · value"),
+        (ShellOutputFormat.JSON, "JSON object · 6 fields"),
+        (ShellOutputFormat.JSON, "… +3 fields"),
+    ):
+        parts = shell_output_line_parts(line, output_format=fmt, theme=theme, base_style=BASE)
+        assert "".join(span.text for span in parts) == line
+        if theme is SyntaxTheme.NONE:
+            assert all(span.style.foreground is None for span in parts)
