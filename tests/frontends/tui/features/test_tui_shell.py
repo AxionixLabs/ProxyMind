@@ -20,6 +20,7 @@ from frontends.tui.core.models import FragmentBlock
 from frontends.tui.core.interrupt import InterruptDisposition
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.core.styles import TUI_APPLICATION_OVERRIDES
+from frontends.tui.adapters.shell_cell import exec_session_user_shell_block
 from frontends.tui.features.shell import run_shell_escape
 from frontends.tui.features.processes import (
     PS_INTERRUPT_GRACE_SEC,
@@ -31,7 +32,6 @@ from frontends.tui.features.processes import (
     exec_session_detached_block,
     exec_session_summary_block,
     exec_session_transcript_block,
-    exec_session_user_shell_block,
     manage_exec_sessions,
     stop_all_exec_sessions,
     _wait_for_exec_session_update,
@@ -1251,7 +1251,7 @@ def test_user_shell_exec_cell_counts_omitted_logical_lines_after_wrapping() -> N
 
 def test_user_shell_exec_cell_uses_animated_activity_marker() -> None:
     with patch(
-        "frontends.tui.features.processes.time.perf_counter",
+        "frontends.tui.adapters.shell_cell.time.perf_counter",
         return_value=0.0,
     ):
         block = exec_session_user_shell_block(

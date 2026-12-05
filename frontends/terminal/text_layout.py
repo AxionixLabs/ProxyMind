@@ -54,6 +54,39 @@ def clip_display_text(
     return f"{''.join(units).rstrip()}{ellipsis_text}"
 
 
+def wrap_display_text(
+    text: str,
+    *,
+    width: int,
+    measure_width: typing.Callable[[str], int] | None = None,
+    max_rows: int | None = None,
+) -> tuple[str, ...]:
+    """按组合字符边界折行；可限制生成行数以支持有界预览。"""
+    limit = max(1, width)
+    width_of = measure_width or text_display_width
+    if max_rows is not None and max_rows <= 0:
+        return ()
+
+    rows: list[str] = []
+    current: list[str] = []
+    used = 0
+    for unit in _display_text_units(text):
+        unit_width = max(0, width_of(unit))
+        if unit_width > limit:
+            unit = clip_display_text(unit, width=limit, measure_width=width_of)
+            unit_width = max(0, width_of(unit))
+        if current and used + unit_width > limit:
+            rows.append("".join(current))
+            if max_rows is not None and len(rows) >= max_rows:
+                return tuple(rows)
+            current = []
+            used = 0
+        current.append(unit)
+        used += unit_width
+    rows.append("".join(current))
+    return tuple(rows)
+
+
 def wrap_styled_line(
     parts: list[TextSpan],
     *,

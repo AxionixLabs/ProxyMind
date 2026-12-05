@@ -19,13 +19,13 @@ from agent.ports.presentation import (
 )
 from agent.ports.presentation import TextSpan
 from frontends.terminal.text import sanitize_terminal_text
-from frontends.terminal.traces.command_parts import render_command_parts
 from frontends.terminal.renderers.dispatch import (
     render_presentation_raw_view,
     render_presentation_transcript_view,
     render_presentation_view,
 )
 from ..adapters.presentation import render_presentation_fragment_block
+from ..adapters.shell_cell import exec_session_user_shell_block
 from .context import (
     exec_status_display_label,
     split_exec_snapshot_by_origin
@@ -36,12 +36,10 @@ from .summary import (
     command_summary_title_parts,
 )
 from ..core.models import FragmentBlock
-from ..core.status_frames import status_indicator_fragment
 from ..core.styles import (
     BODY_STYLE,
     BRIGHT_STYLE,
     fragment_block,
-    prompt_style,
     styled_fragment_block,
 )
 from ..rendering.fragments import clip_text
@@ -60,21 +58,12 @@ PS_STREAM_OUTPUT_LINES: int = 3
 
 PROCESS_STATUS_EVENT_WAIT_SEC: float = 3600.0
 
-SHELL_VISIBLE_OUTPUT_LINES: int = 50
 SHELL_ACTIVITY_FRAME_SEC: float = 0.08
-SHELL_TRANSCRIPT_HINT: str = "ctrl + t to view transcript"
 
 ExecSnapshotMode: typing.TypeAlias = typing.Literal[
     "stream",
     "history",
 ]
-
-
-class _ShellOutputPreview(typing.NamedTuple):
-    """保存手动 Shell 的显示行、插入位置和逻辑省略数量。"""
-    lines: list[str]
-    ellipsis_index: int | None
-    omitted: int
 
 
 async def monitor_exec_status(
@@ -879,140 +868,6 @@ async def _watch_user_shell_session(
             runtime.dismiss_inline_process(session_id)
 
 
-def exec_session_user_shell_block(
-    snapshot: typing.Any,
-    *,
-    terminal_width: int | None = None,
-    running: bool | None = None,
-    animated: bool = False,
-) -> FragmentBlock:
-    """生成手动 Shell 的瀑布式执行单元。"""
-    current = snapshot if isinstance(snapshot, dict) else {}
-    width = _terminal_width(terminal_width)
-
-    snapshot_failed = current.get("ok") is False
-
-    is_running = (
-        running
-        if running is not None
-        else str(current.get("status") or "").strip() != "exited"
-    )
-
-    if snapshot_failed:
-        is_running = False
-
-    exit_code = current.get("exit_code")
-
-    failed = snapshot_failed or (
-        not is_running and exit_code not in (None, 0)
-    )
-
-    if is_running and animated:
-        dot_style, dot_glyph = status_indicator_fragment(
-            time.perf_counter(),
-            family="wait",
-            animated=True,
-        )
-    else:
-        dot_style = (
-            "class:shell.title.dot.running"
-            if is_running
-            else "class:shell.title.dot.failure"
-            if failed
-            else "class:shell.title.dot.success"
-        )
-        dot_glyph = "•"
-
-    title_style = "class:shell.title.action"
-
-    title = "Running" if is_running else "You ran"
-
-    command = _clip_inline(
-        current.get("command") or "command",
-        max(
-            1,
-            width
-            - get_cwidth(f"• {title} "),
-        ),
-    )
-
-    fragments: list[tuple[str, str]] = [
-        (dot_style, dot_glyph),
-        ("", " "),
-        (title_style, title),
-        ("", " "),
-    ]
-    fragments.extend(
-        (prompt_style(span.style), span.text)
-        for span in render_command_parts(command)
-    )
-
-    if snapshot_failed:
-        output_lines, omitted = [
-            f"■ {current.get('reason') or 'snapshot_failed'}"
-        ], 0
-    else:
-        preview = _shell_output_lines(
-            current,
-            limit=SHELL_VISIBLE_OUTPUT_LINES,
-            width=max(1, width - 4),
-        )
-        output_lines = preview.lines
-        omitted = preview.omitted
-        if not output_lines:
-            output_lines = [
-                "(waiting for output)" if is_running else "(no output)"
-            ]
-
-    ellipsis_index = (
-        preview.ellipsis_index
-        if not snapshot_failed
-        else None
-    )
-    ellipsis_added = False
-    first_output_line = True
-
-    for index, line in enumerate(output_lines):
-        if omitted and index == ellipsis_index:
-            ellipsis_lines = _wrap_shell_line(
-                f"… +{omitted} lines ({SHELL_TRANSCRIPT_HINT})",
-                max(1, width - 4),
-            )
-            for ellipsis_line in ellipsis_lines:
-                fragments.extend([
-                    ("", "\n"),
-                    ("class:ps.output", "    "),
-                    ("class:ps.output", ellipsis_line),
-                ])
-            ellipsis_added = True
-        fragments.extend([
-            ("", "\n"),
-            (
-                "class:ps.output",
-                "  └ " if first_output_line else "    ",
-            ),
-            (
-                "class:ps.output",
-                clip_text(sanitize_terminal_text(line), width=max(1, width - 4)),
-            ),
-        ])
-        first_output_line = False
-
-    if omitted and not ellipsis_added:
-        ellipsis_lines = _wrap_shell_line(
-            f"… +{omitted} lines ({SHELL_TRANSCRIPT_HINT})",
-            max(1, width - 4),
-        )
-        for ellipsis_line in ellipsis_lines:
-            fragments.extend([
-                ("", "\n"),
-                ("class:ps.output", "    "),
-                ("class:ps.output", ellipsis_line),
-            ])
-
-    return FragmentBlock(tuple(fragments))
-
-
 def exec_session_transcript_block(snapshot: typing.Any) -> FragmentBlock:
     """生成包含完整命令和已保留输出的进程记录块。"""
     current = snapshot if isinstance(snapshot, dict) else {}
@@ -1359,155 +1214,6 @@ def _panel_output_lines(
         lines = [line for line in output.splitlines() if line.strip()]
 
     return lines[-max(1, int(limit or 1)):]
-
-
-def _shell_output_lines(
-    snapshot: dict[str, typing.Any],
-    *,
-    limit: int,
-    width: int | None = None,
-) -> _ShellOutputPreview:
-    """按逻辑输出行保留头尾，再按终端显示行预算截断。"""
-    raw_lines = snapshot.get("output_lines")
-    if isinstance(raw_lines, list) and raw_lines:
-        lines = [str(line) for line in raw_lines]
-    else:
-        output = str(snapshot.get("output") or "")
-        lines = output.splitlines()
-
-    max_lines = max(1, int(limit or 1))
-    dropped = max(0, int(snapshot.get("output_lines_dropped") or 0))
-    total = dropped + len(lines)
-
-    retained_head_count = min(total, max_lines, len(lines))
-
-    retained_tail_count = min(
-        max(0, total - retained_head_count),
-        max_lines,
-        max(0, len(lines) - retained_head_count),
-    )
-
-    head = lines[:retained_head_count]
-    tail = lines[len(lines) - retained_tail_count:] if retained_tail_count else []
-    logical_omitted = max(
-        0,
-        total - retained_head_count - retained_tail_count,
-    )
-
-    wrap_width = max(1, int(width or 1))
-    selected = [
-                   (line, "head") for line in head
-               ] + [
-                   (line, "tail") for line in tail
-               ]
-    wrapped_entries = [
-        (_wrap_shell_line(line, wrap_width), side)
-        for line, side in selected
-    ]
-
-    def wrapped_row_count(entries: list[tuple[list[str], str]]) -> int:
-        return sum(len(segments) for segments, _side in entries)
-
-    all_rows = wrapped_row_count(wrapped_entries)
-    if all_rows <= max_lines and logical_omitted == 0:
-        return _ShellOutputPreview(
-            [segment for segments, _side in wrapped_entries for segment in segments],
-            None,
-            0,
-        )
-
-    if all_rows <= max_lines and logical_omitted > 0:
-        head_rows = sum(
-            len(segments)
-            for segments, side in wrapped_entries
-            if side == "head"
-        )
-        return _ShellOutputPreview(
-            [segment for segments, _side in wrapped_entries for segment in segments],
-            head_rows,
-            logical_omitted,
-        )
-
-    def ellipsis_row_count(omitted_count: int) -> int:
-        text = f"… +{omitted_count} lines ({SHELL_TRANSCRIPT_HINT})"
-        return len(_wrap_shell_line(text, wrap_width))
-
-    omitted = logical_omitted
-
-    kept_head: list[tuple[list[str], str]] = []
-    kept_tail: list[tuple[list[str], str]] = []
-
-    for _ in range(4):
-        ellipsis_rows = ellipsis_row_count(omitted)
-        available = max_lines - ellipsis_rows
-        if available <= 0:
-            kept_head = []
-            kept_tail = []
-            break
-
-        head_budget = available // 2
-        tail_budget = available - head_budget
-
-        kept_head = []
-        used: int = 0
-        for entry in wrapped_entries:
-            rows = len(entry[0])
-            if used + rows > head_budget:
-                break
-            kept_head.append(entry)
-            used += rows
-
-        kept_tail = []
-        used: int = 0
-        for entry in reversed(wrapped_entries[len(kept_head):]):
-            rows = len(entry[0])
-            if used + rows > tail_budget:
-                break
-            kept_tail.append(entry)
-            used += rows
-        kept_tail.reverse()
-
-        next_omitted = logical_omitted + (
-            len(wrapped_entries)
-            - len(kept_head)
-            - len(kept_tail)
-        )
-        if next_omitted == omitted:
-            break
-        omitted = next_omitted
-
-    selected_entries = [*kept_head, *kept_tail]
-    return _ShellOutputPreview(
-        [segment for segments, _side in selected_entries for segment in segments],
-        sum(len(segments) for segments, _side in kept_head),
-        omitted,
-    )
-
-
-def _wrap_shell_line(value: typing.Any, width: int) -> list[str]:
-    """把单条 Shell 输出按终端显示宽度拆成多行。"""
-    text = sanitize_terminal_text(value)
-    if not text:
-        return [""]
-
-    max_width: int = max(1, int(width or 1))
-    lines: list[str] = []
-    current: list[str] = []
-    current_width: int = 0
-
-    for character in text:
-        character_width = max(0, get_cwidth(character))
-        if current and current_width + character_width > max_width:
-            lines.append("".join(current))
-            current = []
-            current_width = 0
-
-        current.append(character)
-        current_width += character_width
-
-    if current:
-        lines.append("".join(current))
-    return lines or [""]
 
 
 def _terminal_width(terminal_width: int | None = None) -> int:
