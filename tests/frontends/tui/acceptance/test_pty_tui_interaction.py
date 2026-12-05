@@ -1275,8 +1275,15 @@ def test_focus_events_adjacent_to_input_do_not_consume_keys(tmp_path: Path) -> N
     assert [item["value"] for item in _submissions(facts)] == [value]
 
 
+# 初始实测最慢约 235ms；保留 CI 主机调度余量，不作为产品 SLA。
+_STREAM_INPUT_GATE_MS = 1000.0
+
+
 @pytest.mark.parametrize("columns", (40, 100))
-def test_stream_input_visible_during_sustained_output(tmp_path: Path, columns: int, record_property) -> None:
+@pytest.mark.parametrize("sample", range(1, 4))
+def test_stream_input_visible_during_sustained_output(
+    tmp_path: Path, columns: int, sample: int, record_property,
+) -> None:
     """按键至 PTY 可见文本的端到端测量，不把渲染请求当作真实 FPS。"""
     facts_path = tmp_path / "facts.json"
     draft = "stream-input-probe"
@@ -1296,14 +1303,23 @@ def test_stream_input_visible_during_sustained_output(tmp_path: Path, columns: i
         facts = _read_facts(facts_path)
 
     details = _details(facts)
-    assert details["draft"] == draft
-    assert details["stream_chunks"] >= 30
-    assert details["render_revisions"] > 0
-    assert details["activity_frames_unchanged"] <= details["activity_frame_requests"]
-    assert latency_ms <= 2000
+    # 先保存测量证据，再判断门槛，避免慢样本失败时丢失统计。
     record_property("columns", columns)
+    record_property("sample", sample)
     record_property("input_visible_ms", round(latency_ms, 3))
     for key, value in details.items():
         if isinstance(value, (int, float)):
             record_property(key, value)
-    print(json.dumps({"columns": columns, "input_visible_ms": latency_ms, **details}, ensure_ascii=False))
+    print(json.dumps({
+        "columns": columns, "sample": sample,
+        "input_visible_ms": latency_ms, **details,
+    }, ensure_ascii=False))
+    assert details["draft"] == draft
+    assert details["stream_chunks"] >= 30
+    assert details["render_revisions"] > 0
+    assert details["activity_ticks"] > 0
+    assert details["activity_skipped"] >= 0
+    assert details["activity_max_lateness_ms"] >= 0
+    assert details["activity_max_composition_ms"] >= 0
+    assert 0 <= details["activity_frames_unchanged"] <= details["activity_frame_requests"]
+    assert latency_ms <= _STREAM_INPUT_GATE_MS
