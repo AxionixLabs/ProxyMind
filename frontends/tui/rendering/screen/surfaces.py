@@ -10,6 +10,7 @@ from agent.application.views.context_usage import (
     context_remaining_percent,
 )
 from frontends.terminal.text import sanitize_terminal_text
+from frontends.terminal.text_layout import clip_display_text
 from frontends.tui.contracts.text import FormattedText
 from metadata import const
 from ..fragments import clip_fragments
@@ -138,10 +139,10 @@ def footer_fragments(
             ])
         return clip_fragments(fragments, width=width)
     if mode is FooterMode.HISTORY_BACKTRACK:
-        return [
+        return clip_fragments([
             ("class:footer.exit-key", "Esc"),
             ("class:footer.exit-hint", " again to edit previous message"),
-        ]
+        ], width=width)
     if mode is FooterMode.QUEUE_SUBMISSION:
         full_hint = "  tab to queue message"
         for candidate in (full_hint, "  tab to queue"):
@@ -157,28 +158,87 @@ def footer_fragments(
     if mode is FooterMode.HIDDEN:
         return []
 
-    permissions = sanitize_terminal_text(permissions_label).strip()
+    return _default_footer_fragments(
+        width=width,
+        mailbox_label=mailbox_label,
+        model_label=model_label or "-",
+        permissions_label=permissions_label,
+        raw_output_label=raw_output_label,
+        workspace_label=workspace_label,
+    )
+
+
+def _footer_label(value: str) -> str:
+    """把状态栏标签限制为一行，不改变其业务含义。"""
+    return sanitize_terminal_text(value).replace("\n", " ").strip()
+
+
+def _default_footer_fragments(
+    *,
+    width: int,
+    mailbox_label: str,
+    model_label: str,
+    permissions_label: str,
+    raw_output_label: str,
+    workspace_label: str,
+) -> FormattedText:
+    """按重要性选择完整字段，再按固定阅读顺序输出。"""
+    remaining = max(0, width)
+    if not remaining:
+        return []
+
+    permissions = _footer_label(permissions_label)
     access_style = (
         "class:footer.access.full"
         if permissions.lower() == "full access"
         else "class:footer.access"
     )
-    parts: FormattedText = [("class:footer.brand", const.APP_DESC)]
     values = (
-        ("class:footer.mailbox", mailbox_label),
-        ("class:footer.model", model_label or "-"),
+        ("class:footer.brand", const.APP_DESC),
+        ("class:footer.mailbox", _footer_label(mailbox_label)),
+        ("class:footer.model", _footer_label(model_label)),
         (access_style, permissions),
-        ("class:footer.raw", raw_output_label),
-        ("class:footer.workspace", workspace_label),
+        ("class:footer.raw", _footer_label(raw_output_label)),
+        ("class:footer.workspace", _footer_label(workspace_label)),
     )
-    for style, value in values:
-        text = sanitize_terminal_text(value).strip()
-        if text:
-            parts.extend([
-                ("class:footer.separator", " · "),
-                (style, text),
-            ])
-    return clip_fragments(parts, width=width)
+    # 先保留权限、显示模式和未读消息；视觉顺序不随宽度重新排列。
+    priority = (3, 4, 1, 0, 2, 5)
+    selected: dict[int, str] = {}
+    separator = " · "
+    separator_width = get_cwidth(separator)
+    for index in priority:
+        _, label = values[index]
+        if not label:
+            continue
+        available = remaining - (separator_width if selected else 0)
+        if available <= 0:
+            continue
+        if get_cwidth(label) > available:
+            if index not in (2, 5) or available < 4:
+                continue
+            # 模型和工作区可以明确标注省略；权限和计数不得被部分截断。
+            label = clip_display_text(label, width=available, measure_width=get_cwidth)
+        selected[index] = label
+        remaining = available - get_cwidth(label)
+
+    if not selected:
+        # 极窄窗口不输出空白；省略号明确表示当前标签不完整。
+        for index in priority:
+            style, label = values[index]
+            if label:
+                return [(style, clip_display_text(
+                    label, width=remaining, measure_width=get_cwidth,
+                ))]
+        return []
+
+    parts: FormattedText = []
+    for index, (style, _) in enumerate(values):
+        if index not in selected:
+            continue
+        if parts:
+            parts.append(("class:footer.separator", separator))
+        parts.append((style, selected[index]))
+    return parts
 
 
 def queued_row_budget(

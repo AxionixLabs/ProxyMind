@@ -333,3 +333,67 @@ async def test_context_frames_keep_right_edge_height_and_cursor_stable(reserved)
             assert not any("class:footer.context" in cell.style for row in frame.data_buffer.values() for cell in row.values())
         finally:
             await runtime.close()
+
+
+
+def test_default_footer_retains_visual_order_when_every_field_fits() -> None:
+    parts = footer_fragments(
+        mode=FooterMode.DEFAULT, width=120, model_label="model",
+        mailbox_label="Mailbox 3", permissions_label="full access",
+        raw_output_label="raw output", workspace_label="project",
+    )
+    assert fragments_text(parts) == (
+        f"{const.APP_DESC} · Mailbox 3 · model · full access · raw output · project"
+    )
+
+
+def test_default_footer_prioritizes_permission_and_mode_over_long_labels() -> None:
+    kwargs = dict(
+        mode=FooterMode.DEFAULT, model_label="long-model-" * 8,
+        mailbox_label="Mailbox 12", permissions_label="full access",
+        raw_output_label="raw output", workspace_label="/a/very/long/project",
+    )
+    narrow = fragments_text(footer_fragments(**kwargs, width=24))
+    assert narrow == "full access · raw output"
+    medium = fragments_text(footer_fragments(**kwargs, width=40))
+    assert "Mailbox 12" in medium
+    assert "full access" in medium
+    assert "raw output" in medium
+    assert "long-model" not in medium
+
+
+@pytest.mark.parametrize("mode", tuple(FooterMode))
+def test_footer_width_budget_and_single_line_for_all_modes(mode) -> None:
+    for width in range(161):
+        parts = footer_fragments(
+            mode=mode, width=width, model_label="模型👩‍💻é" * 20,
+            mailbox_label="Mailbox 123", permissions_label="full access",
+            raw_output_label="raw output", workspace_label="路径\n项目" * 20,
+            context_label="100% context left", history_search_query="测试",
+            history_search_status="match",
+        )
+        text = fragments_text(parts)
+        assert get_cwidth(text) <= width
+        assert "\n" not in text
+        if mode is FooterMode.DEFAULT:
+            assert not text.startswith(" · ")
+            assert not text.endswith(" · ")
+            for style, label in parts:
+                if style == "class:footer.mailbox":
+                    assert label == "Mailbox 123" or (
+                        len(parts) == 1 and label.endswith("…")
+                    )
+
+
+def test_long_model_or_workspace_has_explicit_omission() -> None:
+    model = fragments_text(footer_fragments(
+        mode=FooterMode.DEFAULT, width=24, model_label="model-" * 20,
+    ))
+    assert model.startswith(const.APP_DESC + " · model")
+    assert model.endswith("…")
+    workspace = fragments_text(footer_fragments(
+        mode=FooterMode.DEFAULT, width=24, model_label="m",
+        workspace_label="项目" * 30,
+    ))
+    assert workspace.startswith(const.APP_DESC + " · m · ")
+    assert workspace.endswith("…")
