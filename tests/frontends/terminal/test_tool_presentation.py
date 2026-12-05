@@ -1209,7 +1209,7 @@ def test_patch_highlighting_preserves_multiline_hunk_state() -> None:
 
     changed = [span for span in block.spans if span.text in {"old", "new"}]
     assert len(changed) == 2
-    assert all(span.style.foreground == "#A6E3A1" for span in changed)
+    assert all(span.style.foreground == "#86D9AE" for span in changed)
 
 
 def test_patch_rename_highlighting_uses_destination_extension() -> None:

@@ -13,6 +13,7 @@ from .color_support import (
 from .palette import (
     best_color,
     blend_color,
+    contrast_ratio,
     is_light_color,
     readable_color,
 )
@@ -173,8 +174,10 @@ def shell_syntax_style(
     *,
     tone: TerminalThemeTone = TerminalThemeTone.UNKNOWN,
     colors_enabled: bool = True,
+    background: RgbColor | None = None,
+    color_level: TerminalColorLevel = TerminalColorLevel.TRUECOLOR,
 ) -> TextStyle:
-    """解析 Shell 前景语义；输出边界负责实际色深量化。"""
+    """解析 Shell 前景语义；可选背景用于交互表面的实际色深校正。"""
     foreground = None
     if colors_enabled:
         if tone is TerminalThemeTone.UNKNOWN:
@@ -182,7 +185,10 @@ def shell_syntax_style(
         else:
             rgb = _SHELL_SPECTRAL_COLORS[tone].get(role)
             if rgb is not None:
-                foreground = best_color(rgb, TerminalColorLevel.TRUECOLOR)
+                foreground = (
+                    readable_color(rgb, background, color_level)
+                    if background is not None else best_color(rgb, color_level)
+                )
 
     return TextStyle(
         foreground=foreground,
@@ -298,18 +304,23 @@ def resolve_terminal_semantic_styles(
     ):
         overlay = (0, 0, 0) if tone is TerminalThemeTone.LIGHT else (255, 255, 255)
         surface_ratio = 0.04 if tone is TerminalThemeTone.LIGHT else 0.12
-        surface_color = best_color(blend_color(overlay, background, surface_ratio), level)
-        selected_surface_color = best_color(
-            blend_color(overlay, background, 0.12),
-            level,
-        )
-        zebra_surface_color = best_color(
-            blend_color(
-                overlay,
-                background,
-                0.04 if tone is TerminalThemeTone.LIGHT else 0.055,
+        known_foregrounds = (
+            *((foreground,) if foreground is not None else ()),
+            *(
+                _rgb_from_hex(color)
+                for color in (accent_color, success_color, failure_color, attention_color, brand_color)
+                if color is not None and color.startswith("#")
             ),
-            level,
+        )
+        surface_color = _surface_background(
+            blend_color(overlay, background, surface_ratio), level, known_foregrounds,
+        )
+        selected_surface_color = _surface_background(
+            blend_color(overlay, background, 0.12), level, known_foregrounds,
+        )
+        zebra_surface_color = _surface_background(
+            blend_color(overlay, background, 0.04 if tone is TerminalThemeTone.LIGHT else 0.055),
+            level, known_foregrounds,
         )
         if foreground is not None:
             separator_color = best_color(
@@ -340,6 +351,26 @@ def resolve_terminal_semantic_styles(
         ),
         zebra_surface=TerminalStyle(background=zebra_surface_color),
     )
+
+
+def _surface_background(
+    candidate: RgbColor,
+    level: TerminalColorLevel,
+    foregrounds: tuple[RgbColor, ...],
+) -> str | None:
+    """使用量化后的表面色检查已知文字；不安全时放弃装饰背景。"""
+    color = best_color(candidate, level)
+    if color is None:
+        return None
+    resolved = _rgb_from_hex(color)
+    if any(contrast_ratio(text, resolved) < 4.5 for text in foregrounds):
+        return None
+    return color
+
+
+def _rgb_from_hex(color: str) -> RgbColor:
+    """解析本模块由色表生成的六位颜色。"""
+    return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
 
 
 def _theme_tone(background: RgbColor | None) -> TerminalThemeTone:

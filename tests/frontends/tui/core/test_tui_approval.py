@@ -1656,3 +1656,26 @@ def _invoke_approval_binding(approval, keys) -> None:
 
 def _line_texts(lines) -> list[str]:
     return ["".join(text for _, text in line) for line in lines]
+
+
+
+@pytest.mark.parametrize("background", ((0, 0, 0), (255, 255, 255), (128, 128, 128)))
+def test_approval_command_tokens_use_readable_spectral_surface_colors(background):
+    from frontends.terminal.palette import contrast_ratio
+    from frontends.terminal.capabilities import TerminalCapabilities, TerminalTheme
+    from frontends.terminal.color_support import TerminalColorLevel, TerminalColorSupport
+    from frontends.terminal.identity import TerminalIdentity, TerminalKind
+
+    capabilities = TerminalCapabilities(
+        identity=TerminalIdentity(TerminalKind.UNKNOWN, "test"),
+        color_support=TerminalColorSupport.fixed(TerminalColorLevel.TRUECOLOR),
+        theme=TerminalTheme(background=background),
+    )
+    style = TuiRuntime(terminal_capabilities=capabilities).screen.application.style
+    card = style.get_attrs_for_style_str("class:approval-card")
+    fill = tuple(int(card.bgcolor[i:i+2], 16) for i in (0, 2, 4)) if len(card.bgcolor) == 6 else background
+    for role in ("head", "flag", "path", "string", "number", "operator"):
+        attrs = style.get_attrs_for_style_str(f"class:approval-command-{role}")
+        color = tuple(int(attrs.color[i:i+2], 16) for i in (0, 2, 4))
+        assert contrast_ratio(color, fill) >= 4.5
+        assert not attrs.dim

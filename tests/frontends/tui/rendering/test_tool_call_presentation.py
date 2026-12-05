@@ -369,3 +369,17 @@ async def test_monochrome_parked_call_preserves_distinct_glyphs_through_backfill
     finally:
         await session.close()
         await runtime.activity.clear()
+
+
+
+def test_output_control_initializes_runtime_before_tool_renderers():
+    from frontends.tui.adapters.output import TuiOutputControl
+
+    runtime = TuiRuntime()
+    output = TuiOutputControl("", runtime=runtime, animate=False)
+    try:
+        assert output.runtime is runtime
+        assert output.computer.output is output
+        assert output.tool_calls.output is output
+    finally:
+        runtime.screen.application.before_render -= output._sync_stream_width

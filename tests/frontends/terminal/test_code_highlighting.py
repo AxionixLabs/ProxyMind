@@ -85,8 +85,8 @@ def test_extensionless_shell_uses_verified_first_line(header) -> None:
         source, path=".githooks/pre-commit", first_line=header, theme=SyntaxTheme.MOCHA,
     )
     assert lines is not None
-    assert next(span for span in lines[0] if span.text == "if").style.foreground == "#CBA6F7"
-    assert any(span.style.foreground == "#A6E3A1" for span in lines[1])
+    assert next(span for span in lines[0] if span.text == "if").style.foreground == "#B5A1EC"
+    assert any(span.style.foreground == "#86D9AE" for span in lines[1])
     assert highlight_code_lines(source, path=".githooks/pre-commit") is None
 
 
@@ -145,12 +145,12 @@ def test_replaced_multiline_string_openers_do_not_cancel_each_other() -> None:
     )))
     inside = next(span for span in block.spans if span.text == "inside")
     keyword = next(span for span in block.spans if span.text == "return")
-    assert inside.style.foreground == "#A6E3A1"
-    assert keyword.style.foreground == "#CBA6F7"
+    assert inside.style.foreground == "#86D9AE"
+    assert keyword.style.foreground == "#B5A1EC"
     assert keyword.style.bold and not keyword.style.dim
     for text, dim in (("old", True), ("new", False)):
         span = next(span for span in block.spans if text in span.text)
-        assert span.style.foreground == "#A6E3A1"
+        assert span.style.foreground == "#86D9AE"
         assert span.style.dim is dim
 
 
@@ -161,7 +161,7 @@ def test_context_uses_new_side_after_multiline_delimiters_are_removed() -> None:
         PatchLineView("remove", '"""', old_line=3),
     )))
     keyword = next(span for span in block.spans if span.text == "return")
-    assert keyword.style.foreground == "#CBA6F7"
+    assert keyword.style.foreground == "#B5A1EC"
     assert keyword.style.bold and not keyword.style.dim
     assert all(span.style.dim for span in block.spans if span.text == '"""')
 
@@ -173,7 +173,7 @@ def test_distant_hunks_do_not_inherit_unseen_multiline_state() -> None:
     )
     assert "⋮" in block.plain_text
     keyword = next(span for span in block.spans if span.text == "return")
-    assert keyword.style.foreground == "#CBA6F7"
+    assert keyword.style.foreground == "#B5A1EC"
 
 
 def test_extensionless_patch_uses_each_sides_own_shebang() -> None:
@@ -187,7 +187,7 @@ def test_extensionless_patch_uses_each_sides_own_shebang() -> None:
     )), path=".githooks/pre-commit")
     for keyword, dim in (("return", True), ("if", False)):
         span = next(span for span in block.spans if span.text == keyword)
-        assert span.style.foreground == "#CBA6F7"
+        assert span.style.foreground == "#B5A1EC"
         assert span.style.dim is dim
 
 
@@ -221,4 +221,29 @@ def test_highlighted_unicode_and_tabs_keep_text_and_empty_continuation_gutter() 
     assert rows[0].startswith("    10 +")
     assert all(row.startswith("        ") for row in rows[1:])
     assert "".join(row[8:] for row in rows) == source.replace("\t", "    ")
-    assert any(span.style.foreground == "#A6E3A1" for span in block.spans)
+    assert any(span.style.foreground == "#86D9AE" for span in block.spans)
+
+
+
+@pytest.mark.parametrize(("theme", "tone"), (
+    (SyntaxTheme.MOCHA, "dark"), (SyntaxTheme.LATTE, "light"),
+))
+def test_code_and_shell_share_spectral_roles(theme, tone):
+    from pygments.token import Token
+    from frontends.terminal.highlighting import code_token_style
+    from frontends.terminal.semantic_styles import (
+        ShellTokenRole, TerminalThemeTone, shell_syntax_style,
+    )
+
+    for token, role in (
+        (Token.Keyword, ShellTokenRole.FLAG),
+        (Token.Name.Function, ShellTokenRole.HEAD),
+        (Token.Name.Variable, ShellTokenRole.VARIABLE),
+        (Token.String, ShellTokenRole.STRING),
+        (Token.Number, ShellTokenRole.NUMBER),
+        (Token.Comment, ShellTokenRole.COMMENT),
+        (Token.Operator, ShellTokenRole.OPERATOR),
+    ):
+        expected = shell_syntax_style(role, tone=TerminalThemeTone(tone))
+        assert code_token_style(token, theme=theme).foreground == expected.foreground
+        assert code_token_style(token, theme=SyntaxTheme.NONE).foreground is None

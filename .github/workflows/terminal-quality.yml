@@ -54,6 +54,10 @@ jobs:
           tests/frontends/terminal/test_tool_presentation.py
           tests/frontends/terminal/test_terminal_semantic_styles.py
           tests/frontends/terminal/test_terminal_palette.py
+          tests/frontends/terminal/test_code_highlighting.py
+          tests/frontends/tui/core/test_tui_approval.py
+          tests/frontends/tui/rendering/test_tui_markdown_streaming.py
+          tests/frontends/tui/rendering/test_tui_backgrounds.py
           tests/frontends/terminal/test_terminal_style_ownership.py
           tests/frontends/tui/core/test_tui_status_frames.py
           tests/frontends/tui/features/test_shell_rendering.py

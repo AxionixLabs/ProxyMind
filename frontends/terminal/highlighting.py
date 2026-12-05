@@ -34,6 +34,11 @@ from metadata import const
 from .capabilities import TerminalCapabilities
 from .color_support import TerminalColorLevel
 from .palette import is_light_color
+from .semantic_styles import (
+    ShellTokenRole,
+    TerminalThemeTone,
+    shell_syntax_style,
+)
 from .styles import PREVIEW_TEXT_STYLE
 
 MAX_HIGHLIGHT_BYTES = 512 * 1024
@@ -74,33 +79,32 @@ class _CodeRole(str, Enum):
     TEXT = "text"
 
 
+# 代码与命令共享光谱色板，词法角色仍由各自的解析器拥有。
+_CODE_SPECTRAL_ROLES: dict[_CodeRole, ShellTokenRole] = {
+    _CodeRole.KEYWORD: ShellTokenRole.FLAG,
+    _CodeRole.FUNCTION: ShellTokenRole.HEAD,
+    _CodeRole.TYPE: ShellTokenRole.VARIABLE,
+    _CodeRole.BUILTIN: ShellTokenRole.HEAD,
+    _CodeRole.VARIABLE: ShellTokenRole.VARIABLE,
+    _CodeRole.TAG: ShellTokenRole.HEAD,
+    _CodeRole.STRING: ShellTokenRole.STRING,
+    _CodeRole.NUMBER: ShellTokenRole.NUMBER,
+    _CodeRole.COMMENT: ShellTokenRole.COMMENT,
+    _CodeRole.OPERATOR: ShellTokenRole.OPERATOR,
+    _CodeRole.TEXT: ShellTokenRole.PATH,
+}
+
 _CODE_COLORS: dict[SyntaxTheme, dict[_CodeRole, str | None]] = {
-    SyntaxTheme.MOCHA: {
-        _CodeRole.KEYWORD: "#CBA6F7",
-        _CodeRole.FUNCTION: "#89B4FA",
-        _CodeRole.TYPE: "#F9E2AF",
-        _CodeRole.BUILTIN: "#F38BA8",
-        _CodeRole.VARIABLE: "#F5E0DC",
-        _CodeRole.TAG: "#89B4FA",
-        _CodeRole.STRING: "#A6E3A1",
-        _CodeRole.NUMBER: "#FAB387",
-        _CodeRole.COMMENT: "#7F849C",
-        _CodeRole.OPERATOR: "#89DCEB",
-        _CodeRole.TEXT: "#CDD6F4",
-    },
-    SyntaxTheme.LATTE: {
-        _CodeRole.KEYWORD: "#8839EF",
-        _CodeRole.FUNCTION: "#1E66F5",
-        _CodeRole.TYPE: "#DF8E1D",
-        _CodeRole.BUILTIN: "#D20F39",
-        _CodeRole.VARIABLE: "#DC8A78",
-        _CodeRole.TAG: "#1E66F5",
-        _CodeRole.STRING: "#40A02B",
-        _CodeRole.NUMBER: "#FE640B",
-        _CodeRole.COMMENT: "#6C6F85",
-        _CodeRole.OPERATOR: "#179299",
-        _CodeRole.TEXT: "#4C4F69",
-    },
+    theme: {
+        role: shell_syntax_style(shell_role, tone=tone).foreground
+        for role, shell_role in _CODE_SPECTRAL_ROLES.items()
+    }
+    for theme, tone in (
+        (SyntaxTheme.MOCHA, TerminalThemeTone.DARK),
+        (SyntaxTheme.LATTE, TerminalThemeTone.LIGHT),
+    )
+}
+_CODE_COLORS.update({
     SyntaxTheme.ANSI: {
         _CodeRole.KEYWORD: "ansimagenta",
         _CodeRole.FUNCTION: "ansicyan",
@@ -114,7 +118,7 @@ _CODE_COLORS: dict[SyntaxTheme, dict[_CodeRole, str | None]] = {
         _CodeRole.OPERATOR: None,
         _CodeRole.TEXT: None,
     },
-}
+})
 
 
 def resolve_syntax_theme(capabilities: TerminalCapabilities) -> SyntaxTheme:

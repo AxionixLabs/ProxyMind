@@ -187,5 +187,35 @@ def test_light_theme_spectral_status_colors_are_distinct():
     assert styles.attention.foreground == "#91540E"
 
 
+@pytest.mark.parametrize("level", (TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256))
+def test_surface_fill_cannot_reduce_known_foreground_below_target(level):
+    background = (0, 0, 0)
+    foreground = (120, 120, 120)
+    styles = resolve_terminal_semantic_styles(
+        TerminalColorSupport.fixed(level), foreground=foreground, background=background,
+    )
+    assert contrast_ratio(foreground, background) >= 4.5
+    assert styles.user_surface.background is None
+    assert styles.approval_surface.background is None
+    assert styles.selected_surface.background is None
+    assert styles.selected_surface.reverse
+
+
+@pytest.mark.parametrize("level", (TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256))
+@pytest.mark.parametrize("background", ((0, 0, 0), (128, 128, 128), (255, 255, 255)))
+def test_retained_surface_fill_preserves_resolved_status_contrast(level, background):
+    styles = resolve_terminal_semantic_styles(
+        TerminalColorSupport.fixed(level), foreground=None, background=background,
+    )
+    for surface in (styles.user_surface, styles.approval_surface, styles.selected_surface, styles.zebra_surface):
+        if surface.background is None:
+            continue
+        fill = tuple(int(surface.background[i:i+2], 16) for i in (1, 3, 5))
+        for style in (styles.accent, styles.success, styles.failure, styles.attention, styles.brand):
+            assert style.foreground is not None
+            color = tuple(int(style.foreground[i:i+2], 16) for i in (1, 3, 5))
+            assert contrast_ratio(color, fill) >= 4.5
+
+
 if __name__ == '__main__':
     pass

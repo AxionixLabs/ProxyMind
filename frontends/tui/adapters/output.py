@@ -82,8 +82,6 @@ class TuiOutputControl(OutputControlPort):
         animate: bool = True,
     ) -> None:
         """绑定持久 TUI 运行时与单轮输出记录。"""
-        self.computer = ComputerPresentation(self)
-        self.tool_calls = ToolCallPresentation(self)
         self.log_file = log_file
         self.runtime = runtime
         if (activity is None) != (surface_context is None):
@@ -91,6 +89,9 @@ class TuiOutputControl(OutputControlPort):
         self.activity = activity
         self.surface_context = surface_context
         self.animate = bool(animate)
+        # 展示适配器读取已绑定的运行时及冻结能力，不依赖半初始化对象。
+        self.computer = ComputerPresentation(self)
+        self.tool_calls = ToolCallPresentation(self)
         self._assistant_visible_sink = assistant_visible
         self._assistant_visible_event: AssistantVisible | None = None
         self.assistant = TuiAssistantStream()

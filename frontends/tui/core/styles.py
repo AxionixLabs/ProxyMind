@@ -29,6 +29,7 @@ from frontends.terminal.palette import (
     blend_color,
 )
 from frontends.terminal.semantic_styles import (
+    ShellTokenRole,
     TerminalSemanticRole,
     TerminalSemanticStyles,
     TerminalStyle,
@@ -37,6 +38,7 @@ from frontends.terminal.semantic_styles import (
     resolve_terminal_semantic_styles,
     semantic_role_for_ansi_color,
     semantic_text_style,
+    shell_syntax_style,
 )
 from metadata import const
 from .hyperlinks import terminal_hyperlink_style
@@ -162,28 +164,47 @@ class _BackgroundlessStyleTransformation(StyleTransformation):
 def _surface_style(semantics: TerminalSemanticStyles) -> BaseStyle:
     """根据已解析语义 token 创建动态表面。"""
 
-    surface_background = semantics.user_surface.background
-    approval_background = semantics.approval_surface.background
-    selected_background = semantics.selected_surface.background
-    zebra_background = semantics.zebra_surface.background
-    if (
-        surface_background is None
-        or approval_background is None
-        or selected_background is None
-        or zebra_background is None
-    ):
-        return Style.from_dict({})
-
-    background = f"bg:{surface_background}"
-
-    styles = {
-        "input-surface": background,
-        "approval-card": f"bg:{approval_background}",
-        "menu-card": background,
-        "resume-picker.row.selected": f"bg:{selected_background}",
-        "resume-picker.row.zebra": f"bg:{zebra_background}",
+    surfaces = {
+        "input-surface": semantics.user_surface,
+        "approval-card": semantics.approval_surface,
+        "menu-card": semantics.user_surface,
+        "resume-picker.row.selected": semantics.selected_surface,
+        "resume-picker.row.zebra": semantics.zebra_surface,
     }
+    return Style.from_dict({
+        name: f"bg:{surface.background}"
+        for name, surface in surfaces.items()
+        if surface.background is not None
+    })
 
+
+def _approval_command_style(
+    semantics: TerminalSemanticStyles, capabilities: TerminalCapabilities,
+) -> BaseStyle:
+    """审批命令使用共享光谱词法，按实际审批表面解析可读前景。"""
+    level = capabilities.color_support.render_level
+    background = capabilities.theme.background
+    if level not in {TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256} or background is None:
+        return Style.from_dict({})
+    if fill := semantics.approval_surface.background:
+        background = (int(fill[1:3], 16), int(fill[3:5], 16), int(fill[5:7], 16))
+    roles = {
+        "approval-command-head": ShellTokenRole.HEAD,
+        "approval-command-flag": ShellTokenRole.FLAG,
+        "approval-command-path": ShellTokenRole.PATH,
+        "approval-command-string": ShellTokenRole.STRING,
+        "approval-command-number": ShellTokenRole.NUMBER,
+        "approval-command-operator": ShellTokenRole.OPERATOR,
+    }
+    styles = {}
+    for name, role in roles.items():
+        style = shell_syntax_style(
+            role, tone=semantics.tone, background=background, color_level=level,
+        )
+        styles[name] = _terminal_text_style(
+            TerminalStyle(foreground=style.foreground, bold=style.bold),
+            "nodim",
+        )
     return Style.from_dict(styles)
 
 
@@ -668,6 +689,7 @@ def build_tui_application_style(
         TUI_APPLICATION_OVERRIDES,
         _surface_style(semantics),
         _terminal_semantic_style(semantics),
+        _approval_command_style(semantics, capabilities),
         _activity_breathing_style(semantics, capabilities),
         _footer_style(semantics, capabilities),
     ]
