@@ -38,3 +38,7 @@ class FrameClock:
         self._index += 1
         self._skip_expired(now)
         return elapsed
+
+
+if __name__ == '__main__':
+    pass

@@ -102,6 +102,7 @@ class TuiOutputControl(OutputControlPort):
         )
         self._stream_render_handle: asyncio.TimerHandle | None = None
         self._stream_resize_handle: asyncio.TimerHandle | None = None
+        self._stream_resize_width: int | None = None
         self._stream_rendered_at: float = 0.0
         self._stream_render_cost_sec: float = 0.0
         self._stream_source_end: int = 0
@@ -189,11 +190,17 @@ class TuiOutputControl(OutputControlPort):
         self.assistant.append(tail)
 
         if render:
-            if self._collect_complete_source_lines():
-                if self.animate:
-                    self._schedule_stream_render()
-                else:
-                    self._reveal_all_stream_rows()
+            self._update_stream_display(tail)
+
+    def _update_stream_display(self, delta: str) -> None:
+        """首帧即时展示，后续完整源码行统一交给已有帧预算解析。"""
+        if self.animate:
+            if "\n" in delta:
+                if self._stream_oldest_pending_at is None:
+                    self._stream_oldest_pending_at = time.monotonic()
+                self._schedule_stream_render()
+        elif self._collect_complete_source_lines():
+            self._reveal_all_stream_rows()
 
     def _schedule_stream_render(self) -> None:
         """立即展示首帧，并把后续增量合并到自适应帧预算。"""
@@ -238,39 +245,42 @@ class TuiOutputControl(OutputControlPort):
         self._schedule_pending_stream_frame(loop)
 
     def _render_stream_frame(self) -> None:
-        """揭示完整显示行并记录本次展示耗时。"""
+        """在一次视觉事务内解析完整源码、揭示显示行并记录总成本。"""
         started_at = time.perf_counter()
 
-        pending = len(self._stream_rows) - self._stream_visible_rows
-        if pending <= 0:
-            return None
+        with self.runtime.screen.visual_update():
+            source_changed = self._collect_complete_source_lines()
+            pending = len(self._stream_rows) - self._stream_visible_rows
+            if pending <= 0 and not source_changed:
+                return None
 
-        now = time.monotonic()
-        oldest_age_sec = (
-            None
-            if self._stream_oldest_pending_at is None
-            else max(0.0, now - self._stream_oldest_pending_at)
-        )
-        decision = self._stream_chunking.decide(
-            StreamQueueSnapshot(
-                pending_rows=pending,
-                oldest_age_sec=oldest_age_sec,
-            ),
-            now=now,
-        )
-        self._stream_visible_rows = min(
-            len(self._stream_rows),
-            self._stream_visible_rows + decision.row_count,
-        )
-        self._render_visible_stream_rows()
+            if pending > 0:
+                now = time.monotonic()
+                oldest_age_sec = (
+                    None
+                    if self._stream_oldest_pending_at is None
+                    else max(0.0, now - self._stream_oldest_pending_at)
+                )
+                decision = self._stream_chunking.decide(
+                    StreamQueueSnapshot(
+                        pending_rows=pending,
+                        oldest_age_sec=oldest_age_sec,
+                    ),
+                    now=now,
+                )
+                self._stream_visible_rows = min(
+                    len(self._stream_rows),
+                    self._stream_visible_rows + decision.row_count,
+                )
+                self._render_visible_stream_rows()
 
-        if self._stream_visible_rows >= len(self._stream_rows):
-            self._stream_oldest_pending_at = None
-            # 队列真正清空时通知策略，避免下次小增量继承追赶模式。
-            self._stream_chunking.decide(
-                StreamQueueSnapshot(pending_rows=0, oldest_age_sec=None),
-                now=time.monotonic(),
-            )
+            if self._stream_visible_rows >= len(self._stream_rows):
+                self._stream_oldest_pending_at = None
+                # 队列真正清空时通知策略，避免小增量继承追赶模式。
+                self._stream_chunking.decide(
+                    StreamQueueSnapshot(pending_rows=0, oldest_age_sec=None),
+                    now=time.monotonic(),
+                )
 
         self._stream_render_cost_sec = max(
             0.0,
@@ -468,9 +478,10 @@ class TuiOutputControl(OutputControlPort):
             self._cancel_stream_resize()
             return None
 
-        handle = self._stream_resize_handle
-        if handle is not None:
-            handle.cancel()
+        # 动画等原因触发的同宽度重绘不得延后已安排的重排。
+        if self._stream_resize_handle is not None and self._stream_resize_width == width:
+            return None
+        self._cancel_stream_resize()
 
         try:
             loop = asyncio.get_running_loop()
@@ -478,6 +489,7 @@ class TuiOutputControl(OutputControlPort):
             self._flush_stream_resize(width)
             return None
 
+        self._stream_resize_width = width
         self._stream_resize_handle = loop.call_later(
             STREAM_RESIZE_DEBOUNCE_SEC,
             self._flush_stream_resize,
@@ -487,16 +499,23 @@ class TuiOutputControl(OutputControlPort):
     def _flush_stream_resize(self, width: int) -> None:
         """在终端尺寸稳定后按最终宽度重排活动 Markdown。"""
         self._stream_resize_handle = None
-        if (
-            self._stream_source_end
-            and width != self._stream_width
-        ):
-            self._rewrap_stream_rows(width)
+        self._stream_resize_width = None
+        if self._final_render_active or self.runtime.turn_output_suppressed:
+            return None
+        current_width = max(1, int(self.terminal_width) - 2)
+        if current_width != width:
+            # 目标已经变化，按最新尺寸重新防抖，不上屏过期布局。
+            self._sync_stream_width(self.runtime.screen.application)
+            return None
+        if self._stream_source_end and width != self._stream_width:
+            with self.runtime.screen.visual_update():
+                self._rewrap_stream_rows(width)
 
     def _cancel_stream_resize(self) -> None:
         """取消等待中的活动 Markdown 尺寸重排。"""
         handle = self._stream_resize_handle
         self._stream_resize_handle = None
+        self._stream_resize_width = None
         if handle is not None:
             handle.cancel()
 
@@ -797,15 +816,8 @@ class TuiOutputControl(OutputControlPort):
 
         self.record_writer.write(text)
 
-        if self.animate:
-            self.assistant.append(text)
-            if self._collect_complete_source_lines():
-                self._schedule_stream_render()
-            return None
-
         self.assistant.append(text)
-        if self._collect_complete_source_lines():
-            self._reveal_all_stream_rows()
+        self._update_stream_display(text)
 
     async def prepare_assistant_output(self) -> None:
         """先提交前段正文和工作分隔线，避免清除下一 Item 的可见性绑定。"""

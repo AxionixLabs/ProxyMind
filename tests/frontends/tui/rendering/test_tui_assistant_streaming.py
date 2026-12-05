@@ -807,6 +807,69 @@ async def test_animated_stream_drains_backlog_without_more_deltas() -> None:
 
 
 @pytest.mark.anyio
+async def test_animated_source_parsing_coalesces_complete_deltas_in_one_frame() -> None:
+    runtime = TuiRuntime()
+    output = TuiOutputControl("", runtime=runtime, animate=True)
+
+    with (
+        patch.object(output, "_stream_render_interval", return_value=60.0),
+        patch.object(output._markdown_stream, "render", wraps=output._markdown_stream.render) as render,
+    ):
+        await output.append_assistant_delta("first\n")
+        assert render.call_count == 1
+        for index in range(30):
+            await output.append_assistant_delta(f"line {index:02d}\n")
+        assert render.call_count == 1
+        assert output._stream_source_end == len("first\n")
+        assert output._stream_render_handle is not None
+
+        output._stream_render_handle.cancel()
+        output._flush_stream_render(asyncio.get_running_loop())
+
+        assert render.call_count == 2
+        assert output._stream_source_end == len(output.assistant.text)
+
+        await output.settle_stream()
+        assert output._stream_render_handle is None
+        assert _document_text(runtime.document).splitlines() == [
+            "• first", *[f"  line {index:02d}" for index in range(30)],
+        ]
+
+
+@pytest.mark.anyio
+async def test_pending_source_is_committed_at_external_boundary() -> None:
+    runtime = TuiRuntime()
+    output = TuiOutputControl("", runtime=runtime, animate=True)
+    with patch.object(output, "_stream_render_interval", return_value=60.0):
+        await output.append_assistant_delta("first\n")
+        await output.append_assistant_delta("second\nthird")
+        assert output._stream_source_end == len("first\n")
+        assert output._stream_render_handle is not None
+        await output.prepare_external_output()
+
+    assert output._stream_render_handle is None
+    assert not output.assistant.active
+    assert runtime.document.blocks[-1].raw_text == "first\nsecond\nthird"
+    assert _document_text(runtime.document) == "• first\n  second\n  third"
+
+
+@pytest.mark.anyio
+async def test_pending_source_does_not_reappear_after_authoritative_replacement() -> None:
+    runtime = TuiRuntime()
+    output = TuiOutputControl("", runtime=runtime, animate=True)
+    with patch.object(output, "_stream_render_interval", return_value=60.0):
+        await output.append_assistant_delta("old\n")
+        await output.append_assistant_delta("queued\n")
+        handle = output._stream_render_handle
+        assert handle is not None
+        await output.replace_assistant_stream("replacement")
+
+    assert handle.cancelled()
+    assert output._stream_render_handle is None
+    assert _document_text(runtime.document) == "• replacement"
+
+
+@pytest.mark.anyio
 async def test_incomplete_animated_line_never_creates_a_transient_block() -> None:
     runtime = TuiRuntime()
     output = TuiOutputControl("", runtime=runtime, animate=True)

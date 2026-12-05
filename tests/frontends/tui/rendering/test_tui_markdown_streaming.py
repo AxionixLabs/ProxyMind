@@ -729,6 +729,8 @@ async def test_streamed_tool_table_never_leaves_a_duplicate_mutable_row(
         await output.append_assistant_delta(line)
         if animate:
             output._cancel_stream_render()
+            # 先消费尚未解析的源码，再按原有断言检查可见尾部。
+            output._render_stream_frame()
             while output._stream_visible_rows < len(output._stream_rows):
                 output._render_stream_frame()
 
@@ -900,3 +902,55 @@ async def test_active_markdown_stream_rerenders_from_source_on_resize() -> None:
                 assert "".join(line[2:] for line in lines) == source
             finally:
                 await runtime.close()
+
+
+@pytest.mark.anyio
+async def test_stream_resize_same_target_does_not_restart_debounce() -> None:
+    runtime = TuiRuntime()
+    runtime.screen._output_size = lambda: (80, 24)
+    output = TuiOutputControl("", runtime=runtime, animate=False)
+    await output.append_assistant_delta("x" * 70 + "\n")
+
+    runtime.screen._output_size = lambda: (40, 24)
+    application = runtime.screen.application
+    output._sync_stream_width(application)
+    first = output._stream_resize_handle
+    assert first is not None
+
+    for _ in range(20):
+        output._sync_stream_width(application)
+        assert output._stream_resize_handle is first
+    assert not first.cancelled()
+
+    runtime.screen._output_size = lambda: (32, 24)
+    output._sync_stream_width(application)
+    second = output._stream_resize_handle
+    assert first.cancelled()
+    assert second is not None and second is not first
+
+    runtime.screen._output_size = lambda: (80, 24)
+    output._sync_stream_width(application)
+    assert second.cancelled()
+    assert output._stream_resize_handle is None
+    assert output._stream_resize_width is None
+
+
+@pytest.mark.anyio
+async def test_stream_resize_ignores_obsolete_width_before_rendering() -> None:
+    runtime = TuiRuntime()
+    runtime.screen._output_size = lambda: (80, 24)
+    output = TuiOutputControl("", runtime=runtime, animate=False)
+    await output.append_assistant_delta("x" * 70 + "\n")
+
+    runtime.screen._output_size = lambda: (32, 24)
+    with patch.object(output, "_rewrap_stream_rows", wraps=output._rewrap_stream_rows) as rewrap:
+        output._flush_stream_resize(38)
+        rewrap.assert_not_called()
+        assert output._stream_resize_width == 30
+        assert output._stream_resize_handle is not None
+
+        output._cancel_stream_resize()
+        output._flush_stream_resize(30)
+        rewrap.assert_called_once_with(30)
+        assert output._stream_width == 30
+        assert output._stream_resize_handle is None
