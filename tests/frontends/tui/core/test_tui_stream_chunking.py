@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 
+import pytest
+
 from frontends.tui.core.stream_chunking import (
+    CATCH_UP_BATCH_ROWS,
+    SEVERE_CATCH_UP_BATCH_ROWS,
     StreamChunkingMode,
     StreamChunkingPolicy,
     StreamQueueSnapshot,
@@ -93,3 +97,38 @@ def test_stream_chunking_reset_clears_cross_stream_hysteresis() -> None:
     assert decision.mode is StreamChunkingMode.CATCH_UP
     assert decision.row_count == 8
     assert decision.entered_catch_up
+
+
+@pytest.mark.parametrize(
+    ("depth", "age", "expected"),
+    [
+        (16, 0.01, 16),
+        (63, 0.01, CATCH_UP_BATCH_ROWS),
+        (64, 0.01, SEVERE_CATCH_UP_BATCH_ROWS),
+        (1024, 0.01, SEVERE_CATCH_UP_BATCH_ROWS),
+        (63, 0.30, 63),
+    ],
+)
+def test_stream_chunking_bounds_each_catch_up_frame(depth, age, expected):
+    decision = StreamChunkingPolicy().decide(_snapshot(depth, age), now=1.0)
+    assert decision.mode is StreamChunkingMode.CATCH_UP
+    assert decision.row_count == expected
+
+
+@pytest.mark.parametrize("depth", [17, 63, 64, 65, 1000, 10000])
+def test_stream_chunking_drains_in_order_without_loss(depth):
+    policy = StreamChunkingPolicy()
+    pending = depth
+    now = 0.0
+    released = []
+    while pending:
+        decision = policy.decide(_snapshot(pending, now), now=now)
+        assert 1 <= decision.row_count <= min(pending, SEVERE_CATCH_UP_BATCH_ROWS)
+        released.extend(range(depth - pending, depth - pending + decision.row_count))
+        pending -= decision.row_count
+        now += 0.05
+
+    assert released == list(range(depth))
+    idle = policy.decide(_snapshot(0, None), now=now)
+    assert idle.mode is StreamChunkingMode.SMOOTH
+    assert policy.decide(_snapshot(1, 0.0), now=now + 0.01).row_count == 1

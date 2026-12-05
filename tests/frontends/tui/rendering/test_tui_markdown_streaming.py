@@ -822,6 +822,33 @@ async def test_stream_animation_catches_up_when_line_queue_is_large() -> None:
 
 
 @pytest.mark.anyio
+async def test_stream_animation_bounds_burst_and_settles_without_content_loss() -> None:
+    runtime = TuiRuntime()
+    output = TuiOutputControl("", runtime=runtime, animate=True)
+    source = "".join(f"line {index:03d}\n" for index in range(140))
+
+    await output.append_assistant_delta(source)
+
+    assert output._stream_visible_rows == 64
+    assert len(output._stream_rows) == 140
+    assert output._stream_render_handle is not None
+    assert _document_text(runtime.document).endswith("  line 063")
+
+    output._cancel_stream_render()
+    output._render_stream_frame()
+    assert output._stream_visible_rows == 128
+
+    await output.settle_stream()
+    assert output._stream_render_handle is None
+    assert output._stream_visible_rows == 140
+    assert output.assistant.text == source
+    assert _document_text(runtime.document).splitlines() == [
+        ("• " if index == 0 else "  ") + f"line {index:03d}"
+        for index in range(140)
+    ]
+
+
+@pytest.mark.anyio
 async def test_stream_animation_catches_up_when_oldest_row_waits_too_long() -> None:
     runtime = TuiRuntime()
     output = TuiOutputControl("", runtime=runtime, animate=True)

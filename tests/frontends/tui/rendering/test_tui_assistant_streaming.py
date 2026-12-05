@@ -1127,6 +1127,33 @@ def test_stream_render_budget_adapts_to_size_and_render_cost() -> None:
     assert output._stream_render_interval() == 1 / 8
 
 
+@pytest.mark.parametrize(
+    ("render_cost", "elapsed", "expected_delay"),
+    [
+        (0.008, 0.008, 0.042),
+        (0.030, 0.030, 1 / 12 - 0.030),
+        (0.150, 0.150, 0.0),
+    ],
+)
+def test_pending_stream_frame_compensates_elapsed_render_time(
+    render_cost, elapsed, expected_delay,
+) -> None:
+    output = TuiOutputControl("", runtime=TuiRuntime(), animate=True)
+    output._stream_rows = [[("", "pending")]]
+    output._stream_rendered_at = 10.0
+    output._stream_render_cost_sec = render_cost
+    loop = Mock()
+    loop.time.return_value = 10.0 + elapsed
+
+    output._schedule_pending_stream_frame(loop)
+    output._schedule_pending_stream_frame(loop)
+
+    loop.call_later.assert_called_once_with(
+        pytest.approx(expected_delay), output._flush_stream_render, loop,
+    )
+    assert output._stream_render_handle is loop.call_later.return_value
+
+
 def test_transcript_prefix_reuses_revision_cache() -> None:
     runtime = TuiRuntime()
     runtime.set_active_renderable(

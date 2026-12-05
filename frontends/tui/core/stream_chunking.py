@@ -13,6 +13,8 @@ EXIT_HOLD_SEC: typing.Final[float] = 0.25
 REENTER_CATCH_UP_HOLD_SEC: typing.Final[float] = 0.25
 SEVERE_QUEUE_DEPTH_ROWS: typing.Final[int] = 64
 SEVERE_OLDEST_AGE_SEC: typing.Final[float] = 0.30
+CATCH_UP_BATCH_ROWS: typing.Final[int] = 16
+SEVERE_CATCH_UP_BATCH_ROWS: typing.Final[int] = 64
 
 
 class StreamChunkingMode(enum.Enum):
@@ -181,11 +183,19 @@ class StreamChunkingPolicy(object):
                 now=float(now),
             )
 
-        row_count = (
-            pending_rows
-            if self._mode is StreamChunkingMode.CATCH_UP
-            else 1
-        )
+        # 即使 provider 瞬间送来大量内容，也只释放一个有界批次；
+        # 下一帧继续追赶，给输入事件和其他终端任务留出调度机会。
+        row_count = 1
+        if self._mode is StreamChunkingMode.CATCH_UP:
+            budget = (
+                SEVERE_CATCH_UP_BATCH_ROWS
+                if self._is_severe(
+                    pending_rows=pending_rows,
+                    oldest_age_sec=oldest_age_sec,
+                )
+                else CATCH_UP_BATCH_ROWS
+            )
+            row_count = min(pending_rows, budget)
         return StreamDrainDecision(
             mode=self._mode,
             row_count=row_count,

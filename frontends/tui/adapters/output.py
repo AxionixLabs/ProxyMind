@@ -209,9 +209,8 @@ class TuiOutputControl(OutputControlPort):
             or elapsed >= interval
         )
         ):
+            self._stream_rendered_at = now
             self._render_stream_frame()
-
-            self._stream_rendered_at = loop.time()
             self._schedule_pending_stream_frame(loop)
             return None
 
@@ -234,9 +233,8 @@ class TuiOutputControl(OutputControlPort):
             self._stream_rendered_at = 0.0
             return None
 
-        self._render_stream_frame()
-
         self._stream_rendered_at = loop.time()
+        self._render_stream_frame()
         self._schedule_pending_stream_frame(loop)
 
     def _render_stream_frame(self) -> None:
@@ -268,6 +266,11 @@ class TuiOutputControl(OutputControlPort):
 
         if self._stream_visible_rows >= len(self._stream_rows):
             self._stream_oldest_pending_at = None
+            # 队列真正清空时通知策略，避免下次小增量继承追赶模式。
+            self._stream_chunking.decide(
+                StreamQueueSnapshot(pending_rows=0, oldest_age_sec=None),
+                now=time.monotonic(),
+            )
 
         self._stream_render_cost_sec = max(
             0.0,
@@ -301,8 +304,14 @@ class TuiOutputControl(OutputControlPort):
         ):
             return None
 
+        # 间隔以帧开始时间为基准，已发生的渲染耗时不重复等待。
+        # 即使已超预算，也通过事件循环调度而非同步补播。
+        delay = max(
+            0.0,
+            self._stream_render_interval() - (loop.time() - self._stream_rendered_at),
+        )
         self._stream_render_handle = loop.call_later(
-            self._stream_render_interval(),
+            delay,
             self._flush_stream_render,
             loop,
         )
@@ -635,11 +644,12 @@ class TuiOutputControl(OutputControlPort):
             max(0, int(visible_rows)),
             len(rows),
         )
-        self._stream_oldest_pending_at = (
-            time.monotonic()
-            if self._stream_visible_rows < len(rows)
-            else None
-        )
+        # 稳定前缀提交不会让仍待展示的旧行重新变成新到达内容。
+        if self._stream_visible_rows < len(rows):
+            if self._stream_oldest_pending_at is None:
+                self._stream_oldest_pending_at = time.monotonic()
+        else:
+            self._stream_oldest_pending_at = None
 
     def _reset_stream_state(self) -> None:
         """清空当前增量渲染和显示行队列。"""
