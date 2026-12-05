@@ -86,7 +86,7 @@ _CODE_SPECTRAL_ROLES: dict[_CodeRole, ShellTokenRole] = {
     _CodeRole.TYPE: ShellTokenRole.VARIABLE,
     _CodeRole.BUILTIN: ShellTokenRole.HEAD,
     _CodeRole.VARIABLE: ShellTokenRole.VARIABLE,
-    _CodeRole.TAG: ShellTokenRole.HEAD,
+    _CodeRole.TAG: ShellTokenRole.VARIABLE,
     _CodeRole.STRING: ShellTokenRole.STRING,
     _CodeRole.NUMBER: ShellTokenRole.NUMBER,
     _CodeRole.COMMENT: ShellTokenRole.COMMENT,

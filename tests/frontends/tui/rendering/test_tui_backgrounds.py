@@ -27,6 +27,7 @@ from frontends.terminal.capabilities import (
     TerminalTheme,
     detect_terminal_capabilities,
 )
+from frontends.terminal.semantic_styles import resolve_terminal_semantic_styles
 from frontends.terminal.color_support import (
     TerminalColorLevel,
     TerminalColorSupport,
@@ -260,10 +261,22 @@ async def test_ide_patch_fallback_keeps_foregrounds_in_final_output(level, backg
         terminal = TerminalScreen(TerminalSize(rows=16, columns=80))
         terminal.feed(stream.getvalue().encode("utf-8"))
         snapshot = terminal.snapshot()
-        for text, color in (("old-pattern/", "red"), ("new-pattern/", "green")):
+        semantics = resolve_terminal_semantic_styles(
+            capabilities.color_support, foreground=None, background=background,
+        )
+        for text, color, semantic in (
+            ("old-pattern/", "red", semantics.failure),
+            ("new-pattern/", "green", semantics.success),
+        ):
             row = next(i for i, line in enumerate(snapshot.visible_lines) if text in line)
             column = snapshot.visible_lines[row].index(text)
-            expected = "default" if level is TerminalColorLevel.NONE else color
+            if level is TerminalColorLevel.NONE:
+                expected = "default"
+            elif level in {TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256}:
+                assert semantic.foreground is not None
+                expected = semantic.foreground.removeprefix("#").lower()
+            else:
+                expected = color
             assert terminal.cell(row, column - 1).foreground == expected
             assert terminal.cell(row, column).foreground == expected
         assert all(
@@ -412,7 +425,7 @@ async def test_patch_canvas_keeps_syntax_colors_when_terminal_width_changes(back
                     assert not attrs.bgcolor
                 observed.append(colors)
             assert observed[0] == observed[1] == observed[2]
-            expected = ["89b4fa", "a6e3a1"] if background == (0, 0, 0) else ["1e66f5", "40a02b"]
+            expected = ["94bff7", "86d9ae"] if background == (0, 0, 0) else ["235294", "1b7044"]
             assert observed[0] == expected
         finally:
             await runtime.close()

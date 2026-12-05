@@ -930,7 +930,11 @@ def test_dark_terminal_uses_cyan_selection_semantics(
     )
     brand = style.get_attrs_for_style_str("class:footer.brand")
 
-    assert selected.color == "ansicyan"
+    assert selected.color == {
+        TerminalColorLevel.TRUECOLOR: "7DE0CD",
+        TerminalColorLevel.ANSI256: "5FD7D7",
+        TerminalColorLevel.ANSI16: "ansicyan",
+    }[level]
     assert selected.bold
     assert brand.color == brand_color
     assert brand.bold
@@ -944,11 +948,11 @@ def test_dark_terminal_uses_cyan_selection_semantics(
     (
         (
             TerminalColorLevel.TRUECOLOR,
-            ("ansicyan", "default", "ansicyan", "ansigreen", "ansiyellow", "ansired", "default"),
+            ("7DE0CD", "default", "7DE0CD", "86D9AE", "E5B978", "F08088", "default"),
         ),
         (
             TerminalColorLevel.ANSI256,
-            ("ansicyan", "default", "ansicyan", "ansigreen", "ansiyellow", "ansired", "default"),
+            ("5FD7D7", "default", "5FD7D7", "87D7AF", "D7AF5F", "FF8787", "default"),
         ),
         (
             TerminalColorLevel.ANSI16,
@@ -1016,7 +1020,7 @@ def test_mcp_semantic_colors_use_readable_light_palette() -> None:
     ).color == "default"
     assert style.get_attrs_for_style_str(
         "class:approval-mcp-destructive"
-    ).color == "ansired"
+    ).color == "A82B3B"
 
 
 @pytest.mark.anyio
@@ -1091,7 +1095,7 @@ def test_shell_actions_use_cyan_semantics_and_process_footer_is_dim() -> None:
     assert process_footer.dim
 
     shell_action = style.get_attrs_for_style_str("class:shell.title.action")
-    assert shell_action.color == "ansicyan"
+    assert shell_action.color == "7DE0CD"
     assert shell_action.bold
     assert not shell_action.dim
 

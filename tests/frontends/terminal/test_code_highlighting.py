@@ -239,6 +239,7 @@ def test_code_and_shell_share_spectral_roles(theme, tone):
         (Token.Keyword, ShellTokenRole.FLAG),
         (Token.Name.Function, ShellTokenRole.HEAD),
         (Token.Name.Variable, ShellTokenRole.VARIABLE),
+        (Token.Name.Tag, ShellTokenRole.VARIABLE),
         (Token.String, ShellTokenRole.STRING),
         (Token.Number, ShellTokenRole.NUMBER),
         (Token.Comment, ShellTokenRole.COMMENT),
