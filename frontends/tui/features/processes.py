@@ -19,6 +19,7 @@ from agent.ports.presentation import (
 )
 from agent.ports.presentation import TextSpan
 from frontends.terminal.text import sanitize_terminal_text
+from frontends.terminal.traces.command_parts import render_command_parts
 from frontends.terminal.renderers.dispatch import (
     render_presentation_raw_view,
     render_presentation_transcript_view,
@@ -40,6 +41,7 @@ from ..core.styles import (
     BODY_STYLE,
     BRIGHT_STYLE,
     fragment_block,
+    prompt_style,
     styled_fragment_block,
 )
 from ..rendering.fragments import clip_text
@@ -922,7 +924,6 @@ def exec_session_user_shell_block(
         dot_glyph = "•"
 
     title_style = "class:shell.title.action"
-    command_style = "class:shell.title.command"
 
     title = "Running" if is_running else "You ran"
 
@@ -940,8 +941,11 @@ def exec_session_user_shell_block(
         ("", " "),
         (title_style, title),
         ("", " "),
-        (command_style, command),
     ]
+    fragments.extend(
+        (prompt_style(span.style), span.text)
+        for span in render_command_parts(command)
+    )
 
     if snapshot_failed:
         output_lines, omitted = [
@@ -987,7 +991,10 @@ def exec_session_user_shell_block(
                 "class:ps.output",
                 "  └ " if first_output_line else "    ",
             ),
-            ("class:ps.output", _clip_inline(line, max(1, width - 4))),
+            (
+                "class:ps.output",
+                clip_text(sanitize_terminal_text(line), width=max(1, width - 4)),
+            ),
         ])
         first_output_line = False
 
