@@ -68,7 +68,8 @@ jobs:
           python -m compileall -q agent protocol frontends infrastructure observability metadata
           python -m pytest tests/test_package_architecture.py tests/architecture -q
       - name: Real terminal rendering acceptance
+        # 避免 pytest prepend 模式将 tests/pty 暴露为标准库同名顶层包。
         run: >-
-          python -m pytest -q
+          python -m pytest --import-mode=importlib -q
           tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_tool_approval_effect_and_shell_states_converge_in_place
           tests/frontends/tui/acceptance/test_pty_tui_colors.py::test_real_tui_color_matrix_preserves_screen_and_business_facts

@@ -271,3 +271,7 @@ def _looks_like_path(word: str, *, dialect: ShellDialect) -> bool:
     if dialect is not ShellDialect.POSIX and "\\" in word:
         return True
     return bool(re.search(r"\.[A-Za-z][A-Za-z0-9_+-]{0,11}$", word))
+
+
+if __name__ == '__main__':
+    pass

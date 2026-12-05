@@ -244,3 +244,7 @@ class ShellLiveMotion:
             measure_width=get_cwidth,
         )
         return "\n" + " " * gutter + label if label else ""
+
+
+if __name__ == '__main__':
+    pass

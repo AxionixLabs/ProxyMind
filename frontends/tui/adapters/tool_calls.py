@@ -53,6 +53,7 @@ class _CallEntry:
     key_label: str
     target: TranscriptBlock | None = None
     transcript: FragmentBlock = field(init=False)
+    transcript_text: str = field(init=False)
     raw: str = field(init=False)
     renderer: WidthBlockRenderer = field(init=False)
     width: int = -1
@@ -65,9 +66,20 @@ class _CallEntry:
     def update(self, snapshot: ToolCallSnapshot) -> None:
         """只在调用事实变化时序列化完整记录。"""
         self.snapshot = snapshot
-        self.transcript = styled_fragment_block(StyledBlock(plain_text=call_transcript(snapshot)))
+        self.transcript_text = call_transcript(snapshot)
+        self.transcript = styled_fragment_block(StyledBlock(plain_text=self.transcript_text))
         self.raw = call_raw_text(snapshot)
-        self.renderer = partial(render_call_fragment, snapshot, key_label=self.key_label)
+        self._reset_display()
+
+    def park(self) -> None:
+        """仅改变等待结果的展示状态，不重新序列化原始调用。"""
+        if self.snapshot.pending and not self.snapshot.awaiting_result:
+            self.snapshot = replace(self.snapshot, awaiting_result=True)
+            self._reset_display()
+
+    def _reset_display(self) -> None:
+        """调用事实或展示阶段变化时失效当前静态布局。"""
+        self.renderer = partial(render_call_fragment, self.snapshot, key_label=self.key_label)
         self.width = -1
         self.display = None
 
@@ -116,8 +128,9 @@ class ToolCallPresentation:
             entry = _CallEntry(ToolCallSnapshot(view), self.output.runtime.keymap.open_transcript_label)
             self._calls[view.call_id] = entry
             self._active = entry
-        self.output.record_presentation_block(call_transcript(ToolCallSnapshot(view)))
-        self._last_frame = None
+        self.output.record_presentation_block(entry.transcript_text)
+        if self._active is entry:
+            self._last_frame = None
         if isinstance(view, GenericToolResultView):
             self._commit(entry)
             self.output.note_work_activity()
@@ -127,18 +140,23 @@ class ToolCallPresentation:
 
     def render(self, phase: float | None, *, tool_id: str = "", reviewing: bool = False) -> bool:
         """只在调用仍待结果时消费当前前景帧；暂停时保持静态标记。"""
+        if self._terminal:
+            return False
         entry = self._active
         runtime = self.output.runtime
         if runtime.turn_output_suppressed:
             # 隐藏旧调用后仍消费它的前景槽，避免备用标题在权威终态前重现。
             return tool_id in self._calls
-        if entry is None:
-            completed = self._calls.get(tool_id)
-            return completed is not None and not completed.snapshot.pending and phase is not None
-        if not entry.snapshot.pending:
-            return False
+        matching = self._calls.get(tool_id)
+        # 已交接的调用由稳定正文表达等待状态；迟到的活动事件不重建副标题。
+        consumed_stable = bool(
+            phase is not None and matching is not None and matching is not entry
+            and (not matching.snapshot.pending or matching.target is not None)
+        )
+        if entry is None or not entry.snapshot.pending:
+            return consumed_stable
         if runtime.document.active_block is not None and runtime.document.active_source is not entry.snapshot.view:
-            return False
+            return consumed_stable
         block = entry.render_at(self.output.terminal_width)
         owns_activity = tool_id == entry.snapshot.view.call_id
         if self.output.animate and self.output.terminal_width >= 4:
@@ -160,7 +178,7 @@ class ToolCallPresentation:
                 display_render_width=self.output.terminal_width,
             )
             self._last_frame = block
-        return owns_activity
+        return owns_activity or consumed_stable
 
     def _commit(self, entry: _CallEntry) -> None:
         """以同一视觉事务更新活动尾部或已经提交的原始位置。"""
@@ -201,20 +219,28 @@ class ToolCallPresentation:
         if self.output.runtime.turn_output_suppressed:
             return
         if self._active is not None:
+            self._active.park()
             self._commit(self._active)
 
     def finish(self, status: str = "") -> None:
         """收束当前会话；没有结果的调用仅标记观察结束。"""
+        if self._terminal:
+            return
         self._terminal = True
-        with self.output.runtime.screen.visual_update():
-            for entry in self._calls.values():
-                if entry.snapshot.pending:
-                    entry.update(replace(
-                        entry.snapshot,
-                        observation_ended="interrupted" if status in {"interrupted", "cancelled"} else "unconfirmed",
-                    ))
-                    self._commit(entry)
-        self.output.runtime.activity.unbind_tool_renderer(self)
+        try:
+            with self.output.runtime.screen.visual_update():
+                for entry in self._calls.values():
+                    if entry.snapshot.pending:
+                        entry.update(replace(
+                            entry.snapshot,
+                            observation_ended="interrupted" if status in {"interrupted", "cancelled"} else "unconfirmed",
+                            awaiting_result=False,
+                        ))
+                        self._commit(entry)
+        finally:
+            self._active = None
+            self._last_frame = None
+            self.output.runtime.activity.unbind_tool_renderer(self)
 
 
 if __name__ == '__main__':

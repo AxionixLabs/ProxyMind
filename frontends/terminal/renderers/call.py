@@ -14,7 +14,12 @@ from agent.ports.presentation import (
     TextStyle,
 )
 from frontends.terminal.text_layout import clip_display_text
-from frontends.terminal.styles import ACTION_TOOL_CALL_STYLE
+from frontends.terminal.styles import (
+    ACTION_TOOL_CALL_STYLE,
+    PREVIEW_STYLE,
+    TOOL_CALLING_DOT_STYLE,
+)
+from frontends.terminal.text import sanitize_terminal_line
 from .tool import (
     render_generic_tool_result_raw_text,
     render_generic_tool_result_transcript_view,
@@ -31,6 +36,7 @@ class ToolCallSnapshot:
 
     view: ToolStartView | GenericToolResultView
     observation_ended: typing.Literal["interrupted", "unconfirmed"] | None = None
+    awaiting_result: bool = False
 
     @property
     def pending(self) -> bool:
@@ -58,6 +64,20 @@ def render_call_snapshot(
             TextSpan(f"\n{detail}", TextStyle(dim=True)),
         ))
     if isinstance(view, ToolStartView):
+        if snapshot.awaiting_result:
+            name = sanitize_terminal_line(view.name, measure_width=measure_width)
+            title = clip_display_text(
+                f"• Awaiting result {name}",
+                width=terminal_width, measure_width=measure_width,
+            )
+            return StyledBlock(
+                plain_text=title,
+                spans=(
+                    TextSpan(title[:1], TOOL_CALLING_DOT_STYLE),
+                    TextSpan(title[1:], PREVIEW_STYLE),
+                ),
+                preserve_spans=True,
+            )
         return render_tool_start_view(view, terminal_width=terminal_width, measure_width=measure_width)
     return render_generic_tool_result_view(view, terminal_width=terminal_width, measure_width=measure_width)
 

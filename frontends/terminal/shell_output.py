@@ -334,3 +334,7 @@ def project_output_row_parts(
                 offset = 0
         result.append(tuple(visible) or (TextSpan(row, base_style),))
     return tuple(result)
+
+
+if __name__ == '__main__':
+    pass

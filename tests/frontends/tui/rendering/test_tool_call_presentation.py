@@ -22,6 +22,7 @@ from agent.ports import (
     ToolStarted,
     TurnTerminal,
 )
+from frontends.terminal.renderers.call import call_transcript
 from frontends.tui.adapters.session import create_tui_output_session
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.core.queued import TuiSubmission
@@ -267,6 +268,74 @@ async def test_tool_title_style_is_stable_before_and_after_presentation(name, ti
         assert renderer is not None
         for width in (40, 120):
             assert renderer(width).fragments[0] == active.fragments[0]
+    finally:
+        await session.close()
+        await runtime.activity.clear()
+
+
+
+@pytest.mark.anyio
+async def test_parked_call_backfill_does_not_republish_current_call():
+    runtime = TuiRuntime()
+    session = create_tui_output_session("", context=CONTEXT, runtime=runtime, animate=False)
+    await session.open()
+    try:
+        await _start(session, "one")
+        with patch("frontends.tui.adapters.tool_calls.call_transcript", wraps=call_transcript) as serialize:
+            await _start(session, "two")
+            assert serialize.call_count == 1
+        assert len(runtime.document.blocks) == 1
+        parked = runtime.document.blocks[0]
+        assert "Awaiting result remote_tool" in _text(parked.display_block)
+        assert '"query": "one"' in _text(parked.transcript_block)
+        assert "Awaiting result" not in parked.raw_text
+        assert "Calling remote_tool" in _text(runtime.document.active_block)
+        before = runtime.document.active_block
+        with patch.object(
+            runtime, "set_active_renderable", wraps=runtime.set_active_renderable,
+        ) as publish:
+            await session.presentation.emit(build_generic_tool_result_view(
+                "remote_tool", "late one", ok=True, call_id="one",
+            ))
+            assert runtime.document.active_block == before
+            publish.assert_not_called()
+        assert len(runtime.document.blocks) == 1
+        assert runtime.document.blocks[0].stable_id == parked.stable_id
+        assert "late one" in _text(runtime.document.blocks[0].display_block)
+        assert "Awaiting result" not in _text(runtime.document.blocks[0].display_block)
+        assert session.control.tool_calls.render(.25, tool_id="one")
+        await session.presentation.emit(build_generic_tool_result_view(
+            "remote_tool", "done two", ok=True, call_id="two",
+        ))
+        assert len(runtime.document.blocks) == 2
+        assert runtime.document.active_block is None
+    finally:
+        await session.close()
+        await runtime.activity.clear()
+
+
+@pytest.mark.anyio
+async def test_terminal_settles_parked_and_active_calls_without_claiming_results():
+    runtime = TuiRuntime()
+    session = create_tui_output_session("", context=CONTEXT, runtime=runtime, animate=False)
+    await session.open()
+    try:
+        await _start(session, "one")
+        await _start(session, "two")
+        await session.activity.emit(TurnTerminal(**SCOPE, status="interrupted"))
+        before = tuple(runtime.document.blocks)
+        assert len(before) == 2
+        for block, call_id in zip(before, ("one", "two"), strict=True):
+            assert "Interrupted remote_tool" in _text(block.display_block)
+            assert "Result unconfirmed" in _text(block.display_block)
+            assert '"query": "' + call_id + '"' in _text(block.transcript_block)
+        session.control.tool_calls.finish("interrupted")
+        assert not session.control.tool_calls.render(.5, tool_id="two")
+        await session.presentation.emit(build_generic_tool_result_view(
+            "remote_tool", "too late", ok=True, call_id="one",
+        ))
+        assert tuple(runtime.document.blocks) == before
+        assert runtime.document.active_block is None
     finally:
         await session.close()
         await runtime.activity.clear()

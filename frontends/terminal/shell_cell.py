@@ -407,3 +407,7 @@ def _take_entries(
         kept.append(entry)
         budget -= len(entry)
     return tuple(kept)
+
+
+if __name__ == '__main__':
+    pass
