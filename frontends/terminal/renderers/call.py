@@ -17,7 +17,8 @@ from frontends.terminal.text_layout import clip_display_text
 from frontends.terminal.styles import (
     ACTION_TOOL_CALL_STYLE,
     PREVIEW_STYLE,
-    TOOL_CALLING_DOT_STYLE,
+    UNCONFIRMED_DOT_STYLE,
+    WAITING_DOT_STYLE,
 )
 from frontends.terminal.text import sanitize_terminal_line
 from .tool import (
@@ -54,12 +55,14 @@ def render_call_snapshot(
     view = snapshot.view
     if snapshot.observation_ended is not None:
         action = "Interrupted" if snapshot.observation_ended == "interrupted" else "Unconfirmed"
+        name = sanitize_terminal_line(view.name, measure_width=measure_width)
         title = clip_display_text(
-            f"• {action} {view.name}", width=terminal_width, measure_width=measure_width,
+            f"• {action} {name}", width=terminal_width, measure_width=measure_width,
         )
         detail = clip_display_text("  └ Result unconfirmed", width=terminal_width, measure_width=measure_width)
         return StyledBlock(plain_text=f"{title}\n{detail}", spans=(
-            TextSpan(title[:2], TextStyle()),
+            TextSpan(title[:1], UNCONFIRMED_DOT_STYLE),
+            TextSpan(title[1:2], TextStyle()),
             TextSpan(title[2:], ACTION_TOOL_CALL_STYLE),
             TextSpan(f"\n{detail}", TextStyle(dim=True)),
         ))
@@ -73,7 +76,7 @@ def render_call_snapshot(
             return StyledBlock(
                 plain_text=title,
                 spans=(
-                    TextSpan(title[:1], TOOL_CALLING_DOT_STYLE),
+                    TextSpan(title[:1], WAITING_DOT_STYLE),
                     TextSpan(title[1:], PREVIEW_STYLE),
                 ),
                 preserve_spans=True,

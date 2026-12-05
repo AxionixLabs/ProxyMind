@@ -26,10 +26,17 @@ from frontends.terminal.color_support import (
     TerminalColorSupport,
 )
 from frontends.terminal.renderers.computer import (
+    ComputerAction,
     computer_action,
     render_computer_activity,
 )
 from frontends.terminal.renderers.dispatch import render_presentation_transcript_view
+from frontends.terminal.styles import (
+    ERROR_DOT_STYLE,
+    SUCCESS_DOT_STYLE,
+    UNCONFIRMED_DOT_STYLE,
+    WAITING_DOT_STYLE,
+)
 
 
 def _context():
@@ -415,3 +422,59 @@ async def test_committed_computer_group_accepts_multiple_results_and_terminal_wi
     finally:
         await session.close()
         await runtime.activity.clear()
+
+
+
+@pytest.mark.parametrize(("actions", "style", "label"), (
+    ((), WAITING_DOT_STYLE, "No computer actions"),
+    ((ComputerAction("one", "observe"),), WAITING_DOT_STYLE, "Awaiting computer results"),
+    ((ComputerAction("one", "observe", ok=True),), SUCCESS_DOT_STYLE, "Used computer"),
+    ((ComputerAction("one", "observe", ok=False),), ERROR_DOT_STYLE, "1 failed"),
+    ((ComputerAction("one", "observe", unresolved="interrupted"),), UNCONFIRMED_DOT_STYLE, "1 interrupted"),
+))
+def test_computer_committed_marker_agrees_with_observed_outcome(actions, style, label):
+    block = render_computer_activity(actions, finished=True, terminal_width=100)
+    assert block.spans[0].style == style
+    assert label in block.plain_text
+
+
+@pytest.mark.anyio
+async def test_computer_handoff_preserves_waiting_until_authoritative_result():
+    runtime = TuiRuntime()
+    session = create_tui_output_session("", context=_context(), runtime=runtime, animate=False)
+    await session.open()
+    try:
+        await _start(session, "one")
+        await _start(session, "two", "click")
+        await session.presentation.emit(ToolStartView("remote_tool", {}, "current"))
+        assert "Awaiting computer results" in _stable(runtime)
+        assert "2 pending" in _stable(runtime)
+        assert "unconfirmed" not in _stable(runtime)
+        assert session.control.computer.render(.5, tool_id="one")
+        active = runtime.document.active_block
+        await session.presentation.emit(_result("one"))
+        assert "1 pending" in _stable(runtime)
+        assert "unconfirmed" not in _stable(runtime)
+        assert runtime.document.active_block == active
+        await session.presentation.emit(_result("two", "click"))
+        assert "Used computer · 2 actions" in _stable(runtime)
+        assert "pending" not in _stable(runtime)
+        assert runtime.document.blocks[0].transcript_stable
+        assert runtime.document.active_block == active
+        assert session.control.computer.render(.5, tool_id="one")
+    finally:
+        await session.close()
+        await runtime.activity.clear()
+
+
+
+def test_parked_computer_group_prioritizes_failure_evidence():
+    block = render_computer_activity(
+        (ComputerAction("one", "observe", ok=False, error="stale_observation"),
+         ComputerAction("two", "click")),
+        finished=True, terminal_width=100,
+    )
+    assert block.spans[0].style == ERROR_DOT_STYLE
+    assert "1 pending" in block.plain_text
+    assert "1 failed" in block.plain_text
+    assert "stale_observation" in block.plain_text

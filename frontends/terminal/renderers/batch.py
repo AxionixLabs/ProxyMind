@@ -18,20 +18,16 @@ from frontends.terminal.text_layout import (
     clip_display_text,
     text_display_width,
 )
-from frontends.terminal.semantic_styles import (
-    TerminalSemanticRole,
-    semantic_text_style,
-)
 from ..styles import (
     ACTION_TOOL_STYLE,
     ERROR_DOT_STYLE,
     PREVIEW_STYLE,
     PREVIEW_TEXT_STYLE,
     SUCCESS_DOT_STYLE,
-    TITLE_STYLE
+    TITLE_STYLE,
+    TOOL_CALLING_DOT_STYLE,
+    WAITING_DOT_STYLE,
 )
-
-BATCH_DOT_STYLE = semantic_text_style(TerminalSemanticRole.ATTENTION, bold=True)
 
 _BATCH_PREVIEW_CALLS = 4
 _BATCH_PREVIEW_ARGUMENTS = 3
@@ -53,7 +49,7 @@ def render_batch_start_view(
         measure_width=measure_width,
     )
     spans = [
-        TextSpan(title[:1], BATCH_DOT_STYLE),
+        TextSpan(title[:1], TOOL_CALLING_DOT_STYLE),
         TextSpan(title[1:], TITLE_STYLE),
     ]
 
@@ -151,7 +147,7 @@ def render_batch_completed_view(
     )
     spans = [
         TextSpan(title[:1], (
-            BATCH_DOT_STYLE if not view.results
+            WAITING_DOT_STYLE if not view.results
             else ERROR_DOT_STYLE if failed else SUCCESS_DOT_STYLE
         )),
         TextSpan(title[1:], TITLE_STYLE),

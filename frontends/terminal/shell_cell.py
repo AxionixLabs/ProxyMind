@@ -12,6 +12,13 @@ from agent.ports.presentation import (
 )
 from frontends.terminal.formatting import format_duration_ms
 from frontends.terminal.highlighting import SyntaxTheme
+from frontends.terminal.styles import (
+    ERROR_DOT_STYLE,
+    SUCCESS_DOT_STYLE,
+    TOOL_CALLING_DOT_STYLE,
+    UNCONFIRMED_DOT_STYLE,
+    WAITING_DOT_STYLE,
+)
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
@@ -180,6 +187,21 @@ def project_shell_receipt(
             else None
         ),
     )
+
+
+def shell_result_marker_style(state: ShellCellState) -> TextStyle:
+    """从进程回执派生轨迹标记，不以工具成功代替进程成功。"""
+    if state is ShellCellState.RUNNING:
+        return TOOL_CALLING_DOT_STYLE
+    if state is ShellCellState.SUCCEEDED:
+        return SUCCESS_DOT_STYLE
+    if state is ShellCellState.FAILED:
+        return ERROR_DOT_STYLE
+    if state in {ShellCellState.INTERRUPTED, ShellCellState.TIMED_OUT}:
+        return UNCONFIRMED_DOT_STYLE
+    if state is ShellCellState.DETACHED:
+        return semantic_text_style(TerminalSemanticRole.ACCENT)
+    return WAITING_DOT_STYLE
 
 
 _RECEIPT_LABELS = {

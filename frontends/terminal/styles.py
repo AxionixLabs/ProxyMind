@@ -34,6 +34,8 @@ TOOL_CALLING_DOT_STYLE = semantic_text_style(
     TerminalSemanticRole.ATTENTION,
     bold=True,
 )
+WAITING_DOT_STYLE = semantic_text_style(TerminalSemanticRole.SECONDARY)
+UNCONFIRMED_DOT_STYLE = semantic_text_style(TerminalSemanticRole.ATTENTION)
 DELTA_ADD_STYLE = semantic_text_style(TerminalSemanticRole.SUCCESS, bold=True)
 DELTA_REMOVE_STYLE = semantic_text_style(TerminalSemanticRole.FAILURE, bold=True)
 ACTION_EDIT_STYLE = semantic_text_style(TerminalSemanticRole.PRIMARY, bold=True)

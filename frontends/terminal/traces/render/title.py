@@ -65,7 +65,7 @@ def render_tool_trace_parts(
     preview_text = preview.screen if isinstance(preview, TracePreview) else _preview_text(preview)
 
     shell_format = preview.shell_format if isinstance(preview, TracePreview) else None
-    if shell_format is not None and isinstance(terminal_width, int) and terminal_width > 0:
+    if isinstance(terminal_width, int) and terminal_width > 0:
         gutter = min(4, terminal_width - 1)
     else:
         gutter = 4
@@ -93,19 +93,19 @@ def render_tool_trace_parts(
             ])
         elif preview_kind == "plain":
             parts.extend([
-                _part("  └ ", PREVIEW_STYLE),
-                *_plain_preview_parts(preview_text, indent_prefix="    ")
+                _part(prefix, PREVIEW_STYLE),
+                *_plain_preview_parts(preview_text, indent_prefix=" " * gutter)
             ])
         elif preview_kind == "terminal_input":
             parts.extend([
-                _part("  └ ", PREVIEW_STYLE),
-                *_terminal_input_parts(preview_text),
+                _part(prefix, PREVIEW_STYLE),
+                *_terminal_input_parts(preview_text, indent_prefix=" " * gutter),
             ])
         else:
-            indent_prefix = "    "
+            indent_prefix = " " * gutter
             parts.extend(
                 [
-                    _part("  └ ", PREVIEW_STYLE),
+                    _part(prefix, PREVIEW_STYLE),
                     *_preview_parts(
                         preview_text,
                         ok=ok,
@@ -149,14 +149,14 @@ def _shell_preview_parts(
     return parts
 
 
-def _terminal_input_parts(preview_text: str) -> list[TextSpan]:
+def _terminal_input_parts(preview_text: str, *, indent_prefix: str = "    ") -> list[TextSpan]:
     """按终端交互样式渲染输入，正文保持默认亮度。"""
     lines = str(preview_text or "").split("\n")
     parts: list[TextSpan] = []
 
     for index, line in enumerate(lines):
         if index:
-            parts.append(_part("\n    ", PREVIEW_STYLE))
+            parts.append(_part("\n" + indent_prefix, PREVIEW_STYLE))
         parts.append(_part(line, None))
 
     return parts

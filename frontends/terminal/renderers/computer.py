@@ -17,6 +17,12 @@ from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
 )
+from frontends.terminal.styles import (
+    ERROR_DOT_STYLE,
+    SUCCESS_DOT_STYLE,
+    UNCONFIRMED_DOT_STYLE,
+    WAITING_DOT_STYLE,
+)
 from frontends.terminal.text import sanitize_terminal_line
 from frontends.terminal.text_layout import clip_display_text
 
@@ -84,16 +90,36 @@ def render_computer_activity(
 ) -> StyledBlock:
     """生成固定两行的桌面操作摘要，完整记录由调用方独立保留。"""
     count = len(actions)
+    if not actions:
+        title = clip_display_text(
+            "• No computer actions", width=max(1, terminal_width or 120),
+            measure_width=measure_width,
+        )
+        return StyledBlock(
+            plain_text=title,
+            spans=(TextSpan(title[:1], WAITING_DOT_STYLE), TextSpan(title[1:], TextStyle(dim=True))),
+        )
     failures = sum(action.ok is False for action in actions)
     unresolved = sum(bool(action.unresolved) for action in actions)
-    label = "Used computer" if finished else "Using computer"
+    pending = sum(action.pending for action in actions)
+    label = (
+        "Awaiting computer results" if finished and pending
+        else "Used computer" if finished else "Using computer"
+    )
     suffix = f" · {count} {'action' if count == 1 else 'actions'}"
     if failures:
         suffix += f" · {failures} failed"
+    if finished and pending:
+        suffix += f" · {pending} pending"
     if unresolved:
         status = "interrupted" if any(action.unresolved == "interrupted" for action in actions) else "unconfirmed"
         suffix += f" · {unresolved} {status}"
-    selected = next((action for action in reversed(actions) if action.pending), None)
+    selected = (
+        next((action for action in reversed(actions) if action.ok is False), None)
+        if finished else None
+    )
+    if selected is None:
+        selected = next((action for action in reversed(actions) if action.pending), None)
     if selected is None:
         selected = next((action for action in reversed(actions) if action.ok is False or action.unresolved), actions[-1])
     labels = _ACTION_LABELS.get(selected.action, ("Computer action", "Computer action finished"))
@@ -104,6 +130,8 @@ def render_computer_activity(
         detail = f"Failed: {labels[0]}" + (f" · {selected.error}" if selected.error else "")
     elif selected.unresolved:
         detail = f"{labels[0]} · result unconfirmed"
+    elif finished and selected.pending:
+        detail += " · awaiting result"
     elif reviewing and not selected.pending:
         detail += " · reviewing result"
     if finished and count > 1 and key_label:
@@ -114,9 +142,16 @@ def render_computer_activity(
     title = clip_display_text(label + suffix, width=max(0, width - 2), measure_width=measure_width)
     detail = clip_display_text(sanitize_terminal_line(detail), width=max(0, width - 4), measure_width=measure_width)
     secondary = TextStyle(dim=True)
+    marker_style = (
+        secondary if not finished
+        else ERROR_DOT_STYLE if failures
+        else WAITING_DOT_STYLE if pending
+        else UNCONFIRMED_DOT_STYLE if unresolved
+        else SUCCESS_DOT_STYLE
+    )
     detail_style = semantic_text_style(TerminalSemanticRole.FAILURE) if selected.ok is False else secondary
     spans = (
-        TextSpan("• ", secondary),
+        TextSpan("• ", marker_style),
         TextSpan(title[:len(label)], TextStyle(bold=True)),
         TextSpan(title[len(label):], secondary),
         TextSpan("\n  └ ", secondary),

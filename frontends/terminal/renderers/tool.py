@@ -36,6 +36,7 @@ from frontends.terminal.text_layout import (
 from frontends.terminal.shell_cell import (
     project_shell_receipt,
     shell_receipt_spans,
+    shell_result_marker_style,
 )
 from frontends.terminal.traces.command_parts import shell_dialect_from_snapshot
 from frontends.terminal.traces.generic import render_generic_tool_result_preview
@@ -222,6 +223,8 @@ def render_native_tool_result_view(
                 tool_ok=view.ok,
                 tool_cost_ms=view.cost_ms,
             )
+            if spans and spans[0].text == "•":
+                spans = (TextSpan("•", shell_result_marker_style(receipt.state)), *spans[1:])
             receipt_spans = shell_receipt_spans(
                 receipt, terminal_width=terminal_width or 120,
                 measure_width=measure_width or text_display_width,

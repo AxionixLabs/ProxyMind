@@ -65,11 +65,14 @@ class _CommittedComputerGroup:
     raw_parts: list[str]
 
 
-def _finished_actions(actions: tuple[ComputerAction, ...], status: str) -> tuple[ComputerAction, ...]:
-    """仅为缺少结果的动作标记观察结束，保留真实执行结果。"""
+def _finished_actions(
+    actions: tuple[ComputerAction, ...], status: str, *, terminal: bool,
+) -> tuple[ComputerAction, ...]:
+    """仅在观察结束或无法配对身份时标记未确认；交接期间仍等待结果。"""
     return tuple(
         replace(action, unresolved="interrupted" if status in {"interrupted", "cancelled"} else "unconfirmed")
-        if action.pending else action for action in actions
+        if action.pending and (terminal or not action.call_id) else action
+        for action in actions
     )
 
 
@@ -167,7 +170,7 @@ class ComputerPresentation:
     def _replace_group(self, group: _CommittedComputerGroup, status: str = "") -> None:
         """更新已提交分组的结果，保留当前动态尾部和既有记录位置。"""
         renderer = partial(
-            render_computer_fragment, _finished_actions(group.actions, status),
+            render_computer_fragment, _finished_actions(group.actions, status, terminal=self._terminal),
             True, self.output.runtime.keymap.open_transcript_label,
         )
         self.output.runtime.replace_stable_renderable(
@@ -180,19 +183,27 @@ class ComputerPresentation:
 
     def render(self, phase: float | None, *, tool_id: str = "", reviewing: bool = False) -> bool:
         """原位更新动作或核对结果的指示符，暂停与回放期间使用静态符号。"""
-        if not self._actions:
+        if self._terminal:
             return False
+        # 已交接或完成的记录拥有稳定标识，不需要迟到的备用活动标题。
+        consumes_parked = bool(
+            phase is not None and tool_id
+            and not any(action.call_id == tool_id for action in self._actions)
+            and (tool_id in self._pending_groups or (tool_id, True) in self._seen)
+        )
+        if not self._actions:
+            return consumes_parked
         runtime = self.output.runtime
         if runtime.turn_output_suppressed:
-            return reviewing or any(action.call_id == tool_id for action in self._actions)
+            return consumes_parked or reviewing or any(action.call_id == tool_id for action in self._actions)
         if runtime.document.active_block is not None and runtime.document.active_source is not self._source:
-            return False
+            return consumes_parked
         pending = any(action.pending for action in self._actions)
         reviewing = reviewing and not pending
         owns_activity = reviewing or any(action.call_id == tool_id for action in self._actions)
         renderer = self._reviewing_renderer if reviewing else self._renderer
         if renderer is None:
-            return False
+            return consumes_parked
         block = renderer(self.output.terminal_width)
         if self.output.animate and self.output.terminal_width >= 4:
             fragments = list(block.fragments)
@@ -207,7 +218,7 @@ class ComputerPresentation:
             and runtime.document.active_transcript_block == self._transcript
             and runtime.document.active_raw_text == self._raw
         ):
-            return owns_activity
+            return owns_activity or consumes_parked
         runtime.set_active_renderable(
             block, kind="operation", transcript_block=self._transcript,
             source=self._source, raw_text=self._raw,
@@ -217,18 +228,22 @@ class ComputerPresentation:
             ), display_render_width=self.output.terminal_width,
         )
         self._last_frame = block
-        return owns_activity
+        return owns_activity or consumes_parked
 
     def finish(self, status: str = "") -> None:
         """封闭整个会话，即使尚无分组或正在等待正文交接也不再接收展示。"""
+        if self._terminal:
+            return
         self._terminal = True
-        with self.output.runtime.screen.visual_update():
-            self._commit_group(status)
-            groups = {group.target.stable_id: group for group in self._pending_groups.values()}
-            for group in groups.values():
-                self._replace_group(group, status)
+        try:
+            with self.output.runtime.screen.visual_update():
+                self._commit_group(status)
+                groups = {group.target.stable_id: group for group in self._pending_groups.values()}
+                for group in groups.values():
+                    self._replace_group(group, status)
+        finally:
             self._pending_groups.clear()
-        self.output.runtime.activity.unbind_tool_renderer(self)
+            self.output.runtime.activity.unbind_tool_renderer(self)
 
     def suspend(self) -> None:
         """提交当前相邻分组，保留会话对后续桌面调用和终态的观察。"""
@@ -239,7 +254,7 @@ class ComputerPresentation:
         if not self._actions:
             return
         runtime = self.output.runtime
-        actions = _finished_actions(self._actions, status)
+        actions = _finished_actions(self._actions, status, terminal=self._terminal)
         renderer = partial(render_computer_fragment, actions, True, runtime.keymap.open_transcript_label)
         with runtime.screen.visual_update():
             if runtime.document.active_source is self._source:

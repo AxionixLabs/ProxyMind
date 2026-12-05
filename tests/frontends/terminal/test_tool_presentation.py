@@ -60,6 +60,8 @@ from frontends.terminal.styles import (
     PREVIEW_STYLE,
     SUCCESS_DOT_STYLE,
     TOOL_CALLING_DOT_STYLE,
+    UNCONFIRMED_DOT_STYLE,
+    WAITING_DOT_STYLE,
 )
 from agent.application.views.builders.tools import (
     build_generic_tool_result_view,
@@ -2004,3 +2006,26 @@ def test_empty_parallel_result_does_not_claim_success() -> None:
     block = render_presentation_view(view)[0]
     assert block.plain_text == "• No tool results"
     assert _span_style(block, "•") != SUCCESS_DOT_STYLE
+
+
+
+@pytest.mark.parametrize(("payload", "ok", "marker"), (
+    ({"status": "exited", "exit_code": 0}, True, SUCCESS_DOT_STYLE),
+    ({"status": "exited", "exit_code": 1}, False, ERROR_DOT_STYLE),
+    ({"status": "exited", "exit_code": 130}, False, UNCONFIRMED_DOT_STYLE),
+    ({"status": "exited"}, True, WAITING_DOT_STYLE),
+))
+def test_shell_trace_marker_agrees_with_process_receipt(payload, ok, marker) -> None:
+    view = build_native_tool_result_view(
+        "shell_command", {"command": "task"}, ok=ok,
+        data={"command": "task", "output_lines": ["ready"], **payload},
+    )
+    block = render_presentation_view(view, terminal_width=80)[0]
+    assert _span_style(block, "•") == marker
+
+
+@pytest.mark.parametrize("width", (1, 2, 3, 4, 5, 8, 12))
+def test_generic_tool_trace_uses_responsive_preview_gutter(width) -> None:
+    view = build_generic_tool_result_view("remote_tool", "first\nsecond", ok=True)
+    block = render_presentation_view(view, terminal_width=width)[0]
+    assert all(text_display_width(line) <= width for line in _rendered_text(block).splitlines())
