@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Mind™ ====
 
+import typing
+from enum import Enum
+
 from agent.ports.presentation import TextStyle
 from .semantic_styles import (
     ShellTokenRole,
@@ -8,6 +11,42 @@ from .semantic_styles import (
     semantic_text_style,
     shell_syntax_style,
 )
+
+from .text_layout import (
+    clip_display_text,
+    text_display_width,
+)
+
+
+class TraceGlyph(str, Enum):
+    """仅定义展示字形，不拥有任何调用或进程状态。"""
+
+    ACTIVE = "•"
+    SUCCESS = "✓"
+    FAILURE = "×"
+    WAITING = "◦"
+    UNCONFIRMED = "!"
+    UNKNOWN = "?"
+    DETACHED = "↗"
+
+
+def trace_glyph(glyph: TraceGlyph, *, monochrome: bool) -> str:
+    """彩色轨迹保持统一圆点，无色轨迹通过字形区分事实。"""
+    return glyph.value if monochrome else TraceGlyph.ACTIVE.value
+
+
+def clip_trace_title(
+    title: str, *, width: int,
+    measure_width: typing.Callable[[str], int] | None = None,
+) -> str:
+    """极窄轨迹标题优先保留一个完整状态字形。"""
+    width_of = measure_width or text_display_width
+    clipped = clip_display_text(title, width=width, measure_width=width_of)
+    if title and title[0] in {glyph.value for glyph in TraceGlyph}:
+        if not clipped.startswith(title[0]) and 0 < width_of(title[0]) <= width:
+            return title[0]
+    return clipped
+
 
 TITLE_STYLE = semantic_text_style(TerminalSemanticRole.PRIMARY, bold=True)
 PREVIEW_STYLE = semantic_text_style(TerminalSemanticRole.SECONDARY)

@@ -2205,3 +2205,60 @@ def test_batch_plain_preview_reuses_normalized_lines_and_preserves_whitespace() 
     assert "└ first  value" in _rendered_text(block)
     assert "  indented" in _rendered_text(block)
     assert "last" in _rendered_text(block)
+
+
+
+@pytest.mark.parametrize(("ok", "status", "glyph"), (
+    (True, "completed", "✓"), (False, "failed", "×"),
+    (False, "declined", "!"), (False, "cancelled", "!"),
+))
+def test_monochrome_generic_outcome_has_distinct_glyph_without_changing_record(ok, status, glyph):
+    view = build_generic_tool_result_view("remote_tool", "observed result", ok=ok, status=status)
+    capabilities = _terminal_capabilities(TerminalColorLevel.NONE, background=(0, 0, 0))
+    for width in (None, 1, 8, 80):
+        block = render_presentation_view(view, terminal_width=width, terminal_capabilities=capabilities)[0]
+        assert _rendered_text(block).startswith(glyph)
+        assert block.plain_text == _rendered_text(block)
+        if width is not None:
+            assert all(text_display_width(line) <= width for line in block.plain_text.splitlines())
+    assert render_presentation_raw_view(view) == ("observed result",)
+    assert render_presentation_transcript_view(view)[0].plain_text.startswith("• Called")
+
+
+@pytest.mark.parametrize(("data", "ok", "glyph"), (
+    ({"status": "running"}, True, "•"),
+    ({"status": "running", "background": True}, True, "↗"),
+    ({"status": "exited", "exit_code": 0}, True, "✓"),
+    ({"status": "exited", "exit_code": 1}, False, "×"),
+    ({"status": "exited", "exit_code": 130}, False, "!"),
+    ({"status": "exited"}, True, "?"),
+))
+def test_monochrome_shell_glyph_uses_receipt_authority(data, ok, glyph):
+    view = build_native_tool_result_view("shell_command", {"command": "test"}, ok=ok, data={
+        "command": "test", "output_lines": ["observed"], **data,
+    })
+    block = render_presentation_view(
+        view, terminal_width=80,
+        terminal_capabilities=_terminal_capabilities(TerminalColorLevel.NONE, background=(0, 0, 0)),
+    )[0]
+    assert _rendered_text(block).startswith(glyph)
+    assert block.plain_text == _rendered_text(block)
+
+
+def test_monochrome_parallel_and_javascript_outcomes_are_distinguishable():
+    capabilities = _terminal_capabilities(TerminalColorLevel.NONE, background=(255, 255, 255))
+    views = (
+        (build_batch_completed_view(()), "?"),
+        (build_batch_completed_view((("remote_tool", True, "ready"),)), "✓"),
+        (build_batch_completed_view((("remote_tool", False, "error"),)), "×"),
+        (build_native_tool_result_view("js_repl", {"code": "read()"}, ok=True, data={"output": "ready"}), "✓"),
+    )
+    for view, glyph in views:
+        block = render_presentation_view(view, terminal_width=80, terminal_capabilities=capabilities)[0]
+        assert _rendered_text(block).startswith(glyph)
+
+
+def test_generic_title_emphasizes_action_not_entire_tool_name():
+    block = render_tool_start_view(build_tool_start_view("remote_tool", {}))
+    assert _span_style(block, "Calling").bold
+    assert not _containing_span_style(block, "remote_tool").bold

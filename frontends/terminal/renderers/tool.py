@@ -34,9 +34,16 @@ from frontends.terminal.text_layout import (
     text_display_width,
 )
 from frontends.terminal.shell_cell import (
+    ShellCellState,
     project_shell_receipt,
     shell_receipt_spans,
     shell_result_marker_style,
+    shell_result_glyph,
+)
+from frontends.terminal.styles import (
+    TraceGlyph,
+    trace_glyph,
+    clip_trace_title,
 )
 from frontends.terminal.traces.command_parts import shell_dialect_from_snapshot
 from frontends.terminal.traces.generic import render_generic_tool_result_preview
@@ -135,6 +142,12 @@ def render_generic_tool_result_view(
         measure_width=measure_width,
     )
     if view.name == "view_image":
+        marker = trace_glyph(
+            TraceGlyph.SUCCESS if view.ok else (
+                TraceGlyph.UNCONFIRMED if view.status in {"declined", "cancelled"} else TraceGlyph.FAILURE
+            ),
+            monochrome=syntax_theme is SyntaxTheme.NONE,
+        )
         detail_spans = render_tool_trace_parts(
             "",
             preview=replace(preview, kind="plain"),
@@ -142,7 +155,8 @@ def render_generic_tool_result_view(
             measure_width=measure_width,
         )
         spans = (
-            TextSpan(title[:2], TextStyle(dim=True)),
+            TextSpan(marker + title[1:2], TextStyle(dim=True)) if title.startswith("•")
+            else TextSpan(title[:2], TextStyle(dim=True)),
             TextSpan(title[2:], TextStyle(bold=True)),
             *((TextSpan("\n"), *detail_spans) if detail_spans else ()),
         )
@@ -155,10 +169,16 @@ def render_generic_tool_result_view(
             measure_width=measure_width,
             syntax_theme=syntax_theme,
         ))
+    if (
+        syntax_theme is SyntaxTheme.NONE and not view.ok
+        and view.status in {"cancelled", "declined"}
+        and spans and spans[0].text == TraceGlyph.FAILURE.value
+    ):
+        spans = (replace(spans[0], text=TraceGlyph.UNCONFIRMED.value), *spans[1:])
     return StyledBlock(
         plain_text=(
             "".join(span.text for span in spans)
-            if isinstance(terminal_width, int) and terminal_width > 0
+            if syntax_theme is SyntaxTheme.NONE or (isinstance(terminal_width, int) and terminal_width > 0)
             else _generic_trace_text(title, preview)
         ),
         spans=spans,
@@ -177,7 +197,8 @@ def render_native_tool_result_view(
     spec = tool_display_spec(view.name)
     if spec.kind is ToolDisplayKind.COMPUTER:
         return (render_computer_activity((computer_action(view),), finished=True,
-                                        terminal_width=terminal_width, measure_width=measure_width),)
+                                        terminal_width=terminal_width, measure_width=measure_width,
+                                        monochrome=syntax_theme is SyntaxTheme.NONE),)
     if spec.kind is ToolDisplayKind.JAVASCRIPT:
         return (render_javascript_result_view(
             view,
@@ -225,15 +246,27 @@ def render_native_tool_result_view(
                 tool_ok=view.ok,
                 tool_cost_ms=view.cost_ms,
             )
-            if spans and spans[0].text == "•":
-                spans = (TextSpan("•", shell_result_marker_style(receipt.state)), *spans[1:])
+            if spans and title.startswith("•"):
+                spans = (TextSpan(
+                    shell_result_glyph(receipt.state, monochrome=syntax_theme is SyntaxTheme.NONE),
+                    shell_result_marker_style(receipt.state),
+                ), *spans[1:])
             receipt_spans = shell_receipt_spans(
                 receipt, terminal_width=terminal_width or 120,
                 measure_width=measure_width or text_display_width,
             )
+        elif spec.kind is ToolDisplayKind.SHELL and syntax_theme is SyntaxTheme.NONE and spans and title.startswith("•"):
+            # 缺少进程回执时不把工具返回成功解释为进程完成。
+            spans = (TextSpan(
+                TraceGlyph.UNKNOWN.value, shell_result_marker_style(ShellCellState.UNKNOWN),
+            ), *spans[1:])
         blocks.append(StyledBlock(
-            plain_text=_coding_trace_text(title, entry.preview) + "".join(
-                span.text for span in receipt_spans
+            plain_text=(
+                "".join(span.text for span in (*spans, *receipt_spans))
+                if syntax_theme is SyntaxTheme.NONE
+                else _coding_trace_text(title, entry.preview) + "".join(
+                    span.text for span in receipt_spans
+                )
             ),
             spans=(*spans, *receipt_spans),
             preserve_spans=True,
@@ -265,7 +298,7 @@ def render_javascript_result_view(
     return StyledBlock(
         plain_text=(
             "".join(span.text for span in spans)
-            if isinstance(terminal_width, int) and terminal_width > 0
+            if syntax_theme is SyntaxTheme.NONE or (isinstance(terminal_width, int) and terminal_width > 0)
             else _coding_trace_text(title, result_preview)
         ),
         spans=spans,
@@ -666,7 +699,7 @@ def _display_title(
     )
     if not isinstance(terminal_width, int) or terminal_width <= 0:
         return text
-    return clip_display_text(
+    return clip_trace_title(
         text,
         width=terminal_width,
         measure_width=width_of,

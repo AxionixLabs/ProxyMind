@@ -246,3 +246,26 @@ def test_user_shell_structured_log_uses_semantic_styles_without_rewriting_text()
     )
     marker = next(style for style, text in block.fragments if text == "[ERROR]")
     assert "terminal.failure" in marker
+
+
+
+@pytest.mark.parametrize(("snapshot", "glyph"), (
+    ({"status": "running"}, "•"),
+    ({"status": "running", "background": True}, "↗"),
+    ({"status": "exited", "exit_code": 0}, "✓"),
+    ({"status": "exited", "exit_code": 1}, "×"),
+    ({"status": "exited", "exit_code": 130}, "!"),
+    ({"status": "exited", "termination_reason": "idle"}, "!"),
+    ({"status": "exited"}, "?"),
+))
+def test_monochrome_manual_shell_marker_matches_receipt(snapshot, glyph):
+    capabilities = TerminalCapabilities(
+        identity=TerminalIdentity(TerminalKind.UNKNOWN, "test"),
+        color_support=TerminalColorSupport.fixed(TerminalColorLevel.NONE),
+    )
+    for width in (1, 8, 80):
+        block = exec_session_user_shell_block(
+            {"command": "task", **snapshot}, terminal_width=width,
+            terminal_capabilities=capabilities,
+        )
+        assert block.fragments[0][1] == glyph

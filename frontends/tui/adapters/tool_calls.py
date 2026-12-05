@@ -16,6 +16,10 @@ from agent.application.views.tools import (
     ToolStartView,
 )
 from agent.ports.presentation import StyledBlock
+from frontends.terminal.highlighting import (
+    SyntaxTheme,
+    resolve_syntax_theme,
+)
 from frontends.terminal.renderers.call import (
     ToolCallSnapshot,
     call_raw_text,
@@ -35,10 +39,13 @@ if typing.TYPE_CHECKING:
     from .output import TuiOutputControl
 
 
-def render_call_fragment(snapshot: ToolCallSnapshot, width: int, *, key_label: str = "") -> FragmentBlock:
+def render_call_fragment(
+    snapshot: ToolCallSnapshot, width: int, *,
+    key_label: str = "", syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
+) -> FragmentBlock:
     """按当前宽度重建单笔调用的显示摘要。"""
     block = render_call_snapshot(
-        snapshot, terminal_width=width, measure_width=get_cwidth,
+        snapshot, terminal_width=width, measure_width=get_cwidth, syntax_theme=syntax_theme,
     )
     if key_label:
         block = with_transcript_hint(block, key_label, terminal_width=width)
@@ -51,6 +58,7 @@ class _CallEntry:
 
     snapshot: ToolCallSnapshot
     key_label: str
+    syntax_theme: SyntaxTheme
     target: TranscriptBlock | None = None
     transcript: FragmentBlock = field(init=False)
     transcript_text: str = field(init=False)
@@ -79,7 +87,10 @@ class _CallEntry:
 
     def _reset_display(self) -> None:
         """调用事实或展示阶段变化时失效当前静态布局。"""
-        self.renderer = partial(render_call_fragment, self.snapshot, key_label=self.key_label)
+        self.renderer = partial(
+            render_call_fragment, self.snapshot, key_label=self.key_label,
+            syntax_theme=self.syntax_theme,
+        )
         self.width = -1
         self.display = None
 
@@ -125,7 +136,10 @@ class ToolCallPresentation:
             await self.output.prepare_active_presentation()
             if self._terminal:
                 return
-            entry = _CallEntry(ToolCallSnapshot(view), self.output.runtime.keymap.open_transcript_label)
+            entry = _CallEntry(
+                ToolCallSnapshot(view), self.output.runtime.keymap.open_transcript_label,
+                resolve_syntax_theme(self.output.runtime.terminal_capabilities),
+            )
             self._calls[view.call_id] = entry
             self._active = entry
         self.output.record_presentation_block(entry.transcript_text)

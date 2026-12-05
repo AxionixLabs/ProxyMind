@@ -33,6 +33,9 @@ from ..styles import (
     TITLE_STYLE,
     TOOL_CALLING_DOT_STYLE,
     WAITING_DOT_STYLE,
+    TraceGlyph,
+    trace_glyph,
+    clip_trace_title,
 )
 
 _BATCH_PREVIEW_CALLS = 4
@@ -144,8 +147,10 @@ def render_batch_completed_view(
     succeeded = sum(result.ok for result in view.results)
     failed = len(view.results) - succeeded
 
+    glyph = TraceGlyph.UNKNOWN if not view.results else TraceGlyph.FAILURE if failed else TraceGlyph.SUCCESS
+    marker = trace_glyph(glyph, monochrome=syntax_theme is SyntaxTheme.NONE)
     title = _display_line(
-        "• Parallel tools completed" if view.results else "• No tool results",
+        f"{marker} Parallel tools completed" if view.results else f"{marker} No tool results",
         prefix="",
         terminal_width=terminal_width,
         measure_width=measure_width,
@@ -397,7 +402,8 @@ def _display_line(
     if not isinstance(terminal_width, int) or terminal_width <= 0:
         return text
 
-    return clip_display_text(
+    clip = clip_display_text if prefix else clip_trace_title
+    return clip(
         text,
         width=max(0, terminal_width - width_of(prefix)),
         measure_width=width_of,

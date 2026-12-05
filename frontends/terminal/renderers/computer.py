@@ -22,6 +22,9 @@ from frontends.terminal.styles import (
     SUCCESS_DOT_STYLE,
     UNCONFIRMED_DOT_STYLE,
     WAITING_DOT_STYLE,
+    TraceGlyph,
+    trace_glyph,
+    clip_trace_title,
 )
 from frontends.terminal.text import sanitize_terminal_line
 from frontends.terminal.text_layout import clip_display_text
@@ -87,12 +90,14 @@ def render_computer_activity(
     measure_width: typing.Callable[[str], int] | None = None,
     key_label: str = "",
     reviewing: bool = False,
+    monochrome: bool = False,
 ) -> StyledBlock:
     """生成固定两行的桌面操作摘要，完整记录由调用方独立保留。"""
     count = len(actions)
     if not actions:
-        title = clip_display_text(
-            "• No computer actions", width=max(1, terminal_width or 120),
+        title = clip_trace_title(
+            f"{trace_glyph(TraceGlyph.UNKNOWN, monochrome=monochrome)} No computer actions",
+            width=max(1, terminal_width or 120),
             measure_width=measure_width,
         )
         return StyledBlock(
@@ -136,9 +141,17 @@ def render_computer_activity(
         detail += " · reviewing result"
     if finished and count > 1 and key_label:
         detail += f" · {key_label} details"
+    glyph = (
+        TraceGlyph.ACTIVE if not finished
+        else TraceGlyph.FAILURE if failures
+        else TraceGlyph.WAITING if pending
+        else TraceGlyph.UNCONFIRMED if unresolved
+        else TraceGlyph.SUCCESS
+    )
+    marker = trace_glyph(glyph, monochrome=monochrome)
     width = max(1, terminal_width or 120)
     if width < 4:
-        return StyledBlock(plain_text=clip_display_text("• " + label, width=width, measure_width=measure_width))
+        return StyledBlock(plain_text=clip_trace_title(marker + " " + label, width=width, measure_width=measure_width))
     title = clip_display_text(label + suffix, width=max(0, width - 2), measure_width=measure_width)
     detail = clip_display_text(sanitize_terminal_line(detail), width=max(0, width - 4), measure_width=measure_width)
     secondary = TextStyle(dim=True)
@@ -151,7 +164,7 @@ def render_computer_activity(
     )
     detail_style = semantic_text_style(TerminalSemanticRole.FAILURE) if selected.ok is False else secondary
     spans = (
-        TextSpan("• ", marker_style),
+        TextSpan(marker + " ", marker_style),
         TextSpan(title[:len(label)], TextStyle(bold=True)),
         TextSpan(title[len(label):], secondary),
         TextSpan("\n  └ ", secondary),

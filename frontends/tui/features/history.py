@@ -34,6 +34,8 @@ from frontends.terminal.capabilities import (
     DEGRADED_TERMINAL_CAPABILITIES,
     TerminalCapabilities
 )
+from frontends.terminal.color_support import TerminalColorLevel
+from frontends.terminal.highlighting import resolve_syntax_theme
 from frontends.terminal.renderers.dispatch import (
     render_presentation_raw_view,
     render_presentation_transcript_view,
@@ -440,7 +442,10 @@ def _computer_history_block(
                 ("interrupted" if interrupted else "unconfirmed") if ok is None else "",
             )
         records.extend(_tool_blocks(entry, terminal_width=width, hyperlinks=hyperlinks, terminal_capabilities=capabilities))
-    renderer = partial(render_computer_fragment, tuple(actions.values()), True, "")
+    renderer = partial(
+        render_computer_fragment, tuple(actions.values()), True, "",
+        monochrome=capabilities.color_support.render_level is TerminalColorLevel.NONE,
+    )
     transcript = "\n\n".join("".join(text for _, text in item.transcript_block.fragments) for item in records)
     raw = "\n\n".join(item.raw_text or "" for item in records)
     return TranscriptBlock(
@@ -641,7 +646,9 @@ def _tool_blocks(
             view,
             ("interrupted" if interrupted else "unconfirmed") if isinstance(view, ToolStartView) else None,
         )
-        renderer = partial(render_call_fragment, snapshot)
+        renderer = partial(
+            render_call_fragment, snapshot, syntax_theme=resolve_syntax_theme(terminal_capabilities),
+        )
         return (TranscriptBlock(
             display_block=renderer(terminal_width), transcript_block=text_block(call_transcript(snapshot)),
             kind="operation", source=entry, raw_text=call_raw_text(snapshot),

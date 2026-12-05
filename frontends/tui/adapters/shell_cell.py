@@ -14,6 +14,7 @@ from frontends.terminal.capabilities import (
     TerminalCapabilities,
 )
 from frontends.terminal.formatting import format_elapsed
+from frontends.terminal.color_support import TerminalColorLevel
 from frontends.terminal.highlighting import resolve_syntax_theme
 from frontends.terminal.shell_cell import (
     ShellCellState,
@@ -21,6 +22,7 @@ from frontends.terminal.shell_cell import (
     ShellRowKind,
     layout_shell_cell,
     project_shell_execution,
+    shell_result_glyph,
 )
 from ..core.models import FragmentBlock
 from ..core.status_frames import (
@@ -108,7 +110,10 @@ def _render_shell_view(
         )
     else:
         dot_style = _MARKER_STYLES[layout.state]
-        dot_glyph = "•"
+        dot_glyph = shell_result_glyph(
+            layout.state,
+            monochrome=terminal_capabilities.color_support.render_level is TerminalColorLevel.NONE,
+        )
 
     fragments: list[tuple[str, str]] = [(dot_style, dot_glyph)]
     if layout.action:

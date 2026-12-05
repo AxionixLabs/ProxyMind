@@ -21,6 +21,8 @@ from frontends.terminal.styles import (
     SUCCESS_DOT_STYLE,
     TOOL_CALLING_DOT_STYLE,
     TITLE_STYLE,
+    TraceGlyph,
+    trace_glyph,
     PREVIEW_STYLE
 )
 from ..command_parts import (
@@ -56,7 +58,13 @@ def title_parts(
             if body.lstrip().startswith("Waited for background terminal")
             else dot_style
         )
-        parts.append(part("•", bullet_style))
+        glyph = (
+            TraceGlyph.ACTIVE if ok is None
+            else TraceGlyph.SUCCESS if ok else TraceGlyph.FAILURE
+        )
+        if body.lstrip().startswith("Waited for background terminal"):
+            glyph = TraceGlyph.ACTIVE
+        parts.append(part(trace_glyph(glyph, monochrome=syntax_theme is SyntaxTheme.NONE), bullet_style))
     elif body.startswith("↳ "):
         parts.append(part("↳ ", PREVIEW_STYLE))
         body = body[2:]
@@ -150,7 +158,8 @@ def _styled_action_body_parts(
             parts.append(part(tail, PREVIEW_STYLE))
         return parts
     if tail:
-        parts.extend(_plain_body_parts(tail, base_style=base_style, part=part))
+        tail_style = TextStyle() if action in {"Calling", "Called"} else base_style
+        parts.extend(_plain_body_parts(tail, base_style=tail_style, part=part))
 
     return parts
 

@@ -339,3 +339,33 @@ async def test_terminal_settles_parked_and_active_calls_without_claiming_results
     finally:
         await session.close()
         await runtime.activity.clear()
+
+
+
+@pytest.mark.anyio
+async def test_monochrome_parked_call_preserves_distinct_glyphs_through_backfill():
+    from frontends.terminal.capabilities import TerminalCapabilities
+    from frontends.terminal.color_support import TerminalColorLevel, TerminalColorSupport
+    from frontends.terminal.identity import TerminalIdentity, TerminalKind
+
+    runtime = TuiRuntime(terminal_capabilities=TerminalCapabilities(
+        identity=TerminalIdentity(TerminalKind.UNKNOWN, "test"),
+        color_support=TerminalColorSupport.fixed(TerminalColorLevel.NONE),
+    ))
+    session = create_tui_output_session("", context=CONTEXT, runtime=runtime, animate=False)
+    await session.open()
+    try:
+        await _start(session, "one")
+        await _start(session, "two")
+        assert _text(runtime.document.blocks[0].display_block).startswith("◦ Awaiting result")
+        assert _text(runtime.document.active_block).startswith("• Calling")
+        await session.presentation.emit(build_generic_tool_result_view(
+            "remote_tool", "done", ok=True, call_id="one",
+        ))
+        assert _text(runtime.document.blocks[0].display_block).startswith("✓ Called")
+        await session.activity.emit(TurnTerminal(**SCOPE, status="interrupted"))
+        assert _text(runtime.document.blocks[1].display_block).startswith("! Interrupted")
+        assert _text(runtime.document.blocks[0].transcript_block).startswith("• Called")
+    finally:
+        await session.close()
+        await runtime.activity.clear()

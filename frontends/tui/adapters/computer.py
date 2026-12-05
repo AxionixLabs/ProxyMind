@@ -19,6 +19,7 @@ from agent.application.views.tools import (
     ToolStartView,
 )
 from agent.ports.presentation import StyledBlock
+from frontends.terminal.color_support import TerminalColorLevel
 from frontends.terminal.renderers.computer import (
     ComputerAction,
     computer_action,
@@ -47,11 +48,12 @@ def render_computer_fragment(
     width: int,
     *,
     reviewing: bool = False,
+    monochrome: bool = False,
 ) -> FragmentBlock:
     """按当前终端宽度渲染不可变桌面操作快照。"""
     return styled_fragment_block(render_computer_activity(
         actions, finished=finished, terminal_width=width,
-        measure_width=get_cwidth, key_label=key_label, reviewing=reviewing,
+        measure_width=get_cwidth, key_label=key_label, reviewing=reviewing, monochrome=monochrome,
     ))
 
 
@@ -86,6 +88,7 @@ class ComputerPresentation:
     def __init__(self, output: "TuiOutputControl") -> None:
         """绑定唯一输出所有者，首次桌面事件才占用动态尾部。"""
         self.output = output
+        self._monochrome = output.runtime.terminal_capabilities.color_support.render_level is TerminalColorLevel.NONE
         self._actions: tuple[ComputerAction, ...] = ()
         self._transcript_parts: list[str] = []
         self._raw_parts: list[str] = []
@@ -136,8 +139,10 @@ class ComputerPresentation:
         if view.call_id:
             self._seen.add(key)
         self._record_view(view)
-        self._renderer = partial(render_computer_fragment, self._actions, False, "")
-        self._reviewing_renderer = partial(render_computer_fragment, self._actions, False, "", reviewing=True)
+        self._renderer = partial(render_computer_fragment, self._actions, False, "", monochrome=self._monochrome)
+        self._reviewing_renderer = partial(
+            render_computer_fragment, self._actions, False, "", reviewing=True, monochrome=self._monochrome,
+        )
         self.render(None)
         self.output.runtime.activity.bind_tool_renderer(self)
         if completed:
@@ -172,6 +177,7 @@ class ComputerPresentation:
         renderer = partial(
             render_computer_fragment, _finished_actions(group.actions, status, terminal=self._terminal),
             True, self.output.runtime.keymap.open_transcript_label,
+            monochrome=self._monochrome,
         )
         self.output.runtime.replace_stable_renderable(
             group.target, renderer(self.output.terminal_width),
@@ -255,7 +261,10 @@ class ComputerPresentation:
             return
         runtime = self.output.runtime
         actions = _finished_actions(self._actions, status, terminal=self._terminal)
-        renderer = partial(render_computer_fragment, actions, True, runtime.keymap.open_transcript_label)
+        renderer = partial(
+            render_computer_fragment, actions, True, runtime.keymap.open_transcript_label,
+            monochrome=self._monochrome,
+        )
         with runtime.screen.visual_update():
             if runtime.document.active_source is self._source:
                 context = self.output.surface_context

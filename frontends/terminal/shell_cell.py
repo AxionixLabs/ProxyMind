@@ -18,6 +18,8 @@ from frontends.terminal.styles import (
     TOOL_CALLING_DOT_STYLE,
     UNCONFIRMED_DOT_STYLE,
     WAITING_DOT_STYLE,
+    TraceGlyph,
+    trace_glyph,
 )
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
@@ -187,6 +189,20 @@ def project_shell_receipt(
             else None
         ),
     )
+
+
+def shell_result_glyph(state: ShellCellState, *, monochrome: bool) -> str:
+    """从既有进程回执映射可辨认的状态字形。"""
+    glyph = {
+        ShellCellState.RUNNING: TraceGlyph.ACTIVE,
+        ShellCellState.SUCCEEDED: TraceGlyph.SUCCESS,
+        ShellCellState.FAILED: TraceGlyph.FAILURE,
+        ShellCellState.INTERRUPTED: TraceGlyph.UNCONFIRMED,
+        ShellCellState.TIMED_OUT: TraceGlyph.UNCONFIRMED,
+        ShellCellState.DETACHED: TraceGlyph.DETACHED,
+        ShellCellState.UNKNOWN: TraceGlyph.UNKNOWN,
+    }[state]
+    return trace_glyph(glyph, monochrome=monochrome)
 
 
 def shell_result_marker_style(state: ShellCellState) -> TextStyle:

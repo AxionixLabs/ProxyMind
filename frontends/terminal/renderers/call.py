@@ -13,12 +13,16 @@ from agent.ports.presentation import (
     TextSpan,
     TextStyle,
 )
+from frontends.terminal.highlighting import SyntaxTheme
 from frontends.terminal.text_layout import clip_display_text
 from frontends.terminal.styles import (
     ACTION_TOOL_CALL_STYLE,
     PREVIEW_STYLE,
     UNCONFIRMED_DOT_STYLE,
     WAITING_DOT_STYLE,
+    TraceGlyph,
+    trace_glyph,
+    clip_trace_title,
 )
 from frontends.terminal.text import sanitize_terminal_line
 from .tool import (
@@ -50,14 +54,16 @@ def render_call_snapshot(
     *,
     terminal_width: int,
     measure_width: typing.Callable[[str], int],
+    syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
 ) -> StyledBlock:
     """渲染同一位置的开始、结果或观察结束摘要。"""
     view = snapshot.view
     if snapshot.observation_ended is not None:
         action = "Interrupted" if snapshot.observation_ended == "interrupted" else "Unconfirmed"
         name = sanitize_terminal_line(view.name, measure_width=measure_width)
-        title = clip_display_text(
-            f"• {action} {name}", width=terminal_width, measure_width=measure_width,
+        marker = trace_glyph(TraceGlyph.UNCONFIRMED, monochrome=syntax_theme is SyntaxTheme.NONE)
+        title = clip_trace_title(
+            f"{marker} {action} {name}", width=terminal_width, measure_width=measure_width,
         )
         detail = clip_display_text("  └ Result unconfirmed", width=terminal_width, measure_width=measure_width)
         return StyledBlock(plain_text=f"{title}\n{detail}", spans=(
@@ -69,8 +75,9 @@ def render_call_snapshot(
     if isinstance(view, ToolStartView):
         if snapshot.awaiting_result:
             name = sanitize_terminal_line(view.name, measure_width=measure_width)
-            title = clip_display_text(
-                f"• Awaiting result {name}",
+            marker = trace_glyph(TraceGlyph.WAITING, monochrome=syntax_theme is SyntaxTheme.NONE)
+            title = clip_trace_title(
+                f"{marker} Awaiting result {name}",
                 width=terminal_width, measure_width=measure_width,
             )
             return StyledBlock(
@@ -81,8 +88,12 @@ def render_call_snapshot(
                 ),
                 preserve_spans=True,
             )
-        return render_tool_start_view(view, terminal_width=terminal_width, measure_width=measure_width)
-    return render_generic_tool_result_view(view, terminal_width=terminal_width, measure_width=measure_width)
+        return render_tool_start_view(
+            view, terminal_width=terminal_width, measure_width=measure_width, syntax_theme=syntax_theme,
+        )
+    return render_generic_tool_result_view(
+        view, terminal_width=terminal_width, measure_width=measure_width, syntax_theme=syntax_theme,
+    )
 
 
 def call_transcript(snapshot: ToolCallSnapshot) -> str:

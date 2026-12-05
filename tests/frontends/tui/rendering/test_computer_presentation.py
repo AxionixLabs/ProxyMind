@@ -478,3 +478,21 @@ def test_parked_computer_group_prioritizes_failure_evidence():
     assert "1 pending" in block.plain_text
     assert "1 failed" in block.plain_text
     assert "stale_observation" in block.plain_text
+
+
+
+@pytest.mark.parametrize(("actions", "finished", "glyph"), (
+    ((), True, "?"),
+    ((ComputerAction("one", "observe"),), False, "•"),
+    ((ComputerAction("one", "observe"),), True, "◦"),
+    ((ComputerAction("one", "observe", ok=True),), True, "✓"),
+    ((ComputerAction("one", "observe", ok=False),), True, "×"),
+    ((ComputerAction("one", "observe", unresolved="interrupted"),), True, "!"),
+))
+def test_monochrome_computer_marker_survives_width_budget(actions, finished, glyph):
+    for width in (1, 8, 80):
+        block = render_computer_activity(
+            actions, finished=finished, monochrome=True, terminal_width=width,
+        )
+        assert block.plain_text.startswith(glyph)
+        assert all(len(line) <= width for line in block.plain_text.splitlines())
