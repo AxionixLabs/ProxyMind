@@ -12,6 +12,10 @@ from frontends.terminal.highlighting import (
     SyntaxTheme,
     code_parts,
 )
+from frontends.terminal.shell_output import (
+    ShellOutputFormat,
+    shell_output_line_parts,
+)
 from frontends.terminal.styles import (
     DELTA_ADD_STYLE,
     DELTA_REMOVE_STYLE,
@@ -70,7 +74,16 @@ def render_tool_trace_parts(
             parts.append(_part("\n", None))
 
         preview_kind = preview.kind if isinstance(preview, TracePreview) else "text"
-        if preview_kind == "plain":
+        shell_format = preview.shell_format if isinstance(preview, TracePreview) else None
+        if shell_format is not None:
+            parts.extend([
+                _part("  └ ", PREVIEW_STYLE),
+                *_shell_preview_parts(
+                    preview_text, output_format=shell_format,
+                    syntax_theme=syntax_theme, ok=ok,
+                ),
+            ])
+        elif preview_kind == "plain":
             parts.extend([
                 _part("  └ ", PREVIEW_STYLE),
                 *_plain_preview_parts(preview_text, indent_prefix="    ")
@@ -94,6 +107,36 @@ def render_tool_trace_parts(
                 ]
             )
 
+    return parts
+
+
+def _shell_preview_parts(
+    preview_text: str,
+    *,
+    output_format: ShellOutputFormat,
+    syntax_theme: SyntaxTheme,
+    ok: bool | None,
+) -> list[TextSpan]:
+    """以折叠前的结构结论着色，普通失败输出保留既有诊断入口。"""
+    parts: list[TextSpan] = []
+    for index, line in enumerate(preview_text.split("\n")):
+        if index:
+            parts.append(_part("\n    ", PREVIEW_STYLE))
+        styled = shell_output_line_parts(
+            line, output_format=output_format, theme=syntax_theme,
+            base_style=PREVIEW_TEXT_STYLE,
+        )
+        if (
+            ok is False and output_format is ShellOutputFormat.TEXT
+            and styled == (TextSpan(line, PREVIEW_TEXT_STYLE),)
+        ):
+            # 保留既有失败预览的路径、行号与诊断契约。
+            fallback, _ = _preview_line_parts(
+                line, ok=ok, syntax_theme=syntax_theme,
+            )
+            parts.extend(fallback)
+            continue
+        parts.extend(styled)
     return parts
 
 

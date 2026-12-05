@@ -7,6 +7,11 @@ from frontends.terminal.text import (
     sanitize_terminal_line,
     sanitize_terminal_text,
 )
+from frontends.terminal.shell_output import (
+    ShellOutputFormat,
+    detect_shell_output,
+    evidence_preview_lines,
+)
 from .models import TracePreview
 
 MISSING = object()
@@ -105,21 +110,30 @@ def _plain_trace_preview_from_lines(lines: list[str]) -> TracePreview:
 def _shell_trace_preview_from_lines(
     lines: list[str],
     *,
-    kind: str = "text"
+    kind: str = "text",
+    complete: bool = True,
 ) -> TracePreview:
-    """生成 Shell 输出的头尾折叠预览。"""
-    full, _ = _format_middle_preview_lines(lines, max_lines=MAX_PREVIEW_LINES)
+    """识别完整输出结构并优先保留可能被折叠的明确异常证据。"""
+    output_format = detect_shell_output(lines) if complete else ShellOutputFormat.TEXT
 
-    screen, omitted = _format_middle_preview_lines(
-        lines,
-        max_lines=SCREEN_PREVIEW_LINES,
-    )
+    def preview(limit: int) -> tuple[str, int]:
+        evidence = evidence_preview_lines(
+            lines, limit=limit, output_format=output_format,
+        )
+        if evidence is not None:
+            rows, omitted = evidence
+            return "\n".join(_short_line(row, MAX_PREVIEW_WIDTH) for row in rows), omitted
+        return _format_middle_preview_lines(lines, max_lines=limit)
+
+    full, _ = preview(MAX_PREVIEW_LINES)
+    screen, omitted = preview(SCREEN_PREVIEW_LINES)
 
     return TracePreview(
         full=full,
         screen=screen,
         omitted_lines=omitted,
         kind=kind,
+        shell_format=output_format,
     )
 
 

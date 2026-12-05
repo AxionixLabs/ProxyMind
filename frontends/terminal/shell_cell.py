@@ -6,12 +6,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 
-from agent.ports.presentation import TextSpan
+from agent.ports.presentation import (
+    TextSpan,
+    TextStyle,
+)
 from frontends.terminal.formatting import format_duration_ms
 from frontends.terminal.highlighting import SyntaxTheme
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
+)
+from frontends.terminal.shell_output import (
+    ShellOutputFormat,
+    detect_shell_output,
+    project_output_row_parts,
 )
 from frontends.terminal.text import (
     sanitize_terminal_line,
@@ -77,6 +85,7 @@ class ShellOutputRow:
     """保存一条有界显示行及其语义。"""
     text: str
     kind: ShellRowKind = ShellRowKind.OUTPUT
+    spans: tuple[TextSpan, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,6 +273,7 @@ def layout_shell_cell(
     else:
         rows, omitted = _output_rows(
             view, width=body_width, limit=limit, measure_width=measure_width,
+            syntax_theme=syntax_theme,
         )
 
     return ShellCellLayout(
@@ -290,6 +300,7 @@ def _output_rows(
     width: int,
     limit: int,
     measure_width: typing.Callable[[str], int],
+    syntax_theme: SyntaxTheme,
 ) -> tuple[tuple[ShellOutputRow, ...], int]:
     """保留首尾完整逻辑行，省略提示同样占用显示行预算。"""
     def wrap(line: str) -> tuple[str, ...]:
@@ -323,10 +334,19 @@ def _output_rows(
     head_count = min(limit, len(lines))
     tail_count = min(limit, len(lines) - head_count)
     selected = lines[:head_count] + (lines[-tail_count:] if tail_count else ())
-    entries = tuple(wrap(line) for line in selected)
+    output_format = (
+        detect_shell_output(lines)
+        if not view.dropped_lines else ShellOutputFormat.TEXT
+    )
+    entries = tuple(
+        _styled_output_entry(
+            line, width=width, limit=limit, measure_width=measure_width,
+            output_format=output_format, syntax_theme=syntax_theme,
+        ) for line in selected
+    )
     all_rows = sum(len(entry) for entry in entries)
     if total == len(entries) and all_rows <= limit:
-        return tuple(ShellOutputRow(line) for entry in entries for line in entry), 0
+        return tuple(row for entry in entries for row in entry), 0
 
     # 先按最大省略数保留提示空间，避免位数变化突破行预算。
     reserve = len(marker(total, limit))
@@ -343,19 +363,44 @@ def _output_rows(
 
     omitted = total - len(head) - len(tail)
     rows = (
-        *(ShellOutputRow(line) for entry in head for line in entry),
+        *(row for entry in head for row in entry),
         *(ShellOutputRow(line, ShellRowKind.OMITTED) for line in marker(omitted, reserve)),
-        *(ShellOutputRow(line) for entry in tail for line in entry),
+        *(row for entry in tail for row in entry),
     )
     return rows, omitted
 
 
+def _styled_output_entry(
+    source: str,
+    *,
+    width: int,
+    limit: int,
+    measure_width: typing.Callable[[str], int],
+    output_format: ShellOutputFormat,
+    syntax_theme: SyntaxTheme,
+) -> tuple[ShellOutputRow, ...]:
+    """先识别逻辑行，再沿现有有界折行投影样式。"""
+    text = sanitize_terminal_text(source).replace("\n", " ")
+    rows = wrap_display_text(
+        text, width=width, measure_width=measure_width, max_rows=limit + 1,
+    )
+    base = TextStyle()
+    styled = project_output_row_parts(
+        text, rows, output_format=output_format, theme=syntax_theme,
+        base_style=base,
+    )
+    return tuple(
+        ShellOutputRow(row, spans=parts if any(p.style != base for p in parts) else ())
+        for row, parts in zip(rows, styled, strict=True)
+    )
+
+
 def _take_entries(
-    entries: tuple[tuple[str, ...], ...],
+    entries: tuple[tuple[ShellOutputRow, ...], ...],
     budget: int,
-) -> tuple[tuple[str, ...], ...]:
+) -> tuple[tuple[ShellOutputRow, ...], ...]:
     """在显示行预算内获取连续且完整的逻辑行。"""
-    kept: list[tuple[str, ...]] = []
+    kept: list[tuple[ShellOutputRow, ...]] = []
     for entry in entries:
         if len(entry) > budget:
             break

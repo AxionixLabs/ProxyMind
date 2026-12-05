@@ -174,6 +174,12 @@ def render_tool_result_preview(
         return _shell_trace_preview_from_lines(
             lines,
             kind="text" if is_error else "plain",
+            complete=not any(
+                data.get(key) for key in (
+                    "truncated", "output_truncated", "stdout_truncated",
+                    "stderr_truncated", "output_lines_dropped",
+                )
+            ),
         )
 
     if kind is ToolDisplayKind.JAVASCRIPT:

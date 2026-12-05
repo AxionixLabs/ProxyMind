@@ -3,6 +3,8 @@
 
 from dataclasses import dataclass
 
+from frontends.terminal.shell_output import ShellOutputFormat
+
 
 @dataclass(frozen=True, slots=True)
 class TracePreview:
@@ -12,6 +14,7 @@ class TracePreview:
     screen: str = ""
     omitted_lines: int = 0
     kind: str = "text"
+    shell_format: ShellOutputFormat | None = None
 
 
 @dataclass(frozen=True, slots=True)

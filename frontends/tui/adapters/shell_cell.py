@@ -101,8 +101,14 @@ def exec_session_user_shell_block(
         fragments.extend([
             ("", "\n"),
             ("class:ps.output", gutter),
-            (_ROW_STYLES[row.kind], row.text),
         ])
+        if row.spans:
+            fragments.extend(
+                (prompt_style(span.style) or _ROW_STYLES[row.kind], span.text)
+                for span in row.spans
+            )
+        else:
+            fragments.append((_ROW_STYLES[row.kind], row.text))
 
     fragments.extend(
         (prompt_style(span.style), span.text) for span in layout.receipt_spans

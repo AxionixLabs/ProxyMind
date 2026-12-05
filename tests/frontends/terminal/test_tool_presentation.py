@@ -1915,3 +1915,29 @@ def test_shell_running_result_never_shows_a_success_receipt() -> None:
     transcript = render_presentation_transcript_view(view)[0]
     assert "✓" not in transcript.plain_text
     assert "100ms" not in transcript.plain_text
+
+
+
+def test_shell_json_output_preserves_raw_and_styles_keys() -> None:
+    output = '{"count": 2, "name": "ready"}'
+    view = build_native_tool_result_view(
+        "shell_command", {"command": "task"}, ok=True,
+        data={"command": "task", "output_lines": [output]},
+    )
+    block = render_presentation_view(view, terminal_width=80)[0]
+    assert output in _rendered_text(block)
+    assert _span_style(block, '"count"') != _span_style(block, '"ready"')
+    assert render_presentation_raw_view(view) == ("task\n" + output,)
+
+
+
+def test_shell_preview_retains_middle_failure_evidence() -> None:
+    lines = ["begin", "setup", "work", "[ERROR] timeout", "retry", "cleanup", "done"]
+    view = build_native_tool_result_view(
+        "shell_command", {"command": "task"}, ok=True,
+        data={"command": "task", "output_lines": lines},
+    )
+    display = _rendered_text(render_presentation_view(view, terminal_width=80)[0])
+    assert display.index("begin") < display.index("[ERROR] timeout") < display.index("done")
+    assert display.count("… +2 lines") == 2
+    assert render_presentation_raw_view(view) == ("task\n" + "\n".join(lines),)

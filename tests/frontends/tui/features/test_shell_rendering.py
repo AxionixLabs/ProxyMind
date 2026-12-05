@@ -230,3 +230,16 @@ def test_live_motion_does_not_move_clock_backwards_on_delayed_sample() -> None:
     )
     assert delayed is None
     assert motion.published_block.fragments[-1][1].endswith("5.0s")
+
+
+
+def test_user_shell_structured_log_uses_semantic_styles_without_rewriting_text() -> None:
+    block = exec_session_user_shell_block(
+        {"command": "task", "status": "running", "output_lines": ["[ERROR] failed", "ordinary error count is zero"]},
+        terminal_width=80,
+    )
+    assert "".join(text for _, text in block.fragments) == (
+        "• Running task\n  └ [ERROR] failed\n    ordinary error count is zero"
+    )
+    marker = next(style for style, text in block.fragments if text == "[ERROR]")
+    assert "terminal.failure" in marker
