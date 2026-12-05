@@ -1980,10 +1980,15 @@ class TuiRuntime(object):
         loop = application.loop
         if not application.is_running or loop is None or loop.is_closed():
             return
-        call_soon_threadsafe(
-            self._refresh_file_search_results,
-            loop=loop,
-        )
+        try:
+            call_soon_threadsafe(
+                self._refresh_file_search_results,
+                loop=loop,
+            )
+        except RuntimeError:
+            # Ctrl+C 关闭 Application 的同时，文件搜索线程可能刚好完成。
+            # `is_closed()` 检查与跨线程投递之间存在不可避免的竞态。
+            return None
 
     def _refresh_file_search_results(self) -> None:
         """在 TUI 线程应用最新文件搜索快照。"""

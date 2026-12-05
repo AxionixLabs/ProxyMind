@@ -31,6 +31,20 @@ async def _wait_until(predicate: typing.Callable[[], bool]) -> None:
 
 
 @pytest.mark.anyio
+async def test_file_search_refresh_ignores_loop_close_race() -> None:
+    runtime = TuiRuntime(input_obj=None, output_obj=DummyOutput())
+    await runtime.open()
+    try:
+        with patch(
+            "frontends.tui.core.runtime.call_soon_threadsafe",
+            side_effect=RuntimeError("Event loop is closed"),
+        ):
+            runtime._schedule_file_search_refresh()
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "cpr_response", ["disabled", "received", "delayed", "missing"],
 )
