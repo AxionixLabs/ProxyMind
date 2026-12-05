@@ -83,12 +83,18 @@ def allocate_auxiliary_pane_layout(
     natural_process = max(0, int(natural_process_status_height))
     natural_queued = max(0, int(natural_queued_height))
 
-    status_height = min(natural_status, remaining_height)
-    remaining_height -= status_height
-    process_status_height = min(natural_process, remaining_height)
-    remaining_height -= process_status_height
-    queued_height = min(natural_queued, remaining_height)
-    remaining_height -= queued_height
+    # 先为每个存在的表面保留一个入口，再分配详情。
+    natural_heights = (natural_status, natural_process, natural_queued)
+    heights = [0, 0, 0]
+    for index, natural in enumerate(natural_heights):
+        if remaining_height and natural:
+            heights[index] = 1
+            remaining_height -= 1
+    for index, natural in enumerate(natural_heights):
+        extra = min(natural - heights[index], remaining_height)
+        heights[index] += extra
+        remaining_height -= extra
+    status_height, process_status_height, queued_height = heights
     interaction_gap_height = int(
         natural_queued == 0
         and bool(natural_status or natural_process)
@@ -162,10 +168,12 @@ def measure_overlay_layout(
 ) -> OverlayLayout:
     """计算单行标题 overlay 的正文和 footer 高度。"""
     height = max(0, int(total_height))
-    header_height = min(1, height)
+    # 阅读表面至少保留一行正文；极短窗口先收缩装饰。
+    minimum_content = min(1, height)
+    header_height = min(1, height - minimum_content)
     footer_height = min(
         max(0, int(footer_max_height)),
-        max(0, height - header_height),
+        height - header_height - minimum_content,
     )
     return OverlayLayout(
         header_height=header_height,

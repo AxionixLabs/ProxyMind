@@ -151,7 +151,9 @@ class TuiQueuedMessages(object):
         if not self._items:
             return []
 
-        row_limit = max(1, int(max_rows))
+        row_limit = max(0, int(max_rows))
+        if not row_limit:
+            return []
 
         lines: list[FormattedText] = [_queue_title(width)]
 
@@ -251,7 +253,9 @@ class TuiRejectedSteers(object):
         if not items:
             return []
 
-        row_limit = max(1, int(max_rows))
+        row_limit = max(0, int(max_rows))
+        if not row_limit:
+            return []
         lines: list[FormattedText] = [_rejected_steer_title(width)]
         lines.extend(_submission_lines(
             items,
@@ -460,7 +464,9 @@ class TuiPendingSteers(object):
         if not self.active:
             return []
 
-        row_limit = max(1, int(max_rows))
+        row_limit = max(0, int(max_rows))
+        if not row_limit:
+            return []
 
         lines: list[FormattedText] = []
 

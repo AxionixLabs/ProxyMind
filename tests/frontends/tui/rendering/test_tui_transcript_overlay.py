@@ -787,9 +787,10 @@ async def test_transcript_screen_supports_codex_pager_keys() -> None:
 
 
 @pytest.mark.anyio
-async def test_transcript_screen_uses_compact_chrome_in_short_terminal() -> None:
+@pytest.mark.parametrize("rows", (3, 6))
+async def test_transcript_screen_uses_compact_chrome_in_short_terminal(rows) -> None:
     with create_pipe_input() as pipe_input:
-        output = _AlternateScreenOutput(columns=20, rows=6)
+        output = _AlternateScreenOutput(columns=20, rows=rows)
         runtime = TuiRuntime(input_obj=pipe_input, output_obj=output)
         runtime.append_block(
             _block("compact"),
@@ -802,7 +803,7 @@ async def test_transcript_screen_uses_compact_chrome_in_short_terminal() -> None
             for _ in range(100):
                 await asyncio.sleep(0.01)
                 screen = runtime.screen.application.renderer.last_rendered_screen
-                if output.enter_count and screen is not None and screen.height == 6:
+                if output.enter_count and screen is not None and screen.height == rows:
                     break
 
             screen = runtime.screen.application.renderer.last_rendered_screen
@@ -812,7 +813,7 @@ async def test_transcript_screen_uses_compact_chrome_in_short_terminal() -> None
                     screen.data_buffer[row][column].char
                     for column in range(20)
                 )
-                for row in range(6)
+                for row in range(rows)
             )
             assert "full output" in rendered_text
             assert output.enter_count == 1

@@ -11,6 +11,7 @@ from frontends.tui.rendering.screen.layout import (
     allocate_auxiliary_pane_layout,
     allocate_menu_view_layout,
     measure_composer_layout,
+    measure_overlay_layout,
 )
 
 
@@ -74,3 +75,35 @@ def test_normal_window_preserves_existing_spatial_rhythm() -> None:
         natural_process_status_height=1, natural_queued_height=0,
     )
     assert auxiliary.interaction_gap_height == 1
+
+
+
+def test_auxiliary_budget_reserves_visible_entry_for_each_surface() -> None:
+    for available, composer, status, process, queued in product(
+        range(25), (0, 1, 5, 30), (0, 1, 5), (0, 1, 2), (0, 1, 7),
+    ):
+        layout = allocate_auxiliary_pane_layout(
+            available_height=available, composer_height=composer,
+            natural_status_height=status, natural_process_status_height=process,
+            natural_queued_height=queued,
+        )
+        remaining = max(0, available - composer)
+        heights = (layout.status_height, layout.process_status_height, layout.queued_height)
+        naturals = (status, process, queued)
+        assert sum(heights) + layout.interaction_gap_height <= remaining
+        assert all(0 <= actual <= natural for actual, natural in zip(heights, naturals, strict=True))
+        if remaining >= sum(bool(natural) for natural in naturals):
+            assert all(actual >= min(1, natural) for actual, natural in zip(heights, naturals, strict=True))
+        if remaining >= sum(naturals):
+            assert heights == naturals
+
+
+def test_overlay_preserves_reader_focus_at_every_height() -> None:
+    for height, footer in product(range(25), (0, 1, 4, 30)):
+        layout = measure_overlay_layout(total_height=height, footer_max_height=footer)
+        assert layout.total_height == height
+        assert layout.content_height >= min(1, height)
+        assert 0 <= layout.header_height <= 1
+        assert 0 <= layout.footer_height <= footer
+    normal = measure_overlay_layout(total_height=24, footer_max_height=4)
+    assert (normal.header_height, normal.content_height, normal.footer_height) == (1, 19, 4)

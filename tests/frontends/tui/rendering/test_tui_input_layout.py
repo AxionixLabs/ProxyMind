@@ -2408,3 +2408,31 @@ async def test_approval_replaces_composer_after_query_enters_scrollback(
             runtime.set_execution_active(False)
             await runtime.activity.clear()
             await runtime.close()
+
+
+
+@pytest.mark.anyio
+async def test_compact_queue_does_not_spend_only_visible_row_on_spacing() -> None:
+    with create_pipe_input() as pipe_input:
+        runtime = TuiRuntime(input_obj=pipe_input, output_obj=DummyOutput())
+        with patch.object(
+            runtime.screen.application.output, "get_size",
+            return_value=Size(rows=7, columns=80),
+        ):
+            await runtime.open()
+            try:
+                runtime.set_execution_active(True)
+                runtime.screen.set_activity_renderable(_block("• Thinking"))
+                runtime.defer_submission(TuiSubmission(
+                    value="queued input", editable_text="queued input", paste_store={},
+                ))
+                frame = await _render_next_frame(runtime)
+                pane = runtime.screen._bottom_pane_layout()
+                assert pane.queued_height == 1
+                assert pane.status_height == 1
+                assert "Queued follow-up inputs" in _rendered_screen_text(frame)
+                assert runtime.screen.input.window in frame.visible_windows_to_write_positions
+                assert pane.total_height <= 7
+            finally:
+                runtime.set_execution_active(False)
+                await runtime.close()

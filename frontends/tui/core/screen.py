@@ -443,7 +443,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             self._process_status_fragments,
         )
 
-        self.queued_control = FormattedTextControl(self._queued_fragments)
+        self.queued_control = FormattedTextControl(self._visible_queued_fragments)
         self.footer_control = FormattedTextControl(self._footer_fragments)
 
         self.bottom_pane = TuiBottomPane(
@@ -2236,8 +2236,25 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         )
         return pending_active, rejected_active, self.queued_messages.active
 
-    def _queued_fragments(self, *, width: int | None = None) -> FormattedText:
-        """生成动画区域下方的待提交消息。"""
+    def _visible_queued_fragments(self) -> FormattedText:
+        """按实际分配的行预算渲染队列，先释放装饰空行。"""
+        layout = self._bottom_pane_layout()
+        if layout.queued_height <= 0:
+            return []
+        natural = self._queued_fragments()
+        if display_line_count(fragments_text(natural), width=self.terminal_width) <= layout.queued_height:
+            return natural
+        return self._queued_fragments(
+            max_rows=layout.queued_height,
+            show_leading_gap=False,
+        )
+
+    def _queued_fragments(
+        self, *, width: int | None = None,
+        max_rows: int | None = None,
+        show_leading_gap: bool | None = None,
+    ) -> FormattedText:
+        """生成待提交消息的自然或受限预览，不读取分配结果。"""
         presented_ids = self._get_presented_submission_ids()
         pending_active, rejected_active, queued_active = self._visible_queued_categories()
         render_width = self.terminal_width if width is None else max(1, width)
@@ -2246,7 +2263,10 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             pending_active=pending_active,
             rejected_active=rejected_active,
             queued_active=queued_active,
-            max_height=self.QUEUED_MAX_HEIGHT,
+            max_height=(
+                self.QUEUED_MAX_HEIGHT if max_rows is None
+                else min(self.QUEUED_MAX_HEIGHT, max(0, max_rows))
+            ),
         )
 
         pending = self.pending_steers.fragments(
@@ -2276,8 +2296,9 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             pending,
             rejected,
             queued,
-            show_leading_gap=self._activity_queue_gap_visible(
-                width=render_width,
+            show_leading_gap=(
+                self._activity_queue_gap_visible(width=render_width)
+                if show_leading_gap is None else show_leading_gap
             ),
         )
 

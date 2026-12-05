@@ -1036,3 +1036,23 @@ def _submission(text: str) -> TuiSubmission:
 
 def _fragments_text(parts) -> str:
     return "".join(text for _, text in parts)
+
+
+
+def test_queue_preview_respects_zero_and_partial_row_budget() -> None:
+    runtime = TuiRuntime()
+    runtime.track_pending_steer(_submission("pending"))
+    runtime.defer_rejected_steer(_submission("rejected"))
+    runtime.defer_submission(_submission("queued"))
+    for budget in range(7):
+        text = _fragments_text(runtime.screen._queued_fragments(
+            width=100, max_rows=budget, show_leading_gap=False,
+        ))
+        assert len(text.splitlines()) <= budget
+        assert not text.startswith("\n")
+    assert "Messages to be submitted after next tool call" in _fragments_text(
+        runtime.screen._queued_fragments(width=100, max_rows=1, show_leading_gap=False)
+    )
+    assert runtime.screen.pending_steers.active
+    assert runtime.screen.rejected_steers.active
+    assert runtime.screen.queued_messages.active
