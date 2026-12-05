@@ -33,7 +33,7 @@ from frontends.terminal.semantic_styles import (
     semantic_text_style,
 )
 from frontends.terminal.styles import ACTION_TOOL_CALL_STYLE
-from .frame_clock import FrameClock
+from .frame_clock import FrameClock, FrameClockMetrics
 from .models import FragmentBlock
 from .status_frames import (
     StatusFamily,
@@ -200,6 +200,8 @@ class TuiActivity(object):
         self.task: asyncio.Task[None] | None = None
         self._settle_task: asyncio.Task[None] | None = None
         self._retired_tasks: set[asyncio.Task[None]] = set()
+        self._frame_clock: FrameClock | None = None
+        self._max_composition_seconds = 0.0
         self._generation: int = 0
         self._wait_elapsed_sec: float = 0.0
         self._wait_started_at: float | None = None
@@ -212,6 +214,7 @@ class TuiActivity(object):
         self._turn_surface_detail: str = ""
         self._turn_surface_tool_id: str = ""
         self._turn_surface_model_wait: bool = False
+        self._turn_surface_animated: bool = True
         self._compaction_started_at: float | None = None
         self._compaction_identity: tuple[str, int] | None = None
         self._slots: dict[ActivitySlotKey, _ActivitySlot] = {}
@@ -323,6 +326,7 @@ class TuiActivity(object):
         detail: str = "",
         tool_id: str = "",
         model_wait: bool = False,
+        animated: bool = True,
         compaction_started_at: float | None = None,
         compaction_identity: tuple[str, int] | None = None,
     ) -> None:
@@ -343,6 +347,7 @@ class TuiActivity(object):
         self._turn_surface_detail = _normalize_status_detail(detail)
         self._turn_surface_tool_id = tool_id
         self._turn_surface_model_wait = model_wait
+        self._turn_surface_animated = animated
         self._compaction_started_at = compaction_started_at
         self._compaction_identity = compaction_identity
         slot = self._slots.get("foreground")
@@ -646,7 +651,11 @@ class TuiActivity(object):
 
     def breathing_indicator(self) -> tuple[str, str]:
         """返回当前前景时钟的呼吸圆点，供模型等待与工具展示共用。"""
-        return activity_breathing_fragment(self._activity_breath.cycle, color_level=self.color_level)
+        return activity_breathing_fragment(
+            self._activity_breath.cycle,
+            color_level=self.color_level,
+            animated=self._turn_surface_animated,
+        )
 
     def _wait_block(self, phase: float) -> FragmentBlock:
         """按当前连接状态生成等待帧。"""
@@ -664,6 +673,7 @@ class TuiActivity(object):
                 width=self.get_width(),
                 manual=False,
                 color_level=self.color_level,
+                animated=self._turn_surface_animated,
             )
         if self._turn_surface_indicator in {"terminal", "reviewing"}:
             default_title = (
@@ -677,7 +687,7 @@ class TuiActivity(object):
                 phase=phase,
                 elapsed_sec=self._wait_elapsed(),
                 interrupt_binding="esc",
-                sweep=True,
+                sweep=self._turn_surface_animated,
                 color_level=self.color_level,
             )
             fragments = list(block.fragments)
@@ -713,7 +723,7 @@ class TuiActivity(object):
             phase=phase,
             elapsed_sec=self._wait_elapsed(),
             interrupt_binding="esc",
-            sweep=True,
+            sweep=self._turn_surface_animated,
             color_level=self.color_level,
         )
         if self._turn_surface_indicator == "thinking":
@@ -760,6 +770,8 @@ class TuiActivity(object):
         interval = status_interval("wait")
         loop = asyncio.get_running_loop()
         clock = FrameClock(interval, now=loop.time())
+        self._frame_clock = clock
+        self._max_composition_seconds = 0.0
         owner = self.task
 
         try:
@@ -771,7 +783,7 @@ class TuiActivity(object):
                 step = clock.advance(now=loop.time()) * status_phase_rate("wait")
 
                 foreground = self._slots.get("foreground")
-                if not self._wait_paused and (
+                if self._turn_surface_animated and not self._wait_paused and (
                     (foreground is None and self._hooks)
                     or (
                         foreground is not None
@@ -792,11 +804,21 @@ class TuiActivity(object):
                 for slot in self._slots.values():
                     slot.phase += step
 
+                started_ns = time.perf_counter_ns()
                 self._render_slots()
+                self._max_composition_seconds = max(
+                    self._max_composition_seconds,
+                    (time.perf_counter_ns() - started_ns) / 1_000_000_000,
+                )
 
         finally:
             if asyncio.current_task() is self.task:
                 self.task = None
+
+    def frame_metrics(self) -> tuple[FrameClockMetrics | None, float]:
+        """返回最近一次活动循环的时钟快照与同步合成最大耗时。"""
+        clock = self._frame_clock
+        return (clock.snapshot() if clock is not None else None, self._max_composition_seconds)
 
     def _render_slots(self) -> None:
         """在同一视觉事务内合成内联工具与活动区域，避免中间画面。"""
@@ -1064,6 +1086,7 @@ class TuiActivity(object):
         self._turn_surface_detail = ""
         self._turn_surface_tool_id = ""
         self._turn_surface_model_wait = False
+        self._turn_surface_animated = True
 
 def _upload_block(data: dict[str, typing.Any], *, phase: float) -> FragmentBlock:
     """生成附件上传活动状态。"""
@@ -1124,11 +1147,12 @@ def _compaction_progress_block(
     width: int,
     manual: bool,
     color_level: TerminalColorLevel,
+    animated: bool = True,
 ) -> FragmentBlock:
     """生成压缩专属的两行状态，计时只覆盖当前 Item 的观察区间。"""
     title = "Context compacting" if started_at is not None else "Preparing context compaction"
     fragments = render_status_fragments(
-        title, family="wait", phase=phase, animated=True, color_level=color_level,
+        title, family="wait", phase=phase, animated=animated, color_level=color_level,
     )
     action = "stop waiting" if manual else "interrupt"
     elapsed = (

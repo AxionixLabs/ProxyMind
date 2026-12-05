@@ -60,6 +60,13 @@ jobs:
           tests/frontends/tui/rendering/test_tui_backgrounds.py
           tests/frontends/terminal/test_terminal_style_ownership.py
           tests/frontends/tui/core/test_tui_status_frames.py
+          tests/frontends/tui/core/test_tui_frame_clock.py
+          tests/frontends/tui/core/test_tui_stream_chunking.py
+          tests/frontends/tui/core/test_tui_activity.py
+          tests/frontends/tui/rendering/test_tui_assistant_streaming.py
+          tests/frontends/tui/rendering/test_tui_resize_reflow.py
+          tests/frontends/tui/runtime/test_tui_frame_contract.py
+          tests/frontends/tui/runtime/test_tui_turn_surface.py
           tests/frontends/tui/features/test_shell_rendering.py
           tests/frontends/tui/features/test_tui_shell.py
           tests/frontends/tui/features/test_tui_process_status.py

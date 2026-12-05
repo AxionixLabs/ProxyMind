@@ -31,3 +31,16 @@ def test_frame_clock_skips_stall_without_replaying_frames():
 def test_frame_clock_rejects_invalid_interval(interval):
     with pytest.raises(ValueError):
         FrameClock(interval, now=0.0)
+
+
+def test_frame_clock_metrics_distinguish_ticks_from_skipped_deadlines():
+    clock = FrameClock(0.032, now=0.0)
+    clock.advance(now=0.25)
+    clock.delay(now=0.27)
+    clock.advance(now=0.288)
+    metrics = clock.snapshot()
+    assert metrics.ticks == 2
+    assert metrics.skipped == 7
+    assert metrics.elapsed_seconds == pytest.approx(0.288)
+    assert metrics.max_lateness_seconds == pytest.approx(0.218)
+    assert clock.snapshot() == metrics

@@ -164,6 +164,10 @@ async def test_activity_clock_compensates_render_cost_and_skips_retired_frame():
     assert delays == pytest.approx([0.032, 0.024])
     assert render.call_count == 1
     assert activity._slots["foreground"].phase == pytest.approx(0.032)
+    metrics, max_composition = activity.frame_metrics()
+    assert metrics is not None and metrics.ticks == 1
+    assert metrics.elapsed_seconds == pytest.approx(0.032)
+    assert max_composition >= 0.0
 
 
 def test_activity_surface_identical_frames_do_not_invalidate() -> None:
@@ -184,6 +188,7 @@ def test_activity_surface_identical_frames_do_not_invalidate() -> None:
         screen.clear_activity_renderable()
         screen.clear_activity_renderable()
         assert invalidate.call_count == 4
+        assert screen.activity_frame_counts() == (4, 1)
 
 
 @pytest.mark.anyio
@@ -209,6 +214,28 @@ async def test_activity_composition_merges_inline_and_status_invalidations() -> 
             assert runtime.screen.activity_block is None
             invalidate.assert_called_once_with()
     activity.unbind_tool_renderer(renderer)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("level", list(TerminalColorLevel))
+@pytest.mark.parametrize("indicator", ["thinking", "tool", "computer", "reviewing", "retrying", "terminal", "compacting"])
+async def test_static_turn_surface_preserves_semantics_without_motion(level, indicator):
+    activity = TuiActivity(
+        set_renderable=lambda _block: None,
+        clear_renderable=lambda: None,
+        color_level=level,
+    )
+    with patch.object(activity, "_ensure_task"):
+        await activity.show_turn_surface(indicator, title="Working", animated=False)
+        with patch.object(activity, "_wait_elapsed", return_value=1.0):
+            frames = [activity._wait_block(phase) for phase in (0.0, 0.35, 0.9, 1.5)]
+        assert all(frame == frames[0] for frame in frames)
+        assert frames[0].fragments[0][1] == "•"
+        assert not any("activity.breath." in style for style, _text in frames[0].fragments)
+        if level is TerminalColorLevel.NONE:
+            assert not any("class:terminal.accent" in style for style, _text in frames[0].fragments)
+        await activity.show_turn_surface("thinking", animated=True)
+        assert activity._turn_surface_animated
 
 
 async def _render_next_frame(runtime: TuiRuntime):

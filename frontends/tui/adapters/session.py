@@ -27,7 +27,7 @@ def create_tui_output_session(
     """创建持久终端 TUI 对应的单轮输出会话。"""
     activity = TuiTurnSurfaceCoordinator(
         context,
-        lambda projection: _apply_surface_projection(runtime, projection),
+        lambda projection: _apply_surface_projection(runtime, projection, animated=animate),
         apply_immediate_projection=(
             lambda projection: _apply_immediate_surface_projection(
                 runtime,
@@ -62,6 +62,8 @@ def create_tui_output_session(
 async def _apply_surface_projection(
     runtime: TuiRuntime,
     projection: SurfaceProjection,
+    *,
+    animated: bool = True,
 ) -> None:
     """把单一 Turn 表面投影提交给现有前景活动槽。"""
     if runtime.turn_output_suppressed:
@@ -91,6 +93,7 @@ async def _apply_surface_projection(
         detail=projection.detail,
         tool_id=projection.tool_id,
         model_wait=projection.model_wait,
+        animated=animated,
         compaction_started_at=projection.compaction_started_at,
         compaction_identity=projection.compaction_identity,
     )

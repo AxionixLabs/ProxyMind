@@ -53,9 +53,10 @@ def activity_breathing_fragment(
     cycle: float,
     *,
     color_level: TerminalColorLevel,
+    animated: bool = True,
 ) -> tuple[str, str]:
-    """生成模型等待与工具执行共用的固定字形和字重圆点，低色深使用静态语义色。"""
-    if color_level not in {TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256}:
+    """生成共享活动圆点，静态模式和低色深保留固定语义色。"""
+    if not animated or color_level not in {TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256}:
         return _family_style("wait", color_level=color_level), "•"
     position = cycle % 1.0
     if position < 0.28:

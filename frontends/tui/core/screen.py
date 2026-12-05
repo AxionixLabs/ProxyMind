@@ -321,6 +321,8 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
         self._visual_update_depth: int = 0
         self._visual_update_dirty: bool = False
+        self._activity_frame_requests: int = 0
+        self._activity_frames_unchanged: int = 0
 
         self._synchronized_output_depth: int = 0
         self._synchronized_frame_pending: bool = False
@@ -1653,11 +1655,17 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
     def set_activity_renderable(self, block: FragmentBlock) -> None:
         """仅在完整活动帧发生变化时替换并请求绘制。"""
+        self._activity_frame_requests += 1
         if block == self.activity_block:
+            self._activity_frames_unchanged += 1
             return None
         self._replace_activity_renderable(block)
         if not self._full_screen_overlay_active():
             self.invalidate()
+
+    def activity_frame_counts(self) -> tuple[int, int]:
+        """返回活动帧提交次数、相同帧过滤次数；不包含实际终端绘制次数。"""
+        return self._activity_frame_requests, self._activity_frames_unchanged
 
     def clear_activity_renderable(self) -> None:
         """清空活动状态区域的展示内容。"""
