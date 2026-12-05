@@ -6,6 +6,7 @@ import typing
 
 from agent.application.views import (
     BatchCompletedView,
+    BatchResultView,
     BatchStartView,
 )
 from agent.ports.presentation import (
@@ -46,13 +47,11 @@ def render_batch_start_view(
 ) -> StyledBlock:
     """把并行工具开始视图转换为中立展示块。"""
     title = _display_line(
-        "• Parallel tools",
+        f"• Parallel tools · {len(view.calls)} calls",
         prefix="",
         terminal_width=terminal_width,
         measure_width=measure_width,
     )
-    lines = [title]
-
     spans = [
         TextSpan(title[:1], BATCH_DOT_STYLE),
         TextSpan(title[1:], TITLE_STYLE),
@@ -75,7 +74,6 @@ def render_batch_start_view(
             terminal_width=terminal_width,
             measure_width=measure_width,
         )
-        lines.append(f"{call_prefix}{call_name}")
 
         spans.extend((
             TextSpan("\n"),
@@ -93,7 +91,6 @@ def render_batch_start_view(
                 terminal_width=terminal_width,
                 measure_width=measure_width,
             )
-            lines.append(f"{prefix}{display_line}")
             spans.extend((
                 TextSpan("\n"),
                 TextSpan(prefix, PREVIEW_STYLE),
@@ -102,17 +99,14 @@ def render_batch_start_view(
 
     if omitted_calls:
         text = f"… +{omitted_calls} tools"
-        lines.append(f"  └ {text}")
         spans.extend((
             TextSpan("\n"),
             TextSpan("  └ ", PREVIEW_STYLE),
             TextSpan(text, PREVIEW_TEXT_STYLE),
         ))
 
-    return StyledBlock(
-        plain_text="\n".join(lines),
-        spans=tuple(spans),
-        preserve_spans=True,
+    return _bounded_batch_block(
+        spans, terminal_width=terminal_width, measure_width=measure_width,
     )
 
 
@@ -146,21 +140,31 @@ def render_batch_completed_view(
     measure_width: typing.Callable[[str], int] | None = None
 ) -> StyledBlock:
     """把并行工具完成视图转换为中立展示块。"""
-    all_ok = all(result.ok for result in view.results)
+    succeeded = sum(result.ok for result in view.results)
+    failed = len(view.results) - succeeded
 
     title = _display_line(
-        "• Parallel tools completed",
+        "• Parallel tools completed" if view.results else "• No tool results",
         prefix="",
         terminal_width=terminal_width,
         measure_width=measure_width,
     )
-    lines = [title]
     spans = [
-        TextSpan(title[:1], SUCCESS_DOT_STYLE if all_ok else ERROR_DOT_STYLE),
+        TextSpan(title[:1], (
+            BATCH_DOT_STYLE if not view.results
+            else ERROR_DOT_STYLE if failed else SUCCESS_DOT_STYLE
+        )),
         TextSpan(title[1:], TITLE_STYLE),
     ]
+    if view.results:
+        spans.extend((
+            TextSpan("\n"),
+            TextSpan(f"  {succeeded} ok", SUCCESS_DOT_STYLE),
+            TextSpan(" · ", PREVIEW_STYLE),
+            TextSpan(f"{failed} failed", ERROR_DOT_STYLE if failed else PREVIEW_TEXT_STYLE),
+        ))
 
-    results = view.results[:_BATCH_PREVIEW_CALLS]
+    results = _visible_results(view.results)
     omitted_results = max(0, len(view.results) - len(results))
     row_count = len(results) + (1 if omitted_results else 0)
 
@@ -177,7 +181,6 @@ def render_batch_completed_view(
             terminal_width=terminal_width,
             measure_width=measure_width,
         )
-        lines.append(f"{row_prefix}{result_name}{status_suffix}")
         spans.extend((
             TextSpan("\n"),
             TextSpan(f"  {branch}", PREVIEW_STYLE),
@@ -196,7 +199,6 @@ def render_batch_completed_view(
                 terminal_width=terminal_width,
                 measure_width=measure_width,
             )
-            lines.append(f"{prefix}{display_line}")
             spans.extend((
                 TextSpan("\n"),
                 TextSpan(prefix, PREVIEW_STYLE),
@@ -204,18 +206,18 @@ def render_batch_completed_view(
             ))
 
     if omitted_results:
+        hidden_failures = failed - sum(not result.ok for result in results)
         text = f"… +{omitted_results} tools"
-        lines.append(f"  └ {text}")
+        if hidden_failures:
+            text += f" ({hidden_failures} failed)"
         spans.extend((
             TextSpan("\n"),
             TextSpan("  └ ", PREVIEW_STYLE),
             TextSpan(text, PREVIEW_TEXT_STYLE),
         ))
 
-    return StyledBlock(
-        plain_text="\n".join(lines),
-        spans=tuple(spans),
-        preserve_spans=True,
+    return _bounded_batch_block(
+        spans, terminal_width=terminal_width, measure_width=measure_width,
     )
 
 
@@ -237,6 +239,62 @@ def render_batch_completed_transcript_view(
             lines.append(f"{detail_prefix}{marker}{line}")
 
     return StyledBlock(plain_text="\n".join(lines))
+
+
+def _visible_results(
+    results: tuple[BatchResultView, ...],
+) -> tuple[BatchResultView, ...]:
+    """保留输入顺序；首屏没有失败时，用最后一个槽位保留首个失败。"""
+    visible = results[:_BATCH_PREVIEW_CALLS]
+    if any(not result.ok for result in visible):
+        return visible
+    first_failure = next(
+        (result for result in results[_BATCH_PREVIEW_CALLS:] if not result.ok),
+        None,
+    )
+    if first_failure is None:
+        return visible
+    return (*visible[:-1], first_failure)
+
+
+def _bounded_batch_block(
+    spans: list[TextSpan],
+    *,
+    terminal_width: int | None,
+    measure_width: typing.Callable[[str], int] | None,
+) -> StyledBlock:
+    """统一限制整行（包括树形缩进和状态），文本与样式片段保持一致。"""
+    if isinstance(terminal_width, int) and terminal_width > 0:
+        width_of = measure_width or text_display_width
+        bounded: list[TextSpan] = []
+        row: list[TextSpan] = []
+        for span in (*spans, TextSpan("\n")):
+            if span.text != "\n":
+                row.append(span)
+                continue
+            text = "".join(part.text for part in row)
+            clipped = clip_display_text(text, width=terminal_width, measure_width=width_of)
+            if clipped == text:
+                bounded.extend(row)
+            else:
+                visible = clipped[:-1] if clipped.endswith("…") else clipped
+                remaining = len(visible)
+                for part in row:
+                    if remaining <= 0:
+                        break
+                    size = min(remaining, len(part.text))
+                    bounded.append(TextSpan(part.text[:size], part.style))
+                    remaining -= size
+                if clipped.endswith("…"):
+                    bounded.append(TextSpan("…", PREVIEW_STYLE))
+            bounded.append(span)
+            row = []
+        spans = bounded[:-1]
+    return StyledBlock(
+        plain_text="".join(span.text for span in spans),
+        spans=tuple(spans),
+        preserve_spans=True,
+    )
 
 
 def _argument_spans(line: str) -> list[TextSpan]:

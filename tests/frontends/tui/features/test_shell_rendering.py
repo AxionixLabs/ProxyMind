@@ -158,11 +158,14 @@ def test_live_motion_reuses_layout_and_skips_identical_frames() -> None:
         for index in range(1, 100):
             assert motion.frame(snapshot, terminal_width=80, now=10 + index * .08) is None
         assert layout.call_count == 1
-        assert motion.frame(snapshot, terminal_width=30, now=20) is not None
+        # 宽度变化触发布局重建，但可见内容相同时仍应去重。
+        assert motion.frame(snapshot, terminal_width=30, now=20) is None
         assert layout.call_count == 2
-        newer = {**snapshot, "output_lines": ["new"]}
-        assert motion.frame(newer, terminal_width=30, now=21) is not None
+        assert motion.frame(snapshot, terminal_width=12, now=20.1) is not None
         assert layout.call_count == 3
+        newer = {**snapshot, "output_lines": ["new"]}
+        assert motion.frame(newer, terminal_width=12, now=21) is not None
+        assert layout.call_count == 4
 
 
 def test_live_motion_uses_sampled_monotonic_clock_and_freezes_completion() -> None:

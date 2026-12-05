@@ -1962,3 +1962,45 @@ def test_shell_preview_one_line_budget_omits_every_line_without_expanding_tail()
     preview, omitted = _format_middle_preview_lines(["first", "last"], max_lines=1)
     assert preview == "… +2 lines"
     assert omitted == 2
+
+
+
+def test_parallel_trace_preserves_hidden_failure_and_full_result_order() -> None:
+    view = build_batch_completed_view((
+        ("read", True, "read complete"),
+        ("search", True, "search complete"),
+        ("inspect", True, "inspect complete"),
+        ("other", True, "other complete"),
+        ("verify", False, "verification failed"),
+        ("retry", False, "retry failed"),
+    ))
+    block = render_presentation_view(view, terminal_width=80)[0]
+    display = _rendered_text(block)
+    assert "4 ok · 2 failed" in display
+    assert "verify" in display
+    assert "verification failed" in display
+    assert "… +2 tools (1 failed)" in display
+    assert "other complete" not in display
+    assert display == block.plain_text
+    transcript = render_presentation_transcript_view(view)[0].plain_text
+    assert transcript.index("other complete") < transcript.index("verification failed")
+    assert "retry failed" in transcript
+
+
+@pytest.mark.parametrize("width", (1, 2, 4, 6, 8, 12, 20, 80))
+def test_parallel_trace_rows_stay_in_width_budget(width) -> None:
+    views = (
+        build_batch_start_view((("remote_tool", {"query": "界" * 80}),)),
+        build_batch_completed_view((("remote_tool", False, "界" * 80),)),
+    )
+    for view in views:
+        block = render_presentation_view(view, terminal_width=width)[0]
+        assert _rendered_text(block) == block.plain_text
+        assert all(text_display_width(line) <= width for line in block.plain_text.splitlines())
+
+
+def test_empty_parallel_result_does_not_claim_success() -> None:
+    view = build_batch_completed_view(())
+    block = render_presentation_view(view)[0]
+    assert block.plain_text == "• No tool results"
+    assert _span_style(block, "•") != SUCCESS_DOT_STYLE

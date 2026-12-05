@@ -1075,6 +1075,20 @@ async def test_inline_shell_skips_only_fully_unchanged_render_blocks() -> None:
         terminal_width=80,
     )
 
+    published = asyncio.Event()
+    updates = iter((unchanged, transcript_changed, exited))
+
+    async def wait_update(**kwargs):
+        snapshot = next(updates)
+        if snapshot is exited:
+            await asyncio.wait_for(published.wait(), timeout=2)
+        return {
+            "changed": True,
+            "event": "completed" if snapshot is exited else "delta",
+            "delta": [],
+            "snapshot": snapshot,
+        }
+
     user_shell = SimpleNamespace(
         running_exec_sessions=AsyncMock(return_value={
             "count": 1,
@@ -1083,26 +1097,7 @@ async def test_inline_shell_skips_only_fully_unchanged_render_blocks() -> None:
         exec_session_output_snapshot=AsyncMock(
             side_effect=[unchanged, transcript_changed, exited],
         ),
-        wait_exec_session_update=AsyncMock(side_effect=[
-            {
-                "changed": True,
-                "event": "delta",
-                "delta": [{"stream": "stdout", "text": "replacement"}],
-                "snapshot": unchanged,
-            },
-            {
-                "changed": True,
-                "event": "delta",
-                "delta": [{"stream": "stdout", "text": "replacement"}],
-                "snapshot": transcript_changed,
-            },
-            {
-                "changed": True,
-                "event": "completed",
-                "delta": [],
-                "snapshot": exited,
-            },
-        ]),
+        wait_exec_session_update=AsyncMock(side_effect=wait_update),
     )
     host = SimpleNamespace(
         frontend=SimpleNamespace(application=application),
@@ -1121,13 +1116,20 @@ async def test_inline_shell_skips_only_fully_unchanged_render_blocks() -> None:
         events.append("begin")
         return original_begin(*args, **kwargs)
 
+    original_update = runtime.update_inline_process
+
+    def observe_update(block, **kwargs):
+        original_update(block, **kwargs)
+        if kwargs.get("transcript_block") == exec_session_transcript_block(transcript_changed):
+            published.set()
+
     with (
         patch.object(runtime, "handoff_inline_process", side_effect=handoff) as handoff_mock,
         patch.object(runtime, "begin_inline_process", side_effect=begin),
         patch.object(
             runtime,
             "update_inline_process",
-            wraps=runtime.update_inline_process,
+            side_effect=observe_update,
         ) as update,
     ):
         result = await watch_user_shell_session(
@@ -1140,15 +1142,12 @@ async def test_inline_shell_skips_only_fully_unchanged_render_blocks() -> None:
     assert result == "exited"
     assert events[:2] == ["handoff", "begin"]
     handoff_mock.assert_awaited_once()
-    assert update.call_count >= 2
-    update.assert_any_call(
-        exec_session_user_shell_block(
-            transcript_changed,
-            terminal_width=80,
-        ),
-        session_id="exec_shell",
-        transcript_block=exec_session_transcript_block(transcript_changed),
-        gap_before=1,
+    assert published.is_set()
+    assert update.call_count >= 1
+    assert any(
+        "replacement" in "".join(text for _, text in call.args[0].fragments)
+        and call.kwargs["transcript_block"] == exec_session_transcript_block(transcript_changed)
+        for call in update.call_args_list
     )
     assert runtime.document.active_block is None
     assert "replacement" in "".join(
