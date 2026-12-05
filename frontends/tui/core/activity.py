@@ -33,6 +33,7 @@ from frontends.terminal.semantic_styles import (
     semantic_text_style,
 )
 from frontends.terminal.styles import ACTION_TOOL_CALL_STYLE
+from .frame_clock import FrameClock
 from .models import FragmentBlock
 from .status_frames import (
     StatusFamily,
@@ -760,19 +761,16 @@ class TuiActivity(object):
         """持续合成全部活动槽位的动画帧。"""
         interval = status_interval("wait")
         loop = asyncio.get_running_loop()
-        previous_tick = loop.time()
+        clock = FrameClock(interval, now=loop.time())
+        owner = self.task
 
         try:
             while self._needs_render_task():
-                await asyncio.sleep(interval)
-                current_tick = loop.time()
-
-                step = (
-                    max(0.0, current_tick - previous_tick)
-                    * status_phase_rate("wait")
-                )
-
-                previous_tick = current_tick
+                await asyncio.sleep(clock.delay(now=loop.time()))
+                # 休眠期间活动可能结束或被新任务接管；旧帧不得重新上屏。
+                if self.task is not owner or not self._needs_render_task():
+                    break
+                step = clock.advance(now=loop.time()) * status_phase_rate("wait")
 
                 foreground = self._slots.get("foreground")
                 if not self._wait_paused and (

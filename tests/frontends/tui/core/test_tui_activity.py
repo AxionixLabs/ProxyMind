@@ -77,11 +77,11 @@ async def test_activity_breathing_recovers_from_stall_without_skipping_brightnes
     with patch.object(activity, "_ensure_task"):
         await activity.show_turn_surface(indicator, tool_id="one")
     before = int(activity.breathing_indicator()[0].rsplit(".", 1)[1])
-    clock = SimpleNamespace(time=Mock(side_effect=[0.0, 0.25]))
+    clock = SimpleNamespace(time=Mock(side_effect=[0.0, 0.0, 0.25]))
     with (
         patch("frontends.tui.core.activity.asyncio.get_running_loop", return_value=clock),
         patch("frontends.tui.core.activity.asyncio.sleep", new=AsyncMock()),
-        patch.object(activity, "_needs_render_task", side_effect=[True, False]),
+        patch.object(activity, "_needs_render_task", side_effect=[True, True, False]),
     ):
         await activity._render_loop()
     after = int(activity.breathing_indicator()[0].rsplit(".", 1)[1])
@@ -126,11 +126,11 @@ async def test_foreground_clock_selects_breathing_rhythm_and_freezes_during_retr
     with patch.object(activity, "_ensure_task"):
         await activity.show_turn_surface(indicator, model_wait=model_wait)
     phase = activity._activity_breath.cycle
-    clock = SimpleNamespace(time=Mock(side_effect=[index * 0.032 for index in range(11)]))
+    clock = SimpleNamespace(time=Mock(side_effect=[0.0] + [tick * 0.032 for index in range(10) for tick in (index, index + 1)]))
     with (
         patch("frontends.tui.core.activity.asyncio.get_running_loop", return_value=clock),
         patch("frontends.tui.core.activity.asyncio.sleep", new=AsyncMock()),
-        patch.object(activity, "_needs_render_task", side_effect=[True] * 10 + [False]),
+        patch.object(activity, "_needs_render_task", side_effect=[True] * 20 + [False]),
     ):
         await activity._render_loop()
     assert activity._activity_breath.rate == pytest.approx(expected_rate, abs=0.002)
@@ -138,6 +138,32 @@ async def test_foreground_clock_selects_breathing_rhythm_and_freezes_during_retr
         assert activity._activity_breath.cycle == phase
     else:
         assert activity._activity_breath.cycle != phase
+
+
+@pytest.mark.anyio
+async def test_activity_clock_compensates_render_cost_and_skips_retired_frame():
+    activity = TuiActivity(set_renderable=lambda _block: None, clear_renderable=lambda: None)
+    with patch.object(activity, "_ensure_task"):
+        await activity.show_turn_surface("thinking")
+    clock = SimpleNamespace(time=Mock(side_effect=[0.0, 0.0, 0.032, 0.040]))
+    delays = []
+
+    async def sleep(delay):
+        delays.append(delay)
+        if len(delays) == 2:
+            activity.task = None
+
+    activity.task = asyncio.current_task()
+    with (
+        patch("frontends.tui.core.activity.asyncio.get_running_loop", return_value=clock),
+        patch("frontends.tui.core.activity.asyncio.sleep", side_effect=sleep),
+        patch.object(activity, "_render_slots") as render,
+    ):
+        await activity._render_loop()
+
+    assert delays == pytest.approx([0.032, 0.024])
+    assert render.call_count == 1
+    assert activity._slots["foreground"].phase == pytest.approx(0.032)
 
 
 async def _render_next_frame(runtime: TuiRuntime):
