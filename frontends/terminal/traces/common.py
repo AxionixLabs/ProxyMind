@@ -62,28 +62,26 @@ def _format_preview_lines(lines: list[str], *, max_lines: int) -> tuple[str, int
 def _format_middle_preview_lines(
     lines: list[str],
     *,
-    max_lines: int
+    max_lines: int,
 ) -> tuple[str, int]:
-    """保留头尾并折叠中间行，返回预览文本和省略数量。"""
-    clipped = [
-        _short_line(line, MAX_PREVIEW_WIDTH)
-        for line in lines
-    ]
+    """保留头尾并折叠中间行；只处理实际保留的文本。"""
     limit = max(1, int(max_lines))
-    if len(clipped) <= limit:
-        return "\n".join(clipped), 0
+    if len(lines) <= limit:
+        return "\n".join(_short_line(line, MAX_PREVIEW_WIDTH) for line in lines), 0
 
     retained = limit - 1
     head_count = retained // 2
     tail_count = retained - head_count
-    omitted = len(clipped) - retained
+    omitted = len(lines) - retained
 
+    # 零尾预算不能使用 [-0:]。
     folded = [
-        *clipped[:head_count],
+        *(_short_line(line, MAX_PREVIEW_WIDTH) for line in lines[:head_count]),
         f"… +{omitted} lines",
-        *clipped[-tail_count:],
+        *(_short_line(line, MAX_PREVIEW_WIDTH) for line in (
+            lines[-tail_count:] if tail_count else ()
+        )),
     ]
-
     return "\n".join(folded), omitted
 
 

@@ -1,0 +1,72 @@
+name: Terminal Quality
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'agent/**'
+      - 'protocol/**'
+      - 'frontends/**'
+      - 'infrastructure/**'
+      - 'observability/**'
+      - 'metadata/**'
+      - 'tests/**'
+      - 'requirements.txt'
+      - 'pyproject.toml'
+      - 'pytest.ini'
+      - 'setup.py'
+      - 'mind.py'
+      - '.github/workflows/terminal-quality.yml'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terminal-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shell:
+    name: Shell / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install project dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Shell rendering, motion and execution
+        run: >-
+          python -m pytest -q
+          tests/frontends/terminal/test_shell_cell.py
+          tests/frontends/terminal/test_shell_command_parts.py
+          tests/frontends/terminal/test_shell_output.py
+          tests/frontends/terminal/test_tool_presentation.py
+          tests/frontends/terminal/test_terminal_semantic_styles.py
+          tests/frontends/terminal/test_terminal_style_ownership.py
+          tests/frontends/tui/core/test_tui_status_frames.py
+          tests/frontends/tui/features/test_shell_rendering.py
+          tests/frontends/tui/features/test_tui_shell.py
+          tests/frontends/tui/features/test_tui_process_status.py
+          tests/infrastructure/platform/test_process_completion.py
+          tests/infrastructure/platform/test_shell_runtime.py
+      - name: Syntax and architecture checks
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python -m compileall -q agent protocol frontends infrastructure observability metadata
+          python -m pytest tests/test_package_architecture.py tests/architecture -q
+      - name: Real terminal rendering acceptance
+        run: >-
+          python -m pytest -q
+          tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_tool_approval_effect_and_shell_states_converge_in_place
+          tests/frontends/tui/acceptance/test_pty_tui_colors.py::test_real_tui_color_matrix_preserves_screen_and_business_facts

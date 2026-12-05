@@ -478,9 +478,11 @@ class ProcessRuntimePort(typing.Protocol):
         *,
         session_id: str | None = None,
         transcript_block: FragmentBlock | None = None,
-        retain_for_background: bool = False
+        retain_for_background: bool = False,
+        display_renderer: WidthBlockRenderer | None = None,
+        display_render_width: int | None = None,
     ) -> None:
-        """把 Shell 执行单元提交为稳定正文。"""
+        """把 Shell 执行单元及可选宽度重排入口提交为稳定正文。"""
         ...
 
     def commit_process_result(

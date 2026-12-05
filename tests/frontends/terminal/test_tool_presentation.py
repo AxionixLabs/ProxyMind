@@ -7,6 +7,8 @@
 
 import difflib
 import pytest
+
+from frontends.terminal.text_layout import text_display_width
 from prompt_toolkit.utils import get_cwidth
 from frontends.terminal.capabilities import (
     TerminalCapabilities,
@@ -1941,3 +1943,22 @@ def test_shell_preview_retains_middle_failure_evidence() -> None:
     assert display.index("begin") < display.index("[ERROR] timeout") < display.index("done")
     assert display.count("… +2 lines") == 2
     assert render_presentation_raw_view(view) == ("task\n" + "\n".join(lines),)
+
+
+
+@pytest.mark.parametrize("width", (1, 2, 3, 4, 5, 8, 12))
+def test_shell_preview_gutter_adapts_to_tiny_terminal(width) -> None:
+    view = build_native_tool_result_view(
+        "shell_command", {"command": "echo ready"}, ok=True,
+        data={"command": "echo ready", "output_lines": ["ready", "next"], "exit_code": 0},
+    )
+    display = _rendered_text(render_presentation_view(view, terminal_width=width)[0])
+    assert all(text_display_width(line) <= width for line in display.splitlines())
+
+
+def test_shell_preview_one_line_budget_omits_every_line_without_expanding_tail() -> None:
+    from frontends.terminal.traces.common import _format_middle_preview_lines
+
+    preview, omitted = _format_middle_preview_lines(["first", "last"], max_lines=1)
+    assert preview == "… +2 lines"
+    assert omitted == 2

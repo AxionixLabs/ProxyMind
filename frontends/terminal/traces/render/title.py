@@ -64,23 +64,31 @@ def render_tool_trace_parts(
     )
     preview_text = preview.screen if isinstance(preview, TracePreview) else _preview_text(preview)
 
+    shell_format = preview.shell_format if isinstance(preview, TracePreview) else None
+    if shell_format is not None and isinstance(terminal_width, int) and terminal_width > 0:
+        gutter = min(4, terminal_width - 1)
+    else:
+        gutter = 4
+    prefix = "  └ " if gutter == 4 else " " * gutter
     preview_text = _clip_text_preview(
         preview_text,
         terminal_width=terminal_width,
         measure_width=measure_width,
+        prefix=prefix,
+        continuation_prefix=" " * gutter,
     )
     if preview_text:
         if parts:
             parts.append(_part("\n", None))
 
         preview_kind = preview.kind if isinstance(preview, TracePreview) else "text"
-        shell_format = preview.shell_format if isinstance(preview, TracePreview) else None
         if shell_format is not None:
             parts.extend([
-                _part("  └ ", PREVIEW_STYLE),
+                _part(prefix, PREVIEW_STYLE),
                 *_shell_preview_parts(
                     preview_text, output_format=shell_format,
                     syntax_theme=syntax_theme, ok=ok,
+                    indent_prefix=" " * gutter,
                 ),
             ])
         elif preview_kind == "plain":
@@ -116,12 +124,13 @@ def _shell_preview_parts(
     output_format: ShellOutputFormat,
     syntax_theme: SyntaxTheme,
     ok: bool | None,
+    indent_prefix: str = "    ",
 ) -> list[TextSpan]:
     """以折叠前的结构结论着色，普通失败输出保留既有诊断入口。"""
     parts: list[TextSpan] = []
     for index, line in enumerate(preview_text.split("\n")):
         if index:
-            parts.append(_part("\n    ", PREVIEW_STYLE))
+            parts.append(_part("\n" + indent_prefix, PREVIEW_STYLE))
         styled = shell_output_line_parts(
             line, output_format=output_format, theme=syntax_theme,
             base_style=PREVIEW_TEXT_STYLE,
@@ -157,7 +166,9 @@ def _clip_text_preview(
     preview_text: str,
     *,
     terminal_width: int | None,
-    measure_width: typing.Callable[[str], int] | None
+    measure_width: typing.Callable[[str], int] | None,
+    prefix: str = "  └ ",
+    continuation_prefix: str = "    ",
 ) -> str:
     """按轨迹前缀后的可用宽度裁剪文本预览行。"""
     lines = str(preview_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -172,7 +183,7 @@ def _clip_text_preview(
         return "\n".join(lines)
 
     width_of = measure_width or text_display_width
-    prefix_width = max(width_of("  └ "), width_of("    "))
+    prefix_width = max(width_of(prefix), width_of(continuation_prefix))
     available = max(0, terminal_width - prefix_width)
 
     return "\n".join(

@@ -23,6 +23,10 @@ from frontends.terminal.capabilities import (
     TerminalCapabilities,
 )
 from frontends.terminal.text import sanitize_terminal_text
+from frontends.terminal.shell_cell import (
+    ShellCellState,
+    project_shell_receipt,
+)
 from frontends.terminal.renderers.dispatch import (
     render_presentation_raw_view,
     render_presentation_transcript_view,
@@ -32,6 +36,7 @@ from ..adapters.presentation import render_presentation_fragment_block
 from ..adapters.shell_cell import (
     ShellLiveMotion,
     exec_session_user_shell_block,
+    shell_history_renderer,
 )
 from .context import (
     exec_status_display_label,
@@ -624,6 +629,10 @@ async def watch_user_shell_session(
                 final_block,
                 session_id=sid,
                 transcript_block=transcript_block,
+                display_renderer=shell_history_renderer(
+                    initial, terminal_capabilities=runtime.terminal_capabilities,
+                ),
+                display_render_width=application.viewport.width,
             )
         else:
             runtime.retain_process_completion(
@@ -825,6 +834,10 @@ async def _watch_user_shell_session(
                     final_block,
                     session_id=session_id,
                     transcript_block=exec_session_transcript_block(result),
+                    display_renderer=shell_history_renderer(
+                        result, terminal_capabilities=runtime.terminal_capabilities,
+                    ),
+                    display_render_width=application.viewport.width,
                 )
             else:
                 runtime.dismiss_inline_process(session_id)
@@ -848,6 +861,11 @@ async def _watch_user_shell_session(
                     session_id=session_id,
                     transcript_block=exec_session_transcript_block(snapshot),
                     retain_for_background=True,
+                    display_renderer=shell_history_renderer(
+                        snapshot, detached=True,
+                        terminal_capabilities=runtime.terminal_capabilities,
+                    ),
+                    display_render_width=application.viewport.width,
                 )
                 runtime.mark_inline_process_background(session_id)
                 await execution.mark_exec_session_background(session_id)
@@ -1102,6 +1120,10 @@ async def _watch_detached_exec_session(
                         final_block,
                         kind="operation",
                         transcript_block=exec_session_transcript_block(snapshot),
+                        display_renderer=shell_history_renderer(
+                            snapshot, terminal_capabilities=runtime.terminal_capabilities,
+                        ),
+                        display_render_width=host.frontend.application.viewport.width,
                     )
                 else:
                     runtime.retain_process_completion(
@@ -1173,13 +1195,14 @@ def _completion_status_label(snapshot: dict[str, typing.Any]) -> str:
 
 def _completion_state(snapshot: dict[str, typing.Any]) -> str:
     """返回进程退出状态对应的简短展示名称。"""
-    exit_code = snapshot.get("exit_code")
-    if exit_code == 0:
-        return "completed"
-    if exit_code in {130, -2}:
-        return "interrupted"
-
-    return "failed"
+    state = project_shell_receipt(snapshot, running=False).state
+    return {
+        ShellCellState.SUCCEEDED: "completed",
+        ShellCellState.FAILED: "failed",
+        ShellCellState.INTERRUPTED: "interrupted",
+        ShellCellState.TIMED_OUT: "timed out",
+        ShellCellState.UNKNOWN: "exit unknown",
+    }.get(state, "exit unknown")
 
 
 def _session_kind(snapshot: dict[str, typing.Any]) -> str:

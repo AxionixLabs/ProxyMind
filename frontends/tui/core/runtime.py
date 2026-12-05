@@ -1266,8 +1266,10 @@ class TuiRuntime(object):
         session_id: str | None = None,
         transcript_block: FragmentBlock | None = None,
         retain_for_background: bool = False,
+        display_renderer: WidthBlockRenderer | None = None,
+        display_render_width: int | None = None,
     ) -> None:
-        """把 Shell 执行单元原位提交为稳定正文。"""
+        """把 Shell 执行单元及其宽度重排入口原位提交为稳定正文。"""
         normalized = str(
             session_id or self._inline_process_session_id or ""
         ).strip()
@@ -1287,6 +1289,8 @@ class TuiRuntime(object):
                 block,
                 transcript_block=transcript_block,
                 stable_id=state.stable_id,
+                display_renderer=display_renderer,
+                display_render_width=display_render_width,
             )
             self._clear_active_inline_process()
         elif state.target is not None:
@@ -1294,6 +1298,8 @@ class TuiRuntime(object):
                 state.target,
                 block,
                 transcript_block=transcript_block,
+                display_renderer=display_renderer,
+                display_render_width=display_render_width,
             )
 
         if retain_for_background:

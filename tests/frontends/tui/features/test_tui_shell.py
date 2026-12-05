@@ -24,6 +24,7 @@ from frontends.tui.core.styles import TUI_APPLICATION_OVERRIDES
 from frontends.tui.adapters.shell_cell import (
     ShellLiveMotion,
     exec_session_user_shell_block,
+    shell_history_renderer,
 )
 from frontends.tui.features.shell import run_shell_escape
 from frontends.tui.features.processes import (
@@ -1935,3 +1936,71 @@ async def test_shell_watcher_invalid_update_does_not_wait_forever() -> None:
         ), timeout=2.0)
     assert runtime.inline_process_session_id == ""
     assert runtime.document.active_block is None
+
+
+
+def test_shell_history_renderer_freezes_output_and_recovers_clipped_command() -> None:
+    command = "git log --format=long-command-argument"
+    snapshot = {
+        "command": command, "status": "exited", "exit_code": 0,
+        "output_lines": ["  first value", "last"],
+    }
+    renderer = shell_history_renderer(
+        snapshot, terminal_capabilities=DEGRADED_TERMINAL_CAPABILITIES,
+    )
+    narrow = "".join(text for _, text in renderer(16).fragments)
+    assert command not in narrow
+    snapshot["output_lines"].append("later mutation")
+    snapshot["command"] = "unrelated"
+    wide = "".join(text for _, text in renderer(100).fragments)
+    assert command in wide
+    assert "  first value" in wide
+    assert "later mutation" not in wide
+    assert "unrelated" not in wide
+    assert "Completed" in wide
+
+
+@pytest.mark.anyio
+async def test_inline_shell_commit_retains_width_renderer_and_transcript() -> None:
+    runtime = TuiRuntime()
+    snapshot = {
+        "command": "echo a-long-command-argument",
+        "status": "exited", "exit_code": 0, "output_lines": ["ready"],
+    }
+    renderer = shell_history_renderer(
+        snapshot, terminal_capabilities=runtime.terminal_capabilities,
+    )
+    narrow = renderer(16)
+    transcript = exec_session_transcript_block(snapshot)
+    future = runtime.begin_inline_process("exec_reflow", narrow)
+    runtime.resolve_inline_process("exited", session_id="exec_reflow")
+    assert await future == "exited"
+    runtime.commit_inline_process(
+        narrow, session_id="exec_reflow", transcript_block=transcript,
+        display_renderer=renderer, display_render_width=16,
+    )
+    item = runtime.document.blocks[-1]
+    assert item.display_renderer is renderer
+    assert item.display_render_width == 16
+    assert item.transcript_block == transcript
+    runtime.document.set_display_width(100)
+    assert "echo a-long-command-argument" in "\n".join(
+        "".join(text for _, text in line)
+        for line in runtime.document.stable_lines_since(0)
+    )
+    assert item.transcript_block == transcript
+
+
+
+def test_detached_history_never_reopens_already_completed_execution() -> None:
+    snapshot = {
+        "command": "echo ready", "status": "exited", "exit_code": 0,
+        "output_lines": ["ready"],
+    }
+    renderer = shell_history_renderer(
+        snapshot, detached=True,
+        terminal_capabilities=DEGRADED_TERMINAL_CAPABILITIES,
+    )
+    text = "".join(value for _, value in renderer(80).fragments)
+    assert "Completed" in text
+    assert "Detached" not in text

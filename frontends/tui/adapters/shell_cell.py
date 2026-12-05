@@ -3,7 +3,9 @@
 
 import shutil
 import time
+import typing
 from dataclasses import replace
+from functools import partial
 
 from prompt_toolkit.utils import get_cwidth
 
@@ -15,6 +17,7 @@ from frontends.terminal.formatting import format_elapsed
 from frontends.terminal.highlighting import resolve_syntax_theme
 from frontends.terminal.shell_cell import (
     ShellCellState,
+    ShellExecutionView,
     ShellRowKind,
     layout_shell_cell,
     project_shell_execution,
@@ -64,8 +67,37 @@ def exec_session_user_shell_block(
         snapshot if isinstance(snapshot, dict) else {},
         running=running, detached=detached,
     )
+    return _render_shell_view(
+        view, width, terminal_capabilities=terminal_capabilities, animated=animated,
+    )
+
+
+def shell_history_renderer(
+    snapshot: dict[str, object],
+    *,
+    terminal_capabilities: TerminalCapabilities,
+    detached: bool = False,
+) -> typing.Callable[[int], FragmentBlock]:
+    """冻结历史展示投影；尺寸变化时从原始逻辑行重新布局。"""
+    view = project_shell_execution(
+        snapshot, running=None if detached else False, detached=detached,
+    )
+    return partial(
+        _render_shell_view, view,
+        terminal_capabilities=terminal_capabilities,
+    )
+
+
+def _render_shell_view(
+    view: ShellExecutionView,
+    width: int,
+    *,
+    terminal_capabilities: TerminalCapabilities,
+    animated: bool = False,
+) -> FragmentBlock:
+    """使用当前宽度渲染已冻结的展示投影，不读取历史会话。"""
     layout = layout_shell_cell(
-        view, terminal_width=width, measure_width=get_cwidth,
+        view, terminal_width=max(1, width), measure_width=get_cwidth,
         syntax_theme=resolve_syntax_theme(terminal_capabilities),
     )
 
