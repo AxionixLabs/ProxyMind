@@ -48,7 +48,10 @@ def test_user_shell_output_keeps_indentation_and_internal_spacing() -> None:
         terminal_width=80,
     )
     text = "".join(value for _style, value in block.fragments)
-    assert text == "• You ran echo\n  └   first  value\n        second"
+    assert text == (
+        "• You ran echo\n  └   first  value\n        second\n"
+        "    ✓ Completed · exit 0"
+    )
 
 
 def test_user_shell_failure_reason_cannot_emit_terminal_escapes() -> None:
@@ -118,3 +121,17 @@ def test_user_shell_uses_frozen_theme_and_runtime_dialect(level, background) -> 
         )
     ]
     assert list(block.fragments[4:4 + len(expected)]) == expected
+
+
+def test_user_shell_receipt_is_separate_from_output_and_uses_authoritative_duration() -> None:
+    block = exec_session_user_shell_block(
+        {"command": "pytest -q", "status": "exited", "exit_code": 0,
+         "elapsed_ms": 2840, "output_lines": ["32 passed"]},
+        terminal_width=80,
+    )
+    text = "".join(value for _style, value in block.fragments)
+    assert text == (
+        "• You ran pytest -q\n"
+        "  └ 32 passed\n"
+        "    ✓ Completed · exit 0 · 2.84s"
+    )

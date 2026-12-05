@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from enum import Enum
 
 from agent.ports.presentation import TextSpan
+from frontends.terminal.formatting import format_duration_ms
 from frontends.terminal.highlighting import SyntaxTheme
+from frontends.terminal.semantic_styles import (
+    TerminalSemanticRole,
+    semantic_text_style,
+)
 from frontends.terminal.text import (
     sanitize_terminal_line,
     sanitize_terminal_text,
@@ -33,6 +38,8 @@ class ShellCellState(str, Enum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
+    TIMED_OUT = "timed_out"
+    DETACHED = "detached"
     UNKNOWN = "unknown"
 
 
@@ -45,6 +52,15 @@ class ShellRowKind(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class ShellReceipt:
+    """保存已经观察到的结果事实，不以工具调用耗时冒充进程耗时。"""
+    state: ShellCellState
+    exit_code: int | None = None
+    elapsed_ms: int | None = None
+    tool_cost_ms: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ShellExecutionView:
     """保存只读执行投影，原始记录仍由进程会话持有。"""
     command: str
@@ -53,6 +69,7 @@ class ShellExecutionView:
     dropped_lines: int = 0
     diagnostic: str | None = None
     dialect: ShellDialect = ShellDialect.AUTO
+    receipt: ShellReceipt | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,36 +88,27 @@ class ShellCellLayout:
     rows: tuple[ShellOutputRow, ...]
     omitted_lines: int
     gutter_width: int
+    receipt_spans: tuple[TextSpan, ...] = ()
 
 
 def project_shell_execution(
     snapshot: Mapping[str, object],
     *,
     running: bool | None = None,
+    detached: bool = False,
 ) -> ShellExecutionView:
     """把会话快照收窄为展示模型，不推断缺失的成功回执。"""
     snapshot_failed = snapshot.get("ok") is False
     status = str(snapshot.get("status") or "").strip()
-    exit_code = snapshot.get("exit_code")
-    is_running = (
-        running if running is not None else status != "exited"
+    receipt = project_shell_receipt(
+        snapshot,
+        running=running if running is not None else status != "exited",
+        detached=detached,
     )
-    diagnostic = None
-    if snapshot_failed:
-        state = ShellCellState.FAILED
-        diagnostic = sanitize_terminal_line(
-            snapshot.get("reason") or "snapshot_failed"
-        )
-    elif is_running:
-        state = ShellCellState.RUNNING
-    elif type(exit_code) is not int:
-        state = ShellCellState.UNKNOWN
-    elif exit_code == 0:
-        state = ShellCellState.SUCCEEDED
-    elif exit_code in (130, -2):
-        state = ShellCellState.INTERRUPTED
-    else:
-        state = ShellCellState.FAILED
+    diagnostic = (
+        sanitize_terminal_line(snapshot.get("reason") or "snapshot_failed")
+        if snapshot_failed else None
+    )
 
     raw_lines = snapshot.get("output_lines")
     if isinstance(raw_lines, list) and raw_lines:
@@ -111,12 +119,109 @@ def project_shell_execution(
     dropped = snapshot.get("output_lines_dropped")
     return ShellExecutionView(
         command=str(snapshot.get("command") or "command"),
-        state=state,
+        state=receipt.state,
         output_lines=lines,
         dropped_lines=max(0, dropped) if type(dropped) is int else 0,
         diagnostic=diagnostic,
         dialect=shell_dialect_from_snapshot(snapshot),
+        receipt=receipt,
     )
+
+
+def project_shell_receipt(
+    snapshot: Mapping[str, object],
+    *,
+    running: bool,
+    detached: bool = False,
+    tool_ok: bool | None = None,
+    tool_cost_ms: int | None = None,
+) -> ShellReceipt:
+    """将手动会话和工具结果的权威字段投影为同一展示回执。"""
+    raw_code = snapshot.get("exit_code")
+    code = raw_code if type(raw_code) is int else None
+    raw_elapsed = snapshot.get("elapsed_ms")
+    elapsed = raw_elapsed if type(raw_elapsed) is int and raw_elapsed >= 0 else None
+    if not running and snapshot.get("termination_reason") in ("expired", "idle"):
+        state = ShellCellState.TIMED_OUT
+    elif not running and code in (130, -2):
+        state = ShellCellState.INTERRUPTED
+    elif snapshot.get("ok") is False or tool_ok is False:
+        state = ShellCellState.FAILED
+    elif running:
+        state = (
+            ShellCellState.DETACHED
+            if detached or snapshot.get("background") is True
+            else ShellCellState.RUNNING
+        )
+    elif code is None:
+        state = ShellCellState.UNKNOWN
+    elif code == 0:
+        state = ShellCellState.SUCCEEDED
+    else:
+        state = ShellCellState.FAILED
+
+    active = state in {ShellCellState.RUNNING, ShellCellState.DETACHED}
+    return ShellReceipt(
+        state=state,
+        exit_code=None if active else code,
+        elapsed_ms=None if active else elapsed,
+        tool_cost_ms=(
+            tool_cost_ms
+            if not active and type(tool_cost_ms) is int and tool_cost_ms >= 0
+            else None
+        ),
+    )
+
+
+_RECEIPT_LABELS = {
+    ShellCellState.SUCCEEDED: ("✓ Completed", TerminalSemanticRole.SUCCESS),
+    ShellCellState.FAILED: ("× Failed", TerminalSemanticRole.FAILURE),
+    ShellCellState.INTERRUPTED: ("! Interrupted", TerminalSemanticRole.ATTENTION),
+    ShellCellState.TIMED_OUT: ("! Timed out", TerminalSemanticRole.ATTENTION),
+    ShellCellState.DETACHED: ("↗ Detached", TerminalSemanticRole.ACCENT),
+    ShellCellState.UNKNOWN: ("? Exit unknown", TerminalSemanticRole.SECONDARY),
+}
+
+
+def shell_receipt_spans(
+    receipt: ShellReceipt,
+    *,
+    terminal_width: int,
+    measure_width: typing.Callable[[str], int] = text_display_width,
+    gutter_width: int = 4,
+) -> tuple[TextSpan, ...]:
+    """生成无背景、单行、有界的回执；缺失信息不补造。"""
+    if receipt.state is ShellCellState.RUNNING:
+        return ()
+    width = max(1, terminal_width)
+    gutter = min(max(0, gutter_width), width - 1)
+    available = width - gutter
+    label, role = _RECEIPT_LABELS[receipt.state]
+    label_style = semantic_text_style(role, bold=True)
+    meta_style = semantic_text_style(TerminalSemanticRole.SECONDARY)
+    code_text = (
+        f"exit {receipt.exit_code}" if receipt.exit_code is not None else ""
+    )
+    # 极窄窗口优先保留明确退出码，再保留状态和耗时。
+    if code_text and measure_width(label + " · " + code_text) > available:
+        label = code_text
+        code_text = ""
+    label = clip_display_text(label, width=available, measure_width=measure_width)
+    spans = [TextSpan(label, label_style)]
+    used = measure_width(label)
+    metadata = [code_text]
+    if receipt.elapsed_ms is not None:
+        metadata.append(format_duration_ms(receipt.elapsed_ms))
+    elif receipt.tool_cost_ms is not None:
+        metadata.append(f"tool {format_duration_ms(receipt.tool_cost_ms)}")
+    for item in metadata:
+        if not item:
+            continue
+        text = f" · {item}"
+        if used + measure_width(text) <= available:
+            spans.append(TextSpan(text, meta_style))
+            used += measure_width(text)
+    return (TextSpan("\n" + " " * gutter), *spans)
 
 
 def layout_shell_cell(
@@ -132,7 +237,11 @@ def layout_shell_cell(
     limit = max(1, row_limit)
     gutter_width = min(4, width - 1)
     body_width = width - gutter_width
-    action = "Running" if view.state is ShellCellState.RUNNING else "You ran"
+    action = (
+        "Running"
+        if view.state in {ShellCellState.RUNNING, ShellCellState.DETACHED}
+        else "You ran"
+    )
     action = clip_display_text(
         action, width=max(0, width - 2), measure_width=measure_width,
     )
@@ -166,6 +275,12 @@ def layout_shell_cell(
         rows=rows,
         omitted_lines=omitted,
         gutter_width=gutter_width,
+        receipt_spans=(
+            shell_receipt_spans(
+                view.receipt, terminal_width=width,
+                measure_width=measure_width, gutter_width=gutter_width,
+            ) if view.receipt is not None else ()
+        ),
     )
 
 
@@ -196,7 +311,8 @@ def _output_rows(
     total = len(lines) + view.dropped_lines
     if not total:
         text = (
-            "(waiting for output)" if view.state is ShellCellState.RUNNING
+            "(waiting for output)"
+            if view.state in {ShellCellState.RUNNING, ShellCellState.DETACHED}
             else "(no output)"
         )
         return tuple(

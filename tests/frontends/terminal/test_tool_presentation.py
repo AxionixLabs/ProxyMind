@@ -1500,8 +1500,9 @@ def test_shell_preview_lines_use_terminal_display_width(
     )[0]
     display_lines = _rendered_text(block).splitlines()
 
-    assert len(display_lines) == 2
+    assert len(display_lines) == 3
     assert display_lines[1].startswith("  └ ")
+    assert f"exit {0 if ok else 1}" in display_lines[-1]
     assert all(get_cwidth(line) <= width for line in display_lines)
     assert output_line in render_presentation_transcript_view(view)[0].plain_text
     assert output_line in render_presentation_raw_view(view)[0]
@@ -1887,3 +1888,30 @@ def test_shell_result_title_uses_declared_powershell_dialect() -> None:
     )[0]
     assert _span_style(block, "Select-Object").foreground == "#00695C"
     assert _span_style(block, "$_").foreground == "#235294"
+
+
+def test_shell_display_result_receipt_is_not_part_of_raw_output() -> None:
+    view = build_native_tool_result_view(
+        "shell_command", {"command": "pytest -q"}, ok=True,
+        data={"command": "pytest -q", "exit_code": 0,
+              "elapsed_ms": 2840, "output_lines": ["32 passed"]},
+        cost_ms=2900,
+    )
+    block = render_presentation_view(view, terminal_width=80)[0]
+    assert _rendered_text(block).endswith("    ✓ Completed · exit 0 · 2.84s")
+    assert render_presentation_raw_view(view) == ("pytest -q\n32 passed",)
+
+
+def test_shell_running_result_never_shows_a_success_receipt() -> None:
+    view = build_native_tool_result_view(
+        "exec_command", {"command": "sleep 10"}, ok=True,
+        data={"command": "sleep 10", "status": "running", "background": True},
+        cost_ms=100,
+    )
+    block = render_presentation_view(view, terminal_width=80)[0]
+    assert _rendered_text(block).endswith("    ↗ Detached")
+    assert "Completed" not in _rendered_text(block)
+    assert "100ms" not in _rendered_text(block)
+    transcript = render_presentation_transcript_view(view)[0]
+    assert "✓" not in transcript.plain_text
+    assert "100ms" not in transcript.plain_text

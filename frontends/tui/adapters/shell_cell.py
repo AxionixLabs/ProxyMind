@@ -26,6 +26,8 @@ _MARKER_STYLES = {
     ShellCellState.SUCCEEDED: "class:shell.title.dot.success",
     ShellCellState.FAILED: "class:shell.title.dot.failure",
     ShellCellState.INTERRUPTED: "class:terminal.attention",
+    ShellCellState.TIMED_OUT: "class:terminal.attention",
+    ShellCellState.DETACHED: "class:terminal.accent",
     ShellCellState.UNKNOWN: "class:shell.title.dot",
 }
 
@@ -43,6 +45,7 @@ def exec_session_user_shell_block(
     terminal_width: int | None = None,
     running: bool | None = None,
     animated: bool = False,
+    detached: bool = False,
     terminal_capabilities: TerminalCapabilities = DEGRADED_TERMINAL_CAPABILITIES,
 ) -> FragmentBlock:
     """将共享 Shell 执行布局映射为 TUI 样式片段。"""
@@ -52,7 +55,8 @@ def exec_session_user_shell_block(
         else shutil.get_terminal_size(fallback=(100, 24)).columns
     )
     view = project_shell_execution(
-        snapshot if isinstance(snapshot, dict) else {}, running=running,
+        snapshot if isinstance(snapshot, dict) else {},
+        running=running, detached=detached,
     )
     layout = layout_shell_cell(
         view, terminal_width=width, measure_width=get_cwidth,
@@ -93,4 +97,7 @@ def exec_session_user_shell_block(
             (_ROW_STYLES[row.kind], row.text),
         ])
 
+    fragments.extend(
+        (prompt_style(span.style), span.text) for span in layout.receipt_spans
+    )
     return FragmentBlock(tuple(fragments))

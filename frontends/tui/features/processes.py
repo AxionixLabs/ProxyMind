@@ -167,6 +167,7 @@ def _append_exec_completion(
             "session_id": execution.session_id,
             "status": "exited",
             "exit_code": execution.exit_code,
+            "elapsed_ms": execution.elapsed_ms,
             "output": "\n".join(execution.output_lines),
             "output_lines": list(execution.output_lines),
             "output_lines_dropped": execution.dropped_lines,
@@ -949,6 +950,7 @@ def exec_session_detached_block(
             snapshot,
             terminal_width=terminal_width,
             terminal_capabilities=terminal_capabilities,
+            detached=True,
         )
 
     session_id = str(snapshot.get("session_id") or "").strip()

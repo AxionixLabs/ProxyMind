@@ -33,6 +33,10 @@ from frontends.terminal.text_layout import (
     clip_display_text,
     text_display_width,
 )
+from frontends.terminal.shell_cell import (
+    project_shell_receipt,
+    shell_receipt_spans,
+)
 from frontends.terminal.traces.command_parts import shell_dialect_from_snapshot
 from frontends.terminal.traces.generic import render_generic_tool_result_preview
 from frontends.terminal.traces.models import (
@@ -188,25 +192,45 @@ def render_native_tool_result_view(
             terminal_width=terminal_width,
             measure_width=measure_width,
         )
+        payload = _native_payload(view.data)
+        spans = tuple(render_tool_trace_parts(
+            title,
+            preview=entry.preview,
+            ok=None if (
+                spec.kind is ToolDisplayKind.SHELL
+                and payload.get("status") == "running" and entry.ok
+            ) else entry.ok,
+            syntax_theme=syntax_theme,
+            shell_dialect=shell_dialect_from_snapshot(payload),
+            terminal_width=(terminal_width if spec.kind in {
+                ToolDisplayKind.SHELL,
+                ToolDisplayKind.STDIN,
+            } else None),
+            measure_width=measure_width,
+        ))
+        receipt_spans: tuple[TextSpan, ...] = ()
+        if spec.kind is ToolDisplayKind.SHELL and (
+            payload.get("status") in ("exited", "running")
+            or type(payload.get("exit_code")) is int
+            or type(payload.get("elapsed_ms")) is int
+            or view.cost_ms is not None
+            or not view.ok
+        ):
+            receipt = project_shell_receipt(
+                payload,
+                running=payload.get("status") == "running",
+                tool_ok=view.ok,
+                tool_cost_ms=view.cost_ms,
+            )
+            receipt_spans = shell_receipt_spans(
+                receipt, terminal_width=terminal_width or 120,
+                measure_width=measure_width or text_display_width,
+            )
         blocks.append(StyledBlock(
-            plain_text=_coding_trace_text(
-                title,
-                entry.preview,
+            plain_text=_coding_trace_text(title, entry.preview) + "".join(
+                span.text for span in receipt_spans
             ),
-            spans=tuple(render_tool_trace_parts(
-                title,
-                preview=entry.preview,
-                ok=entry.ok,
-                syntax_theme=syntax_theme,
-                shell_dialect=shell_dialect_from_snapshot(
-                    view.data if isinstance(view.data, dict) else {},
-                ),
-                terminal_width=(terminal_width if spec.kind in {
-                    ToolDisplayKind.SHELL,
-                    ToolDisplayKind.STDIN,
-                } else None),
-                measure_width=measure_width,
-            )),
+            spans=(*spans, *receipt_spans),
             preserve_spans=True,
         ))
     return tuple(blocks)
@@ -308,6 +332,9 @@ def render_native_tool_result_transcript_view(view: NativeToolResultView) -> tup
         body = "\n".join(
             item for item in (f"$ {command}" if command else "", output) if item
         )
+
+        if payload.get("status") == "running" and view.ok:
+            return (_transcript_block(title, body),)
 
         return (_command_result_transcript_block(
             title,

@@ -1271,7 +1271,7 @@ def test_user_shell_exec_cell_uses_animated_activity_marker() -> None:
     assert marker in {"•", "◦"}
 
 
-def test_user_shell_failure_title_omits_exit_code_suffix() -> None:
+def test_user_shell_failure_keeps_exit_code_in_receipt_not_title() -> None:
     block = exec_session_user_shell_block(
         {
             "command": "ping -t 8.8.8.8",
@@ -1286,7 +1286,7 @@ def test_user_shell_failure_title_omits_exit_code_suffix() -> None:
     text = "".join(value for _style, value in block.fragments)
 
     assert text.splitlines()[0] == "• You ran ping -t 8.8.8.8"
-    assert "exit 1" not in text
+    assert text.splitlines()[-1] == "    × Failed · exit 1"
 
 
 def test_detached_user_shell_title_omits_session_id_suffix() -> None:
@@ -1305,6 +1305,7 @@ def test_detached_user_shell_title_omits_session_id_suffix() -> None:
 
     assert text.splitlines()[0] == "• Running ping -t 8.8.8.8"
     assert "exec_2b920fa3b4400938" not in text
+    assert text.splitlines()[-1] == "    ↗ Detached"
     assert "line 0" in text
     assert "line 69" in text
     assert "line 24" not in text
@@ -1513,7 +1514,8 @@ async def test_foreground_process_completion_commits_in_place() -> None:
     assert text == (
         "• You ran git pull\n"
         "  └ Updating files\n"
-        "    Already up to date."
+        "    Already up to date.\n"
+        "    ✓ Completed · exit 0"
     )
 
 
