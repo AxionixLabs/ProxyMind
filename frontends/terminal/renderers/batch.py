@@ -13,7 +13,10 @@ from agent.ports.presentation import (
     StyledBlock,
     TextSpan,
 )
+from frontends.terminal.highlighting import SyntaxTheme
+from frontends.terminal.shell_output import shell_output_line_parts
 from frontends.terminal.text import sanitize_terminal_line
+from frontends.terminal.traces.generic import render_generic_tool_result_preview
 from frontends.terminal.text_layout import (
     clip_display_text,
     text_display_width,
@@ -133,7 +136,8 @@ def render_batch_completed_view(
     view: BatchCompletedView,
     *,
     terminal_width: int | None = None,
-    measure_width: typing.Callable[[str], int] | None = None
+    measure_width: typing.Callable[[str], int] | None = None,
+    syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
 ) -> StyledBlock:
     """把并行工具完成视图转换为中立展示块。"""
     succeeded = sum(result.ok for result in view.results)
@@ -186,19 +190,33 @@ def render_batch_completed_view(
             TextSpan(status, SUCCESS_DOT_STYLE if result.ok else ERROR_DOT_STYLE),
         ))
 
-        for line_index, line in enumerate(_result_preview_lines(result.text)):
+        preview = render_generic_tool_result_preview(
+            result.text, ok=result.ok, adaptive=result.name != "view_image",
+        )
+        output_format = preview.shell_format
+        lines = (
+            preview.screen.splitlines() if output_format is not None
+            else _result_preview_lines(result.text)
+        )
+        for line_index, line in enumerate(lines):
             marker = "└ " if line_index == 0 else "  "
             prefix = f"{detail_prefix}{marker}"
-            display_line = _display_line(
-                line,
-                prefix=prefix,
-                terminal_width=terminal_width,
-                measure_width=measure_width,
-            )
+            if output_format is None:
+                detail_spans = (TextSpan(_display_line(
+                    line, prefix=prefix, terminal_width=terminal_width,
+                    measure_width=measure_width,
+                ), PREVIEW_TEXT_STYLE),)
+            else:
+                # 结构化行已在共享预览边界清理；保留缩进和字符串内部空白。
+                # 整块最后统一执行显示宽度裁剪。
+                detail_spans = shell_output_line_parts(
+                    line, output_format=output_format, theme=syntax_theme,
+                    base_style=PREVIEW_TEXT_STYLE,
+                )
             spans.extend((
                 TextSpan("\n"),
                 TextSpan(prefix, PREVIEW_STYLE),
-                TextSpan(display_line, PREVIEW_TEXT_STYLE),
+                *detail_spans,
             ))
 
     if omitted_results:

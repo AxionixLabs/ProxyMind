@@ -441,7 +441,7 @@ def test_transcript_screen_immediately_owns_terminal_from_origin() -> None:
     assert renderer._in_alternate_screen
 
 
-def test_transcript_screen_pairs_vt_terminal_modes(monkeypatch) -> None:
+def test_transcript_screen_pairs_vt_terminal_modes() -> None:
     stream = io.StringIO()
     output = Vt100_Output(
         stream,
@@ -449,7 +449,7 @@ def test_transcript_screen_pairs_vt_terminal_modes(monkeypatch) -> None:
         term="xterm-256color",
         enable_cpr=False,
     )
-    monkeypatch.setattr("frontends.tui.core.screen.sys.platform", "win32")
+    # VT 后端本身足以验证模式配对，不需要篡改全局平台事实。
     runtime = TuiRuntime(output_obj=output)
 
     runtime.toggle_transcript_overlay()
@@ -1265,7 +1265,9 @@ async def test_transcript_overlay_styles_command_status_after_full_output() -> N
         cost_ms=0,
     ))
 
-    assert "✓" not in _document_text(runtime.document)
+    assert _document_text(runtime.document).splitlines()[-1].strip() == (
+        "✓ Completed · exit 0 · tool 0ms"
+    )
 
     runtime.toggle_transcript_overlay()
     fragments = runtime.screen.transcript_overlay.fragments()

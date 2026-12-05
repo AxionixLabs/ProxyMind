@@ -2029,3 +2029,84 @@ def test_generic_tool_trace_uses_responsive_preview_gutter(width) -> None:
     view = build_generic_tool_result_view("remote_tool", "first\nsecond", ok=True)
     block = render_presentation_view(view, terminal_width=width)[0]
     assert all(text_display_width(line) <= width for line in _rendered_text(block).splitlines())
+
+
+
+@pytest.mark.parametrize("surface", ("generic", "javascript", "batch"))
+def test_adaptive_result_reuses_json_styles_and_preserves_output(surface) -> None:
+    output = '{\n  "count": 2,\n  "name": "two  spaces"\n}'
+    if surface == "generic":
+        view = build_generic_tool_result_view("remote_tool", output, ok=True)
+    elif surface == "javascript":
+        view = build_native_tool_result_view(
+            "js_repl", {"code": "console.log(value)"}, ok=True,
+            data={"output": output},
+        )
+    else:
+        view = build_batch_completed_view((("remote_tool", True, output),))
+    block = render_presentation_view(view, terminal_width=100)[0]
+    assert _span_style(block, '"count"') != _span_style(block, '"two  spaces"')
+    assert _span_style(block, "2") != _span_style(block, '"two  spaces"')
+    assert '"two  spaces"' in _rendered_text(block)
+    transcript = render_presentation_transcript_view(view)[0].plain_text
+    assert '"two  spaces"' in transcript
+    if surface != "batch":
+        assert render_presentation_raw_view(view) == (output,)
+
+
+def test_adaptive_generic_failure_preserves_hidden_evidence_without_reordering() -> None:
+    lines = ["begin", "setup", "work", "[ERROR] timeout", "retry", "cleanup", "done"]
+    view = build_generic_tool_result_view("remote_tool", "\n".join(lines), ok=False)
+    display = _rendered_text(render_presentation_view(view, terminal_width=100)[0])
+    assert display.index("begin") < display.index("[ERROR] timeout") < display.index("done")
+    assert display.count("… +2 lines") == 2
+    assert render_presentation_raw_view(view) == ("\n".join(lines),)
+
+
+def test_adaptive_generic_diff_styles_preserve_result_authority() -> None:
+    output = "\n".join(("diff --git a/a b/a", "--- a/a", "+++ b/a",
+                       "@@ -1 +1 @@", "-old", "+new"))
+    view = build_generic_tool_result_view("remote_tool", output, ok=True)
+    block = render_presentation_view(view, terminal_width=80)[0]
+    assert _span_style(block, "•") == SUCCESS_DOT_STYLE
+    assert _span_style(block, "+new") != _span_style(block, "-old")
+    assert render_presentation_raw_view(view) == (output,)
+
+
+def test_adaptive_preview_does_not_infer_structure_from_incomplete_json() -> None:
+    from frontends.terminal.traces.generic import render_generic_tool_result_preview
+
+    preview = render_generic_tool_result_preview('{"name": "incomplete')
+    assert preview.shell_format is None
+    assert preview.screen == '{"name": "incomplete'
+    ordinary = render_generic_tool_result_preview("\n".join(f"row {i}" for i in range(9)))
+    assert ordinary.shell_format is None
+    assert ordinary.screen.endswith("… +4 lines")
+
+
+def test_image_result_keeps_existing_plain_preview_policy() -> None:
+    from frontends.terminal.traces.generic import render_generic_tool_result_preview
+
+    preview = render_generic_tool_result_preview('{"name": "image"}', adaptive=False)
+    assert preview.shell_format is None
+
+
+
+def test_adaptive_failed_result_retains_last_error_instead_of_only_first_rows() -> None:
+    lines = [f"step {i}" for i in range(10)] + ["[ERROR] final failure"]
+    view = build_generic_tool_result_view("remote_tool", "\n".join(lines), ok=False)
+    display = _rendered_text(render_presentation_view(view, terminal_width=100)[0])
+    assert "[ERROR] final failure" in display
+    assert "… +7 lines" in display
+    assert render_presentation_raw_view(view) == ("\n".join(lines),)
+
+
+@pytest.mark.parametrize("width", (1, 3, 8, 20, 80))
+def test_adaptive_javascript_preview_keeps_display_width_and_text_consistent(width) -> None:
+    view = build_native_tool_result_view(
+        "js_repl", {"code": "console.log(value)"}, ok=True,
+        data={"output": '{"name": "界界界", "n": 1}'},
+    )
+    block = render_presentation_view(view, terminal_width=width)[0]
+    assert block.plain_text == _rendered_text(block)
+    assert all(text_display_width(line) <= width for line in block.plain_text.splitlines())

@@ -125,7 +125,9 @@ def render_generic_tool_result_view(
 ) -> StyledBlock:
     """把普通工具结果视图转换为中立展示块。"""
     preview = render_generic_tool_result_preview(
-        view.text or ("Completed (no text output)" if view.ok else view.status.capitalize())
+        view.text or ("Completed (no text output)" if view.ok else view.status.capitalize()),
+        ok=view.ok,
+        adaptive=view.name != "view_image",
     )
     title = _display_title(
         _generic_result_title(view),
@@ -252,16 +254,21 @@ def render_javascript_result_view(
     title = entry.title if entry is not None else "• JavaScript"
     result_preview = entry.preview if entry is not None else TracePreview()
 
+    spans = tuple(render_tool_trace_parts(
+        _display_title(title, terminal_width=terminal_width, measure_width=measure_width),
+        preview=result_preview,
+        ok=view.ok,
+        syntax_theme=syntax_theme,
+        terminal_width=terminal_width,
+        measure_width=measure_width,
+    ))
     return StyledBlock(
-        plain_text=_coding_trace_text(title, result_preview),
-        spans=tuple(render_tool_trace_parts(
-            title,
-            preview=result_preview,
-            ok=view.ok,
-            syntax_theme=syntax_theme,
-            terminal_width=terminal_width,
-            measure_width=measure_width,
-        )),
+        plain_text=(
+            "".join(span.text for span in spans)
+            if isinstance(terminal_width, int) and terminal_width > 0
+            else _coding_trace_text(title, result_preview)
+        ),
+        spans=spans,
         preserve_spans=True,
     )
 

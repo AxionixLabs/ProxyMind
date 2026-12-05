@@ -236,6 +236,7 @@ def _render_presentation_view(
             view,
             terminal_width=terminal_width,
             measure_width=measure_width,
+            syntax_theme=resolve_syntax_theme(terminal_capabilities),
         ),)
     if isinstance(view, FailureView):
         return (render_failure_view(

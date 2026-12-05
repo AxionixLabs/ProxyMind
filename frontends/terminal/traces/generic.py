@@ -5,6 +5,7 @@ import typing
 
 from agent.ports.presentation import TextSpan
 from .common import (
+    _adaptive_result_preview,
     _normalize_preview_lines,
     _trace_preview_from_lines,
 )
@@ -12,9 +13,14 @@ from .models import TracePreview
 from .render import render_tool_trace_parts
 
 
-def render_generic_tool_result_preview(text: typing.Any) -> TracePreview:
-    """把普通工具原始输出转换为仅用于终端显示的预览。"""
-    return _trace_preview_from_lines(_normalize_preview_lines(text))
+def render_generic_tool_result_preview(
+    text: typing.Any, *, ok: bool = True, adaptive: bool = True,
+) -> TracePreview:
+    """基于真实结果内容选择预览策略，不改变工具状态或原始记录。"""
+    lines = _normalize_preview_lines(text)
+    if not adaptive:
+        return _trace_preview_from_lines(lines)
+    return _adaptive_result_preview(lines, ok=ok)
 
 
 def render_generic_tool_result_parts(

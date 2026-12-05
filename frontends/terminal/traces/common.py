@@ -8,9 +8,12 @@ from frontends.terminal.text import (
     sanitize_terminal_text,
 )
 from frontends.terminal.shell_output import (
+    MAX_FORMAT_CHARS,
+    MAX_FORMAT_LINES,
     ShellOutputFormat,
     detect_shell_output,
     evidence_preview_lines,
+    important_shell_output_line,
 )
 from .models import TracePreview
 
@@ -113,7 +116,54 @@ def _shell_trace_preview_from_lines(
 ) -> TracePreview:
     """识别完整输出结构并优先保留可能被折叠的明确异常证据。"""
     output_format = detect_shell_output(lines) if complete else ShellOutputFormat.TEXT
+    return _structured_trace_preview_from_lines(lines, output_format=output_format, kind=kind)
 
+
+def _adaptive_result_preview(
+    lines: list[str],
+    *,
+    ok: bool,
+    plain_fallback: bool = False,
+) -> TracePreview:
+    """明确结构使用共享语义预览，未知格式保留既有正文语法。"""
+    output_format = detect_shell_output(lines)
+    if output_format is not ShellOutputFormat.TEXT:
+        return _structured_trace_preview_from_lines(
+            lines, output_format=output_format,
+        )
+
+    # 失败时只在明确证据需要保留的情况下改变普通首屏折叠策略。
+    if (
+        not ok
+        and len(lines) <= MAX_FORMAT_LINES
+        and sum(len(line) + 1 for line in lines) <= MAX_FORMAT_CHARS
+        and (
+            evidence_preview_lines(
+                lines, limit=SCREEN_PREVIEW_LINES, output_format=output_format,
+            ) is not None
+            or (
+                not any(important_shell_output_line(line, output_format)
+                        for line in lines[:SCREEN_PREVIEW_LINES])
+                and any(important_shell_output_line(line, output_format)
+                        for line in lines[SCREEN_PREVIEW_LINES:])
+            )
+        )
+    ):
+        return _structured_trace_preview_from_lines(
+            lines, output_format=output_format,
+        )
+    if plain_fallback:
+        return _plain_trace_preview_from_lines(lines)
+    return _trace_preview_from_lines(lines)
+
+
+def _structured_trace_preview_from_lines(
+    lines: list[str],
+    *,
+    output_format: ShellOutputFormat,
+    kind: str = "text",
+) -> TracePreview:
+    """供 Shell、普通工具及其他执行表面共享结构识别后的折叠。"""
     def preview(limit: int) -> tuple[str, int]:
         evidence = evidence_preview_lines(
             lines, limit=limit, output_format=output_format,

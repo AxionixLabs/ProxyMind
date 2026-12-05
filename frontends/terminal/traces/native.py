@@ -17,6 +17,7 @@ from frontends.terminal.text_layout import (
 )
 from .common import (
     MAX_PREVIEW_WIDTH,
+    _adaptive_result_preview,
     SCREEN_PREVIEW_LINES,
     _plain_trace_preview_from_lines,
     _result_payload,
@@ -188,7 +189,7 @@ def render_tool_result_preview(
         lines = shell_output_lines(source)
         if not lines:
             lines = ["JavaScript cell failed." if is_error else "JavaScript cell completed."]
-        return _trace_preview_from_lines(lines) if is_error else _plain_trace_preview_from_lines(lines)
+        return _adaptive_result_preview(lines, ok=not is_error, plain_fallback=not is_error)
 
     if kind is ToolDisplayKind.JAVASCRIPT_RESET:
         source = data.get("error") if is_error else None
