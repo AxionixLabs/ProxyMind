@@ -21,7 +21,13 @@ def measure_composer_layout(
 ) -> ComposerLayout:
     """在给定底部预算内计算输入区、补全和 footer 高度。"""
     available = max(0, int(available_height))
-    padding = max(0, int(input_surface_padding_height))
+    if available == 0:
+        return ComposerLayout(0, 0, 0, 0, 0)
+    # 输入至少占一行，装饰留白不能导致整个输入表面失去布局。
+    padding = min(
+        max(0, int(input_surface_padding_height)),
+        (available - 1) // 2,
+    )
     minimum_surface_height = padding * 2 + 1
     hint_height = max(0, int(completion_hint_height))
 
@@ -104,11 +110,12 @@ def allocate_approval_view_layout(
 ) -> ActiveViewLayout:
     """在底部预算内分配审批内容和 footer 高度。"""
     available = max(0, int(available_height))
-    footer_height = min(available, max(0, int(natural_footer_height)))
-    content_height = min(
-        max(0, int(natural_content_height)),
-        max(0, available - footer_height),
+    natural_content = max(0, int(natural_content_height))
+    minimum_content = min(available, natural_content, 1)
+    footer_height = min(
+        available - minimum_content, max(0, int(natural_footer_height)),
     )
+    content_height = min(natural_content, available - footer_height)
     return ActiveViewLayout(
         surface="approval",
         available_height=available,
@@ -128,15 +135,16 @@ def allocate_menu_view_layout(
 ) -> ActiveViewLayout:
     """在底部预算内分配菜单内容、留白和 footer 高度。"""
     available = max(0, int(available_height))
+    natural_content = max(0, int(natural_content_height))
+    minimum_content = min(available, natural_content, 1)
+    footer_height = min(
+        available - minimum_content, max(0, int(natural_footer_height)),
+    )
     inset = min(
         max(0, int(vertical_inset)),
-        max(0, (available - 1) // 2),
+        (available - footer_height - minimum_content) // 2,
     )
-    footer_height = min(available, max(0, int(natural_footer_height)))
-    content_height = min(
-        max(0, int(natural_content_height)),
-        max(0, available - inset * 2 - footer_height),
-    )
+    content_height = min(natural_content, available - inset * 2 - footer_height)
     return ActiveViewLayout(
         surface="menu",
         available_height=available,

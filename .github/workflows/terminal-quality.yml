@@ -62,6 +62,9 @@ jobs:
           tests/frontends/tui/rendering/test_computer_presentation.py
           tests/frontends/tui/features/test_tui_history.py
           tests/frontends/tui/rendering/test_tui_tool_layout.py
+          tests/frontends/tui/rendering/test_spatial_layout.py
+          tests/frontends/tui/rendering/test_tui_input_layout.py
+          tests/frontends/tui/core/test_tui_completion_layout.py
           tests/infrastructure/platform/test_process_completion.py
           tests/infrastructure/platform/test_shell_runtime.py
       - name: Syntax and architecture checks

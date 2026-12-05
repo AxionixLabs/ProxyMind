@@ -130,7 +130,7 @@ def skill_spec(name: str, description: str | None = None) -> SkillSpec:
 @pytest.mark.parametrize(
     ("terminal_rows", "expected_inset", "expected_popup"),
     (
-        (3, 1, 0),
+        (3, 0, 2),
         (4, 1, 0),
         (5, 1, 1),
         (10, 1, 6),
@@ -163,14 +163,10 @@ async def test_completion_budget_shrinks_popup_before_input_surface(
                 layout = pane_layout.composer
 
                 assert pane_layout.outer_top_inset_height == expected_inset
-                assert layout.input_surface_height == 3
+                assert layout.input_surface_height == (1 if terminal_rows < 4 else 3)
                 assert layout.popup_height == expected_popup
                 assert layout.footer_height == 0
-                assert (
-                    pane_layout.total_height <= terminal_rows
-                    if terminal_rows >= 4
-                    else pane_layout.total_height == 4
-                )
+                assert pane_layout.total_height <= terminal_rows
             finally:
                 await runtime.close()
 

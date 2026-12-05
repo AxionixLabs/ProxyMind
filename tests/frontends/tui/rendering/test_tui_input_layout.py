@@ -986,7 +986,7 @@ async def test_menu_top_padding_is_not_retained_after_result() -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("terminal_rows", (1, 2, 3))
-async def test_tiny_terminal_matches_bottom_pane_clipping(
+async def test_tiny_terminal_keeps_input_visible_within_budget(
     terminal_rows: int,
 ) -> None:
     with create_pipe_input() as pipe_input:
@@ -999,16 +999,19 @@ async def test_tiny_terminal_matches_bottom_pane_clipping(
         ):
             await runtime.open()
             try:
-                screen = runtime.screen.application.renderer.last_rendered_screen
+                runtime.screen.input.buffer.text = "focus"
+                screen = await _render_next_frame(runtime)
                 positions = screen.visible_windows_to_write_positions
+                pane = runtime.screen._bottom_pane_layout()
 
-                assert _rendered_screen_text(screen).strip() == ""
-                assert runtime.screen.input_top_padding not in positions
-                assert runtime.screen.input.window not in positions
-                assert runtime.screen.input_bottom_padding not in positions
-                assert runtime.screen.footer_window not in positions
-                assert not runtime.screen._footer_visible()
-                assert runtime.screen._bottom_pane_layout().total_height == 4
+                assert "focus" in _rendered_screen_text(screen)
+                assert runtime.screen.input.window in positions
+                assert positions[runtime.screen.input.window].height >= 1
+                assert pane.outer_top_inset_height == 0
+                assert pane.composer.input_top_padding_height == 0
+                assert pane.composer.input_bottom_padding_height == 0
+                assert pane.total_height <= terminal_rows
+                assert pane.composer.input_height >= 1
             finally:
                 await runtime.close()
 

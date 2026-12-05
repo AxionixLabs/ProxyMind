@@ -835,13 +835,13 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             dont_extend_height=True,
         )
         self.input_top_padding = Window(
-            height=Dimension.exact(self.INPUT_SURFACE_PADDING_HEIGHT),
+            height=self._input_top_padding_dimension,
             char=" ",
             style="class:input-surface",
             dont_extend_height=True,
         )
         self.input_bottom_padding = Window(
-            height=Dimension.exact(self.INPUT_SURFACE_PADDING_HEIGHT),
+            height=self._input_bottom_padding_dimension,
             char=" ",
             style="class:input-surface",
             dont_extend_height=True,
@@ -3050,6 +3050,14 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         height = self._input_height()
         return Dimension(min=1, preferred=height, max=height)
 
+    def _input_top_padding_dimension(self) -> Dimension:
+        """使用同一帧预算分配输入顶部留白。"""
+        return Dimension.exact(self._composer_layout().input_top_padding_height)
+
+    def _input_bottom_padding_dimension(self) -> Dimension:
+        """使用同一帧预算分配输入底部留白。"""
+        return Dimension.exact(self._composer_layout().input_bottom_padding_height)
+
     def _input_surface_dimension(self) -> Dimension:
         """返回包含上下留白的输入表面高度。"""
         return Dimension.exact(self._input_surface_height())
@@ -3371,7 +3379,9 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             popup_visible=self._completion_visible(),
             completion_hint_height=self._completion_hint_height(),
             completion_candidate_count=candidate_height,
-            input_surface_padding_height=self.INPUT_SURFACE_PADDING_HEIGHT,
+            input_surface_padding_height=(
+                self.INPUT_SURFACE_PADDING_HEIGHT if self.terminal_height >= 4 else 0
+            ),
             completion_max_height=max_height,
         )
 
@@ -3525,11 +3535,13 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         return not self._transcript_only and not self.directory_trust.active
 
     def _bottom_pane_outer_top_inset_height(self) -> int:
-        """返回整个底部面板固定使用的顶部外部间距。"""
+        """保留交接间距，但不能侵占交互表面的最小可用高度。"""
         if not self._bottom_pane_visible():
             return 0
         if self._startup_gate_active:
             return 0
+        # 常规输入至少保留一行内容及两行内边距；极短窗口优先交互。
+        max_inset = max(0, self.terminal_height - 3)
         spacing = self._activity_handoff_spacing
         if spacing is not None:
             stable_revision, active_revision, width, height = spacing
@@ -3538,9 +3550,9 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                 and active_revision == self.document.active_transcript_revision
                 and width == self.terminal_width
             ):
-                return min(height, self.terminal_height)
+                return min(height, max_inset)
             self._activity_handoff_spacing = None
-        return min(self.CONTENT_SURFACE_GAP_HEIGHT, self.terminal_height)
+        return min(self.CONTENT_SURFACE_GAP_HEIGHT, max_inset)
 
     def activity_layout_height(self) -> int:
         """返回活动标题到输入区底边的高度，供同帧交接保存行锚点。"""
