@@ -420,6 +420,36 @@ async def test_process_completion_projects_once_without_tool_polling(exit_code) 
 
 
 @pytest.mark.anyio
+async def test_stopped_process_completion_is_not_rendered_as_command_result() -> None:
+    runtime = TuiRuntime()
+    runtime.suppress_process_completion("exec-stopped")
+    lifecycle = ProcessLifecycle()
+    execution = ProcessSessionSnapshot(
+        session_id="exec-stopped", cid="cid", sid="sid", turn_id="turn",
+        call_id="call", command="long task", cwd=".", revision=1,
+        output_lines=("partial",), dropped_lines=0, exit_code=-15,
+        completed=True, elapsed_ms=100,
+    )
+    host = SimpleNamespace(
+        lifecycle=lifecycle,
+        conversation=SimpleNamespace(cid="cid", sid="sid"),
+        workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
+            running_exec_sessions=AsyncMock(return_value={"revision": 0, "items": []}),
+            exec_session_snapshots=AsyncMock(return_value=(execution,)),
+            wait_exec_sessions_update=AsyncMock(side_effect=lambda **_kwargs: (
+                lifecycle.stop_event.set() or {"changed": True, "revision": 1}
+            )),
+        )),
+    )
+
+    with patch.object(runtime, "append_history_block") as append:
+        await monitor_exec_status(runtime, host)
+
+    append.assert_not_called()
+    assert runtime.process_completion_snapshots() == ()
+
+
+@pytest.mark.anyio
 async def test_process_status_excludes_inline_shell_and_shows_background(
 ) -> None:
     runtime = TuiRuntime()

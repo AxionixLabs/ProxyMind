@@ -208,6 +208,7 @@ class TuiRuntime(object):
         self._inline_process_start_lock: asyncio.Lock = asyncio.Lock()
         self._background_process_session_ids: set[str] = set()
         self._process_completions = ProcessCompletionStore()
+        self._suppressed_process_completions: set[str] = set()
         self._process_routing_settled: asyncio.Event = asyncio.Event()
         self._process_routing_settled.set()
         self._activity_handoff: ActivityHandoffState = ActivityHandoffState()
@@ -1010,6 +1011,11 @@ class TuiRuntime(object):
         label: str
     ) -> None:
         """保存一项需要通过进程面板确认的完成快照。"""
+        session_id = str(snapshot.get("session_id") or "").strip()
+        if session_id in self._suppressed_process_completions:
+            self._suppressed_process_completions.discard(session_id)
+            self._process_completions.acknowledge(session_id)
+            return None
         if self._process_completions.retain(
             snapshot,
             label=label,
@@ -1024,6 +1030,23 @@ class TuiRuntime(object):
         """移除一项已经查看的后台进程完成状态。"""
         if self._process_completions.acknowledge(session_id):
             self._refresh_process_status()
+
+    def suppress_process_completion(self, session_id: str) -> None:
+        """登记用户主动停止的会话并移除已经到达的完成摘要。"""
+        normalized = str(session_id or "").strip()
+        if not normalized:
+            return None
+        self._suppressed_process_completions.add(normalized)
+        if self._process_completions.acknowledge(normalized):
+            self._refresh_process_status()
+
+    def consume_suppressed_process_completion(self, session_id: str) -> bool:
+        """消费已经完成的主动停止会话抑制标识。"""
+        normalized = str(session_id or "").strip()
+        if not normalized or normalized not in self._suppressed_process_completions:
+            return False
+        self._suppressed_process_completions.discard(normalized)
+        return True
 
     def begin_terminal_progress(self) -> None:
         """启动终端窗口的不确定进度。"""
@@ -2546,6 +2569,7 @@ class TuiRuntime(object):
         self._running_user_shell_status_label = ""
         self._running_background_shell_status_label = ""
         self._process_completions.clear()
+        self._suppressed_process_completions.clear()
         self.screen.process_status.clear()
         self.screen.user_shell_status.clear()
         self.screen.background_shell_status.clear()

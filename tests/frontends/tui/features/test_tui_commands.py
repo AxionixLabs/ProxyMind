@@ -532,7 +532,7 @@ def test_command_catalog_preserves_dispatch_and_input_policies() -> None:
         ("/listen stop", "background_barrier"),
         ("/mcp start", "background_barrier"),
         ("/mcp force", "background_barrier"),
-        ("/stop", "background_barrier"),
+        ("/stop", "background_action"),
         ("/helix-link", "background_barrier"),
         ("/helix-home", "background_barrier"),
         ("/quit", "interrupt"),

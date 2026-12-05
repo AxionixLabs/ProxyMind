@@ -609,6 +609,7 @@ async def test_detached_shell_completion_stays_with_owning_conversation(
     completions = []
     runtime = SimpleNamespace(
         wait_for_process_routing_boundary=AsyncMock(),
+        consume_suppressed_process_completion=lambda _session_id: False,
         append_history_block=lambda block, **kwargs: (
             blocks.append((block, kwargs)) or True
         ),
@@ -827,6 +828,8 @@ async def test_stop_all_stops_immediately_and_cancels_background_watchers() -> N
 
     runtime = SimpleNamespace(
         cancel_background_session_task=cancelled.append,
+        suppress_process_completion=lambda _session_id: None,
+        consume_suppressed_process_completion=lambda _session_id: False,
         set_process_status_label=status_labels.append,
         set_user_shell_status_label=lambda _label: None,
         set_background_shell_status_label=lambda _label: None,
@@ -871,6 +874,9 @@ async def test_stop_all_without_background_terminals_keeps_stopping_message() ->
     )
     runtime = SimpleNamespace(
         process_completion_snapshots=lambda: (),
+        set_process_status_label=lambda _label: None,
+        set_user_shell_status_label=lambda _label: None,
+        set_background_shell_status_label=lambda _label: None,
         inline_process_session_id="",
         inline_process_session_ids=(),
         background_process_session_ids=frozenset(),

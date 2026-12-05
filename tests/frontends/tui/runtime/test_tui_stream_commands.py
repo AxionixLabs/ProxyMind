@@ -410,7 +410,7 @@ async def test_long_tool_keeps_ps_and_stop_available_during_turn() -> None:
     assert "python -m pytest\n    ↳ collecting tests" in transcript
 
     assert dispatcher.handle_stream_command("/stop", Mock(return_value=None))
-    await foreground.wait()
+    await dispatcher._local_tasks["stop"]
 
     coding.stop_exec_sessions.assert_awaited_once_with(
         session_ids=("exec_long",),

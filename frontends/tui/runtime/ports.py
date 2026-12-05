@@ -363,6 +363,14 @@ class ProcessRuntimePort(typing.Protocol):
         """确认并移除一项进程完成快照。"""
         ...
 
+    def suppress_process_completion(self, session_id: str) -> None:
+        """抑制用户主动停止会话产生的完成摘要。"""
+        ...
+
+    def consume_suppressed_process_completion(self, session_id: str) -> bool:
+        """消费一项已抑制的进程完成标识。"""
+        ...
+
     def cancel_background_session_task(self, session_id: str) -> None:
         """取消指定进程会话的后台监视任务。"""
         ...

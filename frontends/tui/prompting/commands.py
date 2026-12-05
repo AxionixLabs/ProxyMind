@@ -23,6 +23,7 @@ from .skills import (
 StreamCommandPolicy = typing.Literal[
     "reject",
     "background_barrier",
+    "background_action",
     "interrupt",
     "local_snapshot",
     "interactive_panel",
@@ -214,7 +215,7 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
     ),
     TuiCommandSpec(
         "stop", "/stop", "Stop all terminals",
-        stream_policy="background_barrier",
+        stream_policy="background_action",
     ),
     TuiCommandSpec(
         "mcp", "/mcp", "Select one MCP service; /mcp <action> manages all services",

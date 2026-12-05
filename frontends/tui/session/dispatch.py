@@ -351,14 +351,13 @@ class TuiCommandDispatcher(object):
                     self.host,
                 ),
             ),
-            "stop": lambda _request: StreamBarrierAction(
-                lambda: self.foreground_tasks.start(
-                    "Stop background terminals",
-                    lambda: stop_all_exec_sessions(
-                        self.runtime,
-                        self.host,
-                    ),
-                )
+            "stop": lambda _request: StreamLocalAction(
+                key="stop",
+                name="tui stop background terminals",
+                factory=lambda: stop_all_exec_sessions(
+                    self.runtime,
+                    self.host,
+                ),
             ),
             "mcp": lambda request: self._resolve_stream_mcp_action(
                 request.normalized
@@ -430,7 +429,7 @@ class TuiCommandDispatcher(object):
                     normalized=value.casefold(),
                     cancel_turn=lambda: InterruptDisposition.IGNORED,
                 ))
-                if policy == "local_snapshot":
+                if policy in {"local_snapshot", "background_action"}:
                     valid = isinstance(action, StreamLocalAction)
                 else:
                     valid = isinstance(action, StreamBarrierAction)
@@ -736,7 +735,7 @@ class TuiCommandDispatcher(object):
             ),
         )
 
-        if policy == "local_snapshot":
+        if policy in {"local_snapshot", "background_action"}:
             if not isinstance(action, StreamLocalAction):
                 raise RuntimeError(
                     f"Stream command {command.command} requires a local action"
@@ -1342,11 +1341,14 @@ class TuiCommandDispatcher(object):
             return DispatchAction.HANDLED
 
         if matches_command(command, "stop"):
-            await stop_all_exec_sessions(
-                self.runtime,
-                self.host,
-            )
-            self._present()
+            self._start_local_action(StreamLocalAction(
+                key="stop",
+                name="tui stop background terminals",
+                factory=lambda: stop_all_exec_sessions(
+                    self.runtime,
+                    self.host,
+                ),
+            ))
             return DispatchAction.HANDLED
 
         if matcher := MODEL_COMMAND_PATTERN.match(prompt_text):

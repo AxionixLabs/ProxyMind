@@ -93,9 +93,15 @@ async def monitor_exec_status(
                 if (
                     not execution.completed
                     or execution.session_id in completed_sessions
-                    or (execution.cid, execution.sid) != (
-                        host.conversation.cid, host.conversation.sid,
-                    )
+                ):
+                    continue
+                if runtime.consume_suppressed_process_completion(
+                    execution.session_id,
+                ):
+                    completed_sessions.add(execution.session_id)
+                    continue
+                if (execution.cid, execution.sid) != (
+                    host.conversation.cid, host.conversation.sid,
                 ):
                     continue
                 _append_exec_completion(runtime, execution)
@@ -327,6 +333,10 @@ async def stop_all_exec_sessions(
         ),
     ))
 
+    runtime.set_process_status_label("")
+    runtime.set_user_shell_status_label("")
+    runtime.set_background_shell_status_label("")
+
     if sessions is None:
         snapshot = await (
             host.workspace_runtime.coding.running_exec_sessions()
@@ -345,16 +355,19 @@ async def stop_all_exec_sessions(
         for item in sessions
         if str(item.get("session_id") or "").strip()
     )
+
+    for session_id in session_ids:
+        runtime.suppress_process_completion(session_id)
+        runtime.cancel_background_session_task(session_id)
+
     result = await host.workspace_runtime.coding.stop_exec_sessions(
         session_ids=session_ids,
     )
 
-    for item in _result_items(result, "items"):
-        runtime.cancel_background_session_task(item.get("session_id"))
-
-    runtime.set_process_status_label("")
-    runtime.set_user_shell_status_label("")
-    runtime.set_background_shell_status_label("")
+    for item in _result_items(result, "failures"):
+        session_id = str(item.get("session_id") or "").strip()
+        if session_id:
+            runtime.consume_suppressed_process_completion(session_id)
 
 
 def render_no_background_terminals(
@@ -1202,6 +1215,8 @@ async def _watch_detached_exec_session(
         if str(snapshot.get("status") or "").strip() == "exited":
             await runtime.wait_for_process_routing_boundary()
             try:
+                if runtime.consume_suppressed_process_completion(session_id):
+                    return None
                 if _belongs_to_current_conversation(host, snapshot):
                     final_block = exec_session_summary_block(
                         snapshot,
