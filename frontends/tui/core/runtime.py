@@ -365,6 +365,7 @@ class TuiRuntime(object):
                 sanitize_fragment_block(block)
             ),
             clear_renderable=self.screen.clear_activity_renderable,
+            visual_update=self.screen.visual_update,
             get_width=lambda: self.terminal_width,
             color_level=terminal_capabilities.color_support.effective_level,
         )

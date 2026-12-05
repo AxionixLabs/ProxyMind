@@ -166,6 +166,51 @@ async def test_activity_clock_compensates_render_cost_and_skips_retired_frame():
     assert activity._slots["foreground"].phase == pytest.approx(0.032)
 
 
+def test_activity_surface_identical_frames_do_not_invalidate() -> None:
+    runtime = TuiRuntime()
+    screen = runtime.screen
+    first = FragmentBlock((("", "• Thinking"),))
+    same = FragmentBlock((("", "• Thinking"),))
+    changed_style = FragmentBlock((("bold", "• Thinking"),))
+    changed_layout = FragmentBlock((("bold", "• Thinking"),), preserve_newlines=True)
+
+    with patch.object(screen, "_invalidate_now") as invalidate:
+        screen.set_activity_renderable(first)
+        screen.set_activity_renderable(same)
+        assert invalidate.call_count == 1
+        screen.set_activity_renderable(changed_style)
+        screen.set_activity_renderable(changed_layout)
+        assert invalidate.call_count == 3
+        screen.clear_activity_renderable()
+        screen.clear_activity_renderable()
+        assert invalidate.call_count == 4
+
+
+@pytest.mark.anyio
+async def test_activity_composition_merges_inline_and_status_invalidations() -> None:
+    runtime = TuiRuntime()
+    activity = runtime.activity
+    renderer = Mock()
+
+    def render(_phase, **_kwargs):
+        runtime.screen.invalidate()
+        return False
+
+    renderer.render.side_effect = render
+    with patch.object(activity, "_ensure_task"):
+        activity.bind_tool_renderer(renderer)
+        with patch.object(runtime.screen, "_invalidate_now") as invalidate:
+            await activity.show_turn_surface("thinking")
+            assert runtime.screen.activity_block is not None
+            invalidate.assert_called_once_with()
+
+        with patch.object(runtime.screen, "_invalidate_now") as invalidate:
+            assert activity.finish_wait()
+            assert runtime.screen.activity_block is None
+            invalidate.assert_called_once_with()
+    activity.unbind_tool_renderer(renderer)
+
+
 async def _render_next_frame(runtime: TuiRuntime):
     previous_revision = runtime.screen.application.render_counter
     runtime.invalidate()

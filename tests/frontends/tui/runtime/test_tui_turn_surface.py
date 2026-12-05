@@ -1295,6 +1295,36 @@ async def test_same_pending_projection_keeps_deadline_and_latest_revision() -> N
 
 
 @pytest.mark.anyio
+async def test_retired_projection_cannot_apply_even_when_visual_state_matches() -> None:
+    context = _context(surface_id="surface_retired_timer")
+    projections = []
+
+    async def apply(projection: SurfaceProjection) -> None:
+        projections.append(projection)
+
+    coordinator = TuiTurnSurfaceCoordinator(
+        context, apply, timing=TurnSurfaceTiming(lifecycle_sec=60.0),
+    )
+    await coordinator.open()
+    try:
+        await coordinator.emit(ModelWaitRequested(
+            **_scope(context), revision=1, reason="lifecycle",
+        ))
+        pending = coordinator._pending_projection
+        timer = coordinator._timer
+        assert pending is not None and timer is not None
+
+        # 模拟过期回调到达时，最新状态碰巧与旧目标相同。
+        await coordinator._apply_after(
+            pending, deadline=asyncio.get_running_loop().time(),
+        )
+        assert not projections
+        assert coordinator._timer is timer
+    finally:
+        await coordinator.close()
+
+
+@pytest.mark.anyio
 async def test_coordinator_joins_timer_when_close_projection_fails() -> None:
     context = _context()
 

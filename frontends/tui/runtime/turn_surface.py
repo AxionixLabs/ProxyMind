@@ -507,7 +507,7 @@ class TuiTurnSurfaceCoordinator(OutputActivityPort):
                 self._timer = asyncio.create_task(
                     self._apply_after(
                         projection,
-                        delay=delay,
+                        deadline=asyncio.get_running_loop().time() + delay,
                     ),
                     name=f"tui surface {self.context.surface_id}",
                 )
@@ -573,15 +573,17 @@ class TuiTurnSurfaceCoordinator(OutputActivityPort):
         self,
         projection: SurfaceProjection,
         *,
-        delay: float,
+        deadline: float,
     ) -> None:
-        """在待展示内容仍匹配时按原定截止时间提交最新投影。"""
+        """按原定截止时间提交仍属于当前 timer 的最新投影。"""
         task = asyncio.current_task()
         try:
-            await asyncio.sleep(delay)
+            await asyncio.sleep(max(0.0, deadline - asyncio.get_running_loop().time()))
             async with self._lock:
+                if self._closed or self._timer is not task:
+                    return None
                 current = self._projection()
-                if self._closed or not current.visually_matches(projection):
+                if not current.visually_matches(projection):
                     return None
                 await self._apply(current)
         except asyncio.CancelledError:

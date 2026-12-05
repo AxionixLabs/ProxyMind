@@ -1652,7 +1652,9 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         )
 
     def set_activity_renderable(self, block: FragmentBlock) -> None:
-        """替换活动状态区域的展示内容。"""
+        """仅在完整活动帧发生变化时替换并请求绘制。"""
+        if block == self.activity_block:
+            return None
         self._replace_activity_renderable(block)
         if not self._full_screen_overlay_active():
             self.invalidate()

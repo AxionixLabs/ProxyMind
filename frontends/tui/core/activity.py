@@ -189,10 +189,12 @@ class TuiActivity(object):
         set_renderable: typing.Callable[[FragmentBlock], None],
         clear_renderable: typing.Callable[[], None],
         get_width: typing.Callable[[], int] = lambda: 80,
-        color_level: TerminalColorLevel = TerminalColorLevel.UNKNOWN
+        color_level: TerminalColorLevel = TerminalColorLevel.UNKNOWN,
+        visual_update: typing.Callable[[], contextlib.AbstractContextManager[None]] = contextlib.nullcontext,
     ) -> None:
         self.set_renderable = set_renderable
         self.clear_renderable = clear_renderable
+        self._visual_update = visual_update
         self.get_width = get_width
         self.color_level = color_level
         self.task: asyncio.Task[None] | None = None
@@ -600,11 +602,9 @@ class TuiActivity(object):
         self._settle_deadlines.pop(slot.key, None)
 
         if not self._slots and not self._hooks:
-            for renderer in self._tool_renderers:
-                renderer.render(None)
             self._retire_task()
             self._cancel_settle_expiry()
-            self.clear_renderable()
+            self._render_slots()
             return None
 
         self._render_slots()
@@ -742,11 +742,9 @@ class TuiActivity(object):
     async def _refresh_task(self) -> None:
         """根据剩余槽位刷新合成任务和活动区域。"""
         if not self._slots and not self._hooks:
-            for renderer in self._tool_renderers:
-                renderer.render(None)
             self._cancel_settle_expiry()
             await self._cancel_task()
-            self.clear_renderable()
+            self._render_slots()
             return None
 
         self._render_slots()
@@ -801,6 +799,11 @@ class TuiActivity(object):
                 self.task = None
 
     def _render_slots(self) -> None:
+        """在同一视觉事务内合成内联工具与活动区域，避免中间画面。"""
+        with self._visual_update():
+            self._compose_slots()
+
+    def _compose_slots(self) -> None:
         """把全部活动槽位合成为一个多行展示块。"""
         fragments: list[tuple[str, str]] = []
 
