@@ -118,6 +118,80 @@ class TerminalThemeTone(str, Enum):
     UNKNOWN = "unknown"
 
 
+
+class ShellTokenRole(str, Enum):
+    """描述 Shell 命令展示词法与主题之间的稳定角色。"""
+    HEAD = "head"
+    FLAG = "flag"
+    VARIABLE = "variable"
+    PATH = "path"
+    STRING = "string"
+    NUMBER = "number"
+    OPERATOR = "operator"
+    COMMENT = "comment"
+    TEXT = "text"
+    SPACE = "space"
+
+
+_SHELL_ANSI_COLORS: dict[ShellTokenRole, str] = {
+    ShellTokenRole.HEAD: "ansibrightcyan",
+    ShellTokenRole.FLAG: "ansimagenta",
+    ShellTokenRole.VARIABLE: "ansiblue",
+    ShellTokenRole.STRING: "ansigreen",
+    ShellTokenRole.NUMBER: "ansiyellow",
+}
+
+_SHELL_SPECTRAL_COLORS: dict[TerminalThemeTone, dict[ShellTokenRole, RgbColor]] = {
+    TerminalThemeTone.DARK: {
+        ShellTokenRole.HEAD: (125, 224, 205),
+        ShellTokenRole.FLAG: (181, 161, 236),
+        ShellTokenRole.VARIABLE: (148, 191, 247),
+        ShellTokenRole.PATH: (193, 207, 222),
+        ShellTokenRole.STRING: (134, 217, 174),
+        ShellTokenRole.NUMBER: (229, 185, 120),
+        ShellTokenRole.OPERATOR: (149, 166, 184),
+        ShellTokenRole.COMMENT: (138, 153, 171),
+    },
+    TerminalThemeTone.LIGHT: {
+        ShellTokenRole.HEAD: (0, 105, 92),
+        ShellTokenRole.FLAG: (100, 65, 161),
+        ShellTokenRole.VARIABLE: (35, 82, 148),
+        ShellTokenRole.PATH: (55, 73, 94),
+        ShellTokenRole.STRING: (27, 112, 68),
+        ShellTokenRole.NUMBER: (145, 84, 14),
+        ShellTokenRole.OPERATOR: (85, 103, 122),
+        ShellTokenRole.COMMENT: (92, 106, 124),
+    },
+}
+
+
+def shell_syntax_style(
+    role: ShellTokenRole,
+    *,
+    tone: TerminalThemeTone = TerminalThemeTone.UNKNOWN,
+    colors_enabled: bool = True,
+) -> TextStyle:
+    """解析 Shell 前景语义；输出边界负责实际色深量化。"""
+    foreground = None
+    if colors_enabled:
+        if tone is TerminalThemeTone.UNKNOWN:
+            foreground = _SHELL_ANSI_COLORS.get(role)
+        else:
+            rgb = _SHELL_SPECTRAL_COLORS[tone].get(role)
+            if rgb is not None:
+                foreground = best_color(rgb, TerminalColorLevel.TRUECOLOR)
+
+    return TextStyle(
+        foreground=foreground,
+        bold=role is ShellTokenRole.HEAD or (
+            role is ShellTokenRole.PATH and foreground is None
+        ),
+        dim=foreground is None and role in {
+            ShellTokenRole.OPERATOR, ShellTokenRole.COMMENT,
+        },
+    )
+
+
 @dataclass(frozen=True)
 class TerminalRenderPolicy:
     """描述由冻结能力派生的前端样式策略，不拥有终端探测或业务状态。"""

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from agent.ports.presentation import TextSpan
+from frontends.terminal.highlighting import SyntaxTheme
 from frontends.terminal.text import (
     sanitize_terminal_line,
     sanitize_terminal_text,
@@ -16,7 +17,11 @@ from frontends.terminal.text_layout import (
     text_display_width,
     wrap_display_text,
 )
-from frontends.terminal.traces.command_parts import render_command_parts
+from frontends.terminal.traces.command_parts import (
+    ShellDialect,
+    render_command_parts,
+    shell_dialect_from_snapshot,
+)
 
 SHELL_VISIBLE_OUTPUT_LINES = 50
 SHELL_TRANSCRIPT_HINT = "ctrl + t to view transcript"
@@ -47,6 +52,7 @@ class ShellExecutionView:
     output_lines: tuple[str, ...]
     dropped_lines: int = 0
     diagnostic: str | None = None
+    dialect: ShellDialect = ShellDialect.AUTO
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +115,7 @@ def project_shell_execution(
         output_lines=lines,
         dropped_lines=max(0, dropped) if type(dropped) is int else 0,
         diagnostic=diagnostic,
+        dialect=shell_dialect_from_snapshot(snapshot),
     )
 
 
@@ -118,6 +125,7 @@ def layout_shell_cell(
     terminal_width: int,
     measure_width: typing.Callable[[str], int] = text_display_width,
     row_limit: int = SHELL_VISIBLE_OUTPUT_LINES,
+    syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
 ) -> ShellCellLayout:
     """生成有界命令和正文布局，不读取终端、时钟或运行状态。"""
     width = max(1, terminal_width)
@@ -129,7 +137,7 @@ def layout_shell_cell(
         action, width=max(0, width - 2), measure_width=measure_width,
     )
     command = clip_display_text(
-        sanitize_terminal_line(view.command),
+        sanitize_terminal_text(view.command).replace("\n", " ").strip(),
         width=max(0, width - measure_width(f"• {action} ")),
         measure_width=measure_width,
     )
@@ -152,7 +160,9 @@ def layout_shell_cell(
     return ShellCellLayout(
         state=view.state,
         action=action,
-        command_spans=tuple(render_command_parts(command)),
+        command_spans=tuple(render_command_parts(
+            command, dialect=view.dialect, theme=syntax_theme,
+        )),
         rows=rows,
         omitted_lines=omitted,
         gutter_width=gutter_width,

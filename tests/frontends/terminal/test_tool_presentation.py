@@ -1854,3 +1854,36 @@ def test_js_repl_display_preserves_source_indent_after_tree_prefix() -> None:
     assert "\n        command:" not in display
     assert "\n        command:" not in transcript
     assert transcript == "• JavaScript\nJavaScript cell completed."
+
+
+def test_shell_tool_title_preserves_spacing_and_uses_spectral_theme() -> None:
+    command = 'echo  "(+1 -2)" --count=2'
+    view = build_tool_start_view("shell_command", {"command": command})
+    block = render_presentation_view(
+        view,
+        terminal_width=100,
+        terminal_capabilities=_terminal_capabilities(
+            TerminalColorLevel.TRUECOLOR, background=(0, 0, 0),
+        ),
+    )[0]
+    assert block.plain_text == f"• Running {command}"
+    assert _span_style(block, "echo").foreground == "#7DE0CD"
+    assert _span_style(block, '"(+1 -2)"').foreground == "#86D9AE"
+    assert _span_style(block, "--count").foreground == "#B5A1EC"
+
+
+def test_shell_result_title_uses_declared_powershell_dialect() -> None:
+    command = "Get-Item -Path 'C:\\folder\\' | Select-Object $_"
+    view = build_native_tool_result_view(
+        "shell_command", {"command": command}, ok=True,
+        data={"command": command, "runtime_name": "pwsh"},
+    )
+    block = render_presentation_view(
+        view,
+        terminal_width=100,
+        terminal_capabilities=_terminal_capabilities(
+            TerminalColorLevel.TRUECOLOR, background=(255, 255, 255),
+        ),
+    )[0]
+    assert _span_style(block, "Select-Object").foreground == "#00695C"
+    assert _span_style(block, "$_").foreground == "#235294"

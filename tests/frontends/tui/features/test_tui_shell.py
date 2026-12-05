@@ -16,6 +16,7 @@ from prompt_toolkit.utils import get_cwidth
 from infrastructure.workspace.runtime import WorkspaceCoding
 from mind import create_workspace_coding
 from infrastructure.platform.process_sessions import ProcessSessionManager
+from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
 from frontends.tui.core.models import FragmentBlock
 from frontends.tui.core.interrupt import InterruptDisposition
 from frontends.tui.core.runtime import TuiRuntime
@@ -608,6 +609,7 @@ async def test_detached_shell_completion_stays_with_owning_conversation(
     blocks = []
     completions = []
     runtime = SimpleNamespace(
+        terminal_capabilities=DEGRADED_TERMINAL_CAPABILITIES,
         wait_for_process_routing_boundary=AsyncMock(),
         consume_suppressed_process_completion=lambda _session_id: False,
         append_history_block=lambda block, **kwargs: (

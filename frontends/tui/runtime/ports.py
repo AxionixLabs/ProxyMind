@@ -7,6 +7,7 @@ import typing
 
 from agent.ports.frontend import ActivityStatusKind
 from agent.application.views.contracts import PresentationView
+from frontends.terminal.capabilities import TerminalCapabilities
 from frontends.tui.contracts.menu import MenuRequest
 from frontends.tui.contracts.pager import StaticPagerRequest
 from frontends.tui.contracts.resume import (
@@ -322,6 +323,11 @@ class ForegroundRuntimePort(typing.Protocol):
 
 class ProcessRuntimePort(typing.Protocol):
     """描述进程 feature 在一个 TUI 会话内可使用的最小运行时能力。"""
+
+    @property
+    def terminal_capabilities(self) -> TerminalCapabilities:
+        """返回会话冻结的终端能力。"""
+        ...
 
     @property
     def inline_process_session_id(self) -> str:

@@ -18,6 +18,10 @@ from agent.ports.presentation import (
     ApplicationView
 )
 from agent.ports.presentation import TextSpan
+from frontends.terminal.capabilities import (
+    DEGRADED_TERMINAL_CAPABILITIES,
+    TerminalCapabilities,
+)
 from frontends.terminal.text import sanitize_terminal_text
 from frontends.terminal.renderers.dispatch import (
     render_presentation_raw_view,
@@ -171,6 +175,7 @@ def _append_exec_completion(
     )
     blocks = render_presentation_view(
         view, terminal_width=runtime.terminal_width, measure_width=get_cwidth,
+        terminal_capabilities=runtime.terminal_capabilities,
     )
     transcripts = render_presentation_transcript_view(view)
     raw = render_presentation_raw_view(view)
@@ -185,6 +190,7 @@ def _append_exec_completion(
             raw_text=raw_text,
             display_renderer=partial(
                 render_presentation_fragment_block, view, index, block_count=len(blocks),
+                terminal_capabilities=runtime.terminal_capabilities,
             ),
             display_render_width=runtime.terminal_width,
         )
@@ -599,6 +605,7 @@ async def watch_user_shell_session(
             final_block = exec_session_user_shell_block(
                 initial,
                 terminal_width=application.viewport.width,
+                terminal_capabilities=runtime.terminal_capabilities,
                 running=False,
             )
             transcript_block = exec_session_transcript_block(initial)
@@ -673,6 +680,7 @@ async def _watch_user_shell_session(
     live_block = exec_session_user_shell_block(
         state.get("snapshot"),
         terminal_width=application.viewport.width,
+        terminal_capabilities=runtime.terminal_capabilities,
     )
     transcript_block = exec_session_transcript_block(state.get("snapshot"))
     process_future = await runtime.start_inline_process(
@@ -698,6 +706,7 @@ async def _watch_user_shell_session(
                     exec_session_user_shell_block(
                         current,
                         terminal_width=application.viewport.width,
+                        terminal_capabilities=runtime.terminal_capabilities,
                         animated=True,
                     ),
                     session_id=session_id,
@@ -756,6 +765,7 @@ async def _watch_user_shell_session(
             updated_block = exec_session_user_shell_block(
                 current_snapshot,
                 terminal_width=application.viewport.width,
+                terminal_capabilities=runtime.terminal_capabilities,
             )
 
             updated_transcript = exec_session_transcript_block(current_snapshot)
@@ -812,6 +822,7 @@ async def _watch_user_shell_session(
                 final_block = exec_session_user_shell_block(
                     result,
                     terminal_width=application.viewport.width,
+                    terminal_capabilities=runtime.terminal_capabilities,
                     running=False,
                 )
                 runtime.commit_inline_process(
@@ -834,6 +845,7 @@ async def _watch_user_shell_session(
                 detached_block = exec_session_detached_block(
                     snapshot,
                     terminal_width=application.viewport.width,
+                    terminal_capabilities=runtime.terminal_capabilities,
                 )
                 runtime.commit_inline_process(
                     detached_block,
@@ -905,13 +917,15 @@ def exec_session_transcript_block(snapshot: typing.Any) -> FragmentBlock:
 def exec_session_summary_block(
     snapshot: dict[str, typing.Any],
     *,
-    terminal_width: int | None = None
+    terminal_width: int | None = None,
+    terminal_capabilities: TerminalCapabilities = DEGRADED_TERMINAL_CAPABILITIES,
 ) -> FragmentBlock:
     """生成前台命令结束后的稳定摘要块。"""
     if snapshot.get("origin") == "tui_shell":
         return exec_session_user_shell_block(
             snapshot,
             terminal_width=terminal_width,
+            terminal_capabilities=terminal_capabilities,
             running=False,
         )
 
@@ -926,13 +940,15 @@ def exec_session_summary_block(
 def exec_session_detached_block(
     snapshot: dict[str, typing.Any],
     *,
-    terminal_width: int | None = None
+    terminal_width: int | None = None,
+    terminal_capabilities: TerminalCapabilities = DEGRADED_TERMINAL_CAPABILITIES,
 ) -> FragmentBlock:
     """生成命令转入后台后的稳定摘要块。"""
     if snapshot.get("origin") == "tui_shell":
         return exec_session_user_shell_block(
             snapshot,
             terminal_width=terminal_width,
+            terminal_capabilities=terminal_capabilities,
         )
 
     session_id = str(snapshot.get("session_id") or "").strip()
@@ -1083,6 +1099,7 @@ async def _watch_detached_exec_session(
                     final_block = exec_session_summary_block(
                         snapshot,
                         terminal_width=host.frontend.application.viewport.width,
+                        terminal_capabilities=runtime.terminal_capabilities,
                     )
                     runtime.append_history_block(
                         final_block,

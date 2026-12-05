@@ -21,7 +21,10 @@ from agent.ports.presentation import (
     TextStyle,
 )
 from frontends.terminal.highlighting import SyntaxTheme
-from frontends.terminal.text import sanitize_terminal_line
+from frontends.terminal.text import (
+    sanitize_terminal_line,
+    sanitize_terminal_text,
+)
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
@@ -30,6 +33,7 @@ from frontends.terminal.text_layout import (
     clip_display_text,
     text_display_width,
 )
+from frontends.terminal.traces.command_parts import shell_dialect_from_snapshot
 from frontends.terminal.traces.generic import render_generic_tool_result_preview
 from frontends.terminal.traces.models import (
     TraceEntry,
@@ -84,6 +88,7 @@ def render_tool_start_view(
         ),
         terminal_width=terminal_width,
         measure_width=measure_width,
+        preserve_spacing=spec.kind is ToolDisplayKind.SHELL,
     )
     preview = render_tool_start_preview(view.arguments, name=view.name)
 
@@ -193,6 +198,9 @@ def render_native_tool_result_view(
                 preview=entry.preview,
                 ok=entry.ok,
                 syntax_theme=syntax_theme,
+                shell_dialect=shell_dialect_from_snapshot(
+                    view.data if isinstance(view.data, dict) else {},
+                ),
                 terminal_width=(terminal_width if spec.kind in {
                     ToolDisplayKind.SHELL,
                     ToolDisplayKind.STDIN,
@@ -556,6 +564,7 @@ def _native_result_title(
         title,
         terminal_width=terminal_width,
         measure_width=measure_width,
+        preserve_spacing=tool_display_spec(view.name).kind is ToolDisplayKind.SHELL,
     )
 
 
@@ -609,10 +618,15 @@ def _display_title(
     *,
     terminal_width: int | None,
     measure_width: typing.Callable[[str], int] | None,
+    preserve_spacing: bool = False,
 ) -> str:
     """返回适合当前终端宽度的单行工具标题。"""
     width_of = measure_width or text_display_width
-    text = sanitize_terminal_line(title, measure_width=width_of)
+    text = (
+        sanitize_terminal_text(title, measure_width=width_of).replace("\n", " ").strip()
+        if preserve_spacing
+        else sanitize_terminal_line(title, measure_width=width_of)
+    )
     if not isinstance(terminal_width, int) or terminal_width <= 0:
         return text
     return clip_display_text(

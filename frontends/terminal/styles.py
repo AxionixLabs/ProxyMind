@@ -3,8 +3,10 @@
 
 from agent.ports.presentation import TextStyle
 from .semantic_styles import (
+    ShellTokenRole,
     TerminalSemanticRole,
     semantic_text_style,
+    shell_syntax_style,
 )
 
 TITLE_STYLE = semantic_text_style(TerminalSemanticRole.PRIMARY, bold=True)
@@ -39,19 +41,15 @@ ACTION_RUN_STYLE = semantic_text_style(TerminalSemanticRole.PRIMARY, bold=True)
 ACTION_TOOL_STYLE = semantic_text_style(TerminalSemanticRole.ACCENT, bold=True)
 ACTION_TOOL_CALL_STYLE = TextStyle(bold=True)
 ACTION_TERMINAL_STYLE = TextStyle(bold=True, dim=False)
-COMMAND_STYLE = semantic_text_style(TerminalSemanticRole.PRIMARY)
-COMMAND_HEAD_STYLE = semantic_text_style(TerminalSemanticRole.ACCENT, bold=True)
-COMMAND_FLAG_STYLE = semantic_text_style(TerminalSemanticRole.ACCENT)
-COMMAND_PATH_STYLE = semantic_text_style(TerminalSemanticRole.PRIMARY, bold=True)
-COMMAND_STRING_STYLE = semantic_text_style(TerminalSemanticRole.SUCCESS)
-COMMAND_NUMBER_STYLE = semantic_text_style(
-    TerminalSemanticRole.ATTENTION,
-    bold=False,
-)
-COMMAND_OPERATOR_STYLE = semantic_text_style(
-    TerminalSemanticRole.SECONDARY,
-    bold=True,
-)
+COMMAND_STYLE = shell_syntax_style(ShellTokenRole.TEXT)
+COMMAND_HEAD_STYLE = shell_syntax_style(ShellTokenRole.HEAD)
+COMMAND_FLAG_STYLE = shell_syntax_style(ShellTokenRole.FLAG)
+COMMAND_VARIABLE_STYLE = shell_syntax_style(ShellTokenRole.VARIABLE)
+COMMAND_PATH_STYLE = shell_syntax_style(ShellTokenRole.PATH)
+COMMAND_STRING_STYLE = shell_syntax_style(ShellTokenRole.STRING)
+COMMAND_NUMBER_STYLE = shell_syntax_style(ShellTokenRole.NUMBER)
+COMMAND_OPERATOR_STYLE = shell_syntax_style(ShellTokenRole.OPERATOR)
+COMMAND_COMMENT_STYLE = shell_syntax_style(ShellTokenRole.COMMENT)
 
 
 if __name__ == '__main__':

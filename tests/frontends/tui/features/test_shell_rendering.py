@@ -1,7 +1,25 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Mind™ ====
 
-from frontends.terminal.traces.command_parts import render_command_parts
+import pytest
+
+from frontends.terminal.capabilities import (
+    TerminalCapabilities,
+    TerminalTheme,
+)
+from frontends.terminal.color_support import (
+    TerminalColorLevel,
+    TerminalColorSupport,
+)
+from frontends.terminal.highlighting import resolve_syntax_theme
+from frontends.terminal.identity import (
+    TerminalIdentity,
+    TerminalKind,
+)
+from frontends.terminal.traces.command_parts import (
+    ShellDialect,
+    render_command_parts,
+)
 from frontends.tui.core.styles import prompt_style
 from frontends.tui.adapters.shell_cell import exec_session_user_shell_block
 
@@ -67,3 +85,36 @@ def test_user_shell_output_roles_separate_diagnostics_and_plain_output() -> None
     )
     assert ("class:shell.stdout", "ready") in output.fragments
     assert ("class:terminal.failure", "■ unavailable") in error.fragments
+
+
+@pytest.mark.parametrize(("level", "background"), (
+    (TerminalColorLevel.TRUECOLOR, (0, 0, 0)),
+    (TerminalColorLevel.TRUECOLOR, (255, 255, 255)),
+    (TerminalColorLevel.ANSI256, (0, 0, 0)),
+    (TerminalColorLevel.ANSI16, (0, 0, 0)),
+    (TerminalColorLevel.NONE, (255, 255, 255)),
+))
+def test_user_shell_uses_frozen_theme_and_runtime_dialect(level, background) -> None:
+    capabilities = TerminalCapabilities(
+        identity=TerminalIdentity(TerminalKind.UNKNOWN, "test"),
+        color_support=TerminalColorSupport.fixed(level),
+        theme=TerminalTheme(background=background),
+    )
+    command = "Get-Item -Path 'C:\\folder\\'  # note"
+    block = exec_session_user_shell_block(
+        {
+            "command": command,
+            "status": "running",
+            "runtime_name": "pwsh",
+        },
+        terminal_width=100,
+        terminal_capabilities=capabilities,
+    )
+    expected = [
+        (prompt_style(span.style), span.text)
+        for span in render_command_parts(
+            command, dialect=ShellDialect.POWERSHELL,
+            theme=resolve_syntax_theme(capabilities),
+        )
+    ]
+    assert list(block.fragments[4:4 + len(expected)]) == expected

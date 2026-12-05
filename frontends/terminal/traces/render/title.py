@@ -33,6 +33,7 @@ from frontends.terminal.text_layout import (
 )
 from .preview_error import error_preview_line_parts
 from .title_parts import title_parts
+from ..command_parts import ShellDialect
 from ..common import _preview_text
 from ..models import TracePreview
 
@@ -50,9 +51,13 @@ def render_tool_trace_parts(
     terminal_width: int | None = None,
     measure_width: typing.Callable[[str], int] | None = None,
     syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
+    shell_dialect: ShellDialect = ShellDialect.AUTO,
 ) -> list[TextSpan]:
     """把轨迹标题和预览内容转换为带样式的文本片段。"""
-    parts = title_parts(title, ok=ok, part=_part)
+    parts = title_parts(
+        title, ok=ok, part=_part,
+        syntax_theme=syntax_theme, shell_dialect=shell_dialect,
+    )
     preview_text = preview.screen if isinstance(preview, TracePreview) else _preview_text(preview)
 
     preview_text = _clip_text_preview(

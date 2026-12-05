@@ -10,7 +10,7 @@ from agent.application.views.tool_display import (
     ToolDisplayKind,
     tool_display_spec,
 )
-from frontends.terminal.text import sanitize_terminal_line
+from frontends.terminal.text import sanitize_terminal_text
 from frontends.terminal.text_layout import (
     clip_display_text,
     text_display_width
@@ -400,11 +400,12 @@ def _shell_command_title(
     lines = _shell_command_raw_lines(command)
     source = lines[0] if lines else "shell command"
 
-    if not isinstance(terminal_width, int) or terminal_width <= 0:
-        return _short_text(source, MAX_PREVIEW_WIDTH)
-
     width_of = measure_width or text_display_width
-    text = sanitize_terminal_line(source, measure_width=width_of) or "shell command"
+    text = sanitize_terminal_text(source, measure_width=width_of).strip() or "shell command"
+    if not isinstance(terminal_width, int) or terminal_width <= 0:
+        if len(text) <= MAX_PREVIEW_WIDTH:
+            return text
+        return f"{text[:MAX_PREVIEW_WIDTH - 3]}..."
 
     available = max(
         0,

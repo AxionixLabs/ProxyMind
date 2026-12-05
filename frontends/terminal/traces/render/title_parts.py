@@ -8,6 +8,7 @@ from agent.ports.presentation import (
     TextSpan,
     TextStyle,
 )
+from frontends.terminal.highlighting import SyntaxTheme
 from frontends.terminal.styles import (
     ACTION_EDIT_STYLE,
     ACTION_RUN_STYLE,
@@ -22,7 +23,10 @@ from frontends.terminal.styles import (
     TITLE_STYLE,
     PREVIEW_STYLE
 )
-from ..command_parts import render_command_parts
+from ..command_parts import (
+    ShellDialect,
+    render_command_parts,
+)
 
 
 def title_parts(
@@ -30,6 +34,8 @@ def title_parts(
     *,
     ok: bool | None,
     part: typing.Callable[[str, TextStyle | None], TextSpan],
+    syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
+    shell_dialect: ShellDialect = ShellDialect.AUTO,
 ) -> list[TextSpan]:
     """把标题里的行数增删摘要拆成可独立着色的片段。"""
     base_style = TITLE_STYLE
@@ -54,6 +60,14 @@ def title_parts(
     elif body.startswith("↳ "):
         parts.append(part("↳ ", PREVIEW_STYLE))
         body = body[2:]
+
+    # Shell 标题中的 (+N -N) 属于命令文本，而不是文件编辑摘要。
+    if _split_action(body.lstrip())[0] in {"Ran", "Running"}:
+        parts.extend(_styled_action_body_parts(
+            body, base_style=base_style, part=part,
+            syntax_theme=syntax_theme, shell_dialect=shell_dialect,
+        ))
+        return parts
 
     match = re.search(r"\(\+(\d+) -(\d+)\)", title)
     if not match:
@@ -90,6 +104,8 @@ def _styled_action_body_parts(
     *,
     base_style: TextStyle,
     part: typing.Callable[[str, TextStyle | None], TextSpan],
+    syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
+    shell_dialect: ShellDialect = ShellDialect.AUTO,
 ) -> list[TextSpan]:
     """把标题动作词拆出来，参数仍保留常规标题色。"""
     if not body:
@@ -121,7 +137,10 @@ def _styled_action_body_parts(
     if action:
         parts.append(part(action, action_style))
     if action in {"Ran", "Running"}:
-        parts.extend(_command_tail_parts(tail, base_style=base_style, part=part))
+        parts.extend(_command_tail_parts(
+            tail, base_style=base_style, part=part,
+            syntax_theme=syntax_theme, shell_dialect=shell_dialect,
+        ))
         return parts
     if action in {
         "Waited for background terminal",
@@ -141,6 +160,8 @@ def _command_tail_parts(
     *,
     base_style: TextStyle,
     part: typing.Callable[[str, TextStyle | None], TextSpan],
+    syntax_theme: SyntaxTheme,
+    shell_dialect: ShellDialect,
 ) -> list[TextSpan]:
     """把动作词后面的命令拆成独立颜色。"""
     if not body:
@@ -156,7 +177,9 @@ def _command_tail_parts(
     if leading:
         parts.append(part(leading, base_style))
     if command:
-        parts.extend(render_command_parts(command))
+        parts.extend(render_command_parts(
+            command, dialect=shell_dialect, theme=syntax_theme,
+        ))
 
     return parts
 

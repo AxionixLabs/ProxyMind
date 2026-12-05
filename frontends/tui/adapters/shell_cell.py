@@ -6,6 +6,11 @@ import time
 
 from prompt_toolkit.utils import get_cwidth
 
+from frontends.terminal.capabilities import (
+    DEGRADED_TERMINAL_CAPABILITIES,
+    TerminalCapabilities,
+)
+from frontends.terminal.highlighting import resolve_syntax_theme
 from frontends.terminal.shell_cell import (
     ShellCellState,
     ShellRowKind,
@@ -38,6 +43,7 @@ def exec_session_user_shell_block(
     terminal_width: int | None = None,
     running: bool | None = None,
     animated: bool = False,
+    terminal_capabilities: TerminalCapabilities = DEGRADED_TERMINAL_CAPABILITIES,
 ) -> FragmentBlock:
     """将共享 Shell 执行布局映射为 TUI 样式片段。"""
     width = (
@@ -50,6 +56,7 @@ def exec_session_user_shell_block(
     )
     layout = layout_shell_cell(
         view, terminal_width=width, measure_width=get_cwidth,
+        syntax_theme=resolve_syntax_theme(terminal_capabilities),
     )
 
     if layout.state is ShellCellState.RUNNING and animated:
