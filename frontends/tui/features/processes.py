@@ -29,7 +29,10 @@ from frontends.terminal.renderers.dispatch import (
     render_presentation_view,
 )
 from ..adapters.presentation import render_presentation_fragment_block
-from ..adapters.shell_cell import exec_session_user_shell_block
+from ..adapters.shell_cell import (
+    ShellLiveMotion,
+    exec_session_user_shell_block,
+)
 from .context import (
     exec_status_display_label,
     split_exec_snapshot_by_origin
@@ -678,12 +681,16 @@ async def _watch_user_shell_session(
         runtime.set_user_shell_status_label("")
         runtime.set_background_shell_status_label("")
 
-    live_block = exec_session_user_shell_block(
-        state.get("snapshot"),
-        terminal_width=application.viewport.width,
-        terminal_capabilities=runtime.terminal_capabilities,
+    initial = state.get("snapshot")
+    if not isinstance(initial, dict):
+        initial = {}
+    motion = ShellLiveMotion(runtime.terminal_capabilities)
+    live_block = motion.frame(
+        initial, terminal_width=application.viewport.width, now=time.perf_counter(),
     )
-    transcript_block = exec_session_transcript_block(state.get("snapshot"))
+    if live_block is None:
+        raise RuntimeError("initial Shell frame is missing")
+    transcript_block = exec_session_transcript_block(initial)
     process_future = await runtime.start_inline_process(
         session_id,
         live_block,
@@ -693,40 +700,40 @@ async def _watch_user_shell_session(
     if ready_event is not None:
         ready_event.set()
 
-    async def animate_inline_process() -> None:
-        """按终端帧率刷新正文执行单元的活动指示点。"""
-        try:
-            while not process_future.done():
-                current = state.get("snapshot")
-                if not isinstance(current, dict):
-                    current = {}
-                if str(current.get("status") or "").strip() == "exited":
-                    return None
+    async def publish_frames() -> None:
+        """作为唯一活动帧发布者合并输出、尺寸和动画变化。"""
+        published_snapshot = initial
+        transcript = transcript_block
+        while not process_future.done():
+            current = state.get("snapshot")
+            if not isinstance(current, dict):
+                current = {}
+            if str(current.get("status") or "").strip() == "exited":
+                return None
 
+            transcript_changed = current is not published_snapshot
+            if transcript_changed:
+                next_transcript = exec_session_transcript_block(current)
+                transcript_changed = next_transcript != transcript
+                transcript = next_transcript
+                published_snapshot = current
+
+            frame = motion.frame(
+                current,
+                terminal_width=application.viewport.width,
+                now=time.perf_counter(),
+            )
+            if frame is not None or transcript_changed:
                 runtime.update_inline_process(
-                    exec_session_user_shell_block(
-                        current,
-                        terminal_width=application.viewport.width,
-                        terminal_capabilities=runtime.terminal_capabilities,
-                        animated=True,
-                    ),
+                    frame if frame is not None else motion.published_block,
                     session_id=session_id,
-                    transcript_block=exec_session_transcript_block(current),
+                    transcript_block=transcript,
                     gap_before=1,
                 )
-                await asyncio.sleep(SHELL_ACTIVITY_FRAME_SEC)
-        except asyncio.CancelledError:
-            return None
-
-    animation_task = asyncio.create_task(
-        animate_inline_process(),
-        name=f"shell activity animation {session_id}",
-    )
+            await asyncio.sleep(SHELL_ACTIVITY_FRAME_SEC)
 
     async def poll() -> None:
-        rendered_block = live_block
-        rendered_transcript = transcript_block
-
+        """只收集权威快照和终态，不与动画争夺正文发布。"""
         while not process_future.done():
             update_event = await _wait_for_exec_session_update(
                 session_id,
@@ -734,6 +741,7 @@ async def _watch_user_shell_session(
                 execution=execution,
             )
             if not update_event or process_future.done():
+                await asyncio.sleep(0)
                 continue
 
             current_snapshot = update_event.get("snapshot")
@@ -746,15 +754,11 @@ async def _watch_user_shell_session(
                 raise RuntimeError(
                     "exec session update did not include delta items"
                 )
-            if (
-                not delta_items
-                and str(update_event.get("event") or "") != "completed"
-            ):
-                state["snapshot"] = current_snapshot
-                continue
+
             if current_snapshot.get("ok") is False:
+                previous = state.get("last_snapshot") or {}
                 runtime.resolve_inline_process(
-                    state.get("last_snapshot"),
+                    {**previous, **current_snapshot},
                     session_id=session_id,
                 )
                 return None
@@ -762,29 +766,6 @@ async def _watch_user_shell_session(
             state["snapshot"] = current_snapshot
             state["updated_at"] = time.time()
             state["last_snapshot"] = current_snapshot
-
-            updated_block = exec_session_user_shell_block(
-                current_snapshot,
-                terminal_width=application.viewport.width,
-                terminal_capabilities=runtime.terminal_capabilities,
-            )
-
-            updated_transcript = exec_session_transcript_block(current_snapshot)
-
-            if (
-                updated_block != rendered_block
-                or updated_transcript != rendered_transcript
-            ):
-                runtime.update_inline_process(
-                    updated_block,
-                    session_id=session_id,
-                    transcript_block=updated_transcript,
-                    gap_before=1,
-                )
-
-                rendered_block = updated_block
-                rendered_transcript = updated_transcript
-
             if str(current_snapshot.get("status") or "").strip() == "exited":
                 runtime.resolve_inline_process(
                     current_snapshot,
@@ -792,22 +773,36 @@ async def _watch_user_shell_session(
                 )
                 return None
 
-    poll_task = asyncio.create_task(poll())
+            # 高吞吐增量允许画面协程在同一帧内合并多个快照。
+            await asyncio.sleep(0)
+
+    animation_task = asyncio.create_task(
+        publish_frames(), name=f"shell activity animation {session_id}",
+    )
+    poll_task = asyncio.create_task(
+        poll(), name=f"shell snapshot watcher {session_id}",
+    )
 
     try:
-        result = await process_future
+        done, _ = await asyncio.wait(
+            (process_future, animation_task, poll_task),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        # 后台帧或快照异常必须由 watcher 收束，不能永久等待用户操作。
+        for task in (animation_task, poll_task):
+            if task in done:
+                task.result()
+        if not process_future.done():
+            raise RuntimeError("Shell watcher stopped before settlement")
+        result = process_future.result()
     except BaseException:
         runtime.dismiss_inline_process(session_id)
         raise
-
     finally:
-        if not poll_task.done():
-            poll_task.cancel()
-        await asyncio.gather(poll_task, return_exceptions=True)
-        if animation_task is not None and not animation_task.done():
-            animation_task.cancel()
-        if animation_task is not None:
-            await asyncio.gather(animation_task, return_exceptions=True)
+        for task in (poll_task, animation_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(poll_task, animation_task, return_exceptions=True)
 
     settled: bool = False
 

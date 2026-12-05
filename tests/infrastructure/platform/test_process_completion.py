@@ -43,6 +43,8 @@ async def test_completion_retains_drained_output_after_session_removal(
                     break
                 await manager.wait_for_change(revision=revision, timeout_sec=1)
         assert not snapshots[0].completed
+        live = await manager.output_snapshot(session.session_id, max_output_chars=12000)
+        assert type(live["elapsed_ms"]) is int and live["elapsed_ms"] >= 0
         drained = await manager.drain(session)
         assert b"first" in drained[0]
         await manager.apply(session, input_text="\n")
@@ -58,6 +60,9 @@ async def test_completion_retains_drained_output_after_session_removal(
         completed = snapshots[0]
         assert completed.exit_code == exit_code
         assert completed.output_lines == ("first", "last")
+        final = await manager.output_snapshot(session.session_id, max_output_chars=12000)
+        assert final["elapsed_ms"] == completed.elapsed_ms
+        assert final["elapsed_ms"] >= live["elapsed_ms"]
         assert (completed.cid, completed.sid, completed.turn_id, completed.call_id) == (
             "cid", "sid", "turn", "original-exec",
         )

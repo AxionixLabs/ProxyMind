@@ -21,7 +21,10 @@ from frontends.tui.core.models import FragmentBlock
 from frontends.tui.core.interrupt import InterruptDisposition
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.core.styles import TUI_APPLICATION_OVERRIDES
-from frontends.tui.adapters.shell_cell import exec_session_user_shell_block
+from frontends.tui.adapters.shell_cell import (
+    ShellLiveMotion,
+    exec_session_user_shell_block,
+)
 from frontends.tui.features.shell import run_shell_escape
 from frontends.tui.features.processes import (
     PS_INTERRUPT_GRACE_SEC,
@@ -1268,7 +1271,7 @@ def test_user_shell_exec_cell_uses_animated_activity_marker() -> None:
 
     marker_style, marker = block.fragments[0]
     assert marker_style.startswith("class:terminal.accent")
-    assert marker in {"•", "◦"}
+    assert marker == "•"
 
 
 def test_user_shell_failure_keeps_exit_code_in_receipt_not_title() -> None:
@@ -1887,10 +1890,11 @@ async def test_inline_shell_completion_preserves_total_layout_height(
         "origin": "tui_shell",
         "output_lines": output_lines,
     }
-    live_block = exec_session_user_shell_block(
-        snapshot,
-        terminal_width=terminal_width,
+    motion = ShellLiveMotion(runtime.terminal_capabilities)
+    live_block = motion.frame(
+        snapshot, terminal_width=terminal_width, now=10.0,
     )
+    assert live_block is not None
     final_block = exec_session_user_shell_block(
         {**snapshot, "status": "exited", "exit_code": 0},
         terminal_width=terminal_width,
@@ -1907,3 +1911,27 @@ async def test_inline_shell_completion_preserves_total_layout_height(
     runtime.commit_inline_process(final_block, session_id="exec_shell")
 
     assert runtime.screen._visible_height() == running_height
+
+
+
+@pytest.mark.anyio
+async def test_shell_watcher_invalid_update_does_not_wait_forever() -> None:
+    runtime = TuiRuntime()
+    snapshot = {
+        "ok": True, "session_id": "exec_shell", "command": "task",
+        "status": "running", "origin": "tui_shell",
+    }
+    user_shell = SimpleNamespace(
+        running_exec_sessions=AsyncMock(return_value={"count": 0, "items": []}),
+        wait_exec_session_update=AsyncMock(return_value={"changed": True}),
+    )
+    host = SimpleNamespace(
+        frontend=SimpleNamespace(application=_ApplicationStub()),
+        workspace_runtime=_workspace_runtime(user_shell=user_shell),
+    )
+    with pytest.raises(RuntimeError, match="did not include a snapshot"):
+        await asyncio.wait_for(watch_user_shell_session(
+            runtime, host, "exec_shell", initial_snapshot=snapshot,
+        ), timeout=2.0)
+    assert runtime.inline_process_session_id == ""
+    assert runtime.document.active_block is None

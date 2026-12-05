@@ -615,7 +615,6 @@ class ProcessSessionManager(object):
         """从展示缓冲构造具名快照，不读取或消耗模型的增量输出。"""
         completed = session.finalized
         lines = await session.display_output_buffer.snapshot()
-        elapsed_ms = session.completed_elapsed_ms
         return ProcessSessionSnapshot(
             session_id=session.session_id,
             cid=session.owner_cid,
@@ -629,11 +628,15 @@ class ProcessSessionManager(object):
             dropped_lines=session.display_output_buffer.dropped_lines,
             exit_code=session.process.returncode if completed else None,
             completed=completed,
-            elapsed_ms=(
-                elapsed_ms if completed and elapsed_ms is not None
-                else int(max(0.0, time.monotonic() - session.started_monotonic) * 1000)
-            ),
+            elapsed_ms=ProcessSessionManager._elapsed_ms(session),
         )
+
+    @staticmethod
+    def _elapsed_ms(session: ProcessSession) -> int:
+        """返回运行中的单调耗时或已冻结的完成耗时。"""
+        if session.completed_elapsed_ms is not None:
+            return session.completed_elapsed_ms
+        return int(max(0.0, time.monotonic() - session.started_monotonic) * 1000)
 
     async def mark_background(self, session_id: str) -> bool:
         """把指定会话标记为可由后台终端集合管理。"""
@@ -724,7 +727,7 @@ class ProcessSessionManager(object):
             "status": "running" if session.process.returncode is None else "exited",
             "pid": session.process.pid,
             "exit_code": session.process.returncode,
-            "elapsed_ms": session.completed_elapsed_ms,
+            "elapsed_ms": self._elapsed_ms(session),
             "termination_reason": session.termination_reason,
             "started_at": session.started_at,
             "last_activity": session.last_activity,
@@ -858,7 +861,7 @@ class ProcessSessionManager(object):
                 "status": status,
                 "pid": session.process.pid,
                 "exit_code": exit_code,
-                "elapsed_ms": session.completed_elapsed_ms,
+                "elapsed_ms": self._elapsed_ms(session),
                 "termination_reason": session.termination_reason,
                 "started_at": session.started_at,
                 "last_activity": session.last_activity,

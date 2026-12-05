@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Mind™ ====
 
+from unittest.mock import patch
+
 import pytest
 
 from frontends.terminal.capabilities import (
@@ -12,6 +14,7 @@ from frontends.terminal.color_support import (
     TerminalColorSupport,
 )
 from frontends.terminal.highlighting import resolve_syntax_theme
+from frontends.terminal.shell_cell import layout_shell_cell
 from frontends.terminal.identity import (
     TerminalIdentity,
     TerminalKind,
@@ -21,7 +24,10 @@ from frontends.terminal.traces.command_parts import (
     render_command_parts,
 )
 from frontends.tui.core.styles import prompt_style
-from frontends.tui.adapters.shell_cell import exec_session_user_shell_block
+from frontends.tui.adapters.shell_cell import (
+    ShellLiveMotion,
+    exec_session_user_shell_block,
+)
 
 
 def test_user_shell_title_shares_command_semantic_spans() -> None:
@@ -135,3 +141,92 @@ def test_user_shell_receipt_is_separate_from_output_and_uses_authoritative_durat
         "  └ 32 passed\n"
         "    ✓ Completed · exit 0 · 2.84s"
     )
+
+
+
+def test_live_motion_reuses_layout_and_skips_identical_frames() -> None:
+    from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
+
+    motion = ShellLiveMotion(DEGRADED_TERMINAL_CAPABILITIES)
+    snapshot = {"status": "running", "command": "git status", "output_lines": ["ready"]}
+    with patch(
+        "frontends.tui.adapters.shell_cell.layout_shell_cell",
+        wraps=layout_shell_cell,
+    ) as layout:
+        first = motion.frame(snapshot, terminal_width=80, now=10.0)
+        assert first is not None
+        for index in range(1, 100):
+            assert motion.frame(snapshot, terminal_width=80, now=10 + index * .08) is None
+        assert layout.call_count == 1
+        assert motion.frame(snapshot, terminal_width=30, now=20) is not None
+        assert layout.call_count == 2
+        newer = {**snapshot, "output_lines": ["new"]}
+        assert motion.frame(newer, terminal_width=30, now=21) is not None
+        assert layout.call_count == 3
+
+
+def test_live_motion_uses_sampled_monotonic_clock_and_freezes_completion() -> None:
+    from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
+
+    motion = ShellLiveMotion(DEGRADED_TERMINAL_CAPABILITIES)
+    snapshot = {"command": "task", "status": "running", "elapsed_ms": 1200}
+    first = motion.frame(snapshot, terminal_width=80, now=10.0)
+    assert first is not None
+    assert first.fragments[-1][1].endswith("Running · 1.0s")
+    assert motion.frame(snapshot, terminal_width=80, now=10.5) is None
+    later = motion.frame(snapshot, terminal_width=80, now=11.0)
+    assert later is not None
+    assert later.fragments[-1][1].endswith("Running · 2.0s")
+    done = motion.frame(
+        {**snapshot, "status": "exited", "exit_code": 0, "elapsed_ms": 2500},
+        terminal_width=80, now=11.5,
+    )
+    assert done is not None
+    assert "Completed · exit 0 · 2.50s" in "".join(text for _, text in done.fragments)
+
+
+def test_live_motion_truecolor_changes_only_marker_between_clock_ticks() -> None:
+    capabilities = TerminalCapabilities(
+        identity=TerminalIdentity(TerminalKind.UNKNOWN, "test"),
+        color_support=TerminalColorSupport.fixed(TerminalColorLevel.TRUECOLOR),
+        theme=TerminalTheme(background=(0, 0, 0)),
+    )
+    motion = ShellLiveMotion(capabilities)
+    snapshot = {"status": "running", "command": "task", "output_lines": ["ready"]}
+    first = motion.frame(snapshot, terminal_width=80, now=10.0)
+    second = motion.frame(snapshot, terminal_width=80, now=10.3)
+    assert first is not None and second is not None
+    assert first.fragments[0][1] == second.fragments[0][1] == "•"
+    assert first.fragments[0][0] != second.fragments[0][0]
+    assert first.fragments[1:] == second.fragments[1:]
+
+
+
+def test_live_motion_missing_clock_reserves_receipt_row_without_fake_duration() -> None:
+    from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
+
+    motion = ShellLiveMotion(DEGRADED_TERMINAL_CAPABILITIES)
+    first = motion.frame(
+        {"command": "task", "status": "running"},
+        terminal_width=80, now=10,
+    )
+    assert first is not None
+    assert first.fragments[-1][1] == "\n    Running"
+    assert motion.published_block is first
+
+
+def test_live_motion_does_not_move_clock_backwards_on_delayed_sample() -> None:
+    from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
+
+    motion = ShellLiveMotion(DEGRADED_TERMINAL_CAPABILITIES)
+    first = motion.frame(
+        {"command": "task", "status": "running", "elapsed_ms": 5000},
+        terminal_width=80, now=10,
+    )
+    assert first is not None
+    delayed = motion.frame(
+        {"command": "task", "status": "running", "elapsed_ms": 4000},
+        terminal_width=80, now=10.1,
+    )
+    assert delayed is None
+    assert motion.published_block.fragments[-1][1].endswith("5.0s")
