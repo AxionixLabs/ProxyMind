@@ -10,6 +10,8 @@ __all__ = [
     "best_color",
     "blend_color",
     "is_light_color",
+    "contrast_ratio",
+    "readable_color",
 ]
 
 
@@ -23,6 +25,47 @@ def best_color(
     if level == TerminalColorLevel.ANSI256:
         return _hex(_xterm_palette()[_nearest_xterm_index(color)])
     return None
+
+
+def contrast_ratio(first: RgbColor, second: RgbColor) -> float:
+    """计算两个 sRGB 颜色的相对亮度对比度。"""
+    def luminance(color: RgbColor) -> float:
+        red, green, blue = (_srgb_to_linear(component) for component in color)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    left, right = sorted((luminance(first), luminance(second)))
+    return (right + 0.05) / (left + 0.05)
+
+
+def readable_color(
+    color: RgbColor,
+    background: RgbColor,
+    level: TerminalColorLevel,
+) -> str | None:
+    """在已知背景上选择至少 4.5:1 的语义前景；先保留原色，再校正量化结果。"""
+    if level is TerminalColorLevel.ANSI256:
+        palette = _xterm_palette()
+        nearest = palette[_nearest_xterm_index(color)]
+        if contrast_ratio(nearest, background) >= 4.5:
+            return _hex(nearest)
+        return _hex(min(
+            (candidate for candidate in palette[16:]
+             if contrast_ratio(candidate, background) >= 4.5),
+            key=lambda candidate: _perceptual_distance(color, candidate),
+        ))
+    if level is not TerminalColorLevel.TRUECOLOR:
+        return None
+    if contrast_ratio(color, background) >= 4.5:
+        return _hex(color)
+
+    # 黑白端点至少有一个满足目标；向对比度更高的端点逐步调整。
+    target = max(((0, 0, 0), (255, 255, 255)),
+                 key=lambda candidate: contrast_ratio(candidate, background))
+    for step in range(1, 21):
+        candidate = blend_color(target, color, step / 20)
+        if contrast_ratio(candidate, background) >= 4.5:
+            return _hex(candidate)
+    return _hex(target)
 
 
 def blend_color(

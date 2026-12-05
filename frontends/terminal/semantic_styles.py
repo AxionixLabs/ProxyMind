@@ -14,10 +14,13 @@ from .palette import (
     best_color,
     blend_color,
     is_light_color,
+    readable_color,
 )
 from .probe import RgbColor
 
 _LIGHT_ACCENT_RGB: RgbColor = (0, 95, 135)
+_DARK_FAILURE_RGB: RgbColor = (240, 128, 136)
+_LIGHT_FAILURE_RGB: RgbColor = (168, 43, 59)
 _DARK_BRAND_RGB: RgbColor = (45, 212, 191)
 _LIGHT_BRAND_RGB: RgbColor = (0, 105, 92)
 
@@ -258,29 +261,32 @@ def resolve_terminal_semantic_styles(
     attention_color: str | None = None
     brand_color: str | None = None
     if colors_enabled:
-        accent_color = (
-            best_color(_LIGHT_ACCENT_RGB, level) or "ansicyan"
-            if tone is TerminalThemeTone.LIGHT
-            else "ansicyan"
-        )
-        success_color = "ansigreen"
-        failure_color = "ansired"
-        brand_color = "ansibrightcyan"
-        if (
-            level in {
-                TerminalColorLevel.TRUECOLOR,
-                TerminalColorLevel.ANSI256,
-            }
-            and tone is not TerminalThemeTone.UNKNOWN
-        ):
-            brand_rgb = (
-                _LIGHT_BRAND_RGB
-                if tone is TerminalThemeTone.LIGHT
-                else _DARK_BRAND_RGB
-            )
-            brand_color = best_color(brand_rgb, level) or "ansibrightcyan"
+        accent_color = _ANSI_ROLE_COLORS[TerminalSemanticRole.ACCENT]
+        success_color = _ANSI_ROLE_COLORS[TerminalSemanticRole.SUCCESS]
+        failure_color = _ANSI_ROLE_COLORS[TerminalSemanticRole.FAILURE]
+        brand_color = _ANSI_ROLE_COLORS[TerminalSemanticRole.BRAND]
         if tone is TerminalThemeTone.DARK:
-            attention_color = "ansiyellow"
+            attention_color = _ANSI_ROLE_COLORS[TerminalSemanticRole.ATTENTION]
+
+        if (
+            background is not None
+            and tone is not TerminalThemeTone.UNKNOWN
+            and level in {TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256}
+        ):
+            spectral = _SHELL_SPECTRAL_COLORS[tone]
+            light = tone is TerminalThemeTone.LIGHT
+            accent_color = readable_color(
+                _LIGHT_ACCENT_RGB if light else spectral[ShellTokenRole.HEAD],
+                background, level,
+            )
+            success_color = readable_color(spectral[ShellTokenRole.STRING], background, level)
+            failure_color = readable_color(
+                _LIGHT_FAILURE_RGB if light else _DARK_FAILURE_RGB, background, level,
+            )
+            attention_color = readable_color(spectral[ShellTokenRole.NUMBER], background, level)
+            brand_color = readable_color(
+                _LIGHT_BRAND_RGB if light else _DARK_BRAND_RGB, background, level,
+            )
 
     separator_color: str | None = None
     surface_color: str | None = None

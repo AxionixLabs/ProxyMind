@@ -53,6 +53,7 @@ jobs:
           tests/frontends/terminal/test_shell_output.py
           tests/frontends/terminal/test_tool_presentation.py
           tests/frontends/terminal/test_terminal_semantic_styles.py
+          tests/frontends/terminal/test_terminal_palette.py
           tests/frontends/terminal/test_terminal_style_ownership.py
           tests/frontends/tui/core/test_tui_status_frames.py
           tests/frontends/tui/features/test_shell_rendering.py

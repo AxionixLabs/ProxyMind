@@ -6,6 +6,7 @@ from frontends.terminal.color_support import (
     TerminalColorLevel,
     TerminalColorSupport,
 )
+from frontends.terminal.palette import contrast_ratio
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     TerminalThemeTone,
@@ -49,7 +50,7 @@ def test_light_theme_uses_deep_cyan_accent(
         (TerminalColorLevel.ANSI16, "ansibrightcyan"),
     ),
 )
-def test_dark_theme_uses_terminal_ansi_semantics(
+def test_dark_theme_uses_spectral_or_ansi_semantics(
     level: TerminalColorLevel,
     expected_brand: str,
 ) -> None:
@@ -60,10 +61,21 @@ def test_dark_theme_uses_terminal_ansi_semantics(
     )
 
     assert styles.tone is TerminalThemeTone.DARK
-    assert styles.accent.foreground == "ansicyan"
-    assert styles.success.foreground == "ansigreen"
-    assert styles.failure.foreground == "ansired"
-    assert styles.attention.foreground == "ansiyellow"
+    if level is TerminalColorLevel.ANSI16:
+        assert styles.accent.foreground == "ansicyan"
+        assert styles.success.foreground == "ansigreen"
+        assert styles.failure.foreground == "ansired"
+        assert styles.attention.foreground == "ansiyellow"
+    elif level is TerminalColorLevel.TRUECOLOR:
+        assert styles.accent.foreground == "#7DE0CD"
+        assert styles.success.foreground == "#86D9AE"
+        assert styles.failure.foreground == "#F08088"
+        assert styles.attention.foreground == "#E5B978"
+    else:
+        assert all(
+            style.foreground and style.foreground.startswith("#")
+            for style in (styles.accent, styles.success, styles.failure, styles.attention)
+        )
     assert styles.brand.foreground == expected_brand
 
 
@@ -134,6 +146,45 @@ def test_ansi16_never_creates_surface_backgrounds() -> None:
     assert styles.user_surface.background is None
     assert styles.approval_surface.background is None
     assert styles.zebra_surface.background is None
+
+
+@pytest.mark.parametrize("background", (
+    (0, 0, 0), (16, 21, 28), (40, 46, 56), (115, 120, 125),
+    (128, 128, 128), (160, 170, 180), (247, 248, 250), (255, 255, 255),
+))
+@pytest.mark.parametrize("level", (TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256))
+def test_spectral_status_foregrounds_meet_contrast_on_known_background(background, level):
+    styles = resolve_terminal_semantic_styles(
+        TerminalColorSupport.fixed(level), foreground=None, background=background,
+    )
+    for style in (styles.accent, styles.success, styles.failure, styles.attention, styles.brand):
+        assert style.foreground and style.foreground.startswith("#")
+        rgb = tuple(int(style.foreground[i:i+2], 16) for i in (1, 3, 5))
+        assert contrast_ratio(rgb, background) >= 4.5
+    assert styles.selected.foreground == styles.accent.foreground
+    assert styles.accent.bold and styles.attention.bold
+
+
+@pytest.mark.parametrize("level", (TerminalColorLevel.TRUECOLOR, TerminalColorLevel.ANSI256))
+def test_unknown_background_preserves_terminal_owned_ansi_colors(level):
+    styles = resolve_terminal_semantic_styles(
+        TerminalColorSupport.fixed(level), foreground=None, background=None,
+    )
+    assert styles.accent.foreground == "ansicyan"
+    assert styles.success.foreground == "ansigreen"
+    assert styles.failure.foreground == "ansired"
+    assert styles.attention.foreground is None
+    assert styles.brand.foreground == "ansibrightcyan"
+
+
+def test_light_theme_spectral_status_colors_are_distinct():
+    styles = resolve_terminal_semantic_styles(
+        TerminalColorSupport.fixed(TerminalColorLevel.TRUECOLOR),
+        foreground=(0, 0, 0), background=(255, 255, 255),
+    )
+    assert styles.success.foreground == "#1B7044"
+    assert styles.failure.foreground == "#A82B3B"
+    assert styles.attention.foreground == "#91540E"
 
 
 if __name__ == '__main__':
