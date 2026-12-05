@@ -1273,3 +1273,37 @@ def test_focus_events_adjacent_to_input_do_not_consume_keys(tmp_path: Path) -> N
         facts = _read_facts(facts_path)
 
     assert [item["value"] for item in _submissions(facts)] == [value]
+
+
+@pytest.mark.parametrize("columns", (40, 100))
+def test_stream_input_visible_during_sustained_output(tmp_path: Path, columns: int, record_property) -> None:
+    """按键至 PTY 可见文本的端到端测量，不把渲染请求当作真实 FPS。"""
+    facts_path = tmp_path / "facts.json"
+    draft = "stream-input-probe"
+    with _spawn_tui(
+        "stream_input_latency", facts_path,
+        size=TerminalSize(rows=24, columns=columns),
+    ) as terminal:
+        _wait_for_tui_ready(terminal, "stream_input_latency")
+        _wait_for_stage(facts_path, "streaming")
+        terminal.wait_for_screen_text("stream chunk", timeout=5.0)
+        started = time.perf_counter()
+        terminal.write_user_text(draft)
+        terminal.wait_for_screen_text(draft, timeout=2.0)
+        latency_ms = (time.perf_counter() - started) * 1000
+        facts_path.with_suffix(".release").touch()
+        assert terminal.wait_for_exit(timeout=10.0) == 0
+        facts = _read_facts(facts_path)
+
+    details = _details(facts)
+    assert details["draft"] == draft
+    assert details["stream_chunks"] >= 30
+    assert details["render_revisions"] > 0
+    assert details["activity_frames_unchanged"] <= details["activity_frame_requests"]
+    assert latency_ms <= 2000
+    record_property("columns", columns)
+    record_property("input_visible_ms", round(latency_ms, 3))
+    for key, value in details.items():
+        if isinstance(value, (int, float)):
+            record_property(key, value)
+    print(json.dumps({"columns": columns, "input_visible_ms": latency_ms, **details}, ensure_ascii=False))

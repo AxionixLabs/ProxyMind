@@ -632,6 +632,54 @@ async def _run_active_inputs(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
     await _close_turn(runtime, control)
 
 
+async def _run_stream_input_latency(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
+    """使用真实 TUI 持续投递正文，同时让父进程验证输入上屏。"""
+    context = OutputSurfaceContext(
+        surface_id="surface-stream-input", cid=_CID, sid=_SID,
+        turn_id=_TURN_ID, agent_id="root",
+    )
+    session = create_tui_output_session("", context=context, runtime=runtime, animate=True)
+    activity = TurnActivityProjector(context, session.activity)
+    identity = ResponseIdentity(_TURN_ID, 1, 1, 1)
+    release = facts.path.with_suffix(".release")
+    runtime.set_execution_active(True)
+    _ready(runtime, facts)
+    await session.open()
+    try:
+        await activity.request_model_wait("initial")
+        await asyncio.sleep(0.15)
+        metrics, composition = runtime.activity.frame_metrics()
+        if metrics is not None:
+            facts.set_detail("activity_ticks", metrics.ticks)
+            facts.set_detail("activity_skipped", metrics.skipped)
+            facts.set_detail("activity_max_lateness_ms", metrics.max_lateness_seconds * 1000)
+            facts.set_detail("activity_max_composition_ms", composition * 1000)
+        await activity.assistant_buffered(identity, "item-stream-input")
+        first_revision = runtime.screen.application.render_counter
+        started = time.perf_counter()
+        count = 0
+        facts.stage = "streaming"
+        facts.write()
+        while count < 30 or not release.exists():
+            if time.perf_counter() - started > 10.0:
+                raise TimeoutError("stream input observation was not released")
+            await session.content.emit(AssistantTextDelta(
+                f"stream chunk {count:04d} **value**\n",
+                identity, item_id="item-stream-input",
+            ))
+            count += 1
+            await asyncio.sleep(0.02)
+        facts.set_detail("stream_chunks", count)
+        facts.set_detail("render_revisions", runtime.screen.application.render_counter - first_revision)
+        facts.set_detail("draft", runtime.screen.input.buffer.text)
+        requests, unchanged = runtime.screen.activity_frame_counts()
+        facts.set_detail("activity_frame_requests", requests)
+        facts.set_detail("activity_frames_unchanged", unchanged)
+    finally:
+        await session.close()
+        runtime.set_execution_active(False)
+
+
 async def _run_non_steer_enter(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
     """验证中断阶段 Enter 转为下一轮队列。"""
     control, server = _active_turn(
@@ -1628,6 +1676,8 @@ async def _run(scenario: str, facts_path: Path) -> None:
             await _run_reasoning_effort_keys(runtime, facts)
         elif scenario == "active_inputs":
             await _run_active_inputs(runtime, facts)
+        elif scenario == "stream_input_latency":
+            await _run_stream_input_latency(runtime, facts)
         elif scenario == "non_steer_enter":
             await _run_non_steer_enter(runtime, facts)
         elif scenario == "ctrl_c_draft":

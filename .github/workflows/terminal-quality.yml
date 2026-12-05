@@ -26,7 +26,8 @@ permissions:
 
 concurrency:
   group: terminal-quality-${{ github.ref }}
-  cancel-in-progress: true
+  # 允许运行中的累计质量门禁结束，避免连续迭代丢失验收证据。
+  cancel-in-progress: false
 
 jobs:
   shell:
@@ -93,3 +94,17 @@ jobs:
           python -m pytest --import-mode=importlib -q
           tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_tool_approval_effect_and_shell_states_converge_in_place
           tests/frontends/tui/acceptance/test_pty_tui_colors.py::test_real_tui_color_matrix_preserves_screen_and_business_facts
+      - name: Cinematic interaction evidence
+        run: >-
+          python -m pytest --import-mode=importlib -q -s
+          -o junit_family=legacy --junitxml=cinematic-interaction.xml
+          tests/frontends/tui/acceptance/test_pty_tui_interaction.py::test_stream_input_visible_during_sustained_output
+          tests/frontends/tui/acceptance/test_pty_tui_interaction.py::test_active_enter_steers_and_tab_queues
+          tests/frontends/tui/acceptance/test_pty_tui_interaction.py::test_focus_events_adjacent_to_input_do_not_consume_keys
+      - name: Retain cinematic interaction evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinematic-interaction-${{ matrix.os }}
+          path: cinematic-interaction.xml
+          if-no-files-found: ignore
