@@ -75,7 +75,6 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "application/turns/transcript.py",
         "application/views/builders/__init__.py",
         "application/views/builders/approval.py",
-        "application/views/builders/batch.py",
         "application/views/builders/hooks.py",
         "application/views/builders/lifecycle.py",
         "application/views/builders/patch.py",
