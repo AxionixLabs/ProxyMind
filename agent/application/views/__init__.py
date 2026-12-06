@@ -59,10 +59,6 @@ from .tool_display import (
     uses_native_tool_view,
 )
 from .tools import (
-    BatchCallView,
-    BatchCompletedView,
-    BatchResultView,
-    BatchStartView,
     GenericToolResultView,
     NativeToolResultView,
     ToolStartView,
@@ -78,10 +74,6 @@ __all__ = (
     "ApprovalSource",
     "ApprovalState",
     "ApprovalView",
-    "BatchCallView",
-    "BatchCompletedView",
-    "BatchResultView",
-    "BatchStartView",
     "ContextCompactionPhase",
     "ContextCompactionStatus",
     "ContextCompactionTrigger",

@@ -10,8 +10,6 @@ from prompt_toolkit.utils import get_cwidth
 from agent.application.views import (
     ApprovalReviewView,
     ApprovalView,
-    BatchCompletedView,
-    BatchStartView,
     ContextCompactionView,
     FailureView,
     GenericToolResultView,
@@ -57,8 +55,6 @@ _OPERATION_VIEWS = (
     GenericToolResultView,
     NativeToolResultView,
     PatchView,
-    BatchStartView,
-    BatchCompletedView,
     HookRunView,
     ProgressView
 )
@@ -68,18 +64,11 @@ _WIDTH_AWARE_VIEWS = (
     GenericToolResultView,
     NativeToolResultView,
     PatchView,
-    BatchStartView,
-    BatchCompletedView,
     PlanUpdateView,
     PlanStepsStartView,
     HookRunView,
     FailureView,
     RunIncompleteView
-)
-
-_WORK_COMPLETED_VIEWS = (
-    NativeToolResultView,
-    BatchCompletedView
 )
 
 _NON_WORK_COMPLETED_TOOL_NAMES = frozenset({"view_image"})
@@ -365,7 +354,7 @@ class TuiPresentationSink(PresentationSink):
         ):
             self.output.complete_work_segment()
 
-        if isinstance(view, _WORK_COMPLETED_VIEWS) or (
+        if isinstance(view, NativeToolResultView) or (
             isinstance(view, GenericToolResultView)
             and view.name not in _NON_WORK_COMPLETED_TOOL_NAMES
         ):

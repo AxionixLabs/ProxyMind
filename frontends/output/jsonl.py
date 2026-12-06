@@ -9,8 +9,6 @@ import typing
 from agent.application.views import (
     ApprovalReviewView,
     ApprovalView,
-    BatchCompletedView,
-    BatchStartView,
     ContextCompactionView,
     FailureView,
     GenericToolResultView,
@@ -647,30 +645,6 @@ class JsonPresentationSink(PresentationSink):
                 "items": [
                     {"step": item.step, "status": item.status}
                     for item in view.items
-                ],
-                "status": "completed",
-            })
-            return None
-
-        if isinstance(view, BatchStartView):
-            self._item_completed("", {
-                "type": "mcp_tool_call",
-                "name": "batch",
-                "calls": [
-                    {"name": call.name, "arguments": call.arguments}
-                    for call in view.calls
-                ],
-                "status": "in_progress",
-            })
-            return None
-
-        if isinstance(view, BatchCompletedView):
-            self._item_completed("", {
-                "type": "mcp_tool_call",
-                "name": "batch",
-                "results": [
-                    {"name": result.name, "text": result.text, "ok": result.ok}
-                    for result in view.results
                 ],
                 "status": "completed",
             })

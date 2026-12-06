@@ -23,8 +23,6 @@ from .run import (
     RunStartedView,
 )
 from .tools import (
-    BatchCompletedView,
-    BatchStartView,
     GenericToolResultView,
     NativeToolResultView,
     ToolStartView,
@@ -43,8 +41,6 @@ PresentationView: typing.TypeAlias = (
     | PatchView
     | PlanUpdateView
     | PlanStepsStartView
-    | BatchStartView
-    | BatchCompletedView
     | FailureView
     | ContextCompactionView
     | LifecycleView

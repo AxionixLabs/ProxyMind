@@ -8,8 +8,6 @@ import typing
 from agent.application.views import (
     ApprovalReviewView,
     ApprovalView,
-    BatchCompletedView,
-    BatchStartView,
     ContextCompactionView,
     FailureView,
     GenericToolResultView,
@@ -526,13 +524,6 @@ class TextPresentationSink(PresentationSink):
                 f"{item.status}: {item.step}" for item in view.items
             ) + "\n")
             return None
-        if isinstance(view, BatchStartView):
-            self.state.process(f"batch ({len(view.calls)} calls)\n")
-            return None
-        if isinstance(view, BatchCompletedView):
-            self.state.process(f"batch completed ({len(view.results)} results)\n")
-            return None
-
         raise TypeError(f"Unsupported presentation view: {type(view).__name__}")
 
 

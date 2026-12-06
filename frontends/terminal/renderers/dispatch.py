@@ -6,8 +6,6 @@ import typing
 from agent.application.views import (
     ApprovalReviewView,
     ApprovalView,
-    BatchCompletedView,
-    BatchStartView,
     ContextCompactionView,
     FailureView,
     GenericToolResultView,
@@ -36,12 +34,6 @@ from frontends.terminal.text import (
 )
 from .approval import render_approval_view
 from .approval_review import render_approval_review_view
-from .batch import (
-    render_batch_completed_transcript_view,
-    render_batch_completed_view,
-    render_batch_start_transcript_view,
-    render_batch_start_view
-)
 from .hook import render_hook_run_view
 from .lifecycle import (
     render_context_compaction_view,
@@ -114,10 +106,6 @@ def render_presentation_transcript_view(
                 terminal_capabilities
             ),
         ),)
-    elif isinstance(view, BatchStartView):
-        blocks = (render_batch_start_transcript_view(view),)
-    elif isinstance(view, BatchCompletedView):
-        blocks = (render_batch_completed_transcript_view(view),)
     else:
         # Transcript 保存逻辑内容，折行只由具体前端在显示时决定。
         blocks = _render_presentation_view(
@@ -224,19 +212,6 @@ def _render_presentation_view(
             view,
             terminal_width=terminal_width,
             measure_width=measure_width,
-        ),)
-    if isinstance(view, BatchStartView):
-        return (render_batch_start_view(
-            view,
-            terminal_width=terminal_width,
-            measure_width=measure_width,
-        ),)
-    if isinstance(view, BatchCompletedView):
-        return (render_batch_completed_view(
-            view,
-            terminal_width=terminal_width,
-            measure_width=measure_width,
-            syntax_theme=resolve_syntax_theme(terminal_capabilities),
         ),)
     if isinstance(view, FailureView):
         return (render_failure_view(

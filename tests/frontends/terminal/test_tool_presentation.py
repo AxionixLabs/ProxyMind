@@ -43,10 +43,6 @@ from frontends.terminal.renderers.patch import (
     create_diff_render_style_context,
     render_patch_view,
 )
-from agent.application.views.builders.batch import (
-    build_batch_completed_view,
-    build_batch_start_view,
-)
 from frontends.terminal.renderers.dispatch import (
     render_presentation_raw_view,
     render_presentation_transcript_view,
@@ -136,71 +132,6 @@ def _shell_display_title(block, *, preview: bool) -> str:
     return title
 
 
-def test_batch_start_transcript_keeps_full_nested_arguments() -> None:
-    command = "echo " + "value-" * 40
-    view = build_batch_start_view([(
-        "shell_command",
-        {
-            "command": command,
-            "metadata": {"target": "nested-value"},
-        },
-    )])
-
-    display = render_presentation_view(view)[0].plain_text
-    transcript = render_presentation_transcript_view(view)[0].plain_text
-
-    assert command not in display
-    assert command in transcript
-    assert '"target": "nested-value"' in transcript
-
-
-def test_batch_views_bound_display_and_keep_complete_transcript() -> None:
-    start = build_batch_start_view(
-        (
-            (
-                f"tool_{index}",
-                {
-                    **{f"argument_{item}": item for item in range(5)},
-                    "tail": f"start-tail-{index}",
-                },
-            )
-            for index in range(6)
-        )
-    )
-    completed = build_batch_completed_view(
-        (
-            (
-                f"tool_{index}",
-                True,
-                "\n".join(
-                    f"result-{index}-{line}" for line in range(8)
-                ),
-            )
-            for index in range(6)
-        )
-    )
-
-    start_display = render_presentation_view(start)[0].plain_text
-    start_transcript = render_presentation_transcript_view(start)[0].plain_text
-    completed_display = render_presentation_view(completed)[0].plain_text
-    completed_transcript = render_presentation_transcript_view(
-        completed
-    )[0].plain_text
-
-    assert "tool_3" in start_display
-    assert "tool_4" not in start_display
-    assert "… +2 tools" in start_display
-    assert "… +3 args" in start_display
-    assert "start-tail-5" in start_transcript
-
-    assert "result-0-4" in completed_display
-    assert "result-0-5" not in completed_display
-    assert "… +3 lines" in completed_display
-    assert "tool_4" not in completed_display
-    assert "… +2 tools" in completed_display
-    assert "result-5-7" in completed_transcript
-
-
 @pytest.mark.parametrize("terminal_width", (20, 40))
 def test_generic_tool_result_aligns_width_and_skips_empty_branch(
     terminal_width: int,
@@ -230,45 +161,6 @@ def test_generic_tool_result_aligns_width_and_skips_empty_branch(
     assert "second value" in render_presentation_transcript_view(
         view
     )[0].plain_text
-
-
-@pytest.mark.parametrize("terminal_width", (20, 40))
-def test_batch_views_clip_nested_rows_and_skip_outer_blank_lines(
-    terminal_width: int,
-) -> None:
-    views = (
-        build_batch_start_view(((
-            "remote_tool_with_a_long_name",
-            {"argument": "value " + ("界🙂" * 40)},
-        ),)),
-        build_batch_completed_view(((
-            "remote_tool_with_a_long_name",
-            True,
-            "\n   \nfirst result " + ("界🙂" * 40) + "\n\nsecond result",
-        ),)),
-    )
-
-    for view in views:
-        display = _rendered_text(render_presentation_view(
-            view,
-            terminal_width=terminal_width,
-            measure_width=get_cwidth,
-        )[0])
-        assert all(
-            get_cwidth(line) <= terminal_width
-            for line in display.splitlines()
-        )
-        assert all(
-            line.strip() not in {"└", "├", "│"}
-            for line in display.splitlines()
-        )
-
-    completed = _rendered_text(render_presentation_view(
-        views[1],
-        terminal_width=terminal_width,
-        measure_width=get_cwidth,
-    )[0])
-    assert "  └ first result" in completed
 
 
 def test_tool_start_uses_calling_copy_and_pending_colors() -> None:
@@ -1967,48 +1859,6 @@ def test_shell_preview_one_line_budget_omits_every_line_without_expanding_tail()
 
 
 
-def test_parallel_trace_preserves_hidden_failure_and_full_result_order() -> None:
-    view = build_batch_completed_view((
-        ("read", True, "read complete"),
-        ("search", True, "search complete"),
-        ("inspect", True, "inspect complete"),
-        ("other", True, "other complete"),
-        ("verify", False, "verification failed"),
-        ("retry", False, "retry failed"),
-    ))
-    block = render_presentation_view(view, terminal_width=80)[0]
-    display = _rendered_text(block)
-    assert "4 ok · 2 failed" in display
-    assert "verify" in display
-    assert "verification failed" in display
-    assert "… +2 tools (1 failed)" in display
-    assert "other complete" not in display
-    assert display == block.plain_text
-    transcript = render_presentation_transcript_view(view)[0].plain_text
-    assert transcript.index("other complete") < transcript.index("verification failed")
-    assert "retry failed" in transcript
-
-
-@pytest.mark.parametrize("width", (1, 2, 4, 6, 8, 12, 20, 80))
-def test_parallel_trace_rows_stay_in_width_budget(width) -> None:
-    views = (
-        build_batch_start_view((("remote_tool", {"query": "界" * 80}),)),
-        build_batch_completed_view((("remote_tool", False, "界" * 80),)),
-    )
-    for view in views:
-        block = render_presentation_view(view, terminal_width=width)[0]
-        assert _rendered_text(block) == block.plain_text
-        assert all(text_display_width(line) <= width for line in block.plain_text.splitlines())
-
-
-def test_empty_parallel_result_does_not_claim_success() -> None:
-    view = build_batch_completed_view(())
-    block = render_presentation_view(view)[0]
-    assert block.plain_text == "• No tool results"
-    assert _span_style(block, "•") != SUCCESS_DOT_STYLE
-
-
-
 @pytest.mark.parametrize(("payload", "ok", "marker"), (
     ({"status": "exited", "exit_code": 0}, True, SUCCESS_DOT_STYLE),
     ({"status": "exited", "exit_code": 1}, False, ERROR_DOT_STYLE),
@@ -2032,26 +1882,23 @@ def test_generic_tool_trace_uses_responsive_preview_gutter(width) -> None:
 
 
 
-@pytest.mark.parametrize("surface", ("generic", "javascript", "batch"))
+@pytest.mark.parametrize("surface", ("generic", "javascript"))
 def test_adaptive_result_reuses_json_styles_and_preserves_output(surface) -> None:
     output = '{\n  "count": 2,\n  "name": "two  spaces"\n}'
     if surface == "generic":
         view = build_generic_tool_result_view("remote_tool", output, ok=True)
-    elif surface == "javascript":
+    else:
         view = build_native_tool_result_view(
             "js_repl", {"code": "console.log(value)"}, ok=True,
             data={"output": output},
         )
-    else:
-        view = build_batch_completed_view((("remote_tool", True, output),))
     block = render_presentation_view(view, terminal_width=100)[0]
     assert _span_style(block, '"count"') != _span_style(block, '"two  spaces"')
     assert _span_style(block, "2") != _span_style(block, '"two  spaces"')
     assert '"two  spaces"' in _rendered_text(block)
     transcript = render_presentation_transcript_view(view)[0].plain_text
     assert '"two  spaces"' in transcript
-    if surface != "batch":
-        assert render_presentation_raw_view(view) == (output,)
+    assert render_presentation_raw_view(view) == (output,)
 
 
 def test_adaptive_generic_failure_preserves_hidden_evidence_without_reordering() -> None:
@@ -2113,17 +1960,15 @@ def test_adaptive_javascript_preview_keeps_display_width_and_text_consistent(wid
 
 
 
-@pytest.mark.parametrize("surface", ("generic", "javascript", "batch"))
+@pytest.mark.parametrize("surface", ("generic", "javascript"))
 def test_large_json_composition_uses_member_budget_not_original_line_count(surface) -> None:
     output = '{"first": "two  spaces", "nested": [1, {"x": "a,b"}], "n": 1e+02, "four": 4, "five": 5, "six": 6, "last": 7}'
     # 同一行的较大集合也应按成员数量编排。
     output = output.replace('"last": 7', '"last": "long-' + 'x' * 40 + '"')
     if surface == "generic":
         view = build_generic_tool_result_view("remote_tool", output, ok=True)
-    elif surface == "javascript":
-        view = build_native_tool_result_view("js_repl", {"code": "read()"}, ok=True, data={"output": output})
     else:
-        view = build_batch_completed_view((("remote_tool", True, output),))
+        view = build_native_tool_result_view("js_repl", {"code": "read()"}, ok=True, data={"output": output})
     text = _rendered_text(render_presentation_view(view, terminal_width=100)[0])
     assert "JSON object · 7 fields" in text
     assert '"first": "two  spaces"' in text
@@ -2131,18 +1976,13 @@ def test_large_json_composition_uses_member_budget_not_original_line_count(surfa
     assert '"n": 1e+02' in text
     assert "… +4 fields" in text
     assert output in render_presentation_transcript_view(view)[0].plain_text
-    if surface != "batch":
-        assert render_presentation_raw_view(view) == (output,)
+    assert render_presentation_raw_view(view) == (output,)
 
 
-@pytest.mark.parametrize("surface", ("generic", "batch"))
-def test_location_composition_groups_consecutive_paths_and_keeps_full_record(surface) -> None:
+def test_location_composition_groups_consecutive_paths_and_keeps_full_record() -> None:
     lines = ["src/a.py:12:alpha", "src/a.py:16:4:beta", "src/b.py:3:gamma", "src/a.py:20:delta"]
     output = "\n".join(lines)
-    if surface == "generic":
-        view = build_generic_tool_result_view("search", output, ok=True)
-    else:
-        view = build_batch_completed_view((("search", True, output),))
+    view = build_generic_tool_result_view("search", output, ok=True)
     display = _rendered_text(render_presentation_view(view, terminal_width=80)[0])
     assert "4 location rows · 2 paths" in display
     assert display.count("src/a.py") == 1
@@ -2151,8 +1991,7 @@ def test_location_composition_groups_consecutive_paths_and_keeps_full_record(sur
     assert "… +2 location rows" in display
     transcript = render_presentation_transcript_view(view)[0].plain_text
     assert all(line in transcript for line in lines)
-    if surface == "generic":
-        assert render_presentation_raw_view(view) == (output,)
+    assert render_presentation_raw_view(view) == (output,)
 
 
 def test_json_collection_preview_preserves_array_items_and_duplicate_field_members() -> None:
@@ -2179,33 +2018,21 @@ def test_location_preview_keeps_nonconsecutive_path_order_and_rejects_mixed_cont
 
 
 @pytest.mark.parametrize("width", (8, 10, 12, 18, 40))
-@pytest.mark.parametrize("surface", ("generic", "javascript", "batch"))
+@pytest.mark.parametrize("surface", ("generic", "javascript"))
 def test_composed_summary_keeps_field_count_at_narrow_width(width, surface) -> None:
     output = '{\n"a": 1,\n"b": 2,\n"c": 3,\n"d": 4,\n"e": 5,\n"f": 6\n}'
     if surface == "generic":
         view = build_generic_tool_result_view("remote_tool", output, ok=True)
-    elif surface == "javascript":
+    else:
         view = build_native_tool_result_view(
             "js_repl", {"code": "read()"}, ok=True, data={"output": output},
         )
-    else:
-        view = build_batch_completed_view((("remote_tool", True, output),))
     block = render_presentation_view(view, terminal_width=width)[0]
     display = _rendered_text(block)
     assert "6 fields" in display
     if width >= 18:
         assert "+3 fields" in display
     assert all(text_display_width(line) <= width for line in display.splitlines())
-
-
-def test_batch_plain_preview_reuses_normalized_lines_and_preserves_whitespace() -> None:
-    output = "\n  \nfirst  value\n  indented\n\nlast\n  \n"
-    view = build_batch_completed_view((("remote_tool", True, output),))
-    block = render_presentation_view(view, terminal_width=80)[0]
-    assert "└ first  value" in _rendered_text(block)
-    assert "  indented" in _rendered_text(block)
-    assert "last" in _rendered_text(block)
-
 
 
 @pytest.mark.parametrize(("ok", "status", "glyph"), (
@@ -2245,17 +2072,11 @@ def test_monochrome_shell_glyph_uses_receipt_authority(data, ok, glyph):
     assert block.plain_text == _rendered_text(block)
 
 
-def test_monochrome_parallel_and_javascript_outcomes_are_distinguishable():
+def test_monochrome_javascript_success_uses_distinct_glyph():
     capabilities = _terminal_capabilities(TerminalColorLevel.NONE, background=(255, 255, 255))
-    views = (
-        (build_batch_completed_view(()), "?"),
-        (build_batch_completed_view((("remote_tool", True, "ready"),)), "✓"),
-        (build_batch_completed_view((("remote_tool", False, "error"),)), "×"),
-        (build_native_tool_result_view("js_repl", {"code": "read()"}, ok=True, data={"output": "ready"}), "✓"),
-    )
-    for view, glyph in views:
-        block = render_presentation_view(view, terminal_width=80, terminal_capabilities=capabilities)[0]
-        assert _rendered_text(block).startswith(glyph)
+    view = build_native_tool_result_view("js_repl", {"code": "read()"}, ok=True, data={"output": "ready"})
+    block = render_presentation_view(view, terminal_width=80, terminal_capabilities=capabilities)[0]
+    assert _rendered_text(block).startswith("✓")
 
 
 def test_generic_title_emphasizes_action_not_entire_tool_name():
