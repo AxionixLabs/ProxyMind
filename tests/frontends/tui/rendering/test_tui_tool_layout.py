@@ -47,10 +47,6 @@ from agent.ports import (
     TerminalWaitCompleted,
 )
 from agent.application.views.builders.approval import build_approval_view
-from agent.application.views.builders.batch import (
-    build_batch_completed_view,
-    build_batch_start_view,
-)
 from agent.application.views import (
     NativeToolResultView,
     PatchView,
@@ -1175,19 +1171,6 @@ async def test_tui_bounds_every_tool_block_family_and_keeps_transcript() -> None
                 ),
             },
         ), "javascript output 29"),
-        (build_batch_start_view((
-            ("remote_tool", {
-                **{f"argument_{index}": index for index in range(8)},
-                "nested": {"value": "batch-start-final-token"},
-            }),
-        )), "batch-start-final-token"),
-        (build_batch_completed_view((
-            (
-                "remote_tool",
-                True,
-                "\n".join(f"batch output {index}" for index in range(12)),
-            ),
-        )), "batch output 11"),
     )
 
     for view, _marker in views_and_hidden_markers:
@@ -1270,52 +1253,12 @@ async def test_tui_bounds_every_tool_block_family_and_keeps_transcript() -> None
             "javascript output 29",
             "… +25 lines",
         ),
-        (
-            build_batch_start_view(
-                (
-                    (
-                        f"batch_tool_{index}",
-                        {
-                            **{
-                                f"argument_{item}": item
-                                for item in range(5)
-                            },
-                            "tail": f"batch-start-tail-{index}",
-                        },
-                    )
-                    for index in range(6)
-                )
-            ),
-            "batch_tool_0",
-            "batch-start-tail-5",
-            "… +2 tools",
-        ),
-        (
-            build_batch_completed_view(
-                (
-                    (
-                        f"batch_tool_{index}",
-                        True,
-                        "\n".join(
-                            f"batch result {index}-{line}"
-                            for line in range(8)
-                        ),
-                    )
-                    for index in range(6)
-                )
-            ),
-            "batch result",
-            "batch result 5-7",
-            "… +2 tools",
-        ),
     ),
     ids=(
         "generic-result",
         "shell-result",
         "javascript-start",
         "javascript-result",
-        "batch-start",
-        "batch-result",
     ),
 )
 async def test_bounded_tool_blocks_keep_real_terminal_layout_stable(
@@ -1559,21 +1502,14 @@ async def test_stable_shell_display_reflows_only_after_resize_settles() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("view", (
-    build_batch_completed_view(((
-        "remote_tool_with_a_long_name",
-        True,
-        "batch result " + ("界🙂" * 40),
-    ),)),
-    PlanUpdateView(
+async def test_plan_view_reflows_from_structured_source_after_resize() -> None:
+    view = PlanUpdateView(
         explanation="explanation " * 12,
         items=(PlanItemView(
             step="implement a long plan step " * 8,
             status="in_progress",
         ),),
-    ),
-), ids=("batch", "plan"))
-async def test_tree_views_reflow_from_structured_source_after_resize(view) -> None:
+    )
     runtime = TuiRuntime()
     runtime.screen._output_size = lambda: (20, 24)
     output = TuiOutputControl("", runtime=runtime, animate=False)
