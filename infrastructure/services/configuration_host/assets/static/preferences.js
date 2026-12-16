@@ -74,7 +74,10 @@ function setMessage(text, kind = "") {
 
 function updateDirty() {
   const dirty = loaded && (committedTools !== JSON.stringify(collectPref()) || committedService !== JSON.stringify(collectServiceConfig()));
-  document.getElementById("awareness").dataset.dirty = String(Boolean(dirty));
+  const surface = byId("awareness");
+  surface.dataset.dirty = String(Boolean(dirty));
+  surface.dataset.toolsDirty = String(loaded && committedTools !== JSON.stringify(collectPref()));
+  surface.dataset.serviceDirty = String(loaded && committedService !== JSON.stringify(collectServiceConfig()));
   ui.saveButton.disabled = !dirty || pending || ui.providerDialog.open;
   ui.reloadButton.disabled = pending || providerEditor.pending || ui.providerDialog.open;
   byId("add-provider").disabled = !loaded || pending;
@@ -297,8 +300,13 @@ function syncFieldStates() {
 function applyPref(data, preserveTools = false) {
   prefState = data;
   const active = (data.providers || []).find(provider => provider.active);
+  const surface = byId("awareness");
+  surface.dataset.modelState = active?.ready ? "ready" : active ? "incomplete" : "empty";
+  surface.dataset.activeProvider = active?.id || "";
   byId("active-model").textContent = active?.model || active?.name || "Mind";
   const hostedTools = hostedToolsConfig(data);
+  surface.dataset.perfEngine = String(hostedTools.groups.perf_engine);
+  surface.dataset.sandboxCloud = String(hostedTools.groups.sandbox_cloud);
 
   if (!preserveTools) {
     setCheckboxValue("hosted-tools-perf-engine", hostedTools.groups.perf_engine);
@@ -314,6 +322,7 @@ function applyPref(data, preserveTools = false) {
 function applyServiceConfig(data) {
   fieldValue("service-domain", data.domain || "");
   committedService = JSON.stringify(collectServiceConfig());
+  byId("awareness").dataset.serviceState = data.domain ? "custom" : "default";
   updateDirty();
   syncFieldStates();
 }

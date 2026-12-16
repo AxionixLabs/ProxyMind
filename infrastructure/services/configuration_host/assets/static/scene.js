@@ -1,77 +1,202 @@
-// Purely visual projection. The DOM owns all interactions and configuration facts.
-export function createScene(root, nodes) {
-  const canvas = document.getElementById("consciousness");
-  const ctx = canvas.getContext("2d");
+// The scene projects confirmed configuration and transient interaction, never owns them.
+const TAU = Math.PI * 2;
+const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
+const lerp = (a, b, u) => a + (b - a) * u;
+const rgba = (color, alpha) => "rgba(" + color + "," + clamp(alpha, 0, 1) + ")";
+const palette = {models:"202,177,244",service:"164,178,230",tools:"184,155,230",agent:"222,190,231"};
+const point = (x,y) => ({x,y});
+
+// One curve is used for both the filament and the pulse, so light cannot leave its path.
+export function cubicAt(curve, u) {
+  const [a,b,c,d] = curve;
+  const v = 1-u;
+  return point(v*v*v*a.x+3*v*v*u*b.x+3*v*u*u*c.x+u*u*u*d.x,
+    v*v*v*a.y+3*v*v*u*b.y+3*v*u*u*c.y+u*u*u*d.y);
+}
+export function filament(start,end,bend,wave=0) {
+  const dx=end.x-start.x,dy=end.y-start.y;
+  return [start,point(start.x+dx*.27-dy*bend+wave,start.y+dy*.36+dx*bend),
+    point(end.x-dx*.25+dy*bend*.55,end.y-dy*.21-dx*bend*.55),end];
+}
+export function createScene(root,nodes) {
+  const canvas=document.getElementById("consciousness");
+  const ctx=canvas.getContext("2d");
   if(!ctx) return {focus(){}};
-  const media = matchMedia("(prefers-reduced-motion: reduce)");
-  const anchors = nodes.filter(node => !node.classList.contains("core"));
-  const core = nodes.find(node => node.classList.contains("core"));
-  const stars = Array.from({length:100},()=>({x:Math.random(),y:Math.random(),size:.35+Math.random()*.95,phase:Math.random()*6.28}));
-  const fibers = Array.from({length:36},(_,i)=>({angle:i*2.39996,phase:Math.random()*6.28,length:.5+Math.random()*.5}));
-  let width=0,height=0,frame=0,last=0,selected=null,hover=null,px=0,py=0,targetX=0,targetY=0,feedbackTime=-10000;
-  const center = node => {const a=node.getBoundingClientRect(),b=root.getBoundingClientRect();return {x:a.left+a.width/2-b.left,y:a.top+a.height/2-b.top};};
-  let origin={x:0,y:0},points=[];
-  function resize(){
-    const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
-    width=r.width;height=r.height;canvas.width=Math.round(width*d);canvas.height=Math.round(height*d);
-    ctx.setTransform(d,0,0,d,0,0);origin=center(core);points=anchors.map(center);draw(performance.now());
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const anchors=nodes.filter(node=>!node.classList.contains("core"));
+  const core=nodes.find(node=>node.classList.contains("core"));
+  const stars=Array.from({length:110},()=>({x:Math.random(),y:Math.random(),r:.3+Math.random()*.9,phase:Math.random()*TAU}));
+  const fibers=Array.from({length:48},(_,i)=>({angle:i*2.39996,phase:Math.random()*TAU,length:.45+Math.random()*.55}));
+  const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,position:point(0,0)}));
+  let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null;
+  let cursor=point(0,0),target=point(0,0),feedbackAt=-10000,feedback="",activityAt=0,burst=null,nextBurst=performance.now()+4500, suspended=false;
+  const center=node=>{
+    const mark=node.querySelector(".thought-mark, .core-mark")||node;
+    const a=mark.getBoundingClientRect(),b=root.getBoundingClientRect();
+    return point(a.left+a.width/2-b.left,a.top+a.height/2-b.top);
+  };
+  function glow(p,r,color,alpha){
+    if(r<=0||alpha<=0)return;
+    const g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
+    g.addColorStop(0,rgba(color,alpha));g.addColorStop(.19,rgba(color,alpha*.48));g.addColorStop(1,rgba(color,0));
+    ctx.fillStyle=g;ctx.fillRect(p.x-r,p.y-r,r*2,r*2);
   }
-  function glow(x,y,r,color,alpha){
-    const g=ctx.createRadialGradient(x,y,0,x,y,r);
-    g.addColorStop(0,"rgba("+color+","+alpha+")");g.addColorStop(.22,"rgba("+color+","+alpha*.48+")");g.addColorStop(1,"rgba("+color+",0)");
-    ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
+  function dot(p,r,color,alpha){
+    ctx.beginPath();ctx.arc(p.x,p.y,r,0,TAU);ctx.fillStyle=rgba(color,alpha);ctx.fill();
+  }
+  function stroke(curve,color,alpha,lineWidth){
+    const [a,b,c,d]=curve;
+    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.bezierCurveTo(b.x,b.y,c.x,c.y,d.x,d.y);
+    ctx.strokeStyle=rgba(color,alpha);ctx.lineWidth=lineWidth;ctx.stroke();
+  }
+  function membrane(p,rx,ry,t,color,alpha,phase){
+    ctx.beginPath();
+    for(let i=0;i<=80;i++){
+      const a=i/80*TAU;
+      const ripple=1+.07*Math.sin(3*a+t*.7+phase)+.045*Math.sin(5*a-t*.4+phase);
+      const x=p.x+Math.cos(a)*rx*ripple,y=p.y+Math.sin(a)*ry*ripple;
+      if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    }
+    ctx.closePath();ctx.strokeStyle=rgba(color,alpha);ctx.lineWidth=.7;ctx.stroke();
+  }
+  function renderTerminal(branch,p,t,s,focus){
+    const {domain,phase}=branch,color=palette[domain];
+    const r=(13+4*focus)*s;
+    glow(p,43*s,color,.11+.18*focus);
+    if(domain==="models"){
+      const ready=root.dataset.modelState==="ready";
+      for(let j=0;j<7;j++){
+        const a=j*2.39996+phase+.07*Math.sin(t*.7+j),len=r*(.55+.33*Math.sin(j*2.1+phase)**2);
+        const q=point(p.x+Math.cos(a)*len,p.y+Math.sin(a)*len*.8);
+        stroke(filament(p,q,.25),color,.28+.25*focus,.65);
+        dot(q,(j===3?1.8:1)*s,color,.44+.3*focus);
+      }
+      glow(p,r*.85,color,ready?.66:.22);dot(p,2.1*s,color,ready?.95:.55);
+    }else if(domain==="service"){
+      membrane(p,r*1.15,r*.8,t,color,.46+.23*focus,phase);
+      membrane(p,r*.7,r*.53,-t,color,.22+.22*focus,phase+1);
+      glow(p,r,color,root.dataset.serviceState==="custom"?.43:.25);
+      dot(p,1.4*s,color,.8);
+    }else if(domain==="tools"){
+      for(let i=0;i<2;i++){
+        const enabled=root.dataset[i===0?"perfEngine":"sandboxCloud"]==="true";
+        const a=phase+(i===0?-.95:.95),q=point(p.x+Math.cos(a)*r,p.y+Math.sin(a)*r);
+        stroke(filament(p,q,i===0?-.3:.3),color,enabled?.8:.25,.85);
+        glow(q,8*s,color,enabled?.5:.1);dot(q,(enabled?2:1.1)*s,color,enabled?.93:.3);
+      }
+      dot(p,1.5*s,color,.64);
+    }else{
+      const online=root.dataset.agentState==="online",color2=online?"185,227,208":color;
+      const a=phase+.12*Math.sin(t*.4),q=point(p.x+Math.cos(a)*r*.68,p.y+Math.sin(a)*r*.68);
+      const other=point(2*p.x-q.x,2*p.y-q.y);
+      stroke(filament(q,other,.42),color2,online?.8:.35,1);
+      glow(q,13*s,color2,online?.44:.18);glow(other,13*s,color2,online?.44:.18);
+      dot(q,2*s,color2,.8);dot(other,2*s,color2,.8);
+    }
+    const draft=(domain==="service"&&root.dataset.serviceDirty==="true")||(domain==="tools"&&root.dataset.toolsDirty==="true");
+    if(draft)membrane(p,r*1.55,r*1.3,t,"221,181,143",.55,phase);
   }
   function draw(now){
-    const t=media.matches?0:now/1000, s=Math.min(1.4,Math.max(.55,width/740));
-    px+=(targetX-px)*.065;py+=(targetY-py)*.065;
-    const cx=origin.x+px*8,cy=origin.y+py*7;
+    const t=reduced.matches?0:now/1000;
+    const s=clamp(Math.min(width/690,height/510),.62,1.25);
+    const dt=last?clamp((now-last)/16.7,1,5):1;
+    const weight=reduced.matches?1:1-Math.pow(.91,dt);
+    cursor.x=lerp(cursor.x,target.x,weight);cursor.y=lerp(cursor.y,target.y,weight);
+    const p=point(origin.x+(reduced.matches?0:cursor.x*9*s),origin.y+(reduced.matches?0:cursor.y*7*s));
     ctx.clearRect(0,0,width,height);
-    glow(cx,cy,Math.min(width*.42,330),"83,51,126",.23);
-    for(const star of stars){
-      const a=.12+.17*(.5+.5*Math.sin(t*.45+star.phase));
-      ctx.fillStyle="rgba(213,197,239,"+a+")";ctx.beginPath();ctx.arc(star.x*width,star.y*height,star.size,0,Math.PI*2);ctx.fill();
-    }
+    glow(p,Math.min(width*.49,height*.5,340),"83,51,126",.22);
+    for(const star of stars)dot(point(star.x*width,star.y*height),star.r,"215,198,241",.08+.19*(.5+.5*Math.sin(t*.31+star.phase)));
     for(let i=0;i<fibers.length;i++){
-      const f=fibers[i],a=f.angle+.11*Math.sin(t*.34+f.phase),l=(24+42*f.length)*s*(1+.09*Math.sin(t*.8+f.phase));
-      const x=cx+Math.cos(a)*l,y=cy+Math.sin(a)*l*.8;
-      ctx.beginPath();ctx.moveTo(cx+Math.sin(a)*9*s,cy+Math.cos(a)*9*s);
-      ctx.bezierCurveTo(cx+Math.cos(a-.7)*l*.52,cy+Math.sin(a-.7)*l*.6,x+Math.sin(a)*16*s,y-Math.cos(a)*13*s,x,y);
-      ctx.strokeStyle="rgba(200,178,239,"+(.12+.18*(.5+.5*Math.sin(t+f.phase)))+")";ctx.lineWidth=.7;ctx.stroke();
-      if(i%4===0)glow(x,y,8*s,"194,160,237",.27);
+      const f=fibers[i],a=f.angle+.12*Math.sin(t*.43+f.phase),r=(27+44*f.length)*s*(1+.07*Math.sin(t*.9+f.phase));
+      const q=point(p.x+Math.cos(a)*r,p.y+Math.sin(a)*r*.8);
+      const a0=point(p.x+Math.cos(a+.65)*10*s,p.y+Math.sin(a+.65)*10*s);
+      stroke(filament(a0,q,.32,3*Math.sin(t+f.phase)*s),"201,173,242",.13+.16*(.5+.5*Math.sin(t*.64+f.phase)),.65);
+      if(i%4===0)glow(q,7*s,"190,156,236",.19);
     }
-    for(let i=0;i<points.length;i++){
-      const p=points[i],node=anchors[i],dx=p.x-cx,dy=p.y-cy,lit=selected?.dataset.domain===node.dataset.domain||hover===node;
-      const alpha=lit?.65:.24, bend=i%2===0?1:-1;
-      for(let j=0;j<5;j++){
-        const wave=Math.sin(t*.55+j+i)*9*s;
-        ctx.beginPath();ctx.moveTo(cx+Math.sin(j)*13*s,cy+Math.cos(j)*12*s);
-        ctx.bezierCurveTo(cx+dx*.3-dy*.16*bend+wave,cy+dy*.34+dx*.12*bend,p.x-dx*.23+dy*.12*bend,p.y-dy*.2-dx*.08*bend,p.x,p.y);
-        ctx.strokeStyle="rgba(190,159,231,"+(alpha*(j===0?1:.35))+")";ctx.lineWidth=j===0?.9:.48;ctx.stroke();
+    if(!reduced.matches&&now>=nextBurst){
+      burst={domain:branches[Math.floor(Math.random()*branches.length)].domain,at:now};
+      nextBurst=now+4800+Math.random()*6200;
+    }
+    for(const branch of branches){
+      const active=selected?.dataset.domain===branch.domain||hover===branch.node;
+      branch.focus=lerp(branch.focus,active?1:0,weight);
+      const focus=branch.focus,color=palette[branch.domain],q=branch.position;
+      const curve=filament(p,q,branch.bend,Math.sin(t*.48+branch.phase)*9*s);
+      stroke(curve,color,.24+.27*focus,1);
+      for(let j=0;j<3;j++){
+        const c=filament(point(p.x+Math.sin(j+branch.phase)*9*s,p.y+Math.cos(j+branch.phase)*9*s),q,branch.bend+(j-1)*.028,Math.sin(t*.39+j+branch.phase)*12*s);
+        stroke(c,color,.09+.12*focus,.55);
       }
-      // A pulse follows the same cubic as the main branch.
-      const u=media.matches?.62:(t*.16+i*.23)%1,v=1-u;
-      const c1={x:cx+dx*.3-dy*.16*bend+Math.sin(t*.55+i)*9*s,y:cy+dy*.34+dx*.12*bend},c2={x:p.x-dx*.23+dy*.12*bend,y:p.y-dy*.2-dx*.08*bend};
-      glow(v*v*v*cx+3*v*v*u*c1.x+3*v*u*u*c2.x+u*u*u*p.x,v*v*v*(cy+12*s)+3*v*v*u*c1.y+3*v*u*u*c2.y+u*u*u*p.y,9*s,"214,183,250",lit?.56:.27);
-      glow(p.x,p.y,lit?54*s:30*s,"158,111,219",lit?.39:.17);
+      const u=reduced.matches?.63:(t*.11+branch.phase/TAU)%1;
+      glow(cubicAt(curve,u),8*s,color,.17+.2*focus);
+      if(burst?.domain===branch.domain){
+        const v=(now-burst.at)/1450;
+        if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
+      }
+      renderTerminal(branch,q,t,s,focus);
     }
     const dirty=root.dataset.dirty==="true";
-    const elapsed = now-feedbackTime;
-    if(!media.matches && elapsed>=0 && elapsed<1100 && root.dataset.feedback==="ok") {
-      const u=elapsed/1100;
-      ctx.beginPath();ctx.arc(cx,cy,(105-91*u)*s,0,Math.PI*2);ctx.strokeStyle="rgba(224,203,255,"+(.36*Math.sin(Math.PI*u))+")";ctx.lineWidth=1;ctx.stroke();
+    const breath=1+.06*Math.sin(t*1.3);
+    membrane(p,51*s*breath,42*s*breath,t,"190,161,232",.16,1.2);
+    membrane(p,38*s*breath,32*s*breath,-t,"222,202,250",.23,2.5);
+    glow(p,80*s*breath,dirty?"205,153,128":"158,116,220",.34);
+    glow(p,28*s,"224,203,255",.67);glow(p,8*s,"255,244,255",.94);
+    const elapsed=now-feedbackAt;
+    if(!reduced.matches&&elapsed>=0&&elapsed<1000){
+      const u=elapsed/1000;
+      const radius=(feedback==="err"?18+49*u:99-82*u)*s;
+      membrane(p,radius,radius*.82,t,feedback==="err"?"237,158,169":"224,203,255",.55*Math.sin(Math.PI*u),3);
     }
-    glow(cx,cy,(87+6*Math.sin(t*1.4))*s,dirty?"216,170,140":"158,116,220",.39);
-    glow(cx,cy,28*s,"224,203,255",.7);glow(cx,cy,8*s,"255,244,255",.95);
+    root.dataset.optics="ready";
   }
-  function tick(now){frame=0;if(document.hidden||media.matches)return;if(now-last>32){draw(now);last=now;}frame=requestAnimationFrame(tick);}
-  function sync(){if(frame)cancelAnimationFrame(frame);frame=0;draw(performance.now());if(!document.hidden&&!media.matches)frame=requestAnimationFrame(tick);}
-  root.addEventListener("pointermove",e=>{const r=root.getBoundingClientRect();targetX=(e.clientX-r.left-width/2)/Math.max(width/2,1);targetY=(e.clientY-r.top-height/2)/Math.max(height/2,1);});
-  root.addEventListener("pointerleave",()=>{targetX=0;targetY=0;});
-  anchors.forEach(node=>{node.addEventListener("pointerenter",()=>{hover=node;if(media.matches)draw(0);});node.addEventListener("pointerleave",()=>{hover=null;if(media.matches)draw(0);});});
-  const observer=new ResizeObserver(resize);observer.observe(root);observer.observe(core);
-  const stateObserver=new MutationObserver(records=>{if(records.some(record=>record.attributeName==="data-feedback")) feedbackTime=performance.now();if(media.matches)draw(0);});stateObserver.observe(root,{attributes:true,attributeFilter:["data-dirty","data-feedback","data-agent-state"]});
-  document.addEventListener("visibilitychange",sync);media.addEventListener("change",sync);
-  window.addEventListener("pagehide",()=>{if(frame)cancelAnimationFrame(frame);frame=0;});
-  window.addEventListener("pageshow",sync);
-  resize();sync();return {focus(node){selected=node;if(media.matches)draw(0);}};
+  function resize(){
+    const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
+    width=r.width;height=r.height;
+    if(!width||!height)return;
+    canvas.width=Math.round(width*d);canvas.height=Math.round(height*d);
+    ctx.setTransform(d,0,0,d,0,0);
+    origin=center(core);branches.forEach(branch=>branch.position=center(branch.node));
+    draw(performance.now());
+  }
+  function tick(now){
+    frame=0;
+    if(suspended||document.hidden||reduced.matches)return;
+    const lively=now-activityAt<1800||selected||hover||now-feedbackAt<1200;
+    if(now-last>(lively?32:66)){draw(now);last=now;}
+    frame=requestAnimationFrame(tick);
+  }
+  function sync(){
+    if(frame)cancelAnimationFrame(frame);frame=0;
+    if(suspended||document.hidden)return;
+    draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
+  }
+  function interact(){activityAt=performance.now();if(reduced.matches)draw(activityAt);}
+  root.addEventListener("pointermove",event=>{
+    const r=root.getBoundingClientRect();
+    target=point(clamp((event.clientX-r.left-width/2)/Math.max(width/2,1),-1,1),clamp((event.clientY-r.top-height/2)/Math.max(height/2,1),-1,1));
+    interact();
+  });
+  root.addEventListener("pointerleave",()=>{target=point(0,0);hover=null;interact();});
+  anchors.forEach(node=>{
+    const enter=()=>{hover=node;interact();};
+    const leave=()=>{if(hover===node)hover=null;interact();};
+    node.addEventListener("pointerenter",enter);node.addEventListener("pointerleave",leave);
+    node.addEventListener("focus",enter);node.addEventListener("blur",leave);
+  });
+  const observer=new ResizeObserver(resize);observer.observe(root);observer.observe(core);anchors.forEach(node=>observer.observe(node));
+  const stateObserver=new MutationObserver(records=>{
+    if(records.some(record=>record.attributeName==="data-feedback")){
+      feedback=root.dataset.feedback;feedbackAt=performance.now();
+    }
+    if(records.some(record=>record.attributeName==="data-active-provider")&&root.dataset.activeProvider){
+      burst={domain:"models",at:performance.now()};
+    }
+    interact();
+  });
+  stateObserver.observe(root,{attributes:true,attributeFilter:["data-dirty","data-feedback","data-agent-state","data-model-state","data-active-provider","data-perf-engine","data-sandbox-cloud","data-service-state","data-service-dirty","data-tools-dirty"]});
+  document.addEventListener("visibilitychange",sync);reduced.addEventListener("change",sync);
+  window.addEventListener("pagehide",()=>{suspended=true;if(frame)cancelAnimationFrame(frame);frame=0;});
+  window.addEventListener("pageshow",()=>{suspended=false;sync();});
+  resize();sync();
+  return {focus(node){selected=node;interact();}};
 }

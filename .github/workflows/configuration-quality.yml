@@ -1,0 +1,37 @@
+name: Configuration Quality
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'infrastructure/services/configuration_host/**'
+      - 'tests/infrastructure/services/test_config_service_routes.py'
+      - 'tests/infrastructure/services/test_awareness_browser.py'
+      - 'tests/infrastructure/services/test_awareness_geometry.mjs'
+      - '.github/workflows/configuration-quality.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  awareness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Install test dependencies
+        run: |
+          python -m pip install -r requirements.txt playwright
+          python -m playwright install --with-deps chromium
+      - name: Neural geometry
+        run: node --test tests/infrastructure/services/test_awareness_geometry.mjs
+      - name: Configuration API and Chromium
+        run: python -m pytest -q tests/infrastructure/services/test_config_service_routes.py tests/infrastructure/services/test_awareness_browser.py

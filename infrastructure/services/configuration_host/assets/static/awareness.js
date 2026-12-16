@@ -10,7 +10,7 @@ let current = null, anchor = null, transition = null;
 const scene = createScene(root, nodes);
 
 function place(panel, source) {
-  const frame = root.getBoundingClientRect(), rect = source.getBoundingClientRect();
+  const frame = root.getBoundingClientRect(), rect = (source.querySelector(".thought-mark, .core-mark") || source).getBoundingClientRect();
   const x = rect.left + rect.width / 2 - frame.left, y = rect.top + rect.height / 2 - frame.top;
   const halfW = panel.offsetWidth / 2, halfH = panel.offsetHeight / 2;
   const px = Math.max(halfW + 16, Math.min(frame.width - halfW - 16, x));
@@ -23,9 +23,9 @@ function place(panel, source) {
 function animate(panel, opening) {
   transition?.cancel();
   if (reduce.matches || !panel.animate) return null;
-  const compact = {opacity:0, transform:"translate(-50%, -50%) scale(.78)", filter:"blur(5px)"};
-  const expanded = {opacity:1, transform:"translate(-50%, -50%) scale(1)", filter:"blur(0)"};
-  transition = panel.animate(opening ? [compact, expanded] : [expanded, compact], {duration:opening?340:200,easing:"cubic-bezier(.2,.75,.2,1)"});
+  const compact = {opacity:0, transform:"translate(-50%, -50%) scale(.38, .22)", filter:"blur(6px)", borderRadius:"48%"};
+  const expanded = {opacity:1, transform:"translate(-50%, -50%) scale(1)", filter:"blur(0)", borderRadius:"24px"};
+  transition = panel.animate(opening ? [compact, expanded] : [expanded, compact], {duration:opening?420:240,easing:"cubic-bezier(.2,.75,.2,1)"});
   return transition;
 }
 function close(restore = true, immediate = false) {
