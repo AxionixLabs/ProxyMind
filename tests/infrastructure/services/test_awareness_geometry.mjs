@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange,senseTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, dissolutionGrowth, transferBranches, branchMorphology, branchSeam, measureModelAnchors, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, dissolutionGrowth, transferBranches, branchMorphology, branchSeam, measureModelAnchors, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, sampleBloom, bloomProgress, bloomPulse, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -468,7 +468,7 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   const rect={left:0,top:0,width:800,height:600,right:800,bottom:600};
   const noop=()=>{};
   const node=(domain,x,y)=>({dataset:domain?{domain}:{},classList:{contains(name){return name==="core"&&!domain;}},
-    style:{translate:"",opacity:"",removeProperty(name){this[name]="";}},
+    style:{translate:"",opacity:"",setProperty(name,value){this[name]=value;},removeProperty(name){this[name]="";}},
     querySelector(){return null;},addEventListener:noop,removeAttribute:noop,toggleAttribute:noop,
     getBoundingClientRect(){return {left:x,top:y,width:44,height:44};}});
   const root={dataset:{},getBoundingClientRect(){measures++;return rect;},querySelector(){return core;},querySelectorAll(){return [];},
@@ -984,4 +984,30 @@ test("model embodiment measures only the leading visible anchors in a large list
   assert.deepEqual(measureModelAnchors(rows,{...content,height:0}),[]);
   const end=measureModelAnchors(rows,rect(15,660001,640,500));
   assert.deepEqual(end,[]);
+});
+
+test("bloom morphology varies within fixed quadrants and survives continuous reversal",()=>{
+  let seed=71;
+  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  const profiles=Array.from({length:128},()=>sampleBloom(random));
+  assert.equal(new Set(profiles.map(p=>p.phase)).size,128);
+  assert.ok(profiles.some(p=>p.bend<0)&&profiles.some(p=>p.bend>0));
+  for(const profile of profiles){
+    assert.ok(Math.abs(profile.x)<=3.2&&Math.abs(profile.y)<=4);
+    assert.ok(profile.width>=.84&&profile.width<=1.26);
+    for(const [x,y] of [[24,24],[76,24],[24,76],[76,76]]){
+      assert.equal(Math.sign(x-50),Math.sign(x+profile.x-50));
+      assert.equal(Math.sign(y-50),Math.sign(y+profile.y-50));
+    }
+    assert.equal(bloomProgress(0,profile.lag),0);
+    assert.equal(bloomProgress(1,profile.lag),1);
+    let last=0;
+    for(let i=0;i<=100;i++){
+      const v=bloomProgress(i/100,profile.lag);
+      assert.ok(v>=last&&v<=1);last=v;
+    }
+    const t=(1-profile.pulse)/profile.flow;
+    assert.ok(bloomPulse(t-.0001,profile).energy<.000001);
+    assert.ok(bloomPulse(t+.0001,profile).energy<.000001);
+  }
 });

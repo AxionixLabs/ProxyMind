@@ -1433,3 +1433,43 @@ def test_definitive_visual_evidence(awareness_url,width,height):
         finally:
             context.close()
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_brand_and_bounded_bloom_layout(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            logo=page.locator(".identity-logo")
+            playwright.expect(logo).to_be_visible()
+            page.wait_for_function("document.querySelector('.identity-logo').naturalWidth>0")
+            assert "Living Ocean" not in page.title()
+            assert "Living Ocean" not in page.locator(".identity").inner_text()
+            def positions():
+                return page.locator(".thought").evaluate_all("""nodes=>nodes.map(n=>{
+                    const r=n.getBoundingClientRect();
+                    return {domain:n.dataset.domain,x:r.x+r.width/2,y:r.y+r.height/2,
+                        left:r.left,right:r.right,top:r.top,bottom:r.bottom,
+                        offset:n.style.getPropertyValue('--bloom-x')+','+n.style.getPropertyValue('--bloom-y')};
+                })""")
+            page.locator(".core").click()
+            first=positions()
+            assert len({n["offset"] for n in first})>1
+            core=page.locator(".core").bounding_box()
+            cx=core["x"]+core["width"]/2
+            cy=core["y"]+core["height"]/2
+            for n in first:
+                assert (n["x"]<cx)==(n["domain"] in ("models","tools"))
+                assert (n["y"]<cy)==(n["domain"] in ("models","service"))
+                assert n["left"]>=0 and n["right"]<=width and n["top"]>=0 and n["bottom"]<=height
+            page.locator(".thought-models").click()
+            page.keyboard.press("Escape")
+            assert [n["offset"] for n in positions()]==[n["offset"] for n in first]
+            page.locator(".core").click()
+            page.locator(".core").click()
+            assert [n["offset"] for n in positions()]!=[n["offset"] for n in first]
+        finally:
+            browser.close()

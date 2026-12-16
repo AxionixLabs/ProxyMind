@@ -37,12 +37,32 @@ export function tidalCurve(start,end,bend,phase,time,field){
   return [start,point(start.x+dx*.31+nx*len*.31*first,start.y+dy*.31+ny*len*.31*first),
     point(end.x-dx*.28-nx*len*.28*last,end.y-dy*.28-ny*len*.28*last),end];
 }
+// A bloom owns one bounded morphology until its entire current has retired.
+// Samples never change during a frame, a resize or a domain switch.
+export function sampleBloom(random=Math.random){
+  const rand=()=>clamp(random(),0,1);
+  return {
+    x:(rand()*2-1)*3.2,y:(rand()*2-1)*4,
+    bend:(rand()<.5?-1:1)*(.10+.24*rand()),
+    phase:rand()*TAU,width:.84+.42*rand(),
+    lag:rand()*.19,flow:.12+.14*rand(),
+    pulse:rand(),breath:.65+.35*rand()
+  };
+}
+export function bloomProgress(growth,lag){
+  return easedGrowth(clamp((growth-lag)/(1-lag),0,1));
+}
+// A moving packet vanishes at each endpoint before repeating; no visible jump.
+export function bloomPulse(time,profile,offset=0){
+  const u=((time*profile.flow+profile.pulse+offset)%1+1)%1;
+  return {u,energy:Math.sin(Math.PI*u)**2};
+}
 // A tapered volume, sampled along the same curve as the terminal and pulses.
 // A zero-length or interrupted path has no residual volume.
-export function tidalRibbon(curve,scale,focus,time,phase){
+export function tidalRibbon(curve,scale,focus,time,phase,profile=null){
   const distance=Math.hypot(curve[3].x-curve[0].x,curve[3].y-curve[0].y);
   if(distance<.001)return [];
-  const width=Math.min((11+5*clamp(focus,0,1))*scale,distance*.14);
+  const width=Math.min((11+5*clamp(focus,0,1))*scale*(profile?.width??1),distance*.14);
   return Array.from({length:25},(_,i)=>{
     const u=i/24,p=cubicAt(curve,u);
     const [a,b,c,d0]=curve,v=1-u;
@@ -50,7 +70,7 @@ export function tidalRibbon(curve,scale,focus,time,phase){
     const dy=3*(v*v*(b.y-a.y)+2*v*u*(c.y-b.y)+u*u*(d0.y-c.y));
     const d=Math.max(.00001,Math.hypot(dx,dy));
     const taper=i===0||i===24?0:Math.sin(Math.PI*u)**.8;
-    const w=width*taper*(.83+.17*Math.sin(u*9-time*.65+phase));
+    const w=width*taper*(profile ? .76+.18*Math.sin(u*9-time*.85+phase)+.06*Math.sin(u*17+time*.46+phase) : .83+.17*Math.sin(u*9-time*.65+phase));
     return {p,n:point(-dy/d,dx/d),width:w,u};
   });
 }
@@ -352,7 +372,7 @@ export function createScene(root,nodes,isBlank) {
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
-  const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,section:document.getElementById(node.dataset.domain),phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,link:0,linkEnd:null,seam:null,position:point(0,0),offset:point(0,0)}));
+  const branches=anchors.map(node=>({node,domain:node.dataset.domain,section:document.getElementById(node.dataset.domain),profile:sampleBloom(),focus:0,link:0,linkEnd:null,seam:null,position:point(0,0),offset:point(0,0)}));
   let origin=point(0,0), width=0,height=0,frame=0,selected=null,hover=null,keyboardFocus=null;
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, awake=false;
@@ -421,8 +441,9 @@ export function createScene(root,nodes,isBlank) {
     ctx.closePath();ctx.strokeStyle=rgba(color,alpha);ctx.lineWidth=.7;ctx.stroke();
   }
   function renderTerminal(branch,p,t,s,focus,pressure=0){
-    const {domain,phase}=branch,color=optics[domain];
-    const r=(13+4*focus)*s*(1-.13*pressure);
+    const {domain,profile}=branch,{phase}=profile,color=optics[domain];
+    const breathing=reduced.matches?1:1+.09*profile.breath*Math.sin(t*.9+phase);
+    const r=(13+4*focus)*s*(1-.13*pressure)*breathing;
     glow(p,43*s,color,.11+.18*focus+.09*pressure);
     if(domain==="models"){
       const ready=root.dataset.modelState==="ready";
@@ -532,29 +553,39 @@ export function createScene(root,nodes,isBlank) {
       const active=selected===branch.node||highlighted(branch.node);
       branch.focus=settleScalar(branch.focus,active?1:0,weight);
       const focus=branch.focus,color=optics[branch.domain];
-      const progress=easedGrowth(growth);
+      const {profile}=branch,{bend,phase}=profile;
+      const progress=bloomProgress(growth,profile.lag);
       const endpoint=layout.nodes[index];
-      const curve=prefixCurve(tidalCurve(p,endpoint,branch.bend,branch.phase,t,field),progress);
+      const curve=prefixCurve(tidalCurve(p,endpoint,bend,phase,t,field),progress);
       const q=curve[3];
       projectNode(branch,q,progress,endpoint);
-      const ribbon=tidalRibbon(curve,s,focus,t,branch.phase);
-      drawTidalRibbon(ctx,ribbon,{water:optics.oceanLight,light:color},focus,t,branch.phase);
-      const u=reduced.matches?.63:(t*.16+branch.phase/TAU)%1;
-      glow(cubicAt(curve,u),10*s,color,.16+.18*focus);
-      // The converging current gathers into the terminal without moving its hit target.
-      glow(q,19*s,color,.12*progress+.12*focus);
+      if(progress>0){
+        const ribbon=tidalRibbon(curve,s,focus,t,phase,profile);
+        drawTidalRibbon(ctx,ribbon,{water:optics.oceanLight,light:color},focus,t,phase);
+        const packet=reduced.matches?{u:.63,energy:.65}:bloomPulse(t,profile);
+        glow(cubicAt(curve,packet.u),12*s,color,(.22+.18*focus)*packet.energy);
+        if(!reduced.matches){
+          const echo=bloomPulse(t,profile,.43);
+          glow(cubicAt(curve,echo.u),7*s,color,.14*echo.energy);
+        }
+      }
+      // A growing terminal gathers energy as it reaches its native hit target.
+      const arrival=easedGrowth(progress/.7);
+      glow(q,19*s,color,(.16+.12*focus)*arrival);
       if(burst?.domain===branch.domain){
         const v=(now-burst.at)/1450;
         if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
       }
+      ctx.save();ctx.globalAlpha=growth*arrival;
       renderTerminal(branch,q,t,s,focus,pressOwner===branch.node?gesture.charge:0);
+      ctx.restore();
       const linked=index===selectedIndex;
       branch.link=transfer[index].phase;
       if(branch.linkEnd&&branch.link>0){
         ctx.save();ctx.globalAlpha=growth*transfer[index].weight;
         const {connection,seam}=branchMorphology(branch.link);
-        const trace=prefixCurve(tidalCurve(q,branch.linkEnd,.12,branch.phase,t,field),connection);
-        drawTidalRibbon(ctx,tidalRibbon(trace,s*.48,focus,t,branch.phase),{water:optics.oceanLight,light:color},focus*connection,t,branch.phase);
+        const trace=prefixCurve(tidalCurve(q,branch.linkEnd,.12,phase,t,field),connection);
+        drawTidalRibbon(ctx,tidalRibbon(trace,s*.48,focus,t,phase),{water:optics.oceanLight,light:color},focus*connection,t,phase);
         glow(trace[3],5*s,color,.12*connection);
         if(branch.seam&&seam>0){
           for(const {curve:edge,strength} of embodimentFrame(branch.seam,seam)){
@@ -756,6 +787,15 @@ export function createScene(root,nodes,isBlank) {
     const oldOrigin=from?.core||origin;
     awake=state.awake;
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
+    // A fully retired bloom can take a new shape. Reversing a partial fold
+    // retains the current profile and therefore the same spatial path.
+    if(awake&&!wasAwake&&growth===0){
+      for(const branch of branches){
+        branch.profile=sampleBloom();
+        branch.node.style.setProperty("--bloom-x",branch.profile.x.toFixed(3)+"%");
+        branch.node.style.setProperty("--bloom-y",branch.profile.y.toFixed(3)+"%");
+      }
+    }
     // Retire DOM projection synchronously; only the canvas's existing
     // optical snapshot survives a switch. No credential or control is cloned.
     for(const branch of branches)projectInstrument(branch,branch.node===selected?(reduced.matches||document.hidden||suspended?1:branch.link):null);
