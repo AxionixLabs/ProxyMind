@@ -22,7 +22,10 @@ export function createTidalInput(){
   let target=pt(),position=pt(),velocity=pt(),speed=pt(),seen=false,inside=false,last=0,down=null,presence=0,charge=0,pressPoint=pt();
   function move(x,y,now,span){
     if(![x,y,now,span].every(Number.isFinite)||span<=0)return;
-    if(!seen||!inside){position=pt(x,y);velocity=pt();speed=pt();seen=true;}
+    if(!seen||!inside){
+      if(!seen||presence<.015)position=pt(x,y);
+      velocity=pt();seen=true;
+    }
     else{
       const elapsed=Math.max(8,now-last);
       const factor=1000/elapsed/span;
@@ -54,14 +57,23 @@ export function createTidalInput(){
     velocity.x*=v;velocity.y*=v;
     position=pt(mix(position.x,target.x,k),mix(position.y,target.y,k));
     speed=pt(mix(speed.x,velocity.x,k),mix(speed.y,velocity.y,k));
-    presence=mix(presence,inside?1:0,k);
+    presence=mix(presence,inside?1:0,1-Math.exp(-dt/(inside?95:220)));
     charge=mix(charge,down?clamp(.12+(now-down.at)/750,.12,1):0,1-Math.exp(-dt/85));
     return {pointer:{...position},motion:{...speed},presence,charge,press:{...pressPoint}};
   }
   function leave(){inside=false;velocity=pt();}
   function cancel(id){if(id===undefined||down?.id===id)down=null;}
-  function reset(){down=null;seen=false;inside=false;presence=0;charge=0;velocity=pt();speed=pt();}
+  function reset(){down=null;seen=false;inside=false;presence=0;charge=0;target=pt();position=pt();velocity=pt();speed=pt();pressPoint=pt();last=0;}
   return {move,begin,end,sample,leave,cancel,reset};
+}
+// Local perception is a projection, never a second gesture owner.
+export function senseTidalInput(gesture,core,width,height,focused=0){
+  const span=Math.max(1,Math.min(width,height));
+  const dx=(gesture.pointer.x-core.x)/span,dy=(gesture.pointer.y-core.y)/span;
+  const proximity=Math.exp(-(dx*dx+dy*dy)/.13)*clamp(gesture.presence,0,1);
+  const quiet=1-.85*clamp(focused,0,1);
+  return {proximity:proximity*quiet,tilt:{x:clamp(dx*2,-1,1)*proximity*quiet,y:clamp(dy*2,-1,1)*proximity*quiet},
+    waterPresence:clamp(gesture.presence,0,1)*quiet};
 }
 // Ocean life has no timer or independent render loop. One event owns the
 // environment at a time; interaction may retire it but never restart it.

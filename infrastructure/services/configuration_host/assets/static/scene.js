@@ -1,4 +1,4 @@
-import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback, depthPoint, sampleSymbiosis, coreExchange, lifeDisplacement } from "./ocean.js";
+import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback, depthPoint, sampleSymbiosis, coreExchange, lifeDisplacement, senseTidalInput } from "./ocean.js";
 // The scene projects confirmed configuration and transient interaction, never owns them.
 const TAU = Math.PI * 2;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -336,7 +336,6 @@ export function createScene(root,nodes,isBlank) {
     growth=reduced.matches?Number(awake):branchGrowth(growth,awake,frameElapsed);
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
     const gesture=input.sample(now,frameElapsed);
-    const {pointer,presence}=gesture;
     const activity=Math.max(gesture.charge,Math.min(1,Math.hypot(gesture.motion.x,gesture.motion.y)*.7),root.dataset.configBusy==="true"?.65:0,now-activityAt<700?.22:0);
     const livingRhythm=reduced.matches?{time:0,breath:0,arousal:0}:rhythm.sample(frameElapsed,activity);
     const t=livingRhythm.time;
@@ -353,10 +352,11 @@ export function createScene(root,nodes,isBlank) {
     const layout=layoutAt(now);
     coreOffset=point(layout.core.x-origin.x,layout.core.y-origin.y);
     translateMark(core,coreOffset);
-    const p=point(layout.core.x+(reduced.matches?0:clamp((pointer.x-width/2)/Math.max(width/2,1),-1,1)*presence*6*s),layout.core.y+(reduced.matches?0:clamp((pointer.y-height/2)/Math.max(height/2,1),-1,1)*presence*5*s));
+    const sensing=senseTidalInput(gesture,layout.core,width,height,focused);
+    const p=point(layout.core.x+(reduced.matches?0:sensing.tilt.x*6*s),layout.core.y+(reduced.matches?0:sensing.tilt.y*5*s));
     ctx.clearRect(0,0,width,height);
     const waterFrame={width,height,time:t,core:p,...gesture,focus:focusRegion,confluence,
-      presence:reduced.matches?0:presence,charge:reduced.matches?0:gesture.charge,
+      presence:reduced.matches?0:sensing.waterPresence,charge:reduced.matches?0:gesture.charge*(1-.85*focused),
       motion:reduced.matches?point(0,0):gesture.motion,
       focused,awake:growth,life:reduced.matches?null:living,waves:reduced.matches?[]:tide.sample(now)};
     const symbiosis=sampleSymbiosis(waterFrame,livingRhythm);
@@ -422,7 +422,7 @@ export function createScene(root,nodes,isBlank) {
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
     const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,rhythm:livingRhythm,environment:symbiosis.energy,
-      tilt:reduced.matches?zero():point(clamp((pointer.x-p.x)/Math.max(1,width*.5),-1,1)*presence+symbiosis.tilt.x*.45,clamp((pointer.y-p.y)/Math.max(1,height*.5),-1,1)*presence+symbiosis.tilt.y*.45)});
+      tilt:reduced.matches?zero():point(sensing.tilt.x+symbiosis.tilt.x*.45,sensing.tilt.y+symbiosis.tilt.y*.45)});
     drawPearl(ctx,pearl,optics,dirty);
     if(root.dataset.configBusy==="true"){
       const a=t*1.1,q=point(p.x+Math.cos(a)*pearl.rx*1.36,p.y+Math.sin(a)*pearl.ry*1.36);
@@ -508,10 +508,12 @@ export function createScene(root,nodes,isBlank) {
   }
   function interact(){activityAt=performance.now();if(reduced.matches)invalidateOptics();}
   const local=event=>{const r=root.getBoundingClientRect();return [event.clientX-r.left,event.clientY-r.top,performance.now(),Math.max(1,Math.min(r.width,r.height))];};
-  root.addEventListener("pointermove",event=>{
+  const observePointer=event=>{
     if(!event.isPrimary||reduced.matches)return;
     input.move(...local(event));interact();
-  },{passive:true});
+  };
+  root.addEventListener("pointermove",observePointer,{passive:true});
+  root.addEventListener("pointerenter",event=>{if(event.pointerType!=="touch")observePointer(event);},{passive:true});
   root.addEventListener("pointerdown",event=>{
     if(!event.isPrimary||event.button!==0||reduced.matches)return;
     // Navigation produces its own tide, while only bare water emits a release wave.
@@ -527,11 +529,11 @@ export function createScene(root,nodes,isBlank) {
   window.addEventListener("pointerup",event=>{
     if(!event.isPrimary||reduced.matches)return;
     const inside=root.contains(event.target);
-    const pulse=input.end(event.pointerId,...local(event),inside);
+    const pulse=input.end(event.pointerId,...local(event),inside&&isBlank(event.target));
     if(pressId===event.pointerId)pressId=null;
     if(pulse)tide.pulse(pulse.x,pulse.y,performance.now(),pulse.amplitude);
     if(!inside||event.pointerType==="touch")input.leave();
-    interact();
+    if(inside||pulse)interact();
   },{passive:true});
   window.addEventListener("pointercancel",event=>{if(!event.isPrimary)return;input.cancel(event.pointerId);if(pressId===event.pointerId){pressId=null;pressOwner=null;}input.leave();interact();},{passive:true});
   window.addEventListener("blur",()=>{input.reset();pressId=null;pressOwner=null;hover=null;keyboardFocus=null;interact();});

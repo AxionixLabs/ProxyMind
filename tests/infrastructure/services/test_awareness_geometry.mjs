@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange,senseTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
 const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
@@ -407,9 +407,9 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   class Observer{constructor(fn){resizeCallback=fn;}observe(){}}
   class Mutation{observe(){}}
   const moduleSource=source.replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
-  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback","depthPoint","sampleSymbiosis","coreExchange","lifeDisplacement",
+  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback","depthPoint","sampleSymbiosis","coreExchange","lifeDisplacement","senseTidalInput",
     moduleSource+"\nreturn createScene;")(doc,win,()=>({getPropertyValue:()=>"100,150,140"}),()=>media,Observer,Mutation,raf,cancel,{now:()=>now},1,
-    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback,depthPoint,sampleSymbiosis,coreExchange,lifeDisplacement);
+    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback,depthPoint,sampleSymbiosis,coreExchange,lifeDisplacement,senseTidalInput);
   scene(root,nodes,()=>true);
   assert.equal(draws,1);
   assert.equal(callbacks.size,1);
@@ -660,4 +660,39 @@ test("ecology preserves one retiring event and migration does not jump on resize
   assert.equal(life.sample(10820,true),null);
   const next=life.sample(20000,true);
   assert.ok(next&&next.type!==a.type&&next.energy===0);
+});
+
+test("tidal sensing fades continuously across leave and reentry without a ghost release",()=>{
+  const input=createTidalInput();
+  input.move(100,100,0,400);
+  let a=input.sample(100,100);
+  input.leave();
+  const b=input.sample(200,100);
+  assert.ok(b.presence>0&&b.presence<a.presence);
+  input.move(350,200,200,400);
+  const c=input.sample(200,0);
+  assert.deepEqual(c.pointer,b.pointer);
+  assert.equal(c.presence,b.presence);
+  const d=input.sample(250,50);
+  assert.ok(d.pointer.x>b.pointer.x&&d.pointer.x<350&&d.presence>c.presence);
+  input.begin(1,350,200,260,400,true);
+  assert.equal(input.end(1,350,200,290,400,false),null);
+  input.reset();
+  const reset=input.sample(300,100);
+  assert.deepEqual(reset.pointer,{x:0,y:0});
+  assert.deepEqual(reset.press,{x:0,y:0});
+  assert.equal(reset.presence,0);
+});
+test("local perception attenuates distant and focused interaction",()=>{
+  const core={x:600,y:400},sample=(x,y,focused=0,presence=1)=>senseTidalInput({pointer:{x,y},presence},core,1200,800,focused);
+  const near=sample(680,400),far=sample(1100,400);
+  assert.ok(near.proximity>far.proximity&&near.tilt.x>far.tilt.x);
+  assert.equal(near.tilt.y,0);
+  assert.ok(sample(680,400,1).proximity<near.proximity*.16);
+  assert.deepEqual(sample(680,400,0,0),{proximity:0,tilt:{x:0,y:0},waterPresence:0});
+  assert.deepEqual(sample(600,400).tilt,{x:0,y:0});
+  for(const x of [0,400,600,800,1200])for(const y of [0,400,800]){
+    const s=sample(x,y);
+    assert.ok(s.proximity>=0&&s.proximity<=1&&Math.hypot(s.tilt.x,s.tilt.y)<=1);
+  }
 });
