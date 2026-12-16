@@ -53,6 +53,13 @@ export function bloomProgress(growth,lag){
   return easedGrowth(clamp((growth-lag)/(1-lag),0,1));
 }
 // A moving packet vanishes at each endpoint before repeating; no visible jump.
+export function oceanSpatialCenter(core,region,width,height,focus){
+  const f=clamp(focus,0,1);
+  return {
+    core:point(lerp(core.x,width*.5,f*.58),lerp(core.y,height*.48,f*.72)),
+    confluence:point(lerp(core.x,region.x,f*.65),lerp(core.y,region.y,f*.65))
+  };
+}
 export function bloomPulse(time,profile,offset=0){
   const u=((time*profile.flow+profile.pulse+offset)%1+1)%1;
   return {u,energy:Math.sin(Math.PI*u)**2};
@@ -513,7 +520,9 @@ export function createScene(root,nodes,isBlank) {
     const sensing=senseTidalInput(gesture,layout.core,width,height,focused);
     const p=point(layout.core.x+(reduced.matches?0:sensing.tilt.x*6*s),layout.core.y+(reduced.matches?0:sensing.tilt.y*5*s));
     ctx.clearRect(0,0,width,height);
-    const waterFrame={width,height,time:t,core:p,...gesture,focus:focusRegion,confluence,
+    const spatial=oceanSpatialCenter(p,focusRegion,width,height,focused);
+    const waterFrame={width,height,time:t,core:spatial.core,...gesture,focus:focusRegion,
+      confluence:point(lerp(confluence.x,spatial.confluence.x,focused*.7),lerp(confluence.y,spatial.confluence.y,focused*.7)),
       presence:reduced.matches?0:sensing.waterPresence,charge:reduced.matches?0:gesture.charge*(1-.85*focused),
       motion:reduced.matches?point(0,0):gesture.motion,
       focused,awake:growth,life:reduced.matches?null:living,waves:reduced.matches?[]:tide.sample(now)};
@@ -523,7 +532,7 @@ export function createScene(root,nodes,isBlank) {
     drawOceanLife(ctx,waterFrame,optics);
 
     const span=Math.max(1,Math.min(width,height));
-    const cx=(p.x-width/2)/span,cy=(p.y-height/2)/span;
+    const cx=(spatial.core.x-width/2)/span,cy=(spatial.core.y-height/2)/span;
     // The middle depth supplies direction in the ocean's actual coordinates.
     const field=pos=>{
       const x=(pos.x-width/2)/span,y=(pos.y-height/2)/span;

@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange,senseTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, dissolutionGrowth, transferBranches, branchMorphology, branchSeam, measureModelAnchors, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, sampleBloom, bloomProgress, bloomPulse, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, dissolutionGrowth, transferBranches, branchMorphology, branchSeam, measureModelAnchors, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, sampleBloom, bloomProgress, bloomPulse, oceanSpatialCenter, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -1010,4 +1010,13 @@ test("bloom morphology varies within fixed quadrants and survives continuous rev
     assert.ok(bloomPulse(t-.0001,profile).energy<.000001);
     assert.ok(bloomPulse(t+.0001,profile).energy<.000001);
   }
+});
+
+test("focused water retains broad volume without moving native navigation",()=>{
+  const core={x:720,y:100},region={x:720,y:320};
+  assert.deepEqual(oceanSpatialCenter(core,region,1440,900,0).core,core);
+  const focused=oceanSpatialCenter(core,region,1440,900,1);
+  assert.ok(focused.core.y>300&&focused.core.y<432);
+  assert.ok(focused.confluence.y>core.y&&focused.confluence.y<region.y);
+  assert.equal(core.y,100);
 });

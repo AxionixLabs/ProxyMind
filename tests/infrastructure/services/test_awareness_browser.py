@@ -1169,11 +1169,11 @@ def test_living_properties_spatial_composition(awareness_url,width,height):
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
-            for name,limit in (("models",640),("service",440),("tools",360),("agent",440)):
+            for name in ("models","service","tools","agent"):
                 page.locator(f".thought-{name}").click()
                 branch=page.locator(f"#{name}")
                 rect=branch.bounding_box()
-                assert rect["width"]<=min(limit,width-32)+1
+                assert abs(rect["width"]-min(1040,width-32))<=1
                 assert abs(rect["x"]+rect["width"]/2-width/2)<=2
                 assert branch.locator(".branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
             page.locator(".thought-models").click()
@@ -1471,5 +1471,44 @@ def test_brand_and_bounded_bloom_layout(awareness_url,width,height):
             page.locator(".core").click()
             page.locator(".core").click()
             assert [n["offset"] for n in positions()]!=[n["offset"] for n in first]
+        finally:
+            browser.close()
+
+@pytest.mark.parametrize("width,height", [(2560,1440),(1440,900),(768,768),(390,844),(320,640)])
+def test_domain_working_region_intrinsic_geometry(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
+            page.locator("#add-provider").click()
+            body=page.locator("#provider-editor-body")
+            actions=page.locator("#provider-editor .editor-actions")
+            def assert_compact():
+                b,a=body.bounding_box(),actions.bounding_box()
+                assert 0<=a["y"]-(b["y"]+b["height"])<=20
+                assert body.evaluate("(n)=>getComputedStyle(n).overflowY")=="visible"
+                assert page.locator("#models .branch-content").evaluate("(n)=>getComputedStyle(n).overflowY")=="auto"
+            assert_compact()
+            open_group(page,"identity")
+            assert_compact()
+            page.locator("#cancel-provider-editor").click()
+            playwright.expect(page.locator("#provider-overview")).to_be_visible()
+            page.locator(".thought-agent").click()
+            guide=page.locator(".connection-help")
+            guide.locator("summary").click()
+            region=page.locator("#agent .branch-content")
+            region.evaluate("(n)=>{n.tabIndex=0;n.focus()}")
+            assert region.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="none"
+            assert guide.evaluate("(n)=>getComputedStyle(n).borderTopWidth")=="0px"
+            assert abs(guide.bounding_box()["width"]-region.evaluate("(n)=>n.clientWidth-parseFloat(getComputedStyle(n).paddingLeft)-parseFloat(getComputedStyle(n).paddingRight)"))<=2
+            assert region.evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            field=page.locator(".thought-field").bounding_box()
+            assert field["height"]>=(150 if width>740 else 110)
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         finally:
             browser.close()
