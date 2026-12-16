@@ -359,17 +359,21 @@ function collectPref() {
 function serviceDomainValid() {
   const domain = fieldInputValue("service-domain");
   if (!domain) return true;
-  if (!/^https?:\/\/[^/\s]+/i.test(domain)) return false;
+  if (!/^https?:\/\/[^/\s]+/i.test(domain) || /[\s\\]/.test(domain)) return false;
   try {
     const url = new URL(domain);
     return ["http:", "https:"].includes(url.protocol) && Boolean(url.hostname) && !url.username && !url.password;
   } catch { return false; }
 }
 
+function normalizeServiceDomain(value) {
+  return value.trim().replace(/\/+$/, "");
+}
+
 function collectServiceConfig() {
-  return {
-    domain : fieldInputValue("service-domain")
-  };
+  const domain=fieldInputValue("service-domain");
+  // Preserve invalid drafts for validation; only valid addresses canonicalize.
+  return {domain:serviceDomainValid()?normalizeServiceDomain(domain):domain};
 }
 
 function populateProviderKinds(selectedKind = "openai") {
@@ -696,6 +700,9 @@ async function savePref() {
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(service)
       }, "Unable to save service configuration.");
+      if (normalizeServiceDomain(result.domain)!==service.domain) {
+        throw new Error("Saved service domain does not match the requested value. Check configuration overrides or retry.");
+      }
       applyServiceConfig(result);
       confirmed++;
     }
@@ -705,8 +712,9 @@ async function savePref() {
     showToast(title, detail, "ok");
   } catch (error) {
     ui.status.textContent = confirmed ? "Configuration partly saved." : "Configuration save unconfirmed.";
-    setMessage(confirmed ? "Confirmed changes retained. Check remaining changes before retrying." : "Save not confirmed. Check configuration before retrying.", "err");
-    showToast("Save incomplete", error.message || "Check configuration.", "err");
+    const detail=error.message || "Check configuration before retrying.";
+    setMessage(confirmed ? "Confirmed changes retained. "+detail : detail, "err");
+    showToast("Save incomplete", detail, "err");
   } finally {
     setOperation(null);
     if(initiating)recoverControlFocus(ui.saveButton.disabled?ui.reloadButton:initiating);

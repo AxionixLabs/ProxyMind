@@ -3,7 +3,7 @@
 
 import typing
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from infrastructure.config.session import ConfigSession
 from ..storage import (
@@ -28,14 +28,13 @@ async def api_service_config_load(request: Request) -> dict[str, typing.Any]:
 @service_router.put(path="/api/service-config", include_in_schema=False)
 async def api_service_config_save(request: Request) -> dict[str, typing.Any]:
     """保存服务域名配置。"""
-    payload = await request.json()
-
     config_session: ConfigSession = request.app.state.config_session
-
-    return {
-        "ok": True,
-        "data": save_service_config(config_session, payload)
-    }
+    try:
+        payload = await request.json()
+        data = save_service_config(config_session, payload)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return {"ok": True, "data": data}
 
 
 if __name__ == '__main__':

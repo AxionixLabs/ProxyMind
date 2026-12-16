@@ -1646,3 +1646,55 @@ def test_optical_focus_and_feedback_never_cover_working_region(awareness_url,wid
             assert core.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="solid"
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_custom_domain_direct_save_and_retry_preserve_draft(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height})
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-service").click()
+            field=page.locator("#service-domain")
+            save=page.locator("#save-pref")
+            mode=page.locator("#service-mode")
+            page.locator("#service-custom").click()
+            field.fill("example.com")
+            playwright.expect(save).to_be_disabled()
+            field.fill("http://192.168.2.83:8080/")
+            playwright.expect(save).to_be_enabled()
+
+            def mismatched_response(route):
+                if route.request.method=="PUT":
+                    route.fulfill(status=200,json={"ok":True,"data":{"domain":"https://old.example.com"}})
+                else:
+                    route.continue_()
+            page.route("**/api/service-config",mismatched_response)
+            save.click()
+            playwright.expect(page.locator("#pref-status")).to_have_text("Configuration save unconfirmed.")
+            playwright.expect(page.locator("#pref-note")).to_contain_text("does not match")
+            playwright.expect(mode).to_have_text("Custom · draft")
+            playwright.expect(field).to_have_value("http://192.168.2.83:8080/")
+            playwright.expect(save).to_be_enabled()
+            page.unroute("**/api/service-config",mismatched_response)
+            save.click()
+            playwright.expect(mode).to_have_text("Custom")
+            playwright.expect(save).to_be_disabled()
+            assert page.request.get(awareness_url+"/api/service-config").json()["data"]["domain"]=="http://192.168.2.83:8080"
+            page.reload()
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-service").click()
+            playwright.expect(field).to_have_value("http://192.168.2.83:8080")
+            page.locator("#service-built-in").click()
+            playwright.expect(save).to_be_enabled()
+            save.click()
+            playwright.expect(mode).to_have_text("Built-in")
+            playwright.expect(save).to_be_disabled()
+            assert page.request.get(awareness_url+"/api/service-config").json()["data"]["domain"]==""
+        finally:
+            browser.close()

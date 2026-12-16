@@ -2,6 +2,7 @@
 # Notes: ==== Mind™ ====
 
 import typing
+from urllib.parse import urlparse
 
 from infrastructure.config.providers import (
     DEFAULT_PROVIDER_KIND,
@@ -181,11 +182,24 @@ def save_service_config(
     raw: typing.Any
 ) -> dict[str, typing.Any]:
     """保存远程服务域名配置。"""
-    payload = raw if isinstance(raw, dict) else {}
-
-    config_session.update_user({
-        ("service", "domain"): normalize_domain(payload.get("domain")),
-    })
+    if not isinstance(raw, dict) or not isinstance(raw.get("domain"), str):
+        raise ValueError("service domain must be a string; use an empty string for Built-in")
+    requested = raw["domain"].strip()
+    domain = normalize_domain(requested)
+    if requested:
+        parsed = urlparse(domain)
+        # Never interpret an invalid non-empty address as a request to clear.
+        if (
+            not domain or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or any(char.isspace() for char in requested)
+            or "\\" in requested
+        ):
+            raise ValueError("service domain must be a valid HTTP(S) URL without credentials")
+        # Accessing port validates its numeric syntax and range.
+        _ = parsed.port
+    values = {("service", "domain"): domain}
+    config_session.update_user(values, ensure_effective=values)
 
     return load_service_config(config_session)
 

@@ -5,6 +5,7 @@ import pytest
 
 from metadata import const
 from infrastructure.config.session import ConfigSession
+from infrastructure.config.schema import config_override
 from infrastructure.config.store import ConfigStore
 from infrastructure.config.preferences import config_to_preferences
 from protocol.client.payload import request_llm_conf
@@ -262,3 +263,43 @@ async def test_provider_api_rejects_invalid_kind_route_pair(tmp_path) -> None:
     assert response.json()["detail"] == (
         "route is not supported by anthropic: responses"
     )
+
+
+@pytest.mark.anyio
+async def test_service_domain_save_roundtrip_and_invalid_payload_preserves_config(tmp_path):
+    store = ConfigStore(tmp_path / "config.toml")
+    app = create_app(ConfigSession(store))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        domain = "http://192.168.2.83:8080"
+        saved = await client.put("/api/service-config", json={"domain": domain + "/"})
+        assert saved.status_code == 200
+        assert saved.json()["data"]["domain"] == domain
+        assert store.read_raw()["service"]["domain"] == domain
+        for payload in ({}, {"domain": None}, {"domain": "example.com"},
+                        {"domain": "https://user:pass@example.com"}, {"domain": "http://example.com:99999"}):
+            rejected = await client.put("/api/service-config", json=payload)
+            assert rejected.status_code == 400
+            assert (await client.get("/api/service-config")).json()["data"]["domain"] == domain
+        cleared = await client.put("/api/service-config", json={"domain": ""})
+        assert cleared.status_code == 200
+        assert cleared.json()["data"]["domain"] == ""
+        assert store.read_raw()["service"]["domain"] == ""
+
+
+@pytest.mark.anyio
+async def test_service_domain_save_reports_cli_shadow_before_write(tmp_path):
+    store = ConfigStore(tmp_path / "config.toml")
+    store.ensure()
+    session = ConfigSession(store, (config_override(("service", "domain"), "https://override.example.com"),))
+    before = store.read_raw()
+    app = create_app(session)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        blocked = await client.put("/api/service-config", json={"domain": "https://new.example.com"})
+        assert blocked.status_code == 400
+        assert "shadowed" in blocked.json()["detail"]
+        assert store.read_raw() == before
+        assert (await client.get("/api/service-config")).json()["data"]["domain"] == "https://override.example.com"
