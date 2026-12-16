@@ -12,10 +12,43 @@ from infrastructure.config.store import ConfigStore
 from infrastructure.services.configuration_host.app import create_app
 
 
+PROPERTY_GROUPS = {
+    "provider-name": "identity", "provider-id": "identity", "provider-kind": "identity",
+    "provider-model": "inference", "provider-route": "inference", "provider-effort": "inference",
+    "provider-base-url": "connection", "provider-api-key": "connection",
+    "provider-context-window": "capacity", "provider-compact-limit": "capacity",
+}
+
+
+def open_group(page, group):
+    control = page.locator(f'[data-property-group="{group}"]')
+    if control.get_attribute("aria-expanded") != "true":
+        control.click()
+
+
+def open_property(page, field):
+    if field == "service-domain":
+        if not page.locator("#service-domain").is_visible():
+            page.locator("#service-custom").click()
+    else:
+        open_group(page, PROPERTY_GROUPS[field])
+        trigger = page.locator(f"#{field}-trigger")
+        if trigger.get_attribute("aria-expanded") != "true":
+            trigger.click()
+
+
+def fill_property(page, field, value):
+    open_property(page, field)
+    page.locator(f"#{field}").fill(value)
+
+
 def choose_option(page, field, value):
-    trigger = page.locator(f"#{field}-trigger")
-    trigger.click()
-    popup = page.locator(f"#{field}-options")
+    if field in PROPERTY_GROUPS:
+        open_property(page, field)
+        popup = page.locator(f"#{field}-editor")
+    else:
+        page.locator(f"#{field}-trigger").click()
+        popup = page.locator(f"#{field}-options")
     popup.locator(f'[data-value="{value}"]').click()
     assert page.locator(f"#{field}").input_value() == value
 
@@ -72,10 +105,10 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             assert response["data"]["hosted_tools"]["groups"]["perf_engine"] != initial
             page.locator(".thought-service").click()
             playwright.expect(page.locator("#service")).to_be_visible()
-            page.locator("#service-domain").fill("not-a-domain")
+            fill_property(page, "service-domain", "not-a-domain")
             playwright.expect(page.locator("#service-domain")).to_have_attribute("aria-invalid", "true")
             playwright.expect(page.locator("#save-pref")).to_be_disabled()
-            page.locator("#service-domain").fill("https://api.example.com")
+            fill_property(page, "service-domain", "https://api.example.com")
             playwright.expect(page.locator("#service-mode")).to_have_text("Custom · draft")
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-service-dirty", "true")
             page.keyboard.press("Escape")
@@ -83,16 +116,16 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             playwright.expect(page.locator("#models")).to_be_visible()
             page.locator("#add-provider").click()
             playwright.expect(page.locator("#provider-editor")).to_be_visible()
-            page.locator("#provider-name").fill("Browser Test")
-            page.locator("#provider-model").fill("local-test")
-            page.locator("#provider-api-key").fill("test-only-secret")
-            capacity = page.locator("#provider-capacity")
+            fill_property(page, "provider-name", "Browser Test")
+            fill_property(page, "provider-model", "local-test")
+            fill_property(page, "provider-api-key", "test-only-secret")
+            capacity = page.locator('[data-property-group="capacity"]')
             playwright.expect(page.locator("#provider-context-window")).to_be_hidden()
-            capacity.locator("summary").click()
-            page.locator("#provider-context-window").fill("128000")
-            page.locator("#provider-compact-limit").fill("90000")
+            capacity.click()
+            fill_property(page, "provider-context-window", "128000")
+            fill_property(page, "provider-compact-limit", "90000")
             playwright.expect(page.locator("#capacity-summary")).to_contain_text("128")
-            capacity.locator("summary").click()
+            capacity.click()
             playwright.expect(page.locator("#provider-compact-limit")).to_be_hidden()
             page.locator("#save-provider").click()
             playwright.expect(page.locator("#provider-editor")).to_be_hidden()
@@ -110,7 +143,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             assert page.locator("#provider-editor").evaluate("(node) => node.parentElement.classList.contains('branch-content')")
             playwright.expect(page.locator("#provider-api-key")).to_have_value("********")
             playwright.expect(page.locator("#provider-context-window")).to_be_hidden()
-            page.locator("#provider-capacity summary").click()
+            open_group(page, "capacity")
             playwright.expect(page.locator("#provider-context-window")).to_have_value("128000")
             playwright.expect(page.locator("#provider-compact-limit")).to_have_value("90000")
             page.keyboard.press("Escape")
@@ -144,6 +177,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-agent-state", "online")
             playwright.expect(page.locator("#credential")).to_have_value("browser-device-key")
             playwright.expect(page.locator("#credential")).to_have_attribute("type", "password")
+            page.locator("#key-toggle").click()
             page.locator("#reveal").click()
             playwright.expect(page.locator("#credential")).to_have_attribute("type", "text")
             page.locator(".thought-agent").click()
@@ -217,7 +251,8 @@ def test_awareness_partial_save_and_unconfirmed_response(awareness_url):
             page.locator(".capability").first.click()
             page.keyboard.press("Escape")
             page.locator(".thought-service").click()
-            page.locator("#service-domain").fill("https://api.example.com")
+            fill_property(page, "service-domain", "https://api.example.com")
+            page.keyboard.press("Escape")
             page.keyboard.press("Escape")
 
             def service_failure(route):
@@ -335,7 +370,8 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
             page.locator("#add-provider").click()
             playwright.expect(page.locator("#provider-editor")).to_be_visible()
             hit_targets(panel)
-            page.locator("#provider-capacity summary").click()
+            open_group(page, "capacity")
+            open_property(page, "provider-compact-limit")
             playwright.expect(page.locator("#provider-compact-limit")).to_be_visible()
             hit_targets(panel)
             page.locator("#provider-compact-limit").scroll_into_view_if_needed()
@@ -347,7 +383,7 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
 
             page.locator(".thought-models").click()
             page.locator("#add-provider").click()
-            page.locator("#provider-name").fill("Discard test")
+            fill_property(page, "provider-name", "Discard test")
             close.click()
             playwright.expect(page.locator("#confirm-dialog")).to_be_visible()
             hit_targets(page.locator("#confirm-dialog"))
@@ -434,7 +470,7 @@ def test_awareness_awakening_and_perimeter_dismissal(awareness_url,width,height)
             page.locator("#provider-search").click()
             playwright.expect(page.locator("#models")).to_be_visible()
             page.locator("#add-provider").click()
-            page.locator("#provider-name").fill("Unsaved")
+            fill_property(page, "provider-name", "Unsaved")
             page.mouse.click(5,region["y"]+region["height"]/2)
             playwright.expect(page.locator("#confirm-dialog")).to_be_visible()
             page.locator("#cancel-confirm-dialog").click()
@@ -524,7 +560,7 @@ def test_configuration_remaining_control_contracts(awareness_url):
             page.locator(".capability").nth(1).click()
             playwright.expect(root).to_have_attribute("data-sandbox-cloud",str(not initial).lower())
             page.locator(".thought-service").click()
-            page.locator("#service-domain").fill("https://example.com")
+            fill_property(page, "service-domain", "https://example.com")
             playwright.expect(root).to_have_attribute("data-service-state","custom")
             page.locator('[data-clear-target="service-domain"]').click()
             playwright.expect(page.locator("#service-domain")).to_have_value("")
@@ -545,21 +581,21 @@ def test_configuration_remaining_control_contracts(awareness_url):
             choose_option(page, "provider-kind-filter", "openai")
             choose_option(page, "provider-kind-filter", "")
             page.locator("#add-provider").click()
-            page.locator("#provider-name").fill("Control Audit")
+            fill_property(page, "provider-name", "Control Audit")
             page.locator('[data-clear-target="provider-name"]').click()
             playwright.expect(page.locator("#provider-name")).to_have_value("")
-            page.locator("#provider-name").fill("Control Audit")
+            fill_property(page, "provider-name", "Control Audit")
             playwright.expect(page.locator("#provider-id")).to_have_value("control-audit")
             choose_option(page, "provider-kind", "openai")
             choose_option(page, "provider-route", "responses")
             choose_option(page, "provider-effort", "high")
-            page.locator("#provider-model").fill("model")
+            fill_property(page, "provider-model", "model")
             page.locator('[data-clear-target="provider-model"]').click()
             playwright.expect(page.locator("#provider-model")).to_have_value("")
-            page.locator("#provider-base-url").fill("https://example.com/v1")
+            fill_property(page, "provider-base-url", "https://example.com/v1")
             page.locator('[data-clear-target="provider-base-url"]').click()
             playwright.expect(page.locator("#provider-base-url")).to_have_value("")
-            page.locator("#provider-api-key").fill("test-only-key")
+            fill_property(page, "provider-api-key", "test-only-key")
             page.locator('[data-clear-target="provider-api-key"]').click()
             playwright.expect(page.locator("#provider-api-key")).to_have_value("")
             page.locator("#cancel-provider-editor").click()
@@ -591,7 +627,7 @@ def test_failed_provider_save_restores_keyboard_focus(awareness_url):
             page.locator(".core").click()
             page.locator(".thought-models").click()
             page.locator("#add-provider").click()
-            page.locator("#provider-name").fill("Focus Audit")
+            fill_property(page, "provider-name", "Focus Audit")
             page.route("**/api/pref/providers",lambda route:route.fulfill(status=503,json={"detail":"test failure"}) if route.request.method=="POST" else route.continue_())
             save=page.locator("#save-provider")
             save.focus()
@@ -616,7 +652,7 @@ def test_control_material_targets_and_native_toggle(awareness_url,width,height):
             page.locator(".core").click()
             page.locator(".thought-models").click()
             page.locator("#add-provider").click()
-            page.locator("#provider-name").fill("Material Audit")
+            fill_property(page, "provider-name", "Material Audit")
             clear=page.locator('[data-clear-target="provider-name"]')
             box=clear.bounding_box()
             assert box["width"]>=44 and box["height"]>=44
@@ -660,8 +696,9 @@ def test_rapid_domain_switch_never_retains_outgoing_controls(awareness_url):
             assert page.locator(".mind-branch:not([hidden])").count()==0
             page.set_viewport_size({"width":320,"height":640})
             page.locator(".thought-service").click()
+            open_property(page, "service-domain")
             playwright.expect(page.locator("#service-domain")).to_be_visible()
-            page.locator("#service-domain").fill("https://example.com")
+            fill_property(page, "service-domain", "https://example.com")
             assert page.locator("#service .branch-content").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1")
             assert not errors
         finally:
@@ -691,13 +728,15 @@ def test_refraction_preserves_native_fields_and_domain_material(awareness_url):
             playwright.expect(search).to_be_focused()
             models=search.evaluate("(n)=>getComputedStyle(n).getPropertyValue('--material-rgb').trim()")
             page.locator(".thought-service").click()
+            open_property(page, "service-domain")
             domain=page.locator("#service-domain")
             domain.fill("https://example.com")
-            assert "linear-gradient" in material(domain)
+            assert material(domain)=="none"
             assert domain.evaluate("(n)=>getComputedStyle(n).getPropertyValue('--material-rgb').trim()")!=models
             page.locator('[data-clear-target="service-domain"]').click()
             playwright.expect(domain).to_have_value("")
             assert root.evaluate("(n)=>n.style.getPropertyValue('--refraction-angle')")=="150deg"
+            page.keyboard.press("Escape")
             page.keyboard.press("Escape")
             playwright.expect(root).to_have_attribute("data-phase","awake")
             assert root.evaluate("(n)=>n.style.getPropertyValue('--refraction-angle')")==""
@@ -776,8 +815,9 @@ def test_typographic_alignment_and_quiet_agent_controls(awareness_url,width,heig
             auto=page.locator(".auto-sync")
             status=page.locator(".resonance-status")
             boxes=[node.bounding_box() for node in (status,refresh,auto)]
-            centers=[box["y"]+box["height"]/2 for box in boxes]
+            centers=[box["y"]+box["height"]/2 for box in boxes[1:]]
             assert max(centers)-min(centers)<=1
+            assert boxes[0]["y"]+boxes[0]["height"]<=boxes[1]["y"]+1
             assert boxes[1]["width"]>=44 and boxes[1]["height"]>=44 and boxes[2]["height"]>=44
             page.mouse.move(0,0)
             for node in (refresh,auto):
@@ -835,6 +875,7 @@ def test_native_action_feedback_keeps_geometry_and_retires_on_exit(awareness_url
             page.evaluate("window.finishRefresh()")
             playwright.expect(refresh).to_be_enabled()
             assert refresh.get_attribute("aria-busy") is None
+            page.locator("#key-toggle").click()
             reveal=page.locator("#reveal")
             rect=reveal.bounding_box()
             reveal.click()
@@ -882,12 +923,13 @@ def test_material_boundaries_preserve_native_control_geometry(awareness_url,widt
             after=add.bounding_box()
             assert all(abs(before[k]-after[k])<=1 for k in ("x","y","width","height"))
             page.locator(".thought-service").click()
+            open_property(page, "service-domain")
             domain=page.locator("#service-domain")
             assert prop(domain,"--material-rgb")!=prop(search,"--material-rgb")
             domain.fill("invalid-url")
             playwright.expect(domain).to_have_attribute("aria-invalid","true")
             domain.focus()
-            assert prop(domain,"border-top-color")=="rgba(237, 169, 160, 0.8)"
+            assert prop(domain,"border-bottom-color")=="rgb(237, 169, 160)"
             domain.fill("")
             playwright.expect(domain).to_have_attribute("aria-invalid","false")
             page.locator(".thought-agent").click()
@@ -931,6 +973,7 @@ def test_precision_targets_status_and_compact_geometry(awareness_url,width,heigh
             assert abs(before["width"]-after["width"])<=1
             page.locator(".capability").first.click()
             page.locator(".thought-service").click()
+            open_property(page, "service-domain")
             field=page.locator("#service-domain")
             field.fill("https://example.com")
             clear=page.locator('[data-clear-target="service-domain"]')
@@ -1046,26 +1089,70 @@ def test_control_system_dropdown_and_editor_replacement(awareness_url,width,heig
             body=editor.locator(".provider-editor-body")
             assert body.evaluate("(n)=>getComputedStyle(n).scrollbarWidth")=="none"
             assert body.evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            open_property(page, "provider-kind")
             trigger=page.locator("#provider-kind-trigger")
-            trigger.focus()
-            trigger.press("Enter")
             playwright.expect(trigger).to_have_attribute("aria-expanded","true")
-            popup=page.locator("#provider-kind-options")
+            popup=page.locator("#provider-kind-editor")
             playwright.expect(popup).to_be_visible()
-            assert popup.evaluate("(n)=>n.matches(':popover-open')")
-            trigger.press("Escape")
+            assert popup.get_attribute("role")=="radiogroup"
+            page.keyboard.press("Escape")
             playwright.expect(trigger).to_have_attribute("aria-expanded","false")
             playwright.expect(editor).to_be_visible()
-            trigger=page.locator("#provider-effort-trigger")
-            trigger.focus()
-            trigger.press("Enter")
-            trigger.press("End")
-            trigger.press("Enter")
+            open_property(page, "provider-effort")
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")
             assert page.locator("#provider-effort").input_value()=="xhigh"
             page.locator("#cancel-provider-editor").click()
             page.locator("#accept-confirm-dialog").click()
             playwright.expect(page.locator("#provider-overview")).to_be_visible()
             playwright.expect(page.locator("#add-provider")).to_be_focused()
+            assert not errors
+        finally:
+            browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_living_property_domain_instruments(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-service").click()
+            playwright.expect(page.locator("#service-domain")).to_be_hidden()
+            page.locator("#service-custom").click()
+            playwright.expect(page.locator("#service-domain")).to_be_focused()
+            page.locator("#service-domain").fill("https://example.com")
+            playwright.expect(page.locator("#service-custom")).to_have_attribute("aria-pressed","true")
+            page.locator("#service-domain-editor .property-done").click()
+            playwright.expect(page.locator("#service-domain")).to_be_hidden()
+            page.locator("#service-built-in").click()
+            playwright.expect(page.locator("#service-domain")).to_have_value("")
+            playwright.expect(page.locator("#service-address-property")).to_be_hidden()
+            page.locator(".thought-tools").click()
+            tool=page.locator("#hosted-tools-perf-engine")
+            initial=tool.is_checked()
+            page.locator(".capability").first.click()
+            assert tool.is_checked()!=initial
+            assert page.locator(".capability .conduction-live").first.evaluate("(n)=>getComputedStyle(n).opacity")==("0" if initial else "1")
+            page.locator(".thought-models").click()
+            page.locator("#add-provider").click()
+            fill_property(page,"provider-name","Living model")
+            open_property(page,"provider-model")
+            playwright.expect(page.locator("#provider-name")).to_be_hidden()
+            playwright.expect(page.locator("#provider-model")).to_be_focused()
+            page.locator("#provider-model").fill("example-model")
+            page.locator("#provider-model-editor .property-done").click()
+            assert page.locator(".property-editor:not([hidden])").count()==0
+            assert page.locator(".property-grid:not([hidden])").count()==1
+            assert page.locator("#provider-editor-body").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            page.locator("#cancel-provider-editor").click()
+            page.locator("#accept-confirm-dialog").click()
+            playwright.expect(page.locator("#provider-overview")).to_be_visible()
             assert not errors
         finally:
             browser.close()
