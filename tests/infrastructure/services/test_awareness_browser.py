@@ -892,3 +892,48 @@ def test_material_boundaries_preserve_native_control_geometry(awareness_url,widt
             assert prop(select,"background-image")=="none"
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(768,768),(480,800),(391,844),(320,640)])
+def test_precision_targets_status_and_compact_geometry(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            def target(node):
+                rect=node.bounding_box()
+                assert rect["width"]>=44 and rect["height"]>=44
+                return rect
+            target(page.locator("#runtime-refresh"))
+            reload=page.locator("#reload-pref")
+            save=page.locator("#save-pref")
+            target(reload)
+            before=target(save)
+            page.locator(".core").click()
+            page.locator(".thought-tools").click()
+            page.locator(".capability").first.click()
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-dirty","true")
+            light=save.locator(".save-light")
+            assert light.evaluate("(n)=>getComputedStyle(n).display")!="none"
+            assert light.evaluate("(n)=>getComputedStyle(n).opacity")=="1"
+            after=target(save)
+            assert abs(before["width"]-after["width"])<=1
+            page.locator(".capability").first.click()
+            page.locator(".thought-service").click()
+            field=page.locator("#service-domain")
+            field.fill("https://example.com")
+            clear=page.locator('[data-clear-target="service-domain"]')
+            target(clear)
+            clear.focus()
+            assert clear.evaluate("(n)=>n.matches(':focus')")
+            clear.click()
+            playwright.expect(field).to_have_value("")
+            page.locator(".thought-agent").click()
+            target(page.locator("#refresh"))
+            target(page.locator(".auto-sync"))
+            assert page.locator("#agent .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        finally:
+            browser.close()
