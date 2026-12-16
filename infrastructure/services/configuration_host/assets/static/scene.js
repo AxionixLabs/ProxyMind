@@ -280,7 +280,8 @@ export function createScene(root,nodes) {
   root.querySelectorAll(".branch-content").forEach(node=>observer.observe(node));
   const stateObserver=new MutationObserver(records=>{
     if(records.some(record=>record.attributeName==="data-feedback")){
-      feedback=root.dataset.feedback;feedbackAt=performance.now();
+      feedback=root.dataset.feedback;
+      if(feedback==="ok"||feedback==="err")feedbackAt=performance.now();
     }
     if(!reduced.matches&&records.some(record=>record.attributeName==="data-active-provider")&&root.dataset.activeProvider){
       burst={domain:"models",at:performance.now()};
@@ -295,6 +296,14 @@ export function createScene(root,nodes) {
   return {setNavigation(state){
     awake=state.awake;
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
+    // The responsive layout can change synchronously with navigation.
+    // Clear the old projected translation before measuring its new geometry.
+    for(const branch of branches){
+      branch.offset=point(0,0);
+      branch.node.style.removeProperty("translate");
+      branch.node.style.removeProperty("opacity");
+      branch.node.removeAttribute("data-arriving");
+    }
     if(!awake&&hover!==core)hover=null;
     activityAt=performance.now();
     resize();
