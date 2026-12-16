@@ -470,6 +470,28 @@ def test_turn_retrying_requires_strict_attempt_metadata() -> None:
         })
 
 
+@pytest.mark.parametrize("changes", [
+    {},
+    {"max_attempts": None, "error": None},
+    {"max_attempts": None, "error": {"retry_kind": "stream", "retryable": True}},
+    {"max_attempts": None, "error": {"retry_kind": "connection", "retryable": False}},
+    {"max_attempts": "3"},
+    {"max_attempts": 3.0},
+])
+def test_connection_wait_rejects_missing_or_invalid_retry_limit(changes) -> None:
+    payload = {
+        "type": "turn.retrying", "round": 1, "attempt": 2, "retry_in_ms": 5000,
+        "reason": "connection_failed", "error_type": "connection_failed",
+        "error": {
+            "type": "connection_failed", "source": "provider",
+            "retry_kind": "connection", "retryable": True,
+        },
+        **changes,
+    }
+    with pytest.raises(ValueError, match="max_attempts"):
+        parse_stream_event(payload)
+
+
 def test_text_meta_event_copies_structured_metadata() -> None:
     sources = [{"url": "https://example.com"}]
     payload = {
@@ -1243,7 +1265,7 @@ def test_turn_terminal_events_preserve_response_metadata() -> None:
         "status": "failed",
         "last_event_seq": 1,
         "completed_at": 11.0,
-        "error": {"message": "pause_turn is not supported"},
+        "error": "pause_turn is not supported",
         "route": "messages",
         "usage": {"output_tokens": 2},
         "stop_reason": "pause_turn",
@@ -1274,19 +1296,20 @@ def test_failed_completion_preserves_provider_error_metadata() -> None:
         "status": "failed",
         "last_event_seq": 1,
         "completed_at": 10.0,
-        "error_type": "provider_error",
-        "error": {
+        "error": "content rejected",
+        "error_details": {
             "type": "provider_error",
             "source": "provider",
             "retryable": False,
-            "message": "content rejected",
+            "provider_code": "invalid_prompt",
+            "status_code": 422,
         },
-        "status_code": 422,
     })
 
     assert isinstance(failed, TurnCompletedEvent)
     assert failed.error == "content rejected"
     assert failed.error_type == "provider_error"
+    assert failed.provider_code == "invalid_prompt"
     assert failed.error_source == "provider"
     assert failed.status_code == 422
     assert failed.retryable is False

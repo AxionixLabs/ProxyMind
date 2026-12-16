@@ -1742,6 +1742,7 @@ async def test_pause_turn_failure_does_not_run_stop_hook_continuation(
     )
     failure_view = host.output_session.presentation.items[-1]
     assert isinstance(failure_view, FailureView)
+    assert failure_view.phase == "turn.failed"
     assert failure_view.error == "pause_turn is not supported"
     assert failure_view.stop_reason == "pause_turn"
     assert failure_view.usage == {"output_tokens": 2}

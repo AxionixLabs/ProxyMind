@@ -125,6 +125,15 @@ class TurnCompletedSnapshot:
     last_event_seq: int
     completed_at: float
     duration_ms: int | None = None
+    error_details: Mapping[str, JsonValue] | None = None
+
+    def __post_init__(self) -> None:
+        """冻结协议适配器已校验的终态错误详情。"""
+        if self.error_details is not None:
+            details = freeze_json(dict(self.error_details), field_name="terminal error_details")
+            if not isinstance(details, Mapping):
+                raise ValueError("invalid terminal error_details")
+            object.__setattr__(self, "error_details", details)
 
 
 @dataclass(frozen=True, slots=True)

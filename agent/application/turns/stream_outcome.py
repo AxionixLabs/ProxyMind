@@ -43,6 +43,7 @@ class _CompletedEvent(_TerminalEvent, typing.Protocol):
     error: str
     error_type: str
     error_source: str
+    provider_code: str | None
     status_code: int | None
     retryable: bool | None
     duration_ms: int | None
@@ -139,6 +140,7 @@ class StreamTurnOutcome:
             key: value
             for key, value in {
                 "source": event.error_source,
+                "provider_code": event.provider_code,
                 "status_code": event.status_code,
                 "retryable": event.retryable,
             }.items()

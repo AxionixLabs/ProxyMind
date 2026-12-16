@@ -750,6 +750,7 @@ async def test_protocol_client_reconciles_terminal_status_cursor(
             last_event_seq=8,
             completed_at=2.0,
             duration_ms=1_000,
+            error_details=None,
         )
         if terminal
         else None
@@ -810,6 +811,7 @@ async def test_protocol_client_reconciles_terminal_input_cursor(monkeypatch) -> 
             last_event_seq=11,
             completed_at=2.0,
             duration_ms=1_000,
+            error_details=None,
         ),
         committed_ids=(),
         pending_ids=(),

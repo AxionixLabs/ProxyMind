@@ -530,7 +530,7 @@ async def stream_turn(
                         stop_reason=event.stop_reason,
                     )
                     await run_presentation.emit_failure(
-                        "turn.completed",
+                        "turn.failed",
                         mode=FailureProjectionMode.TERMINAL,
                     )
                 continue

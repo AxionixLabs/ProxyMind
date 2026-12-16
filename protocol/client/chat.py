@@ -196,6 +196,7 @@ class TurnEventStream(object):
             "presentation_epoch": 1,
             "status": terminal.status,
             "error": terminal.error,
+            "error_details": terminal.error_details.payload() if terminal.error_details else None,
             "last_event_seq": terminal.last_event_seq,
             "completed_at": terminal.completed_at,
             "duration_ms": terminal.duration_ms,

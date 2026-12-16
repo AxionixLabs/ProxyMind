@@ -60,6 +60,7 @@ from protocol.client.turn_control import (
     steer_turn as _steer_turn,
 )
 from protocol.schema.turn_inputs import TurnInput as _WireTurnInput
+from protocol.schema.turn_lifecycle import TurnCompletedSnapshot as _WireTerminalSnapshot
 from protocol.schema.tool_approval import ToolApprovalSnapshot as _WireApprovalSnapshot
 from .items import CanonicalItemReducer
 from .review_request import (
@@ -639,18 +640,7 @@ class MindChatProtocolClient:
         receipt = TurnReconcileReceipt(
             turn_id=response.turn_id,
             turn_exists=response.turn_exists,
-            terminal=(
-                TurnCompletedSnapshot(
-                    turn_id=response.terminal.turn_id,
-                    status=response.terminal.status,
-                    error=response.terminal.error,
-                    last_event_seq=response.terminal.last_event_seq,
-                    completed_at=response.terminal.completed_at,
-                    duration_ms=response.terminal.duration_ms,
-                )
-                if response.terminal is not None
-                else None
-            ),
+            terminal=_terminal_snapshot(response.terminal),
             committed_ids=tuple(response.committed_ids),
             pending_ids=tuple(response.pending_ids),
             retry_ids=tuple(response.retry_ids),
@@ -703,18 +693,7 @@ class MindChatProtocolClient:
             turn_id=response.turn_id,
             run_id=response.run_id,
             status=response.status,
-            terminal=(
-                TurnCompletedSnapshot(
-                    turn_id=response.terminal.turn_id,
-                    status=response.terminal.status,
-                    error=response.terminal.error,
-                    last_event_seq=response.terminal.last_event_seq,
-                    completed_at=response.terminal.completed_at,
-                    duration_ms=response.terminal.duration_ms,
-                )
-                if response.terminal is not None
-                else None
-            ),
+            terminal=_terminal_snapshot(response.terminal),
             attempt=response.attempt,
             version=response.version,
             last_event_seq=response.last_event_seq,
@@ -1019,6 +998,21 @@ class MindChatProtocolClient:
                 "effect_reconciliation_error",
                 str(error) or "effect reconciliation failed",
             ) from error
+
+
+def _terminal_snapshot(terminal: _WireTerminalSnapshot | None) -> TurnCompletedSnapshot | None:
+    """将状态查询和输入对账的权威终态转换为同一份应用快照。"""
+    if terminal is None:
+        return None
+    return TurnCompletedSnapshot(
+        turn_id=terminal.turn_id,
+        status=terminal.status,
+        error=terminal.error,
+        error_details=terminal.error_details.payload() if terminal.error_details else None,
+        last_event_seq=terminal.last_event_seq,
+        completed_at=terminal.completed_at,
+        duration_ms=terminal.duration_ms,
+    )
 
 
 def _turn_control_command_error(

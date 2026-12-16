@@ -22,8 +22,10 @@ from protocol.schema.stream_events import (
     StreamGapEvent,
     TextDeltaEvent,
     TurnCompletedEvent,
+    TurnRetryingEvent,
 )
 from protocol.schema.tool_approval import ToolApprovalSnapshot
+from protocol.schema.turn_lifecycle import parse_turn_completed_snapshot
 
 
 def _recovery_recorder(events: list[tuple[str, int]]):
@@ -133,6 +135,59 @@ async def _collect(stream):
     return [event async for event in stream]
 
 
+def test_terminal_snapshot_restores_failure_metadata_without_parsing_message():
+    snapshot = {
+        "type": "turn.completed", "turn_id": "turn_1", "status": "failed",
+        "last_event_seq": 7, "completed_at": 42.0, "duration_ms": 77, "error": "Limited",
+        "error_details": {"type": "billing_error", "source": "provider", "status_code": 400,
+                          "provider_code": "Arrearage", "retryable": False},
+    }
+    terminal = parse_turn_completed_snapshot(snapshot, expected_turn_id="turn_1")
+    restored = chat.TurnEventStream._terminal_payload(
+        SimpleNamespace(terminal=terminal),
+        attach_target={"cid": "cid_1", "sid": "sid_1"},
+    )
+    assert restored["error_details"] == snapshot["error_details"]
+    event = chat.parse_stream_event(restored)
+    assert event.error_type == "billing_error"
+    assert event.status_code == 400
+    assert event.provider_code == "Arrearage"
+    assert event.retryable is False
+    assert event.error == "Limited"
+
+
+@pytest.mark.parametrize("changes", [
+    {"retryable": 1}, {"status_code": True}, {"status_code": 600},
+    {"provider_code": "raw data"}, {"extra": "private"}, {"source": ""},
+    {"status_code": 400.0}, {"type": "non identifier"},
+])
+def test_invalid_error_details_rejected_on_live_and_recovery_paths(changes):
+    snapshot = {
+        "type": "turn.completed", "turn_id": "turn_1", "status": "failed",
+        "last_event_seq": 7, "completed_at": 42.0, "error": "Limited",
+        "error_details": {"type": "billing_error", "source": "provider", "status_code": 400,
+                          "provider_code": "Arrearage", "retryable": False, **changes},
+    }
+    with pytest.raises(ValueError, match="error_details"):
+        parse_turn_completed_snapshot(snapshot, expected_turn_id="turn_1")
+    with pytest.raises(ValueError, match="error_details"):
+        chat.parse_stream_event({**snapshot, "event_seq": 7})
+
+
+@pytest.mark.parametrize("status", ["completed", "interrupted", "cancelled"])
+def test_error_details_are_exclusive_to_failure(status):
+    snapshot = {
+        "type": "turn.completed", "turn_id": "turn_1", "status": status,
+        "last_event_seq": 7, "completed_at": 42.0, "error": None,
+        "error_details": {"type": "stream_error", "source": "provider", "status_code": None,
+                          "provider_code": None, "retryable": True},
+    }
+    with pytest.raises(ValueError, match="error_details"):
+        parse_turn_completed_snapshot(snapshot, expected_turn_id="turn_1")
+    with pytest.raises(ValueError, match="error_details"):
+        chat.parse_stream_event({**snapshot, "event_seq": 7})
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("usage_turn_id", ["turn_1", ""])
 async def test_context_usage_shares_stream_identity_and_confirmation_cursor(monkeypatch, usage_turn_id) -> None:
@@ -164,6 +219,38 @@ async def test_context_usage_shares_stream_identity_and_confirmation_cursor(monk
     assert events[0].snapshot.model_context_window == 100_000
     assert isinstance(events[1], TurnCompletedEvent)
     assert stream.last_event_seq == 4
+    assert stream.end_reason == "settled"
+    assert transport.closed
+
+
+@pytest.mark.anyio
+async def test_connection_wait_keeps_stream_open_through_bounded_retry_and_terminal(monkeypatch) -> None:
+    async def payloads():
+        for seq, kind, code, limit in (
+            (1, "connection", "connection_failed", None),
+            (2, "stream", "server_error", 3),
+        ):
+            yield {
+                "type": "turn.retrying", "turn_id": "turn_1", "event_seq": seq,
+                "round": 1, "attempt": seq + 1, "max_attempts": limit,
+                "retry_in_ms": 5000, "reason": code, "error_type": code,
+                "error": {"type": code, "source": "provider", "retryable": True, "retry_kind": kind},
+            }
+        yield {
+            "type": "turn.completed", "turn_id": "turn_1", "event_seq": 3,
+            "status": "failed", "error": "Model provider account has insufficient balance. [Arrearage]",
+        }
+
+    transport = _install_stream(monkeypatch, payloads())
+    stream = chat.stream_chat({}, "hello", [])
+    waiting, retrying, terminal = await _collect(stream)
+    assert isinstance(waiting, TurnRetryingEvent)
+    assert waiting.max_attempts is None and waiting.retryable is True
+    assert isinstance(retrying, TurnRetryingEvent)
+    assert retrying.attempt == retrying.max_attempts == 3
+    assert isinstance(terminal, TurnCompletedEvent)
+    assert terminal.status == "failed" and terminal.error.endswith("[Arrearage]")
+    assert stream.last_event_seq == 3
     assert stream.end_reason == "settled"
     assert transport.closed
 
@@ -467,6 +554,7 @@ async def test_internal_gap_waits_for_terminal_snapshot(monkeypatch) -> None:
             last_event_seq=4,
             completed_at=1.0,
             duration_ms=4_000,
+            error_details=None,
         ),
     )))
     event_stream = chat.stream_chat(
@@ -695,6 +783,7 @@ async def test_recovery_probe_observes_terminal_without_silence_timeout(
         last_event_seq=2,
         completed_at=10.0,
         duration_ms=2_000,
+        error_details=None,
     )
     _install_reconnect_stream(monkeypatch, streaming)
     status_probe = AsyncMock(return_value=SimpleNamespace(
@@ -741,6 +830,7 @@ async def test_control_probe_closes_existing_transport_retry(
         last_event_seq=2,
         completed_at=10.0,
         duration_ms=2_000,
+        error_details=None,
     )
     _install_reconnect_stream(monkeypatch, Mock())
     monkeypatch.setattr(
@@ -802,6 +892,7 @@ async def test_control_probe_waits_for_terminal_after_active_snapshot(
         last_event_seq=2,
         completed_at=10.0,
         duration_ms=2_000,
+        error_details=None,
     )
     settled = SimpleNamespace(last_event_seq=2, terminal=terminal)
     _install_reconnect_stream(monkeypatch, streaming)
@@ -863,6 +954,7 @@ async def test_control_settlement_reprobes_while_source_events_continue(
         last_event_seq=9,
         completed_at=10.0,
         duration_ms=9_000,
+        error_details=None,
     )
     active = SimpleNamespace(last_event_seq=1, terminal=None)
     settled = SimpleNamespace(last_event_seq=9, terminal=terminal)
@@ -935,6 +1027,7 @@ async def test_control_probe_replays_unseen_events_before_terminal(
         last_event_seq=7,
         completed_at=10.0,
         duration_ms=7_000,
+        error_details=None,
     )
     _install_reconnect_stream(monkeypatch, streaming)
     status_probe = AsyncMock(return_value=SimpleNamespace(
@@ -1229,6 +1322,7 @@ async def test_ping_cannot_mask_a_missing_terminal_event(monkeypatch) -> None:
         last_event_seq=1,
         completed_at=10.0,
         duration_ms=1_000,
+        error_details=None,
     )
     _install_reconnect_stream(monkeypatch, streaming)
     monkeypatch.setattr(chat, "STREAM_PAYLOAD_SILENCE_TIMEOUT_SEC", 0.01)
@@ -2140,6 +2234,7 @@ async def test_control_probe_interrupts_snapshot_retry_backoff(monkeypatch) -> N
             last_event_seq=2,
             completed_at=12.5,
             duration_ms=2_500,
+            error_details=None,
         ),
     )
     _install_reconnect_stream(monkeypatch, streaming)

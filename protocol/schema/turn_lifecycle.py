@@ -2,6 +2,7 @@
 # Notes: ==== Mind™ ====
 
 import math
+import re
 import typing
 from dataclasses import dataclass
 
@@ -37,8 +38,59 @@ _TURN_COMPLETED_REQUIRED_FIELDS: typing.Final[frozenset[str]] = frozenset({
     "completed_at",
 })
 _TURN_COMPLETED_FIELDS: typing.Final[frozenset[str]] = (
-    _TURN_COMPLETED_REQUIRED_FIELDS | {"duration_ms"}
+    _TURN_COMPLETED_REQUIRED_FIELDS | {"duration_ms", "error_details"}
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TurnErrorDetails:
+    """保存失败终态跨实时流、查询及重连共享的结构化分类。"""
+
+    type: str
+    source: str
+    provider_code: str | None
+    status_code: int | None
+    retryable: bool
+
+    def payload(self) -> dict[str, str | int | bool | None]:
+        """重建终态快照中的公开错误字段。"""
+        return {
+            "type": self.type,
+            "source": self.source,
+            "provider_code": self.provider_code,
+            "status_code": self.status_code,
+            "retryable": self.retryable,
+        }
+
+
+def parse_turn_error_details(
+    value: JsonValue, status: TurnCompletedStatus,
+) -> TurnErrorDetails | None:
+    """校验错误详情的归属、字段集合和取值范围。"""
+    if value is None:
+        return None
+    if status != "failed" or not isinstance(value, dict) or set(value) != {
+        "type", "source", "provider_code", "status_code", "retryable",
+    }:
+        raise ValueError("turn.completed error_details is invalid")
+    category = value["type"]
+    source = value["source"]
+    code = value["provider_code"]
+    http_status = value["status_code"]
+    retryable = value["retryable"]
+    if (
+        not isinstance(category, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,127}", category)
+        or not isinstance(source, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", source)
+        or code is not None and (
+            not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", code)
+        )
+        or http_status is not None and (
+            isinstance(http_status, bool) or not isinstance(http_status, int) or not 100 <= http_status <= 599
+        )
+        or not isinstance(retryable, bool)
+    ):
+        raise ValueError("turn.completed error_details is invalid")
+    return TurnErrorDetails(category, source, code, http_status, retryable)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +103,7 @@ class TurnCompletedSnapshot:
     last_event_seq: int
     completed_at: float
     duration_ms: int | None = None
+    error_details: TurnErrorDetails | None = None
 
 
 def parse_turn_runtime_status(value: JsonValue) -> TurnRuntimeStatus:
@@ -157,6 +210,7 @@ def parse_turn_completed_snapshot(
         last_event_seq=event_seq,
         completed_at=float(completed_at),
         duration_ms=duration_ms,
+        error_details=parse_turn_error_details(value.get("error_details"), status),
     )
 
 

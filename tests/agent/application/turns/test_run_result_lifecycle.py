@@ -1283,6 +1283,23 @@ async def test_output_open_failure_does_not_enter_closed_activity_surface(
 
 
 @pytest.mark.anyio
+async def test_provider_failure_retains_non_retryable_classification(monkeypatch) -> None:
+    result, host = await _run_stream(monkeypatch, [{
+        "type": "turn.completed", "status": "failed", "error": "Limited",
+        "error_details": {"type": "billing_error", "source": "provider", "status_code": 400,
+                          "provider_code": "Arrearage", "retryable": False},
+    }])
+    assert result.status == "failed"
+    assert result.error_code == "billing_error"
+    assert result.error_details == {
+        "provider_code": "Arrearage", "source": "provider", "status_code": 400, "retryable": False,
+    }
+    failure = host.output_session.presentation.items[-1]
+    assert isinstance(failure, FailureView)
+    assert failure.phase == "turn.failed" and failure.error == "Limited"
+
+
+@pytest.mark.anyio
 async def test_provider_retry_replaces_partial_answer_in_same_turn(monkeypatch) -> None:
     """验证 provider 断流后只保留新 attempt 正文并切换重试状态。"""
     result, host = await _run_stream(monkeypatch, [

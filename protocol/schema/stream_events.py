@@ -41,6 +41,7 @@ from protocol.schema.tool_approval import (
 from protocol.schema.turn_lifecycle import (
     TurnCompletedStatus,
     parse_turn_completed_status,
+    parse_turn_error_details,
 )
 
 EffectReplay: typing.TypeAlias = typing.Literal[
@@ -171,6 +172,7 @@ class TurnCompletedEvent(TurnTerminalEvent):
     error: str = ""
     error_type: str = ""
     error_source: str = ""
+    provider_code: str | None = None
     status_code: int | None = None
     retryable: bool | None = None
 
@@ -180,7 +182,7 @@ class TurnRetryingEvent(StreamEvent):
     """描述当前 Turn 内一次可恢复的 provider 流重试。"""
     round: int
     attempt: int
-    max_attempts: int
+    max_attempts: int | None
     retry_in_ms: int
     reason: str = "stream_error"
     supersedes_item_id: str = ""
@@ -690,12 +692,24 @@ def parse_stream_event(
         )
         if attempt < 2:
             raise ValueError("turn.retrying attempt must be greater than one")
-        max_attempts = _required_positive_int(
-            raw.get("max_attempts"),
-            "turn.retrying max_attempts",
-        )
-        if attempt > max_attempts:
-            raise ValueError("turn.retrying attempt exceeds max_attempts")
+        if "max_attempts" not in raw:
+            raise ValueError("turn.retrying max_attempts is required")
+        if raw["max_attempts"] is None:
+            error = raw.get("error")
+            if (
+                not isinstance(error, Mapping)
+                or error.get("retry_kind") != "connection"
+                or error.get("retryable") is not True
+            ):
+                raise ValueError("turn.retrying null max_attempts requires connection recovery")
+            max_attempts = None
+        else:
+            max_attempts = _required_positive_int(
+                raw["max_attempts"],
+                "turn.retrying max_attempts",
+            )
+            if attempt > max_attempts:
+                raise ValueError("turn.retrying attempt exceeds max_attempts")
 
         retry_in_ms = _nonnegative_int(raw.get("retry_in_ms"))
         if retry_in_ms is None:
@@ -1721,42 +1735,6 @@ def _terminal_fields(payload: dict[str, typing.Any]) -> dict[str, typing.Any]:
     }
 
 
-def _failure_fields(payload: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    """读取失败事件中可选的错误分类和传输元数据。"""
-    error = payload.get("error")
-    error_object = error if isinstance(error, Mapping) else {}
-    top_error_type = _text(payload.get("error_type"))
-    nested_error_type = _text(error_object.get("type"))
-    if top_error_type and nested_error_type and top_error_type != nested_error_type:
-        raise ValueError("failure error_type does not match error.type")
-
-    retryable: bool | None = None
-    if "retryable" in error_object:
-        retryable = _required_bool(
-            error_object.get("retryable"),
-            "failure error.retryable",
-        )
-    elif "retryable" in payload:
-        retryable = _required_bool(
-            payload.get("retryable"),
-            "failure retryable",
-        )
-
-    status_code = payload.get("status_code")
-    if status_code is not None:
-        status_code = _required_positive_int(status_code, "failure status_code")
-
-    return {
-        "error_type": top_error_type or nested_error_type,
-        "error_source": (
-            _text(error_object.get("source"))
-            or _text(payload.get("error_source"))
-        ),
-        "status_code": status_code,
-        "retryable": retryable,
-    }
-
-
 def _retry_failure_fields(payload: dict[str, typing.Any]) -> dict[str, typing.Any]:
     """读取并校验新协议中 turn.retrying 的错误信封。"""
     if not any(
@@ -1870,7 +1848,10 @@ def _turn_completed_fields(
 
     status = _turn_completed_status(payload.get("status"))
     error_value = payload.get("error")
-    error = "" if error_value is None else _error_text(error_value)
+    if error_value is not None and not isinstance(error_value, str):
+        raise ValueError("turn.completed error must be a string or null")
+    error = _text(error_value)
+    details = parse_turn_error_details(payload.get("error_details"), status)
     if status == "failed" and not error:
         raise ValueError("turn.completed failed status requires error")
 
@@ -1880,7 +1861,11 @@ def _turn_completed_fields(
         "completed_at": float(completed_at),
         "duration_ms": duration_ms,
         "error": error,
-        **_failure_fields(payload),
+        "error_type": details.type if details else "",
+        "error_source": details.source if details else "",
+        "provider_code": details.provider_code if details else None,
+        "status_code": details.status_code if details else None,
+        "retryable": details.retryable if details else None,
     }
 
 

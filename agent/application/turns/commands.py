@@ -25,7 +25,10 @@ from agent.protocol import (
     RunEvent,
     SubmitReviewCommand,
 )
-from agent.protocol.json_value import ThawedJsonValue
+from agent.protocol.json_value import (
+    ThawedJsonValue,
+    thaw_object,
+)
 from .projections import (
     RunResultProjection,
     project_run_result,
@@ -259,6 +262,10 @@ class TurnApplication(typing.Generic[ResultValue]):
                 "turn_id": terminal.turn_id,
                 "status": terminal.status,
                 "error": terminal.error,
+                "error_details": (
+                    thaw_object(terminal.error_details, field_name="terminal error_details")
+                    if terminal.error_details is not None else None
+                ),
                 "last_event_seq": terminal.last_event_seq,
                 "completed_at": terminal.completed_at,
                 "duration_ms": terminal.duration_ms,

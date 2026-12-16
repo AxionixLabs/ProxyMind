@@ -1,5 +1,6 @@
 import asyncio
 import sqlite3
+import typing
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -572,8 +573,10 @@ async def test_recovery_read_failure_keeps_persisted_queue_closed(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("status", ["interrupted", "failed"])
 async def test_remote_terminal_clears_persisted_and_cached_recovery_gate(
     tmp_path: Path,
+    status: typing.Literal["interrupted", "failed"],
 ) -> None:
     db_path = tmp_path / "runtime.db"
     store = SQLiteRunStore(db_path)
@@ -595,16 +598,21 @@ async def test_remote_terminal_clears_persisted_and_cached_recovery_gate(
         await application.submit(blocked, execute)
 
     protocol_client = AsyncMock()
+    details = {
+        "type": "billing_error", "source": "provider", "provider_code": "Arrearage",
+        "status_code": 400, "retryable": False,
+    } if status == "failed" else None
     protocol_client.get_turn_status.return_value = TurnStatusSnapshot(
         cid="cid_test",
         sid="sid_test",
         turn_id="turn_remote",
         run_id="run_remote",
-        status="interrupted",
+        status=status,
         terminal=TurnCompletedSnapshot(
             turn_id="turn_remote",
-            status="interrupted",
-            error=None,
+            status=status,
+            error="Limited" if details else None,
+            error_details=details,
             last_event_seq=8,
             completed_at=2.0,
         ),
@@ -626,6 +634,9 @@ async def test_remote_terminal_clears_persisted_and_cached_recovery_gate(
     assert recovery.restore_commands == ()
     assert recovery.resolved_run_ids == (command.run_id,)
     assert completed.projection.status == "completed"
+    facts = await store.load_facts(command.run_id, kind="recovery_resolution")
+    assert len(facts) == 1
+    assert facts[0].payload["result_payload"]["error_details"] == details
     protocol_client.get_turn_status.assert_awaited_once_with(
         cid="cid_test",
         sid="sid_test",
