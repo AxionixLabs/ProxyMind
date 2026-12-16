@@ -361,6 +361,10 @@ test("agent ignores access from a closed view and joins its fresh request",async
   await Promise.all([first,next,joined]);
   assert.equal(element("credential").value,"new-test-key");
   assert.equal(requests.length,2);
+  assert.equal(element("key-panel").hidden,true);
+  assert.equal(element("key-toggle").disabled,false);
+  element("key-toggle").onclick();
+  assert.equal(element("key-panel").hidden,false);
   element("reveal").onclick();
   assert.equal(element("credential").type,"text");
   assert.equal(element("reveal").getAttribute("aria-pressed"),"true");
@@ -383,6 +387,12 @@ test("agent ignores access from a closed view and joins its fresh request",async
   writes[2].resolve();
   await Promise.resolve();
   assert.equal(element("copy-key").dataset.copied,"true");
+  element("key-toggle").onclick();
+  assert.equal(element("key-panel").hidden,true);
+  assert.equal(element("credential").type,"password");
+  element("copy-key").onclick();
+  assert.equal(writes.length,3);
+  element("key-toggle").onclick();
   element("copy-key").onclick();
   assert.equal(writes.length,4);
   const manual=agent.refresh(true);
@@ -402,6 +412,7 @@ test("agent ignores access from a closed view and joins its fresh request",async
   await fresh;
   assert.equal(element("refresh").disabled,false);
   assert.equal(element("credential").value,"fresh-test-key");
+  assert.equal(element("key-panel").hidden,true);
   agent.clearAccess();
   writes[3].resolve();
   await Promise.resolve();
