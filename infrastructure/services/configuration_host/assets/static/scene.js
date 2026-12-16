@@ -97,12 +97,11 @@ export function spatialPoint(from,to,elapsed,duration=420){
 }
 // The branch-to-content link uses the current strength when interrupted.
 // A zero target retires the link without retaining any DOM or credentials.
+const linkTiming=Object.freeze({grow:280,retire:220});
 export function contentLink(value,target,elapsed){
-  const step=Math.max(0,elapsed)/(target?280:220);
+  const step=Math.max(0,elapsed)/(target?linkTiming.grow:linkTiming.retire);
   return clamp(value+(target?step:-step),0,1);
 }
-// One link phase grows into the heading and then into a short peripheral
-// seam. Reversing the same phase retires the seam before the connection.
 // Retarget the existing phases, then share one optical budget across
 // incoming and retiring branches. No transition owns the navigation state.
 export function transferBranches(phases,selected,elapsed,reduced=false){
@@ -110,6 +109,7 @@ export function transferBranches(phases,selected,elapsed,reduced=false){
   const energy=next.map(easedGrowth),budget=Math.max(1,energy.reduce((sum,value)=>sum+value,0));
   return next.map((phase,index)=>({phase,weight:energy[index]/budget}));
 }
+// One phase grows the connection and then its peripheral seam.
 export function branchMorphology(progress){
   const u=clamp(progress,0,1);
   return {connection:easedGrowth(u/.64),seam:easedGrowth((u-.64)/.36)};
@@ -125,21 +125,42 @@ export function branchSeam(heading,content,root){
 }
 // Geometry is derived from visible, native content; no duplicate UI or timers.
 const embodimentSelectors=Object.freeze({
-  models:".provider-row .synapse-orb",
   service:".perception-lens",
   tools:".capability",
   agent:".resonance-mark"
 });
+const anchorLimit=Object.freeze({models:3,tools:2,service:1,agent:1});
+const anchorReach=180;
+function visibleAnchor(rect,content){
+  return rect.width>0&&rect.height>0&&rect.left>=content.left-1&&rect.right<=content.right+1&&
+    rect.top>=content.top&&rect.bottom<=content.bottom&&rect.top<=content.top+anchorReach;
+}
+// Model rows are maintained in document/grid order by preferences.js.
+// Seek to the visible interval, then stop after the leading optical anchors.
+export function measureModelAnchors(rows,content){
+  if(!content?.width||!content.height)return [];
+  let lo=0,hi=rows.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(rows[mid].getBoundingClientRect().bottom<=content.top)lo=mid+1;else hi=mid;
+  }
+  const targets=[];
+  const limit=Math.min(content.bottom,content.top+anchorReach);
+  for(let i=lo;i<rows.length&&targets.length<anchorLimit.models;i++){
+    const row=rows[i],rect=row.getBoundingClientRect();
+    if(rect.top>limit)break;
+    const anchor=row.querySelector(".synapse-orb")?.getBoundingClientRect();
+    if(anchor&&visibleAnchor(anchor,content))targets.push(anchor);
+  }
+  return targets;
+}
 export function branchEmbodiment(domain,heading,content,root,targets=[]){
   const base=branchSeam(heading,content,root);
   if(!base)return null;
-  const start=base[0],left=content.left-root.left,top=content.top-root.top;
+  const start=base[0],left=content.left-root.left;
   const bottom=Math.min(content.bottom-root.top,root.height)-5;
-  const visible=targets.filter(rect=>rect.width>0&&rect.height>0&&
-    rect.left>=content.left-1&&rect.right<=content.right+1&&
-    rect.top>=content.top&&rect.bottom<=content.bottom&&
-    rect.bottom-root.top<=bottom+5&&rect.top-root.top<=top+180)
-    .sort((a,b)=>a.top-b.top).slice(0,domain==="models"?3:domain==="tools"?2:1);
+  const visible=targets.filter(rect=>visibleAnchor(rect,content)&&rect.bottom-root.top<=bottom+5)
+    .sort((a,b)=>a.top-b.top).slice(0,anchorLimit[domain]??1);
   if(!visible.length)return {trunk:base,sprouts:[]};
   const center=rect=>point(rect.left-root.left+rect.width/2,rect.top-root.top+rect.height/2);
   if(domain==="service"||domain==="agent"){
@@ -205,7 +226,7 @@ export function readingRegion(heading,content){
 export function dissolutionGrowth(value,awake,phases,elapsed,reduced=false){
   if(reduced)return Number(awake);
   const dt=Math.max(0,elapsed);
-  return branchGrowth(value,awake,awake?dt:Math.max(0,dt-220*Math.max(0,...phases)));
+  return branchGrowth(value,awake,awake?dt:Math.max(0,dt-linkTiming.retire*Math.max(0,...phases)));
 }
 function settleScalar(value,target,weight){
   const next=lerp(value,target,weight);
@@ -592,7 +613,9 @@ export function createScene(root,nodes,isBlank) {
     const branch=branches.find(b=>b.node===selected);
     if(branch&&heading?.width){
       branch.linkEnd=point(heading.left-r.left+2.5,heading.top+heading.height/2-r.top);
-      const targets=[...section.querySelectorAll(embodimentSelectors[branch.domain])].map(node=>node.getBoundingClientRect());
+      const targets=branch.domain==="models"
+        ?measureModelAnchors(section.querySelectorAll(".provider-row"),content)
+        :[...section.querySelectorAll(embodimentSelectors[branch.domain])].map(node=>node.getBoundingClientRect());
       branch.seam=branchEmbodiment(branch.domain,heading,content,r,targets);
     }
     if(region){
@@ -679,13 +702,19 @@ export function createScene(root,nodes,isBlank) {
     node.addEventListener("blur",()=>{if(keyboardFocus===node)keyboardFocus=null;interact();});
   });
   const observer=new ResizeObserver(invalidateGeometry);observer.observe(root);observer.observe(root.querySelector(".thought-field"));observer.observe(core);anchors.forEach(node=>observer.observe(node));
-  root.querySelectorAll(".branch-content").forEach(node=>{
+  const contents=root.querySelectorAll(".branch-content");
+  contents.forEach(node=>{
     observer.observe(node);
-    node.addEventListener("scroll",invalidateGeometry,{passive:true});
+    node.addEventListener("scroll",()=>{
+      if(selected&&document.getElementById(selected.dataset.domain)?.contains(node))invalidateGeometry();
+    },{passive:true});
   });
   // Child layout may change while the scroll viewport retains its size.
-  const contentObserver=new MutationObserver(invalidateGeometry);
-  root.querySelectorAll(".branch-content").forEach(node=>contentObserver.observe(node,{childList:true,subtree:true,attributes:true,attributeFilter:["hidden","open"]}));
+  const contentObserver=new MutationObserver(records=>{
+    const section=selected&&document.getElementById(selected.dataset.domain);
+    if(section&&records.some(record=>section.contains(record.target)))invalidateGeometry();
+  });
+  contents.forEach(node=>contentObserver.observe(node,{childList:true,subtree:true,attributes:true,attributeFilter:["hidden","open"]}));
   const stateObserver=new MutationObserver(records=>{
     if(records.some(record=>record.attributeName==="data-feedback")){
       feedback=root.dataset.feedback;
@@ -723,7 +752,7 @@ export function createScene(root,nodes,isBlank) {
     if(!awake&&keyboardFocus!==core)keyboardFocus=null;
     activityAt=performance.now();
     const layoutChanged=Boolean(previous)!==Boolean(selected)||Boolean(layoutMotion);
-    if(!reduced.matches&&from&&layoutChanged&&wasAwake){
+    if(!reduced.matches&&from&&layoutChanged&&(wasAwake||layoutMotion)){
       layoutMotion={from,at:activityAt};
       root.setAttribute("data-layout-moving","");
     }else{

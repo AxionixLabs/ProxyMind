@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange,senseTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, dissolutionGrowth, transferBranches, branchMorphology, branchSeam, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, dissolutionGrowth, transferBranches, branchMorphology, branchSeam, measureModelAnchors, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -910,4 +910,22 @@ test("dissolution retires content before outer currents at different frame caden
     assert.deepEqual(phases,[0,0,0,0]);
     assert.ok(elapsed>=580-1e-8&&elapsed<=580+2*dt);
   }
+});
+
+test("model embodiment measures only the leading visible anchors in a large list",()=>{
+  let rowsRead=0,anchorsRead=0;
+  const rect=(x,y,w,h)=>({left:x,top:y,width:w,height:h,right:x+w,bottom:y+h});
+  const rows=Array.from({length:10000},(_,i)=>({
+    getBoundingClientRect(){rowsRead++;return rect(20,i*66,600,66);},
+    querySelector(){return {getBoundingClientRect(){anchorsRead++;return rect(28,i*66+17,32,32);}};}
+  }));
+  const content=rect(15,66000+12,640,500);
+  const measured=measureModelAnchors(rows,content);
+  assert.equal(measured.length,3);
+  assert.equal(measured[0].top,66017);
+  assert.equal(measured[2].top,66149);
+  assert.ok(rowsRead<24&&anchorsRead===3);
+  assert.deepEqual(measureModelAnchors(rows,{...content,height:0}),[]);
+  const end=measureModelAnchors(rows,rect(15,660001,640,500));
+  assert.deepEqual(end,[]);
 });
