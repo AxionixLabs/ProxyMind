@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
 const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
@@ -141,4 +141,18 @@ test("ocean resolution respects the pixel budget",()=>{
     assert.ok(Math.abs(x/y-w/h)<.03);
     assert.ok(x<=w&&y<=h);
   }
+});
+
+test("current field is continuous, bounded and changes over time",()=>{
+  for(const awake of [0,.5,1]){
+    for(let x=-2;x<=2;x+=.2)for(let y=-1;y<=1;y+=.2){
+      const p=currentPoint(x,y,12,0,0,awake);
+      const q=currentPoint(x+.0001,y,12,0,0,awake);
+      assert.ok(Number.isFinite(p.x)&&Number.isFinite(p.y));
+      assert.ok(Math.hypot(p.x-x,p.y-y)<.5);
+      assert.ok(Math.hypot(p.x-q.x,p.y-q.y)<.001);
+      assert.ok(currentEnvelope(p.x,p.y)>=.48&&currentEnvelope(p.x,p.y)<=1);
+    }
+  }
+  assert.notDeepEqual(currentPoint(.1,.2,0,0,0,1),currentPoint(.1,.2,10,0,0,1));
 });

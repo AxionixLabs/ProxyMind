@@ -18,6 +18,20 @@ export function oceanResolution(width,height,dpr=1){
   const scale=Math.min(Math.max(.5,dpr)*.8,1,Math.sqrt(480000/Math.max(1,width*height)));
   return [Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale))];
 }
+// Analytic flow map: no persistent simulation textures, no extra animation clock.
+export function currentPoint(x,y,time,coreX,coreY,awake){
+  const t=time*.105;
+  const dx=x-coreX,dy=y-coreY;
+  const turn=Math.exp(-(dx*dx+dy*dy)/.19)*(.18+.24*awake);
+  const a=x-dy*turn,b=y+dx*turn;
+  return {
+    x:a+.055*Math.sin(b*5.2+t)+.025*Math.sin(a*9.1-b*3.4-t*.71),
+    y:b+.12*Math.sin(a*3.2+t*.73)+.045*Math.sin(a*7.4+b*2.1-t*.51)
+  };
+}
+export function currentEnvelope(x,y){
+  return .48+.52*Math.pow(.5+.5*Math.sin(x*3.7+y*2.3),2);
+}
 const vertex=`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0.0,1.0);}`;
 const fragment=`#version 300 es
@@ -28,19 +42,28 @@ uniform vec4 u_waves[4];
 uniform float u_time,u_awake,u_presence,u_focused;
 uniform vec3 u_deep,u_water,u_light;
 float envelope(float x,float s){return exp(-x*x/s);}
+vec2 currentPoint(vec2 p,vec2 core,float time,float awake){
+  float t=time*.105;
+  vec2 d=p-core;
+  float turn=exp(-dot(d,d)/.19)*(.18+.24*awake);
+  vec2 a=p+vec2(-d.y,d.x)*turn;
+  return a+vec2(.055*sin(a.y*5.2+t)+.025*sin(a.x*9.1-a.y*3.4-t*.71),
+                .12*sin(a.x*3.2+t*.73)+.045*sin(a.x*7.4+a.y*2.1-t*.51));
+}
+float currentEnvelope(vec2 q){
+  return .48+.52*pow(.5+.5*sin(q.x*3.7+q.y*2.3),2.0);
+}
 void main(){
   vec2 uv=vec2(gl_FragCoord.x/u_resolution.x,1.0-gl_FragCoord.y/u_resolution.y);
   vec2 p=(uv-.5)*u_aspect;
   vec2 core=(u_core-.5)*u_aspect;
   vec2 ptr=(u_pointer-.5)*u_aspect;
   vec2 q=p;
-  float t=u_time*.13;
+  float t=u_time*.105;
   vec2 d=p-ptr;
   float pd=length(d);
   q+=d*envelope(pd,.024)*(.72*u_presence);
-  vec2 c=p-core;
-  float r=length(c);
-  q+=vec2(-c.y,c.x)*envelope(r,.14)*(.22+.24*u_awake);
+  float r=length(p-core);
   float ripple=0.0;
   for(int i=0;i<4;i++){
     vec4 w=u_waves[i];
@@ -50,18 +73,21 @@ void main(){
     ripple+=a*sin(front*32.0);
     q+=wd/max(dist,.015)*a*.045;
   }
-  float phase=q.y*6.8+q.x*2.1+1.05*sin(q.x*4.6+t)+.54*sin(q.x*9.2-q.y*3.2-t*.8);
-  phase+=.45*sin(q.y*5.8+q.x*3.1+t*.7);
-  float broad=pow(clamp(.5+.5*sin(phase-t),0.0,1.0),3.2);
-  float fine=pow(clamp(.5+.5*sin(phase*5.0+.42*sin(q.x*13.0+t*1.5)),0.0,1.0),14.0);
-  float second=pow(clamp(.5+.5*sin(q.x*9.0-q.y*3.5+1.4*sin(phase)+t*.7),0.0,1.0),10.0);
-  float light=broad*.13+fine*(.025+.065*broad)+second*.023;
-  float clearing=1.0-.77*u_focused*envelope(length((uv-u_focus)*vec2(.8,1.0)),.105);
-  float edge=1.0-.50*smoothstep(.28,1.05,length(p));
-  float halo=envelope(r,.11)*(.055+.06*u_awake);
-  vec3 color=u_deep+u_water*(.23+broad*.17+halo);
-  color+=u_light*clamp((light+max(0.0,ripple)*.07)*clearing*edge,0.0,.24);
-  color*=.83+.17*edge;
+  q=currentPoint(q,core,u_time,u_awake);
+  float phase=q.y*9.4+q.x*2.8+1.05*sin(q.x*4.6+t)+.54*sin(q.x*9.2-q.y*3.2-t*.8);
+  float phase2=q.y*17.0-q.x*4.7+.85*sin(q.x*6.1+q.y*2.8+t*.61);
+  float sheet=pow(clamp(.5+.5*sin(phase-t),0.0,1.0),2.7);
+  float crest=pow(clamp(.5+.5*sin(phase*3.4+.42*sin(q.x*13.0+t*1.5)),0.0,1.0),12.0);
+  float crossing=pow(clamp(.5+.5*sin(phase2),0.0,1.0),9.0);
+  float foam=pow(clamp(.5+.5*sin(phase*9.2+phase2*.7),0.0,1.0),20.0);
+  float variation=currentEnvelope(q);
+  float clearing=1.0-.84*u_focused*envelope(length((uv-u_focus)*vec2(.83,1.0)),.075);
+  float edge=1.0-.64*smoothstep(.32,1.22,length(p));
+  float halo=envelope(r,.095)*(.055+.07*u_awake);
+  float light=(sheet*.10+crest*(.025+.09*sheet)+crossing*.025+foam*crest*.045)*variation;
+  vec3 color=u_deep+u_water*(.19+sheet*.18*variation+halo);
+  color+=u_light*clamp((light+max(0.0,ripple)*.065)*clearing*edge,0.0,.26);
+  color*=.81+.19*edge;
   frag=vec4(color,1.0);
 }`;
 function compile(gl,type,source){
@@ -96,7 +122,9 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
       if(!program)throw Error("Ocean program unavailable");
       gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);
       if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
-      vao=gl.createVertexArray();gl.bindVertexArray(vao);gl.useProgram(program);
+      vao=gl.createVertexArray();
+      if(!vao)throw Error("Ocean vertex array unavailable");
+      gl.bindVertexArray(vao);gl.useProgram(program);
       uniforms=Object.fromEntries(["resolution","aspect","core","pointer","focus","waves[0]","time","awake","presence","focused","deep","water","light"].map(name=>[name,gl.getUniformLocation(program,"u_"+name)]));
       for(const [name,value] of Object.entries(colorUniforms))gl.uniform3fv(uniforms[name],value);
       ready=true;setMode("webgl2");
@@ -119,7 +147,9 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     }
   }
   function render(frame){
-    if(!ready||gl.isContextLost())return false;
+    if(!ready)return false;
+    if(gl.isContextLost()){ready=false;setMode("canvas2d");return false;}
+    if(!size[0]||!size[1])return false;
     const {width,height,time,core,pointer,presence,focus,focused,awake,waves}=frame;
     const short=Math.max(1,Math.min(width,height));
     gl.viewport(0,0,...size);gl.useProgram(program);gl.bindVertexArray(vao);
@@ -134,38 +164,51 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
   }
   return {resize,render};
 }
-// No second clock or timer: a bounded Canvas current field is the fallback.
+// Canvas fallback follows the same flow map, with a bounded mesh of translucent
+// ribbons and narrow broken crests. No image buffers or per-frame textures.
 export function drawOceanFallback(ctx,frame,colors){
-  const {width:w,height:h,time,core,pointer,presence,focus,focused,waves}=frame;
-  const s=Math.max(1,Math.min(w,h)),t=time*.13;
-  ctx.save();
+  const {width:w,height:h,time,core,pointer,presence,focus,focused,waves,awake}=frame;
+  const s=Math.max(1,Math.min(w,h)),cx=(core.x-w/2)/s,cy=(core.y-h/2)/s;
   const light=colors.oceanLight;
-  for(let i=0;i<24;i++){
-    const base=(i/23-.08)*h*1.16;
-    ctx.beginPath();
-    for(let j=0;j<=64;j++){
-      const x=j/64*w;
-      let y=base+Math.sin(x/s*3.6+t+i*.11)*s*.10+Math.sin(x/s*8.1-t*.7+i*.22)*s*.026;
+  const rows=w<620?20:30,steps=w<620?32:52;
+  ctx.save();
+  ctx.lineCap="round";ctx.lineJoin="round";
+  for(let i=0;i<rows;i++){
+    const y0=(i/(rows-1)-.5)*h/s*1.34;
+    const positions=[];
+    for(let j=0;j<=steps;j++){
+      const x0=(j/steps-.5)*w/s*1.14;
+      let x=x0*s+w/2,y=y0*s+h/2;
       const dx=x-pointer.x,dy=y-pointer.y;
-      y+=dy*Math.exp(-(dx*dx+dy*dy)/(s*s*.024))*.72*presence;
+      const influence=Math.exp(-(dx*dx+dy*dy)/(s*s*.024))*.58*presence;
+      x+=dx*influence;y+=dy*influence;
       for(const wave of waves){
-        const d=Math.hypot(x-wave.x,y-wave.y)/s-wave.age*.49;
-        y+=Math.sin(d*32)*Math.exp(-d*d/.012-wave.age*1.5)*wave.amplitude*s*.025;
+        const wx=x-wave.x,wy=y-wave.y,dist=Math.max(1,Math.hypot(wx,wy));
+        const d=dist/s-wave.age*.49;
+        const a=Math.sin(d*32)*Math.exp(-d*d/.012-wave.age*1.5)*wave.amplitude*s*.027;
+        x+=wx/dist*a;y+=wy/dist*a;
       }
-      if(j===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+      const p=currentPoint((x-w/2)/s,(y-h/2)/s,time,cx,cy,awake);
+      const px=p.x*s+w/2,py=p.y*s+h/2;
+      const quiet=1-.84*focused*Math.exp(-(((px-focus.x)/w*.83)**2+((py-focus.y)/h)**2)/.075);
+      const fade=Math.sin(Math.PI*j/steps)**.7;
+      positions.push({x:px,y:py,a:quiet*fade*currentEnvelope(p.x,p.y)});
     }
-    const gradient=ctx.createLinearGradient(0,0,w,0);
-    gradient.addColorStop(0,"rgba("+light+",.015)");
-    const crest=clamp(.5+.2*Math.sin(i*.7+t),.05,.95);
-    const quiet=focused&&Math.abs(crest-focus.x/w)<.4;
-    gradient.addColorStop(crest,"rgba("+light+","+(quiet?.025:.09)+")");
-    gradient.addColorStop(1,"rgba("+light+",.012)");
-    ctx.strokeStyle=gradient;
-    if(i%5===0){ctx.globalAlpha=.24;ctx.lineWidth=s*.022;ctx.stroke();ctx.globalAlpha=1;}
-    ctx.lineWidth=i%5===0?1.6:.75;ctx.stroke();
+    // Piecewise alpha yields quiet reading space even when a ribbon crosses it.
+    for(let j=1;j<positions.length;j++){
+      const a=positions[j-1],b=positions[j],opacity=(a.a+b.a)/2;
+      if(opacity<.008)continue;
+      ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);
+      if(i%4===0){
+        ctx.strokeStyle="rgba("+light+","+(opacity*.024)+")";
+        ctx.lineWidth=s*.032;ctx.stroke();
+      }
+      ctx.strokeStyle="rgba("+light+","+(opacity*(i%4===0?.14:.048))+")";
+      ctx.lineWidth=i%4===0?1.25:.65;ctx.stroke();
+    }
   }
-  const g=ctx.createRadialGradient(core.x,core.y,0,core.x,core.y,s*.36);
-  g.addColorStop(0,"rgba("+colors.oceanWater+",.22)");
+  const g=ctx.createRadialGradient(core.x,core.y,0,core.x,core.y,s*.38);
+  g.addColorStop(0,"rgba("+colors.oceanWater+",.21)");
   g.addColorStop(1,"rgba("+colors.oceanWater+",0)");
   ctx.fillStyle=g;ctx.fillRect(0,0,w,h);ctx.restore();
 }
