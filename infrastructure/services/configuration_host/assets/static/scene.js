@@ -35,12 +35,17 @@ export function spatialPoint(from,to,elapsed,duration=420){
   const t=easedGrowth(duration>0?elapsed/duration:1);
   return point(lerp(from.x,to.x,t),lerp(from.y,to.y,t));
 }
-// A single bounded growth value drives all four neural branches.
+// A single bounded growth value drives all four tidal branches.
 export function branchGrowth(value, awake, elapsedMs) {
   const step=Math.max(0,elapsedMs)/360;
   return clamp(value+(awake?step:-step),0,1);
 }
 
+// Continuous layout and active gestures get priority; a settled editor does
+// not need a full-speed ocean. The one scene clock owns all render cadence.
+export function sceneInterval({moving=false,gesturing=false,active=false,focused=false}={}){
+  return moving?16:gesturing?24:active?32:focused?66:83;
+}
 export function createScene(root,nodes) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
@@ -51,24 +56,26 @@ export function createScene(root,nodes) {
   const tide=createTide(),input=createTidalInput(),life=createOceanLife();
   let ocean;
   // Context restoration and loss invalidate only the optical layer.
-  ocean=createOcean(document.getElementById("ocean"),root,optics,()=>{if(ocean)interact();});
+  ocean=createOcean(document.getElementById("ocean"),root,optics,()=>{if(ocean)invalidateOptics();});
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
   const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,position:point(0,0),offset:point(0,0)}));
-  let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null;
+  let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null,keyboardFocus=null;
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, extension=null, awake=false;
   let focusRegion=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
   let sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
   const zero=()=>point(0,0);
+  const highlighted=node=>hover===node||keyboardFocus===node;
+  let gestureActive=false;
   function captureLayout(){
     const r=root.getBoundingClientRect();
     return {core:center(core,r),nodes:branches.map(branch=>center(branch.node,r))};
   }
   function translateMark(node,offset){
-    if(offset.x===0&&offset.y===0)node.style.removeProperty("translate");
-    else node.style.translate=offset.x+"px "+offset.y+"px";
+    const value=offset.x===0&&offset.y===0?"":offset.x+"px "+offset.y+"px";
+    if(node.style.translate!==value)node.style.translate=value;
   }
   function layoutAt(now){
     if(!layoutMotion)return {core:origin,nodes:branches.map(b=>b.position)};
@@ -81,7 +88,6 @@ export function createScene(root,nodes) {
     if(done){layoutMotion=null;root.removeAttribute("data-layout-moving");}
     return next;
   }
-  life.reset(performance.now());
   const center=(node,b)=>{
     const mark=node.querySelector(".thought-mark, .core-mark")||node;
     const a=mark.getBoundingClientRect();
@@ -164,10 +170,11 @@ export function createScene(root,nodes) {
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
     const gesture=input.sample(now,frameElapsed);
     const {pointer,presence}=gesture;
+    gestureActive=gesture.charge>.02||Math.hypot(gesture.motion.x,gesture.motion.y)>.025;
     focused=lerp(focused,selected?1:0,weight);
     confluence.x=lerp(confluence.x,confluenceTarget.x,weight);
     confluence.y=lerp(confluence.y,confluenceTarget.y,weight);
-    coreFocus=lerp(coreFocus,hover===core?1:0,weight);
+    coreFocus=lerp(coreFocus,highlighted(core)?1:0,weight);
     const calm=!reduced.matches&&!selected&&!layoutMotion&&root.dataset.configBusy!=="true"&&
       gesture.charge<.04&&Math.hypot(gesture.motion.x,gesture.motion.y)<.12&&now-activityAt>1800;
     const living=life.sample(now,calm);
@@ -185,7 +192,7 @@ export function createScene(root,nodes) {
 
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
-      const active=selected?.dataset.domain===branch.domain||hover===branch.node;
+      const active=selected===branch.node||highlighted(branch.node);
       branch.focus=lerp(branch.focus,active?1:0,weight);
       const focus=branch.focus,color=palette[branch.domain];
       const progress=easedGrowth(growth);
@@ -244,7 +251,7 @@ export function createScene(root,nodes) {
     translateMark(branch.node,next);
     const opacity=growing?String(Math.max(0,(progress-.52)/.48)):"";
     if(branch.node.style.opacity!==opacity)branch.node.style.opacity=opacity;
-    branch.node.toggleAttribute("data-arriving",growing&&progress<.82);
+    branch.node.toggleAttribute("data-arriving",growing&&progress<.98);
   }
   function resize(){
     const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
@@ -268,18 +275,26 @@ export function createScene(root,nodes) {
   function tick(now){
     frame=0;
     if(suspended||document.hidden||reduced.matches)return;
-    const lively=now-activityAt<1800||selected||hover||now-feedbackAt<1200||root.dataset.configBusy==="true"||(growth>0&&growth<1);
-    if(now-last>(layoutMotion?16:lively?32:83)){draw(now);last=now;}
+    const moving=Boolean(layoutMotion)||(awake?growth<1:growth>0);
+    const active=now-activityAt<1800||now-feedbackAt<1200||root.dataset.configBusy==="true";
+    const interval=sceneInterval({moving,gesturing:gestureActive,active,focused:Boolean(selected)});
+    if(now-last>=interval-.5){draw(now);last=now;}
     frame=requestAnimationFrame(tick);
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
-    life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;
+    life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;last=0;gestureActive=false;
     if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
     if(suspended||document.hidden)return;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
   }
-  function interact(){activityAt=performance.now();if(reduced.matches&&!suspended&&!document.hidden)draw(activityAt);}
+  function invalidateOptics(){
+    if(suspended||document.hidden)return;
+    if(!reduced.matches){activityAt=performance.now();return;}
+    if(frame)return;
+    frame=requestAnimationFrame(now=>{frame=0;if(!suspended&&!document.hidden)draw(now);});
+  }
+  function interact(){activityAt=performance.now();if(reduced.matches)invalidateOptics();}
   const local=event=>{const r=root.getBoundingClientRect();return [event.clientX-r.left,event.clientY-r.top,performance.now(),Math.max(1,Math.min(r.width,r.height))];};
   const blank=target=>!target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
   root.addEventListener("pointermove",event=>{
@@ -303,13 +318,14 @@ export function createScene(root,nodes) {
     interact();
   },{passive:true});
   window.addEventListener("pointercancel",event=>{input.cancel(event.pointerId);input.leave();interact();},{passive:true});
-  window.addEventListener("blur",()=>{input.reset();hover=null;interact();});
+  window.addEventListener("blur",()=>{input.reset();hover=null;keyboardFocus=null;interact();});
   root.addEventListener("pointerleave",()=>{input.leave();hover=null;interact();},{passive:true});
   [...anchors,core].forEach(node=>{
     const enter=()=>{hover=node;interact();};
     const leave=()=>{if(hover===node)hover=null;interact();};
     node.addEventListener("pointerenter",enter);node.addEventListener("pointerleave",leave);
-    node.addEventListener("focus",enter);node.addEventListener("blur",leave);
+    node.addEventListener("focus",()=>{keyboardFocus=node;interact();});
+    node.addEventListener("blur",()=>{if(keyboardFocus===node)keyboardFocus=null;interact();});
   });
   const observer=new ResizeObserver(resize);observer.observe(root);observer.observe(root.querySelector(".thought-field"));observer.observe(core);anchors.forEach(node=>observer.observe(node));
   root.querySelectorAll(".branch-content").forEach(node=>observer.observe(node));
@@ -345,6 +361,7 @@ export function createScene(root,nodes) {
       branch.node.removeAttribute("data-arriving");
     }
     if(!awake&&hover!==core)hover=null;
+    if(!awake&&keyboardFocus!==core)keyboardFocus=null;
     activityAt=performance.now();
     const layoutChanged=Boolean(previous)!==Boolean(selected)||Boolean(layoutMotion);
     if(!reduced.matches&&from&&layoutChanged){

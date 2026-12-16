@@ -216,7 +216,7 @@ void main(){
     float dist=length(wd),front=dist-w.z*.49;
     float a=w.w*exp(-w.z*1.5)*envelope(front,.012);
     ripple+=a*sin(front*32.0);
-    q+=wd/max(dist,.015)*a*.045;
+    q+=wd/max(dist,.015)*a*sin(front*32.0)*.035;
   }
   vec2 living=p-(u_life.xy-.5)*u_aspect;
   float livingR=length(living),lifeEnergy=u_life.z,lifeKind=u_life.w;
@@ -240,7 +240,7 @@ void main(){
   float livingLight=lifeLocal*lifeEnergy*(lifeKind==2.0?.035:.018)*(sheet+.45*crest);
   float light=(sheet*.10+crest*(.025+.09*sheet)+crossing*.025+foam*crest*.045)*variation+pressLight+wakeLight+livingLight;
   vec3 color=u_deep+u_water*(.19+sheet*.18*variation+halo);
-  color+=u_light*clamp((light+max(0.0,ripple)*.065)*clearing*edge,0.0,.26);
+  color+=u_light*clamp((light+ripple*.035)*clearing*edge,0.0,.26);
   color*=.81+.19*edge;
   frag=vec4(color,1.0);
 }`;
@@ -261,9 +261,10 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
   const colorUniforms={deep:normalized("oceanDeep"),water:normalized("oceanWater"),light:normalized("oceanLight")};
   const packed=new Float32Array(16);
   const setMode=mode=>{
+    const changed=root.dataset.oceanRenderer!==mode;
     root.dataset.oceanRenderer=mode;
     canvas.hidden=mode!=="webgl2";
-    onChange();
+    if(changed)onChange();
   };
   function initialize(){
     let vs=null,fs=null;
@@ -281,7 +282,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
       gl.bindVertexArray(vao);gl.useProgram(program);
       uniforms=Object.fromEntries(["resolution","aspect","core","pointer","focus","motion","press","confluence","waves[0]","life","lifeShape","time","awake","presence","focused","charge","deep","water","light"].map(name=>[name,gl.getUniformLocation(program,"u_"+name)]));
       for(const [name,value] of Object.entries(colorUniforms))gl.uniform3fv(uniforms[name],value);
-      ready=true;setMode("webgl2");
+      ready=true;
     }catch{
       if(gl&&program)gl.deleteProgram(program);
       if(gl&&vao)gl.deleteVertexArray(vao);
@@ -303,7 +304,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
   function render(frame){
     if(!ready)return false;
     if(gl.isContextLost()){ready=false;setMode("canvas2d");return false;}
-    if(!size[0]||!size[1])return false;
+    if(!size[0]||!size[1]||frame.width<=0||frame.height<=0)return false;
     const {width,height,time,core,pointer,presence,focus,focused,awake,waves,motion={x:0,y:0},charge=0,press=pointer,confluence=core,life=null}=frame;
     const short=Math.max(1,Math.min(width,height));
     gl.viewport(0,0,...size);gl.useProgram(program);gl.bindVertexArray(vao);
@@ -317,7 +318,10 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     packed.fill(0);
     waves.slice(-4).forEach((w,i)=>packed.set([w.x/width,w.y/height,w.age,w.amplitude],i*4));
     gl.uniform4fv(uniforms["waves[0]"],packed);
-    gl.drawArrays(gl.TRIANGLES,0,3);return true;
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    if(gl.isContextLost()){ready=false;setMode("canvas2d");return false;}
+    if(root.dataset.oceanRenderer!=="webgl2")setMode("webgl2");
+    return true;
   }
   return {resize,render};
 }

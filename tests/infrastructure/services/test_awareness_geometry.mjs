@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -237,4 +237,53 @@ test("ocean life coordinates, displacement and shoal drawing stay bounded",()=>{
       assert.equal(draws,32);
     }
   }
+});
+
+test("scene prioritizes motion and gestures without keeping settled editors at full speed",()=>{
+  assert.equal(sceneInterval({moving:true,focused:true}),16);
+  assert.equal(sceneInterval({gesturing:true,focused:true}),24);
+  assert.equal(sceneInterval({active:true,focused:true}),32);
+  assert.equal(sceneInterval({focused:true}),66);
+  assert.equal(sceneInterval(),83);
+});
+test("unavailable WebGL keeps the software surface available",()=>{
+  const root={dataset:{}},listeners={};
+  const canvas={hidden:true,getContext(){return null;},addEventListener(name,fn){listeners[name]=fn;}};
+  const ocean=createOcean(canvas,root,{oceanDeep:"5,18,22",oceanWater:"25,76,71",oceanLight:"103,195,176"});
+  assert.equal(root.dataset.oceanRenderer,"canvas2d");
+  assert.equal(canvas.hidden,true);
+  ocean.resize(1440,900,2);
+  assert.equal(ocean.render({}),false);
+  listeners.webglcontextrestored();
+  assert.equal(root.dataset.oceanRenderer,"canvas2d");
+  assert.equal(ocean.render({}),false);
+});
+test("WebGL is shown after drawing and loss switches to fallback until restored",()=>{
+  let lost=false,draws=0;
+  const gl={
+    VERTEX_SHADER:1,FRAGMENT_SHADER:2,COMPILE_STATUS:3,LINK_STATUS:4,TRIANGLES:5,
+    createShader(){return {};},shaderSource(){},compileShader(){},getShaderParameter(){return true;},deleteShader(){},
+    createProgram(){return {};},attachShader(){},linkProgram(){},getProgramParameter(){return true;},deleteProgram(){},
+    createVertexArray(){return {};},bindVertexArray(){},useProgram(){},getUniformLocation(_p,name){return name;},
+    uniform3fv(){},uniform2f(){},uniform1f(){},uniform4f(){},uniform4fv(){},viewport(){},
+    isContextLost(){return lost;},drawArrays(){draws++;}
+  };
+  const listeners={},root={dataset:{}},canvas={hidden:true,getContext(){return gl;},addEventListener(name,fn){listeners[name]=fn;}};
+  const ocean=createOcean(canvas,root,{oceanDeep:"5,18,22",oceanWater:"25,76,71",oceanLight:"103,195,176"});
+  assert.equal(canvas.hidden,true);
+  ocean.resize(800,600,1);
+  const p={x:400,y:300},frame={width:800,height:600,time:0,core:p,pointer:p,focus:p,presence:0,focused:0,awake:0,waves:[]};
+  assert.equal(ocean.render(frame),true);
+  assert.equal(canvas.hidden,false);
+  assert.equal(root.dataset.oceanRenderer,"webgl2");
+  lost=true;
+  listeners.webglcontextlost({preventDefault(){}});
+  assert.equal(canvas.hidden,true);
+  assert.equal(ocean.render(frame),false);
+  lost=false;
+  listeners.webglcontextrestored();
+  assert.equal(canvas.hidden,true);
+  assert.equal(ocean.render(frame),true);
+  assert.equal(root.dataset.oceanRenderer,"webgl2");
+  assert.equal(draws,2);
 });
