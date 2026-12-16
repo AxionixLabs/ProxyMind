@@ -1512,3 +1512,51 @@ def test_domain_working_region_intrinsic_geometry(awareness_url,width,height):
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_inline_text_instrument_material_and_baseline(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
+            page.locator("#add-provider").click()
+            fill_property(page,"provider-model","example-model")
+            page.keyboard.press("Escape")
+            trigger=page.locator("#provider-model-trigger")
+            value=trigger.locator(".property-value")
+            mark=trigger.locator(".property-mark")
+            before=value.bounding_box()
+            before_mark=mark.bounding_box()
+            open_property(page,"provider-model")
+            field=page.locator("#provider-model")
+            done=page.locator("#provider-model-editor .property-done")
+            after=field.bounding_box()
+            after_mark=done.bounding_box()
+            assert abs(before["x"]-after["x"])<=1
+            assert abs(before["y"]+before["height"]/2-after["y"]-after["height"]/2)<=1
+            assert all(abs(before_mark[k]-after_mark[k])<=1 for k in ("x","y","width","height"))
+            def no_frame():
+                style=field.evaluate("""n=>{const s=getComputedStyle(n);return {
+                    color:s.backgroundColor,image:s.backgroundImage,shadow:s.boxShadow,
+                    border:s.borderTopWidth,outline:s.outlineStyle}}""")
+                assert style=={"color":"rgba(0, 0, 0, 0)","image":"none","shadow":"none","border":"0px","outline":"none"}
+            no_frame()
+            field.hover()
+            no_frame()
+            field.fill("")
+            no_frame()
+            field.fill("new-model")
+            done.click()
+            playwright.expect(trigger).to_be_focused()
+            playwright.expect(value).to_have_text("new-model")
+            open_property(page,"provider-model")
+            page.emulate_media(forced_colors="active")
+            assert field.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="solid"
+            assert page.locator("#provider-editor-body").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+        finally:
+            browser.close()

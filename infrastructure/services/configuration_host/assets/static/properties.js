@@ -131,8 +131,8 @@ export function createProperties(root){
     if(isChoice){
       field.hidden=true;field.tabIndex=-1;field.setAttribute("aria-hidden","true");
       editor.classList.add("property-options");editor.setAttribute("role","radiogroup");editor.setAttribute("aria-label",label);
-      if(field.id==="provider-effort")editor.classList.add("property-energy");
     }else{
+      if(field.id==="provider-api-key")field.setAttribute("aria-describedby","provider-api-key-status");
       editor.append(field.closest(".clearable-input")||field);
     }
     host.append(trigger,editor);
@@ -140,7 +140,8 @@ export function createProperties(root){
       const done=document.createElement("button");
       done.type="button";done.className="property-done optical-action";
       done.setAttribute("aria-label","Finish "+label);
-      done.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 12 4 4 10-10"/></svg>';
+      // The original disclosure mark reverses in the same trailing slot.
+      done.title="Finish "+label;
       done.addEventListener("click",()=>close(true));
       editor.append(done);
     }
