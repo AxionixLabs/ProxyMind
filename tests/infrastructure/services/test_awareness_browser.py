@@ -745,3 +745,42 @@ def test_living_ocean_resumes_without_stale_optical_state(awareness_url):
             assert not errors
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(768,768),(390,844),(320,640)])
+def test_typographic_alignment_and_quiet_agent_controls(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            for name in ("models","service","tools","agent"):
+                page.locator(f".thought-{name}").click()
+                branch=page.locator(f"#{name}")
+                assert branch.locator(".branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+                heading=branch.locator(".branch-heading h2").bounding_box()
+                content=branch.locator(".branch-content").evaluate("(n)=>n.getBoundingClientRect().left+parseFloat(getComputedStyle(n).paddingLeft)")
+                assert abs(heading["x"]-content)<=1
+            refresh=page.locator("#refresh")
+            auto=page.locator(".auto-sync")
+            status=page.locator(".resonance-status")
+            boxes=[node.bounding_box() for node in (status,refresh,auto)]
+            centers=[box["y"]+box["height"]/2 for box in boxes]
+            assert max(centers)-min(centers)<=1
+            assert boxes[1]["width"]>=44 and boxes[1]["height"]>=44 and boxes[2]["height"]>=44
+            page.mouse.move(0,0)
+            for node in (refresh,auto):
+                assert node.evaluate("(n)=>getComputedStyle(n).backgroundColor")=="rgba(0, 0, 0, 0)"
+                assert node.evaluate("(n)=>getComputedStyle(n).backgroundImage")=="none"
+            checkbox=page.locator("#auto-refresh")
+            before=checkbox.is_checked()
+            checkbox.focus()
+            checkbox.press("Space")
+            assert checkbox.is_checked()!=before
+            assert auto.evaluate("(n)=>getComputedStyle(n).backgroundImage")=="none"
+            checkbox.press("Space")
+            assert checkbox.is_checked()==before
+        finally:
+            browser.close()
