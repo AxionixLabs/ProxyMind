@@ -965,3 +965,46 @@ def test_morphogenesis_rapid_retarget_and_resize_preserve_native_domains(awarene
             assert not errors
         finally:
             browser.close()
+
+def test_morphogenesis_fold_reawakens_without_retired_domains(awareness_url):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            root=page.locator("#awareness")
+            core=page.locator(".core")
+            core.click()
+            page.locator(".thought-agent").click()
+            playwright.expect(root).to_have_attribute("data-phase","focused")
+            # Interrupt the optical retirement without waiting for moving hit targets.
+            page.evaluate("""async()=>{
+                const core=document.querySelector('.core');
+                core.click();await Promise.resolve();await Promise.resolve();
+                if(document.getElementById('awareness').dataset.phase!=='sleep')
+                    throw new Error('fold did not complete');
+                if(document.querySelector('.mind-branch:not([hidden]),.mind-branch:not([inert])'))
+                    throw new Error('outgoing domain remains interactive');
+                core.click();await Promise.resolve();await Promise.resolve();
+            }""")
+            playwright.expect(root).to_have_attribute("data-phase","awake")
+            assert page.locator("#credential").input_value()==""
+            page.locator(".thought-tools").click()
+            playwright.expect(page.locator("#tools")).to_be_visible()
+            page.emulate_media(reduced_motion="reduce")
+            page.keyboard.press("Escape")
+            playwright.expect(root).to_have_attribute("data-phase","awake")
+            page.keyboard.press("Escape")
+            playwright.expect(root).to_have_attribute("data-phase","sleep")
+            assert not root.evaluate("(n)=>n.hasAttribute('data-layout-moving')")
+            assert page.locator(".thought[data-arriving]").count()==0
+            page.evaluate("window.dispatchEvent(new Event('pagehide'));window.dispatchEvent(new Event('pageshow'))")
+            playwright.expect(root).to_have_attribute("data-phase","sleep")
+            assert page.locator(".mind-branch:not([hidden])").count()==0
+            assert not errors
+        finally:
+            browser.close()
