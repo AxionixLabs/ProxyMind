@@ -284,16 +284,22 @@ function renderProviders() {
     const signature = JSON.stringify([displayName,provider.model,provider.route,provider.reasoning_effort,provider.base_url,provider.api_key_configured,state,meta.label]);
     if (row.dataset.signature !== signature) {
       const action = row.contains(document.activeElement) ? document.activeElement.dataset.providerAction : "";
-      const unavailable = provider.active || !provider.ready;
       row.dataset.signature = signature;
+      const detail = [meta.label, routeLabel(provider.route), provider.reasoning_effort || "medium", provider.api_key_configured ? "Key set" : "No key"].join(" · ");
+      const status = provider.active || !provider.ready
+        ? `<span class="synapse-state" title="${escapeHtml(label)}"><i aria-hidden="true"></i>${escapeHtml(label)}</span>`
+        : `<button type="button" class="synapse-use" data-provider-action="activate" data-provider-id="${escapeHtml(provider.id)}" aria-label="Use ${escapeHtml(displayName)}" title="Ready · use this model">Use</button>`;
       row.innerHTML = `
         <button type="button" class="provider-synapse" data-provider-action="edit" data-provider-id="${escapeHtml(provider.id)}" aria-label="Edit ${escapeHtml(displayName)}">
           <span class="synapse-orb" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span class="synapse-identity"><strong title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</strong><small title="${escapeHtml(provider.model || "Model not configured")}">${escapeHtml(provider.model || "No model")}</small></span>
+          <span class="synapse-identity">
+            <strong title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</strong>
+            <small title="${escapeHtml(provider.model || "Model not configured")}">${escapeHtml(provider.model || "No model")}</small>
+            <small class="synapse-detail" title="${escapeHtml(detail + " · " + endpointLabel(provider.base_url))}">${escapeHtml(detail)}</small>
+          </span>
+          <span class="synapse-edit-mark" aria-hidden="true"></span>
         </button>
-        <span class="synapse-state" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
-        <button type="button" class="synapse-use" data-provider-action="activate" data-provider-id="${escapeHtml(provider.id)}" aria-label="${provider.active ? "Active" : "Use"} ${escapeHtml(displayName)}" aria-pressed="${Boolean(provider.active)}" data-unavailable="${unavailable}" ${unavailable ? "disabled" : ""}>${provider.active ? "●" : "Use"}</button>
-        <span class="synapse-detail" title="${escapeHtml(endpointLabel(provider.base_url))}">${escapeHtml(meta.label)} · ${escapeHtml(routeLabel(provider.route))} · ${escapeHtml(provider.reasoning_effort || "medium")} · ${provider.api_key_configured ? "Key set" : "No key"}</span>`;
+        ${status}`;
       if (action && row.isConnected) {
         const next = row.querySelector('[data-provider-action="'+action+'"]');
         (next && !next.disabled ? next : row.querySelector(".provider-synapse"))?.focus({preventScroll:true});
@@ -456,6 +462,8 @@ function openProviderDialog(providerId = "") {
   fieldValue("provider-base-url", provider?.base_url || "");
   fieldValue("provider-context-window", provider?.model_context_window ?? "");
   fieldValue("provider-compact-limit", provider?.model_auto_compact_token_limit ?? "");
+  byId("provider-capacity").open = false;
+  syncCapacitySummary();
   ui.deleteProviderButton.hidden = !provider;
   editorAnchor = providerRows.get(providerId) || null;
   if (editorAnchor) {
@@ -515,6 +523,15 @@ export async function requestCloseProviderEditor(restoreFocus = true) {
 
 function closeProviderDialog() {
   return requestCloseProviderEditor();
+}
+
+function syncCapacitySummary() {
+  const context = fieldInputValue("provider-context-window");
+  const compaction = fieldInputValue("provider-compact-limit");
+  const values = [];
+  if (context) values.push(Number(context).toLocaleString() + " context");
+  if (compaction) values.push(Number(compaction).toLocaleString() + " compact");
+  byId("capacity-summary").textContent = values.join(" · ") || "Server defaults";
 }
 
 function collectProvider() {
@@ -727,6 +744,8 @@ ui.providerGrid.addEventListener("click", (event) => {
 });
 ui.providerDialogForm.addEventListener("submit", saveProvider);
 ui.providerDialogForm.addEventListener("invalid", (event) => {
+  const disclosure = event.target.closest("details");
+  if (disclosure) disclosure.open = true;
   const label = event.target.labels?.[0]?.textContent?.trim() || "Required field";
   showToast("Check Provider", `${label} needs a value before saving.`, "err");
 }, true);
@@ -808,6 +827,7 @@ for (const id of ["service-domain", "hosted-tools-perf-engine", "hosted-tools-sa
   byId(id).addEventListener("input", updateDirty);
   byId(id).addEventListener("change", updateDirty);
 }
+for (const id of ["provider-context-window", "provider-compact-limit"]) byId(id).addEventListener("input", syncCapacitySummary);
 syncFieldStates();
 updateDirty();
 loadPref({silent: true});

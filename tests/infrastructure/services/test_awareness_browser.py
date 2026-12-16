@@ -77,6 +77,14 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             page.locator("#provider-name").fill("Browser Test")
             page.locator("#provider-model").fill("local-test")
             page.locator("#provider-api-key").fill("test-only-secret")
+            capacity = page.locator("#provider-capacity")
+            playwright.expect(page.locator("#provider-context-window")).to_be_hidden()
+            capacity.locator("summary").click()
+            page.locator("#provider-context-window").fill("128000")
+            page.locator("#provider-compact-limit").fill("90000")
+            playwright.expect(page.locator("#capacity-summary")).to_contain_text("128")
+            capacity.locator("summary").click()
+            playwright.expect(page.locator("#provider-compact-limit")).to_be_hidden()
             page.locator("#save-provider").click()
             playwright.expect(page.locator("#provider-dialog")).to_be_hidden()
             playwright.expect(page.locator("#models")).to_be_visible()
@@ -91,6 +99,10 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             playwright.expect(page.locator("#provider-dialog")).to_be_visible()
             assert page.locator("#provider-dialog").evaluate("(node) => node.previousElementSibling.dataset.providerId") == "browser-test"
             playwright.expect(page.locator("#provider-api-key")).to_have_value("********")
+            playwright.expect(page.locator("#provider-context-window")).to_be_hidden()
+            page.locator("#provider-capacity summary").click()
+            playwright.expect(page.locator("#provider-context-window")).to_have_value("128000")
+            playwright.expect(page.locator("#provider-compact-limit")).to_have_value("90000")
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#provider-dialog")).to_be_hidden()
             playwright.expect(page.locator("#models")).to_be_visible()
@@ -106,6 +118,8 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             assert result["active_provider"] == "browser-test"
             assert len(result["providers"]) == 1
             assert "api_key" not in result["providers"][0]
+            assert result["providers"][0]["model_context_window"] == 128000
+            assert result["providers"][0]["model_auto_compact_token_limit"] == 90000
             page.keyboard.press("Escape")
             page.locator("#save-pref").click()
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-dirty", "false")
@@ -287,6 +301,9 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
             close=panel.locator("[data-close]")
             page.locator("#add-provider").click()
             playwright.expect(page.locator("#provider-dialog")).to_be_visible()
+            hit_targets(panel)
+            page.locator("#provider-capacity summary").click()
+            playwright.expect(page.locator("#provider-compact-limit")).to_be_visible()
             hit_targets(panel)
             page.locator("#provider-compact-limit").scroll_into_view_if_needed()
             assert close.evaluate("(node) => { const r=node.getBoundingClientRect(); return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); }")
