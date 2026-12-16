@@ -65,7 +65,6 @@ export function createScene(root,nodes,isBlank) {
   if(!ctx){root.dataset.oceanRenderer="css";return {captureLayout(){return null;},setNavigation(){}};}
   const style=getComputedStyle(root);
   const optics=Object.fromEntries(["models","service","tools","agent","online","fault","danger","draft","ring","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
-  const palette=optics;
   const tide=createTide(),input=createTidalInput(),life=createOceanLife();
   let ocean;
   // Context restoration and loss invalidate only the optical layer.
@@ -74,14 +73,14 @@ export function createScene(root,nodes,isBlank) {
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
   const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,link:0,linkEnd:null,position:point(0,0),offset:point(0,0)}));
-  let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null,keyboardFocus=null;
+  let origin=point(0,0), width=0,height=0,frame=0,selected=null,hover=null,keyboardFocus=null;
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, awake=false;
   let focusRegion=point(0,0),focusTarget=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
   let sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
   const zero=()=>point(0,0);
   const highlighted=node=>hover===node||keyboardFocus===node;
-  let gestureActive=false,pressOwner=null,pressId=null;
+  let gestureActive=false,pressOwner=null,pressId=null,geometryDirty=false;
   function captureLayout(){
     const r=root.getBoundingClientRect();
     return {core:center(core,r),nodes:branches.map(branch=>center(branch.node,r))};
@@ -131,7 +130,7 @@ export function createScene(root,nodes,isBlank) {
     ctx.closePath();ctx.strokeStyle=rgba(color,alpha);ctx.lineWidth=.7;ctx.stroke();
   }
   function renderTerminal(branch,p,t,s,focus,pressure=0){
-    const {domain,phase}=branch,color=palette[domain];
+    const {domain,phase}=branch,color=optics[domain];
     const r=(13+4*focus)*s*(1-.13*pressure);
     glow(p,43*s,color,.11+.18*focus+.09*pressure);
     if(domain==="models"){
@@ -172,6 +171,7 @@ export function createScene(root,nodes,isBlank) {
     if(draft)membrane(p,r*1.55,r*1.3,t,domain==="service"&&root.dataset.serviceInvalid==="true"?optics.danger:optics.draft,.55,phase);
   }
   function draw(now){
+    if(geometryDirty)measureLayout();
     if(width<=0||height<=0)return;
     const s=clamp(Math.min(width/690,height/510),.62,1.25);
     const frameElapsed=lastDraw?clamp(now-lastDraw,0,100):0;
@@ -209,7 +209,7 @@ export function createScene(root,nodes,isBlank) {
       ctx.save();ctx.globalAlpha=growth;
       const active=selected===branch.node||highlighted(branch.node);
       branch.focus=lerp(branch.focus,active?1:0,weight);
-      const focus=branch.focus,color=palette[branch.domain];
+      const focus=branch.focus,color=optics[branch.domain];
       const progress=easedGrowth(growth);
       const endpoint=layout.nodes[index];
       const curve=prefixCurve(filament(p,endpoint,branch.bend,Math.sin(t*.48+branch.phase)*9*s),progress);
@@ -280,7 +280,8 @@ export function createScene(root,nodes,isBlank) {
     if(branch.node.style.opacity!==opacity)branch.node.style.opacity=opacity;
     branch.node.toggleAttribute("data-arriving",growing&&progress<.98);
   }
-  function resize(){
+  function measureLayout(){
+    geometryDirty=false;
     const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
     const dimensionsChanged=width!==r.width||height!==r.height;
     if(dimensionsChanged&&layoutMotion&&width&&height){
@@ -307,25 +308,26 @@ export function createScene(root,nodes,isBlank) {
     }else if(!selected&&focused<.01){
       focusTarget=origin;focusRegion={...origin};
     }
-    confluenceTarget=selected?branches.find(branch=>branch.node===selected)?.position||origin:origin;
+    confluenceTarget=branch?.position||origin;
     if(!focused||reduced.matches)confluence={...confluenceTarget};
-    if(!document.hidden&&!suspended)draw(performance.now());
   }
+  function invalidateGeometry(){geometryDirty=true;invalidateOptics();}
   function tick(now){
     frame=0;
     if(suspended||document.hidden||reduced.matches)return;
     const moving=Boolean(layoutMotion)||(awake?growth<1:growth>0)||branches.some(b=>b.node===selected?b.linkEnd&&b.link<1:b.link>0);
     const active=now-activityAt<1800||now-feedbackAt<1200||root.dataset.configBusy==="true";
     const interval=sceneInterval({moving,gesturing:gestureActive,active,focused:Boolean(selected)});
-    if(now-last>=interval-.5){draw(now);last=now;}
+    if(geometryDirty||!lastDraw||now-lastDraw>=interval-.5)draw(now);
     frame=requestAnimationFrame(tick);
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
-    life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;last=0;gestureActive=false;pressOwner=null;pressId=null;
+    life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;gestureActive=false;pressOwner=null;pressId=null;
     if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
     for(const branch of branches){branch.link=branch.node===selected&&branch.linkEnd?1:0;if(!branch.link)branch.linkEnd=null;}
     if(suspended||document.hidden)return;
+    geometryDirty=true;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
   }
   function invalidateOptics(){
@@ -371,7 +373,7 @@ export function createScene(root,nodes,isBlank) {
     node.addEventListener("focus",()=>{keyboardFocus=node;interact();});
     node.addEventListener("blur",()=>{if(keyboardFocus===node)keyboardFocus=null;interact();});
   });
-  const observer=new ResizeObserver(resize);observer.observe(root);observer.observe(root.querySelector(".thought-field"));observer.observe(core);anchors.forEach(node=>observer.observe(node));
+  const observer=new ResizeObserver(invalidateGeometry);observer.observe(root);observer.observe(root.querySelector(".thought-field"));observer.observe(core);anchors.forEach(node=>observer.observe(node));
   root.querySelectorAll(".branch-content").forEach(node=>observer.observe(node));
   const stateObserver=new MutationObserver(records=>{
     if(records.some(record=>record.attributeName==="data-feedback")){
@@ -387,7 +389,7 @@ export function createScene(root,nodes,isBlank) {
   document.addEventListener("visibilitychange",sync);reduced.addEventListener("change",sync);
   window.addEventListener("pagehide",()=>{suspended=true;if(frame)cancelAnimationFrame(frame);frame=0;});
   window.addEventListener("pageshow",()=>{suspended=false;sync();});
-  resize();sync();
+  sync();
   return {captureLayout,setNavigation(state,from=null){
     const wasAwake=awake,previous=selected;
     const oldOrigin=from?.core||origin;
@@ -416,7 +418,8 @@ export function createScene(root,nodes,isBlank) {
     }else{
       layoutMotion=null;root.removeAttribute("data-layout-moving");
     }
-    resize();
+    measureLayout();
+    if(!document.hidden&&!suspended)draw(performance.now());
     if(!reduced.matches){
       if(wasAwake!==awake)tide.pulse(oldOrigin.x,oldOrigin.y,activityAt,awake?1:-.85);
       else if(previous!==selected){

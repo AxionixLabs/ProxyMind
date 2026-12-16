@@ -1,6 +1,6 @@
 import { showToast } from "./feedback.js";
 import { createConfirmation } from "./confirmation.js";
-import { configurationControls, recoverControlFocus } from "./control-policy.js";
+import { configurationControls, providerOperation, recoverControlFocus } from "./control-policy.js";
 const byId = (id) => document.getElementById(id);
 const surface = byId("awareness");
 const ui = Object.freeze({
@@ -29,7 +29,7 @@ const ui = Object.freeze({
 });
 let prefState = {providers: [], provider_kinds: [], hosted_tools: {groups: {}}};
 let loaded = false;
-let pending = false;
+let operation = null;
 let committedTools = null;
 let committedService = null;
 const providerEditor = {
@@ -37,7 +37,6 @@ const providerEditor = {
   clearApiKey: false,
   apiKeyMaskActive: false,
   idTouched: false,
-  pending: false,
 };
 const confirmation = createConfirmation(ui.confirmDialog);
 const requestConfirmation = confirmation.request;
@@ -87,7 +86,7 @@ function updateDirty() {
   if(byId("service-mode").textContent!==mode)byId("service-mode").textContent=mode;
   byId("service-domain").setAttribute("aria-invalid", String(!validDomain));
   const editing = !ui.providerEditorView.hidden;
-  const controls=configurationControls({loaded,pending,editing,providerPending:providerEditor.pending,dirty,validDomain});
+  const controls=configurationControls({loaded,operation,editing,dirty,validDomain});
   ui.saveButton.disabled=!controls.save;
   ui.reloadButton.disabled=!controls.reload;
   for(const control of [byId("add-provider"),ui.providerSearch,ui.providerKindFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
@@ -103,22 +102,19 @@ function updateDirty() {
 
 }
 
-function setBusy(busy) {
-  pending = busy;
-  surface.dataset.configBusy = String(busy);
-  ui.saveButton.setAttribute("aria-busy", String(busy));
+// A single operation owns all disabled states, feedback and navigation locks.
+export function providerWritePending(){return providerOperation(operation);}
+function setOperation(next){
+  const wasProvider=providerWritePending();
+  operation=next;
+  surface.dataset.configBusy=String(operation!==null);
+  for(const [button,kind] of [[ui.saveButton,"save"],[ui.reloadButton,"load"],[ui.saveProviderButton,"provider-save"],[ui.deleteProviderButton,"provider-delete"]]){
+    button.setAttribute("aria-busy",String(operation===kind));
+  }
+  ui.saveProviderButton.textContent=operation==="provider-save"?"Saving...":"Save Provider";
+  ui.deleteProviderButton.textContent=operation==="provider-delete"?"Deleting...":"Delete";
   updateDirty();
-}
-
-export function providerWritePending() { return providerEditor.pending; }
-
-function setProviderPending(busy, action = "save") {
-  providerEditor.pending = busy;
-  ui.saveProviderButton.setAttribute("aria-busy", busy ? "true" : "false");
-  ui.saveProviderButton.textContent = busy && action === "save" ? "Saving..." : "Save Provider";
-  ui.deleteProviderButton.textContent = busy && action === "delete" ? "Deleting..." : "Delete";
-  surface.dispatchEvent(new Event("provider-write-change"));
-  updateDirty();
+  if(wasProvider!==providerWritePending())surface.dispatchEvent(new Event("provider-write-change"));
 }
 
 function resetProviderEditor() {
@@ -126,7 +122,6 @@ function resetProviderEditor() {
   providerEditor.clearApiKey = false;
   providerEditor.apiKeyMaskActive = false;
   providerEditor.idTouched = false;
-  providerEditor.pending = false;
 }
 
 function fieldValue(id, value) {
@@ -411,11 +406,10 @@ function syncApiKeyInputState() {
 }
 
 function openProviderEditor(providerId = "") {
-  if (!loaded || pending || !ui.providerEditorView.hidden) return;
+  if (!loaded || operation || !ui.providerEditorView.hidden) return;
   const provider = (prefState.providers || []).find((item) => item.id === providerId) || null;
   resetProviderEditor();
   providerEditor.id = provider?.id || "";
-  setProviderPending(false);
   providerEditor.apiKeyMaskActive = Boolean(provider?.api_key_configured);
   ui.providerTitle.textContent = provider ? "Edit Provider" : "Add Provider";
   fieldValue("provider-id", provider?.id || "");
@@ -468,14 +462,14 @@ function finishProviderEditor(restoreFocus = true, focusId = providerEditor.id) 
     queueMicrotask(() => {
       if (!ui.providerEditorView.hidden || byId("models").hidden || byId("models").inert) return;
       const target=providerRows.get(focusId)?.querySelector(".provider-synapse") || byId("add-provider");
-      if(!target.disabled)target.focus({preventScroll:true});
+      recoverControlFocus(target);
     });
   }
 }
 
 export async function requestCloseProviderEditor(restoreFocus = true) {
   if (ui.providerEditorView.hidden) return true;
-  if (providerEditor.pending || confirmation.pending) return false;
+  if (providerWritePending() || confirmation.pending) return false;
   if (JSON.stringify(collectProvider()) !== editorBaseline) {
     const confirmed = await requestConfirmation({
       title:"Discard provider changes?",
@@ -483,7 +477,7 @@ export async function requestCloseProviderEditor(restoreFocus = true) {
       target:fieldInputValue("provider-name") || "Provider",
       confirmLabel:"Discard"
     });
-    if (!confirmed || providerEditor.pending || ui.providerEditorView.hidden) return false;
+    if (!confirmed || providerWritePending() || ui.providerEditorView.hidden) return false;
   }
   finishProviderEditor(restoreFocus);
   return true;
@@ -538,13 +532,12 @@ async function requestData(url, options = {}, fallbackMessage = "Request failed.
 
 async function saveProvider(event) {
   event.preventDefault();
-  if (pending || providerEditor.pending || !loaded || ui.providerEditorView.hidden || confirmation.pending) return;
+  if (operation || !loaded || ui.providerEditorView.hidden || confirmation.pending) return;
   const initiating=document.activeElement;
   const data = collectProvider();
   const creating = !providerEditor.id;
   const url = creating ? "/api/pref/providers" : `/api/pref/providers/${encodeURIComponent(providerEditor.id)}`;
-  setProviderPending(true, "save");
-  setBusy(true);
+  setOperation("provider-save");
   try {
     await providerRequest(url, {
       method: creating ? "POST" : "PATCH",
@@ -558,16 +551,15 @@ async function saveProvider(event) {
     setMessage(error.message || "Unable to save Provider Profile.", "err");
     showToast("Save Failed", error.message || "Unable to save Provider Profile.", "err");
   } finally {
-    setProviderPending(false);
-    setBusy(false);
+    setOperation(null);
     if(!ui.providerEditorView.hidden)recoverControlFocus(initiating);
   }
 }
 
 async function activateProvider(providerId) {
-  if (pending || !loaded || !ui.providerEditorView.hidden) return;
+  if (operation || !loaded || !ui.providerEditorView.hidden) return;
   const hadFocus=providerRows.get(providerId)?.contains(document.activeElement);
-  setBusy(true);
+  setOperation("activate");
   try {
     await providerRequest("/api/pref/active-provider", {
       method: "PUT",
@@ -580,7 +572,7 @@ async function activateProvider(providerId) {
     setMessage(error.message || "Unable to select Provider.", "err");
     showToast("Selection Failed", error.message || "Unable to select Provider.", "err");
   } finally {
-    setBusy(false);
+    setOperation(null);
     if(hadFocus&&!byId("models").hidden&&!byId("models").inert&&ui.providerEditorView.hidden&&
       (document.activeElement===document.body||providerRows.get(providerId)?.contains(document.activeElement))){
       (providerRows.get(providerId)?.querySelector(".provider-synapse")||byId("add-provider")).focus({preventScroll:true});
@@ -589,7 +581,7 @@ async function activateProvider(providerId) {
 }
 
 async function deleteProvider() {
-  if (!providerEditor.id || providerEditor.pending) return;
+  if (!providerEditor.id || operation || confirmation.pending) return;
   const initiating=ui.deleteProviderButton;
   const providerId = providerEditor.id;
   const provider = currentProvider();
@@ -602,9 +594,8 @@ async function deleteProvider() {
     confirmLabel: "Delete Provider",
   });
   if (!confirmed || providerEditor.id !== providerId) return;
-  if (pending) return;
-  setProviderPending(true, "delete");
-  setBusy(true);
+  if (operation) return;
+  setOperation("provider-delete");
   try {
     await providerRequest(`/api/pref/providers/${encodeURIComponent(providerId)}`, {method: "DELETE"});
     finishProviderEditor();
@@ -614,21 +605,20 @@ async function deleteProvider() {
     setMessage(error.message || "Unable to delete Provider Profile.", "err");
     showToast("Delete Failed", error.message || "Unable to delete Provider Profile.", "err");
   } finally {
-    setProviderPending(false);
-    setBusy(false);
+    setOperation(null);
     if(!ui.providerEditorView.hidden)recoverControlFocus(initiating);
   }
 }
 
 async function loadPref(options = {}) {
   const {silent = false} = options;
-  if (pending || !ui.providerEditorView.hidden) return;
+  if (operation || !ui.providerEditorView.hidden) return;
   if (loaded && surface.dataset.dirty === "true") {
     if (!await requestConfirmation({title:"Discard changes?",message:"Reload replaces unsaved service and tool settings.",target:"Local configuration",confirmLabel:"Reload"})) return;
   }
-  if (pending) return;
+  if (operation || !ui.providerEditorView.hidden) return;
   const initiating=document.activeElement===ui.reloadButton?ui.reloadButton:null;
-  setBusy(true);
+  setOperation("load");
   setMessage("Loading local preferences...");
   try {
     const pref = await requestData(
@@ -661,17 +651,17 @@ async function loadPref(options = {}) {
       const [title, detail] = shellMessage("load_failed");
       showToast(title, detail, "err");
     }
-  } finally { setBusy(false); recoverControlFocus(initiating); }
+  } finally { setOperation(null); recoverControlFocus(initiating); }
 }
 
 async function savePref() {
-  if (!loaded || pending || !ui.providerEditorView.hidden || !serviceDomainValid() || ui.saveButton.disabled) return;
+  if (!loaded || operation || !ui.providerEditorView.hidden || !serviceDomainValid() || ui.saveButton.disabled) return;
   const initiating=document.activeElement===ui.saveButton?ui.saveButton:null;
   const tools = collectPref(), service = collectServiceConfig();
   const saveTools = committedTools !== JSON.stringify(tools);
   const saveService = committedService !== JSON.stringify(service);
   let confirmed = 0;
-  setBusy(true);
+  setOperation("save");
   setMessage("Saving local configuration...");
   try {
     if (saveTools) {
@@ -701,7 +691,7 @@ async function savePref() {
     setMessage(confirmed ? "Confirmed changes retained. Check remaining changes before retrying." : "Save not confirmed. Check configuration before retrying.", "err");
     showToast("Save incomplete", error.message || "Check configuration.", "err");
   } finally {
-    setBusy(false);
+    setOperation(null);
     if(initiating)recoverControlFocus(ui.saveButton.disabled?ui.reloadButton:initiating);
   }
 }

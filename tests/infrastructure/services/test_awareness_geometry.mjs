@@ -291,17 +291,20 @@ test("WebGL is shown after drawing and loss switches to fallback until restored"
 });
 
 const policySource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/control-policy.js",import.meta.url),"utf8");
-const {configurationControls,recoverControlFocus}=await import("data:text/javascript;base64,"+Buffer.from(policySource).toString("base64"));
-test("configuration control availability is consistent across every boolean state",()=>{
-  for(let mask=0;mask<64;mask++){
-    const [loaded,pending,editing,providerPending,dirty,validDomain]=Array.from({length:6},(_,i)=>Boolean(mask&(1<<i)));
-    const state=configurationControls({loaded,pending,editing,providerPending,dirty,validDomain});
-    const writable=loaded&&!pending&&!providerPending;
-    assert.equal(state.save,writable&&dirty&&!editing&&validDomain);
-    assert.equal(state.reload,!pending&&!providerPending&&!editing);
-    assert.equal(state.browse,writable&&!editing);
-    assert.equal(state.drafts,writable);
-    assert.equal(state.editor,writable&&editing);
+const {configurationControls,providerOperation,recoverControlFocus}=await import("data:text/javascript;base64,"+Buffer.from(policySource).toString("base64"));
+test("configuration controls derive all locks from one operation",()=>{
+  for(const operation of [null,"load","save","activate","provider-save","provider-delete"]){
+    assert.equal(providerOperation(operation),operation==="provider-save"||operation==="provider-delete");
+    for(let mask=0;mask<16;mask++){
+      const [loaded,editing,dirty,validDomain]=Array.from({length:4},(_,i)=>Boolean(mask&(1<<i)));
+      const state=configurationControls({loaded,operation,editing,dirty,validDomain});
+      const writable=loaded&&operation===null;
+      assert.equal(state.save,writable&&dirty&&!editing&&validDomain);
+      assert.equal(state.reload,operation===null&&!editing);
+      assert.equal(state.browse,writable&&!editing);
+      assert.equal(state.drafts,writable);
+      assert.equal(state.editor,writable&&editing);
+    }
   }
 });
 

@@ -1,7 +1,10 @@
 // Pure availability contract for configuration actions and editors.
 // Loading, writes, drafts and editor lifetime are independent concerns.
-export function configurationControls({loaded,pending,editing,providerPending,dirty,validDomain}){
-  const busy=pending||providerPending;
+export function providerOperation(operation){
+  return operation==="provider-save"||operation==="provider-delete";
+}
+export function configurationControls({loaded,operation=null,editing,dirty,validDomain}){
+  const busy=operation!==null;
   const writable=loaded&&!busy;
   return {
     save:writable&&dirty&&!editing&&validDomain,

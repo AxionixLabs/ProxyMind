@@ -119,4 +119,6 @@ if(target) navigation.go(target);
 
 function syncVisibility(){root.dataset.suspended=String(document.hidden);}
 document.addEventListener("visibilitychange",syncVisibility);
+window.addEventListener("pagehide",()=>{root.dataset.suspended="true";});
+window.addEventListener("pageshow",syncVisibility);
 syncVisibility();
