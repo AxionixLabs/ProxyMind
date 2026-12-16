@@ -145,7 +145,7 @@ export function createLivingRhythm(random=Math.random){
     const u=easedGrowth(age/duration);
     return {time,rate:lerp(from.rate,to.rate,u),breath:lerp(from.breath,to.breath,u),arousal};
   }
-  return {sample};
+  return {sample,clearArousal(){arousal=0;}};
 }
 // A single bounded body supplies the shell, internal illumination and loading
 // trajectory. Its optical deformation never changes the native hit target.
@@ -348,6 +348,7 @@ export function createScene(root,nodes,isBlank) {
     coreFocus=lerp(coreFocus,highlighted(core)?1:0,weight);
     const calm=!reduced.matches&&!selected&&!layoutMotion&&root.dataset.configBusy!=="true"&&
       gesture.charge<.04&&Math.hypot(gesture.motion.x,gesture.motion.y)<.12&&now-activityAt>1800;
+    if(burst&&now-burst.at>=1450)burst=null;
     const living=life.sample(now,calm,{width,height});
     const layout=layoutAt(now);
     coreOffset=point(layout.core.x-origin.x,layout.core.y-origin.y);
@@ -421,7 +422,7 @@ export function createScene(root,nodes,isBlank) {
     }
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
-    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,rhythm:livingRhythm,environment:symbiosis.energy,
+    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,rhythm:livingRhythm,environment:clamp(symbiosis.energy+sensing.proximity*.12,0,1),
       tilt:reduced.matches?zero():point(sensing.tilt.x+symbiosis.tilt.x*.45,sensing.tilt.y+symbiosis.tilt.y*.45)});
     drawPearl(ctx,pearl,optics,dirty);
     if(root.dataset.configBusy==="true"){
@@ -493,7 +494,10 @@ export function createScene(root,nodes,isBlank) {
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
-    life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;gestureActive=false;pressOwner=null;pressId=null;
+    const now=performance.now();
+    life.reset(now);tide.clear();input.reset();rhythm.clearArousal();
+    burst=null;feedbackAt=-10000;activityAt=now;lastDraw=0;gestureActive=false;pressOwner=null;pressId=null;hover=null;
+    keyboardFocus=[...anchors,core].includes(document.activeElement)?document.activeElement:null;
     if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
     for(const branch of branches){branch.link=branch.node===selected&&branch.linkEnd?1:0;if(!branch.link)branch.linkEnd=null;}
     if(suspended||document.hidden)return;

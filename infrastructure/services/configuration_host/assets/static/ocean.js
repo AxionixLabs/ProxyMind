@@ -1,5 +1,7 @@
 // A bounded, shared tide state. The GPU and Canvas renderers consume the same frame.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const smooth=v=>{const t=clamp(v,0,1);return t*t*(3-2*t);};
+const tideFade=age=>1-smooth((age-1.7)/.5);
 export function createTide(limit=4){
   let waves=[];
   limit=Math.max(1,Math.min(4,Math.floor(limit)||4));
@@ -10,7 +12,7 @@ export function createTide(limit=4){
       waves.push({x,y,at:now,amplitude:clamp(amplitude,-1,1)});
       if(waves.length>limit)waves.shift();
     },
-    sample(now){waves=waves.filter(w=>now-w.at<2200);return waves.map(w=>({x:w.x,y:w.y,age:Math.max(0,now-w.at)/1000,amplitude:w.amplitude}));},
+    sample(now){waves=waves.filter(w=>now-w.at<2200);return waves.map(w=>{const age=Math.max(0,now-w.at)/1000;return {x:w.x,y:w.y,age,amplitude:w.amplitude*tideFade(age)};});},
     clear(){waves=[];}
   };
 }
@@ -77,7 +79,6 @@ export function senseTidalInput(gesture,core,width,height,focused=0){
 }
 // Ocean life has no timer or independent render loop. One event owns the
 // environment at a time; interaction may retire it but never restart it.
-const smooth=v=>{const t=clamp(v,0,1);return t*t*(3-2*t);};
 // A bounded analytic trajectory avoids frame-dependent particle simulation.
 export function evolveOceanEvent(event,age){
   const u=clamp(age,0,1),a=event.angle,spin=event.spin;
@@ -140,8 +141,7 @@ export function sampleSymbiosis({width,height,core,life=null,waves=[],focused=0}
   for(const wave of waves){
     const r=Math.hypot(wave.x-core.x,wave.y-core.y)/span;
     const front=r-wave.age*.49;
-    const fade=1-smooth((wave.age-1.7)/.5);
-    receive(wave.x,wave.y,Math.abs(wave.amplitude)*Math.exp(-front*front/.018-wave.age*1.5)*fade*.55);
+    if(wave.age<2.2)receive(wave.x,wave.y,Math.abs(wave.amplitude)*Math.exp(-front*front/.018-wave.age*1.5)*.55);
   }
   const sensed=clamp(energy,0,1);
   const breath=clamp(rhythm.breath,-1,1),arousal=clamp(rhythm.arousal,0,1);

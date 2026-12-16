@@ -717,3 +717,31 @@ def test_optical_depth_draws_webgl2_without_silent_fallback(awareness_url):
             assert not errors
         finally:
             browser.close()
+
+def test_living_ocean_resumes_without_stale_optical_state(awareness_url):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch(args=["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+        try:
+            page=browser.new_page(viewport={"width":800,"height":600})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url)
+            root=page.locator("#awareness")
+            playwright.expect(root).to_have_attribute("data-ocean-renderer","webgl2")
+            page.locator(".core").click()
+            page.locator(".thought-tools").click()
+            playwright.expect(root).to_have_attribute("data-phase","focused")
+            page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+            playwright.expect(root).to_have_attribute("data-suspended","true")
+            page.evaluate("window.dispatchEvent(new Event('pageshow'))")
+            playwright.expect(root).to_have_attribute("data-suspended","false")
+            playwright.expect(root).to_have_attribute("data-phase","focused")
+            page.emulate_media(reduced_motion="reduce")
+            playwright.expect(root).to_have_attribute("data-ocean-renderer","webgl2")
+            assert page.locator("#ocean").evaluate("(n)=>{const gl=n.getContext('webgl2');return !!gl&&!gl.isContextLost()&&gl.getError()===gl.NO_ERROR;}")
+            page.keyboard.press("Escape")
+            playwright.expect(root).to_have_attribute("data-phase","awake")
+            assert not errors
+        finally:
+            browser.close()

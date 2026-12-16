@@ -696,3 +696,47 @@ test("local perception attenuates distant and focused interaction",()=>{
     assert.ok(s.proximity>=0&&s.proximity<=1&&Math.hypot(s.tilt.x,s.tilt.y)<=1);
   }
 });
+
+test("tide expiry tapers smoothly for both signed impulses",()=>{
+  const tide=createTide();
+  tide.pulse(0,0,0,1);tide.pulse(1,1,0,-1);
+  assert.deepEqual(tide.sample(1700).map(w=>w.amplitude),[1,-1]);
+  const middle=tide.sample(1950);
+  assert.ok(Math.abs(middle[0].amplitude-.5)<1e-8);
+  assert.ok(Math.abs(middle[1].amplitude+.5)<1e-8);
+  assert.ok(Math.abs(tide.sample(2199)[0].amplitude)<.0001);
+  assert.equal(tide.sample(2200).length,0);
+});
+test("mixed ecology and interaction remain bounded over a simulated hour",()=>{
+  let seed=1234567;
+  const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  const life=createOceanLife(random),rhythm=createLivingRhythm(random),tide=createTide(),input=createTidalInput();
+  life.reset(0);
+  const core={x:720,y:450},width=1440,height=900;
+  let events=0,previous=null,lastTime=0;
+  for(let now=100;now<=3600000;now+=100){
+    const phase=now%37000,active=phase<1300,focused=phase>25000&&phase<28000;
+    if(phase===100){input.begin(1,500,400,now,900,true);tide.pulse(600,400,now,1);}
+    if(active)input.move(500+phase*.15,400,now,900);
+    if(phase===1300){const pulse=input.end(1,695,400,now,900);if(pulse)tide.pulse(pulse.x,pulse.y,now,pulse.amplitude);input.leave();}
+    const gesture=input.sample(now,100),state=rhythm.sample(100,active?1:0);
+    const living=life.sample(now,!active&&!focused,{width,height}),waves=tide.sample(now);
+    if(living&&(!previous||living.type!==previous.type))events++;
+    previous=living;
+    const sense=senseTidalInput(gesture,core,width,height,Number(focused));
+    const coupled=sampleSymbiosis({width,height,core,life:living,waves,focused:Number(focused)},state);
+    assert.ok(state.time>=lastTime&&state.time-lastTime<=.121);
+    lastTime=state.time;
+    assert.ok(waves.length<=4&&(!living||living.energy>=0&&living.energy<=.68));
+    assert.ok(coupled.energy>=0&&coupled.energy<=1&&sense.waterPresence>=0&&sense.waterPresence<=1);
+    const p=coreExchange(.2,.3,0,0,coupled.exchange);
+    assert.ok(Number.isFinite(p.x+p.y));
+  }
+  assert.ok(events>50);
+  const before=rhythm.sample(0,1);
+  rhythm.clearArousal();
+  const after=rhythm.sample(0,0);
+  assert.equal(after.time,before.time);
+  assert.equal(after.breath,before.breath);
+  assert.equal(after.arousal,0);
+});
