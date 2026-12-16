@@ -846,3 +846,49 @@ def test_native_action_feedback_keeps_geometry_and_retires_on_exit(awareness_url
             playwright.expect(reveal).to_have_attribute("aria-pressed","false")
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844)])
+def test_material_boundaries_preserve_native_control_geometry(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
+            prop=lambda node,name:node.evaluate("(n,p)=>getComputedStyle(n).getPropertyValue(p).trim()",name)
+            search=page.locator("#provider-search")
+            select=page.locator("#provider-kind-filter")
+            add=page.locator("#add-provider")
+            assert prop(search,"--material-rgb")==prop(select,"--material-rgb")==prop(add,"--material-rgb")
+            assert prop(search,"border-radius")==prop(select,"border-radius")==prop(add,"border-radius")
+            page.mouse.move(0,0)
+            before=add.bounding_box()
+            rest=prop(add,"background-color")
+            add.hover()
+            assert prop(add,"background-color")!=rest
+            after=add.bounding_box()
+            assert all(abs(before[k]-after[k])<=1 for k in ("x","y","width","height"))
+            page.locator(".thought-service").click()
+            domain=page.locator("#service-domain")
+            assert prop(domain,"--material-rgb")!=prop(search,"--material-rgb")
+            domain.fill("invalid-url")
+            playwright.expect(domain).to_have_attribute("aria-invalid","true")
+            domain.focus()
+            assert prop(domain,"border-top-color")=="rgba(237, 169, 160, 0.8)"
+            domain.fill("")
+            playwright.expect(domain).to_have_attribute("aria-invalid","false")
+            page.locator(".thought-agent").click()
+            page.mouse.move(0,0)
+            for node in (page.locator("#refresh"),page.locator(".auto-sync")):
+                assert prop(node,"background-color")=="rgba(0, 0, 0, 0)"
+                assert prop(node,"background-image")=="none"
+            page.emulate_media(forced_colors="active")
+            assert prop(page.locator("#auto-refresh"),"opacity")=="1"
+            page.locator(".thought-models").click()
+            assert prop(select,"appearance")=="auto"
+            assert prop(select,"background-image")=="none"
+        finally:
+            browser.close()
