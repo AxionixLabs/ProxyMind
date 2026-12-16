@@ -39,8 +39,11 @@ export function createProperties(root){
     entry.trigger.setAttribute("aria-expanded","false");
     entry.editor.hidden=true;entry.editor.inert=true;
     entry.host.removeAttribute("data-active");
-    if(focus&&!entry.trigger.disabled&&!entry.trigger.closest("[hidden],[inert]"))entry.trigger.focus({preventScroll:true});
     if(entry.field.id==="service-domain")root.dispatchEvent(new CustomEvent("property-change",{detail:{id:entry.field.id}}));
+    if(focus){
+      const target=entry.field.id==="service-domain"&&!entry.field.value?byId("service-built-in"):entry.trigger;
+      if(!target.disabled&&!target.closest("[hidden],[inert]"))target.focus({preventScroll:true});
+    }
   }
   function selectGroup(id,focus=false){
     if(currentGroup===id)return;
@@ -85,6 +88,7 @@ export function createProperties(root){
   function open(id,focus=true){
     const entry=entries.get(id);
     if(!entry||entry.field.disabled)return false;
+    if(entry.group&&model.closest("[hidden],[inert]"))return false;
     if(entry.group)selectGroup(entry.group);
     if(active!==entry){
       close();active=entry;
@@ -114,6 +118,7 @@ export function createProperties(root){
     const editor=document.createElement("div");editor.id=field.id+"-editor";editor.className="property-editor";
     editor.hidden=true;editor.inert=true;
     const isChoice=field.tagName==="SELECT";
+    host.dataset.propertyKind=isChoice?"choice":"text";
     const original=host.querySelector(".label-row");
     if(original)original.classList.add("property-native-label");
     if(isChoice){
@@ -124,6 +129,14 @@ export function createProperties(root){
       editor.append(field.closest(".clearable-input")||field);
     }
     host.append(trigger,editor);
+    if(!isChoice){
+      const done=document.createElement("button");
+      done.type="button";done.className="property-done optical-action";
+      done.setAttribute("aria-label","Finish "+label);
+      done.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 12 4 4 10-10"/></svg>';
+      done.addEventListener("click",()=>close(true));
+      editor.append(done);
+    }
     const entry={field,group,host,trigger,value,editor};entries.set(field.id,entry);
     trigger.addEventListener("click",()=>active===entry?close(true):open(field.id));
     field.addEventListener("input",sync);
@@ -143,9 +156,7 @@ export function createProperties(root){
         choices[index].focus();
       }
     });
-    host.addEventListener("focusout",()=>queueMicrotask(()=>{
-      if(active===entry&&!host.contains(document.activeElement))close();
-    }));
+
     return host;
   }
   const nav=document.createElement("div");nav.className="property-domains";
@@ -169,7 +180,17 @@ export function createProperties(root){
   capacitySummary.hidden=true;
   model.replaceChildren(nav,panels,capacitySummary);
   add(byId("service-domain"));
-  root.addEventListener("pointerdown",event=>{if(active&&!active.host.contains(event.target))close();},true);
+  // Do not mutate geometry between pointerdown and click. A control can
+  // replace the active property itself; outside clicks retire only the
+  // entry that was active when the click started.
+  let pressed=null;
+  root.addEventListener("pointerdown",()=>{pressed=active;},true);
+  root.addEventListener("pointercancel",()=>{pressed=null;},true);
+  root.addEventListener("click",event=>{
+    const previous=pressed;pressed=null;
+    if(previous&&active===previous&&!previous.host.contains(event.target)&&
+      !event.target.closest("#service-custom"))close();
+  });
   new MutationObserver(()=>{
     if(active&&active.trigger.closest("[hidden],[inert]"))close();
   }).observe(root,{subtree:true,attributes:true,attributeFilter:["hidden","inert"]});

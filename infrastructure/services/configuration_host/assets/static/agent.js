@@ -39,6 +39,7 @@ function conceal() {
   $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").setAttribute("aria-pressed","false");
 }
 function closeKey(){
+  if(!$("key-panel").hidden){copySerial++;clearCopyFeedback();}
   $("key-panel").hidden=true;
   $("key-toggle").setAttribute("aria-expanded","false");
   conceal();
@@ -135,7 +136,7 @@ async function copy(text,message,button,key=false){
   if(!text)return;
   const epoch=accessEpoch,serial=++copySerial;
   clearCopyFeedback();
-  const current=()=>visible()&&epoch===accessEpoch&&serial===copySerial;
+  const current=()=>visible()&&epoch===accessEpoch&&serial===copySerial&&(!key||!$("key-panel").hidden);
   try{
     await navigator.clipboard.writeText(text);
     if(!current())return;
