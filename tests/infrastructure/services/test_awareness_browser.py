@@ -819,6 +819,7 @@ def test_native_action_feedback_keeps_geometry_and_retires_on_exit(awareness_url
             assert refresh.locator("svg").evaluate("(n)=>getComputedStyle(n).animationName")=="control-rotate"
             if reduced=="reduce":
                 assert refresh.locator("svg").evaluate("(n)=>getComputedStyle(n).animationDuration")=="0s"
+                assert refresh.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="solid"
             during=refresh.bounding_box()
             assert all(abs(before[k]-during[k])<=1 for k in ("x","y","width","height"))
             page.wait_for_function("typeof window.finishRefresh==='function'")
