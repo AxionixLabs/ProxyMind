@@ -11,6 +11,7 @@ const scene = createScene(root,[...nodes.values(),core]);
 const confirmation = document.getElementById("confirm-dialog");
 
 function render(next,previous=null) {
+  const from=previous?scene.captureLayout():null;
   root.dataset.phase=next.phase;
   if(next.domain)root.dataset.domain=next.domain;
   else delete root.dataset.domain;
@@ -27,7 +28,7 @@ function render(next,previous=null) {
   }
   if(previous?.domain==="agent" && next.domain!=="agent")clearAccess();
   if(next.domain && previous?.domain!==next.domain)branches.get(next.domain).querySelector(".branch-content").scrollTop=0;
-  scene.setNavigation(next);
+  scene.setNavigation(next,from);
   if(previous){
     const focus=next.domain?branches.get(next.domain).querySelector(".branch-heading")
       :next.awake&&previous.domain?nodes.get(previous.domain):core;

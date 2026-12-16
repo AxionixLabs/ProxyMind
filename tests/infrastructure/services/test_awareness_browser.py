@@ -364,6 +364,7 @@ def test_awareness_awakening_and_perimeter_dismissal(awareness_url,width,height)
 
             def assert_sleep():
                 playwright.expect(root).to_have_attribute("data-phase","sleep")
+                playwright.expect(root).not_to_have_attribute("data-layout-moving", "")
                 assert branches.count()==0
                 for node in nodes.all():
                     playwright.expect(node).to_be_hidden()
@@ -390,7 +391,8 @@ def test_awareness_awakening_and_perimeter_dismissal(awareness_url,width,height)
                 assert branch.evaluate("(n)=>getComputedStyle(n).boxShadow")=="none"
                 a=field.bounding_box()
                 b=branch.bounding_box()
-                assert a["x"]+a["width"]<=b["x"]+1 or a["y"]+a["height"]<=b["y"]+1
+                assert a["y"]+a["height"]<=b["y"]+1
+                assert abs(b["x"]+b["width"]/2-width/2)<=2
                 assert b["x"]>=15 and b["x"]+b["width"]<=width-15
                 for node in nodes.all():
                     node.click(trial=True)

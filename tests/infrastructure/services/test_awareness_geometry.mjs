@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback,createTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth, spatialPoint } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -197,4 +197,16 @@ test("tidal input follows motion, bounds charge and cancels without a ghost rele
   assert.equal(frame.charge,0);
   assert.equal(frame.presence,0);
   assert.deepEqual(frame.motion,{x:0,y:0});
+});
+
+test("spatial projection begins at the visible location and settles exactly",()=>{
+  const a={x:500,y:420},b={x:500,y:100},c={x:600,y:240};
+  assert.deepEqual(spatialPoint(a,b,0),a);
+  assert.deepEqual(spatialPoint(a,b,420),b);
+  assert.deepEqual(spatialPoint(a,b,1000),b);
+  const midway=spatialPoint(a,b,210);
+  assert.deepEqual(midway,{x:500,y:260});
+  assert.deepEqual(spatialPoint(midway,c,0),midway);
+  assert.deepEqual(spatialPoint(midway,c,420),c);
+  assert.deepEqual(spatialPoint(a,b,0,0),b);
 });

@@ -29,6 +29,12 @@ export function easedGrowth(value) {
   const t=clamp(value,0,1);
   return t*t*(3-2*t);
 }
+// Interruption-safe spatial projection: interpolate from the currently visible
+// mark to the new native layout, not from an outdated previous destination.
+export function spatialPoint(from,to,elapsed,duration=420){
+  const t=easedGrowth(duration>0?elapsed/duration:1);
+  return point(lerp(from.x,to.x,t),lerp(from.y,to.y,t));
+}
 // A single bounded growth value drives all four neural branches.
 export function branchGrowth(value, awake, elapsedMs) {
   const step=Math.max(0,elapsedMs)/360;
@@ -60,7 +66,7 @@ export function createLivingEvents(domains,random=Math.random) {
 export function createScene(root,nodes) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
-  if(!ctx){root.dataset.oceanRenderer="css";return {setNavigation(){}};}
+  if(!ctx){root.dataset.oceanRenderer="css";return {captureLayout(){return null;},setNavigation(){}};}
   const style=getComputedStyle(root);
   const optics=Object.fromEntries(["models","service","tools","agent","online","fault","danger","draft","ring","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
   const palette=optics;
@@ -76,7 +82,27 @@ export function createScene(root,nodes) {
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, extension=null, awake=false;
   let focusRegion=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
-  let lastLiving=null,sceneTime=0;
+  let lastLiving=null,sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
+  const zero=()=>point(0,0);
+  function captureLayout(){
+    const r=root.getBoundingClientRect();
+    return {core:center(core,r),nodes:branches.map(branch=>center(branch.node,r))};
+  }
+  function translateMark(node,offset){
+    if(Math.abs(offset.x)<.1&&Math.abs(offset.y)<.1)node.style.removeProperty("translate");
+    else node.style.translate=offset.x+"px "+offset.y+"px";
+  }
+  function layoutAt(now){
+    if(!layoutMotion)return {core:origin,nodes:branches.map(b=>b.position)};
+    const elapsed=Math.max(0,now-layoutMotion.at);
+    const done=reduced.matches||elapsed>=420;
+    const next=done?{core:origin,nodes:branches.map(b=>b.position)}:{
+      core:spatialPoint(layoutMotion.from.core,origin,elapsed),
+      nodes:branches.map((b,i)=>spatialPoint(layoutMotion.from.nodes[i],b.position,elapsed))
+    };
+    if(done){layoutMotion=null;root.removeAttribute("data-layout-moving");}
+    return next;
+  }
   const events=createLivingEvents(branches.map(branch=>branch.domain));
   events.reset(performance.now());
   const center=(node,b)=>{
@@ -168,7 +194,10 @@ export function createScene(root,nodes) {
     if(living&&living.at!==lastLiving){const source=branches.find(b=>b.domain===living.domain)?.position||origin;tide.pulse(source.x,source.y,now,.24);lastLiving=living.at;}
     const strength=living?Math.sin(Math.PI*living.progress):0;
     const drift=living?.type==="drift"?strength:0;
-    const p=point(origin.x+(reduced.matches?0:clamp((pointer.x-width/2)/Math.max(width/2,1),-1,1)*presence*6*s+drift*Math.cos(living?.phase||0)*5*s),origin.y+(reduced.matches?0:clamp((pointer.y-height/2)/Math.max(height/2,1),-1,1)*presence*5*s+drift*Math.sin(living?.phase||0)*4*s));
+    const layout=layoutAt(now);
+    coreOffset=point(layout.core.x-origin.x,layout.core.y-origin.y);
+    translateMark(core,coreOffset);
+    const p=point(layout.core.x+(reduced.matches?0:clamp((pointer.x-width/2)/Math.max(width/2,1),-1,1)*presence*6*s+drift*Math.cos(living?.phase||0)*5*s),layout.core.y+(reduced.matches?0:clamp((pointer.y-height/2)/Math.max(height/2,1),-1,1)*presence*5*s+drift*Math.sin(living?.phase||0)*4*s));
     ctx.clearRect(0,0,width,height);
     const waterFrame={width,height,time:t,core:p,...gesture,focus:focusRegion,confluence,
       presence:reduced.matches?0:presence,charge:reduced.matches?0:gesture.charge,
@@ -176,22 +205,23 @@ export function createScene(root,nodes) {
       focused,awake:growth,waves:reduced.matches?[]:tide.sample(now)};
     if(!ocean.render(waterFrame))drawOceanFallback(ctx,waterFrame,optics);
 
-    if(growth>0)for(const branch of branches){
+    if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
       const active=selected?.dataset.domain===branch.domain||hover===branch.node;
       branch.focus=lerp(branch.focus,active?1:0,weight);
       const focus=branch.focus,color=palette[branch.domain];
       const progress=easedGrowth(growth);
       const local=living?.domain===branch.domain?strength:0;
-      const curve=prefixCurve(filament(p,branch.position,branch.bend,Math.sin(t*.48+branch.phase)*9*s),progress);
+      const endpoint=layout.nodes[index];
+      const curve=prefixCurve(filament(p,endpoint,branch.bend,Math.sin(t*.48+branch.phase)*9*s),progress);
       const q=curve[3];
-      projectNode(branch,q,progress);
+      projectNode(branch,q,progress,endpoint);
       // A luminous current has depth, a narrow crest, and a moving reflection.
       stroke(curve,color,.035+.025*focus,16*s);
       stroke(curve,color,.08+.08*focus,5*s);
       stroke(curve,color,.27+.27*focus,1.15*s);
       for(let j=0;j<2;j++){
-        const c=prefixCurve(filament(point(p.x+Math.sin(j+branch.phase)*9*s,p.y+Math.cos(j+branch.phase)*9*s),branch.position,branch.bend+(j-1)*.028,Math.sin(t*.39+j+branch.phase)*12*s),progress);
+        const c=prefixCurve(filament(point(p.x+Math.sin(j+branch.phase)*9*s,p.y+Math.cos(j+branch.phase)*9*s),endpoint,branch.bend+(j-1)*.028,Math.sin(t*.39+j+branch.phase)*12*s),progress);
         stroke(c,color,.09+.12*focus,.55);
       }
       const u=reduced.matches?.63:(t*.16+branch.phase/TAU)%1;
@@ -214,7 +244,7 @@ export function createScene(root,nodes) {
       }
       ctx.restore();
     }
-    if(growth===0)for(const branch of branches)projectNode(branch,origin,0);
+    if(growth===0)for(const [index,branch] of branches.entries())projectNode(branch,layout.core,0,layout.nodes[index]);
     const dirty=root.dataset.dirty==="true";
     const breath=1+.06*Math.sin(t*1.3)+.07*coreFocus;
     // Pearl at the convergence of the tides, not a static constellation.
@@ -237,19 +267,17 @@ export function createScene(root,nodes) {
     }
     if(root.dataset.optics!=="ready")root.dataset.optics="ready";
   }
-  function projectNode(branch,q,progress){
-    // When focused, navigation controls are already arranged in their final
-    // accessible layout; during awakening, their labels follow the light.
-    const moving=awake&&!selected&&progress<1;
-    const next=moving?point(q.x-branch.position.x,q.y-branch.position.y):point(0,0);
-    if(Math.abs(next.x-branch.offset.x)>.1||Math.abs(next.y-branch.offset.y)>.1){
-      branch.offset=next;
-      branch.node.style.translate=next.x+"px "+next.y+"px";
-    }
-    const opacity=moving?String(Math.max(0,(progress-.52)/.48)):"";
+  function projectNode(branch,q,progress,endpoint){
+    // The position used for the light endpoint is also the button position.
+    // The native layout is measured independently of its visual translation.
+    const growing=awake&&!selected&&progress<1;
+    const visual=growing?q:endpoint;
+    const next=point(visual.x-branch.position.x,visual.y-branch.position.y);
+    branch.offset=next;
+    translateMark(branch.node,next);
+    const opacity=growing?String(Math.max(0,(progress-.52)/.48)):"";
     if(branch.node.style.opacity!==opacity)branch.node.style.opacity=opacity;
-    const arriving=moving&&progress<.82;
-    branch.node.toggleAttribute("data-arriving",arriving);
+    branch.node.toggleAttribute("data-arriving",growing&&progress<.82);
   }
   function resize(){
     const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
@@ -259,7 +287,7 @@ export function createScene(root,nodes) {
     const cw=Math.round(width*d),ch=Math.round(height*d);
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(d,0,0,d,0,0);
-    origin=center(core,r);branches.forEach(branch=>{const measured=center(branch.node,r);branch.position=point(measured.x-branch.offset.x,measured.y-branch.offset.y);});
+    const measuredCore=center(core,r);origin=point(measuredCore.x-coreOffset.x,measuredCore.y-coreOffset.y);branches.forEach(branch=>{const measured=center(branch.node,r);branch.position=point(measured.x-branch.offset.x,measured.y-branch.offset.y);});
     const heading=selected&&document.getElementById(selected.dataset.domain)?.querySelector(".branch-heading");
     const h=heading?.getBoundingClientRect();
     extension=h&&h.width?point(h.left-r.left-8,h.top+h.height/2-r.top):null;
@@ -274,12 +302,13 @@ export function createScene(root,nodes) {
     frame=0;
     if(suspended||document.hidden||reduced.matches)return;
     const lively=now-activityAt<1800||selected||hover||now-feedbackAt<1200||root.dataset.configBusy==="true"||(growth>0&&growth<1);
-    if(now-last>(lively?32:83)){draw(now);last=now;}
+    if(now-last>(layoutMotion?16:lively?32:83)){draw(now);last=now;}
     frame=requestAnimationFrame(tick);
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
     events.reset(performance.now());tide.clear();input.reset();lastLiving=null;burst=null;lastDraw=0;
+    if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
     if(suspended||document.hidden)return;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
   }
@@ -332,21 +361,29 @@ export function createScene(root,nodes) {
   window.addEventListener("pagehide",()=>{suspended=true;if(frame)cancelAnimationFrame(frame);frame=0;});
   window.addEventListener("pageshow",()=>{suspended=false;sync();});
   resize();sync();
-  return {setNavigation(state){
+  return {captureLayout,setNavigation(state,from=null){
     const wasAwake=awake,previous=selected;
-    const oldOrigin=origin;
+    const oldOrigin=from?.core||origin;
     awake=state.awake;
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
     // The responsive layout can change synchronously with navigation.
     // Clear the old projected translation before measuring its new geometry.
+    coreOffset=zero();core.style.removeProperty("translate");
     for(const branch of branches){
-      branch.offset=point(0,0);
+      branch.offset=zero();
       branch.node.style.removeProperty("translate");
       branch.node.style.removeProperty("opacity");
       branch.node.removeAttribute("data-arriving");
     }
     if(!awake&&hover!==core)hover=null;
     activityAt=performance.now();
+    const layoutChanged=Boolean(previous)!==Boolean(selected)||Boolean(layoutMotion);
+    if(!reduced.matches&&from&&layoutChanged){
+      layoutMotion={from,at:activityAt};
+      root.setAttribute("data-layout-moving","");
+    }else{
+      layoutMotion=null;root.removeAttribute("data-layout-moving");
+    }
     resize();
     if(!reduced.matches){
       if(wasAwake!==awake)tide.pulse(oldOrigin.x,oldOrigin.y,activityAt,awake?1:-.85);

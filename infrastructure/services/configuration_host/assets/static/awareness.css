@@ -6,20 +6,27 @@
 .awareness[data-phase=sleep] .thought{visibility:hidden;opacity:0;pointer-events:none}
 .thought[data-arriving]{pointer-events:none}
 .awareness[data-phase=awake] .thought{transition:color .2s}
-.awareness[data-phase=focused] .thought{translate:none!important;opacity:1!important}
-.awareness[data-phase=focused] .mind-space{grid-template-columns:168px minmax(0,1fr);align-items:stretch}
-.awareness[data-phase=focused] .thought-field{display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:4px}
-.awareness[data-phase=focused] :is(.thought,.core){position:relative;left:auto;top:auto;transform:none;display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:auto;min-width:0;min-height:48px;padding:4px 8px;text-align:left;border-radius:12px;overflow:hidden}
-.awareness[data-phase=focused] .core{margin-bottom:8px;min-height:60px;color:var(--ink)}
+.awareness[data-phase=focused] .mind-space{grid-template-columns:minmax(0,1fr);grid-template-rows:clamp(88px,15svh,132px) minmax(0,1fr);gap:clamp(8px,2vh,20px)}
+.awareness[data-phase=focused] .thought-field{grid-column:1;grid-row:1;width:min(100%,720px);justify-self:center}
+.awareness[data-phase=focused] :is(.thought,.core){min-width:0;min-height:54px;width:clamp(56px,12vw,112px);height:74px;padding:2px;gap:1px;align-content:center;overflow:visible}
+.awareness[data-phase=focused] .core{left:50%;top:40%;width:clamp(58px,15vw,122px);height:78px;color:var(--ink)}
+.awareness[data-phase=focused] .thought-models{left:10%;top:64%}
+.awareness[data-phase=focused] .thought-tools{left:30%;top:38%}
+.awareness[data-phase=focused] .thought-service{left:70%;top:38%}
+.awareness[data-phase=focused] .thought-agent{left:90%;top:64%}
 .awareness[data-phase=focused] :is(.thought-mark,.core-mark){width:38px;height:38px;flex:none}
 .awareness[data-phase=focused] :is(.thought-mark,.core-mark)::before{inset:16px}
-.awareness[data-phase=focused] .core #active-model{position:static;transform:none;min-width:0;max-width:100%;font-size:11px}
-.awareness[data-phase=focused] .thought[aria-expanded=true]{color:var(--ink);background:none}.awareness[data-phase=focused] .thought[aria-expanded=true] span:last-child{font-weight:600}
-.mind-branch{grid-column:2;grid-row:1;align-self:stretch;justify-self:center;width:min(100%,660px);min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:center;padding:10px 3px 10px;pointer-events:auto;isolation:isolate}
-.mind-branch:not([hidden]){animation:branch-arrive .32s ease both}
-@keyframes branch-arrive{from{opacity:.25}to{opacity:1}}
-.branch-heading{display:flex;align-items:center;flex:none;min-height:44px;margin-bottom:12px;outline-offset:1px}
-.branch-heading h2{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font-size:16px;letter-spacing:.04em;font-weight:500}
+.awareness[data-phase=focused] .core #active-model{top:calc(50% + 25px);max-width:100%;font-size:10px}
+.awareness[data-phase=focused] .thought[aria-expanded=true]{color:var(--ink);background:none}
+.awareness[data-phase=focused] .thought[aria-expanded=true] span:last-child{font-weight:600}
+.mind-branch{grid-column:1;grid-row:2;align-self:stretch;justify-self:center;width:min(100%,var(--branch-width,660px));min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:flex-start;padding:4px 3px 12px;pointer-events:auto;isolation:isolate;background:transparent}
+#service{--branch-width:540px}
+#tools{--branch-width:480px}
+#agent{--branch-width:580px}
+.mind-branch:not([hidden]){animation:branch-arrive .38s ease both}
+@keyframes branch-arrive{from{opacity:.12}to{opacity:1}}
+.branch-heading{display:flex;align-items:center;flex:none;min-height:32px;margin-bottom:8px;outline-offset:1px}
+.branch-heading h2{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:14px;letter-spacing:.025em;font-weight:500;color:var(--muted)}
 .branch-heading h2::before{content:"";width:5px;height:5px;align-self:center;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
 .branch-heading h2 small{font-weight:400;letter-spacing:0}
 .branch-content{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:4px 5px 8px;scrollbar-width:thin;scrollbar-color:#4c998955 transparent;scroll-padding-block:10px;flex:0 1 auto}
@@ -100,21 +107,23 @@
 @media(max-width:620px){.surface-chrome{padding-top:14px;padding-bottom:4px}.runtime button{min-height:44px}.identity span{display:none}}
 
 @media(max-width:740px){
-  .mind-space{gap:8px}
-  .awareness[data-phase=focused] .mind-space{grid-template-columns:minmax(0,1fr);grid-template-rows:72px minmax(0,1fr)}
-  .awareness[data-phase=focused] .thought-field{grid-column:1;grid-row:1;flex-direction:row;justify-content:space-between;align-items:stretch;gap:2px}
-  .awareness[data-phase=focused] :is(.thought,.core){flex:1 1 0;min-width:0;min-height:60px;width:auto;display:flex;flex-direction:column;justify-content:center;text-align:center;gap:1px;padding:2px 0;overflow:visible}
-  .awareness[data-phase=focused] .core{margin:0}
-  .awareness[data-phase=focused] :is(.thought-mark,.core-mark){width:32px;height:32px}
-  .awareness[data-phase=focused] :is(.thought-mark,.core-mark)::before{inset:13px}
-  .awareness[data-phase=focused] .core #active-model{font-size:10px;max-width:52px}
-  .awareness[data-phase=focused] .thought span:last-child{font-size:10px}
-  .mind-branch{grid-column:1;grid-row:2;padding:4px 0 8px;justify-content:center}
-  .branch-heading{margin-bottom:5px;min-height:34px}
+  .awareness[data-phase=focused] .mind-space{grid-template-rows:78px minmax(0,1fr);gap:6px}
+  .awareness[data-phase=focused] :is(.thought,.core){width:52px;height:54px;min-height:48px;padding:1px;gap:0}
+  .awareness[data-phase=focused] .core{width:54px;height:60px}
+  .awareness[data-phase=focused] :is(.thought-mark,.core-mark){width:30px;height:30px}
+  .awareness[data-phase=focused] :is(.thought-mark,.core-mark)::before{inset:12px}
+  .awareness[data-phase=focused] .core #active-model{top:calc(50% + 17px);font-size:10px;max-width:52px}
+  .awareness[data-phase=focused] .thought span:last-child{font-size:10px;letter-spacing:0}
+  .mind-branch{padding:2px 0 8px}
+  .branch-heading{margin-bottom:4px;min-height:28px}
   .branch-content{padding:3px 3px 7px}
   #provider-grid>#provider-editor:not([hidden]){margin-left:6px;padding-left:10px}
 }
-
+@media(max-height:520px) and (min-width:741px){
+  .awareness[data-phase=focused] .mind-space{grid-template-rows:76px minmax(0,1fr);gap:4px}
+  .awareness[data-phase=focused] :is(.thought,.core){height:58px;min-height:44px}
+  .awareness[data-phase=focused] .thought-agent,.awareness[data-phase=focused] .thought-models{top:57%}
+  .mind-branch{padding-block:0 4px}
+}
 /* The sea is an optical layer only; every action remains a native DOM target. */
-.mind-branch{background:transparent;box-shadow:none}
 .awareness[data-phase=focused] .thought[aria-expanded=true] .thought-mark{filter:brightness(1.2)}
