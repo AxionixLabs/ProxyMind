@@ -101,6 +101,36 @@ export function createOceanLife(random=Math.random){
   }
   return {reset,sample};
 }
+// Both directions of exchange are sampled from the same frame. No event is
+// created by the response itself: the coupling cannot feed back indefinitely.
+export function sampleSymbiosis({width,height,core,life=null,waves=[],focused=0},rhythm){
+  const span=Math.max(1,Math.min(width,height)),quiet=1-.92*clamp(focused,0,1);
+  let energy=0,tx=0,ty=0;
+  function receive(x,y,strength){
+    const dx=(x-core.x)/span,dy=(y-core.y)/span,r=Math.hypot(dx,dy);
+    const weight=clamp(strength,0,1)*Math.exp(-r*r/.19)*quiet;
+    energy+=weight;
+    tx+=dx/Math.max(.08,r)*weight;ty+=dy/Math.max(.08,r)*weight;
+  }
+  if(life)receive(life.x*width,life.y*height,life.energy);
+  for(const wave of waves){
+    const r=Math.hypot(wave.x-core.x,wave.y-core.y)/span;
+    const front=r-wave.age*.49;
+    const fade=1-smooth((wave.age-1.7)/.5);
+    receive(wave.x,wave.y,Math.abs(wave.amplitude)*Math.exp(-front*front/.018-wave.age*1.5)*fade*.55);
+  }
+  const sensed=clamp(energy,0,1);
+  const breath=clamp(rhythm.breath,-1,1),arousal=clamp(rhythm.arousal,0,1);
+  return {energy:sensed,tilt:{x:clamp(tx,-1,1),y:clamp(ty,-1,1)},
+    exchange:{radial:(breath*.085+arousal*.045)*quiet,spin:(arousal*.09+sensed*.035)*quiet}};
+}
+// Bounded local refraction around the core; the field vanishes at the center
+// and decays with distance. The same coefficients are used in GLSL.
+export function coreExchange(x,y,cx,cy,exchange){
+  const dx=x-cx,dy=y-cy,local=Math.exp(-(dx*dx+dy*dy)/.065);
+  const radial=clamp(exchange?.radial??0,-.13,.13),spin=clamp(exchange?.spin??0,0,.125);
+  return {x:x+local*(dx*radial-dy*spin),y:y+local*(dy*radial+dx*spin)};
+}
 // One normalized local field is used by the software renderer and mirrored in GLSL.
 export function lifeDisplacement(x,y,life,aspectX=1,aspectY=1){
   if(!life||life.energy<=0)return {x,y};
@@ -186,7 +216,7 @@ out vec4 frag;
 uniform vec2 u_resolution,u_aspect,u_core,u_pointer,u_focus,u_motion,u_press,u_confluence;
 uniform vec4 u_waves[4];
 uniform vec4 u_life;
-uniform vec2 u_lifeShape;
+uniform vec2 u_lifeShape,u_exchange;
 uniform float u_time,u_awake,u_presence,u_focused,u_charge;
 uniform vec3 u_deep,u_water,u_light;
 float envelope(float x,float s){return exp(-x*x/s);}
@@ -245,6 +275,8 @@ void main(){
   else if(lifeKind==3.0)q+=living/max(.015,livingR)*sin((livingR-u_lifeShape.x*.30)*21.0)*exp(-livingR*livingR/.12)*lifeEnergy*.035;
   else if(lifeKind==2.0)q+=living*lifeLocal*lifeEnergy*.12;
   // Far sheets drift softly; middle ribbons refract; near crests follow input.
+  vec2 localCore=p-core;
+  q+=exp(-dot(localCore,localCore)/.065)*(localCore*u_exchange.x+vec2(-localCore.y,localCore.x)*u_exchange.y);
   vec2 delta=q-p;
   vec2 farQ=depthPoint(p,delta,core,u_time,u_awake,${depthArgs(0)});
   vec2 midQ=depthPoint(p,delta,core,u_time,u_awake,${depthArgs(1)});
@@ -307,7 +339,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
       vao=gl.createVertexArray();
       if(!vao)throw Error("Ocean vertex array unavailable");
       gl.bindVertexArray(vao);gl.useProgram(program);
-      uniforms=Object.fromEntries(["resolution","aspect","core","pointer","focus","motion","press","confluence","waves[0]","life","lifeShape","time","awake","presence","focused","charge","deep","water","light"].map(name=>[name,gl.getUniformLocation(program,"u_"+name)]));
+      uniforms=Object.fromEntries(["resolution","aspect","core","pointer","focus","motion","press","confluence","waves[0]","life","lifeShape","exchange","time","awake","presence","focused","charge","deep","water","light"].map(name=>[name,gl.getUniformLocation(program,"u_"+name)]));
       for(const [name,value] of Object.entries(colorUniforms))gl.uniform3fv(uniforms[name],value);
       ready=true;
     }catch{
@@ -336,7 +368,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     if(!ready)return false;
     if(gl.isContextLost()){ready=false;setMode("canvas2d");return false;}
     if(!size[0]||!size[1]||frame.width<=0||frame.height<=0)return false;
-    const {width,height,time,core,pointer,presence,focus,focused,awake,waves,motion={x:0,y:0},charge=0,press=pointer,confluence=core,life=null}=frame;
+    const {width,height,time,core,pointer,presence,focus,focused,awake,waves,motion={x:0,y:0},charge=0,press=pointer,confluence=core,life=null,exchange=null}=frame;
     const short=Math.max(1,Math.min(width,height));
     gl.viewport(0,0,...size);gl.useProgram(program);gl.bindVertexArray(vao);
     const v2=(name,a,b)=>gl.uniform2f(uniforms[name],a,b);
@@ -346,6 +378,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     v2("motion",motion.x,motion.y);
     gl.uniform4f(uniforms.life,life?.x??.5,life?.y??.5,life?.energy??0,life?({eddy:1,bloom:2,swell:3}[life.type]||0):0);
     v2("lifeShape",life?.age??0,life?.spin??0);
+    v2("exchange",clamp(exchange?.radial??0,-.13,.13),clamp(exchange?.spin??0,0,.125));
     packed.fill(0);
     waves.slice(-4).forEach((w,i)=>packed.set([w.x/width,w.y/height,w.age,w.amplitude],i*4));
     gl.uniform4fv(uniforms["waves[0]"],packed);
@@ -359,7 +392,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
 // Canvas fallback follows the same flow map, with a bounded mesh of translucent
 // ribbons and narrow broken crests. No image buffers or per-frame textures.
 export function drawOceanFallback(ctx,frame,colors){
-  const {width:w,height:h,time,core,pointer,presence,focus,focused,waves,awake,motion={x:0,y:0},charge=0,press=pointer,confluence=core,life=null}=frame;
+  const {width:w,height:h,time,core,pointer,presence,focus,focused,waves,awake,motion={x:0,y:0},charge=0,press=pointer,confluence=core,life=null,exchange=null}=frame;
   const s=Math.max(1,Math.min(w,h)),cx=(core.x-w/2)/s,cy=(core.y-h/2)/s;
   const light=colors.oceanLight;
   const speed=Math.hypot(motion.x,motion.y);
@@ -396,7 +429,8 @@ export function drawOceanFallback(ctx,frame,colors){
         x+=wx/dist*a;y+=wy/dist*a;
       }
       const displaced=lifeDisplacement((x-w/2)/s,(y-h/2)/s,life,w/s,h/s);
-      const p=depthPoint(x0,y0,displaced.x-x0,displaced.y-y0,time,cx,cy,awake,layer);
+      const coupled=coreExchange(x0,y0,cx,cy,exchange);
+      const p=depthPoint(x0,y0,displaced.x+coupled.x-2*x0,displaced.y+coupled.y-2*y0,time,cx,cy,awake,layer);
       const px=p.x*s+w/2,py=p.y*s+h/2;
       const quiet=1-.84*focused*Math.exp(-(((px-focus.x)/w*.83)**2+((py-focus.y)/h)**2)/.075);
       const fade=Math.max(0,Math.sin(Math.PI*j/steps))**.7;

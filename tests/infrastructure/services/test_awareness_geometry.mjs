@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
 const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
@@ -407,9 +407,9 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   class Observer{constructor(fn){resizeCallback=fn;}observe(){}}
   class Mutation{observe(){}}
   const moduleSource=source.replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
-  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback","depthPoint",
+  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback","depthPoint","sampleSymbiosis","coreExchange","lifeDisplacement",
     moduleSource+"\nreturn createScene;")(doc,win,()=>({getPropertyValue:()=>"100,150,140"}),()=>media,Observer,Mutation,raf,cancel,{now:()=>now},1,
-    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback,depthPoint);
+    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback,depthPoint,sampleSymbiosis,coreExchange,lifeDisplacement);
   scene(root,nodes,()=>true);
   assert.equal(draws,1);
   assert.equal(callbacks.size,1);
@@ -595,4 +595,36 @@ test("living breath influences the pearl without altering its native anchor",()=
   assert.equal(active.center,center);
   assert.ok(active.rx>quiet.rx&&active.energy>quiet.energy);
   assert.ok(active.shell.every(p=>Math.hypot(p.x,p.y)<15));
+});
+
+test("symbiotic exchange is local bounded and quiet during configuration",()=>{
+  const core={x:600,y:400},frame={width:1200,height:800,core,waves:[]};
+  const rhythm={breath:1,arousal:1};
+  const neutral=sampleSymbiosis(frame,{breath:0,arousal:0});
+  assert.deepEqual(neutral,{energy:0,tilt:{x:0,y:0},exchange:{radial:0,spin:0}});
+  const near={type:"eddy",x:.55,y:.5,energy:.68},far={...near,x:.98};
+  const sensed=sampleSymbiosis({...frame,life:near},rhythm);
+  assert.ok(sensed.energy>sampleSymbiosis({...frame,life:far},rhythm).energy&&sensed.tilt.x>0);
+  const quiet=sampleSymbiosis({...frame,life:near,focused:1},rhythm);
+  assert.ok(quiet.energy<sensed.energy*.1&&quiet.exchange.radial<sensed.exchange.radial*.1);
+  assert.ok(sensed.exchange.radial<=.131&&sensed.exchange.spin<=.125);
+  const wave={x:600,y:400,age:0,amplitude:1};
+  assert.ok(sampleSymbiosis({...frame,waves:[wave]},rhythm).energy>0);
+  assert.equal(sampleSymbiosis({...frame,waves:[{...wave,age:2.2}]},rhythm).energy,0);
+  const pearl=pearlGeometry({center:core,environment:sensed.energy});
+  assert.ok(pearl.energy>pearlGeometry({center:core}).energy);
+});
+test("core exchange is continuous decays away and leaves native center fixed",()=>{
+  const e={radial:.13,spin:.125};
+  assert.deepEqual(coreExchange(0,0,0,0,e),{x:0,y:0});
+  assert.deepEqual(coreExchange(.2,.3,0,0,null),{x:.2,y:.3});
+  const a=coreExchange(.18,0,0,0,e),b=coreExchange(.18001,0,0,0,e);
+  assert.ok(Math.hypot(a.x-b.x,a.y-b.y)<.00002);
+  assert.ok(a.x>.18&&a.y>0);
+  const far=coreExchange(1,0,0,0,e);
+  assert.ok(Math.hypot(far.x-1,far.y)<1e-6);
+  for(let x=-1;x<=1;x+=.05)for(let y=-1;y<=1;y+=.05){
+    const p=coreExchange(x,y,0,0,e);
+    assert.ok(Math.hypot(p.x-x,p.y-y)<.021);
+  }
 });

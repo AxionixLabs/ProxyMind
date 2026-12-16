@@ -1,4 +1,4 @@
-import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback, depthPoint } from "./ocean.js";
+import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback, depthPoint, sampleSymbiosis, coreExchange, lifeDisplacement } from "./ocean.js";
 // The scene projects confirmed configuration and transient interaction, never owns them.
 const TAU = Math.PI * 2;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -149,12 +149,13 @@ export function createLivingRhythm(random=Math.random){
 }
 // A single bounded body supplies the shell, internal illumination and loading
 // trajectory. Its optical deformation never changes the native hit target.
-export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=0,tilt={x:0,y:0},markRadius=Infinity,rhythm=null}){
+export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=0,tilt={x:0,y:0},markRadius=Infinity,rhythm=null,environment=0}){
   const f=clamp(focus,0,1),p=clamp(pressure,0,1),k=clamp(compact,0,1);
   const size=clamp(scale,.62,1.25);
   const breathing=rhythm?clamp(rhythm.breath,-1,1):Math.sin(time*1.15);
   const vitality=rhythm?clamp(rhythm.arousal,0,1):0;
-  const r=Math.min((33-11*k)*size,Math.max(1,markRadius)*.80)*(1+.035*breathing+.025*vitality+.055*f-.14*p);
+  const sensing=clamp(environment,0,1);
+  const r=Math.min((33-11*k)*size,Math.max(1,markRadius)*.80)*(1+.035*breathing+.025*vitality+.018*sensing+.055*f-.14*p);
   const rx=r*(1+.075*p),ry=r*(.91-.075*p);
   const direction={x:clamp(tilt.x,-1,1),y:clamp(tilt.y,-1,1)};
   const highlight=point(center.x+rx*(-.26+.11*direction.x),center.y+ry*(-.34+.11*direction.y));
@@ -164,7 +165,7 @@ export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=
     const ripple=1+.045*Math.sin(3*a+time*.68)+.025*Math.cos(5*a-time*.46);
     return point(center.x+Math.cos(a)*rx*ripple,center.y+Math.sin(a)*ry*ripple);
   });
-  return {center,rx,ry,highlight,nucleus,shell,halo:rx*2.65,energy:.74+.13*f+.11*p+.015*vitality};
+  return {center,rx,ry,highlight,nucleus,shell,halo:rx*2.65,energy:clamp(.74+.13*f+.11*p+.015*vitality+.035*sensing,0,1)};
 }
 export function drawPearl(ctx,body,colors,dirty=false){
   const {center,rx,ry,highlight,nucleus,shell,halo,energy}=body;
@@ -358,6 +359,8 @@ export function createScene(root,nodes,isBlank) {
       presence:reduced.matches?0:presence,charge:reduced.matches?0:gesture.charge,
       motion:reduced.matches?point(0,0):gesture.motion,
       focused,awake:growth,life:reduced.matches?null:living,waves:reduced.matches?[]:tide.sample(now)};
+    const symbiosis=sampleSymbiosis(waterFrame,livingRhythm);
+    waterFrame.exchange=symbiosis.exchange;
     if(!ocean.render(waterFrame))drawOceanFallback(ctx,waterFrame,optics);
     drawOceanLife(ctx,waterFrame,optics);
 
@@ -365,7 +368,10 @@ export function createScene(root,nodes,isBlank) {
     const cx=(p.x-width/2)/span,cy=(p.y-height/2)/span;
     // The middle depth supplies direction in the ocean's actual coordinates.
     const field=pos=>{
-      const mapped=depthPoint((pos.x-width/2)/span,(pos.y-height/2)/span,0,0,t,cx,cy,growth,1);
+      const x=(pos.x-width/2)/span,y=(pos.y-height/2)/span;
+      const coupled=coreExchange(x,y,cx,cy,symbiosis.exchange);
+      const livingPoint=lifeDisplacement(x,y,waterFrame.life,width/span,height/span);
+      const mapped=depthPoint(x,y,coupled.x+livingPoint.x-2*x,coupled.y+livingPoint.y-2*y,t,cx,cy,growth,1);
       return point(width/2+mapped.x*span,height/2+mapped.y*span);
     };
     if(selected){
@@ -415,8 +421,8 @@ export function createScene(root,nodes,isBlank) {
     }
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
-    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,rhythm:livingRhythm,
-      tilt:reduced.matches?zero():point(clamp((pointer.x-p.x)/Math.max(1,width*.5),-1,1)*presence,clamp((pointer.y-p.y)/Math.max(1,height*.5),-1,1)*presence)});
+    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,rhythm:livingRhythm,environment:symbiosis.energy,
+      tilt:reduced.matches?zero():point(clamp((pointer.x-p.x)/Math.max(1,width*.5),-1,1)*presence+symbiosis.tilt.x*.45,clamp((pointer.y-p.y)/Math.max(1,height*.5),-1,1)*presence+symbiosis.tilt.y*.45)});
     drawPearl(ctx,pearl,optics,dirty);
     if(root.dataset.configBusy==="true"){
       const a=t*1.1,q=point(p.x+Math.cos(a)*pearl.rx*1.36,p.y+Math.sin(a)*pearl.ry*1.36);
