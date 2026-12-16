@@ -86,15 +86,19 @@ export function createScene(root,nodes) {
       }
       dot(p,1.5*s,color,.64);
     }else{
-      const online=root.dataset.agentState==="online",color2=online?"185,227,208":color;
+      const state=root.dataset.agentState;
+      const online=state==="online",recovering=["connecting","reconnecting"].includes(state);
+      const color2=online?"185,227,208":["error","unavailable","stale"].includes(state)?"224,161,173":color;
       const a=phase+.12*Math.sin(t*.4),q=point(p.x+Math.cos(a)*r*.68,p.y+Math.sin(a)*r*.68);
       const other=point(2*p.x-q.x,2*p.y-q.y);
-      stroke(filament(q,other,.42),color2,online?.8:.35,1);
+      const link=filament(q,other,.42);
+      stroke(link,color2,online?.8:recovering?.52:.23,1);
+      if(online||recovering){const u=(t*(online?.22:.12))%1;glow(cubicAt(link,u),7*s,color2,.36);if(online)glow(cubicAt(link,1-u),6*s,color2,.25);}
       glow(q,13*s,color2,online?.44:.18);glow(other,13*s,color2,online?.44:.18);
       dot(q,2*s,color2,.8);dot(other,2*s,color2,.8);
     }
     const draft=(domain==="service"&&root.dataset.serviceDirty==="true")||(domain==="tools"&&root.dataset.toolsDirty==="true");
-    if(draft)membrane(p,r*1.55,r*1.3,t,"221,181,143",.55,phase);
+    if(draft)membrane(p,r*1.55,r*1.3,t,domain==="service"&&root.dataset.serviceInvalid==="true"?"237,158,169":"221,181,143",.55,phase);
   }
   function draw(now){
     const t=reduced.matches?0:now/1000;
@@ -141,6 +145,10 @@ export function createScene(root,nodes) {
     membrane(p,38*s*breath,32*s*breath,-t,"222,202,250",.23,2.5);
     glow(p,80*s*breath,dirty?"205,153,128":"158,116,220",.34);
     glow(p,28*s,"224,203,255",.67);glow(p,8*s,"255,244,255",.94);
+    if(root.dataset.configBusy==="true"){
+      const a=t*1.1,q=point(p.x+Math.cos(a)*49*s,p.y+Math.sin(a)*39*s);
+      glow(q,9*s,"224,203,255",.42);dot(q,1.5*s,"245,237,255",.8);
+    }
     const elapsed=now-feedbackAt;
     if(!reduced.matches&&elapsed>=0&&elapsed<1000){
       const u=elapsed/1000;
@@ -193,7 +201,7 @@ export function createScene(root,nodes) {
     }
     interact();
   });
-  stateObserver.observe(root,{attributes:true,attributeFilter:["data-dirty","data-feedback","data-agent-state","data-model-state","data-active-provider","data-perf-engine","data-sandbox-cloud","data-service-state","data-service-dirty","data-tools-dirty"]});
+  stateObserver.observe(root,{attributes:true,attributeFilter:["data-dirty","data-feedback","data-agent-state","data-model-state","data-active-provider","data-perf-engine","data-sandbox-cloud","data-service-state","data-service-dirty","data-tools-dirty","data-config-busy","data-service-invalid"]});
   document.addEventListener("visibilitychange",sync);reduced.addEventListener("change",sync);
   window.addEventListener("pagehide",()=>{suspended=true;if(frame)cancelAnimationFrame(frame);frame=0;});
   window.addEventListener("pageshow",()=>{suspended=false;sync();});

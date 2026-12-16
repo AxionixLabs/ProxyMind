@@ -1,5 +1,5 @@
 import "./preferences.js";
-import { conceal, refresh as refreshAgent } from "./agent.js";
+import { clearAccess, refresh as refreshAgent } from "./agent.js";
 import { createScene } from "./scene.js";
 
 const root = document.getElementById("awareness");
@@ -14,7 +14,8 @@ function place(panel, source) {
   const x = rect.left + rect.width / 2 - frame.left, y = rect.top + rect.height / 2 - frame.top;
   const halfW = panel.offsetWidth / 2, halfH = panel.offsetHeight / 2;
   const px = Math.max(halfW + 16, Math.min(frame.width - halfW - 16, x));
-  const py = Math.max(halfH + 72, Math.min(frame.height - halfH - 78, y));
+  const bottom = root.querySelector(".coherence").getBoundingClientRect().top - frame.top - 8;
+  const py = Math.max(halfH + 72, Math.min(bottom - halfH, y));
   panel.style.setProperty("--panel-x", px + "px");
   panel.style.setProperty("--panel-y", py + "px");
   panel.style.setProperty("--origin-x", (x - px + halfW) + "px");
@@ -23,16 +24,17 @@ function place(panel, source) {
 function animate(panel, opening) {
   transition?.cancel();
   if (reduce.matches || !panel.animate) return null;
-  const compact = {opacity:0, transform:"translate(-50%, -50%) scale(.38, .22)", filter:"blur(6px)", borderRadius:"48%"};
-  const expanded = {opacity:1, transform:"translate(-50%, -50%) scale(1)", filter:"blur(0)", borderRadius:"24px"};
-  transition = panel.animate(opening ? [compact, expanded] : [expanded, compact], {duration:opening?420:240,easing:"cubic-bezier(.2,.75,.2,1)"});
+  const compact = {opacity:0, transform:"translate(-50%, -50%) scale(.16, .12)", borderRadius:"50% 44% 52% 46%"};
+  const middle = {opacity:.86, transform:"translate(-50%, -50%) scale(.88, .82)", borderRadius:"32% 19% 26% 22%"};
+  const expanded = {opacity:1, transform:"translate(-50%, -50%) scale(1)", borderRadius:getComputedStyle(panel).borderRadius};
+  transition = panel.animate(opening ? [compact, middle, expanded] : [expanded, compact], {duration:opening?450:220,easing:"cubic-bezier(.2,.75,.2,1)"});
   return transition;
 }
 function close(restore = true, immediate = false) {
   if (!current) return true;
   const editor = document.getElementById("provider-dialog");
   if (editor.open || document.getElementById("confirm-dialog").open) return false;
-  if (current.id === "agent") conceal();
+  if (current.id === "agent") clearAccess();
   const old = current, previous = anchor;
   current = null; anchor = null;
   nodes.forEach(node => node.setAttribute("aria-expanded","false"));
@@ -61,13 +63,13 @@ function open(source) {
 nodes.forEach(node => node.addEventListener("click",() => open(node)));
 panels.forEach(panel => panel.querySelector("[data-close]").addEventListener("click",() => close()));
 root.addEventListener("pointerdown",event => {
-  if(current && !event.target.closest(".domain-panel, [data-domain], .coherence, .runtime, dialog")) close(false);
+  if(current && !event.target.closest(".domain-panel, button[data-domain], .coherence, .runtime, dialog")) close(false);
 });
 document.addEventListener("keydown",event => {
   if(event.key === "Escape" && current && !document.querySelector("dialog[open]")) {event.preventDefault();close();}
 });
 const observer = new ResizeObserver(() => {if(current && anchor) place(current,anchor);});
-observer.observe(root); panels.forEach(panel => observer.observe(panel));
+observer.observe(root); observer.observe(root.querySelector(".coherence")); panels.forEach(panel => observer.observe(panel));
 const runtime = document.querySelector(".runtime");
 let checking = false;
 async function runtimeStatus() {

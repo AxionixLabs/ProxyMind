@@ -80,8 +80,13 @@ function updateDirty() {
   const surface = byId("awareness");
   surface.dataset.dirty = String(Boolean(dirty));
   surface.dataset.toolsDirty = String(loaded && committedTools !== JSON.stringify(collectPref()));
-  surface.dataset.serviceDirty = String(loaded && committedService !== JSON.stringify(collectServiceConfig()));
-  ui.saveButton.disabled = !dirty || pending || ui.providerDialog.open;
+  const serviceDirty = loaded && committedService !== JSON.stringify(collectServiceConfig());
+  surface.dataset.serviceDirty = String(serviceDirty);
+  const validDomain = serviceDomainValid();
+  surface.dataset.serviceInvalid = String(!validDomain);
+  byId("service-mode").textContent = !loaded ? "Checking" : !validDomain ? "Invalid HTTP(S) URL" : (collectServiceConfig().domain ? "Custom" : "Built-in") + (serviceDirty ? " · draft" : "");
+  byId("service-domain").setAttribute("aria-invalid", String(!validDomain));
+  ui.saveButton.disabled = !dirty || pending || ui.providerDialog.open || !validDomain;
   ui.reloadButton.disabled = pending || providerEditor.pending || ui.providerDialog.open;
   const editing = ui.providerDialog.open;
   byId("add-provider").disabled = !loaded || pending || editing;
@@ -99,6 +104,7 @@ function updateDirty() {
 
 function setBusy(busy) {
   pending = busy;
+  byId("awareness").dataset.configBusy = String(busy);
   ui.saveButton.setAttribute("aria-busy", String(busy));
   updateDirty();
 }
@@ -369,6 +375,16 @@ function collectPref() {
   };
 }
 
+function serviceDomainValid() {
+  const domain = fieldInputValue("service-domain");
+  if (!domain) return true;
+  if (!/^https?:\/\/[^/\s]+/i.test(domain)) return false;
+  try {
+    const url = new URL(domain);
+    return ["http:", "https:"].includes(url.protocol) && Boolean(url.hostname) && !url.username && !url.password;
+  } catch { return false; }
+}
+
 function collectServiceConfig() {
   return {
     domain : fieldInputValue("service-domain")
@@ -607,7 +623,7 @@ async function loadPref(options = {}) {
     loaded = true;
 
     ui.status.textContent = "Local configuration loaded.";
-    setMessage("Local configuration loaded.", "ok");
+    setMessage("Local configuration loaded.", "");
     if (!silent) {
       const [title, detail] = shellMessage("reloaded");
       showToast(title, detail, "ok");
@@ -626,7 +642,7 @@ async function loadPref(options = {}) {
 }
 
 async function savePref() {
-  if (!loaded || pending || ui.providerDialog.open) return;
+  if (!loaded || pending || ui.providerDialog.open || !serviceDomainValid()) return;
   setBusy(true);
   setMessage("Saving local configuration...");
   try {

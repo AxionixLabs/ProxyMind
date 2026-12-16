@@ -63,7 +63,11 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             assert response["data"]["hosted_tools"]["groups"]["perf_engine"] != initial
             page.locator(".thought-service").click()
             playwright.expect(page.locator("#service")).to_be_visible()
+            page.locator("#service-domain").fill("not-a-domain")
+            playwright.expect(page.locator("#service-domain")).to_have_attribute("aria-invalid", "true")
+            playwright.expect(page.locator("#save-pref")).to_be_disabled()
             page.locator("#service-domain").fill("https://api.example.com")
+            playwright.expect(page.locator("#service-mode")).to_have_text("Custom · draft")
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-service-dirty", "true")
             page.keyboard.press("Escape")
             page.locator(".thought-models").click()
@@ -103,8 +107,58 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             assert len(result["providers"]) == 1
             assert "api_key" not in result["providers"][0]
             page.keyboard.press("Escape")
+            page.locator("#save-pref").click()
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-dirty", "false")
+            assert page.request.get(awareness_url + "/api/service-config").json()["data"]["domain"] == "https://api.example.com"
+            response = page.request.put(awareness_url + "/api/agent", data={
+                "session_id": "browser-session", "credential": "browser-device-key",
+                "web_url": "https://example.com/mind", "state": "online",
+            })
+            assert response.ok
             page.locator(".thought-agent").click()
             playwright.expect(page.locator("#agent")).to_be_visible()
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-agent-state", "online")
+            playwright.expect(page.locator("#credential")).to_have_value("browser-device-key")
+            playwright.expect(page.locator("#credential")).to_have_attribute("type", "password")
+            page.locator("#reveal").click()
+            playwright.expect(page.locator("#credential")).to_have_attribute("type", "text")
+            page.keyboard.press("Escape")
+            playwright.expect(page.locator("#agent")).to_be_hidden()
+            playwright.expect(page.locator("#credential")).to_have_value("")
+            playwright.expect(page.locator("#credential")).to_have_attribute("type", "password")
+            response = page.request.put(awareness_url + "/api/agent", data={"state": "stopped"})
+            assert response.ok
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-agent-state", "stopped", timeout=8000)
+            page.locator(".thought-service").click()
+            page.mouse.click(5, 5)
+            playwright.expect(page.locator("#service")).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert not errors
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("width,height", [(1280, 800), (320, 640)])
+def test_awareness_motion_and_rapid_panel_switch(awareness_url, width, height):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser = runner.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": width, "height": height}, reduced_motion="no-preference")
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            for domain in ("service", "tools", "agent", "models"):
+                page.locator(f".thought-{domain}").click()
+                playwright.expect(page.locator(f"#{domain}")).to_be_visible()
+                page.keyboard.press("Escape")
+                playwright.expect(page.locator(f"#{domain}")).to_be_hidden()
+            page.locator(".thought-service").click()
+            page.keyboard.press("Escape")
+            page.locator(".thought-tools").click()
+            playwright.expect(page.locator("#tools")).to_be_visible()
+            playwright.expect(page.locator("#service")).to_be_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             assert not errors
         finally:

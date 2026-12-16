@@ -1,94 +1,103 @@
-import { showToast as showFeedback } from "./feedback.js";
-
+import { showToast } from "./feedback.js";
 const $ = id => document.getElementById(id);
-let credential = "", reading = null, lastKey = "";
-
-
+const root = $("awareness");
+const visible = () => !$("agent").hidden && !$("agent").inert && !document.hidden;
+let credential = "", reading = null, updatedAt = 0, lastState = "unknown", copyTimer = 0;
 const states = {
-  idle:["尚未连接","启动客户端监听，设备密钥会自动出现在这里。"],
-  connecting:["连接中","正在向服务端建立订阅连接，请稍候。"],
-  online:["设备在线","连接已经就绪。复制 API Key，在 Mind Web 中继续工作。"],
-  reconnecting:["正在重连","客户端正在恢复连接。已有密钥仍可复制，设备状态以 Web 中显示为准。"],
-  stopped:["监听已停止","输入 /listen start 恢复监听，即可继续接收远程任务。"],
-  error:["连接未完成","请在客户端执行 /listen status 查看原因，再用 /listen start 重试。"],
-  stale:["状态待确认","暂未收到客户端状态更新。请确认客户端仍在运行，并执行 /listen status。"],
+  idle:["未连接","运行 /listen start"],
+  connecting:["连接中","正在建立订阅连接"],
+  online:["设备在线","复制密钥，连接 Mind Web"],
+  reconnecting:["正在重连","等待连接恢复"],
+  stopped:["监听已停止","运行 /listen start"],
+  error:["连接未完成","运行 /listen status"],
+  stale:["状态待确认","最近状态已过期"],
+  unavailable:["本机服务不可用","无法读取连接资料"]
 };
-
-function render(data) {
-  credential = data.credential || "";
-  const state = data.updated_at_ms && Date.now() - data.updated_at_ms > 15000 ? "stale" : data.state;
-  const [label,detail] = states[state] || states.error;
-  document.getElementById("awareness").dataset.agentState = state || "unknown";
-  $("status-badge").textContent = label;
-  $("status-badge").className = `chip status-chip ${state === "online" ? "ready" : ["connecting","reconnecting"].includes(state) ? "busy" : ["error","stale"].includes(state) ? "error" : ""}`;
-  $("status-detail").textContent = detail;
-  $("key-panel").hidden = !credential;
-  $("start-guide").hidden = !!credential;
-  $("step-listener").classList.toggle("done",!!data.session_id);
-  $("step-key").classList.toggle("done",!!credential);
-  $("step-web").classList.toggle("done",!!credential && !!data.web_url);
-  if (credential !== lastKey) { $("credential").value = credential; lastKey = credential; conceal(); }
-  const link = $("open-web"); link.removeAttribute("href"); link.setAttribute("aria-disabled","true"); link.tabIndex = -1;
-  $("service-address").textContent = "等待服务端提供入口";
-  if (data.web_url) {
-    let url;
-    try { url = new URL(data.web_url); } catch { return; }
-    if (["https:","http:"].includes(url.protocol) && !url.username && !url.password) {
-      $("service-address").textContent = url.host;
-      if (credential) { link.href = url.href; link.setAttribute("aria-disabled","false"); link.tabIndex = 0; }
-    }
-  } else if (credential) {
-    $("status-detail").textContent = "密钥已获取，但服务端尚未提供 Web 入口。请确认服务端与客户端已同步更新。";
-  }
+function setState(state) {
+  if (!states[state]) state = "error";
+  if (root.dataset.agentState !== state) root.dataset.agentState = state;
+  const [label,detail] = states[state];
+  if ($("status-badge").textContent !== label) $("status-badge").textContent = label;
+  if ($("status-detail").textContent !== detail) $("status-detail").textContent = detail;
 }
-
-async function readAccess() {
-  const response = await fetch("/api/agent",{cache:"no-store",credentials:"same-origin"});
-  if (!response.ok) throw new Error();
-  const body = await response.json(); render(body.data);
+function disableWeb() {
+  const link = $("open-web");
+  link.removeAttribute("href"); link.setAttribute("aria-disabled","true"); link.tabIndex=-1;
 }
-
-export async function refresh(manual = false) {
-  if (reading && !manual) return;
-  if (manual) { $("refresh").disabled = true; $("refresh").textContent = "REFRESHING…"; $("refresh").setAttribute("aria-busy","true"); }
-  const request = reading || (reading = readAccess());
+export function conceal() {
+  $("credential").type="password"; $("reveal-label").textContent="显示";
+  $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").setAttribute("aria-pressed","false");
+}
+export function clearAccess() {
+  credential=""; $("credential").value=""; $("key-panel").hidden=true;
+  $("key-feedback").textContent=""; delete $("copy-key").dataset.copied;
+  $("start-guide").hidden=false;
+  for(const id of ["step-listener","step-key","step-web"]) $(id).classList.remove("done");
+  disableWeb(); conceal(); clearTimeout(copyTimer);
+}
+function validWeb(value) {
   try {
-    await request;
-    if (manual) showFeedback("Status Updated","Client connection status refreshed.");
-  } catch {
-    document.getElementById("awareness").dataset.agentState = "error";
-    $("status-badge").textContent = "本机服务不可用";
-    $("status-badge").className = "chip status-chip error";
-    $("status-detail").textContent = "无法读取本机连接资料，请确认 Mind 客户端仍在运行。";
-    const link = $("open-web"); link.removeAttribute("href"); link.setAttribute("aria-disabled","true"); link.tabIndex = -1;
-    conceal();
-    if (manual) showFeedback("Refresh Failed","Unable to read the connection status. Make sure Mind is running.","err");
-  } finally {
-    if (reading === request) reading = null;
-    if (manual) { $("refresh").disabled = false; $("refresh").textContent = "REFRESH"; $("refresh").removeAttribute("aria-busy"); }
-  }
+    const url=new URL(value);
+    return ["http:","https:"].includes(url.protocol)&&!url.username&&!url.password?url:null;
+  } catch {return null;}
 }
-
-async function copy(text, message) {
-  if (!text) return;
-  try { await navigator.clipboard.writeText(text); showFeedback("Copied",message); }
-  catch { showFeedback("Copy Failed","Clipboard access is unavailable. Select and copy the text manually.","err"); }
+function render(data) {
+  if (!data || typeof data !== "object") throw new Error("Invalid connection state");
+  updatedAt=Number(data.updated_at_ms)||0; lastState=data.state;
+  setState(updatedAt&&Date.now()-updatedAt>15000?"stale":lastState);
+  if(!visible()){clearAccess();return;}
+  const next=typeof data.credential==="string"?data.credential:"";
+  if(next!==credential){credential=next;$("credential").value=credential;conceal();}
+  $("key-panel").hidden=!credential; $("start-guide").hidden=Boolean(credential);
+  $("step-listener").classList.toggle("done",Boolean(data.session_id));
+  $("step-key").classList.toggle("done",Boolean(credential));
+  const url=validWeb(data.web_url);
+  $("step-web").classList.toggle("done",Boolean(credential&&url));
+  disableWeb();
+  $("service-address").textContent=url?url.host:"等待 Web 入口";
+  if(credential&&url){
+    const link=$("open-web");link.href=url.href;link.setAttribute("aria-disabled","false");link.tabIndex=0;
+  }else if(credential)$("status-detail").textContent="密钥已获取，等待 Web 入口";
 }
-export function conceal() { $("credential").type = "password"; $("reveal-label").textContent = "显示"; $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").title = "显示 API Key"; $("reveal").setAttribute("aria-pressed","false"); }
-$("reveal").onclick = () => {
-  if ($("credential").type === "text") { conceal(); return; }
-  $("credential").type = "text"; $("reveal-label").textContent = "隐藏"; $("reveal").setAttribute("aria-label","隐藏 API Key"); $("reveal").title = "隐藏 API Key"; $("reveal").setAttribute("aria-pressed","true");
+async function readAccess() {
+  const response=await fetch("/api/agent",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw new Error("Connection unavailable");
+  render((await response.json()).data);
+}
+export async function refresh(manual=false) {
+  if(manual){$("refresh").disabled=true;$("refresh").setAttribute("aria-busy","true");}
+  const request=reading||(reading=readAccess());
+  try{await request;}
+  catch{lastState="unavailable";setState(lastState);clearAccess();if(manual)showToast("Refresh failed","Unable to read connection status.","err");}
+  finally{if(reading===request)reading=null;if(manual){$("refresh").disabled=false;$("refresh").removeAttribute("aria-busy");}}
+}
+async function copy(text,message,key=false){
+  if(!text)return;
+  try{
+    await navigator.clipboard.writeText(text);
+    if(key&&visible()){
+      $("key-feedback").textContent="Copied";$("copy-key").dataset.copied="true";
+      clearTimeout(copyTimer);copyTimer=setTimeout(()=>{$("key-feedback").textContent="";delete $("copy-key").dataset.copied;},1600);
+    }else if(!key)showToast("Copied",message);
+  }catch{showToast("Copy failed","Select and copy the text manually.","err");}
+}
+$("reveal").onclick=()=>{
+  if(!visible()||!credential)return;
+  if($("credential").type==="text"){conceal();return;}
+  $("credential").type="text";$("reveal-label").textContent="隐藏";
+  $("reveal").setAttribute("aria-label","隐藏 API Key");$("reveal").setAttribute("aria-pressed","true");
 };
-$("copy-key").onclick = () => copy(credential,"API key copied. Paste it in Mind Web to connect.");
-for (const button of document.querySelectorAll("[data-copy]")) button.onclick = () => copy(button.dataset.copy,"Command copied. Run it in the Mind client.");
-$("refresh").onclick = () => refresh(true);
-$("auto-refresh").onchange = () => { if ($("auto-refresh").checked) refresh(); };
-document.addEventListener("visibilitychange",() => { conceal(); if (!document.hidden) refresh(); });
+$("copy-key").onclick=()=>copy(credential,"",true);
+for(const button of document.querySelectorAll("[data-copy]"))button.onclick=()=>copy(button.dataset.copy,"Run it in Mind.");
+$("refresh").onclick=()=>refresh(true);
+$("auto-refresh").onchange=()=>{if($("auto-refresh").checked)refresh();};
+function poll(){
+  if(document.hidden)return;
+  if(updatedAt&&Date.now()-updatedAt>15000&&lastState!=="unavailable")setState("stale");
+  if($("auto-refresh").checked&&!reading)refresh();
+}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearAccess();else refresh();});
+let timer=setInterval(poll,3000);
+window.addEventListener("pagehide",()=>{clearAccess();clearInterval(timer);});
+window.addEventListener("pageshow",event=>{if(!event.persisted)return;clearInterval(timer);timer=setInterval(poll,3000);refresh();});
 refresh();
-const poll = () => { if (!document.hidden && !$("agent").hidden && $("auto-refresh").checked) refresh(); };
-let timer = setInterval(poll,3000);
-window.addEventListener("pagehide",() => { conceal(); clearInterval(timer); });
-window.addEventListener("pageshow",event => {
-  if (!event.persisted) return;
-  clearInterval(timer); timer = setInterval(poll,3000); refresh();
-});

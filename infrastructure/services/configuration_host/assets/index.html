@@ -128,7 +128,7 @@
     </section>
     <section id="service" class="domain-panel" aria-labelledby="service-heading" hidden>
       <header class="panel-head"><h2 id="service-heading">Service</h2><button type="button" data-close aria-label="Close service">×</button></header>
-      <div class="field"><label for="service-domain">Domain</label><div class="clearable-input"><input id="service-domain" placeholder="https://api.example.com" autocomplete="off"><button type="button" class="field-clear-button" data-clear-target="service-domain" aria-label="Clear domain">×</button></div><small>Empty uses the built-in service.</small></div>
+      <div class="perception-field"><div class="perception-lens" aria-hidden="true"><i></i><i></i><i></i></div><div class="field"><div class="label-row"><label for="service-domain">Domain</label><small id="service-mode" role="status">Checking</small></div><div class="clearable-input"><input id="service-domain" placeholder="Built-in service" autocomplete="off" spellcheck="false" aria-describedby="service-mode"><button type="button" class="field-clear-button" data-clear-target="service-domain" aria-label="Clear domain">×</button></div></div></div>
     </section>
     <section id="tools" class="domain-panel" aria-labelledby="tools-heading" hidden>
       <header class="panel-head"><h2 id="tools-heading">Tools</h2><button type="button" data-close aria-label="Close tools">×</button></header>
@@ -137,13 +137,12 @@
     </section>
     <section id="agent" class="domain-panel" aria-labelledby="agent-heading" hidden>
       <header class="panel-head"><h2 id="agent-heading">Agent</h2><button type="button" data-close aria-label="Close agent">×</button></header>
-      <div class="agent-status"><span id="status-badge" role="status">Checking</span><button type="button" id="refresh">Refresh</button><label><input id="auto-refresh" type="checkbox" checked> Auto</label></div>
-      <p id="status-detail" role="status"></p>
-      <div id="key-panel" hidden><label for="credential">Device API Key</label><div class="key-field"><input id="credential" type="password" readonly autocomplete="off" spellcheck="false"><button id="reveal" type="button" aria-label="显示 API Key" aria-pressed="false"><span id="reveal-label">显示</span></button><button id="copy-key" type="button">Copy</button></div><small>Keep this key private.</small></div>
+      <div class="resonance"><div class="resonance-mark" aria-hidden="true"><i></i><span></span><i></i></div><div class="resonance-status"><span id="status-badge" role="status">Checking</span><small id="status-detail" role="status"></small></div><button type="button" id="refresh" aria-label="Refresh connection" title="Refresh connection">↻</button><label class="auto-sync"><input id="auto-refresh" type="checkbox" checked>Auto</label></div>
+      <div id="key-panel" hidden><label for="credential">Device API Key</label><div class="key-field"><input id="credential" type="password" readonly autocomplete="off" spellcheck="false"><button id="reveal" type="button" aria-label="显示 API Key" aria-pressed="false"><span id="reveal-label">显示</span></button><button id="copy-key" type="button">Copy</button></div><small>Keep this key private.</small><span id="key-feedback" class="key-feedback" role="status"></span></div>
       <div class="connection-footer"><a id="open-web" class="primary" aria-disabled="true" target="_blank" rel="noopener noreferrer">Mind Web ↗</a><small id="service-address"></small></div>
       <details class="connection-help"><summary>Connection guide</summary><ol><li id="step-listener">Start listener</li><li id="step-key">Copy device key</li><li id="step-web">Connect in Mind Web</li></ol><div id="start-guide"><code>/listen start</code> <button type="button" data-copy="/listen start">Copy</button><p><code>mind agent listen</code></p></div><p><code>/mailbox</code> enables Auto-run; existing permissions and approvals still apply.</p><p><code>/web</code> opens the conversation; <code>/web connect</code> opens this connection panel.</p></details>
     </section>
-    <footer class="coherence"><div class="configuration-feedback"><span id="pref-status" role="status">Loading configuration</span><span id="pref-note" class="note" aria-live="polite"></span></div><div class="config-actions"><button type="button" id="reload-pref" aria-label="Reload configuration">↻ <span>Reload</span></button><button type="button" id="save-pref" class="primary" disabled>Save</button></div></footer>
+    <footer class="coherence"><div class="configuration-feedback"><span id="pref-status" role="status">Loading configuration</span><span id="pref-note" class="note" aria-live="polite"></span></div><div class="config-actions"><button type="button" id="reload-pref" aria-label="Reload configuration">↻ <span>Reload</span></button><button type="button" id="save-pref" class="primary" disabled><i class="save-light" aria-hidden="true"></i>Save</button></div></footer>
   </main>
   <dialog class="provider-dialog confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-dialog-title">
     <div class="confirm-dialog-shell">
