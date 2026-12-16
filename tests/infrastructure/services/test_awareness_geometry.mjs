@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange,senseTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, branchMorphology, branchSeam, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, branchMorphology, branchSeam, branchEmbodiment, embodimentFrame, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -812,5 +812,40 @@ test("branch morphology grows and retires the same bounded optical path",()=>{
       assert.ok(p.x>=16&&p.x<=22.5&&p.y>=120&&p.y<=242);
     }
     assert.equal(branchSeam(head,{...content,height:0},root),null);
+  }
+});
+
+test("domain embodiments follow visible native anchors with bounded tributaries",()=>{
+  for(const width of [320,390,1440]){
+    const root={left:0,top:0,width,height:600};
+    const head={left:20,top:110,width:90,height:20};
+    const content={left:15,top:138,width:width-30,height:300,bottom:438,right:width-15};
+    const rect=(x,y,w,h)=>({left:x,top:y,width:w,height:h,right:x+w,bottom:y+h});
+    const rows=[rect(28,146,32,32),rect(28,206,32,32),rect(28,266,32,32),rect(28,326,32,32),rect(28,430,32,32)];
+    const models=branchEmbodiment("models",head,content,root,rows);
+    const tools=branchEmbodiment("tools",head,content,root,[rect(20,148,width-40,52),rect(20,204,width-40,52)]);
+    const service=branchEmbodiment("service",head,content,root,[rect(25,150,44,44)]);
+    const agent=branchEmbodiment("agent",head,content,root,[rect(20,150,36,44)]);
+    assert.equal(models.sprouts.length,3);
+    assert.equal(tools.sprouts.length,2);
+    assert.equal(service.sprouts.length,0);
+    assert.deepEqual(service.trunk[3],{x:47,y:172});
+    assert.deepEqual(agent.trunk[3],{x:38,y:172});
+    assert.deepEqual(tools.sprouts[0].curve[3],{x:23,y:174});
+    assert.deepEqual(models.sprouts[0].curve[3],{x:44,y:162});
+    for(const body of [models,tools,service,agent]){
+      assert.deepEqual(body.trunk[0],{x:22.5,y:120});
+      const complete=embodimentFrame(body,1);
+      assert.equal(complete.length,body.sprouts.length+1);
+      assert.ok(complete.every(p=>p.strength===1));
+      for(let i=0;i<=100;i++){
+        const paths=embodimentFrame(body,i/100);
+        assert.ok(paths.length<=4);
+        for(const path of paths)for(const p of path.curve)
+          assert.ok(Number.isFinite(p.x+p.y)&&p.x>=0&&p.x<=width&&p.y>=0&&p.y<=content.bottom);
+      }
+      assert.deepEqual(embodimentFrame(body,0)[0].curve,[body.trunk[0],body.trunk[0],body.trunk[0],body.trunk[0]]);
+    }
+    assert.equal(branchEmbodiment("models",head,content,root,[rows[4]]).sprouts.length,0);
   }
 });

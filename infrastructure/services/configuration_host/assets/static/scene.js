@@ -116,6 +116,70 @@ export function branchSeam(heading,content,root){
   const dy=endY-start.y;
   return [start,point(start.x,start.y+dy*.24),point(x,endY-dy*.28),point(x,endY)];
 }
+// Geometry is derived from visible, native content; no duplicate UI or timers.
+const embodimentSelectors=Object.freeze({
+  models:".provider-row .synapse-orb",
+  service:".perception-lens",
+  tools:".capability",
+  agent:".resonance-mark"
+});
+export function branchEmbodiment(domain,heading,content,root,targets=[]){
+  const base=branchSeam(heading,content,root);
+  if(!base)return null;
+  const start=base[0],left=content.left-root.left,top=content.top-root.top;
+  const bottom=Math.min(content.bottom-root.top,root.height)-5;
+  const visible=targets.filter(rect=>rect.width>0&&rect.height>0&&
+    rect.left>=content.left-1&&rect.right<=content.right+1&&
+    rect.top>=content.top&&rect.bottom<=content.bottom&&
+    rect.bottom-root.top<=bottom+5&&rect.top-root.top<=top+180)
+    .sort((a,b)=>a.top-b.top).slice(0,domain==="models"?3:domain==="tools"?2:1);
+  if(!visible.length)return {trunk:base,sprouts:[]};
+  const center=rect=>point(rect.left-root.left+rect.width/2,rect.top-root.top+rect.height/2);
+  if(domain==="service"||domain==="agent"){
+    const end=center(visible[0]);
+    if(end.y<=start.y)return {trunk:base,sprouts:[]};
+    const dy=end.y-start.y;
+    const trunk=[start,point(start.x,start.y+dy*.38),point(Math.min(start.x,end.x),end.y),end];
+    return {trunk,sprouts:[]};
+  }
+  if(domain!=="models"&&domain!=="tools")return {trunk:base,sprouts:[]};
+  // Models grow a short branching stem; Tools split into two restrained
+  // tributaries in the leading padding of their native capability rows.
+  const gutter=Math.max(1,left-2);
+  const endpoints=visible.map(rect=>{
+    const p=center(rect);
+    return domain==="tools"?point(rect.left-root.left+3,p.y):p;
+  }).filter(p=>p.y>start.y+2&&p.y<=bottom);
+  if(!endpoints.length)return {trunk:base,sprouts:[]};
+  const last=endpoints[endpoints.length-1],dy=last.y-start.y;
+  const trunk=[start,point(gutter,start.y+dy*.16),point(gutter,last.y-dy*.28),point(gutter,last.y)];
+  const sprouts=endpoints.map(end=>{
+    let lo=0,hi=1;
+    for(let i=0;i<12;i++){
+      const mid=(lo+hi)/2;
+      if(cubicAt(trunk,mid).y<end.y)lo=mid;else hi=mid;
+    }
+    const at=(lo+hi)/2,from=cubicAt(trunk,at),dx=end.x-from.x;
+    return {at,curve:[from,point(from.x+dx*.34,from.y),point(end.x-dx*.24,end.y-2),end]};
+  });
+  return {trunk,sprouts};
+}
+// Each tributary waits for the trunk to reach its origin, then grows over
+// the remaining phase. Retraction uses the same continuous projection.
+export function embodimentFrame(body,progress){
+  if(!body)return [];
+  const u=clamp(progress,0,1),trunk=easedGrowth(u/.72);
+  const paths=[{curve:prefixCurve(body.trunk,trunk),strength:trunk}];
+  for(const sprout of body.sprouts){
+    // Invert the trunk easing via a bounded search to find its arrival.
+    let lo=0,hi=1;
+    for(let i=0;i<12;i++){const mid=(lo+hi)/2;if(easedGrowth(mid)<sprout.at)lo=mid;else hi=mid;}
+    const arrival=.72*(lo+hi)/2;
+    const strength=easedGrowth((u-arrival)/Math.max(.001,1-arrival));
+    if(strength>0)paths.push({curve:prefixCurve(sprout.curve,strength),strength});
+  }
+  return paths;
+}
 export function readingRegion(heading,content){
   const rects=[heading,content].filter(r=>r&&r.width>0&&r.height>0);
   if(!rects.length)return null;
@@ -429,11 +493,12 @@ export function createScene(root,nodes,isBlank) {
         drawTidalRibbon(ctx,tidalRibbon(trace,s*.48,focus,t,branch.phase),{water:optics.oceanLight,light:color},focus*connection,t,branch.phase);
         glow(trace[3],5*s,color,.12*connection);
         if(branch.seam&&seam>0){
-          const edge=prefixCurve(branch.seam,seam);
-          ctx.beginPath();ctx.moveTo(edge[0].x,edge[0].y);
-          ctx.bezierCurveTo(edge[1].x,edge[1].y,edge[2].x,edge[2].y,edge[3].x,edge[3].y);
-          ctx.strokeStyle=rgba(color,.17*seam);ctx.lineWidth=1;ctx.stroke();
-          if(seam<1)glow(edge[3],4*s,color,.10*seam*(1-seam));
+          for(const {curve:edge,strength} of embodimentFrame(branch.seam,seam)){
+            ctx.beginPath();ctx.moveTo(edge[0].x,edge[0].y);
+            ctx.bezierCurveTo(edge[1].x,edge[1].y,edge[2].x,edge[2].y,edge[3].x,edge[3].y);
+            ctx.strokeStyle=rgba(color,.17*strength*seam);ctx.lineWidth=1;ctx.stroke();
+            if(strength<1)glow(edge[3],4*s,color,.10*strength*(1-strength));
+          }
         }
       }else if(!linked){branch.linkEnd=null;branch.seam=null;}
       ctx.restore();
@@ -494,7 +559,8 @@ export function createScene(root,nodes,isBlank) {
     const branch=branches.find(b=>b.node===selected);
     if(branch&&heading?.width){
       branch.linkEnd=point(heading.left-r.left+2.5,heading.top+heading.height/2-r.top);
-      branch.seam=branchSeam(heading,content,r);
+      const targets=[...section.querySelectorAll(embodimentSelectors[branch.domain])].map(node=>node.getBoundingClientRect());
+      branch.seam=branchEmbodiment(branch.domain,heading,content,r,targets);
     }
     if(region){
       focusTarget=point(region.x-r.left,region.y-r.top);
@@ -573,7 +639,13 @@ export function createScene(root,nodes,isBlank) {
     node.addEventListener("blur",()=>{if(keyboardFocus===node)keyboardFocus=null;interact();});
   });
   const observer=new ResizeObserver(invalidateGeometry);observer.observe(root);observer.observe(root.querySelector(".thought-field"));observer.observe(core);anchors.forEach(node=>observer.observe(node));
-  root.querySelectorAll(".branch-content").forEach(node=>observer.observe(node));
+  root.querySelectorAll(".branch-content").forEach(node=>{
+    observer.observe(node);
+    node.addEventListener("scroll",invalidateGeometry,{passive:true});
+  });
+  // Child layout may change while the scroll viewport retains its size.
+  const contentObserver=new MutationObserver(invalidateGeometry);
+  root.querySelectorAll(".branch-content").forEach(node=>contentObserver.observe(node,{childList:true,subtree:true,attributes:true,attributeFilter:["hidden","open"]}));
   const stateObserver=new MutationObserver(records=>{
     if(records.some(record=>record.attributeName==="data-feedback")){
       feedback=root.dataset.feedback;
