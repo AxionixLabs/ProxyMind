@@ -1354,7 +1354,7 @@ def test_definitive_optical_control_ownership(awareness_url,width,height):
             browser.close()
 
 @pytest.mark.skipif(not os.environ.get("AWARENESS_VISUAL_DIR"), reason="visual evidence requires an explicit output directory")
-@pytest.mark.parametrize("width,height", [(1440,900),(390,844)])
+@pytest.mark.parametrize("width,height", [(2560,1440),(1440,900),(390,844),(320,640)])
 def test_definitive_visual_evidence(awareness_url,width,height):
     """Capture the actual browser surface, with synthetic configuration only."""
     playwright=pytest.importorskip("playwright.sync_api")
@@ -1399,10 +1399,16 @@ def test_definitive_visual_evidence(awareness_url,width,height):
             playwright.expect(page.locator("#provider-editor")).to_be_hidden()
             capture("03-models")
             page.locator('.provider-row[data-provider-id="ocean-example"] .provider-synapse').click()
-            open_group(page,"inference")
-            open_property(page,"provider-effort")
-            capture("04-model-choice")
-            page.keyboard.press("Escape")
+            capture("04-editor-collapsed")
+            for group in ("identity","inference","connection","capacity"):
+                open_group(page,group)
+                capture("04-"+group+"-rest")
+                for field,owner in PROPERTY_GROUPS.items():
+                    if owner!=group:
+                        continue
+                    open_property(page,field)
+                    capture("04-"+field+"-active")
+                    page.keyboard.press("Escape")
             page.locator("#cancel-provider-editor").click()
             playwright.expect(page.locator("#provider-overview")).to_be_visible()
             domain("service")
@@ -1415,19 +1421,34 @@ def test_definitive_visual_evidence(awareness_url,width,height):
             capture("07-tools")
             page.locator(".capability").first.click()
             capture("08-tools-toggle")
+            page.locator(".capability").nth(1).click()
+            capture("08-tools-both")
+            domain("agent")
+            capture("09-agent-disconnected")
+            guide=page.locator(".connection-help")
+            guide.locator("summary").click()
+            capture("09-agent-guide")
+            guide.locator("summary").click()
             assert page.request.put(awareness_url+"/api/agent",data={
                 "session_id":"visual-session","credential":"synthetic-device-key",
                 "web_url":"https://example.com/mind","state":"online",
             }).ok
-            domain("agent")
+            page.locator("#refresh").click()
             playwright.expect(page.locator("#key-toggle")).to_be_enabled()
             capture("09-agent")
             page.locator("#key-toggle").click()
             capture("10-agent-key")
+            page.locator("#reveal").click()
+            capture("10-agent-key-revealed")
+            page.locator("#reveal").click()
+            page.locator("#auto-refresh").uncheck()
+            capture("10-agent-auto-off")
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#agent")).to_be_hidden()
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-phase","sleep")
+            # Wait for the visual tail, not just the logical sleep state.
+            page.wait_for_timeout(550)
             capture("11-retirement")
             assert not errors
         finally:
@@ -1558,5 +1579,42 @@ def test_inline_text_instrument_material_and_baseline(awareness_url,width,height
             page.emulate_media(forced_colors="active")
             assert field.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="solid"
             assert page.locator("#provider-editor-body").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+        finally:
+            browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_optical_focus_and_feedback_never_cover_working_region(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            core=page.locator(".core")
+            core.focus()
+            assert core.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="none"
+            assert core.locator(".core-mark").evaluate("(n)=>getComputedStyle(n,'::after').borderRadius")=="50%"
+            core.press("Enter")
+            page.locator(".thought-models").click()
+            page.locator("#add-provider").click()
+            fill_property(page,"provider-name","Visual feedback")
+            fill_property(page,"provider-model","visual-model")
+            fill_property(page,"provider-api-key","synthetic-key")
+            page.locator("#save-provider").click()
+            playwright.expect(page.locator("#provider-overview")).to_be_visible()
+            notice=page.locator("#toast-stage")
+            playwright.expect(notice).to_contain_text("Provider Saved")
+            assert notice.evaluate("(n)=>Boolean(n.closest('.coherence'))")
+            assert notice.evaluate("(n)=>getComputedStyle(n).position")!="fixed"
+            branch=page.locator("#models").bounding_box()
+            footer=page.locator(".coherence").bounding_box()
+            assert branch["y"]+branch["height"]<=footer["y"]+1
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            playwright.expect(core).to_be_focused()
+            assert core.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="none"
+            page.emulate_media(forced_colors="active")
+            assert core.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="solid"
         finally:
             browser.close()

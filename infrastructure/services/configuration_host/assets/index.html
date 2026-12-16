@@ -14,7 +14,6 @@
   <script type="module" src="/static/awareness.js"></script>
 </head>
 <body>
-  <div id="toast-stage" class="toast-stage" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="awareness" id="awareness" data-phase="sleep">
     <header class="surface-chrome">
       <div class="identity"><img class="identity-logo" src="/static/favicon-96x96.png" width="32" height="32" alt=""><h1>MIND</h1></div>
@@ -157,7 +156,7 @@
       </div>
     </section>
     </div>
-    <footer class="coherence"><div class="configuration-feedback"><span id="pref-status" role="status">Loading configuration</span><span id="pref-note" class="note" aria-live="polite"></span></div><div class="config-actions"><button type="button" id="reload-pref" aria-label="Reload configuration"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6"/><path d="M20 5v6h-6"/></svg><span class="reload-label">Reload</span></button><button type="button" id="save-pref" class="primary" disabled><i class="save-light" aria-hidden="true"></i>Save</button></div></footer>
+    <footer class="coherence"><div class="configuration-feedback"><span id="pref-status" role="status">Loading configuration</span><span id="pref-note" class="note" aria-live="polite"></span><div id="toast-stage" class="toast-stage" role="status" aria-live="polite" aria-atomic="true"></div></div><div class="config-actions"><button type="button" id="reload-pref" aria-label="Reload configuration"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6"/><path d="M20 5v6h-6"/></svg><span class="reload-label">Reload</span></button><button type="button" id="save-pref" class="primary" disabled><i class="save-light" aria-hidden="true"></i>Save</button></div></footer>
   </main>
   <dialog class="confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-dialog-title">
     <div class="confirm-dialog-shell">
