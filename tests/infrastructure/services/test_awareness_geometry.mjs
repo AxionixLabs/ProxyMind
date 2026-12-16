@@ -407,9 +407,9 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   class Observer{constructor(fn){resizeCallback=fn;}observe(){}}
   class Mutation{observe(){}}
   const moduleSource=source.replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
-  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback","currentPoint",
+  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback","depthPoint",
     moduleSource+"\nreturn createScene;")(doc,win,()=>({getPropertyValue:()=>"100,150,140"}),()=>media,Observer,Mutation,raf,cancel,{now:()=>now},1,
-    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback,currentPoint);
+    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback,depthPoint);
   scene(root,nodes,()=>true);
   assert.equal(draws,1);
   assert.equal(callbacks.size,1);

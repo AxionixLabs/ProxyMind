@@ -1,4 +1,4 @@
-import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback, currentPoint } from "./ocean.js";
+import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback, depthPoint } from "./ocean.js";
 // The scene projects confirmed configuration and transient interaction, never owns them.
 const TAU = Math.PI * 2;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -318,9 +318,11 @@ export function createScene(root,nodes,isBlank) {
     drawOceanLife(ctx,waterFrame,optics);
 
     const span=Math.max(1,Math.min(width,height));
+    const cx=(p.x-width/2)/span,cy=(p.y-height/2)/span;
+    // The middle depth supplies direction in the ocean's actual coordinates.
     const field=pos=>{
-      const mapped=currentPoint((pos.x-p.x)/span,(pos.y-p.y)/span,t,0,0,growth);
-      return point(p.x+mapped.x*span,p.y+mapped.y*span);
+      const mapped=depthPoint((pos.x-width/2)/span,(pos.y-height/2)/span,0,0,t,cx,cy,growth,1);
+      return point(width/2+mapped.x*span,height/2+mapped.y*span);
     };
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
