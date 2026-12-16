@@ -40,6 +40,7 @@ export function createProperties(root){
     entry.editor.hidden=true;entry.editor.inert=true;
     entry.host.removeAttribute("data-active");
     if(focus&&!entry.trigger.disabled&&!entry.trigger.closest("[hidden],[inert]"))entry.trigger.focus({preventScroll:true});
+    if(entry.field.id==="service-domain")root.dispatchEvent(new CustomEvent("property-change",{detail:{id:entry.field.id}}));
   }
   function selectGroup(id,focus=false){
     if(currentGroup===id)return;
@@ -96,6 +97,7 @@ export function createProperties(root){
       const node=entry.field.tagName==="SELECT"?entry.editor.querySelector('[tabindex="0"]'):entry.field;
       node?.focus({preventScroll:true});
     }
+    if(id==="service-domain")root.dispatchEvent(new CustomEvent("property-change",{detail:{id}}));
     return true;
   }
   function add(field,group=null){

@@ -16,8 +16,8 @@
 button.danger{--material-rgb:var(--optic-danger)}
 .confirm-dialog{--material-rgb:var(--optic-ocean-light)}
 *{box-sizing:border-box}body{margin:0;background:#06171d;color:var(--ink)}[hidden]{display:none!important}button,input,select{font:inherit;color:inherit}button,a,input,select,summary{-webkit-tap-highlight-color:transparent}button,a{touch-action:manipulation}button,.primary{min-height:var(--control-h);min-width:var(--control-h);border:1px solid transparent;border-radius:var(--control-r);background:var(--control-rest);padding:8px 13px;cursor:pointer;text-decoration:none;color:inherit;transition:background-color var(--motion-fast),border-color var(--motion-fast),box-shadow var(--motion-release) var(--motion-ease),color var(--motion-fast),opacity var(--motion-fast)}button:disabled,a[aria-disabled=true]{opacity:.42;cursor:not-allowed}:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.primary{background-color:var(--control-rest);background-image:var(--material-sheen);border-color:var(--material-rim);color:var(--ink);box-shadow:inset 0 1px 0 #f1f4e80c}/* Ordinary controls share tactile material; optical and auxiliary controls own their feedback. */
-@media(hover:hover){:is(button,a.primary):not(:disabled,[aria-disabled=true],.core,.thought,.provider-synapse,.field-clear-button,.select-trigger,.property-trigger,.property-domain,.property-option,#reveal,.copy-control,#runtime-refresh,#refresh):hover{background-color:var(--control-hover);border-color:var(--control-edge)}}
-:is(button,a.primary):not(:disabled,[aria-disabled=true],.core,.thought,.provider-synapse,.field-clear-button,.select-trigger,.property-trigger,.property-domain,.property-option,#reveal,.copy-control,#runtime-refresh,#refresh):active{background-color:var(--control-press);box-shadow:inset 0 1px 8px #040c0b65;transition-duration:var(--motion-press)}small,.hint{font-size:var(--text-meta);line-height:var(--line-meta);color:var(--muted)}h1,h2,p{margin:0}h2{font-size:17px;font-weight:500}a{color:var(--accent)}input:not([type=checkbox]),select,.select-trigger{width:100%;min-width:0;min-height:var(--control-h);border:1px solid transparent;border-radius:var(--control-r);padding:10px 12px;background-color:var(--field);background-image:var(--material-sheen);color:var(--ink);outline-offset:2px;box-shadow:var(--material-inset);transition:background-color var(--motion-fast),border-color var(--motion-fast),box-shadow var(--motion-fast)}input[type=checkbox]{accent-color:var(--accent)}input::placeholder{color:#829e97}@media(hover:hover){:is(input:not([type=checkbox]),select,.select-trigger):not(:disabled):hover{border-color:var(--material-rim)}}
+@media(hover:hover){:is(button,a.primary):not(:disabled,[aria-disabled=true],.core,.thought,.provider-synapse,.field-clear-button,.select-trigger,.property-trigger,.property-domain,.property-option,.optical-action,#reveal,.copy-control,#runtime-refresh,#refresh):hover{background-color:var(--control-hover);border-color:var(--control-edge)}}
+:is(button,a.primary):not(:disabled,[aria-disabled=true],.core,.thought,.provider-synapse,.field-clear-button,.select-trigger,.property-trigger,.property-domain,.property-option,.optical-action,#reveal,.copy-control,#runtime-refresh,#refresh):active{background-color:var(--control-press);box-shadow:inset 0 1px 8px #040c0b65;transition-duration:var(--motion-press)}small,.hint{font-size:var(--text-meta);line-height:var(--line-meta);color:var(--muted)}h1,h2,p{margin:0}h2{font-size:17px;font-weight:500}a{color:var(--accent)}input:not([type=checkbox]),select,.select-trigger{width:100%;min-width:0;min-height:var(--control-h);border:1px solid transparent;border-radius:var(--control-r);padding:10px 12px;background-color:var(--field);background-image:var(--material-sheen);color:var(--ink);outline-offset:2px;box-shadow:var(--material-inset);transition:background-color var(--motion-fast),border-color var(--motion-fast),box-shadow var(--motion-fast)}input[type=checkbox]{accent-color:var(--accent)}input::placeholder{color:#829e97}@media(hover:hover){:is(input:not([type=checkbox]),select,.select-trigger):not(:disabled):hover{border-color:var(--material-rim)}}
 :is(input:not([type=checkbox]),select,.select-trigger):not(:disabled):focus{border-color:var(--material-focus);background-color:#132724;box-shadow:var(--material-inset-focus)}
 input[aria-invalid=true]:not(:disabled){border-color:rgba(var(--optic-danger),.55)}
 input[aria-invalid=true]:not(:disabled):focus{border-color:rgba(var(--optic-danger),.8)}input:disabled,select:disabled{opacity:.48;cursor:not-allowed}
@@ -301,3 +301,61 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 @media(max-width:620px){.property-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.property-domains{gap:4px}.property-domain{font-size:11px}.property-domain small{font-size:10px}}
 @media(max-width:350px){.property-grid{grid-template-columns:minmax(0,1fr)}.property-domain{font-size:10px}.provider-editor-form .editor-actions button{padding-inline:9px}}
 @media(forced-colors:active){.property-trigger::after,.property-option::after{background:ButtonText}.property-option[aria-checked=true]{outline:1px solid Highlight}.property-editor input:not([type=checkbox]){border-bottom:1px solid ButtonText}}
+
+/* Domain instruments: physical paths are semantic controls, never state owners. */
+.optical-action{background:transparent;border:0;box-shadow:none;color:var(--muted);padding:4px 8px;min-height:44px;text-decoration:none}
+.optical-action:is(:hover,:focus-visible),.optical-action[aria-pressed=true],.optical-action[aria-expanded=true]{color:var(--ink)}
+.optical-action:active{color:var(--accent)}
+.perception-field{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+.refraction-stage{position:relative;width:min(100%,440px);margin-inline:auto;color:rgb(var(--material-rgb));padding-right:74px}
+.refraction-paths{display:block;width:100%;height:auto;overflow:visible}
+.refraction-stage .perception-lens{position:absolute;left:calc((100% - 74px)*.42);top:50%;transform:translate(-50%,-50%);width:36px;height:36px;margin:0;pointer-events:none}
+.refraction-in{stroke-width:.8;opacity:.35}
+.refraction-glass{stroke-width:1;fill:rgba(var(--material-rgb),.055);opacity:.6}
+.refraction-glass.inner{opacity:.4}
+.refraction-default,.refraction-custom{stroke-width:1;opacity:.17;fill:none;transition:opacity var(--motion-soft),stroke-width var(--motion-soft)}
+.refraction-paths .terminal{fill:currentColor;stroke:none}
+.refraction-stage:has(#service-built-in[aria-pressed=true]) .refraction-default,.refraction-stage:has(#service-custom[aria-pressed=true]) .refraction-custom{opacity:1;stroke-width:1.6;filter:drop-shadow(0 0 4px currentColor)}
+.refraction-labels{position:absolute;right:0;top:0;bottom:0;display:flex;flex-direction:column;justify-content:space-around;width:74px}
+.refraction-labels button{font-size:var(--text-label);text-align:left;padding-inline:3px;white-space:nowrap}
+.refraction-labels button[aria-pressed=true]{color:rgb(var(--material-rgb));text-shadow:0 0 10px rgba(var(--material-rgb),.25)}
+#service-mode{text-align:center;min-height:18px}
+#service-address-property{width:min(100%,440px);justify-self:center}
+#service-address-property .property-trigger{min-height:44px}
+#service-address-property[data-active] .property-trigger{display:none}
+.capability{grid-template-columns:minmax(0,1fr) minmax(80px,138px);gap:10px}
+.capability .synapse{display:block;height:32px!important;background:none!important;box-shadow:none!important;transform:none!important}
+.capability .synapse::after{display:none}
+.conduction-path{width:100%;height:32px;color:rgb(var(--material-rgb));overflow:visible}
+.conduction-path path{fill:none;stroke:currentColor;stroke-width:1.2}
+.conduction-base{opacity:.23}
+.conduction-live{opacity:0;stroke-dasharray:140;stroke-dashoffset:140;transition:stroke-dashoffset var(--motion-soft),opacity var(--motion-fast)}
+.conduction-path circle{fill:currentColor;opacity:.35;transition:opacity var(--motion-soft)}
+.capability input:checked+.synapse .conduction-live{opacity:1;stroke-dashoffset:0;filter:drop-shadow(0 0 4px currentColor)}
+.capability input:checked+.synapse circle{opacity:1;filter:drop-shadow(0 0 4px currentColor)}
+.resonance{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;margin:0}
+.resonance-map{position:relative;width:min(100%,430px);margin-inline:auto;padding-bottom:28px;color:rgb(var(--material-rgb))}
+.resonance-map .resonance-mark{display:block;width:100%;height:auto;color:inherit;overflow:visible}
+.resonance-base,.resonance-live{fill:none;stroke:currentColor;stroke-width:1.2}
+.resonance-base{opacity:.2}
+.resonance-live{opacity:0;stroke-width:1.8;stroke-dasharray:320;stroke-dashoffset:320;transition:opacity var(--motion-soft),stroke-dashoffset 420ms var(--motion-ease)}
+.resonance-destination{opacity:.3;transition:opacity var(--motion-soft)}
+.awareness[data-agent-state=online] .resonance-live{opacity:1;stroke-dashoffset:0;filter:drop-shadow(0 0 5px currentColor)}
+.awareness[data-agent-state=online] .resonance-destination{opacity:1}
+.awareness:is([data-agent-state=connecting],[data-agent-state=reconnecting]) .resonance-live{opacity:.55;stroke-dashoffset:110}
+.resonance-local,.resonance-web{position:absolute;bottom:0;transform:translateX(-50%);font-size:var(--text-label);white-space:nowrap}
+.resonance-local{left:13.33%;color:var(--muted);line-height:44px}
+.resonance-web{left:86.67%;display:grid;place-items:center}
+.resonance-status{text-align:center}
+.resonance-actions{display:flex;justify-content:center;align-items:center;gap:16px}
+.resonance-actions #key-toggle{display:grid;place-items:center;width:44px}
+.resonance-actions #key-toggle svg{width:18px;height:18px}
+.auto-track{width:8px;height:8px;border-radius:50%;background:rgba(var(--material-rgb),.2)}
+.auto-track::after{display:none}
+.auto-sync input:checked+.auto-track{background:var(--accent);box-shadow:0 0 9px rgba(var(--material-rgb),.65)}
+.resonance-address{display:block;text-align:center;overflow-wrap:anywhere;margin-bottom:6px}
+.resonance-address:empty{display:none}
+#agent #key-panel{margin:8px auto;width:min(100%,430px)}
+#agent .connection-help{margin-top:8px}
+@media(max-width:390px){.resonance-actions{gap:8px}.refraction-stage{padding-right:66px}.refraction-labels{width:66px}.refraction-stage .perception-lens{left:calc((100% - 66px)*.42)}}
+@media(forced-colors:active){.capability .synapse,.auto-track{display:none}.refraction-default,.refraction-custom,.resonance-live,.resonance-base{stroke:ButtonText}.optical-action[aria-pressed=true]{outline:1px solid Highlight}}

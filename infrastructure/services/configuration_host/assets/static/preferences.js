@@ -94,7 +94,7 @@ function updateDirty() {
   ui.saveButton.disabled=!controls.save;
   ui.reloadButton.disabled=!controls.reload;
   for(const control of [byId("add-provider"),ui.providerSearch,ui.providerKindFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
-  for(const id of ["service-domain","hosted-tools-perf-engine","hosted-tools-sandbox-cloud"])byId(id).disabled=!controls.drafts;
+  for(const id of ["service-domain","service-built-in","service-custom","hosted-tools-perf-engine","hosted-tools-sandbox-cloud"])byId(id).disabled=!controls.drafts;
   for(const button of document.querySelectorAll("[data-clear-target]")){
     button.disabled=button.closest("#provider-editor")?!controls.editor:!controls.drafts;
   }
@@ -104,7 +104,10 @@ function updateDirty() {
   }
   for(const button of [ui.saveProviderButton,ui.deleteProviderButton,ui.cancelProviderEditorButton])button.disabled=!controls.editor;
   selects.sync(); properties.sync();
-
+  const custom=Boolean(service.domain)||byId("service-domain-trigger").getAttribute("aria-expanded")==="true";
+  byId("service-built-in").setAttribute("aria-pressed",String(!custom));
+  byId("service-custom").setAttribute("aria-pressed",String(custom));
+  byId("service-address-property").hidden=!custom;
 }
 
 // A single operation owns all disabled states, feedback and navigation locks.
@@ -710,6 +713,24 @@ async function savePref() {
   }
 }
 
+function selectServiceRoute(custom){
+  const input=byId("service-domain");
+  if(input.disabled)return;
+  if(custom){
+    byId("service-address-property").hidden=false;
+    properties.open("service-domain");
+  }else{
+    properties.close();
+    input.value="";
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  updateDirty();
+}
+byId("service-built-in").addEventListener("click",()=>selectServiceRoute(false));
+byId("service-custom").addEventListener("click",()=>selectServiceRoute(true));
+surface.addEventListener("property-change",event=>{
+  if(event.detail.id==="service-domain")updateDirty();
+});
 ui.saveButton.addEventListener("click", savePref);
 ui.reloadButton.addEventListener("click", () => loadPref());
 byId("add-provider").addEventListener("click", () => openProviderEditor());

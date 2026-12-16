@@ -38,6 +38,11 @@ function conceal() {
   $("credential").type="password";
   $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").setAttribute("aria-pressed","false");
 }
+function closeKey(){
+  $("key-panel").hidden=true;
+  $("key-toggle").setAttribute("aria-expanded","false");
+  conceal();
+}
 function clearCopyFeedback(){
   clearTimeout(copyTimer);copyTimer=0;
   if(copiedButton)delete copiedButton.dataset.copied;
@@ -60,7 +65,7 @@ function retireManualRefresh(owner=manualRefresh){
 export function clearAccess() {
   viewEpoch++;accessEpoch++;copySerial++;
   retireManualRefresh();
-  credential=""; $("credential").value=""; $("key-panel").hidden=true;
+  credential=""; $("credential").value=""; closeKey(); $("key-toggle").disabled=true;
   clearCopyFeedback();
   $("service-address").textContent="";
   $("start-guide").hidden=false;
@@ -79,8 +84,8 @@ function render(data,epoch) {
   setState(updatedAt&&Date.now()-updatedAt>15000?"stale":lastState);
   if(epoch!==viewEpoch||!visible())return;
   const next=typeof data.credential==="string"?data.credential:"";
-  if(next!==credential){accessEpoch++;clearCopyFeedback();credential=next;$("credential").value=credential;conceal();}
-  $("key-panel").hidden=!credential; $("start-guide").hidden=Boolean(credential);
+  if(next!==credential){accessEpoch++;clearCopyFeedback();credential=next;$("credential").value=credential;closeKey();}
+  $("key-toggle").disabled=!credential; if(!credential)closeKey(); $("start-guide").hidden=Boolean(credential);
   $("step-listener").classList.toggle("done",Boolean(data.session_id));
   $("step-key").classList.toggle("done",Boolean(credential));
   const url=validWeb(data.web_url);
@@ -138,13 +143,19 @@ async function copy(text,message,button,key=false){
     if(!key)showToast("Copied",message);
   }catch{if(current())showToast("Copy failed","Select and copy the text manually.","err");}
 }
-$("reveal").onclick=()=>{
+$("key-toggle").onclick=()=>{
   if(!visible()||!credential)return;
+  if(!$("key-panel").hidden){closeKey();return;}
+  $("key-panel").hidden=false;
+  $("key-toggle").setAttribute("aria-expanded","true");
+};
+$("reveal").onclick=()=>{
+  if(!visible()||!credential||$("key-panel").hidden)return;
   if($("credential").type==="text"){conceal();return;}
   $("credential").type="text";
   $("reveal").setAttribute("aria-label","隐藏 API Key");$("reveal").setAttribute("aria-pressed","true");
 };
-$("copy-key").onclick=()=>{if(visible()&&credential)copy(credential,"",$("copy-key"),true);};
+$("copy-key").onclick=()=>{if(visible()&&credential&&!$("key-panel").hidden)copy(credential,"",$("copy-key"),true);};
 for(const button of document.querySelectorAll("[data-copy]"))button.onclick=()=>copy(button.dataset.copy,"Run it in Mind.",button);
 $("refresh").onclick=()=>{if(visible()&&!$("refresh").disabled)refresh(true);};
 $("auto-refresh").onchange=()=>{if($("auto-refresh").checked)refresh();};
