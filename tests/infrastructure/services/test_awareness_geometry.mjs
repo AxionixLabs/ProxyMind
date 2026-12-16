@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -545,4 +545,21 @@ test("material reflection angle is finite, restrained and quantized",()=>{
   assert.equal(refractionAngle(p=>p,center),150);
   assert.equal(refractionAngle(()=>({x:0,y:0}),center),150);
   assert.equal(refractionAngle(()=>({x:NaN,y:0}),center),150);
+});
+
+test("foreground resolution respects a bounded high-DPI pixel budget",()=>{
+  for(const [w,h,dpr] of [[1440,900,2],[390,844,3],[3840,2160,3],[7680,4320,2],[320,640,1]]){
+    const d=scenePixelRatio(w,h,dpr);
+    assert.ok(d>0&&d<=1.75);
+    assert.ok(Math.round(w*d)*Math.round(h*d)<=3005000);
+  }
+});
+test("compact pearl fits its mark and refraction hysteresis avoids boundary churn",()=>{
+  const body=pearlGeometry({center:{x:0,y:0},scale:1.25,focus:1,compact:1,markRadius:15});
+  assert.ok(body.shell.every(p=>Math.hypot(p.x,p.y)<15));
+  const center={x:0,y:0},field=angle=>p=>({x:p.x,y:p.y+Math.tan(angle*Math.PI/180)*p.x});
+  assert.equal(refractionAngle(field(6),center,150),150);
+  assert.equal(refractionAngle(field(8),center,150),160);
+  assert.equal(refractionAngle(field(4),center,160),160);
+  assert.equal(refractionAngle(field(2),center,160),150);
 });

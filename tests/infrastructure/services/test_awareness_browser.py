@@ -694,3 +694,26 @@ def test_refraction_preserves_native_fields_and_domain_material(awareness_url):
             assert root.evaluate("(n)=>n.style.getPropertyValue('--refraction-angle')")==""
         finally:
             browser.close()
+
+def test_optical_depth_draws_webgl2_without_silent_fallback(awareness_url):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch(args=["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+        try:
+            page=browser.new_page(viewport={"width":1440,"height":900},reduced_motion="reduce")
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url)
+            root=page.locator("#awareness")
+            playwright.expect(root).to_have_attribute("data-ocean-renderer","webgl2")
+            playwright.expect(root).to_have_attribute("data-optics","ready")
+            playwright.expect(page.locator("#ocean")).to_be_visible()
+            assert page.locator("#ocean").evaluate("(n)=>{const gl=n.getContext('webgl2');return !!gl&&!gl.isContextLost()&&gl.getError()===gl.NO_ERROR;}")
+            page.locator(".core").click()
+            page.locator(".thought-tools").click()
+            playwright.expect(root).to_have_attribute("data-phase","focused")
+            playwright.expect(root).to_have_attribute("data-ocean-renderer","webgl2")
+            assert page.locator("#ocean").evaluate("(n)=>n.width*n.height<=482000")
+            assert not errors
+        finally:
+            browser.close()

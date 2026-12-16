@@ -85,7 +85,7 @@ select option{background:#132724;color:var(--ink)}
 .awareness[data-suspended=true] :is(.perception-lens i,.resonance-mark>span,.save-light){animation-play-state:paused}
 @media(max-width:360px){.surface-chrome{padding-inline:12px;gap:6px}.identity h1{font-size:16px}}
 
-@media(forced-colors:active){.thought-mark::before,.core-mark::before{opacity:1!important;background:ButtonText}.synapse-orb::before,.resonance-mark i{background:ButtonText}.capability input,.auto-sync input{position:static;width:18px;height:18px;opacity:1}.auto-track,.synapse{display:none}.thought,.core{border:1px solid ButtonText}}
+@media(forced-colors:active){#ocean,#consciousness{visibility:hidden}.thought-mark::before,.core-mark::before{opacity:1!important;background:ButtonText}.synapse-orb::before,.resonance-mark i{background:ButtonText}.capability input,.auto-sync input{position:static;width:18px;height:18px;opacity:1}.auto-track,.synapse{display:none}.thought,.core{border:1px solid ButtonText}}
 
 .thought-mark,.core-mark,.synapse-orb,.perception-lens,.resonance-mark,.save-light{pointer-events:none}
 @media(max-width:620px){.resonance{grid-template-columns:40px minmax(0,1fr) 44px auto}.key-field button{flex:1}.connection-footer{gap:8px}.connection-footer .primary{min-height:var(--control-h)}}

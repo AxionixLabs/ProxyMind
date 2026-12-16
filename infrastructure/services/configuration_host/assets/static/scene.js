@@ -45,8 +45,10 @@ export function tidalRibbon(curve,scale,focus,time,phase){
   const width=Math.min((11+5*clamp(focus,0,1))*scale,distance*.14);
   return Array.from({length:25},(_,i)=>{
     const u=i/24,p=cubicAt(curve,u);
-    const a=cubicAt(curve,Math.max(0,u-.01)),b=cubicAt(curve,Math.min(1,u+.01));
-    const dx=b.x-a.x,dy=b.y-a.y,d=Math.max(.00001,Math.hypot(dx,dy));
+    const [a,b,c,d0]=curve,v=1-u;
+    const dx=3*(v*v*(b.x-a.x)+2*v*u*(c.x-b.x)+u*u*(d0.x-c.x));
+    const dy=3*(v*v*(b.y-a.y)+2*v*u*(c.y-b.y)+u*u*(d0.y-c.y));
+    const d=Math.max(.00001,Math.hypot(dx,dy));
     const taper=i===0||i===24?0:Math.sin(Math.PI*u)**.8;
     const w=width*taper*(.83+.17*Math.sin(u*9-time*.65+phase));
     return {p,n:point(-dy/d,dx/d),width:w,u};
@@ -114,15 +116,19 @@ export function branchGrowth(value, awake, elapsedMs) {
 
 // Continuous layout and active gestures get priority; a settled editor does
 // not need a full-speed ocean. The one scene clock owns all render cadence.
+// Bound the front canvas independently of the lower-resolution water shader.
+export function scenePixelRatio(width,height,dpr=1){
+  return Math.min(Math.max(.5,dpr),1.75,Math.sqrt(3000000/Math.max(1,width*height)));
+}
 export function sceneInterval({moving=false,gesturing=false,active=false,focused=false}={}){
   return moving?16:gesturing?24:active?32:focused?66:83;
 }
 // A single bounded body supplies the shell, internal illumination and loading
 // trajectory. Its optical deformation never changes the native hit target.
-export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=0,tilt={x:0,y:0}}){
+export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=0,tilt={x:0,y:0},markRadius=Infinity}){
   const f=clamp(focus,0,1),p=clamp(pressure,0,1),k=clamp(compact,0,1);
   const size=clamp(scale,.62,1.25);
-  const r=(33-11*k)*size*(1+.035*Math.sin(time*1.15)+.055*f-.14*p);
+  const r=Math.min((33-11*k)*size,Math.max(1,markRadius)*.80)*(1+.035*Math.sin(time*1.15)+.055*f-.14*p);
   const rx=r*(1+.075*p),ry=r*(.91-.075*p);
   const direction={x:clamp(tilt.x,-1,1),y:clamp(tilt.y,-1,1)};
   const highlight=point(center.x+rx*(-.26+.11*direction.x),center.y+ry*(-.34+.11*direction.y));
@@ -173,11 +179,13 @@ export function drawPearl(ctx,body,colors,dirty=false){
 }
 // Project the local flow onto a restrained, quantized material angle.
 // Quantization avoids continuous style invalidation while reading.
-export function refractionAngle(field,center){
+export function refractionAngle(field,center,previous=null){
   const a=field(point(center.x-12,center.y)),b=field(point(center.x+12,center.y));
   const dx=b.x-a.x,dy=b.y-a.y;
   if(!Number.isFinite(dx+dy)||Math.hypot(dx,dy)<.001)return 150;
   const tilt=clamp(Math.atan2(dy,Math.max(1,Math.abs(dx)))*180/Math.PI,-30,30);
+  const angle=150+tilt;
+  if(previous!==null&&Math.abs(angle-previous)<7)return previous;
   return 150+Math.round(tilt/10)*10;
 }
 export function createScene(root,nodes,isBlank) {
@@ -198,7 +206,7 @@ export function createScene(root,nodes,isBlank) {
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, awake=false;
   let focusRegion=point(0,0),focusTarget=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
-  let sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
+  let sceneTime=0,layoutMotion=null,coreOffset=point(0,0),coreMarkRadius=48;
   const zero=()=>point(0,0);
   const highlighted=node=>hover===node||keyboardFocus===node;
   let gestureActive=false,pressOwner=null,pressId=null,geometryDirty=false,materialAngle=null;
@@ -334,7 +342,7 @@ export function createScene(root,nodes,isBlank) {
       return point(width/2+mapped.x*span,height/2+mapped.y*span);
     };
     if(selected){
-      const angle=reduced.matches?150:refractionAngle(field,focusRegion);
+      const angle=reduced.matches?150:refractionAngle(field,focusRegion,materialAngle);
       if(angle!==materialAngle){
         root.style.setProperty("--refraction-angle",angle+"deg");
         materialAngle=angle;
@@ -380,7 +388,7 @@ export function createScene(root,nodes,isBlank) {
     }
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
-    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,
+    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,
       tilt:reduced.matches?zero():point(clamp((pointer.x-p.x)/Math.max(1,width*.5),-1,1)*presence,clamp((pointer.y-p.y)/Math.max(1,height*.5),-1,1)*presence)});
     drawPearl(ctx,pearl,optics,dirty);
     if(root.dataset.configBusy==="true"){
@@ -409,7 +417,7 @@ export function createScene(root,nodes,isBlank) {
   }
   function measureLayout(){
     geometryDirty=false;
-    const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
+    const r=root.getBoundingClientRect(),d=scenePixelRatio(r.width,r.height,devicePixelRatio||1);
     const dimensionsChanged=width!==r.width||height!==r.height;
     if(dimensionsChanged&&layoutMotion&&width&&height){
       layoutMotion={from:captureLayout(),at:performance.now()};
@@ -420,6 +428,8 @@ export function createScene(root,nodes,isBlank) {
     const cw=Math.round(width*d),ch=Math.round(height*d);
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(d,0,0,d,0,0);
+    const coreMark=(core.querySelector('.core-mark')||core).getBoundingClientRect();
+    coreMarkRadius=Math.max(1,Math.min(coreMark.width,coreMark.height)/2);
     const measuredCore=center(core,r);origin=point(measuredCore.x-coreOffset.x,measuredCore.y-coreOffset.y);branches.forEach(branch=>{const measured=center(branch.node,r);branch.position=point(measured.x-branch.offset.x,measured.y-branch.offset.y);});
     const section=selected&&document.getElementById(selected.dataset.domain);
     const heading=section?.querySelector(".branch-heading")?.getBoundingClientRect();
@@ -522,7 +532,7 @@ export function createScene(root,nodes,isBlank) {
     const oldOrigin=from?.core||origin;
     awake=state.awake;
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
-    // Direct domain routes are already awake; no hidden optical endpoints.
+    // A selected domain must have complete optical endpoints.
     if(selected)growth=1;
     if(reduced.matches)for(const branch of branches){if(branch.node!==selected){branch.link=0;branch.linkEnd=null;}}
     // The responsive layout can change synchronously with navigation.
