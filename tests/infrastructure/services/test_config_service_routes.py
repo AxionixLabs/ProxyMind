@@ -98,7 +98,7 @@ async def test_configuration_domains_share_single_document(tmp_path) -> None:
             response = await client.get(route)
             assert response.status_code == 200
             assert response.text == root.text
-        for name in ("awareness.js", "preferences.js", "scene.js", "agent.js", "awareness.css", "navigation.js", "confirmation.js", "ocean.js"):
+        for name in ("awareness.js", "preferences.js", "scene.js", "agent.js", "awareness.css", "navigation.js", "confirmation.js", "ocean.js", "control-policy.js"):
             assert (await client.get(f"/static/{name}")).status_code == 200
     assert 'id="consciousness"' in root.text
     assert 'id="ocean"' in root.text

@@ -537,10 +537,14 @@ def test_configuration_remaining_control_contracts(awareness_url):
             page.locator("#cancel-provider-editor").click()
             page.locator("#accept-confirm-dialog").click()
             playwright.expect(page.locator("#provider-editor")).to_be_hidden()
-            page.locator(".thought-agent").click()
-            page.locator("#auto-refresh").uncheck()
-            with page.expect_request(lambda request:request.url.endswith("/api/agent")):
+            page.locator("#auto-refresh").evaluate("(node) => {node.checked=false;}")
+            with page.expect_response(lambda response:response.url.endswith("/api/agent")):
+                page.locator(".thought-agent").click()
+            with page.expect_response(lambda response:response.url.endswith("/api/agent")):
                 page.locator("#refresh").click()
+            playwright.expect(page.locator("#refresh")).to_be_enabled()
+            page.locator("#auto-refresh").check()
+            page.locator("#auto-refresh").uncheck()
             page.locator(".connection-help summary").click()
             playwright.expect(page.locator(".connection-help")).to_have_attribute("open","")
             assert not errors

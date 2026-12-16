@@ -302,6 +302,5 @@ test("configuration control availability is consistent across every boolean stat
     assert.equal(state.browse,writable&&!editing);
     assert.equal(state.drafts,writable);
     assert.equal(state.editor,writable&&editing);
-    assert.equal(state.navigation,!providerPending);
   }
 });

@@ -8,7 +8,6 @@ export function configurationControls({loaded,pending,editing,providerPending,di
     reload:!busy&&!editing,
     browse:writable&&!editing,
     drafts:writable,
-    editor:writable&&editing,
-    navigation:!providerPending
+    editor:writable&&editing
   };
 }

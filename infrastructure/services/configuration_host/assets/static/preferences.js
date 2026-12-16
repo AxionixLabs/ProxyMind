@@ -2,6 +2,7 @@ import { showToast } from "./feedback.js";
 import { createConfirmation } from "./confirmation.js";
 import { configurationControls } from "./control-policy.js";
 const byId = (id) => document.getElementById(id);
+const surface = byId("awareness");
 const ui = Object.freeze({
   saveButton: byId("save-pref"),
   reloadButton: byId("reload-pref"),
@@ -68,7 +69,7 @@ function shellMessage(kind){
 function setMessage(text, kind = "") {
   ui.note.textContent = text === ui.status.textContent ? "" : text;
   ui.note.className = kind ? `note ${kind}` : "note";
-  byId("awareness").dataset.feedback = kind;
+  surface.dataset.feedback = kind;
 }
 
 function updateDirty() {
@@ -76,12 +77,8 @@ function updateDirty() {
   const toolsDirty = loaded && committedTools !== JSON.stringify(tools);
   const serviceDirty = loaded && committedService !== JSON.stringify(service);
   const dirty = toolsDirty || serviceDirty;
-  const surface = byId("awareness");
-  for(const [key,value] of Object.entries({dirty,toolsDirty,serviceDirty})){
-    if(surface.dataset[key]!==String(value))surface.dataset[key]=String(value);
-  }
-  // Optical state must reflect the actual visible draft, not the last saved snapshot.
-  for(const [key,value] of Object.entries({perfEngine:tools.hosted_tools.groups.perf_engine,sandboxCloud:tools.hosted_tools.groups.sandbox_cloud,serviceState:service.domain?"custom":"default"})){
+  // Optical state is a projection of visible drafts, never of stale snapshots.
+  for(const [key,value] of Object.entries({dirty,toolsDirty,serviceDirty,perfEngine:tools.hosted_tools.groups.perf_engine,sandboxCloud:tools.hosted_tools.groups.sandbox_cloud,serviceState:service.domain?"custom":"default"})){
     if(surface.dataset[key]!==String(value))surface.dataset[key]=String(value);
   }
   const validDomain = serviceDomainValid();
@@ -108,7 +105,7 @@ function updateDirty() {
 
 function setBusy(busy) {
   pending = busy;
-  byId("awareness").dataset.configBusy = String(busy);
+  surface.dataset.configBusy = String(busy);
   ui.saveButton.setAttribute("aria-busy", String(busy));
   updateDirty();
 }
@@ -120,7 +117,7 @@ function setProviderPending(busy, action = "save") {
   ui.saveProviderButton.setAttribute("aria-busy", busy ? "true" : "false");
   ui.saveProviderButton.textContent = busy && action === "save" ? "Saving..." : "Save Provider";
   ui.deleteProviderButton.textContent = busy && action === "delete" ? "Deleting..." : "Delete";
-  byId("awareness").dispatchEvent(new Event("provider-write-change"));
+  surface.dispatchEvent(new Event("provider-write-change"));
   updateDirty();
 }
 
@@ -307,8 +304,7 @@ function syncFieldState(input) {
   if (!input) return;
   const filled = Boolean(input.value && String(input.value).trim());
   const clearable = input.closest(".clearable-input");
-  if (clearable) clearable.dataset.filled = filled ? "true" : "false";
-
+  if (clearable) clearable.dataset.filled = String(filled);
 }
 
 function syncFieldStates() {
@@ -321,7 +317,6 @@ function applyPref(data, preserveTools = false) {
   const preserveDraft = preserveTools && loaded && committedTools !== JSON.stringify(collectPref());
   prefState = data;
   const active = (data.providers || []).find(provider => provider.active);
-  const surface = byId("awareness");
   surface.dataset.modelState = active?.ready ? "ready" : active ? "incomplete" : "empty";
   if (surface.dataset.activeProvider !== (active?.id || "")) surface.dataset.activeProvider = active?.id || "";
   byId("active-model").textContent = active?.model || active?.name || "Mind";
@@ -494,10 +489,6 @@ export async function requestCloseProviderEditor(restoreFocus = true) {
   return true;
 }
 
-function closeProviderEditor() {
-  return requestCloseProviderEditor();
-}
-
 function syncCapacitySummary() {
   const context = fieldInputValue("provider-context-window");
   const compaction = fieldInputValue("provider-compact-limit");
@@ -628,7 +619,7 @@ async function deleteProvider() {
 async function loadPref(options = {}) {
   const {silent = false} = options;
   if (pending || !ui.providerEditorView.hidden) return;
-  if (loaded && document.getElementById("awareness").dataset.dirty === "true") {
+  if (loaded && surface.dataset.dirty === "true") {
     if (!await requestConfirmation({title:"Discard changes?",message:"Reload replaces unsaved service and tool settings.",target:"Local configuration",confirmLabel:"Reload"})) return;
   }
   if (pending) return;
@@ -776,10 +767,10 @@ document.querySelectorAll("[data-clear-target]").forEach((button) => {
   });
 });
 ui.deleteProviderButton.addEventListener("click", deleteProvider);
-ui.cancelProviderEditorButton.addEventListener("click", closeProviderEditor);
+ui.cancelProviderEditorButton.addEventListener("click", () => requestCloseProviderEditor());
 ui.providerEditorView.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !confirmation.pending) {
-    event.preventDefault(); event.stopPropagation(); closeProviderEditor();
+    event.preventDefault(); event.stopPropagation(); requestCloseProviderEditor();
   }
 });
 document.querySelectorAll(".field input, .pair-item input").forEach((input) => {

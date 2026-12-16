@@ -21,9 +21,6 @@ function setState(state) {
   if ($("status-badge").textContent !== label) $("status-badge").textContent = label;
   if ($("status-detail").textContent !== detail) $("status-detail").textContent = detail;
 }
-function disableWeb() {
-  syncWeb(null);
-}
 function syncWeb(url){
   const link=$("open-web");
   if(url){
@@ -47,7 +44,7 @@ export function clearAccess() {
   $("service-address").textContent="";
   $("start-guide").hidden=false;
   for(const id of ["step-listener","step-key","step-web"]) $(id).classList.remove("done");
-  disableWeb(); conceal(); clearTimeout(copyTimer);
+  syncWeb(null); conceal(); clearTimeout(copyTimer);
 }
 function validWeb(value) {
   try {
