@@ -10,9 +10,9 @@ const ui = Object.freeze({
   providerSearch: byId("provider-search"),
   providerKindFilter: byId("provider-kind-filter"),
   providerStatusFilter: byId("provider-status-filter"),
-  providerDialog: byId("provider-dialog"),
-  providerDialogForm: byId("provider-dialog-form"),
-  providerDialogTitle: byId("provider-dialog-title"),
+  providerEditorView: byId("provider-editor"),
+  providerEditorViewForm: byId("provider-editor-form"),
+  providerEditorViewTitle: byId("provider-editor-title"),
   providerId: byId("provider-id"),
   providerName: byId("provider-name"),
   providerKind: byId("provider-kind"),
@@ -21,8 +21,7 @@ const ui = Object.freeze({
   providerApiKeyStatus: byId("provider-api-key-status"),
   saveProviderButton: byId("save-provider"),
   deleteProviderButton: byId("delete-provider"),
-  closeProviderDialogButton: byId("close-provider-dialog"),
-  cancelProviderDialogButton: byId("cancel-provider-dialog"),
+  cancelProviderDialogButton: byId("cancel-provider-editor"),
   confirmDialog: byId("confirm-dialog"),
   confirmDialogTitle: byId("confirm-dialog-title"),
   confirmDialogMessage: byId("confirm-dialog-message"),
@@ -88,9 +87,9 @@ function updateDirty() {
   const mode = !loaded ? "Checking" : !validDomain ? "Invalid HTTP(S) URL" : (collectServiceConfig().domain ? "Custom" : "Built-in") + (serviceDirty ? " · draft" : "");
   if(byId("service-mode").textContent!==mode)byId("service-mode").textContent=mode;
   byId("service-domain").setAttribute("aria-invalid", String(!validDomain));
-  ui.saveButton.disabled = !dirty || pending || ui.providerDialog.open || !validDomain;
-  ui.reloadButton.disabled = pending || providerEditor.pending || ui.providerDialog.open;
-  const editing = ui.providerDialog.open;
+  ui.saveButton.disabled = !dirty || pending || !ui.providerEditorView.hidden || !validDomain;
+  ui.reloadButton.disabled = pending || providerEditor.pending || !ui.providerEditorView.hidden;
+  const editing = !ui.providerEditorView.hidden;
   byId("add-provider").disabled = !loaded || pending || editing;
   for (const control of [ui.providerSearch, ui.providerKindFilter, ui.providerStatusFilter]) {
     control.disabled = editing || pending || !loaded;
@@ -118,12 +117,9 @@ function setProviderPending(busy, action = "save") {
   ui.saveProviderButton.textContent = busy && action === "save" ? "Saving..." : "Save Provider";
   ui.deleteProviderButton.disabled = busy;
   ui.deleteProviderButton.textContent = busy && action === "delete" ? "Deleting..." : "Delete";
-  ui.closeProviderDialogButton.disabled = busy;
-  const closeModels = byId("models").querySelector("[data-close]");
-  closeModels.disabled = busy;
-  closeModels.title = busy ? "Provider update in progress" : "Close models";
+  for (const control of document.querySelectorAll(".thought-field button")) control.disabled = busy;
   ui.cancelProviderDialogButton.disabled = busy;
-  for (const field of ui.providerDialogForm.querySelectorAll("input, select")) {
+  for (const field of ui.providerEditorViewForm.querySelectorAll("input, select")) {
     field.disabled = busy || (field === ui.providerId && Boolean(providerEditor.id));
   }
 }
@@ -216,7 +212,7 @@ function endpointLabel(baseUrl) {
 }
 
 function renderProviders() {
-  if (ui.providerDialog.open) return;
+  if (!ui.providerEditorView.hidden) return;
   const providers = Array.isArray(prefState.providers) ? prefState.providers : [];
   const query = ui.providerSearch.value.trim().toLocaleLowerCase();
   const kind = ui.providerKindFilter.value;
@@ -444,14 +440,14 @@ function syncApiKeyInputState() {
   syncFieldState(ui.providerApiKey);
 }
 
-function openProviderDialog(providerId = "") {
-  if (!loaded || pending || ui.providerDialog.open) return;
+function openProviderEditor(providerId = "") {
+  if (!loaded || pending || !ui.providerEditorView.hidden) return;
   const provider = (prefState.providers || []).find((item) => item.id === providerId) || null;
   resetProviderEditor();
   providerEditor.id = provider?.id || "";
   setProviderPending(false);
   providerEditor.apiKeyMaskActive = Boolean(provider?.api_key_configured);
-  ui.providerDialogTitle.textContent = provider ? "Edit Provider" : "Add Provider";
+  ui.providerEditorViewTitle.textContent = provider ? "Edit Provider" : "Add Provider";
   fieldValue("provider-id", provider?.id || "");
   fieldValue("provider-name", provider?.name || "");
   populateProviderKinds(provider?.kind || "openai");
@@ -468,26 +464,28 @@ function openProviderDialog(providerId = "") {
   editorAnchor = providerRows.get(providerId) || null;
   if (editorAnchor) {
     editorAnchor.dataset.editing = "true";
-    editorAnchor.after(ui.providerDialog);
+    editorAnchor.after(ui.providerEditorView);
   } else {
-    ui.providerGrid.prepend(ui.providerDialog);
+    ui.providerGrid.prepend(ui.providerEditorView);
   }
   byId("provider-overview").dataset.editing = "true";
   editorBaseline = JSON.stringify(collectProvider());
-  ui.providerDialog.show();
+  ui.providerEditorView.hidden = false;
+  ui.providerEditorView.inert = false;
   updateDirty();
   ui.providerName.focus({preventScroll:true});
-  ui.providerDialog.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+  ui.providerEditorView.querySelector(".provider-editor-head").scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
   syncFieldStates();
   syncApiKeyInputState();
 }
 
 function finishProviderEditor(restoreFocus = true) {
-  if (!ui.providerDialog.open) return;
+  if (ui.providerEditorView.hidden) return;
   const editedId = providerEditor.id;
   const previous = editorAnchor;
-  ui.providerDialog.close();
-  byId("models").querySelector(".panel-body").append(ui.providerDialog);
+  ui.providerEditorView.inert = true;
+  ui.providerEditorView.hidden = true;
+  byId("models").querySelector(".branch-content").append(ui.providerEditorView);
   fieldValue("provider-api-key", "");
   if (previous) delete previous.dataset.editing;
   editorAnchor = null;
@@ -499,14 +497,14 @@ function finishProviderEditor(restoreFocus = true) {
   if (restoreFocus && !byId("models").hidden) {
     // Restore focus after mutation lock is released.
     queueMicrotask(() => {
-      if (ui.providerDialog.open || byId("models").hidden || byId("models").inert) return;
+      if (!ui.providerEditorView.hidden || byId("models").hidden || byId("models").inert) return;
       (providerRows.get(editedId)?.querySelector(".provider-synapse") || byId("add-provider")).focus({preventScroll:true});
     });
   }
 }
 
 export async function requestCloseProviderEditor(restoreFocus = true) {
-  if (!ui.providerDialog.open) return true;
+  if (ui.providerEditorView.hidden) return true;
   if (providerEditor.pending || ui.confirmDialog.open) return false;
   if (JSON.stringify(collectProvider()) !== editorBaseline) {
     const confirmed = await requestConfirmation({
@@ -515,13 +513,13 @@ export async function requestCloseProviderEditor(restoreFocus = true) {
       target:fieldInputValue("provider-name") || "Provider",
       confirmLabel:"Discard"
     });
-    if (!confirmed || providerEditor.pending || !ui.providerDialog.open) return false;
+    if (!confirmed || providerEditor.pending || ui.providerEditorView.hidden) return false;
   }
   finishProviderEditor(restoreFocus);
   return true;
 }
 
-function closeProviderDialog() {
+function closeProviderEditor() {
   return requestCloseProviderEditor();
 }
 
@@ -648,7 +646,7 @@ async function deleteProvider() {
 
 async function loadPref(options = {}) {
   const {silent = false} = options;
-  if (pending || ui.providerDialog.open) return;
+  if (pending || !ui.providerEditorView.hidden) return;
   if (loaded && document.getElementById("awareness").dataset.dirty === "true") {
     if (!await requestConfirmation({title:"Discard changes?",message:"Reload replaces unsaved service and tool settings.",target:"Local configuration",confirmLabel:"Reload"})) return;
   }
@@ -690,7 +688,7 @@ async function loadPref(options = {}) {
 }
 
 async function savePref() {
-  if (!loaded || pending || ui.providerDialog.open || !serviceDomainValid() || ui.saveButton.disabled) return;
+  if (!loaded || pending || !ui.providerEditorView.hidden || !serviceDomainValid() || ui.saveButton.disabled) return;
   const tools = collectPref(), service = collectServiceConfig();
   const saveTools = committedTools !== JSON.stringify(tools);
   const saveService = committedService !== JSON.stringify(service);
@@ -731,7 +729,7 @@ async function savePref() {
 
 ui.saveButton.addEventListener("click", savePref);
 ui.reloadButton.addEventListener("click", () => loadPref());
-byId("add-provider").addEventListener("click", () => openProviderDialog());
+byId("add-provider").addEventListener("click", () => openProviderEditor());
 ui.providerSearch.addEventListener("input", renderProviders);
 ui.providerKindFilter.addEventListener("change", renderProviders);
 ui.providerStatusFilter.addEventListener("change", renderProviders);
@@ -739,11 +737,11 @@ ui.providerGrid.addEventListener("click", (event) => {
   const action = event.target.closest("[data-provider-action]");
   if (!action) return;
   const providerId = action.dataset.providerId || "";
-  if (action.dataset.providerAction === "edit") openProviderDialog(providerId);
+  if (action.dataset.providerAction === "edit") openProviderEditor(providerId);
   if (action.dataset.providerAction === "activate") activateProvider(providerId);
 });
-ui.providerDialogForm.addEventListener("submit", saveProvider);
-ui.providerDialogForm.addEventListener("invalid", (event) => {
+ui.providerEditorViewForm.addEventListener("submit", saveProvider);
+ui.providerEditorViewForm.addEventListener("invalid", (event) => {
   const disclosure = event.target.closest("details");
   if (disclosure) disclosure.open = true;
   const label = event.target.labels?.[0]?.textContent?.trim() || "Required field";
@@ -797,16 +795,11 @@ document.querySelectorAll("[data-clear-target]").forEach((button) => {
   });
 });
 ui.deleteProviderButton.addEventListener("click", deleteProvider);
-ui.closeProviderDialogButton.addEventListener("click", closeProviderDialog);
-ui.cancelProviderDialogButton.addEventListener("click", closeProviderDialog);
-ui.providerDialog.addEventListener("keydown", (event) => {
+ui.cancelProviderDialogButton.addEventListener("click", closeProviderEditor);
+ui.providerEditorView.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !ui.confirmDialog.open) {
-    event.preventDefault(); event.stopPropagation(); closeProviderDialog();
+    event.preventDefault(); event.stopPropagation(); closeProviderEditor();
   }
-});
-ui.providerDialog.addEventListener("cancel", (event) => {
-  event.preventDefault();
-  closeProviderDialog();
 });
 ui.closeConfirmDialogButton.addEventListener("click", () => settleConfirmation(false));
 ui.cancelConfirmDialogButton.addEventListener("click", () => settleConfirmation(false));

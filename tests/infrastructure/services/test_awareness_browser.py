@@ -47,6 +47,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             page.locator("#awareness[data-optics=ready]").wait_for()
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             playwright.expect(page.locator("#save-pref")).to_be_disabled()
+            page.locator(".core").click()
             page.locator(".thought-tools").click()
             playwright.expect(page.locator("#tools")).to_be_visible()
             tool = page.locator("#hosted-tools-perf-engine")
@@ -54,7 +55,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             page.locator(".capability").first.click()
             assert tool.is_checked() != initial
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-tools-dirty", "true")
-            page.locator("#tools [data-close]").click()
+            page.locator(".thought-tools").click()
             playwright.expect(page.locator("#tools")).to_be_hidden()
             playwright.expect(page.locator(".thought-tools")).to_be_focused()
             page.locator("#save-pref").click()
@@ -73,7 +74,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             page.locator(".thought-models").click()
             playwright.expect(page.locator("#models")).to_be_visible()
             page.locator("#add-provider").click()
-            playwright.expect(page.locator("#provider-dialog")).to_be_visible()
+            playwright.expect(page.locator("#provider-editor")).to_be_visible()
             page.locator("#provider-name").fill("Browser Test")
             page.locator("#provider-model").fill("local-test")
             page.locator("#provider-api-key").fill("test-only-secret")
@@ -86,7 +87,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             capacity.locator("summary").click()
             playwright.expect(page.locator("#provider-compact-limit")).to_be_hidden()
             page.locator("#save-provider").click()
-            playwright.expect(page.locator("#provider-dialog")).to_be_hidden()
+            playwright.expect(page.locator("#provider-editor")).to_be_hidden()
             playwright.expect(page.locator("#models")).to_be_visible()
             row = page.locator('.provider-row[data-provider-id="browser-test"]')
             playwright.expect(row).to_be_visible()
@@ -96,15 +97,15 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             playwright.expect(row).to_have_attribute("data-active", "true")
             playwright.expect(page.locator("#active-model")).to_have_text("local-test")
             row.locator('[data-provider-action="edit"]').click()
-            playwright.expect(page.locator("#provider-dialog")).to_be_visible()
-            assert page.locator("#provider-dialog").evaluate("(node) => node.previousElementSibling.dataset.providerId") == "browser-test"
+            playwright.expect(page.locator("#provider-editor")).to_be_visible()
+            assert page.locator("#provider-editor").evaluate("(node) => node.previousElementSibling.dataset.providerId") == "browser-test"
             playwright.expect(page.locator("#provider-api-key")).to_have_value("********")
             playwright.expect(page.locator("#provider-context-window")).to_be_hidden()
             page.locator("#provider-capacity summary").click()
             playwright.expect(page.locator("#provider-context-window")).to_have_value("128000")
             playwright.expect(page.locator("#provider-compact-limit")).to_have_value("90000")
             page.keyboard.press("Escape")
-            playwright.expect(page.locator("#provider-dialog")).to_be_hidden()
+            playwright.expect(page.locator("#provider-editor")).to_be_hidden()
             playwright.expect(page.locator("#models")).to_be_visible()
             playwright.expect(row.locator(".provider-synapse")).to_be_focused()
             old = page.locator('.provider-row[data-provider-id="openai-main"]')
@@ -112,7 +113,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             page.locator("#delete-provider").click()
             playwright.expect(page.locator("#confirm-dialog")).to_be_visible()
             page.locator("#accept-confirm-dialog").click()
-            playwright.expect(page.locator("#provider-dialog")).to_be_hidden()
+            playwright.expect(page.locator("#provider-editor")).to_be_hidden()
             playwright.expect(old).to_have_count(0)
             result = page.request.get(awareness_url + "/api/pref").json()["data"]
             assert result["active_provider"] == "browser-test"
@@ -136,7 +137,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             playwright.expect(page.locator("#credential")).to_have_attribute("type", "password")
             page.locator("#reveal").click()
             playwright.expect(page.locator("#credential")).to_have_attribute("type", "text")
-            page.locator("#agent [data-close]").click()
+            page.locator(".thought-agent").click()
             playwright.expect(page.locator("#agent")).to_be_hidden()
             playwright.expect(page.locator("#credential")).to_have_value("")
             playwright.expect(page.locator("#credential")).to_have_attribute("type", "password")
@@ -163,6 +164,7 @@ def test_awareness_motion_and_rapid_panel_switch(awareness_url, width, height):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
             for domain in ("service", "tools", "agent", "models"):
                 page.locator(f".thought-{domain}").click()
                 playwright.expect(page.locator(f"#{domain}")).to_be_visible()
@@ -199,6 +201,7 @@ def test_awareness_partial_save_and_unconfirmed_response(awareness_url):
             page = browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
             page.locator(".thought-tools").click()
             tool = page.locator("#hosted-tools-perf-engine")
             initial = tool.is_checked()
@@ -249,10 +252,10 @@ def test_awareness_direct_entry(awareness_url, path, domain):
             page = browser.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
             page.goto(awareness_url + path)
             playwright.expect(page.locator(f"#{domain}")).to_be_visible()
-            assert page.locator(".domain-panel:not([hidden])").count() == 1
+            assert page.locator(".mind-branch:not([hidden])").count() == 1
             page.keyboard.press("Escape")
             playwright.expect(page.locator(f"#{domain}")).to_be_hidden()
-            assert page.locator(".domain-panel:not([hidden])").count() == 0
+            assert page.locator(".mind-branch:not([hidden])").count() == 0
         finally:
             browser.close()
 
@@ -274,6 +277,7 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
                 for control in controls.all():
                     control.click(trial=True,timeout=5000)
 
+            page.locator(".core").click()
             hit_targets(page.locator(".thought-field"))
             hit_targets(page.locator(".runtime"))
             runtime=page.locator("#runtime-refresh")
@@ -287,10 +291,11 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
                 panel=page.locator(f"#{domain}")
                 playwright.expect(panel).to_be_visible()
                 hit_targets(panel)
+                hit_targets(page.locator(".thought-field"))
                 hit_targets(page.locator(".runtime"))
                 hit_targets(page.locator(".coherence"))
-                assert panel.locator(".panel-body").evaluate("(node) => node.scrollWidth <= node.clientWidth + 1")
-                close=panel.locator("[data-close]")
+                assert panel.locator(".branch-content").evaluate("(node) => node.scrollWidth <= node.clientWidth + 1")
+                close=page.locator(f".thought-{domain}")
                 box=close.bounding_box()
                 assert box["width"]>=44 and box["height"]>=44
                 close.click()
@@ -298,9 +303,9 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
 
             page.locator(".thought-models").click()
             panel=page.locator("#models")
-            close=panel.locator("[data-close]")
+            close=page.locator(".thought-models")
             page.locator("#add-provider").click()
-            playwright.expect(page.locator("#provider-dialog")).to_be_visible()
+            playwright.expect(page.locator("#provider-editor")).to_be_visible()
             hit_targets(panel)
             page.locator("#provider-capacity summary").click()
             playwright.expect(page.locator("#provider-compact-limit")).to_be_visible()
@@ -309,7 +314,7 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
             assert close.evaluate("(node) => { const r=node.getBoundingClientRect(); return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); }")
             close.click()
             playwright.expect(panel).to_be_hidden()
-            playwright.expect(page.locator("#provider-dialog")).to_be_hidden()
+            playwright.expect(page.locator("#provider-editor")).to_be_hidden()
             playwright.expect(page.locator(".thought-models")).to_be_focused()
 
             page.locator(".thought-models").click()
@@ -319,17 +324,17 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
             playwright.expect(page.locator("#confirm-dialog")).to_be_visible()
             hit_targets(page.locator("#confirm-dialog"))
             page.locator("#cancel-confirm-dialog").click()
-            playwright.expect(page.locator("#provider-dialog")).to_be_visible()
+            playwright.expect(page.locator("#provider-editor")).to_be_visible()
             playwright.expect(page.locator("#provider-name")).to_have_value("Discard test")
             close.click()
             page.locator("#accept-confirm-dialog").click()
             playwright.expect(panel).to_be_hidden()
-            playwright.expect(page.locator("#provider-dialog")).to_be_hidden()
+            playwright.expect(page.locator("#provider-editor")).to_be_hidden()
 
             page.locator(".thought-models").click()
             page.locator("#add-provider").click()
-            page.locator("#close-provider-dialog").click()
-            playwright.expect(page.locator("#provider-dialog")).to_be_hidden()
+            page.locator("#cancel-provider-editor").click()
+            playwright.expect(page.locator("#provider-editor")).to_be_hidden()
             playwright.expect(panel).to_be_visible()
             close.click()
             playwright.expect(panel).to_be_hidden()
@@ -340,69 +345,77 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
 
 
 @pytest.mark.parametrize("width,height", [(1440,900),(768,768),(390,844),(320,640)])
-def test_awareness_center_layout_and_perimeter_dismissal(awareness_url,width,height):
+def test_awareness_awakening_and_perimeter_dismissal(awareness_url,width,height):
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runner:
         browser = runner.chromium.launch()
         try:
             page = browser.new_page(viewport={"width":width,"height":height},reduced_motion="no-preference")
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
-            field=page.locator(".thought-field")
+            root=page.locator("#awareness")
             core=page.locator(".core")
-            stage=field.bounding_box()
-            mark=core.locator(".core-mark").bounding_box()
-            assert abs(mark["x"]+mark["width"]/2-width/2)<=2
-            assert abs(mark["y"]+mark["height"]/2-stage["y"]-stage["height"]/2)<=2
-            header=page.locator(".surface-chrome").bounding_box()
-            footer=page.locator(".coherence").bounding_box()
-            assert header["y"]+header["height"]<=stage["y"]+1
-            assert stage["y"]+stage["height"]<=footer["y"]+1
+            field=page.locator(".thought-field")
+            stage=page.locator(".mind-space")
+            branches=page.locator(".mind-branch:not([hidden])")
+            nodes=page.locator(".thought")
 
-            def assert_centered(panel):
-                bounds=panel.bounding_box()
-                region=field.bounding_box()
-                assert abs(bounds["x"]+bounds["width"]/2-width/2)<=2
-                assert abs(bounds["y"]+bounds["height"]/2-region["y"]-region["height"]/2)<=2
-                assert bounds["x"]>=15
-                assert bounds["x"]+bounds["width"]<=width-15
-                assert bounds["y"]>=region["y"]+6
-                assert bounds["y"]+bounds["height"]<=region["y"]+region["height"]-6
+            def assert_sleep():
+                playwright.expect(root).to_have_attribute("data-phase","sleep")
+                assert branches.count()==0
+                for node in nodes.all():
+                    playwright.expect(node).to_be_hidden()
+                mark=core.locator(".core-mark").bounding_box()
+                region=stage.bounding_box()
+                assert abs(mark["x"]+mark["width"]/2-width/2)<=2
+                assert abs(mark["y"]+mark["height"]/2-region["y"]-region["height"]/2)<=2
 
-            # The core is a real pointer target, not merely a decorative canvas.
+            assert_sleep()
+            assert page.locator(".domain-panel,.panel-skin").count()==0
             core.click()
-            panel=page.locator("#models")
-            playwright.expect(panel).to_be_visible()
-            assert_centered(panel)
-            page.locator("#provider-search").click()
-            playwright.expect(panel).to_be_visible()
-            page.mouse.click(5,stage["y"]+stage["height"]/2)
-            playwright.expect(panel).to_be_hidden()
+            playwright.expect(root).to_have_attribute("data-phase","awake")
+            assert branches.count()==0
+            for node in nodes.all():
+                playwright.expect(node).to_be_visible()
+                node.click(trial=True)
+            for domain in ("models","service","tools","agent"):
+                page.locator(f".thought-{domain}").click()
+                branch=page.locator(f"#{domain}")
+                playwright.expect(branch).to_be_visible()
+                playwright.expect(root).to_have_attribute("data-phase","focused")
+                assert branches.count()==1
+                assert branch.evaluate("(n)=>getComputedStyle(n).backgroundColor")=="rgba(0, 0, 0, 0)"
+                assert branch.evaluate("(n)=>getComputedStyle(n).boxShadow")=="none"
+                a=field.bounding_box()
+                b=branch.bounding_box()
+                assert a["x"]+a["width"]<=b["x"]+1 or a["y"]+a["height"]<=b["y"]+1
+                assert b["x"]>=15 and b["x"]+b["width"]<=width-15
+                for node in nodes.all():
+                    node.click(trial=True)
+            region=stage.bounding_box()
+            page.mouse.click(5,region["y"]+region["height"]/2)
+            assert_sleep()
             playwright.expect(core).to_be_focused()
 
-            for domain,edge in [("models","right"),("service","top"),("tools","bottom"),("agent","left")]:
-                page.locator(f".thought-{domain}").click()
-                surface=page.locator(f"#{domain}")
-                playwright.expect(surface).to_be_visible()
-                assert_centered(surface)
-                region=field.bounding_box()
-                point={"left":(5,region["y"]+region["height"]/2),
-                       "right":(width-5,region["y"]+region["height"]/2),
-                       "top":(width/2,region["y"]+2),
-                       "bottom":(width/2,region["y"]+region["height"]-2)}[edge]
-                page.mouse.click(*point)
-                playwright.expect(surface).to_be_hidden()
-
             core.click()
+            page.locator(".thought-models").click()
+            page.locator("#provider-search").click()
+            playwright.expect(page.locator("#models")).to_be_visible()
             page.locator("#add-provider").click()
             page.locator("#provider-name").fill("Unsaved")
-            page.mouse.click(5,stage["y"]+stage["height"]/2)
+            page.mouse.click(5,region["y"]+region["height"]/2)
             playwright.expect(page.locator("#confirm-dialog")).to_be_visible()
             page.locator("#cancel-confirm-dialog").click()
             playwright.expect(page.locator("#provider-name")).to_have_value("Unsaved")
-            page.mouse.click(width-5,stage["y"]+stage["height"]/2)
+            page.mouse.click(width-5,region["y"]+region["height"]/2)
             page.locator("#accept-confirm-dialog").click()
-            playwright.expect(panel).to_be_hidden()
+            assert_sleep()
+            core.click()
+            core.click()
+            assert_sleep()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert not errors
         finally:
             browser.close()

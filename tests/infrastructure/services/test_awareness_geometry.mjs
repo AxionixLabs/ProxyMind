@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, membranePlacement, createLivingEvents } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
+const { cubicAt, filament, branchGrowth, createLivingEvents } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -24,23 +24,15 @@ test("opposing neural branches bend differently while retaining endpoints", () =
   assert.notDeepEqual(cubicAt(filament(a,b,.24),.5),cubicAt(filament(a,b,-.24),.5));
 });
 
-test("membrane stays within measured bounds and retains its origin",()=>{
-  for(const width of [320,390,1440]){
-    const panelWidth=Math.min(660,width-32),panelHeight=360;
-    const top=72,bottom=500;
-    for(const x of [width*.23,width*.5,width*.77]){
-      const y=top+30;
-      const p=membranePlacement({width,top,bottom,panelWidth,panelHeight,x,y});
-      assert.equal(p.x,width/2);
-      assert.equal(p.y,(top+bottom)/2);
-      assert.ok(p.x-panelWidth/2>=16);
-      assert.ok(p.x+panelWidth/2<=width-16);
-      assert.ok(p.y-panelHeight/2>=top);
-      assert.ok(p.y+panelHeight/2<=bottom);
-      assert.equal(p.x-panelWidth/2+p.originX,x);
-      assert.equal(p.y-panelHeight/2+p.originY,y);
-    }
-  }
+test("awakening grows and folding retracts without overshoot",()=>{
+  assert.equal(branchGrowth(0,true,180),.5);
+  assert.equal(branchGrowth(.5,true,180),1);
+  assert.equal(branchGrowth(.5,false,180),0);
+  assert.equal(branchGrowth(1,false,90),.75);
+  assert.equal(branchGrowth(.75,true,90),1);
+  assert.equal(branchGrowth(.1,false,1000),0);
+  assert.equal(branchGrowth(.9,true,1000),1);
+  assert.equal(branchGrowth(.5,true,-50),.5);
 });
 test("cosmetic events are bounded, cancellable and do not immediately repeat",()=>{
   const events=createLivingEvents(["models","service","tools","agent"],()=>.25);

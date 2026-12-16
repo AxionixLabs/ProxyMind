@@ -18,12 +18,10 @@ export function filament(start,end,bend,wave=0) {
   return [start,point(start.x+dx*.27-dy*bend+wave,start.y+dy*.36+dx*bend),
     point(end.x-dx*.25+dy*bend*.55,end.y-dy*.21-dx*bend*.55),end];
 }
-// Layout uses the measured available region, not an assumed footer height.
-export function membranePlacement({width,top,bottom,panelWidth,panelHeight,x,y}) {
-  // The surface is centered in the working region; only its optical origin
-  // follows the clicked node. Neither content nor hit targets drift sideways.
-  const cx=width/2, cy=(top+bottom)/2;
-  return {x:cx,y:cy,originX:x-cx+panelWidth/2,originY:y-cy+panelHeight/2};
+// A single bounded growth value drives all four neural branches.
+export function branchGrowth(value, awake, elapsedMs) {
+  const step=Math.max(0,elapsedMs)/360;
+  return clamp(value+(awake?step:-step),0,1);
 }
 
 // Independent cosmetic events use a bounded, injected random source for tests.
@@ -51,7 +49,7 @@ export function createLivingEvents(domains,random=Math.random) {
 export function createScene(root,nodes) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
-  if(!ctx) return {focus(){}};
+  if(!ctx) return {focus(){},refresh(){}};
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
@@ -60,7 +58,7 @@ export function createScene(root,nodes) {
   const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,position:point(0,0)}));
   let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null;
   let cursor=point(0,0),target=point(0,0),feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
-  let lastDraw=0, coreFocus=0;
+  let lastDraw=0, coreFocus=0, growth=0, extension=null;
   const events=createLivingEvents(branches.map(branch=>branch.domain));
   events.reset(performance.now());
   const center=node=>{
@@ -136,12 +134,15 @@ export function createScene(root,nodes) {
   function draw(now){
     const t=reduced.matches?0:now/1000;
     const s=clamp(Math.min(width/690,height/510),.62,1.25);
-    const dt=lastDraw?clamp((now-lastDraw)/16.7,0,5):1;
+    const frameElapsed=lastDraw?clamp(now-lastDraw,0,100):0;
+    const dt=lastDraw?clamp(frameElapsed/16.7,0,5):1;
     lastDraw=now;
+    const awake=root.dataset.phase!=="sleep";
+    growth=reduced.matches?Number(awake):branchGrowth(growth,awake,frameElapsed);
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
     cursor.x=lerp(cursor.x,target.x,weight);cursor.y=lerp(cursor.y,target.y,weight);
     coreFocus=lerp(coreFocus,hover===core||selected===core?1:0,weight);
-    const living=events.sample(now,!reduced.matches&&!selected&&root.dataset.configBusy!=="true");
+    const living=events.sample(now,awake&&growth===1&&!reduced.matches&&!selected&&root.dataset.configBusy!=="true");
     const strength=living?Math.sin(Math.PI*living.progress):0;
     const drift=living?.type==="drift"?strength:0;
     const p=point(origin.x+(reduced.matches?0:cursor.x*9*s+drift*Math.cos(living?.phase||0)*5*s),origin.y+(reduced.matches?0:cursor.y*7*s+drift*Math.sin(living?.phase||0)*4*s));
@@ -156,10 +157,11 @@ export function createScene(root,nodes) {
       if(i%4===0)glow(q,7*s,"190,156,236",.19);
     }
 
-    for(const branch of branches){
+    if(growth>0)for(const branch of branches){
+      ctx.save();ctx.globalAlpha=growth;
       const active=selected?.dataset.domain===branch.domain||hover===branch.node;
       branch.focus=lerp(branch.focus,active?1:0,weight);
-      const focus=branch.focus,color=palette[branch.domain],q=branch.position;
+      const focus=branch.focus,color=palette[branch.domain],q=point(lerp(p.x,branch.position.x,growth),lerp(p.y,branch.position.y,growth));
       const local=living?.domain===branch.domain?strength:0;
       const curve=filament(p,q,branch.bend,Math.sin(t*.48+branch.phase)*9*s);
       stroke(curve,color,.24+.27*focus,1);
@@ -174,6 +176,7 @@ export function createScene(root,nodes) {
         if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
       }
       renderTerminal(branch,q,t,s,focus);
+      if(extension&&selected===branch.node&&growth>.8)stroke(filament(q,extension,.12),color,.34*focus,1);
       if(local>0){
         if(living.type==="pulse")glow(cubicAt(curve,living.progress),12*s,color,.38*local);
         if(living.type==="bloom"){
@@ -184,6 +187,7 @@ export function createScene(root,nodes) {
         }
         if(living.type==="echo")membrane(q,(12+22*living.progress)*s,(10+16*living.progress)*s,t,color,.24*local,branch.phase);
       }
+      ctx.restore();
     }
     const dirty=root.dataset.dirty==="true";
     const breath=1+.06*Math.sin(t*1.3)+.07*coreFocus;
@@ -211,12 +215,15 @@ export function createScene(root,nodes) {
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(d,0,0,d,0,0);
     origin=center(core);branches.forEach(branch=>branch.position=center(branch.node));
+    const heading=selected&&document.getElementById(selected.dataset.domain)?.querySelector(".branch-heading");
+    const h=heading?.getBoundingClientRect();
+    extension=h&&h.width?point(h.left-r.left-8,h.top+h.height/2-r.top):null;
     if(!document.hidden&&!suspended)draw(performance.now());
   }
   function tick(now){
     frame=0;
     if(suspended||document.hidden||reduced.matches)return;
-    const lively=now-activityAt<1800||selected||hover||now-feedbackAt<1200||root.dataset.configBusy==="true";
+    const lively=now-activityAt<1800||selected||hover||now-feedbackAt<1200||root.dataset.configBusy==="true"||(growth>0&&growth<1);
     if(now-last>(lively?32:66)){draw(now);last=now;}
     frame=requestAnimationFrame(tick);
   }
@@ -254,5 +261,5 @@ export function createScene(root,nodes) {
   window.addEventListener("pagehide",()=>{suspended=true;if(frame)cancelAnimationFrame(frame);frame=0;});
   window.addEventListener("pageshow",()=>{suspended=false;sync();});
   resize();sync();
-  return {focus(node){selected=node;interact();}};
+  return {focus(node){selected=node;interact();},refresh:resize};
 }

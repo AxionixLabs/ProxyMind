@@ -15,23 +15,23 @@
 </head>
 <body>
   <div id="toast-stage" class="toast-stage" role="status" aria-live="polite" aria-atomic="true"></div>
-  <main class="awareness" id="awareness">
+  <main class="awareness" id="awareness" data-phase="sleep">
     <header class="surface-chrome">
       <div class="identity"><h1>MIND</h1><span>The Awakening of Mind</span></div>
       <div class="runtime"><button type="button" id="runtime-refresh" aria-label="Refresh runtime" title="Refresh runtime"><span class="runtime-light" aria-hidden="true"></span><span id="runtime-status" role="status">Checking</span></button><span id="runtime-version">__APP_VERSION__</span></div>
     </header>
     <canvas id="consciousness" aria-hidden="true"></canvas>
-    <div class="thought-field" role="group" aria-label="Configuration domains">
-      <button class="thought thought-models" type="button" data-domain="models" aria-controls="models" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Models</span></button>
-      <button class="thought thought-service" type="button" data-domain="service" aria-controls="service" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Service</span></button>
-      <button class="thought thought-tools" type="button" data-domain="tools" aria-controls="tools" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Tools</span></button>
-      <button class="thought thought-agent" type="button" data-domain="agent" aria-controls="agent" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Agent</span></button>
-      <button class="core" type="button" data-domain="models" aria-label="Active model; open models" title="Open models" aria-controls="models" aria-expanded="false"><span class="core-mark" aria-hidden="true"></span><span id="active-model">Mind</span></button>
-    </div>
-    <section id="models" class="domain-panel" aria-labelledby="models-heading" hidden inert>
-      <div class="panel-skin" aria-hidden="true"></div>
-      <header class="panel-head"><h2 id="models-heading">Models <small id="provider-count"></small></h2><button type="button" data-close aria-label="Close models" title="Close models">×</button></header>
-      <div class="panel-body">
+    <div class="mind-space">
+    <nav class="thought-field" id="thought-field" aria-label="Configuration domains">
+      <button class="core" type="button" aria-label="Awaken Mind" title="Awaken Mind" aria-controls="thought-field" aria-expanded="false"><span class="core-mark" aria-hidden="true"></span><span id="active-model">Mind</span></button>
+      <button class="thought thought-models" type="button" inert data-domain="models" aria-controls="models" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Models</span></button>
+      <button class="thought thought-service" type="button" inert data-domain="service" aria-controls="service" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Service</span></button>
+      <button class="thought thought-tools" type="button" inert data-domain="tools" aria-controls="tools" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Tools</span></button>
+      <button class="thought thought-agent" type="button" inert data-domain="agent" aria-controls="agent" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Agent</span></button>
+    </nav>
+    <section id="models" class="mind-branch" aria-labelledby="models-heading" hidden inert>
+      <header class="branch-heading" tabindex="-1"><h2 id="models-heading">Models <small id="provider-count"></small></h2></header>
+      <div class="branch-content">
       <div id="provider-overview">
         <div class="provider-toolbar">
           <input id="provider-search" type="search" autocomplete="off" aria-label="Search providers" placeholder="Search models">
@@ -42,15 +42,14 @@
         <div class="provider-grid" id="provider-grid" aria-label="Model providers"></div>
         <p id="provider-empty" class="provider-empty" hidden>No providers</p>
       </div>
-      <dialog class="provider-dialog" id="provider-dialog" aria-labelledby="provider-dialog-title">
-    <form class="provider-dialog-form" id="provider-dialog-form">
-      <div class="provider-dialog-head">
+      <div class="provider-editor" id="provider-editor" role="group" aria-labelledby="provider-editor-title" hidden inert>
+    <form class="provider-editor-form" id="provider-editor-form">
+      <div class="provider-editor-head">
         <div>
-          <h2 id="provider-dialog-title">Add Provider</h2>
+          <h2 id="provider-editor-title">Add Provider</h2>
         </div>
-        <button class="provider-button" type="button" id="close-provider-dialog" aria-label="Close provider editor" title="Close">&times;</button>
       </div>
-      <div class="provider-dialog-body">
+      <div class="provider-editor-body">
         <div class="dialog-grid">
           <div class="pair-item">
             <div class="label-row"><label for="provider-name">Name</label></div>
@@ -123,36 +122,32 @@
       <div class="dialog-actions">
         <button class="provider-button danger" type="button" id="delete-provider">Delete</button>
         <div class="dialog-actions-end">
-          <button class="provider-button" type="button" id="cancel-provider-dialog">Cancel</button>
+          <button class="provider-button" type="button" id="cancel-provider-editor">Cancel</button>
           <button class="provider-button primary" type="submit" id="save-provider">Save Provider</button>
         </div>
       </div>
     </form>
-  </dialog>
-    
+  </div>
       </div>
     </section>
-    <section id="service" class="domain-panel" aria-labelledby="service-heading" hidden inert>
-      <div class="panel-skin" aria-hidden="true"></div>
-      <header class="panel-head"><h2 id="service-heading">Service</h2><button type="button" data-close aria-label="Close service" title="Close service">×</button></header>
-      <div class="panel-body">
+    <section id="service" class="mind-branch" aria-labelledby="service-heading" hidden inert>
+      <header class="branch-heading" tabindex="-1"><h2 id="service-heading">Service</h2></header>
+      <div class="branch-content">
       <div class="perception-field"><div class="perception-lens" aria-hidden="true"><i></i><i></i><i></i></div><div class="field"><div class="label-row"><label for="service-domain">Domain</label><small id="service-mode" role="status">Checking</small></div><div class="clearable-input"><input id="service-domain" inputmode="url" placeholder="Built-in service" autocomplete="off" spellcheck="false" aria-describedby="service-mode"><button type="button" class="field-clear-button" data-clear-target="service-domain" aria-label="Clear domain">×</button></div></div></div>
     
       </div>
     </section>
-    <section id="tools" class="domain-panel" aria-labelledby="tools-heading" hidden inert>
-      <div class="panel-skin" aria-hidden="true"></div>
-      <header class="panel-head"><h2 id="tools-heading">Tools</h2><button type="button" data-close aria-label="Close tools" title="Close tools">×</button></header>
-      <div class="panel-body">
+    <section id="tools" class="mind-branch" aria-labelledby="tools-heading" hidden inert>
+      <header class="branch-heading" tabindex="-1"><h2 id="tools-heading">Tools</h2></header>
+      <div class="branch-content">
       <label class="capability"><span>Perf Engine</span><input id="hosted-tools-perf-engine" type="checkbox"><span class="synapse" aria-hidden="true"></span></label>
       <label class="capability"><span>Sandbox Cloud</span><input id="hosted-tools-sandbox-cloud" type="checkbox"><span class="synapse" aria-hidden="true"></span></label>
     
       </div>
     </section>
-    <section id="agent" class="domain-panel" aria-labelledby="agent-heading" hidden inert>
-      <div class="panel-skin" aria-hidden="true"></div>
-      <header class="panel-head"><h2 id="agent-heading">Agent</h2><button type="button" data-close aria-label="Close agent" title="Close agent">×</button></header>
-      <div class="panel-body">
+    <section id="agent" class="mind-branch" aria-labelledby="agent-heading" hidden inert>
+      <header class="branch-heading" tabindex="-1"><h2 id="agent-heading">Agent</h2></header>
+      <div class="branch-content">
       <div class="resonance"><div class="resonance-mark" aria-hidden="true"><i></i><span></span><i></i></div><div class="resonance-status"><span id="status-badge" role="status">Checking</span><small id="status-detail" role="status"></small></div><button type="button" id="refresh" aria-label="Refresh connection" title="Refresh connection">↻</button><label class="auto-sync"><input id="auto-refresh" type="checkbox" checked>Auto</label></div>
       <div id="key-panel" hidden><label for="credential">Device API Key</label><div class="key-field"><input id="credential" type="password" readonly autocomplete="off" spellcheck="false"><button id="reveal" type="button" aria-label="显示 API Key" aria-pressed="false"><span id="reveal-label">显示</span></button><button id="copy-key" type="button">Copy</button></div><small>Keep this key private.</small><span id="key-feedback" class="key-feedback" role="status"></span></div>
       <div class="connection-footer"><a id="open-web" class="primary" aria-disabled="true" target="_blank" rel="noopener noreferrer">Mind Web ↗</a><small id="service-address"></small></div>
@@ -160,11 +155,12 @@
     
       </div>
     </section>
+    </div>
     <footer class="coherence"><div class="configuration-feedback"><span id="pref-status" role="status">Loading configuration</span><span id="pref-note" class="note" aria-live="polite"></span></div><div class="config-actions"><button type="button" id="reload-pref" aria-label="Reload configuration">↻ <span>Reload</span></button><button type="button" id="save-pref" class="primary" disabled><i class="save-light" aria-hidden="true"></i>Save</button></div></footer>
   </main>
-  <dialog class="provider-dialog confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-dialog-title">
+  <dialog class="confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-dialog-title">
     <div class="confirm-dialog-shell">
-      <div class="provider-dialog-head">
+      <div class="provider-editor-head">
         <div>
           <h2 id="confirm-dialog-title">Confirm action</h2>
         </div>

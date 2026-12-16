@@ -67,13 +67,16 @@ def test_anthropic_provider_is_available_in_config_and_page() -> None:
     assert providers["anthropic"] == "Anthropic"
     assert "messages" in SUPPORTED_ROUTE_NAMES
     assert default_route_for_kind("anthropic") == "messages"
-    assert 'id="provider-dialog"' in page
+    assert 'id="provider-editor"' in page
     assert 'class="provider-grid"' in page
     assert 'id="provider-search"' in page
     assert 'id="provider-kind-filter"' in page
     assert 'id="provider-status-filter"' in page
     assert 'id="confirm-dialog"' in page
     assert "provider-add-card" not in page
+    assert "domain-panel" not in page
+    assert "panel-skin" not in page
+    assert 'data-phase="sleep"' in page
     assert "/static/awareness.css" in page
     assert "/static/awareness.js" in page
     script = (asset_root() / "static" / "preferences.js").read_text(encoding="utf-8")
