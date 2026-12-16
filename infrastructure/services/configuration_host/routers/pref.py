@@ -26,8 +26,8 @@ pref_router = APIRouter(tags=["Pref"])
 
 @pref_router.get(path="/pref", include_in_schema=False)
 async def api_pref_page() -> Response:
-    """返回偏好设置页面。"""
-    return render_page("pref.html")
+    """返回统一控制面并定位模型配置。"""
+    return render_page("index.html")
 
 
 @pref_router.get(path="/api/pref", include_in_schema=False)

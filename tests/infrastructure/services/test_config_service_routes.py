@@ -62,7 +62,7 @@ def test_anthropic_provider_is_available_in_config_and_page() -> None:
         option["value"]: option["label"]
         for option in SUPPORTED_PROVIDER_OPTIONS
     }
-    page = render_page("pref.html").body.decode("utf-8")
+    page = render_page("index.html").body.decode("utf-8")
 
     assert providers["anthropic"] == "Anthropic"
     assert "messages" in SUPPORTED_ROUTE_NAMES
@@ -74,10 +74,32 @@ def test_anthropic_provider_is_available_in_config_and_page() -> None:
     assert 'id="provider-status-filter"' in page
     assert 'id="confirm-dialog"' in page
     assert "provider-add-card" not in page
-    assert "static/pref.css" not in page
-    assert "static/pref.js" not in page
-    assert "requestConfirmation" in page
-    assert "if (!confirm(" not in page
+    assert "/static/awareness.css" in page
+    assert "/static/awareness.js" in page
+    script = (asset_root() / "static" / "preferences.js").read_text(encoding="utf-8")
+    assert "requestConfirmation" in script
+    assert "if (!confirm(" not in script
+    assert not (asset_root() / "pref.html").exists()
+    assert not (asset_root() / "agent.html").exists()
+
+
+@pytest.mark.anyio
+async def test_configuration_domains_share_single_document(tmp_path) -> None:
+    app = create_app(ConfigSession(ConfigStore(tmp_path / "config.toml")))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        root = await client.get("/")
+        for route in ("/pref", "/agent"):
+            response = await client.get(route)
+            assert response.status_code == 200
+            assert response.text == root.text
+        for name in ("awareness.js", "preferences.js", "scene.js", "agent.js", "awareness.css"):
+            assert (await client.get(f"/static/{name}")).status_code == 200
+    assert 'id="consciousness"' in root.text
+    for domain in ("models", "service", "tools", "agent"):
+        assert f'id="{domain}"' in root.text
+
 
 
 @pytest.mark.anyio

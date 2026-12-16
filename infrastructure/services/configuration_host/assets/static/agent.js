@@ -1,8 +1,8 @@
-import { createToast } from "./toast.js";
+import { showToast as showFeedback } from "./feedback.js";
 
 const $ = id => document.getElementById(id);
 let credential = "", reading = null, lastKey = "";
-const showFeedback = createToast($("toast-stage"));
+
 
 const states = {
   idle:["尚未连接","启动客户端监听，设备密钥会自动出现在这里。"],
@@ -18,6 +18,7 @@ function render(data) {
   credential = data.credential || "";
   const state = data.updated_at_ms && Date.now() - data.updated_at_ms > 15000 ? "stale" : data.state;
   const [label,detail] = states[state] || states.error;
+  document.getElementById("awareness").dataset.agentState = state || "unknown";
   $("status-badge").textContent = label;
   $("status-badge").className = `chip status-chip ${state === "online" ? "ready" : ["connecting","reconnecting"].includes(state) ? "busy" : ["error","stale"].includes(state) ? "error" : ""}`;
   $("status-detail").textContent = detail;
@@ -30,7 +31,8 @@ function render(data) {
   const link = $("open-web"); link.removeAttribute("href"); link.setAttribute("aria-disabled","true"); link.tabIndex = -1;
   $("service-address").textContent = "等待服务端提供入口";
   if (data.web_url) {
-    const url = new URL(data.web_url);
+    let url;
+    try { url = new URL(data.web_url); } catch { return; }
     if (["https:","http:"].includes(url.protocol) && !url.username && !url.password) {
       $("service-address").textContent = url.host;
       if (credential) { link.href = url.href; link.setAttribute("aria-disabled","false"); link.tabIndex = 0; }
@@ -46,7 +48,7 @@ async function readAccess() {
   const body = await response.json(); render(body.data);
 }
 
-async function refresh(manual = false) {
+export async function refresh(manual = false) {
   if (reading && !manual) return;
   if (manual) { $("refresh").disabled = true; $("refresh").textContent = "REFRESHING…"; $("refresh").setAttribute("aria-busy","true"); }
   const request = reading || (reading = readAccess());
@@ -54,9 +56,12 @@ async function refresh(manual = false) {
     await request;
     if (manual) showFeedback("Status Updated","Client connection status refreshed.");
   } catch {
+    document.getElementById("awareness").dataset.agentState = "error";
     $("status-badge").textContent = "本机服务不可用";
     $("status-badge").className = "chip status-chip error";
     $("status-detail").textContent = "无法读取本机连接资料，请确认 Mind 客户端仍在运行。";
+    const link = $("open-web"); link.removeAttribute("href"); link.setAttribute("aria-disabled","true"); link.tabIndex = -1;
+    conceal();
     if (manual) showFeedback("Refresh Failed","Unable to read the connection status. Make sure Mind is running.","err");
   } finally {
     if (reading === request) reading = null;
@@ -69,7 +74,7 @@ async function copy(text, message) {
   try { await navigator.clipboard.writeText(text); showFeedback("Copied",message); }
   catch { showFeedback("Copy Failed","Clipboard access is unavailable. Select and copy the text manually.","err"); }
 }
-function conceal() { $("credential").type = "password"; $("reveal-label").textContent = "显示"; $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").title = "显示 API Key"; $("reveal").setAttribute("aria-pressed","false"); }
+export function conceal() { $("credential").type = "password"; $("reveal-label").textContent = "显示"; $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").title = "显示 API Key"; $("reveal").setAttribute("aria-pressed","false"); }
 $("reveal").onclick = () => {
   if ($("credential").type === "text") { conceal(); return; }
   $("credential").type = "text"; $("reveal-label").textContent = "隐藏"; $("reveal").setAttribute("aria-label","隐藏 API Key"); $("reveal").title = "隐藏 API Key"; $("reveal").setAttribute("aria-pressed","true");
@@ -80,7 +85,7 @@ $("refresh").onclick = () => refresh(true);
 $("auto-refresh").onchange = () => { if ($("auto-refresh").checked) refresh(); };
 document.addEventListener("visibilitychange",() => { conceal(); if (!document.hidden) refresh(); });
 refresh();
-const poll = () => { if (!document.hidden && $("auto-refresh").checked) refresh(); };
+const poll = () => { if (!document.hidden && !$("agent").hidden && $("auto-refresh").checked) refresh(); };
 let timer = setInterval(poll,3000);
 window.addEventListener("pagehide",() => { conceal(); clearInterval(timer); });
 window.addEventListener("pageshow",event => {

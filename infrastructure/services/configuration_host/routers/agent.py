@@ -51,7 +51,7 @@ class ConnectionResponse(BaseModel):
 @agent_router.get("/agent", include_in_schema=False)
 async def api_agent_page() -> Response:
     """返回本地连接引导页面。"""
-    return render_page("agent.html")
+    return render_page("index.html")
 
 
 @agent_router.get("/api/agent", include_in_schema=False)
