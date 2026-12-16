@@ -1156,3 +1156,37 @@ def test_living_property_domain_instruments(awareness_url,width,height):
             assert not errors
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_living_properties_spatial_composition(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            for name,limit in (("models",640),("service",440),("tools",360),("agent",440)):
+                page.locator(f".thought-{name}").click()
+                branch=page.locator(f"#{name}")
+                rect=branch.bounding_box()
+                assert rect["width"]<=min(limit,width-32)+1
+                assert abs(rect["x"]+rect["width"]/2-width/2)<=2
+                assert branch.locator(".branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            page.locator(".thought-models").click()
+            page.locator("#add-provider").click()
+            domains=page.locator(".property-domain")
+            assert domains.count()==4
+            boxes=[node.bounding_box() for node in domains.all()]
+            assert all(box["height"]>=44 and box["width"]>=44 for box in boxes)
+            assert max(box["y"] for box in boxes)-min(box["y"] for box in boxes)<=1
+            assert page.locator(".property-grid:not([hidden])").count()==1
+            page.locator('[data-property-group="inference"]').click()
+            assert page.locator(".property-grid:not([hidden])").count()==1
+            open_property(page,"provider-model")
+            playwright.expect(page.locator("#provider-model")).to_be_focused()
+            assert page.locator("#provider-editor-body").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        finally:
+            browser.close()
