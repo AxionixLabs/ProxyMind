@@ -44,6 +44,9 @@ const providerEditor = {
   pending: false,
 };
 let confirmationResolver = null;
+const providerRows = new Map();
+let editorAnchor = null;
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
 
 
 function escapeHtml(value){
@@ -80,13 +83,17 @@ function updateDirty() {
   surface.dataset.serviceDirty = String(loaded && committedService !== JSON.stringify(collectServiceConfig()));
   ui.saveButton.disabled = !dirty || pending || ui.providerDialog.open;
   ui.reloadButton.disabled = pending || providerEditor.pending || ui.providerDialog.open;
-  byId("add-provider").disabled = !loaded || pending;
+  const editing = ui.providerDialog.open;
+  byId("add-provider").disabled = !loaded || pending || editing;
+  for (const control of [ui.providerSearch, ui.providerKindFilter, ui.providerStatusFilter]) {
+    control.disabled = editing || pending || !loaded;
+  }
   for (const button of document.querySelectorAll("[data-clear-target]")) {
     button.disabled = pending || !loaded;
   }
   for (const id of ["service-domain", "hosted-tools-perf-engine", "hosted-tools-sandbox-cloud"]) byId(id).disabled = !loaded || pending;
-  for (const button of ui.providerGrid.querySelectorAll("button")) {
-    button.disabled = pending || !loaded || button.dataset.unavailable === "true";
+  for (const button of ui.providerGrid.querySelectorAll("[data-provider-action]")) {
+    button.disabled = pending || editing || !loaded || button.dataset.unavailable === "true";
   }
 }
 
@@ -199,6 +206,7 @@ function endpointLabel(baseUrl) {
 }
 
 function renderProviders() {
+  if (ui.providerDialog.open) return;
   const providers = Array.isArray(prefState.providers) ? prefState.providers : [];
   const query = ui.providerSearch.value.trim().toLocaleLowerCase();
   const kind = ui.providerKindFilter.value;
@@ -232,43 +240,65 @@ function renderProviders() {
     ? `${visibleProviders.length} / ${providers.length} profiles`
     : `${providers.length} ${providers.length === 1 ? "profile" : "profiles"}`;
 
-  if (!visibleProviders.length) {
-    ui.providerGrid.innerHTML = `<div class="provider-empty">${providers.length ? "No providers match the current filters." : "No providers configured."}</div>`;
-    return;
+  const visibleIds = new Set(visibleProviders.map(provider => provider.id));
+  const allIds = new Set(providers.map(provider => provider.id));
+  for (const [id, row] of providerRows) {
+    if (visibleIds.has(id)) continue;
+    providerRows.delete(id);
+    // Search/filter is immediate; only confirmed deletion dissolves a synapse.
+    if (allIds.has(id) || motion.matches || !row.animate) row.remove();
+    else {
+      row.inert = true;
+      row.setAttribute("aria-hidden", "true");
+      row.animate([{opacity:1,transform:"scale(1)"},{opacity:0,transform:"scale(.92)"}],
+        {duration:180,easing:"ease-out",fill:"forwards"}).finished.then(()=>row.remove(),()=>row.remove());
+    }
   }
-
-  ui.providerGrid.innerHTML = visibleProviders.map((provider) => {
-    const meta = kindMeta(provider.kind);
-    const badgeClass = provider.active && provider.ready ? "active" : (provider.ready ? "" : "incomplete");
-    const badgeText = provider.active ? "Active" : (provider.ready ? "Ready" : "Incomplete");
+  const empty = byId("provider-empty");
+  empty.hidden = visibleProviders.length !== 0;
+  empty.textContent = providers.length ? "No matches" : "No providers";
+  let previous = null;
+  for (const provider of visibleProviders) {
+    let row = providerRows.get(provider.id);
+    const created = !row;
+    if (!row) {
+      row = document.createElement("article");
+      row.className = "provider-row";
+      row.dataset.providerId = provider.id;
+      providerRows.set(provider.id,row);
+    }
     const displayName = provider.name || provider.id;
-    const repeatedId = String(displayName).toLocaleLowerCase() === String(provider.id).toLocaleLowerCase();
-    const identityDetail = repeatedId ? meta.label : `${provider.id} · ${meta.label}`;
-    return `
-      <article class="provider-row" data-active="${provider.active ? "true" : "false"}" >
-        <div class="provider-cell provider-row-status">
-          <span class="provider-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
-        </div>
-        <div class="provider-cell provider-identity">
-          <strong title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</strong>
-          <span class="provider-subtext" title="${escapeHtml(identityDetail)}">${escapeHtml(identityDetail)}</span>
-        </div>
-        <div class="provider-cell provider-model">
-          <strong title="${escapeHtml(provider.model || "Model not configured")}">${escapeHtml(provider.model || "Model not configured")}</strong>
-          <span class="provider-subtext" title="${escapeHtml(endpointLabel(provider.base_url))}">${escapeHtml(endpointLabel(provider.base_url))}</span>
-        </div>
-        <div class="provider-cell provider-route-stack">
-          <span>${escapeHtml(routeLabel(provider.route))}</span>
-          <span>${escapeHtml(provider.reasoning_effort || "medium")}</span>
-        </div>
-        <div class="provider-cell provider-key-status ${provider.api_key_configured ? "configured" : ""}">${provider.api_key_configured ? "Configured" : "Not configured"}</div>
-        <div class="provider-cell provider-row-actions">
-          <button class="provider-button provider-use-button ${provider.active ? "active" : ""}" type="button" data-provider-action="activate" data-provider-id="${escapeHtml(provider.id)}" aria-pressed="${provider.active ? "true" : "false"}" data-unavailable="${provider.active || !provider.ready}" ${provider.active || !provider.ready ? "disabled" : ""}>Use</button>
-          <button class="provider-button" type="button" data-provider-action="edit" data-provider-id="${escapeHtml(provider.id)}">Edit</button>
-        </div>
-      </article>
-    `;
-  }).join("");
+    const meta = kindMeta(provider.kind);
+    const state = provider.active ? (provider.ready ? "active" : "active-incomplete") : provider.ready ? "ready" : "incomplete";
+    const label = provider.active ? (provider.ready ? "Active" : "Active · incomplete") : provider.ready ? "Ready" : "Incomplete";
+    const signature = JSON.stringify([displayName,provider.model,provider.route,provider.reasoning_effort,provider.base_url,provider.api_key_configured,state,meta.label]);
+    if (row.dataset.signature !== signature) {
+      const action = row.contains(document.activeElement) ? document.activeElement.dataset.providerAction : "";
+      const unavailable = provider.active || !provider.ready;
+      row.dataset.signature = signature;
+      row.innerHTML = `
+        <button type="button" class="provider-synapse" data-provider-action="edit" data-provider-id="${escapeHtml(provider.id)}" aria-label="Edit ${escapeHtml(displayName)}">
+          <span class="synapse-orb" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="synapse-identity"><strong title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</strong><small title="${escapeHtml(provider.model || "Model not configured")}">${escapeHtml(provider.model || "No model")}</small></span>
+        </button>
+        <span class="synapse-state" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+        <button type="button" class="synapse-use" data-provider-action="activate" data-provider-id="${escapeHtml(provider.id)}" aria-label="Use ${escapeHtml(displayName)}" aria-pressed="${Boolean(provider.active)}" data-unavailable="${unavailable}" ${unavailable ? "disabled" : ""}>${provider.active ? "●" : "Use"}</button>
+        <span class="synapse-detail" title="${escapeHtml(endpointLabel(provider.base_url))}">${escapeHtml(meta.label)} · ${escapeHtml(routeLabel(provider.route))} · ${escapeHtml(provider.reasoning_effort || "medium")} · ${provider.api_key_configured ? "Key set" : "No key"}</span>`;
+      if (action && row.isConnected) {
+        const next = row.querySelector('[data-provider-action="'+action+'"]');
+        (next && !next.disabled ? next : row.querySelector(".provider-synapse"))?.focus({preventScroll:true});
+      }
+    }
+    row.dataset.active = String(Boolean(provider.active));
+    row.dataset.state = state;
+    const next = previous ? previous.nextElementSibling : ui.providerGrid.firstElementChild;
+    if (next !== row) ui.providerGrid.insertBefore(row,next);
+    previous = row;
+    if (created && !motion.matches && row.animate) row.animate(
+      [{opacity:0,transform:"translateY(5px) scale(.96)"},{opacity:1,transform:"translateY(0) scale(1)"}],
+      {duration:260,easing:"cubic-bezier(.2,.75,.2,1)"});
+  }
+  updateDirty();
 }
 
 function hostedToolsConfig(data) {
@@ -298,21 +328,22 @@ function syncFieldStates() {
 }
 
 function applyPref(data, preserveTools = false) {
+  const preserveDraft = preserveTools && loaded && committedTools !== JSON.stringify(collectPref());
   prefState = data;
   const active = (data.providers || []).find(provider => provider.active);
   const surface = byId("awareness");
   surface.dataset.modelState = active?.ready ? "ready" : active ? "incomplete" : "empty";
-  surface.dataset.activeProvider = active?.id || "";
+  if (surface.dataset.activeProvider !== (active?.id || "")) surface.dataset.activeProvider = active?.id || "";
   byId("active-model").textContent = active?.model || active?.name || "Mind";
   const hostedTools = hostedToolsConfig(data);
   surface.dataset.perfEngine = String(hostedTools.groups.perf_engine);
   surface.dataset.sandboxCloud = String(hostedTools.groups.sandbox_cloud);
 
-  if (!preserveTools) {
+  if (!preserveDraft) {
     setCheckboxValue("hosted-tools-perf-engine", hostedTools.groups.perf_engine);
     setCheckboxValue("hosted-tools-sandbox-cloud", hostedTools.groups.sandbox_cloud);
   }
-  committedTools = JSON.stringify(hostedTools);
+  committedTools = JSON.stringify({hosted_tools: hostedTools});
   updateDirty();
   populateProviderFilters();
   renderProviders();
@@ -407,7 +438,14 @@ function openProviderDialog(providerId = "") {
   fieldValue("provider-context-window", provider?.model_context_window ?? "");
   fieldValue("provider-compact-limit", provider?.model_auto_compact_token_limit ?? "");
   ui.deleteProviderButton.hidden = !provider;
-  byId("provider-overview").hidden = true;
+  editorAnchor = providerRows.get(providerId) || null;
+  if (editorAnchor) {
+    editorAnchor.dataset.editing = "true";
+    editorAnchor.after(ui.providerDialog);
+  } else {
+    ui.providerGrid.prepend(ui.providerDialog);
+  }
+  byId("provider-overview").dataset.editing = "true";
   ui.providerDialog.show();
   updateDirty();
   ui.providerName.focus();
@@ -415,8 +453,30 @@ function openProviderDialog(providerId = "") {
   syncApiKeyInputState();
 }
 
+function finishProviderEditor() {
+  if (!ui.providerDialog.open) return;
+  const editedId = providerEditor.id;
+  const previous = editorAnchor;
+  ui.providerDialog.close();
+  byId("models").append(ui.providerDialog);
+  fieldValue("provider-api-key", "");
+  if (previous) delete previous.dataset.editing;
+  editorAnchor = null;
+  delete byId("provider-overview").dataset.editing;
+  resetProviderEditor();
+  renderProviders();
+  updateDirty();
+  if (!byId("models").hidden) {
+    // Restore focus after mutation lock is released.
+    queueMicrotask(() => {
+      if (ui.providerDialog.open || byId("models").hidden) return;
+      (providerRows.get(editedId)?.querySelector(".provider-synapse") || byId("add-provider")).focus({preventScroll:true});
+    });
+  }
+}
+
 function closeProviderDialog() {
-  if (ui.providerDialog.open && !providerEditor.pending) ui.providerDialog.close();
+  if (!providerEditor.pending) finishProviderEditor();
 }
 
 function collectProvider() {
@@ -463,7 +523,7 @@ async function saveProvider(event) {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify(data)
     });
-    ui.providerDialog.close();
+    finishProviderEditor();
     setMessage("Provider Profile saved.", "ok");
     showToast("Provider Saved", `${data.name || data.id} saved.`, "ok");
   } catch (error) {
@@ -510,7 +570,7 @@ async function deleteProvider() {
   setBusy(true);
   try {
     await providerRequest(`/api/pref/providers/${encodeURIComponent(providerId)}`, {method: "DELETE"});
-    closeProviderDialog();
+    finishProviderEditor();
     setMessage("Provider Profile deleted.", "ok");
     showToast("Provider Deleted", "Local configuration updated.", "ok");
   } catch (error) {
@@ -675,14 +735,8 @@ ui.providerDialog.addEventListener("keydown", (event) => {
   }
 });
 ui.providerDialog.addEventListener("cancel", (event) => {
-  if (providerEditor.pending) event.preventDefault();
-});
-ui.providerDialog.addEventListener("close", () => {
-  fieldValue("provider-api-key", "");
-  resetProviderEditor();
-  byId("provider-overview").hidden = false;
-  updateDirty();
-  if (!byId("models").hidden) byId("add-provider").focus();
+  event.preventDefault();
+  closeProviderDialog();
 });
 ui.closeConfirmDialogButton.addEventListener("click", () => settleConfirmation(false));
 ui.cancelConfirmDialogButton.addEventListener("click", () => settleConfirmation(false));

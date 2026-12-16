@@ -16,9 +16,19 @@ on:
       - 'pytest.ini'
       - 'setup.py'
       - 'mind.py'
-      - '.github/workflows/terminal-quality.yml'
+      - '!infrastructure/services/configuration_host/assets/**'
+      - '!tests/infrastructure/services/test_awareness_browser.py'
+      - '!tests/infrastructure/services/test_awareness_geometry.mjs'
+      - '!tests/infrastructure/services/test_config_service_routes.py'
   pull_request:
     branches: [main]
+    paths:
+      - '**'
+      - '!infrastructure/services/configuration_host/assets/**'
+      - '!tests/infrastructure/services/test_awareness_browser.py'
+      - '!tests/infrastructure/services/test_awareness_geometry.mjs'
+      - '!tests/infrastructure/services/test_config_service_routes.py'
+      - '!.github/workflows/configuration-quality.yml'
   workflow_dispatch:
 
 permissions:

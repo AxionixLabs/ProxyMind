@@ -36,6 +36,7 @@
           <button type="button" id="add-provider" class="primary" aria-label="Add provider">＋</button>
         </div>
         <div class="provider-grid" id="provider-grid" aria-label="Model providers"></div>
+        <p id="provider-empty" class="provider-empty" hidden>No providers</p>
       </div>
       <dialog class="provider-dialog" id="provider-dialog" aria-labelledby="provider-dialog-title">
     <form class="provider-dialog-form" id="provider-dialog-form" >
@@ -49,24 +50,24 @@
       <div class="provider-dialog-body">
         <div class="dialog-grid">
           <div class="pair-item">
-            <div class="label-row"><label for="provider-name">Name</label><span class="hint">menu label</span></div>
+            <div class="label-row"><label for="provider-name">Name</label></div>
             <div class="clearable-input">
               <input id="provider-name" required placeholder="OpenAI Main" />
               <button class="field-clear-button" type="button" data-clear-target="provider-name" aria-label="Clear provider name" title="Clear provider name"><span aria-hidden="true">&times;</span></button>
             </div>
           </div>
           <div class="pair-item">
-            <div class="label-row"><label for="provider-id">Profile ID</label><span class="hint">stable config key</span></div>
+            <div class="label-row"><label for="provider-id">Profile ID</label></div>
             <input id="provider-id" required placeholder="openai-main" />
           </div>
         </div>
         <div class="dialog-grid">
           <div class="pair-item">
-            <div class="label-row"><label for="provider-kind">Provider Type</label><span class="hint">request protocol</span></div>
+            <div class="label-row"><label for="provider-kind">Provider Type</label></div>
             <div class="select-wrap"><select id="provider-kind"></select></div>
           </div>
           <div class="pair-item">
-            <div class="label-row"><label for="provider-route">Route</label><span class="hint">protocol endpoint</span></div>
+            <div class="label-row"><label for="provider-route">Route</label></div>
             <div class="select-wrap"><select id="provider-route"></select></div>
           </div>
         </div>
@@ -79,7 +80,7 @@
             </div>
           </div>
           <div class="pair-item">
-            <div class="label-row"><label for="provider-effort">Reasoning Effort</label><span class="hint">profile default</span></div>
+            <div class="label-row"><label for="provider-effort">Reasoning Effort</label></div>
             <div class="select-wrap">
               <select id="provider-effort">
                 <option value="low">low</option>
@@ -98,7 +99,7 @@
           </div>
         </div>
         <div class="field">
-          <div class="label-row"><label for="provider-base-url">Base URL</label><span class="hint">optional override</span></div>
+          <div class="label-row"><label for="provider-base-url">Base URL</label></div>
           <div class="clearable-input">
             <input id="provider-base-url" placeholder="https://api.example.com/v1" />
             <button class="field-clear-button" type="button" data-clear-target="provider-base-url" aria-label="Clear base URL" title="Clear base URL"><span aria-hidden="true">&times;</span></button>
