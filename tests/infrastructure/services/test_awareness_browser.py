@@ -1393,10 +1393,18 @@ def test_definitive_visual_evidence(awareness_url,width,height):
             domain("models")
             page.locator("#add-provider").click()
             fill_property(page,"provider-name","Ocean Example")
+            open_property(page,"provider-id")
+            playwright.expect(page.locator("#provider-id")).to_be_editable()
+            capture("03-new-provider-id-active")
+            page.keyboard.press("Escape")
             fill_property(page,"provider-model","example-model")
             fill_property(page,"provider-api-key","synthetic-visual-key")
             page.locator("#save-provider").click()
             playwright.expect(page.locator("#provider-editor")).to_be_hidden()
+            state=page.locator(".provider-row[data-state=active-incomplete] .synapse-state")
+            if state.count():
+                assert state.evaluate("(n)=>getComputedStyle(n).overflowWrap")=="normal"
+                assert state.evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
             capture("03-models")
             page.locator('.provider-row[data-provider-id="ocean-example"] .provider-synapse').click()
             capture("04-editor-collapsed")
@@ -1405,6 +1413,13 @@ def test_definitive_visual_evidence(awareness_url,width,height):
                 capture("04-"+group+"-rest")
                 for field,owner in PROPERTY_GROUPS.items():
                     if owner!=group:
+                        continue
+                    if field=="provider-id":
+                        trigger=page.locator("#provider-id-trigger")
+                        playwright.expect(trigger).to_be_disabled()
+                        assert trigger.evaluate("(n)=>getComputedStyle(n).opacity")=="1"
+                        assert trigger.locator(".property-mark").evaluate("(n)=>getComputedStyle(n).visibility")=="hidden"
+                        capture("04-provider-id-readonly")
                         continue
                     open_property(page,field)
                     capture("04-"+field+"-active")
