@@ -1266,3 +1266,48 @@ def test_instrument_projection_retires_with_domain(awareness_url,width,height):
             assert not errors
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_optical_precision_long_key_and_rotation(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            def publish(key,state="online"):
+                assert page.request.put(awareness_url+"/api/agent",data={
+                    "session_id":"precision-session","credential":key,
+                    "web_url":"https://example.com/mind","state":state,
+                }).ok
+            key="precision-"+("a"*180)
+            publish(key)
+            page.locator(".core").click()
+            page.locator(".thought-agent").click()
+            playwright.expect(page.locator("#credential")).to_have_value(key)
+            page.locator("#auto-refresh").check()
+            page.locator("#key-toggle").click()
+            field=page.locator("#credential")
+            reveal=page.locator("#reveal")
+            copy=page.locator("#copy-key")
+            reveal.click()
+            playwright.expect(field).to_have_attribute("type","text")
+            boxes=[node.bounding_box() for node in (field,reveal,copy)]
+            centers=[b["y"]+b["height"]/2 for b in boxes]
+            assert max(centers)-min(centers)<=1
+            assert all(b["width"]>=44 and b["height"]>=44 for b in boxes)
+            assert page.locator("#agent .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            assert page.locator(".resonance-map").evaluate("(n)=>getComputedStyle(n).color")=="rgb(185, 227, 208)"
+            field.focus()
+            publish("rotated-device-key")
+            playwright.expect(field).to_have_value("rotated-device-key",timeout=10000)
+            playwright.expect(field).to_have_attribute("type","password")
+            playwright.expect(page.locator("#key-panel")).to_be_hidden()
+            playwright.expect(page.locator("#key-toggle")).to_be_focused()
+            assert copy.get_attribute("data-copied") is None
+            publish("rotated-device-key","error")
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-agent-state","error",timeout=10000)
+            assert page.locator(".resonance-map").evaluate("(n)=>getComputedStyle(n).color")=="rgb(224, 161, 151)"
+        finally:
+            browser.close()

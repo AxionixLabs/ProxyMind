@@ -85,8 +85,11 @@ function render(data,epoch) {
   setState(updatedAt&&Date.now()-updatedAt>15000?"stale":lastState);
   if(epoch!==viewEpoch||!visible())return;
   const next=typeof data.credential==="string"?data.credential:"";
-  if(next!==credential){accessEpoch++;clearCopyFeedback();credential=next;$("credential").value=credential;closeKey();}
+  const changed=next!==credential;
+  const focusedKey=changed&&$("key-panel").contains(document.activeElement);
+  if(changed){accessEpoch++;clearCopyFeedback();credential=next;$("credential").value=credential;closeKey();}
   $("key-toggle").disabled=!credential; if(!credential)closeKey(); $("start-guide").hidden=Boolean(credential);
+  if(focusedKey)recoverControlFocus(credential?$("key-toggle"):$("refresh"));
   $("step-listener").classList.toggle("done",Boolean(data.session_id));
   $("step-key").classList.toggle("done",Boolean(credential));
   const url=validWeb(data.web_url);
