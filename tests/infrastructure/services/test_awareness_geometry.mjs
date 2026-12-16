@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
 const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
@@ -441,4 +441,20 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   windowEvents.pageshow();
   assert.equal(draws,6);
   assert.equal(callbacks.size,0);
+});
+
+test("optical depths share a bounded continuous field with graded pointer response",()=>{
+  const x=.12,y=.18,t=9;
+  const strengths=[];
+  for(let layer=0;layer<3;layer++){
+    const rest=depthPoint(x,y,0,0,t,0,0,1,layer);
+    const moved=depthPoint(x,y,.08,.06,t,0,0,1,layer);
+    strengths.push(Math.hypot(rest.x-moved.x,rest.y-moved.y));
+    const near=depthPoint(x+.0001,y,.08,.06,t,0,0,1,layer);
+    assert.ok(Math.hypot(near.x-moved.x,near.y-moved.y)<.001);
+    assert.ok(Math.hypot(moved.x-x,moved.y-y)<.5);
+    assert.notDeepEqual(rest,depthPoint(x,y,0,0,t+10,0,0,1,layer));
+  }
+  assert.ok(strengths[0]<strengths[1]&&strengths[1]<strengths[2]);
+  assert.notDeepEqual(depthPoint(x,y,0,0,t,0,0,1,0),depthPoint(x,y,0,0,t,0,0,1,2));
 });

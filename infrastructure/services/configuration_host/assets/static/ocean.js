@@ -162,6 +162,22 @@ export function currentPoint(x,y,time,coreX,coreY,awake){
 export function currentEnvelope(x,y){
   return .48+.52*Math.pow(.5+.5*Math.sin(x*3.7+y*2.3),2);
 }
+// Optical depth is a projection of one field, not three independent simulations.
+// The same calibrated profiles drive the GPU and bounded software renderer.
+const depthProfiles=Object.freeze([
+  Object.freeze({rate:.34,response:.18,turn:.42,drift:.024,phase:0,width:.066,opacity:.065}),
+  Object.freeze({rate:.68,response:.57,turn:.73,drift:.018,phase:2.1,width:.028,opacity:.095}),
+  Object.freeze({rate:1,response:1,turn:1,drift:.012,phase:4.2,width:.005,opacity:.14})
+]);
+export function depthPoint(x,y,dx,dy,time,coreX,coreY,awake,layer){
+  const p=depthProfiles[layer],t=time*.105*p.rate+p.phase;
+  return currentPoint(x+dx*p.response+p.drift*Math.sin(t),y+dy*p.response+p.drift*Math.cos(t*.71),
+    time*p.rate,coreX,coreY,awake*p.turn);
+}
+const depthArgs=layer=>{
+  const p=depthProfiles[layer];
+  return [p.rate,p.response,p.turn,p.drift,p.phase].map(v=>v.toFixed(3)).join(",");
+};
 const vertex=`#version 300 es
 void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0.0,1.0);}`;
 const fragment=`#version 300 es
@@ -181,6 +197,10 @@ vec2 currentPoint(vec2 p,vec2 core,float time,float awake){
   vec2 a=p+vec2(-d.y,d.x)*turn;
   return a+vec2(.055*sin(a.y*5.2+t)+.025*sin(a.x*9.1-a.y*3.4-t*.71),
                 .12*sin(a.x*3.2+t*.73)+.045*sin(a.x*7.4+a.y*2.1-t*.51));
+}
+vec2 depthPoint(vec2 p,vec2 delta,vec2 core,float time,float awake,float rate,float response,float turn,float drift,float phase){
+  float t=time*.105*rate+phase;
+  return currentPoint(p+delta*response+drift*vec2(sin(t),cos(t*.71)),core,time*rate,awake*turn);
 }
 float currentEnvelope(vec2 q){
   return .48+.52*pow(.5+.5*sin(q.x*3.7+q.y*2.3),2.0);
@@ -224,22 +244,29 @@ void main(){
   if(lifeKind==1.0)q+=vec2(-living.y,living.x)*lifeLocal*lifeEnergy*u_lifeShape.y*.72;
   else if(lifeKind==3.0)q+=living/max(.015,livingR)*sin((livingR-u_lifeShape.x*.30)*21.0)*exp(-livingR*livingR/.12)*lifeEnergy*.035;
   else if(lifeKind==2.0)q+=living*lifeLocal*lifeEnergy*.12;
-  q=currentPoint(q,core,u_time,u_awake);
-  float phase=q.y*9.4+q.x*2.8+1.05*sin(q.x*4.6+t)+.54*sin(q.x*9.2-q.y*3.2-t*.8);
-  float phase2=q.y*17.0-q.x*4.7+.85*sin(q.x*6.1+q.y*2.8+t*.61);
-  float sheet=pow(clamp(.5+.5*sin(phase-t),0.0,1.0),2.7);
-  float crest=pow(clamp(.5+.5*sin(phase*3.4+.42*sin(q.x*13.0+t*1.5)),0.0,1.0),12.0);
-  float crossing=pow(clamp(.5+.5*sin(phase2),0.0,1.0),9.0);
-  float foam=pow(clamp(.5+.5*sin(phase*9.2+phase2*.7),0.0,1.0),20.0);
-  float variation=currentEnvelope(q);
+  // Far sheets drift softly; middle ribbons refract; near crests follow input.
+  vec2 delta=q-p;
+  vec2 farQ=depthPoint(p,delta,core,u_time,u_awake,${depthArgs(0)});
+  vec2 midQ=depthPoint(p,delta,core,u_time,u_awake,${depthArgs(1)});
+  vec2 nearQ=depthPoint(p,delta,core,u_time,u_awake,${depthArgs(2)});
+  float farPhase=farQ.y*5.6+farQ.x*1.5+.8*sin(farQ.x*3.2+t*.34)-t*.34;
+  float sheet=pow(clamp(.5+.5*sin(farPhase),0.0,1.0),2.3);
+  float midPhase=midQ.y*9.4+midQ.x*2.8+1.05*sin(midQ.x*4.6+t*.68)+.54*sin(midQ.x*9.2-midQ.y*3.2-t*.54);
+  float ribbon=pow(clamp(.5+.5*sin(midPhase-t*.68),0.0,1.0),3.7);
+  float phase=nearQ.y*17.0-nearQ.x*4.7+.85*sin(nearQ.x*6.1+nearQ.y*2.8+t*.61);
+  float crest=pow(clamp(.5+.5*sin(phase*1.7+.42*sin(nearQ.x*13.0+t*1.5)),0.0,1.0),12.0);
+  float foam=pow(clamp(.5+.5*sin(phase*4.9+midPhase*.7),0.0,1.0),20.0);
+  float variation=currentEnvelope(midQ);
+  float nearVariation=currentEnvelope(nearQ);
   float clearing=1.0-.84*u_focused*envelope(length((uv-u_focus)*vec2(.83,1.0)),.075);
   float edge=1.0-.64*smoothstep(.32,1.22,length(p));
   float halo=envelope(r,.095)*(.055+.07*u_awake);
   float pressLight=envelope(pressure-.055*u_charge,.0018)*u_charge*.045;
   float wakeLight=envelope(across,.003)*envelope(along,.035)*min(speed,1.0)*u_presence*.023;
   float livingLight=lifeLocal*lifeEnergy*(lifeKind==2.0?.035:.018)*(sheet+.45*crest);
-  float light=(sheet*.10+crest*(.025+.09*sheet)+crossing*.025+foam*crest*.045)*variation+pressLight+wakeLight+livingLight;
-  vec3 color=u_deep+u_water*(.19+sheet*.18*variation+halo);
+  float light=sheet*.047+ribbon*(.025+.065*sheet)*variation+
+    (crest*(.016+.046*ribbon)+foam*crest*.032)*nearVariation+pressLight+wakeLight+livingLight;
+  vec3 color=u_deep+u_water*(.15+sheet*.29+ribbon*.085*variation+halo);
   color+=u_light*clamp((light+ripple*.035)*clearing*edge,0.0,.26);
   color*=.81+.19*edge;
   frag=vec4(color,1.0);
@@ -340,8 +367,11 @@ export function drawOceanFallback(ctx,frame,colors){
   const rows=w<620?20:30,steps=w<620?32:52;
   ctx.save();
   ctx.lineCap="round";ctx.lineJoin="round";
+  // Partition the existing row budget among depths; no extra mesh or passes.
   for(let i=0;i<rows;i++){
-    const y0=(i/(rows-1)-.5)*h/s*1.34;
+    const layer=i%3,profile=depthProfiles[layer];
+    const index=Math.floor(i/3),count=Math.ceil((rows-layer)/3);
+    const y0=((index+.5)/count-.5)*h/s*1.34+(layer-1)*.025;
     const positions=[];
     for(let j=0;j<=steps;j++){
       const x0=(j/steps-.5)*w/s*1.14;
@@ -366,7 +396,7 @@ export function drawOceanFallback(ctx,frame,colors){
         x+=wx/dist*a;y+=wy/dist*a;
       }
       const displaced=lifeDisplacement((x-w/2)/s,(y-h/2)/s,life,w/s,h/s);
-      const p=currentPoint(displaced.x,displaced.y,time,cx,cy,awake);
+      const p=depthPoint(x0,y0,displaced.x-x0,displaced.y-y0,time,cx,cy,awake,layer);
       const px=p.x*s+w/2,py=p.y*s+h/2;
       const quiet=1-.84*focused*Math.exp(-(((px-focus.x)/w*.83)**2+((py-focus.y)/h)**2)/.075);
       const fade=Math.max(0,Math.sin(Math.PI*j/steps))**.7;
@@ -387,11 +417,11 @@ export function drawOceanFallback(ctx,frame,colors){
       ctx.beginPath();
       for(const [a,b] of segments){ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);}
       if(i%4===0){
-        ctx.strokeStyle="rgba("+light+","+(opacity*.024)+")";
-        ctx.lineWidth=s*.032;ctx.stroke();
+        ctx.strokeStyle="rgba("+light+","+(opacity*(layer===0?.035:layer===1?.023:.012))+")";
+        ctx.lineWidth=s*profile.width;ctx.stroke();
       }
-      ctx.strokeStyle="rgba("+light+","+(opacity*(i%4===0?.14:.048))+")";
-      ctx.lineWidth=i%4===0?1.25:.65;ctx.stroke();
+      ctx.strokeStyle="rgba("+light+","+(opacity*profile.opacity)+")";
+      ctx.lineWidth=layer===0?3:layer===1?1.55:.72;ctx.stroke();
     }
   }
   if(charge>.01){
