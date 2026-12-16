@@ -2,8 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
+const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
+const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
+const {createTide,oceanResolution}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
+const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -116,4 +119,26 @@ test("organic growth follows a single cubic path at every intermediate endpoint"
   }
   assert.equal(easedGrowth(0),0);
   assert.equal(easedGrowth(1),1);
+});
+
+test("tide impulses are bounded, signed and expire",()=>{
+  const tide=createTide();
+  for(let i=0;i<7;i++)tide.pulse(i,100,i*10,i%2?2:-2);
+  const waves=tide.sample(100);
+  assert.equal(waves.length,4);
+  assert.deepEqual(waves.map(w=>w.x),[3,4,5,6]);
+  assert.ok(waves.every(w=>Math.abs(w.amplitude)<=1&&w.age>=0));
+  tide.pulse(NaN,0,100);
+  assert.equal(tide.sample(100).length,4);
+  assert.equal(tide.sample(2300).length,0);
+  tide.pulse(1,2,2301);tide.clear();
+  assert.equal(tide.sample(2302).length,0);
+});
+test("ocean resolution respects the pixel budget",()=>{
+  for(const [w,h,dpr] of [[1440,900,2],[390,844,3],[3840,2160,3],[320,640,1]]){
+    const [x,y]=oceanResolution(w,h,dpr);
+    assert.ok(x>0&&y>0&&x*y<=482000);
+    assert.ok(Math.abs(x/y-w/h)<.03);
+    assert.ok(x<=w&&y<=h);
+  }
 });

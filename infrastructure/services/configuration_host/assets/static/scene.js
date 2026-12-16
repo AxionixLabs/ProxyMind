@@ -1,3 +1,4 @@
+import { createOcean, createTide, drawOceanFallback } from "./ocean.js";
 // The scene projects confirmed configuration and transient interaction, never owns them.
 const TAU = Math.PI * 2;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -59,19 +60,23 @@ export function createLivingEvents(domains,random=Math.random) {
 export function createScene(root,nodes) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
-  if(!ctx) return {setNavigation(){}};
+  if(!ctx){root.dataset.oceanRenderer="css";return {setNavigation(){}};}
   const style=getComputedStyle(root);
-  const optics=Object.fromEntries(["models","service","tools","agent","online","fault","danger","draft","ambient","star","fiber","fiberGlow","ring","ringInner","draftCore","coreHalo","pearl","white","ink"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
+  const optics=Object.fromEntries(["models","service","tools","agent","online","fault","danger","draft","ambient","star","fiber","fiberGlow","ring","ringInner","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
   const palette=optics;
+  const tide=createTide();
+  let ocean;
+  // Context restoration and loss invalidate only the optical layer.
+  ocean=createOcean(document.getElementById("ocean"),root,optics,()=>{if(ocean)interact();});
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
-  const stars=Array.from({length:110},()=>({x:Math.random(),y:Math.random(),r:.3+Math.random()*.9,phase:Math.random()*TAU}));
-  const fibers=Array.from({length:48},(_,i)=>({angle:i*2.39996,phase:Math.random()*TAU,length:.45+Math.random()*.55}));
   const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,position:point(0,0),offset:point(0,0)}));
   let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null;
   let cursor=point(0,0),target=point(0,0),feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, extension=null, awake=false;
+  let pointer=point(0,0),pointerTarget=point(0,0),presence=0,presenceTarget=0,focusRegion=point(0,0),focused=0;
+  let lastLiving=null,sceneTime=0;
   const events=createLivingEvents(branches.map(branch=>branch.domain));
   events.reset(performance.now());
   const center=(node,b)=>{
@@ -145,29 +150,27 @@ export function createScene(root,nodes) {
     if(draft)membrane(p,r*1.55,r*1.3,t,domain==="service"&&root.dataset.serviceInvalid==="true"?optics.danger:optics.draft,.55,phase);
   }
   function draw(now){
-    const t=reduced.matches?0:now/1000;
+    const t=reduced.matches?0:sceneTime/1000;
     const s=clamp(Math.min(width/690,height/510),.62,1.25);
     const frameElapsed=lastDraw?clamp(now-lastDraw,0,100):0;
     const dt=lastDraw?clamp(frameElapsed/16.7,0,5):1;
     lastDraw=now;
+    if(!reduced.matches)sceneTime+=frameElapsed;
     growth=reduced.matches?Number(awake):branchGrowth(growth,awake,frameElapsed);
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
     cursor.x=lerp(cursor.x,target.x,weight);cursor.y=lerp(cursor.y,target.y,weight);
+    pointer.x=lerp(pointer.x,pointerTarget.x,weight);pointer.y=lerp(pointer.y,pointerTarget.y,weight);
+    presence=lerp(presence,presenceTarget,weight);focused=lerp(focused,selected?1:0,weight);
     coreFocus=lerp(coreFocus,hover===core?1:0,weight);
     const living=events.sample(now,awake&&growth===1&&!reduced.matches&&!selected&&root.dataset.configBusy!=="true");
+    if(living&&living.at!==lastLiving){const source=branches.find(b=>b.domain===living.domain)?.position||origin;tide.pulse(source.x,source.y,now,.24);lastLiving=living.at;}
     const strength=living?Math.sin(Math.PI*living.progress):0;
     const drift=living?.type==="drift"?strength:0;
     const p=point(origin.x+(reduced.matches?0:cursor.x*9*s+drift*Math.cos(living?.phase||0)*5*s),origin.y+(reduced.matches?0:cursor.y*7*s+drift*Math.sin(living?.phase||0)*4*s));
     ctx.clearRect(0,0,width,height);
-    glow(p,Math.min(width*.49,height*.5,340),optics.ambient,.22);
-    for(const star of stars)dot(point(star.x*width,star.y*height),star.r,optics.star,.08+.19*(.5+.5*Math.sin(t*.31+star.phase)));
-    for(let i=0;i<fibers.length;i++){
-      const f=fibers[i],a=f.angle+.12*Math.sin(t*.43+f.phase),r=(27+44*f.length)*s*(1+.07*Math.sin(t*.9+f.phase));
-      const q=point(p.x+Math.cos(a)*r,p.y+Math.sin(a)*r*.8);
-      const a0=point(p.x+Math.cos(a+.65)*10*s,p.y+Math.sin(a+.65)*10*s);
-      stroke(filament(a0,q,.32,3*Math.sin(t+f.phase)*s),optics.fiber,.13+.16*(.5+.5*Math.sin(t*.64+f.phase)),.65);
-      if(i%4===0)glow(q,7*s,optics.fiberGlow,.19);
-    }
+    const waterFrame={width,height,time:t,core:p,pointer,presence:reduced.matches?0:presence,focus:focusRegion,
+      focused,awake:growth,waves:reduced.matches?[]:tide.sample(now)};
+    if(!ocean.render(waterFrame))drawOceanFallback(ctx,waterFrame,optics);
 
     if(growth>0)for(const branch of branches){
       ctx.save();ctx.globalAlpha=growth;
@@ -179,13 +182,16 @@ export function createScene(root,nodes) {
       const curve=prefixCurve(filament(p,branch.position,branch.bend,Math.sin(t*.48+branch.phase)*9*s),progress);
       const q=curve[3];
       projectNode(branch,q,progress);
-      stroke(curve,color,.24+.27*focus,1);
-      for(let j=0;j<3;j++){
+      // A luminous current has depth, a narrow crest, and a moving reflection.
+      stroke(curve,color,.035+.025*focus,16*s);
+      stroke(curve,color,.08+.08*focus,5*s);
+      stroke(curve,color,.27+.27*focus,1.15*s);
+      for(let j=0;j<2;j++){
         const c=prefixCurve(filament(point(p.x+Math.sin(j+branch.phase)*9*s,p.y+Math.cos(j+branch.phase)*9*s),branch.position,branch.bend+(j-1)*.028,Math.sin(t*.39+j+branch.phase)*12*s),progress);
         stroke(c,color,.09+.12*focus,.55);
       }
-      const u=reduced.matches?.63:(t*.11+branch.phase/TAU)%1;
-      glow(cubicAt(curve,u),8*s,color,.17+.2*focus);
+      const u=reduced.matches?.63:(t*.16+branch.phase/TAU)%1;
+      glow(cubicAt(curve,u),11*s,color,.21+.2*focus);
       if(burst?.domain===branch.domain){
         const v=(now-burst.at)/1450;
         if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
@@ -207,10 +213,14 @@ export function createScene(root,nodes) {
     if(growth===0)for(const branch of branches)projectNode(branch,origin,0);
     const dirty=root.dataset.dirty==="true";
     const breath=1+.06*Math.sin(t*1.3)+.07*coreFocus;
-    membrane(p,51*s*breath,42*s*breath,t,optics.ring,.16,1.2);
-    membrane(p,38*s*breath,32*s*breath,-t,optics.ringInner,.23,2.5);
-    glow(p,80*s*breath,dirty?optics.draftCore:optics.coreHalo,.34);
-    glow(p,28*s,optics.pearl,.67);glow(p,8*s,optics.white,.94);
+    // Pearl at the convergence of the tides, not a static constellation.
+    for(let i=0;i<4;i++){
+      const radius=(35+i*13)*s*breath;
+      membrane(p,radius,radius*(.7+.06*i),t*.6,optics.ring,.10+.025*(3-i),i*1.7);
+    }
+    glow(p,96*s*breath,dirty?optics.draftCore:optics.coreHalo,.27);
+    glow(p,32*s,optics.pearl,.62);glow(p,11*s,optics.white,.94);
+    dot(p,3*s,optics.white,.9);
     if(root.dataset.configBusy==="true"){
       const a=t*1.1,q=point(p.x+Math.cos(a)*49*s,p.y+Math.sin(a)*39*s);
       glow(q,9*s,optics.pearl,.42);dot(q,1.5*s,optics.ink,.8);
@@ -241,6 +251,7 @@ export function createScene(root,nodes) {
     const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
     width=r.width;height=r.height;
     if(!width||!height)return;
+    ocean.resize(width,height,d);
     const cw=Math.round(width*d),ch=Math.round(height*d);
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(d,0,0,d,0,0);
@@ -248,6 +259,9 @@ export function createScene(root,nodes) {
     const heading=selected&&document.getElementById(selected.dataset.domain)?.querySelector(".branch-heading");
     const h=heading?.getBoundingClientRect();
     extension=h&&h.width?point(h.left-r.left-8,h.top+h.height/2-r.top):null;
+    const region=selected&&document.getElementById(selected.dataset.domain)?.getBoundingClientRect();
+    if(region&&region.width)focusRegion=point(region.left+region.width/2-r.left,region.top+region.height/2-r.top);
+    else if(!selected&&focused<.01)focusRegion=origin;
     if(!document.hidden&&!suspended)draw(performance.now());
   }
   function tick(now){
@@ -259,17 +273,20 @@ export function createScene(root,nodes) {
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
-    events.reset(performance.now());burst=null;lastDraw=0;
+    events.reset(performance.now());tide.clear();lastLiving=null;burst=null;lastDraw=0;
     if(suspended||document.hidden)return;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
   }
   function interact(){activityAt=performance.now();if(reduced.matches&&!suspended&&!document.hidden)draw(activityAt);}
   root.addEventListener("pointermove",event=>{
     const r=root.getBoundingClientRect();
-    target=point(clamp((event.clientX-r.left-width/2)/Math.max(width/2,1),-1,1),clamp((event.clientY-r.top-height/2)/Math.max(height/2,1),-1,1));
+    pointerTarget=point(event.clientX-r.left,event.clientY-r.top);
+    if(presence<.01)pointer=pointerTarget;
+    presenceTarget=1;
+    target=point(clamp((pointerTarget.x-width/2)/Math.max(width/2,1),-1,1),clamp((pointerTarget.y-height/2)/Math.max(height/2,1),-1,1));
     interact();
   });
-  root.addEventListener("pointerleave",()=>{target=point(0,0);hover=null;interact();});
+  root.addEventListener("pointerleave",()=>{target=point(0,0);presenceTarget=0;hover=null;interact();});
   [...anchors,core].forEach(node=>{
     const enter=()=>{hover=node;interact();};
     const leave=()=>{if(hover===node)hover=null;interact();};
@@ -281,7 +298,7 @@ export function createScene(root,nodes) {
   const stateObserver=new MutationObserver(records=>{
     if(records.some(record=>record.attributeName==="data-feedback")){
       feedback=root.dataset.feedback;
-      if(feedback==="ok"||feedback==="err")feedbackAt=performance.now();
+      if(feedback==="ok"||feedback==="err"){feedbackAt=performance.now();if(!reduced.matches)tide.pulse(origin.x,origin.y,feedbackAt,feedback==="err"?-.55:.55);}
     }
     if(!reduced.matches&&records.some(record=>record.attributeName==="data-active-provider")&&root.dataset.activeProvider){
       burst={domain:"models",at:performance.now()};
@@ -294,6 +311,8 @@ export function createScene(root,nodes) {
   window.addEventListener("pageshow",()=>{suspended=false;sync();});
   resize();sync();
   return {setNavigation(state){
+    const wasAwake=awake,previous=selected;
+    const oldOrigin=origin;
     awake=state.awake;
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
     // The responsive layout can change synchronously with navigation.
@@ -307,5 +326,12 @@ export function createScene(root,nodes) {
     if(!awake&&hover!==core)hover=null;
     activityAt=performance.now();
     resize();
+    if(!reduced.matches){
+      if(wasAwake!==awake)tide.pulse(oldOrigin.x,oldOrigin.y,activityAt,awake?1:-.85);
+      else if(previous!==selected){
+        const anchor=branches.find(b=>b.node===(selected||previous))?.position||origin;
+        tide.pulse(anchor.x,anchor.y,activityAt,selected ? .68 : -.48);
+      }
+    }
   }};
 }

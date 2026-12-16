@@ -421,3 +421,33 @@ def test_awareness_awakening_and_perimeter_dismissal(awareness_url,width,height)
             assert not errors
         finally:
             browser.close()
+
+
+def test_ocean_canvas_fallback_preserves_navigation(awareness_url):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser = runner.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+            page.add_init_script("""const context=HTMLCanvasElement.prototype.getContext;
+                HTMLCanvasElement.prototype.getContext=function(type,...args){
+                    return type==='webgl2'?null:context.call(this,type,...args);
+                };""")
+            errors=[]
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-ocean-renderer", "canvas2d")
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-optics", "ready")
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            assert page.locator("#ocean").is_hidden()
+            page.locator(".core").click()
+            page.locator(".thought-tools").click()
+            playwright.expect(page.locator("#tools")).to_be_visible()
+            before=page.locator("#hosted-tools-perf-engine").is_checked()
+            page.locator(".capability").first.click()
+            assert page.locator("#hosted-tools-perf-engine").is_checked()!=before
+            page.mouse.click(5,400)
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-phase", "sleep")
+            assert not errors
+        finally:
+            browser.close()
