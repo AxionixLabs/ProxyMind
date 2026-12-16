@@ -4,7 +4,7 @@
 #define MyAppName "Mind"
 #define MyEngineName "MindEngine"
 #define MyAssetsName "Structure"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.3.2"
 #define MyAppVerName MyAppName + " v" + MyAppVersion
 #define MyAppPublisher MyAppName +" Technologies Inc."
 #define MyAppCopyright "Copyright (C) 2024 " + MyAppName + ". All rights reserved."

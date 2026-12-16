@@ -79,7 +79,7 @@ npm pack -w @craftline/mind-win32; if ($LASTEXITCODE -eq 0) { npm pack -w @craft
 ### 🪟 安装本地 tarball：
 
 ```shell
-npm install -g craftline-mind-win32-1.0.0.tgz craftline-mind-1.0.0.tgz
+npm install -g craftline-mind-win32-1.3.2.tgz craftline-mind-1.3.2.tgz
 ```
 
 ### 🪟 验证命令入口：
@@ -142,7 +142,7 @@ npm pack -w @craftline/mind-darwin && npm pack -w @craftline/mind
 ### 🍎 安装本地 tarball：
 
 ```bash
-npm install -g craftline-mind-darwin-1.0.0.tgz craftline-mind-1.0.0.tgz
+npm install -g craftline-mind-darwin-1.3.2.tgz craftline-mind-1.3.2.tgz
 ```
 
 ### 🍎 验证命令入口：
