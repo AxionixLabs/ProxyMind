@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, createLivingEvents } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
+const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -99,4 +99,21 @@ test("a delayed native close event cannot cancel the next confirmation",async()=
   handlers.get("#accept-confirm-dialogclick")();
   assert.equal(await second,true);
   assert.equal(confirmation.pending,false);
+});
+
+test("organic growth follows a single cubic path at every intermediate endpoint",()=>{
+  const curve=filament({x:160,y:240},{x:600,y:80},.19,7);
+  for(let i=0;i<=100;i++){
+    const progress=easedGrowth(i/100);
+    const partial=prefixCurve(curve,progress);
+    const expected=cubicAt(curve,progress);
+    assert.ok(Math.hypot(partial[3].x-expected.x,partial[3].y-expected.y)<1e-8);
+    assert.deepEqual(partial[0],curve[0]);
+    for(const t of [0,.25,.5,.75,1]){
+      const a=cubicAt(partial,t),b=cubicAt(curve,t*progress);
+      assert.ok(Math.hypot(a.x-b.x,a.y-b.y)<1e-8);
+    }
+  }
+  assert.equal(easedGrowth(0),0);
+  assert.equal(easedGrowth(1),1);
 });
