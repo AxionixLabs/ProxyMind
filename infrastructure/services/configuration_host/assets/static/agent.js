@@ -87,9 +87,17 @@ function render(data,epoch) {
   const next=typeof data.credential==="string"?data.credential:"";
   const changed=next!==credential;
   const focusedKey=changed&&$("key-panel").contains(document.activeElement);
-  if(changed){accessEpoch++;clearCopyFeedback();credential=next;$("credential").value=credential;closeKey();}
+  if(changed){
+    accessEpoch++;clearCopyFeedback();conceal();
+    credential=next;$("credential").value=credential;
+    $("key-toggle").disabled=!credential;
+    if(focusedKey){
+      const target=credential?$("key-toggle"):$("refresh");
+      if(!target.disabled)target.focus({preventScroll:true});
+    }
+    closeKey();
+  }
   $("key-toggle").disabled=!credential; if(!credential)closeKey(); $("start-guide").hidden=Boolean(credential);
-  if(focusedKey)recoverControlFocus(credential?$("key-toggle"):$("refresh"));
   $("step-listener").classList.toggle("done",Boolean(data.session_id));
   $("step-key").classList.toggle("done",Boolean(credential));
   const url=validWeb(data.web_url);

@@ -1311,3 +1311,42 @@ def test_optical_precision_long_key_and_rotation(awareness_url,width,height):
             assert page.locator(".resonance-map").evaluate("(n)=>getComputedStyle(n).color")=="rgb(224, 161, 151)"
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(320,640)])
+def test_definitive_optical_control_ownership(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-tools").click()
+            switch=page.locator("#hosted-tools-perf-engine")
+            synapse=page.locator(".capability .synapse").first
+            before=switch.is_checked()
+            page.locator(".capability").first.click()
+            assert switch.is_checked()!=before
+            assert synapse.evaluate("(n)=>{const s=getComputedStyle(n);return s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.boxShadow==='none'&&s.transform==='none'}")
+            page.emulate_media(forced_colors="active")
+            playwright.expect(switch).to_be_visible()
+            assert switch.evaluate("(n)=>getComputedStyle(n).opacity")== "1"
+            playwright.expect(synapse).to_be_hidden()
+            switch.focus()
+            switch.press("Space")
+            assert switch.is_checked()==before
+            page.emulate_media(forced_colors="none")
+            page.locator(".thought-service").click()
+            open_property(page,"service-domain")
+            page.locator("#service-domain").fill("https://example.com")
+            page.keyboard.press("Escape")
+            playwright.expect(page.locator("#service-domain-trigger")).to_be_focused()
+            page.locator(".thought-tools").click()
+            assert page.locator(".property-editor:not([hidden])").count()==0
+            assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
+            assert not errors
+        finally:
+            browser.close()

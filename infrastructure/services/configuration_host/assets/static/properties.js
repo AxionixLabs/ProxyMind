@@ -87,12 +87,15 @@ export function createProperties(root){
     const tab=(previousFocus!==null&&available.find(button=>button.dataset.value===previousFocus))||
       available.find(button=>button.getAttribute("aria-checked")==="true")||available[0];
     for(const button of editor.children)button.tabIndex=button===tab?0:-1;
-    if(changed&&previousFocus!==null&&active===entry)tab?.focus({preventScroll:true});
+    if(changed&&previousFocus!==null&&active===entry){
+      if(tab)tab.focus({preventScroll:true});
+      else close(true);
+    }
   }
   function open(id,focus=true){
     const entry=entries.get(id);
     if(!entry||entry.field.disabled)return false;
-    if(entry.group&&model.closest("[hidden],[inert]"))return false;
+    if(entry.group?model.closest("[hidden],[inert]"):entry.host.closest("[hidden],[inert]"))return false;
     if(entry.group)selectGroup(entry.group);
     if(active!==entry){
       close();active=entry;
@@ -147,7 +150,7 @@ export function createProperties(root){
     field.addEventListener("change",sync);
     host.addEventListener("keydown",event=>{
       if(active!==entry)return;
-      if(event.key==="Escape"){event.preventDefault();event.stopPropagation();close(true);return;}
+      if(event.key==="Escape"&&!event.isComposing){event.preventDefault();event.stopPropagation();close(true);return;}
       if(!isChoice&&event.key==="Enter"&&!event.isComposing){event.preventDefault();close(true);return;}
       if(isChoice&&["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(event.key)){
         event.preventDefault();
