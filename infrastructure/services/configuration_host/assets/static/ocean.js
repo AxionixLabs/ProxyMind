@@ -66,6 +66,16 @@ export function createTidalInput(){
 // Ocean life has no timer or independent render loop. One event owns the
 // environment at a time; interaction may retire it but never restart it.
 const smooth=v=>{const t=clamp(v,0,1);return t*t*(3-2*t);};
+// A bounded analytic trajectory avoids frame-dependent particle simulation.
+export function evolveOceanEvent(event,age){
+  const u=clamp(age,0,1),a=event.angle,spin=event.spin;
+  const travel=event.type==="swell"?.065:event.type==="eddy"?.10:.14;
+  const bend=spin*Math.sin(Math.PI*u)*travel*.34;
+  const x=clamp(event.x+event.aspectX*(Math.cos(a)*travel*u-Math.sin(a)*bend),.06,.94);
+  const y=clamp(event.y+event.aspectY*(Math.sin(a)*travel*u+Math.cos(a)*bend),.06,.94);
+  const size=.72+.50*smooth(u);
+  return {x,y,size,angle:a+spin*.42*u};
+}
 export function createOceanLife(random=Math.random){
   const types=["eddy","bloom","swell"];
   const rand=()=>clamp(random(),0,.999999);
@@ -76,7 +86,7 @@ export function createOceanLife(random=Math.random){
     const age=clamp((now-event.at)/event.duration,0,1);
     return event.energy*smooth(age/.22)*smooth((1-age)/.32);
   }
-  function sample(now,allowed=true){
+  function sample(now,allowed=true,viewport=null){
     if(active){
       const {retire}=active;
       if(now>=active.at+active.duration||(retire&&now>=retire.at+520)){
@@ -89,15 +99,17 @@ export function createOceanLife(random=Math.random){
     }else if(!active&&now>=next){
       const options=types.filter(type=>type!==previous);
       const type=options[Math.floor(rand()*options.length)];
+      const w=Math.max(1,viewport?.width??1),h=Math.max(1,viewport?.height??1),span=Math.min(w,h);
       active={type,x:.18+rand()*.64,y:.19+rand()*.62,at:now,duration:3600+rand()*2400,
-        energy:.38+rand()*.30,angle:rand()*Math.PI*2,spin:rand()<.5?-1:1,seed:rand()*1000,retire:null};
+        energy:.38+rand()*.30,angle:rand()*Math.PI*2,spin:rand()<.5?-1:1,seed:rand()*1000,
+        aspectX:span/w,aspectY:span/h,retire:null};
       previous=type;
     }
     if(!active)return null;
     const age=clamp((now-active.at)/active.duration,0,1);
     const energy=active.retire?Math.min(strength(active,now),active.retire.energy*(1-smooth((now-active.retire.at)/520))):strength(active,now);
-    const {type,x,y,angle,spin,seed}=active;
-    return {type,x,y,age,energy,angle,spin,seed};
+    const {type,spin,seed}=active;
+    return {type,...evolveOceanEvent(active,age),age,energy,spin,seed};
   }
   return {reset,sample};
 }
@@ -135,11 +147,11 @@ export function coreExchange(x,y,cx,cy,exchange){
 export function lifeDisplacement(x,y,life,aspectX=1,aspectY=1){
   if(!life||life.energy<=0)return {x,y};
   const dx=x-(life.x-.5)*aspectX,dy=y-(life.y-.5)*aspectY;
-  const r=Math.hypot(dx,dy),e=life.energy;
-  const local=Math.exp(-r*r/.048);
+  const r=Math.hypot(dx,dy),e=life.energy,size=clamp(life.size??1,.72,1.22);
+  const local=Math.exp(-r*r/(.048*size*size));
   if(life.type==="eddy")return {x:x-dy*local*e*life.spin*.72,y:y+dx*local*e*life.spin*.72};
   if(life.type==="swell"){
-    const a=(Math.sin((r-life.age*.30)*21)*Math.exp(-r*r/.12))*e*.035;
+    const a=(Math.sin((r-life.age*.30*size)*21)*Math.exp(-r*r/(.12*size*size)))*e*.035;
     return {x:x+dx/Math.max(.015,r)*a,y:y+dy/Math.max(.015,r)*a};
   }
   return {x:x+dx*local*e*.12,y:y+dy*local*e*.12};
@@ -151,11 +163,10 @@ export function bloomParticles(life,width,height){
   const s=Math.min(width,height),count=width<620?18:32;
   return Array.from({length:count},(_,i)=>{
     const key=life.seed+i*7.13,a=hash(key)*Math.PI*2;
-    const radius=(.018+.085*Math.sqrt(hash(key+1)))*s;
-    const drift=(life.age-.25)*s*.11;
+    const radius=(.018+.085*Math.sqrt(hash(key+1)))*s*clamp(life.size??1,.72,1.22);
     const turn=a+life.age*.65*life.spin;
-    return {x:life.x*width+Math.cos(turn)*radius+Math.cos(life.angle)*drift,
-      y:life.y*height+Math.sin(turn)*radius*.62+Math.sin(life.angle)*drift,
+    return {x:life.x*width+Math.cos(turn)*radius,
+      y:life.y*height+Math.sin(turn)*radius*.62,
       radius:.45+hash(key+2)*1.05,
       opacity:life.energy*(.14+.52*hash(key+3))*(.72+.28*Math.sin(life.age*9+key))};
   });
@@ -216,7 +227,8 @@ out vec4 frag;
 uniform vec2 u_resolution,u_aspect,u_core,u_pointer,u_focus,u_motion,u_press,u_confluence;
 uniform vec4 u_waves[4];
 uniform vec4 u_life;
-uniform vec2 u_lifeShape,u_exchange;
+uniform vec4 u_lifeShape;
+uniform vec2 u_exchange;
 uniform float u_time,u_awake,u_presence,u_focused,u_charge;
 uniform vec3 u_deep,u_water,u_light;
 float envelope(float x,float s){return exp(-x*x/s);}
@@ -270,9 +282,10 @@ void main(){
   }
   vec2 living=p-(u_life.xy-.5)*u_aspect;
   float livingR=length(living),lifeEnergy=u_life.z,lifeKind=u_life.w;
-  float lifeLocal=exp(-livingR*livingR/.048);
+  float lifeSize=clamp(u_lifeShape.z,.72,1.22);
+  float lifeLocal=exp(-livingR*livingR/(.048*lifeSize*lifeSize));
   if(lifeKind==1.0)q+=vec2(-living.y,living.x)*lifeLocal*lifeEnergy*u_lifeShape.y*.72;
-  else if(lifeKind==3.0)q+=living/max(.015,livingR)*sin((livingR-u_lifeShape.x*.30)*21.0)*exp(-livingR*livingR/.12)*lifeEnergy*.035;
+  else if(lifeKind==3.0)q+=living/max(.015,livingR)*sin((livingR-u_lifeShape.x*.30*lifeSize)*21.0)*exp(-livingR*livingR/(.12*lifeSize*lifeSize))*lifeEnergy*.035;
   else if(lifeKind==2.0)q+=living*lifeLocal*lifeEnergy*.12;
   // Far sheets drift softly; middle ribbons refract; near crests follow input.
   vec2 localCore=p-core;
@@ -377,7 +390,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     for(const [name,value] of Object.entries({time,awake,presence,focused,charge}))gl.uniform1f(uniforms[name],value);
     v2("motion",motion.x,motion.y);
     gl.uniform4f(uniforms.life,life?.x??.5,life?.y??.5,life?.energy??0,life?({eddy:1,bloom:2,swell:3}[life.type]||0):0);
-    v2("lifeShape",life?.age??0,life?.spin??0);
+    gl.uniform4f(uniforms.lifeShape,life?.age??0,life?.spin??0,life?.size??1,0);
     v2("exchange",clamp(exchange?.radial??0,-.13,.13),clamp(exchange?.spin??0,0,.125));
     packed.fill(0);
     waves.slice(-4).forEach((w,i)=>packed.set([w.x/width,w.y/height,w.age,w.amplitude],i*4));

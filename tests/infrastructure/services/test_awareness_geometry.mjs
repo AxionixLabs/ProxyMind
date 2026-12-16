@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
 const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
@@ -627,4 +627,37 @@ test("core exchange is continuous decays away and leaves native center fixed",()
     const p=coreExchange(x,y,0,0,e);
     assert.ok(Math.hypot(p.x-x,p.y-y)<.021);
   }
+});
+
+test("ecology migrates continuously across aspect ratios and evolves spatial extent",()=>{
+  for(const type of ["eddy","bloom","swell"])for(const [width,height] of [[1440,900],[390,844],[3840,720]]){
+    const span=Math.min(width,height);
+    const event={type,x:.52,y:.48,angle:1.1,spin:-1,aspectX:span/width,aspectY:span/height};
+    let prev=evolveOceanEvent(event,0);
+    assert.equal(prev.x,event.x);assert.equal(prev.y,event.y);
+    for(let i=1;i<=100;i++){
+      const next=evolveOceanEvent(event,i/100);
+      assert.ok(next.x>=.06&&next.x<=.94&&next.y>=.06&&next.y<=.94);
+      assert.ok(next.size>=.72&&next.size<=1.22+1e-8&&next.size>=prev.size);
+      assert.ok(Math.hypot((next.x-prev.x)*width,(next.y-prev.y)*height)/span<.004);
+      prev=next;
+    }
+    assert.ok(Math.hypot((prev.x-event.x)*width,(prev.y-event.y)*height)/span>.06);
+  }
+});
+test("ecology preserves one retiring event and migration does not jump on resize",()=>{
+  const life=createOceanLife(()=>.25);
+  life.reset(0);
+  life.sample(9000,true,{width:1440,height:900});
+  const a=life.sample(10300,true,{width:1440,height:900});
+  const b=life.sample(10300,true,{width:390,height:844});
+  assert.deepEqual(a,b);
+  const retiring=life.sample(10300,false);
+  assert.deepEqual(retiring,a);
+  const later=life.sample(10560,true);
+  assert.equal(later.type,a.type);
+  assert.ok(later.energy<a.energy&&later.age>a.age);
+  assert.equal(life.sample(10820,true),null);
+  const next=life.sample(20000,true);
+  assert.ok(next&&next.type!==a.type&&next.energy===0);
 });

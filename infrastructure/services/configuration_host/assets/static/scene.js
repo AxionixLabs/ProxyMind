@@ -349,7 +349,7 @@ export function createScene(root,nodes,isBlank) {
     coreFocus=lerp(coreFocus,highlighted(core)?1:0,weight);
     const calm=!reduced.matches&&!selected&&!layoutMotion&&root.dataset.configBusy!=="true"&&
       gesture.charge<.04&&Math.hypot(gesture.motion.x,gesture.motion.y)<.12&&now-activityAt>1800;
-    const living=life.sample(now,calm);
+    const living=life.sample(now,calm,{width,height});
     const layout=layoutAt(now);
     coreOffset=point(layout.core.x-origin.x,layout.core.y-origin.y);
     translateMark(core,coreOffset);
