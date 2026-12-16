@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange,senseTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, branchMorphology, branchSeam, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -785,4 +785,32 @@ test("mixed ecology and interaction remain bounded over a simulated hour",()=>{
   assert.equal(after.time,before.time);
   assert.equal(after.breath,before.breath);
   assert.equal(after.arousal,0);
+});
+
+test("branch morphology grows and retires the same bounded optical path",()=>{
+  assert.deepEqual(branchMorphology(0),{connection:0,seam:0});
+  assert.deepEqual(branchMorphology(.64),{connection:1,seam:0});
+  assert.deepEqual(branchMorphology(1),{connection:1,seam:1});
+  let previous=branchMorphology(0);
+  for(let i=1;i<=100;i++){
+    const next=branchMorphology(i/100);
+    assert.ok(next.connection>=previous.connection&&next.seam>=previous.seam);
+    assert.ok(next.connection<=1&&next.seam<=1);
+    assert.ok(next.seam===0||next.connection===1);
+    previous=next;
+  }
+  for(const width of [320,390,1440]){
+    const root={left:0,top:0,width,height:600};
+    const head={left:20,top:110,width:90,height:20};
+    const content={left:15,top:138,width:width-30,height:300,bottom:438};
+    const seam=branchSeam(head,content,root);
+    assert.deepEqual(seam[0],{x:22.5,y:120});
+    assert.equal(seam[3].x,16);
+    assert.ok(seam[3].y<=242&&seam[3].y>=content.top);
+    for(let i=0;i<=100;i++){
+      const p=cubicAt(seam,i/100);
+      assert.ok(p.x>=16&&p.x<=22.5&&p.y>=120&&p.y<=242);
+    }
+    assert.equal(branchSeam(head,{...content,height:0},root),null);
+  }
 });

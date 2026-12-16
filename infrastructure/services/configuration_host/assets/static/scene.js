@@ -101,6 +101,21 @@ export function contentLink(value,target,elapsed){
   const step=Math.max(0,elapsed)/(target?280:220);
   return clamp(value+(target?step:-step),0,1);
 }
+// One link phase grows into the heading and then into a short peripheral
+// seam. Reversing the same phase retires the seam before the connection.
+export function branchMorphology(progress){
+  const u=clamp(progress,0,1);
+  return {connection:easedGrowth(u/.64),seam:easedGrowth((u-.64)/.36)};
+}
+export function branchSeam(heading,content,root){
+  if(!heading?.width||!heading.height||!content?.width||!content.height)return null;
+  const start=point(heading.left-root.left+2.5,heading.top-root.top+heading.height/2);
+  const x=content.left-root.left+1;
+  const endY=Math.max(start.y,Math.min(content.bottom-root.top-5,content.top-root.top+104,root.height-5));
+  if(endY<=start.y+2)return null;
+  const dy=endY-start.y;
+  return [start,point(start.x,start.y+dy*.24),point(x,endY-dy*.28),point(x,endY)];
+}
 export function readingRegion(heading,content){
   const rects=[heading,content].filter(r=>r&&r.width>0&&r.height>0);
   if(!rects.length)return null;
@@ -228,7 +243,7 @@ export function createScene(root,nodes,isBlank) {
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
-  const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,link:0,linkEnd:null,position:point(0,0),offset:point(0,0)}));
+  const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,link:0,linkEnd:null,seam:null,position:point(0,0),offset:point(0,0)}));
   let origin=point(0,0), width=0,height=0,frame=0,selected=null,hover=null,keyboardFocus=null;
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, awake=false;
@@ -409,16 +424,23 @@ export function createScene(root,nodes,isBlank) {
       const linked=selected===branch.node&&Boolean(branch.linkEnd);
       branch.link=reduced.matches?Number(linked):contentLink(branch.link,linked,frameElapsed);
       if(branch.linkEnd&&branch.link>0){
-        const strength=easedGrowth(branch.link);
-        const trace=prefixCurve(tidalCurve(q,branch.linkEnd,.12,branch.phase,t,field),strength);
-        drawTidalRibbon(ctx,tidalRibbon(trace,s*.48,focus,t,branch.phase),{water:optics.oceanLight,light:color},focus*strength,t,branch.phase);
-        glow(trace[3],5*s,color,.12*strength);
-      }else if(!linked)branch.linkEnd=null;
+        const {connection,seam}=branchMorphology(branch.link);
+        const trace=prefixCurve(tidalCurve(q,branch.linkEnd,.12,branch.phase,t,field),connection);
+        drawTidalRibbon(ctx,tidalRibbon(trace,s*.48,focus,t,branch.phase),{water:optics.oceanLight,light:color},focus*connection,t,branch.phase);
+        glow(trace[3],5*s,color,.12*connection);
+        if(branch.seam&&seam>0){
+          const edge=prefixCurve(branch.seam,seam);
+          ctx.beginPath();ctx.moveTo(edge[0].x,edge[0].y);
+          ctx.bezierCurveTo(edge[1].x,edge[1].y,edge[2].x,edge[2].y,edge[3].x,edge[3].y);
+          ctx.strokeStyle=rgba(color,.17*seam);ctx.lineWidth=1;ctx.stroke();
+          if(seam<1)glow(edge[3],4*s,color,.10*seam*(1-seam));
+        }
+      }else if(!linked){branch.linkEnd=null;branch.seam=null;}
       ctx.restore();
     }
     if(growth===0)for(const [index,branch] of branches.entries()){
       projectNode(branch,layout.core,0,layout.nodes[index]);
-      branch.link=0;branch.linkEnd=null;
+      branch.link=0;branch.linkEnd=null;branch.seam=null;
     }
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
@@ -466,12 +488,13 @@ export function createScene(root,nodes,isBlank) {
     coreMarkRadius=Math.max(1,Math.min(coreMark.width,coreMark.height)/2);
     const measuredCore=center(core,r);origin=point(measuredCore.x-coreOffset.x,measuredCore.y-coreOffset.y);branches.forEach(branch=>{const measured=center(branch.node,r);branch.position=point(measured.x-branch.offset.x,measured.y-branch.offset.y);});
     const section=selected&&document.getElementById(selected.dataset.domain);
-    const heading=section?.querySelector(".branch-heading")?.getBoundingClientRect();
+    const heading=section?.querySelector(".branch-heading h2")?.getBoundingClientRect();
     const content=section?.querySelector(".branch-content")?.getBoundingClientRect();
     const region=readingRegion(heading,content);
     const branch=branches.find(b=>b.node===selected);
     if(branch&&heading?.width){
-      branch.linkEnd=point(heading.left-r.left-8,heading.top+heading.height/2-r.top);
+      branch.linkEnd=point(heading.left-r.left+2.5,heading.top+heading.height/2-r.top);
+      branch.seam=branchSeam(heading,content,r);
     }
     if(region){
       focusTarget=point(region.x-r.left,region.y-r.top);
@@ -499,7 +522,7 @@ export function createScene(root,nodes,isBlank) {
     burst=null;feedbackAt=-10000;activityAt=now;lastDraw=0;gestureActive=false;pressOwner=null;pressId=null;hover=null;
     keyboardFocus=[...anchors,core].includes(document.activeElement)?document.activeElement:null;
     if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
-    for(const branch of branches){branch.link=branch.node===selected&&branch.linkEnd?1:0;if(!branch.link)branch.linkEnd=null;}
+    for(const branch of branches){branch.link=branch.node===selected&&branch.linkEnd?1:0;if(!branch.link){branch.linkEnd=null;branch.seam=null;}}
     if(suspended||document.hidden)return;
     geometryDirty=true;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
@@ -573,7 +596,7 @@ export function createScene(root,nodes,isBlank) {
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
     // A selected domain must have complete optical endpoints.
     if(selected)growth=1;
-    if(reduced.matches)for(const branch of branches){if(branch.node!==selected){branch.link=0;branch.linkEnd=null;}}
+    if(reduced.matches)for(const branch of branches){if(branch.node!==selected){branch.link=0;branch.linkEnd=null;branch.seam=null;}}
     // The responsive layout can change synchronously with navigation.
     // Clear the old projected translation before measuring its new geometry.
     coreOffset=zero();core.style.removeProperty("translate");
