@@ -572,3 +572,35 @@ def test_failed_provider_save_restores_keyboard_focus(awareness_url):
             playwright.expect(page.locator("#provider-name")).to_have_value("Focus Audit")
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_control_material_targets_and_native_toggle(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url+"/pref")
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator("#add-provider").click()
+            page.locator("#provider-name").fill("Material Audit")
+            clear=page.locator('[data-clear-target="provider-name"]')
+            box=clear.bounding_box()
+            assert box["width"]>=44 and box["height"]>=44
+            clear.click(trial=True)
+            page.locator("#provider-kind").click(trial=True)
+            assert page.locator(".editor-actions").evaluate("(n)=>getComputedStyle(n).display")=="flex"
+            page.locator("#cancel-provider-editor").click()
+            page.locator("#accept-confirm-dialog").click()
+            page.locator(".thought-agent").click()
+            auto=page.locator("#auto-refresh")
+            auto.focus()
+            before=auto.is_checked()
+            auto.press("Space")
+            assert auto.is_checked()!=before
+            page.locator(".auto-sync").click()
+            assert auto.is_checked()==before
+            assert page.locator("#agent .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+        finally:
+            browser.close()

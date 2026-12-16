@@ -68,7 +68,7 @@ export function createScene(root,nodes) {
   let sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
   const zero=()=>point(0,0);
   const highlighted=node=>hover===node||keyboardFocus===node;
-  let gestureActive=false;
+  let gestureActive=false,pressOwner=null,pressId=null;
   function captureLayout(){
     const r=root.getBoundingClientRect();
     return {core:center(core,r),nodes:branches.map(branch=>center(branch.node,r))};
@@ -117,10 +117,10 @@ export function createScene(root,nodes) {
     }
     ctx.closePath();ctx.strokeStyle=rgba(color,alpha);ctx.lineWidth=.7;ctx.stroke();
   }
-  function renderTerminal(branch,p,t,s,focus){
+  function renderTerminal(branch,p,t,s,focus,pressure=0){
     const {domain,phase}=branch,color=palette[domain];
-    const r=(13+4*focus)*s;
-    glow(p,43*s,color,.11+.18*focus);
+    const r=(13+4*focus)*s*(1-.13*pressure);
+    glow(p,43*s,color,.11+.18*focus+.09*pressure);
     if(domain==="models"){
       const ready=root.dataset.modelState==="ready";
       for(let j=0;j<7;j++){
@@ -171,6 +171,7 @@ export function createScene(root,nodes) {
     const gesture=input.sample(now,frameElapsed);
     const {pointer,presence}=gesture;
     gestureActive=gesture.charge>.02||Math.hypot(gesture.motion.x,gesture.motion.y)>.025;
+    if(pressId===null&&gesture.charge<.01)pressOwner=null;
     focused=lerp(focused,selected?1:0,weight);
     confluence.x=lerp(confluence.x,confluenceTarget.x,weight);
     confluence.y=lerp(confluence.y,confluenceTarget.y,weight);
@@ -214,20 +215,21 @@ export function createScene(root,nodes) {
         const v=(now-burst.at)/1450;
         if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
       }
-      renderTerminal(branch,q,t,s,focus);
+      renderTerminal(branch,q,t,s,focus,pressOwner===branch.node?gesture.charge:0);
       if(extension&&selected===branch.node&&growth>.8)stroke(filament(q,extension,.12),color,.34*focus,1);
       ctx.restore();
     }
     if(growth===0)for(const [index,branch] of branches.entries())projectNode(branch,layout.core,0,layout.nodes[index]);
     const dirty=root.dataset.dirty==="true";
-    const breath=1+.06*Math.sin(t*1.3)+.07*coreFocus;
+    const corePressure=pressOwner===core?gesture.charge:0;
+    const breath=1+.06*Math.sin(t*1.3)+.07*coreFocus-.12*corePressure;
     // Pearl at the convergence of the tides, not a static constellation.
     for(let i=0;i<4;i++){
       const radius=(35+i*13)*s*breath;
       membrane(p,radius,radius*(.7+.06*i),t*.6,optics.ring,.10+.025*(3-i),i*1.7);
     }
     glow(p,96*s*breath,dirty?optics.draftCore:optics.coreHalo,.27);
-    glow(p,32*s,optics.pearl,.62);glow(p,11*s,optics.white,.94);
+    glow(p,32*s,optics.pearl,.62+.12*corePressure);glow(p,11*s,optics.white,.94);
     dot(p,3*s,optics.white,.9);
     if(root.dataset.configBusy==="true"){
       const a=t*1.1,q=point(p.x+Math.cos(a)*49*s,p.y+Math.sin(a)*39*s);
@@ -283,7 +285,7 @@ export function createScene(root,nodes) {
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
-    life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;last=0;gestureActive=false;
+    life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;last=0;gestureActive=false;pressOwner=null;pressId=null;
     if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
     if(suspended||document.hidden)return;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
@@ -305,7 +307,11 @@ export function createScene(root,nodes) {
     if(!event.isPrimary||event.button!==0||reduced.matches)return;
     // Navigation produces its own tide, while only bare water emits a release wave.
     if(blank(event.target)||event.target.closest(".core,.thought")){
-      input.begin(event.pointerId,...local(event),blank(event.target)?(awake?"drag":true):false);
+      const node=event.target.closest(".core,.thought");
+      if(node?.disabled)return;
+      if(input.begin(event.pointerId,...local(event),blank(event.target)?(awake?"drag":true):false)){
+        pressOwner=node;pressId=event.pointerId;
+      }
       interact();
     }
   },{passive:true});
@@ -313,12 +319,13 @@ export function createScene(root,nodes) {
     if(!event.isPrimary||reduced.matches)return;
     const inside=root.contains(event.target);
     const pulse=input.end(event.pointerId,...local(event),inside);
+    if(pressId===event.pointerId)pressId=null;
     if(pulse)tide.pulse(pulse.x,pulse.y,performance.now(),pulse.amplitude);
     if(!inside||event.pointerType==="touch")input.leave();
     interact();
   },{passive:true});
-  window.addEventListener("pointercancel",event=>{input.cancel(event.pointerId);input.leave();interact();},{passive:true});
-  window.addEventListener("blur",()=>{input.reset();hover=null;keyboardFocus=null;interact();});
+  window.addEventListener("pointercancel",event=>{if(!event.isPrimary)return;input.cancel(event.pointerId);if(pressId===event.pointerId){pressId=null;pressOwner=null;}input.leave();interact();},{passive:true});
+  window.addEventListener("blur",()=>{input.reset();pressId=null;pressOwner=null;hover=null;keyboardFocus=null;interact();});
   root.addEventListener("pointerleave",()=>{input.leave();hover=null;interact();},{passive:true});
   [...anchors,core].forEach(node=>{
     const enter=()=>{hover=node;interact();};
@@ -361,6 +368,7 @@ export function createScene(root,nodes) {
       branch.node.removeAttribute("data-arriving");
     }
     if(!awake&&hover!==core)hover=null;
+    if(!awake&&pressOwner!==core)pressOwner=null;
     if(!awake&&keyboardFocus!==core)keyboardFocus=null;
     activityAt=performance.now();
     const layoutChanged=Boolean(previous)!==Boolean(selected)||Boolean(layoutMotion);

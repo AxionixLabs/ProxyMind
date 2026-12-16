@@ -268,7 +268,7 @@ function renderProviders() {
           <span class="synapse-identity">
             <strong title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</strong>
             <small title="${escapeHtml(provider.model || "Model not configured")}">${escapeHtml(provider.model || "No model")}</small>
-            <small class="synapse-detail" title="${escapeHtml(detail + " · " + endpointLabel(provider.base_url))}">${escapeHtml(detail)}</small>
+            <small class="synapse-detail" title="${escapeHtml(detail + " · " + endpointLabel(provider.base_url))}">${escapeHtml([meta.label,routeLabel(provider.route)].join(" · "))}</small>
           </span>
           <span class="synapse-edit-mark" aria-hidden="true"></span>
         </button>
