@@ -784,3 +784,65 @@ def test_typographic_alignment_and_quiet_agent_controls(awareness_url,width,heig
             assert checkbox.is_checked()==before
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height,reduced", [(1440,900,"no-preference"),(390,844,"reduce")])
+def test_native_action_feedback_keeps_geometry_and_retires_on_exit(awareness_url,width,height,reduced):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion=reduced)
+            page.add_init_script("""Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+                writeText:()=>new Promise(resolve=>{window.finishClipboard=resolve})
+            }})""")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            assert page.request.put(awareness_url+"/api/agent",data={
+                "session_id":"motion-session","credential":"motion-device-key",
+                "web_url":"https://example.com/mind","state":"online",
+            }).ok
+            page.locator(".core").click()
+            page.locator(".thought-agent").click()
+            playwright.expect(page.locator("#credential")).to_have_value("motion-device-key")
+            auto=page.locator("#auto-refresh")
+            if auto.is_checked():
+                auto.uncheck()
+            refresh=page.locator("#refresh")
+            page.evaluate("""()=>{const fetchOriginal=window.fetch.bind(window);
+                window.fetch=(url,...args)=>url==='/api/agent'?new Promise((resolve,reject)=>{
+                    window.finishRefresh=()=>fetchOriginal(url,...args).then(resolve,reject)
+                }):fetchOriginal(url,...args)
+            }""")
+            before=refresh.bounding_box()
+            refresh.click()
+            playwright.expect(refresh).to_have_attribute("aria-busy","true")
+            assert refresh.locator("svg").evaluate("(n)=>getComputedStyle(n).animationName")=="control-rotate"
+            if reduced=="reduce":
+                assert refresh.locator("svg").evaluate("(n)=>getComputedStyle(n).animationDuration")=="0s"
+            during=refresh.bounding_box()
+            assert all(abs(before[k]-during[k])<=1 for k in ("x","y","width","height"))
+            page.wait_for_function("typeof window.finishRefresh==='function'")
+            page.evaluate("window.finishRefresh()")
+            playwright.expect(refresh).to_be_enabled()
+            assert refresh.get_attribute("aria-busy") is None
+            reveal=page.locator("#reveal")
+            rect=reveal.bounding_box()
+            reveal.click()
+            playwright.expect(reveal).to_have_attribute("aria-pressed","true")
+            playwright.expect(page.locator("#credential")).to_have_attribute("type","text")
+            assert all(abs(rect[k]-reveal.bounding_box()[k])<=1 for k in ("x","y","width","height"))
+            copy=page.locator("#copy-key")
+            size=copy.bounding_box()
+            copy.click()
+            page.wait_for_function("typeof window.finishClipboard==='function'")
+            assert copy.get_attribute("data-copied") is None
+            page.evaluate("window.finishClipboard()")
+            playwright.expect(copy).to_have_attribute("data-copied","true")
+            assert all(abs(size[k]-copy.bounding_box()[k])<=1 for k in ("width","height"))
+            page.keyboard.press("Escape")
+            playwright.expect(page.locator("#agent")).to_be_hidden()
+            assert copy.get_attribute("data-copied") is None
+            playwright.expect(page.locator("#credential")).to_have_value("")
+            playwright.expect(reveal).to_have_attribute("aria-pressed","false")
+        finally:
+            browser.close()

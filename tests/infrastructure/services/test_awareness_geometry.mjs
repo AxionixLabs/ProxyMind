@@ -327,7 +327,7 @@ test("focus recovery respects visibility, disabled controls and subsequent user 
 
 const agentSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/agent.js",import.meta.url),"utf8");
 test("agent ignores access from a closed view and joins its fresh request",async()=>{
-  const nodes=new Map(),requests=[];
+  const nodes=new Map(),requests=[],writes=[];
   const element=id=>{
     if(!nodes.has(id)){
       const attrs=new Map();
@@ -343,8 +343,8 @@ test("agent ignores access from a closed view and joins its fresh request",async
   const win={addEventListener(){}};
   const fakeFetch=()=>new Promise(resolve=>requests.push(resolve));
   const source=agentSource.replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
-  const agent=new Function("document","window","fetch","showToast","recoverControlFocus","setInterval","clearInterval","setTimeout","clearTimeout","AbortSignal",
-    source+"\nreturn {refresh,clearAccess};")(doc,win,fakeFetch,()=>{},recoverControlFocus,()=>1,()=>{},()=>1,()=>{},{timeout(){return undefined;}});
+  const agent=new Function("document","window","fetch","showToast","recoverControlFocus","setInterval","clearInterval","setTimeout","clearTimeout","AbortSignal","navigator",
+    source+"\nreturn {refresh,clearAccess};")(doc,win,fakeFetch,()=>{},recoverControlFocus,()=>1,()=>{},()=>1,()=>{},{timeout(){return undefined;}},{clipboard:{writeText:value=>new Promise(resolve=>writes.push({value,resolve}))}});
   assert.equal(requests.length,1);
   element("agent").hidden=false;element("agent").inert=false;
   const first=agent.refresh();
@@ -361,7 +361,25 @@ test("agent ignores access from a closed view and joins its fresh request",async
   await Promise.all([first,next,joined]);
   assert.equal(element("credential").value,"new-test-key");
   assert.equal(requests.length,2);
+  element("reveal").onclick();
+  assert.equal(element("credential").type,"text");
+  assert.equal(element("reveal").getAttribute("aria-pressed"),"true");
+  element("copy-key").onclick();
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].value,"new-test-key");
+  assert.equal(element("copy-key").dataset.copied,undefined);
+  writes[0].resolve();
+  await Promise.resolve();
+  assert.equal(element("copy-key").dataset.copied,"true");
+  assert.equal(element("key-feedback").textContent,"Copied");
+  element("copy-key").onclick();
+  assert.equal(writes.length,2);
   agent.clearAccess();
+  writes[1].resolve();
+  await Promise.resolve();
+  assert.equal(element("copy-key").dataset.copied,undefined);
+  assert.equal(element("key-feedback").textContent,"");
+  assert.equal(element("reveal").getAttribute("aria-pressed"),"false");
   assert.equal(element("credential").value,"");
   assert.equal(element("key-panel").hidden,true);
 });

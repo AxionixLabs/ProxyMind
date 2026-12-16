@@ -178,6 +178,10 @@ select:not(:disabled):active{background-color:#132724;border-color:rgba(var(--ma
   :is(.capacity-disclosure,.connection-help)::details-content{block-size:0;opacity:0;overflow:clip;transition:block-size var(--motion-soft) var(--motion-ease),opacity var(--motion-fast),content-visibility var(--motion-soft) allow-discrete}
   :is(.capacity-disclosure,.connection-help)[open]::details-content{block-size:auto;opacity:1}
 }
+#close-confirm-dialog{display:grid;place-items:center;line-height:1}
+#close-confirm-dialog>span{transition:scale var(--motion-release) var(--motion-ease),rotate var(--motion-release) var(--motion-ease);pointer-events:none}
+#close-confirm-dialog:not(:disabled):active>span{scale:.8;rotate:12deg;transition-duration:var(--motion-press)}
+@media(prefers-reduced-motion:reduce){:is(.capacity-disclosure,.connection-help)::details-content{transition:none!important}}
 .confirm-dialog[open] .confirm-dialog-shell{animation:confirm-arrive var(--motion-release) var(--motion-ease) both}
 @keyframes confirm-arrive{from{opacity:.5;translate:0 4px}to{opacity:1;translate:0 0}}
 .awareness[data-suspended=true] :is(#refresh svg,#reload-pref svg,.runtime-light,.save-light),.awareness[data-suspended=true] [aria-busy=true]::after{animation-play-state:paused}
