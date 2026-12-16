@@ -59,6 +59,60 @@ export function branchGrowth(value, awake, elapsedMs) {
 export function sceneInterval({moving=false,gesturing=false,active=false,focused=false}={}){
   return moving?16:gesturing?24:active?32:focused?66:83;
 }
+// A single bounded body supplies the shell, internal illumination and loading
+// trajectory. Its optical deformation never changes the native hit target.
+export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=0,tilt={x:0,y:0}}){
+  const f=clamp(focus,0,1),p=clamp(pressure,0,1),k=clamp(compact,0,1);
+  const size=clamp(scale,.62,1.25);
+  const r=(33-11*k)*size*(1+.035*Math.sin(time*1.15)+.055*f-.14*p);
+  const rx=r*(1+.075*p),ry=r*(.91-.075*p);
+  const direction={x:clamp(tilt.x,-1,1),y:clamp(tilt.y,-1,1)};
+  const highlight=point(center.x+rx*(-.26+.11*direction.x),center.y+ry*(-.34+.11*direction.y));
+  const nucleus=point(center.x+rx*(.08*Math.sin(time*.71)+.12*direction.x),center.y+ry*(.055*Math.cos(time*.61)+.12*direction.y));
+  const shell=Array.from({length:65},(_,i)=>{
+    const a=i/64*TAU;
+    const ripple=1+.045*Math.sin(3*a+time*.68)+.025*Math.cos(5*a-time*.46);
+    return point(center.x+Math.cos(a)*rx*ripple,center.y+Math.sin(a)*ry*ripple);
+  });
+  return {center,rx,ry,highlight,nucleus,shell,halo:rx*2.65,energy:.74+.13*f+.11*p};
+}
+export function drawPearl(ctx,body,colors,dirty=false){
+  const {center,rx,ry,highlight,nucleus,shell,halo,energy}=body;
+  const field=dirty?colors.draftCore:colors.coreHalo;
+  function gradient(p,r,stops){
+    const g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
+    for(const [at,color,alpha] of stops)g.addColorStop(at,rgba(color,alpha));
+    return g;
+  }
+  function wash(p,r,stops){
+    ctx.fillStyle=gradient(p,r,stops);
+    ctx.fillRect(p.x-r,p.y-r,r*2,r*2);
+  }
+  function trace(points){
+    ctx.beginPath();
+    points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));
+  }
+  ctx.save();
+  // Broad light spill, a translucent body and one asymmetric reflective rim.
+  wash(center,halo,[[0,field,.22],[.38,field,.11],[1,field,0]]);
+  trace(shell);ctx.closePath();
+  ctx.fillStyle=gradient(highlight,rx*1.65,[[0,colors.pearl,.30],[.36,field,.24],[.72,colors.oceanWater,.28],[1,colors.oceanDeep,.38]]);
+  ctx.fill();
+  ctx.strokeStyle=rgba(colors.ring,.29);ctx.lineWidth=.65;ctx.stroke();
+  // The highlight tapers along the real surface instead of drawing concentric rings.
+  for(let i=0;i<16;i++){
+    const a=shell[32+i],b=shell[33+i];
+    const strength=Math.sin(Math.PI*(i+.5)/16);
+    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);
+    ctx.strokeStyle=rgba(colors.pearl,.46*strength);ctx.lineWidth=.65+.7*strength;ctx.stroke();
+  }
+  wash(nucleus,rx*.69,[[0,colors.white,energy],[.20,colors.pearl,.58*energy],[.53,field,.20],[1,field,0]]);
+  wash(highlight,rx*.30,[[0,colors.white,.62],[.3,colors.pearl,.26],[1,colors.pearl,0]]);
+  // A subdued opposite reflection gives the shell thickness.
+  const back=point(center.x+rx*.34,center.y+ry*.44);
+  wash(back,rx*.31,[[0,colors.oceanLight,.19],[1,colors.oceanLight,0]]);
+  ctx.restore();
+}
 export function createScene(root,nodes,isBlank) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
@@ -247,18 +301,12 @@ export function createScene(root,nodes,isBlank) {
     }
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
-    const breath=1+.06*Math.sin(t*1.3)+.07*coreFocus-.12*corePressure;
-    // Pearl at the convergence of the tides, not a static constellation.
-    for(let i=0;i<4;i++){
-      const radius=(35+i*13)*s*breath;
-      membrane(p,radius,radius*(.7+.06*i),t*.6,optics.ring,.10+.025*(3-i),i*1.7);
-    }
-    glow(p,96*s*breath,dirty?optics.draftCore:optics.coreHalo,.27);
-    glow(p,32*s,optics.pearl,.62+.12*corePressure);glow(p,11*s,optics.white,.94);
-    dot(p,3*s,optics.white,.9);
+    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,
+      tilt:reduced.matches?zero():point(clamp((pointer.x-p.x)/Math.max(1,width*.5),-1,1)*presence,clamp((pointer.y-p.y)/Math.max(1,height*.5),-1,1)*presence)});
+    drawPearl(ctx,pearl,optics,dirty);
     if(root.dataset.configBusy==="true"){
-      const a=t*1.1,q=point(p.x+Math.cos(a)*49*s,p.y+Math.sin(a)*39*s);
-      glow(q,9*s,optics.pearl,.42);dot(q,1.5*s,optics.ink,.8);
+      const a=t*1.1,q=point(p.x+Math.cos(a)*pearl.rx*1.36,p.y+Math.sin(a)*pearl.ry*1.36);
+      glow(q,7*s,optics.pearl,.42);dot(q,1.5*s,optics.ink,.8);
     }
     const elapsed=now-feedbackAt;
     if(!reduced.matches&&(feedback==="ok"||feedback==="err")&&elapsed>=0&&elapsed<1000){

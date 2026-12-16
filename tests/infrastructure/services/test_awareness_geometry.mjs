@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -457,4 +457,38 @@ test("optical depths share a bounded continuous field with graded pointer respon
   }
   assert.ok(strengths[0]<strengths[1]&&strengths[1]<strengths[2]);
   assert.notDeepEqual(depthPoint(x,y,0,0,t,0,0,1,0),depthPoint(x,y,0,0,t,0,0,1,2));
+});
+
+test("pearl shell is continuous, bounded and independent of native control geometry",()=>{
+  const center={x:400,y:300};
+  const body=pearlGeometry({center,time:4});
+  assert.equal(body.center,center);
+  assert.equal(body.shell.length,65);
+  assert.ok(Math.hypot(body.shell[0].x-body.shell[64].x,body.shell[0].y-body.shell[64].y)<1e-8);
+  const compact=pearlGeometry({center,time:4,compact:1});
+  const pressed=pearlGeometry({center,time:4,pressure:1});
+  assert.ok(compact.rx<body.rx&&compact.ry<body.ry);
+  assert.ok(pressed.ry<body.ry&&pressed.energy>body.energy);
+  assert.notDeepEqual(body.shell,pearlGeometry({center,time:5}).shell);
+  for(const scale of [.62,1,1.25])for(const compact of [0,.5,1])for(const pressure of [0,.5,1]){
+    const b=pearlGeometry({center,scale,compact,pressure,focus:1,time:9,tilt:{x:5,y:-4}});
+    assert.ok(b.rx>0&&b.ry>0&&b.halo<130&&b.energy<=1);
+    assert.ok(b.shell.every(p=>Number.isFinite(p.x+p.y)&&Math.hypot(p.x-center.x,p.y-center.y)<50));
+    assert.ok(Math.hypot(b.nucleus.x-center.x,b.nucleus.y-center.y)<b.rx*.35);
+  }
+});
+test("pearl material draws a bounded shell and uses ordered gradient stops",()=>{
+  const body=pearlGeometry({center:{x:400,y:300},time:3,focus:1});
+  let gradients=0,strokes=0,fills=0;
+  const noop=()=>{};
+  const ctx={save:noop,restore:noop,beginPath:noop,closePath:noop,moveTo:noop,lineTo:noop,
+    fill(){fills++;},fillRect:noop,stroke(){strokes++;},
+    createRadialGradient(x,y,r0,x1,y1,r1){
+      gradients++;assert.ok(Number.isFinite(x+y+r0+x1+y1+r1)&&r1>0);
+      let prev=-1;
+      return {addColorStop(at,color){assert.ok(at>=prev&&at>=0&&at<=1);assert.ok(!color.includes("NaN"));prev=at;}};
+    }};
+  const colors=Object.fromEntries(["draftCore","coreHalo","pearl","oceanWater","oceanDeep","ring","white","oceanLight"].map(k=>[k,"100,150,140"]));
+  drawPearl(ctx,body,colors,true);
+  assert.equal(gradients,5);assert.equal(strokes,17);assert.equal(fills,1);
 });
