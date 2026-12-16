@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution,currentPoint,currentEnvelope}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
 const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
@@ -155,4 +155,13 @@ test("current field is continuous, bounded and changes over time",()=>{
     }
   }
   assert.notDeepEqual(currentPoint(.1,.2,0,0,0,1),currentPoint(.1,.2,10,0,0,1));
+});
+
+test("canvas current batches have a bounded stroke count",()=>{
+  let strokes=0;
+  const ctx={save(){},restore(){},beginPath(){},moveTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},lineTo(x,y){assert.ok(Number.isFinite(x)&&Number.isFinite(y));},stroke(){strokes++;},createRadialGradient(){return{addColorStop(){}};},fillRect(){}};
+  const colors={oceanLight:"103,195,176",oceanWater:"25,76,71"};
+  const frame={width:1440,height:900,time:20,core:{x:720,y:450},pointer:{x:450,y:200},presence:1,focus:{x:1000,y:450},focused:1,waves:[{x:720,y:450,age:.7,amplitude:1}],awake:1};
+  drawOceanFallback(ctx,frame,colors);
+  assert.ok(strokes>0&&strokes<=228);
 });

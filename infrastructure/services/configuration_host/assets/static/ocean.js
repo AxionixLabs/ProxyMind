@@ -191,14 +191,23 @@ export function drawOceanFallback(ctx,frame,colors){
       const p=currentPoint((x-w/2)/s,(y-h/2)/s,time,cx,cy,awake);
       const px=p.x*s+w/2,py=p.y*s+h/2;
       const quiet=1-.84*focused*Math.exp(-(((px-focus.x)/w*.83)**2+((py-focus.y)/h)**2)/.075);
-      const fade=Math.sin(Math.PI*j/steps)**.7;
+      const fade=Math.max(0,Math.sin(Math.PI*j/steps))**.7;
       positions.push({x:px,y:py,a:quiet*fade*currentEnvelope(p.x,p.y)});
     }
-    // Piecewise alpha yields quiet reading space even when a ribbon crosses it.
+    // Quantize opacity into six bands and batch disjoint segments.
+    const bands=Array.from({length:6},()=>[]);
     for(let j=1;j<positions.length;j++){
       const a=positions[j-1],b=positions[j],opacity=(a.a+b.a)/2;
-      if(opacity<.008)continue;
-      ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);
+      if(!Number.isFinite(opacity)||opacity<.008)continue;
+      const band=Math.min(5,Math.floor(opacity*6));
+      bands[band].push([a,b]);
+    }
+    for(let band=0;band<bands.length;band++){
+      const segments=bands[band];
+      if(!segments.length)continue;
+      const opacity=(band+.5)/6;
+      ctx.beginPath();
+      for(const [a,b] of segments){ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);}
       if(i%4===0){
         ctx.strokeStyle="rgba("+light+","+(opacity*.024)+")";
         ctx.lineWidth=s*.032;ctx.stroke();
