@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+import os
+from pathlib import Path
 import socket
 import threading
 import time
@@ -1349,4 +1351,85 @@ def test_definitive_optical_control_ownership(awareness_url,width,height):
             assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
             assert not errors
         finally:
+            browser.close()
+
+@pytest.mark.skipif(not os.environ.get("AWARENESS_VISUAL_DIR"), reason="visual evidence requires an explicit output directory")
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844)])
+def test_definitive_visual_evidence(awareness_url,width,height):
+    """Capture the actual browser surface, with synthetic configuration only."""
+    playwright=pytest.importorskip("playwright.sync_api")
+    out=Path(os.environ["AWARENESS_VISUAL_DIR"])/f"{width}x{height}"
+    out.mkdir(parents=True,exist_ok=True)
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        context=browser.new_context(
+            viewport={"width":width,"height":height},
+            reduced_motion="no-preference",
+            record_video_dir=str(out),
+            record_video_size={"width":width,"height":height},
+        )
+        page=context.new_page()
+        errors=[]
+        page.on("pageerror",lambda error:errors.append(str(error)))
+        def capture(name):
+            page.screenshot(path=str(out/f"{name}.png"))
+        def domain(name):
+            page.locator(f".thought-{name}").click()
+            playwright.expect(page.locator(f"#{name}")).to_be_visible()
+            page.wait_for_function("""name=>{
+                const root=document.querySelector('#awareness');
+                const section=document.getElementById(name);
+                return !root.hasAttribute('data-layout-moving') &&
+                    section.style.getPropertyValue('--instrument-growth')==='1';
+            }""",arg=name)
+            assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
+        try:
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            capture("01-sleep")
+            page.locator(".core").click()
+            page.locator(".thought-models:not([data-arriving])").wait_for()
+            capture("02-awake")
+            domain("models")
+            page.locator("#add-provider").click()
+            fill_property(page,"provider-name","Ocean Example")
+            fill_property(page,"provider-model","example-model")
+            fill_property(page,"provider-api-key","synthetic-visual-key")
+            page.locator("#save-provider").click()
+            playwright.expect(page.locator("#provider-editor")).to_be_hidden()
+            capture("03-models")
+            page.locator('.provider-row[data-provider-id="ocean-example"] .provider-synapse').click()
+            open_group(page,"inference")
+            open_property(page,"provider-effort")
+            capture("04-model-choice")
+            page.keyboard.press("Escape")
+            page.locator("#cancel-provider-editor").click()
+            playwright.expect(page.locator("#provider-overview")).to_be_visible()
+            domain("service")
+            capture("05-service-builtin")
+            open_property(page,"service-domain")
+            page.locator("#service-domain").fill("https://api.example.com")
+            capture("06-service-custom")
+            page.keyboard.press("Escape")
+            domain("tools")
+            capture("07-tools")
+            page.locator(".capability").first.click()
+            capture("08-tools-toggle")
+            assert page.request.put(awareness_url+"/api/agent",data={
+                "session_id":"visual-session","credential":"synthetic-device-key",
+                "web_url":"https://example.com/mind","state":"online",
+            }).ok
+            domain("agent")
+            playwright.expect(page.locator("#key-toggle")).to_be_enabled()
+            capture("09-agent")
+            page.locator("#key-toggle").click()
+            capture("10-agent-key")
+            page.keyboard.press("Escape")
+            playwright.expect(page.locator("#agent")).to_be_hidden()
+            page.keyboard.press("Escape")
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-phase","sleep")
+            capture("11-retirement")
+            assert not errors
+        finally:
+            context.close()
             browser.close()

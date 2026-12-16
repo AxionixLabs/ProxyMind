@@ -34,4 +34,16 @@ jobs:
       - name: Living Ocean geometry and interaction contracts
         run: node --test tests/infrastructure/services/test_awareness_geometry.mjs
       - name: Configuration API and Chromium
-        run: python -m pytest -q tests/infrastructure/services/test_config_service_routes.py tests/infrastructure/services/test_awareness_browser.py
+        run: python -m pytest -q tests/infrastructure/services/test_config_service_routes.py tests/infrastructure/services/test_awareness_browser.py -k 'not definitive_visual_evidence'
+      - name: Chromium visual evidence
+        env:
+          AWARENESS_VISUAL_DIR: ${{ runner.temp }}/awareness-visual
+        run: python -m pytest -q tests/infrastructure/services/test_awareness_browser.py -k definitive_visual_evidence
+      - name: Upload visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: awareness-visual
+          path: ${{ runner.temp }}/awareness-visual
+          if-no-files-found: ignore
+          retention-days: 7
