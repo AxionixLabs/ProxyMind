@@ -46,6 +46,7 @@ const providerEditor = {
 let confirmationResolver = null;
 const providerRows = new Map();
 let editorAnchor = null;
+let editorBaseline = "";
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 
 
@@ -118,6 +119,9 @@ function setProviderPending(busy, action = "save") {
   ui.deleteProviderButton.disabled = busy;
   ui.deleteProviderButton.textContent = busy && action === "delete" ? "Deleting..." : "Delete";
   ui.closeProviderDialogButton.disabled = busy;
+  const closeModels = byId("models").querySelector("[data-close]");
+  closeModels.disabled = busy;
+  closeModels.title = busy ? "Provider update in progress" : "Close models";
   ui.cancelProviderDialogButton.disabled = busy;
   for (const field of ui.providerDialogForm.querySelectorAll("input, select")) {
     field.disabled = busy || (field === ui.providerId && Boolean(providerEditor.id));
@@ -461,37 +465,56 @@ function openProviderDialog(providerId = "") {
     ui.providerGrid.prepend(ui.providerDialog);
   }
   byId("provider-overview").dataset.editing = "true";
+  editorBaseline = JSON.stringify(collectProvider());
   ui.providerDialog.show();
   updateDirty();
-  ui.providerName.focus();
+  ui.providerName.focus({preventScroll:true});
+  ui.providerDialog.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
   syncFieldStates();
   syncApiKeyInputState();
 }
 
-function finishProviderEditor() {
+function finishProviderEditor(restoreFocus = true) {
   if (!ui.providerDialog.open) return;
   const editedId = providerEditor.id;
   const previous = editorAnchor;
   ui.providerDialog.close();
-  byId("models").append(ui.providerDialog);
+  byId("models").querySelector(".panel-body").append(ui.providerDialog);
   fieldValue("provider-api-key", "");
   if (previous) delete previous.dataset.editing;
   editorAnchor = null;
+  editorBaseline = "";
   delete byId("provider-overview").dataset.editing;
   resetProviderEditor();
   renderProviders();
   updateDirty();
-  if (!byId("models").hidden) {
+  if (restoreFocus && !byId("models").hidden) {
     // Restore focus after mutation lock is released.
     queueMicrotask(() => {
-      if (ui.providerDialog.open || byId("models").hidden) return;
+      if (ui.providerDialog.open || byId("models").hidden || byId("models").inert) return;
       (providerRows.get(editedId)?.querySelector(".provider-synapse") || byId("add-provider")).focus({preventScroll:true});
     });
   }
 }
 
+export async function requestCloseProviderEditor(restoreFocus = true) {
+  if (!ui.providerDialog.open) return true;
+  if (providerEditor.pending || ui.confirmDialog.open) return false;
+  if (JSON.stringify(collectProvider()) !== editorBaseline) {
+    const confirmed = await requestConfirmation({
+      title:"Discard provider changes?",
+      message:"Unsaved changes will be lost.",
+      target:fieldInputValue("provider-name") || "Provider",
+      confirmLabel:"Discard"
+    });
+    if (!confirmed || providerEditor.pending || !ui.providerDialog.open) return false;
+  }
+  finishProviderEditor(restoreFocus);
+  return true;
+}
+
 function closeProviderDialog() {
-  if (!providerEditor.pending) finishProviderEditor();
+  return requestCloseProviderEditor();
 }
 
 function collectProvider() {

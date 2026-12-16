@@ -1,4 +1,4 @@
-import "./preferences.js";
+import { requestCloseProviderEditor } from "./preferences.js";
 import { clearAccess, refresh as refreshAgent } from "./agent.js";
 import { createScene, membranePlacement } from "./scene.js";
 
@@ -10,37 +10,54 @@ let current = null, anchor = null;
 const transitions = new Map();
 const scene = createScene(root, nodes);
 
+const footer = root.querySelector(".coherence");
+const chrome = [root.querySelector(".identity"),root.querySelector(".runtime")];
+let navigating = false;
+
+function updateCoveredNodes(panel) {
+  const rect = panel?.getBoundingClientRect();
+  for (const node of nodes) {
+    const hit = node.getBoundingClientRect();
+    const covered = Boolean(rect && hit.left < rect.right+6 && hit.right > rect.left-6 && hit.top < rect.bottom+6 && hit.bottom > rect.top-6);
+    node.toggleAttribute("data-covered",covered);
+  }
+}
+
 function place(panel, source) {
-  const frame=root.getBoundingClientRect(),rect=(source.querySelector(".thought-mark, .core-mark")||source).getBoundingClientRect();
-  const footer=root.querySelector(".coherence").getBoundingClientRect();
-  const bottom=footer.top-frame.top-8, top=72;
-  const maxHeight=Math.max(100,bottom-top)+"px";
+  const frame = root.getBoundingClientRect();
+  const rect = (source.querySelector(".thought-mark, .core-mark") || source).getBoundingClientRect();
+  const bottom = footer.getBoundingClientRect().top-frame.top-8;
+  const top = Math.max(...chrome.map(node=>node.getBoundingClientRect().bottom-frame.top))+10;
+  const maxHeight = Math.max(100,bottom-top)+"px";
   if(panel.style.maxHeight!==maxHeight)panel.style.maxHeight=maxHeight;
-  const result=membranePlacement({width:frame.width,top,bottom,panelWidth:panel.offsetWidth,panelHeight:panel.offsetHeight,
+  const result = membranePlacement({width:frame.width,top,bottom,panelWidth:panel.offsetWidth,panelHeight:panel.offsetHeight,
     x:rect.left+rect.width/2-frame.left,y:rect.top+rect.height/2-frame.top});
   panel.style.setProperty("--panel-x",result.x+"px");
   panel.style.setProperty("--panel-y",result.y+"px");
   panel.style.setProperty("--origin-x",result.originX+"px");
   panel.style.setProperty("--origin-y",result.originY+"px");
+  updateCoveredNodes(panel);
 }
 
 function stopAnimation(panel){
   const old=transitions.get(panel);
   if(!old)return null;
-  const style=getComputedStyle(panel);
+  const style=getComputedStyle(panel.querySelector(".panel-skin"));
   const snapshot={opacity:style.opacity,transform:style.transform,borderRadius:style.borderRadius};
   transitions.delete(panel);old.cancel();
   return snapshot;
 }
 
+// The optical skin moves; the semantic controls never scale or move with it.
 function animate(panel,opening){
   const snapshot=stopAnimation(panel);
-  if(reduce.matches||!panel.animate)return null;
-  const compact={opacity:0,transform:"translate(-50%, -50%) scale(.16, .12)",borderRadius:"50% 44% 52% 46%"};
-  const middle={opacity:.86,transform:"translate(-50%, -50%) scale(.88, .82)",borderRadius:"32% 19% 26% 22%"};
-  const expanded={opacity:1,transform:"translate(-50%, -50%) scale(1)",borderRadius:getComputedStyle(panel).borderRadius};
+  const skin=panel.querySelector(".panel-skin");
+  if(reduce.matches||!skin.animate)return null;
+  const compact={opacity:0,transform:"scale(.16, .12)",borderRadius:"50% 44% 52% 46%"};
+  const middle={opacity:.86,transform:"scale(.88, .82)",borderRadius:"32% 19% 26% 22%"};
+  const expanded={opacity:1,transform:"none",borderRadius:getComputedStyle(skin).borderRadius};
   const frames=opening?(snapshot?[snapshot,expanded]:[compact,middle,expanded]):[snapshot||expanded,compact];
-  const animation=panel.animate(frames,{duration:opening?420:220,easing:"cubic-bezier(.2,.75,.2,1)",fill:"both"});
+  const animation=skin.animate(frames,{duration:opening?360:180,easing:"cubic-bezier(.2,.75,.2,1)",fill:"both"});
   transitions.set(panel,animation);
   animation.finished.then(()=>{
     if(transitions.get(panel)!==animation)return;
@@ -51,45 +68,55 @@ function animate(panel,opening){
   return animation;
 }
 
-function close(restore = true, immediate = false) {
-  if (!current) return true;
-  const editor = document.getElementById("provider-dialog");
-  if (editor.open || document.getElementById("confirm-dialog").open) return false;
-  const old = current, previous = anchor;
-  old.inert = true;
-  if (old.id === "agent") clearAccess();
-  current = null; anchor = null;
-  nodes.forEach(node => node.setAttribute("aria-expanded","false"));
+async function close(restore=true,immediate=false){
+  if(!current)return true;
+  if(document.getElementById("confirm-dialog").open)return false;
+  const old=current,previous=anchor;
+  if(old.id==="models" && !await requestCloseProviderEditor(false))return false;
+  if(current!==old)return false;
+  old.inert=true;
+  if(old.id==="agent")clearAccess();
+  current=null;anchor=null;
+  nodes.forEach(node=>node.setAttribute("aria-expanded","false"));
   scene.focus(null);
   delete root.dataset.domain;
+  updateCoveredNodes(null);
   if(immediate){stopAnimation(old);old.hidden=true;}
   else if(!animate(old,false))old.hidden=true;
-  if (restore) previous?.focus({preventScroll:true});
+  if(restore)previous?.focus({preventScroll:true});
   return true;
 }
-function open(source) {
-  const panel = document.getElementById(source.dataset.domain);
-  if (current === panel) { close(); return; }
-  if (!close(false,true)) return;
-  for(const other of panels)if(other!==panel){stopAnimation(other);other.hidden=true;other.inert=true;}
-  current = panel; anchor = source; panel.hidden = false; panel.inert = false;
-  nodes.forEach(node => node.setAttribute("aria-expanded",String(node.dataset.domain === panel.id)));
-  place(panel,source); animate(panel,true); scene.focus(source);
-  if(panel.id === "agent") refreshAgent();
-  panel.querySelector("[data-close]").focus({preventScroll:true});
-  root.dataset.domain = panel.id;
+
+async function navigate(source=null){
+  if(navigating)return;
+  navigating=true;
+  try{
+    const panel=source&&document.getElementById(source.dataset.domain);
+    if(!panel||current===panel){await close();return;}
+    if(!await close(false,true))return;
+    for(const other of panels)if(other!==panel){stopAnimation(other);other.hidden=true;other.inert=true;}
+    current=panel;anchor=source;
+    panel.hidden=false;panel.inert=false;
+    nodes.forEach(node=>node.setAttribute("aria-expanded",String(node.dataset.domain===panel.id)));
+    panel.querySelector(".panel-body").scrollTop=0;
+    place(panel,source);animate(panel,true);scene.focus(source);
+    if(panel.id==="agent")refreshAgent();
+    panel.querySelector("[data-close]").focus({preventScroll:true});
+    root.dataset.domain=panel.id;
+  }finally{navigating=false;}
 }
-nodes.forEach(node => node.addEventListener("click",() => open(node)));
-panels.forEach(panel => panel.querySelector("[data-close]").addEventListener("click",() => close()));
-root.addEventListener("pointerdown",event => {
-  if(current && !event.target.closest(".domain-panel, button[data-domain], .coherence, .runtime, dialog")) close(true);
+
+nodes.forEach(node=>node.addEventListener("click",()=>navigate(node)));
+panels.forEach(panel=>panel.querySelector("[data-close]").addEventListener("click",()=>navigate()));
+root.addEventListener("pointerdown",event=>{
+  if(current && !event.target.closest(".domain-panel, button[data-domain], .coherence, .runtime, dialog"))navigate();
 });
-document.addEventListener("keydown",event => {
-  if(event.key === "Escape" && current && !document.querySelector("dialog[open]")) {event.preventDefault();close();}
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&current&&!document.querySelector("dialog[open]")){event.preventDefault();navigate();}
 });
 const observer = new ResizeObserver(() => {if(current && anchor) place(current,anchor);});
 reduce.addEventListener("change",()=>{for(const panel of panels){stopAnimation(panel);if(panel!==current){panel.hidden=true;panel.inert=true;}}});
-observer.observe(root); observer.observe(root.querySelector(".coherence")); panels.forEach(panel => observer.observe(panel));
+observer.observe(root); observer.observe(footer); chrome.forEach(node=>observer.observe(node)); panels.forEach(panel=>observer.observe(panel));
 const runtime = document.querySelector(".runtime");
 let checking = false;
 async function runtimeStatus() {
@@ -117,7 +144,7 @@ async function runtimeStatus() {
 document.getElementById("runtime-refresh").addEventListener("click",runtimeStatus);
 runtimeStatus();
 const target = location.pathname === "/agent" ? "agent" : location.pathname === "/pref" ? "models" : null;
-if(target) open(nodes.find(node => node.dataset.domain === target));
+if(target) navigate(nodes.find(node => node.dataset.domain === target));
 
 function syncVisibility(){root.dataset.suspended=String(document.hidden);}
 document.addEventListener("visibilitychange",syncVisibility);
