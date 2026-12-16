@@ -1,4 +1,4 @@
-import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback } from "./ocean.js";
+import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback, currentPoint } from "./ocean.js";
 // The scene projects confirmed configuration and transient interaction, never owns them.
 const TAU = Math.PI * 2;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -17,6 +17,64 @@ export function filament(start,end,bend,wave=0) {
   const dx=end.x-start.x,dy=end.y-start.y;
   return [start,point(start.x+dx*.27-dy*bend+wave,start.y+dy*.36+dx*bend),
     point(end.x-dx*.25+dy*bend*.55,end.y-dy*.21-dx*bend*.55),end];
+}
+// Anchor the tidal path to the native layout while borrowing its local
+// tangent from the same analytic field as the surrounding water.
+export function tidalCurve(start,end,bend,phase,time,field){
+  const dx=end.x-start.x,dy=end.y-start.y,len=Math.hypot(dx,dy);
+  if(len<.001)return [start,start,end,end];
+  const ux=dx/len,uy=dy/len,nx=-uy,ny=ux;
+  const step=Math.min(12,len*.15);
+  function slope(p){
+    const a=field(point(p.x-ux*step,p.y-uy*step));
+    const b=field(point(p.x+ux*step,p.y+uy*step));
+    const vx=b.x-a.x,vy=b.y-a.y;
+    return clamp((vx*nx+vy*ny)/Math.max(step,vx*ux+vy*uy),-.6,.6);
+  }
+  const drift=.09*Math.sin(time*.36+phase);
+  const first=clamp(bend*1.8+slope(start)*.72+drift,-.8,.8);
+  const last=clamp(-bend*.85+slope(end)*.72-drift*.5,-.8,.8);
+  return [start,point(start.x+dx*.31+nx*len*.31*first,start.y+dy*.31+ny*len*.31*first),
+    point(end.x-dx*.28-nx*len*.28*last,end.y-dy*.28-ny*len*.28*last),end];
+}
+// A tapered volume, sampled along the same curve as the terminal and pulses.
+// A zero-length or interrupted path has no residual volume.
+export function tidalRibbon(curve,scale,focus,time,phase){
+  const distance=Math.hypot(curve[3].x-curve[0].x,curve[3].y-curve[0].y);
+  if(distance<.001)return [];
+  const width=Math.min((11+5*clamp(focus,0,1))*scale,distance*.14);
+  return Array.from({length:25},(_,i)=>{
+    const u=i/24,p=cubicAt(curve,u);
+    const a=cubicAt(curve,Math.max(0,u-.01)),b=cubicAt(curve,Math.min(1,u+.01));
+    const dx=b.x-a.x,dy=b.y-a.y,d=Math.max(.00001,Math.hypot(dx,dy));
+    const taper=i===0||i===24?0:Math.sin(Math.PI*u)**.8;
+    const w=width*taper*(.83+.17*Math.sin(u*9-time*.65+phase));
+    return {p,n:point(-dy/d,dx/d),width:w,u};
+  });
+}
+export function drawTidalRibbon(ctx,samples,colors,focus,time,phase){
+  if(samples.length<2)return;
+  const f=clamp(focus,0,1);
+  function band(items,size,offset,color,alpha){
+    ctx.beginPath();
+    for(let i=0;i<items.length;i++){
+      const {p,n,width}=items[i],d=width*(offset+size);
+      if(i===0)ctx.moveTo(p.x+n.x*d,p.y+n.y*d);else ctx.lineTo(p.x+n.x*d,p.y+n.y*d);
+    }
+    for(let i=items.length-1;i>=0;i--){
+      const {p,n,width}=items[i],d=width*(offset-size);
+      ctx.lineTo(p.x+n.x*d,p.y+n.y*d);
+    }
+    ctx.closePath();ctx.fillStyle=rgba(color,alpha);ctx.fill();
+  }
+  band(samples,1,0,colors.water,.055+.035*f);
+  band(samples,.48,.08,colors.light,.072+.052*f);
+  // Three intermittent reflections inside the volume, not parallel wires.
+  for(let i=0;i<3;i++){
+    const start=2+i*7,part=samples.slice(start,start+8);
+    const energy=.55+.45*Math.sin(time*.7+i*1.9+phase);
+    band(part,.075,.14*Math.sin(time*.45+i+phase),colors.light,(.12+.12*f)*energy);
+  }
 }
 export function prefixCurve(curve,u) {
   const [a,b,c,d]=curve;
@@ -259,6 +317,11 @@ export function createScene(root,nodes,isBlank) {
     if(!ocean.render(waterFrame))drawOceanFallback(ctx,waterFrame,optics);
     drawOceanLife(ctx,waterFrame,optics);
 
+    const span=Math.max(1,Math.min(width,height));
+    const field=pos=>{
+      const mapped=currentPoint((pos.x-p.x)/span,(pos.y-p.y)/span,t,0,0,growth);
+      return point(p.x+mapped.x*span,p.y+mapped.y*span);
+    };
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
       const active=selected===branch.node||highlighted(branch.node);
@@ -266,19 +329,15 @@ export function createScene(root,nodes,isBlank) {
       const focus=branch.focus,color=optics[branch.domain];
       const progress=easedGrowth(growth);
       const endpoint=layout.nodes[index];
-      const curve=prefixCurve(filament(p,endpoint,branch.bend,Math.sin(t*.48+branch.phase)*9*s),progress);
+      const curve=prefixCurve(tidalCurve(p,endpoint,branch.bend,branch.phase,t,field),progress);
       const q=curve[3];
       projectNode(branch,q,progress,endpoint);
-      // A luminous current has depth, a narrow crest, and a moving reflection.
-      stroke(curve,color,.035+.025*focus,16*s);
-      stroke(curve,color,.08+.08*focus,5*s);
-      stroke(curve,color,.27+.27*focus,1.15*s);
-      for(let j=0;j<2;j++){
-        const c=prefixCurve(filament(point(p.x+Math.sin(j+branch.phase)*9*s,p.y+Math.cos(j+branch.phase)*9*s),endpoint,branch.bend+(j-1)*.028,Math.sin(t*.39+j+branch.phase)*12*s),progress);
-        stroke(c,color,.09+.12*focus,.55);
-      }
+      const ribbon=tidalRibbon(curve,s,focus,t,branch.phase);
+      drawTidalRibbon(ctx,ribbon,{water:optics.oceanLight,light:color},focus,t,branch.phase);
       const u=reduced.matches?.63:(t*.16+branch.phase/TAU)%1;
-      glow(cubicAt(curve,u),11*s,color,.21+.2*focus);
+      glow(cubicAt(curve,u),10*s,color,.16+.18*focus);
+      // The converging current gathers into the terminal without moving its hit target.
+      glow(q,19*s,color,.12*progress+.12*focus);
       if(burst?.domain===branch.domain){
         const v=(now-burst.at)/1450;
         if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
@@ -288,9 +347,8 @@ export function createScene(root,nodes,isBlank) {
       branch.link=reduced.matches?Number(linked):contentLink(branch.link,linked,frameElapsed);
       if(branch.linkEnd&&branch.link>0){
         const strength=easedGrowth(branch.link);
-        const trace=prefixCurve(filament(q,branch.linkEnd,.12),strength);
-        stroke(trace,color,.035*strength,9*s);
-        stroke(trace,color,.34*strength,1);
+        const trace=prefixCurve(tidalCurve(q,branch.linkEnd,.12,branch.phase,t,field),strength);
+        drawTidalRibbon(ctx,tidalRibbon(trace,s*.48,focus,t,branch.phase),{water:optics.oceanLight,light:color},focus*strength,t,branch.phase);
         glow(trace[3],5*s,color,.12*strength);
       }else if(!linked)branch.linkEnd=null;
       ctx.restore();

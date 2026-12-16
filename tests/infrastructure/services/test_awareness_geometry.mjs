@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -407,9 +407,9 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   class Observer{constructor(fn){resizeCallback=fn;}observe(){}}
   class Mutation{observe(){}}
   const moduleSource=source.replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
-  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback",
+  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback","currentPoint",
     moduleSource+"\nreturn createScene;")(doc,win,()=>({getPropertyValue:()=>"100,150,140"}),()=>media,Observer,Mutation,raf,cancel,{now:()=>now},1,
-    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback);
+    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback,currentPoint);
   scene(root,nodes,()=>true);
   assert.equal(draws,1);
   assert.equal(callbacks.size,1);
@@ -491,4 +491,47 @@ test("pearl material draws a bounded shell and uses ordered gradient stops",()=>
   const colors=Object.fromEntries(["draftCore","coreHalo","pearl","oceanWater","oceanDeep","ring","white","oceanLight"].map(k=>[k,"100,150,140"]));
   drawPearl(ctx,body,colors,true);
   assert.equal(gradients,5);assert.equal(strokes,17);assert.equal(fills,1);
+});
+
+test("tidal curves follow local field tangents and retain exact growing endpoints",()=>{
+  const start={x:400,y:300},end={x:140,y:120};
+  const identity=p=>p,field=p=>({x:p.x+.18*p.y,y:p.y-.22*p.x});
+  const a=tidalCurve(start,end,.15,1,5,identity),b=tidalCurve(start,end,.15,1,5,field);
+  assert.deepEqual(b[0],start);assert.deepEqual(b[3],end);
+  assert.notDeepEqual(a,b);
+  for(const progress of [0,.1,.5,1]){
+    const part=prefixCurve(b,progress);
+    assert.deepEqual(part[0],start);
+    assert.ok(Math.hypot(part[3].x-cubicAt(b,progress).x,part[3].y-cubicAt(b,progress).y)<1e-8);
+  }
+  assert.deepEqual(tidalCurve(start,start,.2,0,0,identity),[start,start,start,start]);
+  for(const end of [{x:800,y:300},{x:0,y:300},{x:400,y:0},{x:400,y:600}]){
+    const c=tidalCurve(start,end,.2,1,9,field);
+    const dx=end.x-start.x,dy=end.y-start.y;
+    let prev=-1;
+    for(let i=0;i<=100;i++){
+      const p=cubicAt(c,i/100),projection=((p.x-start.x)*dx+(p.y-start.y)*dy)/(dx*dx+dy*dy);
+      assert.ok(projection>=prev-1e-8&&projection<=1+1e-8);
+      prev=projection;
+    }
+  }
+});
+test("tidal volume tapers at both endpoints and remains bounded through reversals",()=>{
+  const start={x:100,y:100},end={x:400,y:240};
+  const curve=tidalCurve(start,end,.15,1,5,p=>p);
+  assert.equal(tidalRibbon(prefixCurve(curve,0),1,1,0,0).length,0);
+  for(const progress of [.01,.2,.7,1,.4,.1]){
+    const ribbon=tidalRibbon(prefixCurve(curve,progress),1.25,1,4,1);
+    assert.equal(ribbon.length,25);
+    assert.equal(ribbon[0].width,0);assert.equal(ribbon[24].width,0);
+    assert.ok(ribbon.every(s=>s.width>=0&&s.width<=20&&Number.isFinite(s.p.x+s.p.y+s.n.x+s.n.y)));
+    assert.ok(ribbon[12].width>0);
+  }
+  const ribbon=tidalRibbon(curve,1,1,4,1);
+  let fills=0;
+  const ctx={beginPath(){},closePath(){},moveTo(x,y){assert.ok(Number.isFinite(x+y));},lineTo(x,y){assert.ok(Number.isFinite(x+y));},fill(){fills++;}};
+  drawTidalRibbon(ctx,ribbon,{water:"103,195,176",light:"151,213,189"},1,4,1);
+  assert.equal(fills,5);
+  drawTidalRibbon(ctx,[],{water:"103,195,176",light:"151,213,189"},1,4,1);
+  assert.equal(fills,5);
 });
