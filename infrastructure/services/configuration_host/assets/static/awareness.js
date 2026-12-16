@@ -118,10 +118,12 @@ const observer = new ResizeObserver(() => {if(current && anchor) place(current,a
 reduce.addEventListener("change",()=>{for(const panel of panels){stopAnimation(panel);if(panel!==current){panel.hidden=true;panel.inert=true;}}});
 observer.observe(root); observer.observe(footer); chrome.forEach(node=>observer.observe(node)); panels.forEach(panel=>observer.observe(panel));
 const runtime = document.querySelector(".runtime");
+const runtimeRefresh=document.getElementById("runtime-refresh");
 let checking = false;
 async function runtimeStatus() {
   if(checking) return;
   checking = true;
+  runtimeRefresh.setAttribute("aria-busy","true");
   try {
     const result = await fetch("/ready",{cache:"no-store",signal:AbortSignal.timeout(8000)});
     const body = await result.json();
@@ -139,9 +141,9 @@ async function runtimeStatus() {
       if(body.version) document.getElementById("runtime-version").textContent = body.version;
     }
   } catch { /* Keep the embedded product version. */ }
-  finally { checking = false; }
+  finally { checking = false; runtimeRefresh.removeAttribute("aria-busy"); }
 }
-document.getElementById("runtime-refresh").addEventListener("click",runtimeStatus);
+runtimeRefresh.addEventListener("click",runtimeStatus);
 runtimeStatus();
 const target = location.pathname === "/agent" ? "agent" : location.pathname === "/pref" ? "models" : null;
 if(target) navigate(nodes.find(node => node.dataset.domain === target));

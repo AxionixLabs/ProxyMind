@@ -292,7 +292,7 @@ function renderProviders() {
           <span class="synapse-identity"><strong title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</strong><small title="${escapeHtml(provider.model || "Model not configured")}">${escapeHtml(provider.model || "No model")}</small></span>
         </button>
         <span class="synapse-state" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
-        <button type="button" class="synapse-use" data-provider-action="activate" data-provider-id="${escapeHtml(provider.id)}" aria-label="Use ${escapeHtml(displayName)}" aria-pressed="${Boolean(provider.active)}" data-unavailable="${unavailable}" ${unavailable ? "disabled" : ""}>${provider.active ? "●" : "Use"}</button>
+        <button type="button" class="synapse-use" data-provider-action="activate" data-provider-id="${escapeHtml(provider.id)}" aria-label="${provider.active ? "Active" : "Use"} ${escapeHtml(displayName)}" aria-pressed="${Boolean(provider.active)}" data-unavailable="${unavailable}" ${unavailable ? "disabled" : ""}>${provider.active ? "●" : "Use"}</button>
         <span class="synapse-detail" title="${escapeHtml(endpointLabel(provider.base_url))}">${escapeHtml(meta.label)} · ${escapeHtml(routeLabel(provider.route))} · ${escapeHtml(provider.reasoning_effort || "medium")} · ${provider.api_key_configured ? "Key set" : "No key"}</span>`;
       if (action && row.isConnected) {
         const next = row.querySelector('[data-provider-action="'+action+'"]');

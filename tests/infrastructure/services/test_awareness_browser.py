@@ -262,12 +262,20 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
 
             hit_targets(page.locator(".thought-field"))
             hit_targets(page.locator(".runtime"))
+            runtime=page.locator("#runtime-refresh")
+            playwright.expect(runtime).not_to_have_attribute("aria-busy", "true")
+            with page.expect_request(lambda request: request.url.endswith("/ready")):
+                runtime.click()
+            playwright.expect(runtime).not_to_have_attribute("aria-busy", "true")
             hit_targets(page.locator(".coherence"))
             for domain in ("service","tools","agent","models"):
                 page.locator(f".thought-{domain}").click()
                 panel=page.locator(f"#{domain}")
                 playwright.expect(panel).to_be_visible()
                 hit_targets(panel)
+                hit_targets(page.locator(".runtime"))
+                hit_targets(page.locator(".coherence"))
+                assert panel.locator(".panel-body").evaluate("(node) => node.scrollWidth <= node.clientWidth + 1")
                 close=panel.locator("[data-close]")
                 box=close.bounding_box()
                 assert box["width"]>=44 and box["height"]>=44
