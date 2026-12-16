@@ -1,5 +1,6 @@
 import { showToast } from "./feedback.js";
 import { createConfirmation } from "./confirmation.js";
+import { configurationControls } from "./control-policy.js";
 const byId = (id) => document.getElementById(id);
 const ui = Object.freeze({
   saveButton: byId("save-pref"),
@@ -71,32 +72,38 @@ function setMessage(text, kind = "") {
 }
 
 function updateDirty() {
-  const toolsDirty = loaded && committedTools !== JSON.stringify(collectPref());
-  const serviceDirty = loaded && committedService !== JSON.stringify(collectServiceConfig());
+  const tools = collectPref(), service = collectServiceConfig();
+  const toolsDirty = loaded && committedTools !== JSON.stringify(tools);
+  const serviceDirty = loaded && committedService !== JSON.stringify(service);
   const dirty = toolsDirty || serviceDirty;
   const surface = byId("awareness");
   for(const [key,value] of Object.entries({dirty,toolsDirty,serviceDirty})){
     if(surface.dataset[key]!==String(value))surface.dataset[key]=String(value);
   }
+  // Optical state must reflect the actual visible draft, not the last saved snapshot.
+  for(const [key,value] of Object.entries({perfEngine:tools.hosted_tools.groups.perf_engine,sandboxCloud:tools.hosted_tools.groups.sandbox_cloud,serviceState:service.domain?"custom":"default"})){
+    if(surface.dataset[key]!==String(value))surface.dataset[key]=String(value);
+  }
   const validDomain = serviceDomainValid();
   if(surface.dataset.serviceInvalid!==String(!validDomain))surface.dataset.serviceInvalid = String(!validDomain);
-  const mode = !loaded ? "Checking" : !validDomain ? "Invalid HTTP(S) URL" : (collectServiceConfig().domain ? "Custom" : "Built-in") + (serviceDirty ? " · draft" : "");
+  const mode = !loaded ? "Checking" : !validDomain ? "Invalid HTTP(S) URL" : (service.domain ? "Custom" : "Built-in") + (serviceDirty ? " · draft" : "");
   if(byId("service-mode").textContent!==mode)byId("service-mode").textContent=mode;
   byId("service-domain").setAttribute("aria-invalid", String(!validDomain));
-  ui.saveButton.disabled = !dirty || pending || !ui.providerEditorView.hidden || !validDomain;
-  ui.reloadButton.disabled = pending || providerEditor.pending || !ui.providerEditorView.hidden;
   const editing = !ui.providerEditorView.hidden;
-  byId("add-provider").disabled = !loaded || pending || editing;
-  for (const control of [ui.providerSearch, ui.providerKindFilter, ui.providerStatusFilter]) {
-    control.disabled = editing || pending || !loaded;
+  const controls=configurationControls({loaded,pending,editing,providerPending:providerEditor.pending,dirty,validDomain});
+  ui.saveButton.disabled=!controls.save;
+  ui.reloadButton.disabled=!controls.reload;
+  for(const control of [byId("add-provider"),ui.providerSearch,ui.providerKindFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
+  for(const id of ["service-domain","hosted-tools-perf-engine","hosted-tools-sandbox-cloud"])byId(id).disabled=!controls.drafts;
+  for(const button of document.querySelectorAll("[data-clear-target]")){
+    button.disabled=button.closest("#provider-editor")?!controls.editor:!controls.drafts;
   }
-  for (const button of document.querySelectorAll("[data-clear-target]")) {
-    button.disabled = pending || !loaded;
+  for(const button of ui.providerGrid.querySelectorAll("[data-provider-action]"))button.disabled=!controls.browse;
+  for(const field of ui.providerForm.querySelectorAll("input, select")){
+    field.disabled=!controls.editor||(field===ui.providerId&&Boolean(providerEditor.id));
   }
-  for (const id of ["service-domain", "hosted-tools-perf-engine", "hosted-tools-sandbox-cloud"]) byId(id).disabled = !loaded || pending;
-  for (const button of ui.providerGrid.querySelectorAll("[data-provider-action]")) {
-    button.disabled = pending || editing || !loaded;
-  }
+  for(const button of [ui.saveProviderButton,ui.deleteProviderButton,ui.cancelProviderEditorButton])button.disabled=!controls.editor;
+
 }
 
 function setBusy(busy) {
@@ -110,16 +117,11 @@ export function providerWritePending() { return providerEditor.pending; }
 
 function setProviderPending(busy, action = "save") {
   providerEditor.pending = busy;
-  ui.saveProviderButton.disabled = busy;
   ui.saveProviderButton.setAttribute("aria-busy", busy ? "true" : "false");
   ui.saveProviderButton.textContent = busy && action === "save" ? "Saving..." : "Save Provider";
-  ui.deleteProviderButton.disabled = busy;
   ui.deleteProviderButton.textContent = busy && action === "delete" ? "Deleting..." : "Delete";
   byId("awareness").dispatchEvent(new Event("provider-write-change"));
-  ui.cancelProviderEditorButton.disabled = busy;
-  for (const field of ui.providerForm.querySelectorAll("input, select")) {
-    field.disabled = busy || (field === ui.providerId && Boolean(providerEditor.id));
-  }
+  updateDirty();
 }
 
 function resetProviderEditor() {
@@ -324,8 +326,6 @@ function applyPref(data, preserveTools = false) {
   if (surface.dataset.activeProvider !== (active?.id || "")) surface.dataset.activeProvider = active?.id || "";
   byId("active-model").textContent = active?.model || active?.name || "Mind";
   const hostedTools = hostedToolsConfig(data);
-  surface.dataset.perfEngine = String(hostedTools.groups.perf_engine);
-  surface.dataset.sandboxCloud = String(hostedTools.groups.sandbox_cloud);
 
   if (!preserveDraft) {
     setCheckboxValue("hosted-tools-perf-engine", hostedTools.groups.perf_engine);
@@ -341,7 +341,6 @@ function applyPref(data, preserveTools = false) {
 function applyServiceConfig(data) {
   fieldValue("service-domain", data.domain || "");
   committedService = JSON.stringify(collectServiceConfig());
-  byId("awareness").dataset.serviceState = data.domain ? "custom" : "default";
   updateDirty();
   syncFieldStates();
 }
@@ -383,7 +382,7 @@ function populateProviderFilters() {
   const current = ui.providerKindFilter.value;
   const kinds = Array.isArray(prefState.provider_kinds) ? prefState.provider_kinds : [];
   ui.providerKindFilter.innerHTML = [
-    `<option value="">All provider types</option>`,
+    `<option value="">All types</option>`,
     ...kinds.map((item) => `<option value="${escapeHtml(item.value)}">${escapeHtml(item.label)}</option>`),
   ].join("");
   ui.providerKindFilter.value = kinds.some((item) => item.value === current) ? current : "";
@@ -455,9 +454,8 @@ function openProviderEditor(providerId = "") {
   syncApiKeyInputState();
 }
 
-function finishProviderEditor(restoreFocus = true) {
+function finishProviderEditor(restoreFocus = true, focusId = providerEditor.id) {
   if (ui.providerEditorView.hidden) return;
-  const editedId = providerEditor.id;
   const previous = editorAnchor;
   ui.providerEditorView.inert = true;
   ui.providerEditorView.hidden = true;
@@ -474,7 +472,8 @@ function finishProviderEditor(restoreFocus = true) {
     // Restore focus after mutation lock is released.
     queueMicrotask(() => {
       if (!ui.providerEditorView.hidden || byId("models").hidden || byId("models").inert) return;
-      (providerRows.get(editedId)?.querySelector(".provider-synapse") || byId("add-provider")).focus({preventScroll:true});
+      const target=providerRows.get(focusId)?.querySelector(".provider-synapse") || byId("add-provider");
+      if(!target.disabled)target.focus({preventScroll:true});
     });
   }
 }
@@ -548,7 +547,7 @@ async function requestData(url, options = {}, fallbackMessage = "Request failed.
 
 async function saveProvider(event) {
   event.preventDefault();
-  if (pending || providerEditor.pending || !loaded) return;
+  if (pending || providerEditor.pending || !loaded || ui.providerEditorView.hidden || confirmation.pending) return;
   const data = collectProvider();
   const creating = !providerEditor.id;
   const url = creating ? "/api/pref/providers" : `/api/pref/providers/${encodeURIComponent(providerEditor.id)}`;
@@ -560,7 +559,7 @@ async function saveProvider(event) {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify(data)
     });
-    finishProviderEditor();
+    finishProviderEditor(true,data.id);
     setMessage("Provider Profile saved.", "ok");
     showToast("Provider Saved", `${data.name || data.id} saved.`, "ok");
   } catch (error) {
@@ -573,7 +572,8 @@ async function saveProvider(event) {
 }
 
 async function activateProvider(providerId) {
-  if (pending || !loaded) return;
+  if (pending || !loaded || !ui.providerEditorView.hidden) return;
+  const hadFocus=providerRows.get(providerId)?.contains(document.activeElement);
   setBusy(true);
   try {
     await providerRequest("/api/pref/active-provider", {
@@ -586,7 +586,13 @@ async function activateProvider(providerId) {
   } catch (error) {
     setMessage(error.message || "Unable to select Provider.", "err");
     showToast("Selection Failed", error.message || "Unable to select Provider.", "err");
-  } finally { setBusy(false); }
+  } finally {
+    setBusy(false);
+    if(hadFocus&&!byId("models").hidden&&!byId("models").inert&&ui.providerEditorView.hidden&&
+      (document.activeElement===document.body||providerRows.get(providerId)?.contains(document.activeElement))){
+      (providerRows.get(providerId)?.querySelector(".provider-synapse")||byId("add-provider")).focus({preventScroll:true});
+    }
+  }
 }
 
 async function deleteProvider() {
@@ -720,7 +726,7 @@ ui.providerForm.addEventListener("invalid", (event) => {
   const disclosure = event.target.closest("details");
   if (disclosure) disclosure.open = true;
   const label = event.target.labels?.[0]?.textContent?.trim() || "Required field";
-  showToast("Check Provider", `${label} needs a value before saving.`, "err");
+  showToast("Check Provider", `${label}: ${event.target.validationMessage}`, "err");
 }, true);
 ui.providerKind.addEventListener("change", () => populateProviderRoutes());
 ui.providerName.addEventListener("input", (event) => {
@@ -757,7 +763,7 @@ ui.providerApiKey.addEventListener("input", (event) => {
 document.querySelectorAll("[data-clear-target]").forEach((button) => {
   button.addEventListener("click", () => {
     const input = byId(button.dataset.clearTarget || "");
-    if (!input) return;
+    if (!input || input.disabled || button.disabled) return;
     input.value = "";
     if (input === ui.providerApiKey) {
       providerEditor.apiKeyMaskActive = false;
@@ -781,8 +787,7 @@ document.querySelectorAll(".field input, .pair-item input").forEach((input) => {
   input.addEventListener("blur", () => syncFieldState(input));
 });
 for (const id of ["service-domain", "hosted-tools-perf-engine", "hosted-tools-sandbox-cloud"]) {
-  byId(id).addEventListener("input", updateDirty);
-  byId(id).addEventListener("change", updateDirty);
+  byId(id).addEventListener(id==="service-domain"?"input":"change", updateDirty);
 }
 for (const id of ["provider-context-window", "provider-compact-limit"]) byId(id).addEventListener("input", syncCapacitySummary);
 syncFieldStates();

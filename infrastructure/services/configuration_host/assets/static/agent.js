@@ -22,8 +22,19 @@ function setState(state) {
   if ($("status-detail").textContent !== detail) $("status-detail").textContent = detail;
 }
 function disableWeb() {
-  const link = $("open-web");
-  link.removeAttribute("href"); link.setAttribute("aria-disabled","true"); link.tabIndex=-1;
+  syncWeb(null);
+}
+function syncWeb(url){
+  const link=$("open-web");
+  if(url){
+    if(link.getAttribute("href")!==url.href)link.href=url.href;
+    if(link.getAttribute("aria-disabled")!=="false")link.setAttribute("aria-disabled","false");
+    if(link.tabIndex!==0)link.tabIndex=0;
+  }else{
+    if(link.hasAttribute("href"))link.removeAttribute("href");
+    if(link.getAttribute("aria-disabled")!=="true")link.setAttribute("aria-disabled","true");
+    if(link.tabIndex!==-1)link.tabIndex=-1;
+  }
 }
 function conceal() {
   $("credential").type="password"; $("reveal-label").textContent="显示";
@@ -56,11 +67,9 @@ function render(data) {
   $("step-key").classList.toggle("done",Boolean(credential));
   const url=validWeb(data.web_url);
   $("step-web").classList.toggle("done",Boolean(credential&&url));
-  disableWeb();
+  syncWeb(credential&&url?url:null);
   $("service-address").textContent=url?url.host:"等待 Web 入口";
-  if(credential&&url){
-    const link=$("open-web");link.href=url.href;link.setAttribute("aria-disabled","false");link.tabIndex=0;
-  }else if(credential)$("status-detail").textContent="密钥已获取，等待 Web 入口";
+  if(credential&&!url)$("status-detail").textContent="密钥已获取，等待 Web 入口";
 }
 async function readAccess() {
   const response=await fetch("/api/agent",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(8000)});
@@ -93,7 +102,7 @@ $("reveal").onclick=()=>{
   $("credential").type="text";$("reveal-label").textContent="隐藏";
   $("reveal").setAttribute("aria-label","隐藏 API Key");$("reveal").setAttribute("aria-pressed","true");
 };
-$("copy-key").onclick=()=>copy(credential,"",true);
+$("copy-key").onclick=()=>{if(visible()&&credential)copy(credential,"",true);};
 for(const button of document.querySelectorAll("[data-copy]"))button.onclick=()=>copy(button.dataset.copy,"Run it in Mind.");
 $("refresh").onclick=()=>refresh(true);
 $("auto-refresh").onchange=()=>{if($("auto-refresh").checked)refresh();};

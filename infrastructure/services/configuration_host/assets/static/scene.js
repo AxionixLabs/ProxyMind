@@ -350,7 +350,7 @@ export function createScene(root,nodes) {
     awake=state.awake;
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
     // Direct domain routes are already awake; no hidden optical endpoints.
-    if(selected&&!wasAwake)growth=1;
+    if(selected)growth=1;
     // The responsive layout can change synchronously with navigation.
     // Clear the old projected translation before measuring its new geometry.
     coreOffset=zero();core.style.removeProperty("translate");

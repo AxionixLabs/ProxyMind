@@ -21,17 +21,17 @@ select option{background:#132724;color:var(--ink)}
 .awareness[data-phase=focused] :is(.thought-mark,.core-mark)::before{inset:16px}
 .awareness[data-phase=focused] .core #active-model{top:calc(50% + 25px);max-width:100%;font-size:10px}
 .awareness[data-phase=focused] .thought[aria-expanded=true] span:last-child{font-weight:600}
-.mind-branch{position:relative;z-index:var(--layer-branch);grid-column:1;grid-row:2;align-self:stretch;justify-self:center;width:min(100%,var(--branch-width,660px));min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:flex-start;padding:4px 3px 12px;pointer-events:auto;isolation:isolate;background:transparent}
+.mind-branch{position:relative;z-index:var(--layer-branch);grid-column:1;grid-row:2;align-self:stretch;justify-self:center;width:min(100%,var(--branch-width,660px));min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:flex-start;padding:4px 3px 12px;pointer-events:none;isolation:isolate;background:transparent}
 #service{--branch-width:540px}
 #tools{--branch-width:480px}
 #agent{--branch-width:580px}
 .mind-branch:not([hidden]){animation:branch-arrive .38s ease both}
 @keyframes branch-arrive{from{opacity:.12}to{opacity:1}}
-.branch-heading{display:flex;align-items:center;flex:none;min-height:32px;margin-bottom:8px;outline-offset:1px}
+.branch-heading{pointer-events:auto;display:flex;align-items:center;flex:none;min-height:32px;margin-bottom:8px;outline-offset:1px}
 .branch-heading h2{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:14px;letter-spacing:.025em;font-weight:500;color:var(--muted)}
 .branch-heading h2::before{content:"";width:5px;height:5px;align-self:center;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
 .branch-heading h2 small{font-weight:400;letter-spacing:0}
-.branch-content{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:4px 5px 8px;scrollbar-width:thin;scrollbar-color:#4c998955 transparent;scroll-padding-block:10px;flex:0 1 auto}
+.branch-content{pointer-events:auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:4px 5px 8px;scrollbar-width:thin;scrollbar-color:#4c998955 transparent;scroll-padding-block:10px;flex:0 1 auto}
 .branch-content :is(button,input,select,summary){scroll-margin-block:8px}
 .mind-branch p{color:var(--muted);font-size:12px;margin:8px 0}
 .mind-branch .field{margin-bottom:15px}

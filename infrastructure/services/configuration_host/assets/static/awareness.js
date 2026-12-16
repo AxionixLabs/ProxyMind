@@ -57,14 +57,15 @@ root.addEventListener("provider-write-change",syncNavigationLock);
 const isBlank=target=>!target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
 let outsideStart=null;
 root.addEventListener("pointerdown",event=>{
+  if(!event.isPrimary)return;
   const state=navigation.snapshot();
-  outsideStart=state.awake&&event.isPrimary&&event.button===0&&isBlank(event.target)
+  outsideStart=state.awake&&event.button===0&&isBlank(event.target)
     ? {state:state.state,id:event.pointerId,x:event.clientX,y:event.clientY,moved:false}:null;
 });
 root.addEventListener("pointermove",event=>{
   if(outsideStart?.id===event.pointerId&&Math.hypot(event.clientX-outsideStart.x,event.clientY-outsideStart.y)>=10)outsideStart.moved=true;
 },{passive:true});
-root.addEventListener("pointercancel",()=>{outsideStart=null;});
+root.addEventListener("pointercancel",event=>{if(outsideStart?.id===event.pointerId)outsideStart=null;});
 window.addEventListener("blur",()=>{outsideStart=null;});
 root.addEventListener("pointerleave",()=>{outsideStart=null;});
 root.addEventListener("click",event=>{
