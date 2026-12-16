@@ -123,12 +123,38 @@ export function scenePixelRatio(width,height,dpr=1){
 export function sceneInterval({moving=false,gesturing=false,active=false,focused=false}={}){
   return moving?16:gesturing?24:active?32:focused?66:83;
 }
+// A continuously varying organic rhythm, advanced only by the scene clock.
+// Smooth segment integration keeps the optical timeline independent of frame cadence.
+export function createLivingRhythm(random=Math.random){
+  const rand=()=>clamp(random(),0,.999999);
+  const profile=()=>({rate:.76+rand()*.44,breath:rand()*2-1});
+  let from={rate:1,breath:0},to=profile(),duration=5000+rand()*7000,age=0,time=0,arousal=0;
+  const integral=u=>u*u*u-.5*u*u*u*u;
+  function sample(elapsed,activity=0){
+    const dt=clamp(elapsed,0,100),target=clamp(activity,0,1);
+    arousal=lerp(arousal,target,1-Math.exp(-dt/(target>arousal?380:2400)));
+    let remaining=dt;
+    while(remaining>0){
+      const step=Math.min(remaining,duration-age),a=age/duration,b=(age+step)/duration;
+      time+=(from.rate*step+(to.rate-from.rate)*duration*(integral(b)-integral(a)))/1000;
+      age+=step;remaining-=step;
+      if(age>=duration){
+        from=to;to=profile();duration=5000+rand()*7000;age=0;
+      }
+    }
+    const u=easedGrowth(age/duration);
+    return {time,rate:lerp(from.rate,to.rate,u),breath:lerp(from.breath,to.breath,u),arousal};
+  }
+  return {sample};
+}
 // A single bounded body supplies the shell, internal illumination and loading
 // trajectory. Its optical deformation never changes the native hit target.
-export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=0,tilt={x:0,y:0},markRadius=Infinity}){
+export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=0,tilt={x:0,y:0},markRadius=Infinity,rhythm=null}){
   const f=clamp(focus,0,1),p=clamp(pressure,0,1),k=clamp(compact,0,1);
   const size=clamp(scale,.62,1.25);
-  const r=Math.min((33-11*k)*size,Math.max(1,markRadius)*.80)*(1+.035*Math.sin(time*1.15)+.055*f-.14*p);
+  const breathing=rhythm?clamp(rhythm.breath,-1,1):Math.sin(time*1.15);
+  const vitality=rhythm?clamp(rhythm.arousal,0,1):0;
+  const r=Math.min((33-11*k)*size,Math.max(1,markRadius)*.80)*(1+.035*breathing+.025*vitality+.055*f-.14*p);
   const rx=r*(1+.075*p),ry=r*(.91-.075*p);
   const direction={x:clamp(tilt.x,-1,1),y:clamp(tilt.y,-1,1)};
   const highlight=point(center.x+rx*(-.26+.11*direction.x),center.y+ry*(-.34+.11*direction.y));
@@ -138,7 +164,7 @@ export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=
     const ripple=1+.045*Math.sin(3*a+time*.68)+.025*Math.cos(5*a-time*.46);
     return point(center.x+Math.cos(a)*rx*ripple,center.y+Math.sin(a)*ry*ripple);
   });
-  return {center,rx,ry,highlight,nucleus,shell,halo:rx*2.65,energy:.74+.13*f+.11*p};
+  return {center,rx,ry,highlight,nucleus,shell,halo:rx*2.65,energy:.74+.13*f+.11*p+.015*vitality};
 }
 export function drawPearl(ctx,body,colors,dirty=false){
   const {center,rx,ry,highlight,nucleus,shell,halo,energy}=body;
@@ -194,7 +220,7 @@ export function createScene(root,nodes,isBlank) {
   if(!ctx){root.dataset.oceanRenderer="css";return {captureLayout(){return null;},setNavigation(){}};}
   const style=getComputedStyle(root);
   const optics=Object.fromEntries(["models","service","tools","agent","online","fault","danger","draft","ring","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
-  const tide=createTide(),input=createTidalInput(),life=createOceanLife();
+  const tide=createTide(),input=createTidalInput(),life=createOceanLife(),rhythm=createLivingRhythm();
   let ocean;
   // Context restoration and loss invalidate only the optical layer.
   ocean=createOcean(document.getElementById("ocean"),root,optics,()=>{if(ocean)invalidateOptics();});
@@ -206,7 +232,7 @@ export function createScene(root,nodes,isBlank) {
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, awake=false;
   let focusRegion=point(0,0),focusTarget=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
-  let sceneTime=0,layoutMotion=null,coreOffset=point(0,0),coreMarkRadius=48;
+  let layoutMotion=null,coreOffset=point(0,0),coreMarkRadius=48;
   const zero=()=>point(0,0);
   const highlighted=node=>hover===node||keyboardFocus===node;
   let gestureActive=false,pressOwner=null,pressId=null,geometryDirty=false,materialAngle=null;
@@ -306,12 +332,13 @@ export function createScene(root,nodes,isBlank) {
     const frameElapsed=lastDraw?clamp(now-lastDraw,0,100):0;
     const dt=lastDraw?clamp(frameElapsed/16.7,0,5):1;
     lastDraw=now;
-    if(!reduced.matches)sceneTime+=frameElapsed;
-    const t=reduced.matches?0:sceneTime/1000;
     growth=reduced.matches?Number(awake):branchGrowth(growth,awake,frameElapsed);
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
     const gesture=input.sample(now,frameElapsed);
     const {pointer,presence}=gesture;
+    const activity=Math.max(gesture.charge,Math.min(1,Math.hypot(gesture.motion.x,gesture.motion.y)*.7),root.dataset.configBusy==="true"?.65:0,now-activityAt<700?.22:0);
+    const livingRhythm=reduced.matches?{time:0,breath:0,arousal:0}:rhythm.sample(frameElapsed,activity);
+    const t=livingRhythm.time;
     gestureActive=gesture.charge>.02||Math.hypot(gesture.motion.x,gesture.motion.y)>.025;
     if(pressId===null&&gesture.charge<.01)pressOwner=null;
     focused=lerp(focused,selected?1:0,weight);
@@ -388,7 +415,7 @@ export function createScene(root,nodes,isBlank) {
     }
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
-    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,
+    const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,rhythm:livingRhythm,
       tilt:reduced.matches?zero():point(clamp((pointer.x-p.x)/Math.max(1,width*.5),-1,1)*presence,clamp((pointer.y-p.y)/Math.max(1,height*.5),-1,1)*presence)});
     drawPearl(ctx,pearl,optics,dirty);
     if(root.dataset.configBusy==="true"){

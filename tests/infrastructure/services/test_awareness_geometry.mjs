@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -562,4 +562,37 @@ test("compact pearl fits its mark and refraction hysteresis avoids boundary chur
   assert.equal(refractionAngle(field(8),center,150),160);
   assert.equal(refractionAngle(field(4),center,160),160);
   assert.equal(refractionAngle(field(2),center,160),150);
+});
+
+test("living rhythm integrates continuous bounded variation without frame cadence dependence",()=>{
+  const sequence=[.13,.82,.36,.61,.05,.93,.44,.27];
+  const source=()=>{let i=0;return()=>sequence[i++%sequence.length];};
+  const a=createLivingRhythm(source()),b=createLivingRhythm(source());
+  let previous=a.sample(0),varied=false;
+  for(let i=0;i<400;i++){
+    const x=a.sample(100,.7);
+    let y;
+    for(let j=0;j<5;j++)y=b.sample(20,.7);
+    assert.ok(Math.abs(x.time-y.time)<1e-8&&Math.abs(x.breath-y.breath)<1e-8);
+    assert.ok(Math.abs(x.arousal-y.arousal)<1e-8);
+    assert.ok(x.rate>=.76&&x.rate<=1.2&&Math.abs(x.breath)<=1);
+    assert.ok(x.time>previous.time&&x.time-previous.time<=.121);
+    assert.ok(Math.abs(x.breath-previous.breath)<.07);
+    if(Math.abs(x.rate-1)>.05)varied=true;
+    previous=x;
+  }
+  assert.ok(varied);
+  const held=a.sample(0,0);
+  assert.deepEqual(held,previous);
+  const initial=held.arousal;
+  for(let i=0;i<60;i++)previous=a.sample(100,0);
+  assert.ok(previous.arousal<initial*.1);
+});
+test("living breath influences the pearl without altering its native anchor",()=>{
+  const center={x:0,y:0},base={center,scale:1,markRadius:15,compact:1};
+  const quiet=pearlGeometry({...base,rhythm:{breath:-1,arousal:0}});
+  const active=pearlGeometry({...base,rhythm:{breath:1,arousal:1}});
+  assert.equal(active.center,center);
+  assert.ok(active.rx>quiet.rx&&active.energy>quiet.energy);
+  assert.ok(active.shell.every(p=>Math.hypot(p.x,p.y)<15));
 });
