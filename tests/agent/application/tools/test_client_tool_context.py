@@ -20,6 +20,7 @@ from agent.application.turns.context import (
     AgentContext,
     TurnContext,
 )
+from agent.domain.mcp_elicitation import McpInvocation
 from agent.domain.policies import preset_permissions
 
 
@@ -275,6 +276,13 @@ async def test_external_tool_does_not_receive_turn_context() -> None:
         read_timeout_seconds=None,
         progress_callback=None,
         meta={"server": "docs"},
+        invocation=McpInvocation(
+            session_id="sid_root",
+            turn_id="turn_child",
+            call_id="call_external",
+            agent_id="agent_child",
+            allow_elicitation=True,
+        ),
     )
 
 

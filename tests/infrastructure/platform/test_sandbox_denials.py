@@ -41,6 +41,14 @@ pytestmark = pytest.mark.runtime_p0
         (
             "windows-sidecar",
             "pwsh",
+            "[System.IO.File]::WriteAllText('C:\\中文 空格.txt', 'value')",
+            "ParentContainsErrorRecordException: 调用“WriteAllText”并传入“2”个参数时发生异常："
+            "“Access to the path 'C:\\中文 空格.txt' is denied.”",
+            "windows_powershell_path_access_denied",
+        ),
+        (
+            "windows-sidecar",
+            "pwsh",
             "$value = [System.IO.File] :: ReadAllText ('C:\\protected.txt')",
             'MethodInvocationException: Exception calling "ReadAllText" '
             'with "1" argument(s): "Access to the path \'C:\\protected.txt\' is denied."',

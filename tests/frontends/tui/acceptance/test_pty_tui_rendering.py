@@ -289,10 +289,13 @@ def test_continuous_handoffs_keep_one_animation_owner_in_real_tty(tmp_path: Path
                     terminal.resize(size)
                     deadline = time.monotonic() + 2.0
                     expected_geometry = [_expected_tui_width(size), size.rows]
-                    while _detail(_read_facts(facts_path), "settled_geometry") != expected_geometry:
-                        if time.monotonic() >= deadline:
-                            raise AssertionError(f"handoff resize did not settle at {width} columns")
+                    while time.monotonic() < deadline:
+                        facts = _wait_for_stage(facts_path, stage, timeout=deadline - time.monotonic())
+                        if _detail(facts, "settled_geometry") == expected_geometry:
+                            break
                         time.sleep(0.01)
+                    else:
+                        raise AssertionError(f"handoff resize did not settle at {width} columns")
                     terminal.wait_for_screen_text(expected)
             samples = []
             dot_styles = []

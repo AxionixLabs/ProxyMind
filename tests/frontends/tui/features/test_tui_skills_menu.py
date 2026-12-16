@@ -5,7 +5,11 @@ import asyncio
 import io
 import threading
 import time
-from unittest.mock import AsyncMock
+from functools import partial
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+)
 
 import pytest
 from prompt_toolkit.document import Document
@@ -469,7 +473,16 @@ def test_at_sigiled_skill_alias_switches_to_dollar_sigil(
     assert [completion.text for completion in completions] == ["$review "]
 
 
+@pytest.fixture
+def file_search_tools(monkeypatch: pytest.MonkeyPatch, file_search_path: str) -> None:
+    """仅为当前补全测试注入工具查找路径。"""
+    tools = Mock(wraps=file_search_module.shutil)
+    tools.which = partial(file_search_module.shutil.which, path=file_search_path)
+    monkeypatch.setattr(file_search_module, "shutil", tools)
+
+
 @pytest.mark.anyio
+@pytest.mark.usefixtures("file_search_tools")
 async def test_at_filesystem_search_filters_and_inserts_paths(
     tmp_path: Path,
 ) -> None:
@@ -532,6 +545,7 @@ async def test_at_filesystem_search_filters_and_inserts_paths(
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("file_search_tools")
 async def test_at_file_search_respects_ignore_boundaries(tmp_path: Path) -> None:
     """验证 Git 元数据被排除，同时保留可搜索的普通隐藏文件。"""
     (tmp_path / ".git" / "objects").mkdir(parents=True)
@@ -614,6 +628,7 @@ def test_at_file_search_does_not_scan_on_input_thread(
         search.close()
 
 
+@pytest.mark.usefixtures("file_search_tools")
 def test_at_file_search_rejects_stale_query_results(tmp_path: Path) -> None:
     """验证快速改写查询后旧快照不会覆盖最新结果。"""
     (tmp_path / ".git").mkdir()

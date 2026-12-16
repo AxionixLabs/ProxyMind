@@ -297,7 +297,7 @@ async def test_status_preserves_zero_tools_and_resets_verification_after_login_r
     await fixture.save()
     config = ConfigStore(tmp_path / "runtime.toml")
     settings = configured(fixture)
-    settings[fixture.target.config_key]["allow"] = []
+    settings[fixture.target.config_key]["enabled_tools"] = []
     config.update({("mcp_servers",): settings})
     runtime = ExternalMcpRuntime(McpRuntimeContext(
         ConfigSession(config, workspace=tmp_path), AsyncMock(), AsyncMock(), lambda operation: operation,

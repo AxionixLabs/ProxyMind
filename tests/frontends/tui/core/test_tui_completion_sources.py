@@ -593,17 +593,18 @@ def test_exact_slash_completion_keeps_native_menu_when_reapplied() -> None:
 
 
 @pytest.mark.parametrize(
-    ("terminal_rows", "expected_inset", "expected_footer"),
+    ("terminal_rows", "expected_inset", "expected_padding", "expected_footer"),
     (
-        (3, 1, 0),
-        (4, 1, 0),
-        (5, 1, 1),
-        (12, 1, 1),
+        (3, 0, 0, 1),
+        (4, 1, 1, 0),
+        (5, 1, 1, 1),
+        (12, 1, 1, 1),
     ),
 )
-def test_composer_budget_preserves_padding_before_optional_footer(
+def test_composer_budget_releases_padding_in_short_windows(
     terminal_rows: int,
     expected_inset: int,
+    expected_padding: int,
     expected_footer: int,
 ) -> None:
     runtime = TuiRuntime()
@@ -617,12 +618,9 @@ def test_composer_budget_preserves_padding_before_optional_footer(
         layout = pane_layout.composer
 
     assert pane_layout.outer_top_inset_height == expected_inset
-    assert layout.input_top_padding_height == 1
+    assert layout.input_top_padding_height == expected_padding
     assert layout.input_height == 1
-    assert layout.input_bottom_padding_height == 1
+    assert layout.input_bottom_padding_height == expected_padding
     assert layout.popup_height == 0
     assert layout.footer_height == expected_footer
-    if terminal_rows >= 4:
-        assert pane_layout.total_height <= terminal_rows
-    else:
-        assert pane_layout.total_height == 4
+    assert pane_layout.total_height <= terminal_rows

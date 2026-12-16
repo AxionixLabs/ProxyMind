@@ -14,11 +14,19 @@ _WINDOWS_PATH_DENIAL = re.compile(
     r"Move-Item|Copy-Item|New-Item):\s+Access to the path '.+' is denied\.$",
     re.IGNORECASE,
 )
-_WINDOWS_DOTNET_PATH_DENIAL = re.compile(
-    r'^(?:MethodInvocationException|ParentContainsErrorRecordException):\s+'
-    r'Exception calling "(?P<method>[A-Za-z_]\w*)" with "[0-9]+" argument\(s\):\s+'
-    r'"Access to the path \'[^\r\n]+\' is denied\."$',
-    re.IGNORECASE,
+_WINDOWS_DOTNET_PATH_DENIALS = (
+    re.compile(
+        r'^(?:MethodInvocationException|ParentContainsErrorRecordException):\s+'
+        r'Exception calling "(?P<method>[A-Za-z_]\w*)" with "[0-9]+" argument\(s\):\s+'
+        r'"Access to the path \'[^\r\n]+\' is denied\."$',
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r'^(?:MethodInvocationException|ParentContainsErrorRecordException):\s+'
+        r'调用“(?P<method>[A-Za-z_]\w*)”并传入“[0-9]+”个参数时发生异常：'
+        r'“Access to the path \'[^\r\n]+\' is denied\.”$',
+        re.IGNORECASE,
+    ),
 )
 _WINDOWS_DOTNET_CALL = re.compile(
     r"@'[ \t]*\r?\n[\s\S]*?\r?\n'@"
@@ -112,15 +120,20 @@ def _classify_windows_powershell(
         match = _WINDOWS_PATH_DENIAL.fullmatch(line)
         if match is not None:
             command_matches = _contains_command_token(command, match.group("command"))
-        elif dotnet_match := _WINDOWS_DOTNET_PATH_DENIAL.fullmatch(line):
+        else:
+            dotnet_match = next(
+                (result for pattern in _WINDOWS_DOTNET_PATH_DENIALS
+                 if (result := pattern.fullmatch(line))),
+                None,
+            )
+            if dotnet_match is None:
+                continue
             method = dotnet_match.group("method").casefold()
             # 字符串、注释和转义内容只消费文本，不提供静态调用证据。
             command_matches = any(
                 (call.group("method") or "").casefold() == method
                 for call in _WINDOWS_DOTNET_CALL.finditer(command)
             )
-        else:
-            continue
         if not command_matches:
             continue
         return SandboxDenialEvidence(

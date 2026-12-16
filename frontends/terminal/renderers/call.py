@@ -69,7 +69,8 @@ def render_call_snapshot(
         return StyledBlock(plain_text=f"{title}\n{detail}", spans=(
             TextSpan(title[:1], UNCONFIRMED_DOT_STYLE),
             TextSpan(title[1:2], TextStyle()),
-            TextSpan(title[2:], ACTION_TOOL_CALL_STYLE),
+            TextSpan(title[2:2 + len(action)], ACTION_TOOL_CALL_STYLE),
+            TextSpan(title[2 + len(action):], TextStyle()),
             TextSpan(f"\n{detail}", TextStyle(dim=True)),
         ))
     if isinstance(view, ToolStartView):

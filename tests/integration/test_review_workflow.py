@@ -882,9 +882,9 @@ async def test_review_interrupt_waits_for_cancelled_then_turn_terminal(
     assert result.status == "interrupted"
     assert [view.type for view in sink.views] == [
         "review.started",
+        "tui.interrupted",
         "review.finished",
         "review.cancelled",
-        "tui.interrupted",
     ]
     assert not runtime.execution_active
     assert not runtime.activity.active

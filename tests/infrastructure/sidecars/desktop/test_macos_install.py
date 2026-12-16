@@ -1,6 +1,8 @@
 import hashlib
 import io
+import os
 import plistlib
+import stat
 import struct
 import zipfile
 from pathlib import Path
@@ -18,6 +20,35 @@ from infrastructure.sidecars.assets import (
 )
 from infrastructure.sidecars.desktop.install import DesktopRuntimeInstaller
 from protocol.schema.runtime_manifest import RuntimeManifest
+
+
+@pytest.fixture(autouse=True)
+def macos_entry_permissions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows 不保存 Unix 执行位，按文件身份记录入口在发布前后的权限。"""
+    if os.name != "nt":
+        return
+
+    modes: dict[tuple[int, int], int] = {}
+    original_chmod = Path.chmod
+    original_stat = Path.stat
+
+    def chmod(path: Path, mode: int, *, follow_symlinks: bool = True) -> None:
+        """保留真实 chmod 的错误，并记录 Windows 无法还原的权限位。"""
+        original_chmod(path, mode, follow_symlinks=follow_symlinks)
+        if path.name == Path(MACOS_DESKTOP_EXECUTABLE).name:
+            info = original_stat(path, follow_symlinks=follow_symlinks)
+            modes[info.st_dev, info.st_ino] = stat.S_IMODE(mode)
+
+    def read_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        """仅为写过权限的入口补入记录的模式。"""
+        info = original_stat(path, follow_symlinks=follow_symlinks)
+        mode = modes.get((info.st_dev, info.st_ino))
+        if mode is None:
+            return info
+        return os.stat_result((stat.S_IFMT(info.st_mode) | mode, *info[1:]))
+
+    monkeypatch.setattr(Path, "chmod", chmod)
+    monkeypatch.setattr(Path, "stat", read_stat)
 
 
 def macos_archive(*, cpu: int = 0x0100000C, minimum: int = 0x000E0200, identifier: str = "com.axionixlabs.desktop-sidecar") -> bytes:

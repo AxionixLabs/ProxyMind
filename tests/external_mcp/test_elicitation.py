@@ -19,6 +19,7 @@ from tests.external_mcp.fixtures import (
     FixtureSpec,
     read_facts,
     remote_fixture,
+    wait_for_fact,
 )
 
 
@@ -51,6 +52,8 @@ async def test_real_sdk_elicitation_capabilities_identity_and_return_value(tmp_p
                 handler.request_elicitation.assert_not_awaited()
         finally:
             await group.close()
+        if transport != "stdio":
+            await wait_for_fact(spec.facts_path, "session.closed")
     facts = read_facts(spec.facts_path)
     assert any(item.event == ("elicitation.capable" if interactive else "elicitation.unsupported") for item in facts)
     assert len([item for item in facts if item.event == "tool.started"]) == 1

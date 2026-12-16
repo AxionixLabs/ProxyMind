@@ -50,7 +50,10 @@ from agent.application.views import (
     ApprovalReviewView,
     ApprovalView,
     FailureView,
+    GenericToolResultView,
     HookRunView,
+    RunCompletedView,
+    RunStartedView,
 )
 from infrastructure.mcp import tool_runtime
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
@@ -2080,7 +2083,9 @@ async def test_declined_tool_closes_without_interrupting_turn(monkeypatch) -> No
         if isinstance(item, ApprovalView)
     ]
     assert [view.decision for view in approval_views] == ["decline"]
-    assert len(host.output_session.presentation.items) == 3
+    assert [type(item) for item in host.output_session.presentation.items] == [
+        RunStartedView, ApprovalView, GenericToolResultView, RunCompletedView,
+    ]
 
 
 @pytest.mark.anyio
@@ -2197,7 +2202,9 @@ async def test_cancelled_approval_drains_interrupted_turn_settlement(
         if isinstance(item, ApprovalView)
     ]
     assert [view.decision for view in approval_views] == ["cancel"]
-    assert len(host.output_session.presentation.items) == 2
+    assert [type(item) for item in host.output_session.presentation.items] == [
+        RunStartedView, ApprovalView, GenericToolResultView,
+    ]
     assert len(input_events) == 1
     assert input_events[0].type == "turn.completed"
     assert input_events[0].status == "interrupted"

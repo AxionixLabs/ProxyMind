@@ -278,7 +278,10 @@ async def test_turn_and_subscription_scopes_freeze_catalog_and_hold_gate(control
         task = asyncio.create_task(subscription.execute(
             SimpleNamespace(history_workspace=str(config.workspace)), client, SimpleNamespace(),
             SimpleNamespace(session_id="subscription"),
-            AgentForwardRequest(message_id="message", call_id="call", cid="conversation", sid="session", payload={"message": "inspect"}),
+            AgentForwardRequest(
+                message_id="message", call_id="call", cid="conversation", sid="session",
+                payload={"message": "inspect", "session_mode": "create", "turn_id": execution.context.turn_id},
+            ),
         ))
     else:
         task = asyncio.create_task(run_bound())

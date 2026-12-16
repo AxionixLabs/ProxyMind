@@ -660,11 +660,15 @@ class TuiActivity(object):
     def _wait_block(self, phase: float) -> FragmentBlock:
         """按当前连接状态生成等待帧。"""
         if self._turn_surface_indicator in {"tool", "computer"}:
-            title = self._turn_surface_title if self._turn_surface_indicator == "tool" else "Using computer"
+            if self._turn_surface_indicator == "computer":
+                title = ((prompt_style(ACTION_TOOL_CALL_STYLE), "Using computer"),)
+            else:
+                action, separator, name = self._turn_surface_title.partition(" ")
+                title = ((prompt_style(ACTION_TOOL_CALL_STYLE), action), ("", separator + name))
             return FragmentBlock((
                 self.breathing_indicator(),
                 ("", " "),
-                (prompt_style(ACTION_TOOL_CALL_STYLE), title),
+                *title,
             ))
         if self._turn_surface_indicator == "compacting":
             return _compaction_progress_block(

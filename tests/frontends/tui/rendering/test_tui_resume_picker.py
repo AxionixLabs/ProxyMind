@@ -414,7 +414,7 @@ def test_resume_picker_all_visible_states_fit_codex_widths(width: int) -> None:
 @pytest.mark.parametrize(
     ("background", "selected_bg", "zebra_bg", "title", "marker"),
     (
-        ((0, 0, 0), "1F1F1F", "0E0E0E", "ansicyan", "ansicyan"),
+        ((0, 0, 0), "1F1F1F", "0E0E0E", "7DE0CD", "7DE0CD"),
         ((255, 255, 255), "E0E0E0", "F5F5F5", "005F87", "005F87"),
     ),
 )
