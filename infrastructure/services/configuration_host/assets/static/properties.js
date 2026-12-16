@@ -58,7 +58,9 @@ export function createProperties(root){
     const {field,editor}=entry;
     const options=[...field.options];
     const signature=JSON.stringify(options.map(o=>[o.value,o.textContent,o.disabled]));
-    if(editor.dataset.signature!==signature){
+    const previousFocus=editor.contains(document.activeElement)?document.activeElement.dataset.value:null;
+    const changed=editor.dataset.signature!==signature;
+    if(changed){
       editor.dataset.signature=signature;
       editor.replaceChildren(...options.map((option,i)=>{
         const button=document.createElement("button");
@@ -82,8 +84,10 @@ export function createProperties(root){
       button.setAttribute("aria-checked",String(options[i].selected));
     });
     const available=[...editor.children].filter(button=>!button.disabled);
-    const tab=available.find(button=>button.getAttribute("aria-checked")==="true")||available[0];
+    const tab=(previousFocus!==null&&available.find(button=>button.dataset.value===previousFocus))||
+      available.find(button=>button.getAttribute("aria-checked")==="true")||available[0];
     for(const button of editor.children)button.tabIndex=button===tab?0:-1;
+    if(changed&&previousFocus!==null&&active===entry)tab?.focus({preventScroll:true});
   }
   function open(id,focus=true){
     const entry=entries.get(id);
@@ -184,10 +188,11 @@ export function createProperties(root){
   // replace the active property itself; outside clicks retire only the
   // entry that was active when the click started.
   let pressed=null;
-  root.addEventListener("pointerdown",()=>{pressed=active;},true);
-  root.addEventListener("pointercancel",()=>{pressed=null;},true);
+  root.addEventListener("pointerdown",event=>{if(event.isPrimary)pressed=event.button===0?active:null;},true);
+  root.addEventListener("pointercancel",event=>{if(event.isPrimary)pressed=null;},true);
+  window.addEventListener("blur",()=>{pressed=null;});
   root.addEventListener("click",event=>{
-    const previous=pressed;pressed=null;
+    const previous=event.detail>0?pressed:null;pressed=null;
     if(previous&&active===previous&&!previous.host.contains(event.target)&&
       !event.target.closest("#service-custom"))close();
   });

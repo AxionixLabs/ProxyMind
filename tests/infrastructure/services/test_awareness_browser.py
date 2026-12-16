@@ -1190,3 +1190,42 @@ def test_living_properties_spatial_composition(awareness_url,width,height):
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_living_property_morphology_preserves_text_row_geometry(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
+            page.locator("#add-provider").click()
+            open_group(page,"inference")
+            model=page.locator('[data-property-id="provider-model"]')
+            route=page.locator('[data-property-id="provider-route"]')
+            effort=page.locator('[data-property-id="provider-effort"]')
+            before=[node.bounding_box() for node in (model,route,effort)]
+            open_property(page,"provider-model")
+            playwright.expect(page.locator("#provider-model")).to_be_focused()
+            playwright.expect(page.locator("#provider-model-trigger")).to_be_hidden()
+            after=[node.bounding_box() for node in (model,route,effort)]
+            for a,b in zip(before,after):
+                assert all(abs(a[key]-b[key])<=1 for key in ("x","y","width","height"))
+            page.locator("#provider-model").fill("continuity-model")
+            page.keyboard.press("Escape")
+            playwright.expect(page.locator("#provider-model-trigger")).to_be_focused()
+            playwright.expect(page.locator("#provider-model-trigger")).to_contain_text("continuity-model")
+            open_property(page,"provider-effort")
+            playwright.expect(page.locator("#provider-effort-trigger")).to_be_hidden()
+            assert page.locator(".property-editor:not([hidden])").count()==1
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")
+            playwright.expect(page.locator("#provider-effort-trigger")).to_be_focused()
+            assert page.locator("#provider-effort").input_value()=="xhigh"
+            assert page.locator(".property-editor:not([hidden])").count()==0
+            assert page.locator("#provider-editor-body").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+        finally:
+            browser.close()

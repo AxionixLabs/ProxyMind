@@ -237,26 +237,25 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 .property-domain small{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 .property-domain[aria-expanded=true]{color:var(--ink)}
 .property-domain[aria-expanded=true] i{background:var(--accent);box-shadow:0 0 10px var(--accent)}
-.property-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px;align-items:start;animation:property-arrive var(--motion-fast) var(--motion-ease) both}
-@keyframes property-arrive{from{opacity:.5;translate:0 3px}to{opacity:1;translate:0 0}}
-.living-property{min-width:0;position:relative}
+.property-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;align-items:start;animation:property-arrive var(--motion-fast) var(--motion-ease) both}
+@keyframes property-arrive{from{opacity:.62}to{opacity:1}}
+.living-property{--property-label-width:clamp(82px,30%,136px);--property-gap:8px;min-width:0;min-height:48px;position:relative;display:grid;align-items:center}
 .living-property .property-native-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
-.property-trigger{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 9px;grid-template-rows:auto auto;align-content:center;width:100%;min-height:52px;text-align:left;gap:3px 5px;padding:4px 2px 6px}
-.property-trigger::after{content:"";position:absolute;bottom:0;left:0;right:0;height:1px;background:var(--seam)}
-.property-label{grid-column:1/-1;font-size:var(--text-meta);line-height:var(--line-meta);color:var(--muted)}
+.property-trigger{position:relative;display:grid;grid-template-columns:var(--property-label-width) minmax(0,1fr) 9px;align-items:center;width:100%;min-height:48px;text-align:left;gap:var(--property-gap);padding:0}
+.living-property::after{content:"";position:absolute;bottom:0;left:calc(var(--property-label-width) + var(--property-gap));right:0;height:1px;background:var(--seam);pointer-events:none;transition:background-color var(--motion-fast),box-shadow var(--motion-fast)}
+.property-label{min-width:0;font-size:var(--text-label);line-height:var(--line-meta);color:var(--muted);overflow-wrap:anywhere}
 .property-value{color:var(--ink);font-size:var(--text-main);line-height:var(--line-main);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .property-mark{width:5px;height:5px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(-45deg);align-self:center}
-.living-property[data-active] .property-trigger::after{background:var(--material-focus)}
-.living-property[data-active] .property-mark{transform:rotate(45deg)}
+.living-property[data-active]::after{background:var(--material-focus);box-shadow:0 0 6px rgba(var(--material-rgb),.25)}
 .living-property[data-invalid] .property-value{color:var(--danger)}
-.property-editor{min-width:0;padding-top:3px;animation:property-arrive var(--motion-fast) var(--motion-ease) both}
-.property-editor input:not([type=checkbox]){background:transparent;box-shadow:none;border:0;border-bottom:1px solid var(--material-focus);border-radius:0;padding-inline:2px}
-.property-editor input:not([type=checkbox]):focus{background:transparent;box-shadow:none;border-bottom-color:var(--accent)}
-.property-editor input[aria-invalid=true]:focus{border-bottom-color:var(--danger)}
+.property-editor{min-width:0;align-self:center;animation:property-arrive var(--motion-fast) var(--motion-ease) both}
+.property-editor input:not([type=checkbox]){background:transparent;box-shadow:none;border:0;border-radius:0;padding:5px 2px;min-height:44px}
+.property-editor input:not([type=checkbox]):focus{background:transparent;box-shadow:none}
+.property-editor input[aria-invalid=true]:focus{border-bottom:1px solid var(--danger)}
 .property-editor .clearable-input input{padding-inline-end:44px}
 .property-editor .field-clear-button{color:var(--muted)}
-.property-options{display:flex;flex-wrap:wrap;gap:2px 8px}
-.property-option{flex:1 1 auto;position:relative;min-height:44px;padding:6px 7px;font-size:var(--text-label);text-align:center;overflow-wrap:anywhere}
+.property-options{display:flex;flex-wrap:wrap;gap:0 4px;align-items:center}
+.property-option{flex:1 1 auto;position:relative;min-height:44px;padding:4px 6px;font-size:var(--text-label);text-align:center;overflow-wrap:anywhere}
 .property-option::after{content:"";position:absolute;bottom:5px;left:10px;right:10px;height:1px;background:var(--seam)}
 .property-option[aria-checked=true]{color:var(--ink)}
 .property-option[aria-checked=true]::after{background:var(--accent);box-shadow:0 0 7px rgba(var(--material-rgb),.4)}
@@ -267,10 +266,8 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 .provider-editor-form .editor-actions{margin-top:4px;padding-top:4px;gap:6px;border-top:1px solid var(--seam)}
 .provider-editor-form .editor-actions-end{flex:none}
 .perception-field{align-items:center}
-.perception-field .property-trigger{min-height:52px}
 .perception-field #service-mode{position:static;width:auto;height:auto;clip-path:none}
-.perception-field .property-native-label:has(#service-mode){display:none}
-.perception-field .living-property[data-invalid] .property-trigger::after{background:var(--danger)}
+.living-property[data-invalid]::after{background:var(--danger)}
 /* The two capacity controls use the same native switches as before, but no
    rectangular hover surface. Optical continuity expresses enabled state. */
 .capability{border-radius:0;border-bottom:0;background:transparent;min-height:52px;padding:4px 5px}
@@ -279,9 +276,9 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 #agent :is(#reveal,.copy-control){background:transparent;border:0;box-shadow:none;color:var(--muted)}
 #agent :is(#reveal,.copy-control):not(:disabled):is(:hover,:focus-visible){color:var(--accent)}
 #agent .connection-help summary:is(:hover,:active,:focus-visible){background:transparent;background-image:none;color:var(--ink)}
-@media(max-width:620px){.property-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.property-domains{gap:4px}.property-domain{font-size:11px}.property-domain small{font-size:10px}}
-@media(max-width:350px){.property-grid{grid-template-columns:minmax(0,1fr)}.property-domain{font-size:10px}.provider-editor-form .editor-actions button{padding-inline:9px}}
-@media(forced-colors:active){.property-trigger::after,.property-option::after{background:ButtonText}.property-option[aria-checked=true]{outline:1px solid Highlight}.property-editor input:not([type=checkbox]){border-bottom:1px solid ButtonText}}
+@media(max-width:620px){.property-domain{font-size:11px}.property-domain small{font-size:10px}.living-property{--property-gap:6px}}
+@media(max-width:350px){.property-domain{font-size:10px}.provider-editor-form .editor-actions button{padding-inline:9px}}
+@media(forced-colors:active){.living-property::after,.property-option::after{background:ButtonText}.living-property[data-active]::after{background:Highlight}.property-option[aria-checked=true]{outline:1px solid Highlight}.property-editor input:not([type=checkbox]){border-bottom:1px solid ButtonText}}
 
 /* Domain instruments: physical paths are semantic controls, never state owners. */
 .optical-action{background:transparent;border:0;box-shadow:none;color:var(--muted);padding:4px 8px;min-height:44px;text-decoration:none}
@@ -302,7 +299,6 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 .refraction-labels button[aria-pressed=true]{color:rgb(var(--material-rgb));text-shadow:0 0 10px rgba(var(--material-rgb),.25)}
 #service-mode{text-align:center;min-height:18px}
 #service-address-property{width:min(100%,360px);justify-self:center}
-#service-address-property .property-trigger{min-height:44px}
 
 .capability{grid-template-columns:minmax(0,1fr) minmax(80px,138px);gap:10px}
 .capability .synapse{display:block;height:32px!important;background:none!important;box-shadow:none!important;transform:none!important}
@@ -340,16 +336,23 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 #agent .connection-help{margin:4px auto 0;width:min(100%,360px)}
 @media(max-width:390px){.resonance-actions{gap:8px}.refraction-stage{padding-right:66px}.refraction-labels{width:66px}.refraction-stage .perception-lens{left:calc((100% - 66px)*.42)}}
 @media(forced-colors:active){.capability .synapse,.auto-track{display:none!important}.refraction-default,.refraction-custom,.resonance-live,.resonance-base{stroke:ButtonText}.optical-action[aria-pressed=true]{outline:1px solid Highlight}}
-/* Text becomes the editor in the same property footprint. Selection
-   instruments retain a separate optical option strip. */
-.living-property[data-property-kind=text][data-active] .property-trigger{display:none}
-.living-property[data-property-kind=text][data-active] .property-native-label{position:static;width:auto;height:auto;clip-path:none;white-space:normal;overflow:visible;margin:0;padding:0 2px;min-height:16px;font-size:var(--text-meta)}
-.living-property[data-property-kind=text][data-active] .property-native-label label{font-size:var(--text-meta);color:var(--muted)}
-.living-property[data-property-kind=text] .property-editor:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:0;align-items:center;padding-top:0}
+/* The same reading axis is used by resting text, native editors and choices.
+   Only the value changes form. No reordering of neighbouring properties. */
+.living-property[data-active]{grid-template-columns:var(--property-label-width) minmax(0,1fr);gap:var(--property-gap)}
+.living-property[data-active] .property-trigger{display:none}
+.living-property[data-active] .property-native-label{position:static;width:auto;height:auto;clip-path:none;white-space:normal;overflow:visible;margin:0;padding:0;min-width:0;min-height:0;align-self:center;overflow-wrap:anywhere}
+.living-property[data-active] .property-native-label label{font-size:var(--text-label);color:var(--muted)}
+.living-property[data-active] .property-native-label .editor-secret-status{font-size:var(--text-meta)}
+.living-property[data-property-kind=text] .property-editor:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:0;align-items:center}
 .property-done{display:grid;place-items:center;width:44px;padding:0;color:var(--accent)}
-.property-done svg{width:17px;height:17px}
-.property-editor input:not([type=checkbox]){min-height:44px}
-.property-editor input:focus-visible{outline-offset:0}
+.property-done svg{width:17px;height:17px;pointer-events:none}
+.property-editor input:focus-visible{outline-offset:-2px}
+@media(prefers-reduced-motion:no-preference){
+  .property-done svg,.property-mark{transition:scale var(--motion-release) var(--motion-ease)}
+  .property-done:not(:disabled):active svg,.property-trigger:not(:disabled):active .property-mark{scale:.8;transition-duration:var(--motion-press)}
+  .mind-branch:not([hidden]) :is(.refraction-paths,.resonance-mark,.conduction-path){animation:instrument-arrive var(--motion-soft) var(--motion-ease) both}
+  @keyframes instrument-arrive{from{opacity:.45}to{opacity:1}}
+}
 .property-domain[aria-expanded=true] i{scale:1.2}
 .property-domain i{transition:scale var(--motion-release),background-color var(--motion-fast),box-shadow var(--motion-fast)}
 /* Endpoint labels stay inside the visible canvas on the narrowest viewport. */
@@ -359,5 +362,4 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 .refraction-labels{justify-content:center;gap:0}
 .refraction-labels button{min-height:44px}
 .capability:has(input:not(:disabled):active) .conduction-terminal{transform-box:fill-box;transform-origin:center;scale:.8}
-@media(max-width:480px){.property-grid{gap:6px 10px}.living-property[data-active]{grid-column:1/-1}.property-domains{margin-bottom:6px}}
 @media(forced-colors:active){.property-done{color:ButtonText}.property-domain[aria-expanded=true]{outline:1px solid Highlight}}
