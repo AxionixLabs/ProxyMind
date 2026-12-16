@@ -24,11 +24,11 @@
     <canvas id="consciousness" aria-hidden="true"></canvas>
     <div class="mind-space">
     <nav class="thought-field" id="thought-field" aria-label="Configuration domains">
-      <button class="core" type="button" aria-label="Awaken Mind" title="Awaken Mind" aria-expanded="false"><span class="core-mark" aria-hidden="true"></span><span id="active-model">Mind</span></button>
-      <button class="thought thought-models" type="button" inert data-domain="models" aria-controls="models" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Models</span></button>
-      <button class="thought thought-service" type="button" inert data-domain="service" aria-controls="service" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Service</span></button>
-      <button class="thought thought-tools" type="button" inert data-domain="tools" aria-controls="tools" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Tools</span></button>
-      <button class="thought thought-agent" type="button" inert data-domain="agent" aria-controls="agent" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Agent</span></button>
+      <button class="core" type="button" aria-label="Awaken Mind" title="Awaken Mind" aria-controls="thought-models thought-service thought-tools thought-agent" aria-expanded="false"><span class="core-mark" aria-hidden="true"></span><span id="active-model">Mind</span></button>
+      <button class="thought thought-models" id="thought-models" type="button" inert data-domain="models" aria-controls="models" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Models</span></button>
+      <button class="thought thought-service" id="thought-service" type="button" inert data-domain="service" aria-controls="service" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Service</span></button>
+      <button class="thought thought-tools" id="thought-tools" type="button" inert data-domain="tools" aria-controls="tools" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Tools</span></button>
+      <button class="thought thought-agent" id="thought-agent" type="button" inert data-domain="agent" aria-controls="agent" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Agent</span></button>
     </nav>
     <section id="models" class="mind-branch" aria-labelledby="models-heading" hidden inert>
       <header class="branch-heading" tabindex="-1"><h2 id="models-heading">Models <small id="provider-count"></small></h2></header>
