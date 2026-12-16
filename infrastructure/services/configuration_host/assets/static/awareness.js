@@ -1,4 +1,4 @@
-import { requestCloseProviderEditor, providerWritePending } from "./preferences.js";
+import { requestCloseProviderEditor, providerWritePending, placeConfigurationCommit } from "./preferences.js";
 import { clearAccess, refresh as refreshAgent } from "./agent.js";
 import { createScene } from "./scene.js";
 import { createNavigation } from "./navigation.js";
@@ -31,6 +31,7 @@ function render(next,previous=null) {
     branch.hidden=!active;
   }
   if(next.domain && previous?.domain!==next.domain)branches.get(next.domain).querySelector(".branch-content").scrollTop=0;
+  placeConfigurationCommit(next.domain);
   scene.setNavigation(next,from);
   if(previous){
     const focus=next.domain?branches.get(next.domain).querySelector(".branch-heading")

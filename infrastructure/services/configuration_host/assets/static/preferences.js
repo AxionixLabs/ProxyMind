@@ -10,6 +10,8 @@ const properties = createProperties(surface);
 const ui = Object.freeze({
   saveButton: byId("save-pref"),
   reloadButton: byId("reload-pref"),
+  commit: byId("configuration-commit"),
+  commitStatus: byId("commit-status"),
   note: byId("pref-note"),
   status: byId("pref-status"),
   providerCount: byId("provider-count"),
@@ -75,6 +77,13 @@ function setMessage(text, kind = "") {
   surface.dataset.feedback = kind;
 }
 
+// One action owner follows navigation without duplicating buttons or drafts.
+export function placeConfigurationCommit(domain){
+  const heading=domain?byId(domain)?.querySelector(".branch-heading"):null;
+  const target=heading||byId("configuration-home");
+  if(ui.commit.parentElement!==target)target.append(ui.commit);
+}
+
 function updateDirty() {
   const tools = collectPref(), service = collectServiceConfig();
   const toolsDirty = loaded && committedTools !== JSON.stringify(tools);
@@ -93,6 +102,10 @@ function updateDirty() {
   const controls=configurationControls({loaded,operation,editing,dirty,validDomain});
   ui.saveButton.disabled=!controls.save;
   ui.reloadButton.disabled=!controls.reload;
+  ui.commit.hidden=!dirty&&operation!=="save";
+  const pending=toolsDirty&&serviceDirty?"Service + Tools":serviceDirty?"Service":"Tools";
+  const commitStatus=operation==="save"?"Saving…":!validDomain?"Invalid URL":editing?"Close model editor":surface.dataset.feedback==="err"?"Retry · "+pending:pending+" draft";
+  if(ui.commitStatus.textContent!==commitStatus)ui.commitStatus.textContent=commitStatus;
   for(const control of [byId("add-provider"),ui.providerSearch,ui.providerKindFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
   for(const id of ["service-domain","service-built-in","service-custom","hosted-tools-perf-engine","hosted-tools-sandbox-cloud"])byId(id).disabled=!controls.drafts;
   for(const button of document.querySelectorAll("[data-clear-target]")){
@@ -717,7 +730,10 @@ async function savePref() {
     showToast("Save incomplete", detail, "err");
   } finally {
     setOperation(null);
-    if(initiating)recoverControlFocus(ui.saveButton.disabled?ui.reloadButton:initiating);
+    if(initiating){
+      const fallback=ui.commit.closest(".branch-heading")||surface.querySelector(".core");
+      recoverControlFocus(ui.commit.hidden?fallback:ui.saveButton,document,ui.commit);
+    }
   }
 }
 

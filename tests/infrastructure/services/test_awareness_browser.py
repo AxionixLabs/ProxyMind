@@ -963,7 +963,7 @@ def test_precision_targets_status_and_compact_geometry(awareness_url,width,heigh
             reload=page.locator("#reload-pref")
             save=page.locator("#save-pref")
             target(reload)
-            before=target(save)
+            playwright.expect(save).to_be_hidden()
             page.locator(".core").click()
             page.locator(".thought-tools").click()
             page.locator(".capability").first.click()
@@ -971,9 +971,10 @@ def test_precision_targets_status_and_compact_geometry(awareness_url,width,heigh
             light=save.locator(".save-light")
             assert light.evaluate("(n)=>getComputedStyle(n).display")!="none"
             assert light.evaluate("(n)=>getComputedStyle(n).opacity")=="1"
-            after=target(save)
-            assert abs(before["width"]-after["width"])<=1
+            target(save)
+            assert save.evaluate("(n)=>Boolean(n.closest('#tools .branch-heading'))")
             page.locator(".capability").first.click()
+            playwright.expect(save).to_be_hidden()
             page.locator(".thought-service").click()
             open_property(page, "service-domain")
             field=page.locator("#service-domain")
@@ -1695,6 +1696,53 @@ def test_custom_domain_direct_save_and_retry_preserve_draft(awareness_url,width,
             save.click()
             playwright.expect(mode).to_have_text("Built-in")
             playwright.expect(save).to_be_disabled()
+            assert page.request.get(awareness_url+"/api/service-config").json()["data"]["domain"]==""
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_contextual_configuration_commit_follows_drafts_without_footer_actions(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            save=page.locator("#save-pref")
+            reload=page.locator("#reload-pref")
+            commit=page.locator("#configuration-commit")
+            playwright.expect(commit).to_be_hidden()
+            assert reload.evaluate("(n)=>Boolean(n.closest('.surface-chrome'))")
+            assert page.locator(".coherence button").count()==0
+            page.locator(".core").click()
+            page.locator(".thought-service").click()
+            fill_property(page,"service-domain","http://localhost:8080")
+            playwright.expect(save).to_be_enabled()
+            playwright.expect(commit).to_be_visible()
+            assert commit.evaluate("(n)=>Boolean(n.closest('#service .branch-heading'))")
+            # Leaving the editor must preserve the draft and a single action.
+            page.locator(".thought-tools").click()
+            page.locator(".capability").first.click()
+            assert commit.evaluate("(n)=>Boolean(n.closest('#tools .branch-heading'))")
+            playwright.expect(page.locator("#commit-status")).to_contain_text("Service + Tools")
+            page.locator(".core").click()
+            assert commit.evaluate("(n)=>Boolean(n.closest('#configuration-home'))")
+            assert page.locator("#save-pref").count()==1
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            assert save.bounding_box()["y"]<height/3
+            save.click()
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-dirty","false")
+            playwright.expect(commit).to_be_hidden()
+            assert page.request.get(awareness_url+"/api/service-config").json()["data"]["domain"]=="http://localhost:8080"
+            page.locator(".core").click()
+            page.locator(".thought-service").click()
+            page.locator("#service-built-in").click()
+            playwright.expect(commit).to_be_visible()
+            assert commit.evaluate("(n)=>Boolean(n.closest('#service .branch-heading'))")
+            save.click()
+            playwright.expect(commit).to_be_hidden()
             assert page.request.get(awareness_url+"/api/service-config").json()["data"]["domain"]==""
         finally:
             browser.close()
