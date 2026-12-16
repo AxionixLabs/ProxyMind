@@ -35,10 +35,14 @@
       <div class="branch-content">
       <div id="provider-overview">
         <div class="provider-toolbar">
-          <input id="provider-search" type="search" autocomplete="off" aria-label="Search providers" placeholder="Search models">
-          <select id="provider-kind-filter" aria-label="Provider type"><option value="">All types</option></select>
-          <select id="provider-status-filter" aria-label="Provider status"><option value="">All statuses</option><option value="active">Active</option><option value="ready">Ready</option><option value="incomplete">Incomplete</option></select>
-          <button type="button" id="add-provider" class="primary" aria-label="Add provider"><span aria-hidden="true">＋</span></button>
+          <div id="provider-search-panel" class="colony-search" hidden><input id="provider-search" type="search" autocomplete="off" aria-label="Search providers" placeholder="Search models"></div>
+          <div class="colony-actions">
+            <button type="button" id="provider-search-toggle" aria-label="Search models" title="Search models" aria-controls="provider-search-panel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></button>
+            <button type="button" id="provider-filter-toggle" aria-label="Filter models" title="Filter models" aria-controls="provider-filter-panel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg></button>
+            <button type="button" id="add-provider" aria-label="Add provider" title="Add provider"><span aria-hidden="true">＋</span></button>
+          </div>
+          <div id="provider-filter-panel" class="colony-filters" hidden><select id="provider-kind-filter" aria-label="Provider type"><option value="">All types</option></select>
+          <select id="provider-status-filter" aria-label="Provider status"><option value="">All statuses</option><option value="active">Active</option><option value="ready">Ready</option><option value="incomplete">Incomplete</option></select></div>
         </div>
         <div class="provider-grid" id="provider-grid" aria-label="Model providers"></div>
         <p id="provider-empty" class="provider-empty" hidden>No providers</p>

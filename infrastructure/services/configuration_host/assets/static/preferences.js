@@ -106,7 +106,9 @@ function updateDirty() {
   const pending=toolsDirty&&serviceDirty?"Service + Tools":serviceDirty?"Service":"Tools";
   const commitStatus=operation==="save"?"Saving…":!validDomain?"Invalid URL":editing?"Close model editor":surface.dataset.feedback==="err"?"Retry · "+pending:pending+" draft";
   if(ui.commitStatus.textContent!==commitStatus)ui.commitStatus.textContent=commitStatus;
-  for(const control of [byId("add-provider"),ui.providerSearch,ui.providerKindFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
+  for(const control of [byId("add-provider"),byId("provider-search-toggle"),byId("provider-filter-toggle"),ui.providerSearch,ui.providerKindFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
+  byId("provider-search-toggle").dataset.filtered=String(Boolean(ui.providerSearch.value.trim()));
+  byId("provider-filter-toggle").dataset.filtered=String(Boolean(ui.providerKindFilter.value||ui.providerStatusFilter.value));
   for(const id of ["service-domain","service-built-in","service-custom","hosted-tools-perf-engine","hosted-tools-sandbox-cloud"])byId(id).disabled=!controls.drafts;
   for(const button of document.querySelectorAll("[data-clear-target]")){
     button.disabled=button.closest("#provider-editor")?!controls.editor:!controls.drafts;
@@ -288,7 +290,6 @@ function renderProviders() {
             <small title="${escapeHtml(provider.model || "Model not configured")}">${escapeHtml(provider.model || "No model")}</small>
             <small class="synapse-detail" title="${escapeHtml(detail + " · " + endpointLabel(provider.base_url))}">${escapeHtml([meta.label,routeLabel(provider.route)].join(" · "))}</small>
           </span>
-          <span class="synapse-edit-mark" aria-hidden="true"></span>
         </button>
         ${status}`;
       if (action && row.isConnected) {
@@ -758,6 +759,23 @@ surface.addEventListener("property-change",event=>{
 ui.saveButton.addEventListener("click", savePref);
 ui.reloadButton.addEventListener("click", () => loadPref());
 byId("add-provider").addEventListener("click", () => openProviderEditor());
+// Disclosures own presentation only. Closing never changes the filter values.
+for(const kind of ["search","filter"]){
+  const toggle=byId("provider-"+kind+"-toggle"),panel=byId("provider-"+kind+"-panel");
+  function setOpen(open,restore=false){
+    if(!open)selects.close();
+    panel.hidden=!open;panel.inert=!open;
+    toggle.setAttribute("aria-expanded",String(open));
+    if(restore&&!toggle.disabled)toggle.focus({preventScroll:true});
+    if(open&&kind==="search")ui.providerSearch.focus({preventScroll:true});
+  }
+  panel.inert=true;
+  toggle.addEventListener("click",()=>setOpen(panel.hidden));
+  panel.addEventListener("keydown",event=>{
+    if(event.key!=="Escape"||event.defaultPrevented||event.isComposing)return;
+    event.preventDefault();event.stopPropagation();setOpen(false,true);
+  });
+}
 ui.providerSearch.addEventListener("input", renderProviders);
 ui.providerKindFilter.addEventListener("change", renderProviders);
 ui.providerStatusFilter.addEventListener("change", renderProviders);

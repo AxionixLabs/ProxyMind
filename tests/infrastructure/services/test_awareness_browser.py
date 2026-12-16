@@ -44,11 +44,23 @@ def fill_property(page, field, value):
     page.locator(f"#{field}").fill(value)
 
 
+def open_colony_search(page):
+    if page.locator("#provider-search-panel").is_hidden():
+        page.locator("#provider-search-toggle").click()
+
+
+def open_colony_filters(page):
+    if page.locator("#provider-filter-panel").is_hidden():
+        page.locator("#provider-filter-toggle").click()
+
+
 def choose_option(page, field, value):
     if field in PROPERTY_GROUPS:
         open_property(page, field)
         popup = page.locator(f"#{field}-editor")
     else:
+        if field in ("provider-kind-filter", "provider-status-filter"):
+            open_colony_filters(page)
         page.locator(f"#{field}-trigger").click()
         popup = page.locator(f"#{field}-options")
     popup.locator(f'[data-value="{value}"]').click()
@@ -469,6 +481,7 @@ def test_awareness_awakening_and_perimeter_dismissal(awareness_url,width,height)
 
             core.click()
             page.locator(".thought-models").click()
+            open_colony_search(page)
             page.locator("#provider-search").click()
             playwright.expect(page.locator("#models")).to_be_visible()
             page.locator("#add-provider").click()
@@ -575,6 +588,7 @@ def test_configuration_remaining_control_contracts(awareness_url):
             page.locator("#accept-confirm-dialog").click()
             playwright.expect(root).to_have_attribute("data-dirty","false")
             page.locator(".thought-models").click()
+            open_colony_search(page)
             page.locator("#provider-search").fill("unlikely-match-123")
             playwright.expect(page.locator("#provider-empty")).to_have_text("No matches")
             page.locator("#provider-search").fill("")
@@ -717,13 +731,15 @@ def test_refraction_preserves_native_fields_and_domain_material(awareness_url):
             root=page.locator("#awareness")
             page.locator(".core").click()
             page.locator(".thought-models").click()
+            open_colony_search(page)
+            open_colony_filters(page)
             search=page.locator("#provider-search")
             search.fill("test")
             search.fill("")
             material=lambda node: node.evaluate("(n)=>getComputedStyle(n).backgroundImage")
-            assert "linear-gradient" in material(search)
+            assert material(search)=="none"
             select=page.locator("#provider-kind-filter-trigger")
-            assert "linear-gradient" in material(select)
+            assert material(select)=="none"
             choose_option(page, "provider-kind-filter", "openai")
             choose_option(page, "provider-kind-filter", "")
             search.focus()
@@ -912,6 +928,8 @@ def test_material_boundaries_preserve_native_control_geometry(awareness_url,widt
             page.locator(".core").click()
             page.locator(".thought-models").click()
             prop=lambda node,name:node.evaluate("(n,p)=>getComputedStyle(n).getPropertyValue(p).trim()",name)
+            open_colony_search(page)
+            open_colony_filters(page)
             search=page.locator("#provider-search")
             select=page.locator("#provider-kind-filter-trigger")
             add=page.locator("#add-provider")
@@ -921,7 +939,7 @@ def test_material_boundaries_preserve_native_control_geometry(awareness_url,widt
             before=add.bounding_box()
             rest=prop(add,"background-color")
             add.hover()
-            assert prop(add,"background-color")!=rest
+            assert prop(add,"background-color")==rest=="rgba(0, 0, 0, 0)"
             after=add.bounding_box()
             assert all(abs(before[k]-after[k])<=1 for k in ("x","y","width","height"))
             page.locator(".thought-service").click()
@@ -1744,5 +1762,56 @@ def test_contextual_configuration_commit_follows_drafts_without_footer_actions(a
             save.click()
             playwright.expect(commit).to_be_hidden()
             assert page.request.get(awareness_url+"/api/service-config").json()["data"]["domain"]==""
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
+def test_living_colony_disclosures_and_unframed_nodes(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
+            search=page.locator("#provider-search")
+            filters=page.locator("#provider-filter-panel")
+            playwright.expect(search).to_be_hidden()
+            playwright.expect(filters).to_be_hidden()
+            open_colony_search(page)
+            playwright.expect(search).to_be_focused()
+            search.fill("unlikely-colony-query")
+            page.keyboard.press("Escape")
+            playwright.expect(search).to_be_hidden()
+            playwright.expect(page.locator("#provider-search-toggle")).to_have_attribute("data-filtered","true")
+            playwright.expect(page.locator("#provider-empty")).to_have_text("No matches")
+            open_colony_search(page)
+            playwright.expect(search).to_have_value("unlikely-colony-query")
+            search.fill("")
+            page.keyboard.press("Escape")
+            open_colony_filters(page)
+            choose_option(page,"provider-status-filter","incomplete")
+            page.locator("#provider-filter-toggle").click()
+            playwright.expect(filters).to_be_hidden()
+            playwright.expect(page.locator("#provider-filter-toggle")).to_have_attribute("data-filtered","true")
+            choose_option(page,"provider-status-filter","")
+            page.locator("#provider-filter-toggle").click()
+            row=page.locator(".provider-row").first
+            node=row.locator(".provider-synapse")
+            before=row.bounding_box()
+            node.hover()
+            assert node.evaluate("""n=>{const s=getComputedStyle(n);return s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.backgroundImage==='none'&&s.boxShadow==='none'}""")
+            assert row.evaluate("(n)=>getComputedStyle(n).borderBottomWidth")=="0px"
+            assert page.locator(".synapse-edit-mark").count()==0
+            after=row.bounding_box()
+            assert all(abs(before[k]-after[k])<=1 for k in ("x","y","width","height"))
+            assert page.locator(".provider-grid").evaluate("(n)=>getComputedStyle(n,'::before').content")=="none"
+            assert page.locator("#models .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            node.focus()
+            node.press("Enter")
+            playwright.expect(page.locator("#provider-editor")).to_be_visible()
         finally:
             browser.close()
