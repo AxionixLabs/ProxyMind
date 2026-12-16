@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange,senseTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, transferBranches, branchMorphology, branchSeam, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, dissolutionGrowth, transferBranches, branchMorphology, branchSeam, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -888,4 +888,26 @@ test("retiring optical snapshots remap without losing attachment or growing geom
     }
   }
   assert.equal(remapEmbodiment(null,1,1),null);
+});
+
+test("dissolution retires content before outer currents at different frame cadences",()=>{
+  assert.equal(dissolutionGrowth(1,false,[1,0,0,0],100),1);
+  assert.ok(Math.abs(dissolutionGrowth(1,false,[.25,0,0,0],91)-.9)<1e-8);
+  assert.equal(dissolutionGrowth(1,false,[0,0,0,0],360),0);
+  assert.equal(dissolutionGrowth(.4,true,[.8,0,0,0],0),.4);
+  assert.equal(dissolutionGrowth(.4,true,[.8,0,0,0],360),1);
+  assert.equal(dissolutionGrowth(1,false,[1,1,1,1],0,true),0);
+  for(const dt of [8,16,33,100]){
+    let growth=1,phases=[1,.3,0,0],elapsed=0;
+    while(growth>0&&elapsed<1000){
+      const next=dissolutionGrowth(growth,false,phases,dt);
+      assert.ok(next<=growth&&next>=0);
+      if(Math.max(...phases)*220>=dt)assert.equal(next,growth);
+      phases=transferBranches(phases,-1,dt).map(v=>v.phase);
+      growth=next;elapsed+=dt;
+    }
+    assert.equal(growth,0);
+    assert.deepEqual(phases,[0,0,0,0]);
+    assert.ok(elapsed>=580-1e-8&&elapsed<=580+2*dt);
+  }
 });

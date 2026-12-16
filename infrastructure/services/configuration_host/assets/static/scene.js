@@ -201,6 +201,16 @@ export function readingRegion(heading,content){
   const top=Math.min(...rects.map(r=>r.top)),bottom=Math.max(...rects.map(r=>r.bottom));
   return point((left+right)/2,(top+bottom)/2);
 }
+// A fold retires content links before returning the outer currents.
+export function dissolutionGrowth(value,awake,phases,elapsed,reduced=false){
+  if(reduced)return Number(awake);
+  const dt=Math.max(0,elapsed);
+  return branchGrowth(value,awake,awake?dt:Math.max(0,dt-220*Math.max(0,...phases)));
+}
+function settleScalar(value,target,weight){
+  const next=lerp(value,target,weight);
+  return Math.abs(next-target)<.001?target:next;
+}
 // A single bounded growth value drives all four tidal branches.
 export function branchGrowth(value, awake, elapsedMs) {
   const step=Math.max(0,elapsedMs)/360;
@@ -426,7 +436,7 @@ export function createScene(root,nodes,isBlank) {
     const frameElapsed=lastDraw?clamp(now-lastDraw,0,100):0;
     const dt=lastDraw?clamp(frameElapsed/16.7,0,5):1;
     lastDraw=now;
-    growth=reduced.matches?Number(awake):branchGrowth(growth,awake,frameElapsed);
+    growth=dissolutionGrowth(growth,awake,branches.map(b=>b.link),frameElapsed,reduced.matches);
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
     const gesture=input.sample(now,frameElapsed);
     const activity=Math.max(gesture.charge,Math.min(1,Math.hypot(gesture.motion.x,gesture.motion.y)*.7),root.dataset.configBusy==="true"?.65:0,now-activityAt<700?.22:0);
@@ -434,12 +444,13 @@ export function createScene(root,nodes,isBlank) {
     const t=livingRhythm.time;
     gestureActive=gesture.charge>.02||Math.hypot(gesture.motion.x,gesture.motion.y)>.025;
     if(pressId===null&&gesture.charge<.01)pressOwner=null;
-    focused=lerp(focused,selected?1:0,weight);
+    focused=settleScalar(focused,selected?1:0,weight);
     focusRegion=point(lerp(focusRegion.x,focusTarget.x,weight),lerp(focusRegion.y,focusTarget.y,weight));
     confluence.x=lerp(confluence.x,confluenceTarget.x,weight);
     confluence.y=lerp(confluence.y,confluenceTarget.y,weight);
     coreFocus=lerp(coreFocus,highlighted(core)?1:0,weight);
-    const calm=!reduced.matches&&!selected&&!layoutMotion&&root.dataset.configBusy!=="true"&&
+    const calm=!reduced.matches&&!selected&&!layoutMotion&&focused===0&&
+      (awake?growth===1:growth===0)&&!branches.some(b=>b.link>0)&&root.dataset.configBusy!=="true"&&
       gesture.charge<.04&&Math.hypot(gesture.motion.x,gesture.motion.y)<.12&&now-activityAt>1800;
     if(burst&&now-burst.at>=1450)burst=null;
     const living=life.sample(now,calm,{width,height});
@@ -483,7 +494,7 @@ export function createScene(root,nodes,isBlank) {
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
       const active=selected===branch.node||highlighted(branch.node);
-      branch.focus=lerp(branch.focus,active?1:0,weight);
+      branch.focus=settleScalar(branch.focus,active?1:0,weight);
       const focus=branch.focus,color=optics[branch.domain];
       const progress=easedGrowth(growth);
       const endpoint=layout.nodes[index];
@@ -521,7 +532,7 @@ export function createScene(root,nodes,isBlank) {
     }
     if(growth===0)for(const [index,branch] of branches.entries()){
       projectNode(branch,layout.core,0,layout.nodes[index]);
-      branch.link=0;branch.linkEnd=null;branch.seam=null;
+      branch.focus=0;branch.link=0;branch.linkEnd=null;branch.seam=null;
     }
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
@@ -587,8 +598,9 @@ export function createScene(root,nodes,isBlank) {
     if(region){
       focusTarget=point(region.x-r.left,region.y-r.top);
       if(!focused||reduced.matches)focusRegion={...focusTarget};
-    }else if(!selected&&focused<.01){
-      focusTarget=origin;focusRegion={...origin};
+    }else if(!selected){
+      focusTarget=origin;
+      if(focused===0||reduced.matches)focusRegion={...origin};
     }
     confluenceTarget=branch?.position||origin;
     if(!focused||reduced.matches)confluence={...confluenceTarget};
@@ -610,9 +622,15 @@ export function createScene(root,nodes,isBlank) {
     burst=null;feedbackAt=-10000;activityAt=now;lastDraw=0;gestureActive=false;pressOwner=null;pressId=null;hover=null;
     keyboardFocus=[...anchors,core].includes(document.activeElement)?document.activeElement:null;
     if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
-    for(const branch of branches){branch.link=branch.node===selected&&branch.linkEnd?1:0;if(!branch.link){branch.linkEnd=null;branch.seam=null;}}
+    growth=Number(awake);focused=Number(Boolean(selected));
+    for(const branch of branches){
+      branch.focus=Number(branch.node===selected);
+      branch.link=branch.node===selected?1:0;
+      if(!branch.link){branch.linkEnd=null;branch.seam=null;}
+    }
     if(suspended||document.hidden)return;
-    geometryDirty=true;
+    measureLayout();
+    focusRegion={...focusTarget};confluence={...confluenceTarget};
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
   }
   function invalidateOptics(){
@@ -700,7 +718,7 @@ export function createScene(root,nodes,isBlank) {
       branch.node.style.removeProperty("opacity");
       branch.node.removeAttribute("data-arriving");
     }
-    if(!awake&&hover!==core)hover=null;
+    if(!awake){burst=null;if(hover!==core)hover=null;}
     if(!awake&&pressOwner!==core)pressOwner=null;
     if(!awake&&keyboardFocus!==core)keyboardFocus=null;
     activityAt=performance.now();
