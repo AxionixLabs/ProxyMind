@@ -657,3 +657,40 @@ def test_rapid_domain_switch_never_retains_outgoing_controls(awareness_url):
             assert not errors
         finally:
             browser.close()
+
+def test_refraction_preserves_native_fields_and_domain_material(awareness_url):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844},reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            root=page.locator("#awareness")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
+            search=page.locator("#provider-search")
+            search.fill("test")
+            search.fill("")
+            material=lambda node: node.evaluate("(n)=>getComputedStyle(n).backgroundImage")
+            assert "linear-gradient" in material(search)
+            select=page.locator("#provider-kind-filter")
+            assert material(select).count("linear-gradient")==3
+            select.select_option("openai")
+            select.select_option("")
+            search.focus()
+            playwright.expect(search).to_be_focused()
+            models=search.evaluate("(n)=>getComputedStyle(n).getPropertyValue('--material-rgb').trim()")
+            page.locator(".thought-service").click()
+            domain=page.locator("#service-domain")
+            domain.fill("https://example.com")
+            assert "linear-gradient" in material(domain)
+            assert domain.evaluate("(n)=>getComputedStyle(n).getPropertyValue('--material-rgb').trim()")!=models
+            page.locator('[data-clear-target="service-domain"]').click()
+            playwright.expect(domain).to_have_value("")
+            assert root.evaluate("(n)=>n.style.getPropertyValue('--refraction-angle')")=="150deg"
+            page.keyboard.press("Escape")
+            playwright.expect(root).to_have_attribute("data-phase","awake")
+            assert root.evaluate("(n)=>n.style.getPropertyValue('--refraction-angle')")==""
+        finally:
+            browser.close()

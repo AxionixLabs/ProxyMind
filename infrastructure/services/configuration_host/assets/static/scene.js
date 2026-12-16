@@ -171,6 +171,15 @@ export function drawPearl(ctx,body,colors,dirty=false){
   wash(back,rx*.31,[[0,colors.oceanLight,.19],[1,colors.oceanLight,0]]);
   ctx.restore();
 }
+// Project the local flow onto a restrained, quantized material angle.
+// Quantization avoids continuous style invalidation while reading.
+export function refractionAngle(field,center){
+  const a=field(point(center.x-12,center.y)),b=field(point(center.x+12,center.y));
+  const dx=b.x-a.x,dy=b.y-a.y;
+  if(!Number.isFinite(dx+dy)||Math.hypot(dx,dy)<.001)return 150;
+  const tilt=clamp(Math.atan2(dy,Math.max(1,Math.abs(dx)))*180/Math.PI,-30,30);
+  return 150+Math.round(tilt/10)*10;
+}
 export function createScene(root,nodes,isBlank) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
@@ -192,7 +201,7 @@ export function createScene(root,nodes,isBlank) {
   let sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
   const zero=()=>point(0,0);
   const highlighted=node=>hover===node||keyboardFocus===node;
-  let gestureActive=false,pressOwner=null,pressId=null,geometryDirty=false;
+  let gestureActive=false,pressOwner=null,pressId=null,geometryDirty=false,materialAngle=null;
   function captureLayout(){
     const r=root.getBoundingClientRect();
     return {core:center(core,r),nodes:branches.map(branch=>center(branch.node,r))};
@@ -324,6 +333,16 @@ export function createScene(root,nodes,isBlank) {
       const mapped=depthPoint((pos.x-width/2)/span,(pos.y-height/2)/span,0,0,t,cx,cy,growth,1);
       return point(width/2+mapped.x*span,height/2+mapped.y*span);
     };
+    if(selected){
+      const angle=reduced.matches?150:refractionAngle(field,focusRegion);
+      if(angle!==materialAngle){
+        root.style.setProperty("--refraction-angle",angle+"deg");
+        materialAngle=angle;
+      }
+    }else if(materialAngle!==null){
+      root.style.removeProperty("--refraction-angle");
+      materialAngle=null;
+    }
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
       const active=selected===branch.node||highlighted(branch.node);

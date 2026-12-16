@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -534,4 +534,15 @@ test("tidal volume tapers at both endpoints and remains bounded through reversal
   assert.equal(fills,5);
   drawTidalRibbon(ctx,[],{water:"103,195,176",light:"151,213,189"},1,4,1);
   assert.equal(fills,5);
+});
+
+test("material reflection angle is finite, restrained and quantized",()=>{
+  const center={x:100,y:200};
+  for(const slope of [-5,-1,-.2,0,.2,1,5]){
+    const angle=refractionAngle(p=>({x:p.x,y:p.y+slope*p.x}),center);
+    assert.ok(angle>=120&&angle<=180&&angle%10===0);
+  }
+  assert.equal(refractionAngle(p=>p,center),150);
+  assert.equal(refractionAngle(()=>({x:0,y:0}),center),150);
+  assert.equal(refractionAngle(()=>({x:NaN,y:0}),center),150);
 });
