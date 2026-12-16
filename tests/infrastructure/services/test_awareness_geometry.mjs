@@ -321,3 +321,44 @@ test("focus recovery respects visibility, disabled controls and subsequent user 
   assert.equal(recoverControlFocus(target,doc),false);
   assert.equal(calls,1);
 });
+
+const agentSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/agent.js",import.meta.url),"utf8");
+test("agent ignores access from a closed view and joins its fresh request",async()=>{
+  const nodes=new Map(),requests=[];
+  const element=id=>{
+    if(!nodes.has(id)){
+      const attrs=new Map();
+      nodes.set(id,{id,dataset:{},classList:{remove(){},toggle(){}},hidden:["agent","key-panel"].includes(id),
+        inert:id==="agent",value:"",textContent:"",type:"password",disabled:false,checked:true,tabIndex:-1,isConnected:true,
+        setAttribute(k,v){attrs.set(k,String(v));},getAttribute(k){return attrs.get(k)??null;},
+        removeAttribute(k){attrs.delete(k);},hasAttribute(k){return attrs.has(k);},closest(){return null;},focus(){doc.activeElement=this;}});
+    }
+    return nodes.get(id);
+  };
+  const doc={hidden:false,body:{},activeElement:null,getElementById:element,querySelectorAll(){return[];},addEventListener(){}};
+  doc.activeElement=doc.body;
+  const win={addEventListener(){}};
+  const fakeFetch=()=>new Promise(resolve=>requests.push(resolve));
+  const source=agentSource.replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
+  const agent=new Function("document","window","fetch","showToast","recoverControlFocus","setInterval","clearInterval","setTimeout","clearTimeout","AbortSignal",
+    source+"\nreturn {refresh,clearAccess};")(doc,win,fakeFetch,()=>{},recoverControlFocus,()=>1,()=>{},()=>1,()=>{},{timeout(){return undefined;}});
+  assert.equal(requests.length,1);
+  element("agent").hidden=false;element("agent").inert=false;
+  const first=agent.refresh();
+  agent.clearAccess();element("agent").hidden=true;element("agent").inert=true;
+  element("agent").hidden=false;element("agent").inert=false;
+  const next=agent.refresh(),joined=agent.refresh();
+  const response=credential=>({ok:true,json:async()=>({ok:true,data:{state:"online",credential,session_id:"fake",web_url:"https://example.com/mind",updated_at_ms:Date.now()}})});
+  requests[0](response("old-test-key"));
+  for(let i=0;i<24&&requests.length<2;i++)await Promise.resolve();
+  assert.equal(element("credential").value,"");
+  assert.equal(element("key-panel").hidden,true);
+  assert.equal(requests.length,2);
+  requests[1](response("new-test-key"));
+  await Promise.all([first,next,joined]);
+  assert.equal(element("credential").value,"new-test-key");
+  assert.equal(requests.length,2);
+  agent.clearAccess();
+  assert.equal(element("credential").value,"");
+  assert.equal(element("key-panel").hidden,true);
+});
