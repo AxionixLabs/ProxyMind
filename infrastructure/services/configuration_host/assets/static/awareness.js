@@ -14,7 +14,8 @@ function place(panel, source) {
   const frame=root.getBoundingClientRect(),rect=(source.querySelector(".thought-mark, .core-mark")||source).getBoundingClientRect();
   const footer=root.querySelector(".coherence").getBoundingClientRect();
   const bottom=footer.top-frame.top-8, top=72;
-  panel.style.maxHeight=Math.max(100,bottom-top)+"px";
+  const maxHeight=Math.max(100,bottom-top)+"px";
+  if(panel.style.maxHeight!==maxHeight)panel.style.maxHeight=maxHeight;
   const result=membranePlacement({width:frame.width,top,bottom,panelWidth:panel.offsetWidth,panelHeight:panel.offsetHeight,
     x:rect.left+rect.width/2-frame.left,y:rect.top+rect.height/2-frame.top});
   panel.style.setProperty("--panel-x",result.x+"px");
@@ -39,12 +40,13 @@ function animate(panel,opening){
   const middle={opacity:.86,transform:"translate(-50%, -50%) scale(.88, .82)",borderRadius:"32% 19% 26% 22%"};
   const expanded={opacity:1,transform:"translate(-50%, -50%) scale(1)",borderRadius:getComputedStyle(panel).borderRadius};
   const frames=opening?(snapshot?[snapshot,expanded]:[compact,middle,expanded]):[snapshot||expanded,compact];
-  const animation=panel.animate(frames,{duration:opening?420:220,easing:"cubic-bezier(.2,.75,.2,1)"});
+  const animation=panel.animate(frames,{duration:opening?420:220,easing:"cubic-bezier(.2,.75,.2,1)",fill:"both"});
   transitions.set(panel,animation);
   animation.finished.then(()=>{
     if(transitions.get(panel)!==animation)return;
     transitions.delete(panel);
     if(!opening&&current!==panel)panel.hidden=true;
+    animation.cancel();
   },()=>{if(transitions.get(panel)===animation)transitions.delete(panel);});
   return animation;
 }
@@ -62,7 +64,7 @@ function close(restore = true, immediate = false) {
   delete root.dataset.domain;
   if(immediate){stopAnimation(old);old.hidden=true;}
   else if(!animate(old,false))old.hidden=true;
-  if (restore) previous?.focus();
+  if (restore) previous?.focus({preventScroll:true});
   return true;
 }
 function open(source) {

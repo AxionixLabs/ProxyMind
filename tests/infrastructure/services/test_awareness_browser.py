@@ -175,3 +175,69 @@ def test_awareness_motion_and_rapid_panel_switch(awareness_url, width, height):
             assert not errors
         finally:
             browser.close()
+
+
+def test_awareness_partial_save_and_unconfirmed_response(awareness_url):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser = runner.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".thought-tools").click()
+            tool = page.locator("#hosted-tools-perf-engine")
+            initial = tool.is_checked()
+            page.locator(".capability").first.click()
+            page.keyboard.press("Escape")
+            page.locator(".thought-service").click()
+            page.locator("#service-domain").fill("https://api.example.com")
+            page.keyboard.press("Escape")
+
+            def service_failure(route):
+                if route.request.method == "PUT":
+                    route.fulfill(status=503, json={"detail": "test failure"})
+                else:
+                    route.continue_()
+
+            page.route("**/api/service-config", service_failure)
+            page.locator("#save-pref").click()
+            playwright.expect(page.locator("#pref-status")).to_have_text("Configuration partly saved.")
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-tools-dirty", "false")
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-service-dirty", "true")
+            assert page.request.get(awareness_url + "/api/pref").json()["data"]["hosted_tools"]["groups"]["perf_engine"] != initial
+            page.unroute("**/api/service-config", service_failure)
+
+            def malformed_response(route):
+                if route.request.method == "PUT":
+                    route.fulfill(status=200, json={"ok": True, "data": {}})
+                else:
+                    route.continue_()
+
+            page.route("**/api/service-config", malformed_response)
+            page.locator("#save-pref").click()
+            playwright.expect(page.locator("#pref-status")).to_have_text("Configuration save unconfirmed.")
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-service-dirty", "true")
+            page.unroute("**/api/service-config", malformed_response)
+            page.locator("#save-pref").click()
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-dirty", "false")
+            assert page.request.get(awareness_url + "/api/service-config").json()["data"]["domain"] == "https://api.example.com"
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("path,domain", [("/pref", "models"), ("/agent", "agent")])
+def test_awareness_direct_entry(awareness_url, path, domain):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser = runner.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+            page.goto(awareness_url + path)
+            playwright.expect(page.locator(f"#{domain}")).to_be_visible()
+            assert page.locator(".domain-panel:not([hidden])").count() == 1
+            page.keyboard.press("Escape")
+            playwright.expect(page.locator(f"#{domain}")).to_be_hidden()
+            assert page.locator(".domain-panel:not([hidden])").count() == 0
+        finally:
+            browser.close()

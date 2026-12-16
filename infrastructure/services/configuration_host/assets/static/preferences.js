@@ -50,7 +50,7 @@ const motion = matchMedia("(prefers-reduced-motion: reduce)");
 
 
 function escapeHtml(value){
-  return String(value || "")
+  return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -62,8 +62,7 @@ function shellMessage(kind){
   const dict = {
     reloaded: ["Reloaded", "Local settings loaded."],
     load_failed: ["Load Failed", "Unable to load local settings."],
-    saved: ["Saved", "Local settings saved."],
-    save_failed: ["Save Failed", "Unable to save local settings."]
+    saved: ["Saved", "Local settings saved."]
   };
   return dict[kind] || ["Notice", ""];
 }
@@ -444,7 +443,6 @@ function openProviderDialog(providerId = "") {
   providerEditor.apiKeyMaskActive = Boolean(provider?.api_key_configured);
   ui.providerDialogTitle.textContent = provider ? "Edit Provider" : "Add Provider";
   fieldValue("provider-id", provider?.id || "");
-  ui.providerId.disabled = Boolean(provider);
   fieldValue("provider-name", provider?.name || "");
   populateProviderKinds(provider?.kind || "openai");
   populateProviderRoutes(provider?.route || "");
@@ -520,12 +518,19 @@ async function providerRequest(url, options) {
 }
 
 async function requestData(url, options = {}, fallbackMessage = "Request failed.") {
-  const response = await fetch(url, {...options,signal:AbortSignal.timeout(15000)});
+  const response = await fetch(url, {...options,cache:"no-store",signal:AbortSignal.timeout(15000)});
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload || payload.ok !== true || !payload.data || typeof payload.data !== "object" || Array.isArray(payload.data)) {
     throw new Error(typeof payload?.detail==="string"?payload.detail:fallbackMessage);
   }
-  return payload.data;
+  const data = payload.data;
+  if (url.startsWith("/api/pref") && (!Array.isArray(data.providers) || !Array.isArray(data.provider_kinds) || !data.hosted_tools?.groups)) {
+    throw new Error("Invalid preference snapshot. Reload to verify configuration.");
+  }
+  if (url === "/api/service-config" && typeof data.domain !== "string") {
+    throw new Error("Invalid service snapshot. Reload to verify configuration.");
+  }
+  return data;
 }
 
 async function saveProvider(event) {
@@ -646,35 +651,39 @@ async function loadPref(options = {}) {
 
 async function savePref() {
   if (!loaded || pending || ui.providerDialog.open || !serviceDomainValid() || ui.saveButton.disabled) return;
+  const tools = collectPref(), service = collectServiceConfig();
+  const saveTools = committedTools !== JSON.stringify(tools);
+  const saveService = committedService !== JSON.stringify(service);
+  let confirmed = 0;
   setBusy(true);
   setMessage("Saving local configuration...");
   try {
-    if (committedTools !== JSON.stringify(collectPref())) {
-    const pref = await requestData("/api/pref", {
-      method  : "PUT",
-      headers : {"Content-Type": "application/json"},
-      body    : JSON.stringify(collectPref())
-    }, "Unable to save preferences.");
-    applyPref(pref);
+    if (saveTools) {
+      const result = await requestData("/api/pref", {
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(tools)
+      }, "Unable to save preferences.");
+      applyPref(result);
+      confirmed++;
     }
-    if (committedService !== JSON.stringify(collectServiceConfig())) {
-    const service = await requestData("/api/service-config", {
-      method  : "PUT",
-      headers : {"Content-Type": "application/json"},
-      body    : JSON.stringify(collectServiceConfig())
-    }, "Unable to save service configuration.");
-    applyServiceConfig(service);
+    if (saveService) {
+      const result = await requestData("/api/service-config", {
+        method: "PUT",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(service)
+      }, "Unable to save service configuration.");
+      applyServiceConfig(result);
+      confirmed++;
     }
-
     ui.status.textContent = "Local configuration saved.";
     setMessage("Local configuration saved.", "ok");
     const [title, detail] = shellMessage("saved");
     showToast(title, detail, "ok");
-  } catch (_err) {
-    ui.status.textContent = "Local configuration save failed.";
-    setMessage("Save incomplete. Confirmed changes are retained; retry remaining changes.", "err");
-    const [title, detail] = shellMessage("save_failed");
-    showToast(title, detail, "err");
+  } catch (error) {
+    ui.status.textContent = confirmed ? "Configuration partly saved." : "Configuration save unconfirmed.";
+    setMessage(confirmed ? "Confirmed changes retained. Check remaining changes before retrying." : "Save not confirmed. Check configuration before retrying.", "err");
+    showToast("Save incomplete", error.message || "Check configuration.", "err");
   } finally {
     setBusy(false);
   }

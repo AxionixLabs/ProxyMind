@@ -244,7 +244,7 @@ export function createScene(root,nodes) {
     if(records.some(record=>record.attributeName==="data-feedback")){
       feedback=root.dataset.feedback;feedbackAt=performance.now();
     }
-    if(records.some(record=>record.attributeName==="data-active-provider")&&root.dataset.activeProvider){
+    if(!reduced.matches&&records.some(record=>record.attributeName==="data-active-provider")&&root.dataset.activeProvider){
       burst={domain:"models",at:performance.now()};
     }
     interact();

@@ -63,7 +63,9 @@ function render(data) {
 async function readAccess() {
   const response=await fetch("/api/agent",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(8000)});
   if(!response.ok)throw new Error("Connection unavailable");
-  render((await response.json()).data);
+  const payload=await response.json();
+  if(payload?.ok!==true||!payload.data||!Object.hasOwn(states,payload.data.state))throw new Error("Invalid connection response");
+  render(payload.data);
 }
 export async function refresh(manual=false) {
   if(manual){$("refresh").disabled=true;$("refresh").setAttribute("aria-busy","true");}
