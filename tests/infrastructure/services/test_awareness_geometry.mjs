@@ -889,6 +889,13 @@ test("domain embodiments follow visible native anchors with bounded tributaries"
     assert.deepEqual(agent.trunk[3],{x:38,y:172});
     assert.deepEqual(tools.sprouts[0].curve[3],{x:23,y:174});
     assert.deepEqual(models.sprouts[0].curve[3],{x:44,y:162});
+    for(const sprout of models.sprouts){
+      const [a,b,c,d]=sprout.curve;
+      assert.ok(d.y-a.y>=3,"a colony tributary leaves upstream rather than at a right angle");
+      assert.ok(a.y<b.y&&b.y<c.y&&c.y<d.y);
+      assert.ok(a.x<=b.x&&b.x<=c.x&&c.x<=d.x);
+      assert.ok(Math.abs(models.trunk[3].x-d.x)>0);
+    }
     for(const body of [models,tools,service,agent]){
       assert.deepEqual(body.trunk[0],{x:22.5,y:120});
       const complete=embodimentFrame(body,1);

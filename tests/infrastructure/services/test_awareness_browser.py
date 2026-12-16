@@ -1823,6 +1823,13 @@ def test_living_colony_disclosures_and_unframed_nodes(awareness_url,width,height
             search.fill("")
             page.keyboard.press("Escape")
             open_colony_filters(page)
+            for field in ("provider-kind-filter","provider-status-filter"):
+                trigger=page.locator(f"#{field}-trigger")
+                trigger.click()
+                playwright.expect(page.locator(f"#{field}-options")).to_be_visible()
+                assert trigger.evaluate("""n=>{const s=getComputedStyle(n);return s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.backgroundImage==='none'&&s.boxShadow==='none'&&s.borderTopWidth==='0px'}""")
+                trigger.press("Escape")
+                playwright.expect(trigger).to_be_focused()
             choose_option(page,"provider-status-filter","incomplete")
             page.locator("#provider-filter-toggle").click()
             playwright.expect(filters).to_be_hidden()

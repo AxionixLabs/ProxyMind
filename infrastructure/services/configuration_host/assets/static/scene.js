@@ -207,19 +207,31 @@ export function branchEmbodiment(domain,heading,content,root,targets=[]){
   }).filter(p=>p.y>start.y+2&&p.y<=bottom);
   if(!endpoints.length)return {trunk:base,sprouts:[]};
   const last=endpoints[endpoints.length-1],dy=last.y-start.y;
-  const trunk=[start,point(gutter,start.y+dy*.16),point(gutter,last.y-dy*.28),point(gutter,last.y)];
+  // Models are grown, not wired. Branches leave the stem upstream and
+  // enter each organ on a gentle diagonal. Keep all geometry in the
+  // leading gutter; native controls and the Tools instrument stay fixed.
+  const colony=domain==="models";
+  const lead=end=>colony?Math.min(20,Math.max(3,(end.x-gutter)*.55),(end.y-start.y)*.35):0;
+  const terminalY=last.y-lead(last),span=terminalY-start.y;
+  const trunk=colony
+    ?[start,point(gutter,start.y+span*.28),point(gutter+4,terminalY-span*.32),point(gutter+4,terminalY)]
+    :[start,point(gutter,start.y+dy*.16),point(gutter,last.y-dy*.28),point(gutter,last.y)];
   const sprouts=endpoints.map(end=>{
+    const junctionY=end.y-lead(end);
     let lo=0,hi=1;
     for(let i=0;i<12;i++){
       const mid=(lo+hi)/2;
-      if(cubicAt(trunk,mid).y<end.y)lo=mid;else hi=mid;
+      if(cubicAt(trunk,mid).y<junctionY)lo=mid;else hi=mid;
     }
     const at=(lo+hi)/2,from=cubicAt(trunk,at),dx=end.x-from.x;
     // Invert the trunk easing once during geometry measurement.
     lo=0;hi=1;
     for(let i=0;i<12;i++){const mid=(lo+hi)/2;if(easedGrowth(mid)<at)lo=mid;else hi=mid;}
     const arrival=.72*(lo+hi)/2;
-    return {arrival,curve:[from,point(from.x+dx*.34,from.y),point(end.x-dx*.24,end.y-2),end]};
+    const rise=end.y-from.y;
+    return {arrival,curve:colony
+      ?[from,point(from.x+dx*.14,from.y+rise*.6),point(end.x-dx*.28,end.y-rise*.2),end]
+      :[from,point(from.x+dx*.34,from.y),point(end.x-dx*.24,end.y-2),end]};
   });
   return {trunk,sprouts};
 }
