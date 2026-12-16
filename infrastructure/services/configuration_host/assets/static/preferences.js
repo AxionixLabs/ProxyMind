@@ -1,6 +1,6 @@
 import { showToast } from "./feedback.js";
 import { createConfirmation } from "./confirmation.js";
-import { configurationControls } from "./control-policy.js";
+import { configurationControls, recoverControlFocus } from "./control-policy.js";
 const byId = (id) => document.getElementById(id);
 const surface = byId("awareness");
 const ui = Object.freeze({
@@ -539,6 +539,7 @@ async function requestData(url, options = {}, fallbackMessage = "Request failed.
 async function saveProvider(event) {
   event.preventDefault();
   if (pending || providerEditor.pending || !loaded || ui.providerEditorView.hidden || confirmation.pending) return;
+  const initiating=document.activeElement;
   const data = collectProvider();
   const creating = !providerEditor.id;
   const url = creating ? "/api/pref/providers" : `/api/pref/providers/${encodeURIComponent(providerEditor.id)}`;
@@ -559,6 +560,7 @@ async function saveProvider(event) {
   } finally {
     setProviderPending(false);
     setBusy(false);
+    if(!ui.providerEditorView.hidden)recoverControlFocus(initiating);
   }
 }
 
@@ -588,6 +590,7 @@ async function activateProvider(providerId) {
 
 async function deleteProvider() {
   if (!providerEditor.id || providerEditor.pending) return;
+  const initiating=ui.deleteProviderButton;
   const providerId = providerEditor.id;
   const provider = currentProvider();
   const confirmed = await requestConfirmation({
@@ -613,6 +616,7 @@ async function deleteProvider() {
   } finally {
     setProviderPending(false);
     setBusy(false);
+    if(!ui.providerEditorView.hidden)recoverControlFocus(initiating);
   }
 }
 
@@ -623,6 +627,7 @@ async function loadPref(options = {}) {
     if (!await requestConfirmation({title:"Discard changes?",message:"Reload replaces unsaved service and tool settings.",target:"Local configuration",confirmLabel:"Reload"})) return;
   }
   if (pending) return;
+  const initiating=document.activeElement===ui.reloadButton?ui.reloadButton:null;
   setBusy(true);
   setMessage("Loading local preferences...");
   try {
@@ -656,11 +661,12 @@ async function loadPref(options = {}) {
       const [title, detail] = shellMessage("load_failed");
       showToast(title, detail, "err");
     }
-  } finally { setBusy(false); }
+  } finally { setBusy(false); recoverControlFocus(initiating); }
 }
 
 async function savePref() {
   if (!loaded || pending || !ui.providerEditorView.hidden || !serviceDomainValid() || ui.saveButton.disabled) return;
+  const initiating=document.activeElement===ui.saveButton?ui.saveButton:null;
   const tools = collectPref(), service = collectServiceConfig();
   const saveTools = committedTools !== JSON.stringify(tools);
   const saveService = committedService !== JSON.stringify(service);
@@ -696,6 +702,7 @@ async function savePref() {
     showToast("Save incomplete", error.message || "Check configuration.", "err");
   } finally {
     setBusy(false);
+    if(initiating)recoverControlFocus(ui.saveButton.disabled?ui.reloadButton:initiating);
   }
 }
 

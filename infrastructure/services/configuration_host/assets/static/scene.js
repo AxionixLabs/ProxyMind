@@ -364,7 +364,7 @@ export function createScene(root,nodes) {
     if(!awake&&keyboardFocus!==core)keyboardFocus=null;
     activityAt=performance.now();
     const layoutChanged=Boolean(previous)!==Boolean(selected)||Boolean(layoutMotion);
-    if(!reduced.matches&&from&&layoutChanged){
+    if(!reduced.matches&&from&&layoutChanged&&wasAwake){
       layoutMotion={from,at:activityAt};
       root.setAttribute("data-layout-moving","");
     }else{

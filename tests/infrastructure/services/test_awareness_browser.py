@@ -550,3 +550,25 @@ def test_configuration_remaining_control_contracts(awareness_url):
             assert not errors
         finally:
             browser.close()
+
+
+def test_failed_provider_save_restores_keyboard_focus(awareness_url):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844},reduced_motion="reduce")
+            page.goto(awareness_url+"/pref")
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator("#add-provider").click()
+            page.locator("#provider-name").fill("Focus Audit")
+            page.route("**/api/pref/providers",lambda route:route.fulfill(status=503,json={"detail":"test failure"}) if route.request.method=="POST" else route.continue_())
+            save=page.locator("#save-provider")
+            save.focus()
+            save.press("Enter")
+            playwright.expect(page.locator("#pref-note")).to_have_text("test failure")
+            playwright.expect(save).to_be_enabled()
+            playwright.expect(save).to_be_focused()
+            playwright.expect(page.locator("#provider-name")).to_have_value("Focus Audit")
+        finally:
+            browser.close()

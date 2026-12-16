@@ -2,6 +2,7 @@ import { requestCloseProviderEditor, providerWritePending } from "./preferences.
 import { clearAccess, refresh as refreshAgent } from "./agent.js";
 import { createScene } from "./scene.js";
 import { createNavigation } from "./navigation.js";
+import { recoverControlFocus } from "./control-policy.js";
 
 const root = document.getElementById("awareness");
 const core = root.querySelector(".core");
@@ -88,6 +89,8 @@ let checking = false;
 async function runtimeStatus() {
   if(checking) return;
   checking = true;
+  const focused=document.activeElement===runtimeRefresh;
+  runtimeRefresh.disabled=true;
   runtimeRefresh.setAttribute("aria-busy","true");
   try {
     const result = await fetch("/ready",{cache:"no-store",signal:AbortSignal.timeout(8000)});
@@ -106,7 +109,7 @@ async function runtimeStatus() {
       if(body.version) document.getElementById("runtime-version").textContent = body.version;
     }
   } catch { /* Keep the embedded product version. */ }
-  finally { checking = false; runtimeRefresh.removeAttribute("aria-busy"); }
+  finally { checking = false; runtimeRefresh.disabled=false; runtimeRefresh.removeAttribute("aria-busy"); if(focused)recoverControlFocus(runtimeRefresh); }
 }
 runtimeRefresh.addEventListener("click",runtimeStatus);
 runtimeStatus();

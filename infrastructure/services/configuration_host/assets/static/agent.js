@@ -1,7 +1,8 @@
 import { showToast } from "./feedback.js";
+import { recoverControlFocus } from "./control-policy.js";
 const $ = id => document.getElementById(id);
 const root = $("awareness");
-let pageActive=true, accessEpoch=0;
+let pageActive=true, accessEpoch=0, viewEpoch=0;
 const visible = () => pageActive && !$("agent").hidden && !$("agent").inert && !document.hidden;
 let credential = "", reading = null, updatedAt = 0, lastState = "unknown", copyTimer = 0;
 const states = {
@@ -38,7 +39,7 @@ function conceal() {
   $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").setAttribute("aria-pressed","false");
 }
 export function clearAccess() {
-  accessEpoch++;
+  viewEpoch++;accessEpoch++;
   credential=""; $("credential").value=""; $("key-panel").hidden=true;
   $("key-feedback").textContent=""; delete $("copy-key").dataset.copied;
   $("service-address").textContent="";
@@ -52,11 +53,11 @@ function validWeb(value) {
     return ["http:","https:"].includes(url.protocol)&&!url.username&&!url.password?url:null;
   } catch {return null;}
 }
-function render(data) {
+function render(data,epoch) {
   if (!data || typeof data !== "object") throw new Error("Invalid connection state");
   updatedAt=Number(data.updated_at_ms)||0; lastState=data.state;
   setState(updatedAt&&Date.now()-updatedAt>15000?"stale":lastState);
-  if(!visible()){if(credential||$("credential").value||!$("key-panel").hidden)clearAccess();return;}
+  if(epoch!==viewEpoch||!visible())return;
   const next=typeof data.credential==="string"?data.credential:"";
   if(next!==credential){accessEpoch++;credential=next;$("credential").value=credential;conceal();}
   $("key-panel").hidden=!credential; $("start-guide").hidden=Boolean(credential);
@@ -68,19 +69,40 @@ function render(data) {
   $("service-address").textContent=url?url.host:"等待 Web 入口";
   if(credential&&!url)$("status-detail").textContent="密钥已获取，等待 Web 入口";
 }
-async function readAccess() {
+async function readAccess(epoch) {
   const response=await fetch("/api/agent",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(8000)});
   if(!response.ok)throw new Error("Connection unavailable");
   const payload=await response.json();
   if(payload?.ok!==true||!payload.data||!Object.hasOwn(states,payload.data.state))throw new Error("Invalid connection response");
-  render(payload.data);
+  render(payload.data,epoch);
+}
+// A request from an earlier view can settle status, but cannot populate
+// credentials in a later view. Join current requests; refresh an older one once.
+async function refreshCurrent(){
+  const epoch=viewEpoch;
+  if(reading&&reading.epoch!==epoch){
+    try{await reading.promise;}catch{/* A fresh request below owns current errors. */}
+    if(epoch!==viewEpoch||!pageActive||document.hidden)return;
+  }
+  if(!reading||reading.epoch!==epoch){
+    const request={epoch,promise:null};
+    request.promise=readAccess(epoch).finally(()=>{if(reading===request)reading=null;});
+    reading=request;
+  }
+  await reading.promise;
 }
 export async function refresh(manual=false) {
-  if(manual){$("refresh").disabled=true;$("refresh").setAttribute("aria-busy","true");}
-  const request=reading||(reading=readAccess());
-  try{await request;}
-  catch{lastState="unavailable";setState(lastState);clearAccess();if(manual)showToast("Refresh failed","Unable to read connection status.","err");}
-  finally{if(reading===request)reading=null;if(manual){$("refresh").disabled=false;$("refresh").removeAttribute("aria-busy");}}
+  const epoch=viewEpoch,button=$("refresh"),focused=manual&&document.activeElement===button;
+  if(manual){button.disabled=true;button.setAttribute("aria-busy","true");}
+  try{await refreshCurrent();}
+  catch{
+    if(epoch!==viewEpoch)return;
+    lastState="unavailable";setState(lastState);clearAccess();
+    if(manual)showToast("Refresh failed","Unable to read connection status.","err");
+  }
+  finally{
+    if(manual){button.disabled=false;button.removeAttribute("aria-busy");if(focused)recoverControlFocus(button);}
+  }
 }
 async function copy(text,message,key=false){
   if(!text)return;
@@ -91,7 +113,7 @@ async function copy(text,message,key=false){
       $("key-feedback").textContent="Copied";$("copy-key").dataset.copied="true";
       clearTimeout(copyTimer);copyTimer=setTimeout(()=>{$("key-feedback").textContent="";delete $("copy-key").dataset.copied;},1600);
     }else if(!key)showToast("Copied",message);
-  }catch{showToast("Copy failed","Select and copy the text manually.","err");}
+  }catch{if(!key||(visible()&&epoch===accessEpoch))showToast("Copy failed","Select and copy the text manually.","err");}
 }
 $("reveal").onclick=()=>{
   if(!visible()||!credential)return;
@@ -101,7 +123,7 @@ $("reveal").onclick=()=>{
 };
 $("copy-key").onclick=()=>{if(visible()&&credential)copy(credential,"",true);};
 for(const button of document.querySelectorAll("[data-copy]"))button.onclick=()=>copy(button.dataset.copy,"Run it in Mind.");
-$("refresh").onclick=()=>refresh(true);
+$("refresh").onclick=()=>{if(visible()&&!$("refresh").disabled)refresh(true);};
 $("auto-refresh").onchange=()=>{if($("auto-refresh").checked)refresh();};
 function poll(){
   if(document.hidden)return;

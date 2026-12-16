@@ -291,7 +291,7 @@ test("WebGL is shown after drawing and loss switches to fallback until restored"
 });
 
 const policySource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/control-policy.js",import.meta.url),"utf8");
-const {configurationControls}=await import("data:text/javascript;base64,"+Buffer.from(policySource).toString("base64"));
+const {configurationControls,recoverControlFocus}=await import("data:text/javascript;base64,"+Buffer.from(policySource).toString("base64"));
 test("configuration control availability is consistent across every boolean state",()=>{
   for(let mask=0;mask<64;mask++){
     const [loaded,pending,editing,providerPending,dirty,validDomain]=Array.from({length:6},(_,i)=>Boolean(mask&(1<<i)));
@@ -303,4 +303,21 @@ test("configuration control availability is consistent across every boolean stat
     assert.equal(state.drafts,writable);
     assert.equal(state.editor,writable&&editing);
   }
+});
+
+test("focus recovery respects visibility, disabled controls and subsequent user focus",()=>{
+  const body={},other={},doc={body,activeElement:body};
+  let calls=0,hidden=false;
+  const target={isConnected:true,disabled:false,closest(){return hidden?{}:null;},focus(options){assert.equal(options.preventScroll,true);calls++;doc.activeElement=this;}};
+  assert.equal(recoverControlFocus(target,doc),true);
+  assert.equal(calls,1);
+  doc.activeElement=other;
+  assert.equal(recoverControlFocus(target,doc),false);
+  doc.activeElement=body;target.disabled=true;
+  assert.equal(recoverControlFocus(target,doc),false);
+  target.disabled=false;hidden=true;
+  assert.equal(recoverControlFocus(target,doc),false);
+  hidden=false;target.isConnected=false;
+  assert.equal(recoverControlFocus(target,doc),false);
+  assert.equal(calls,1);
 });
