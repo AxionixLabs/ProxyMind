@@ -364,7 +364,7 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 .property-trigger:focus-visible,.property-done:focus-visible,.property-editor .field-clear-button:focus-visible,.property-option:focus-visible{outline:none}
 .property-done:focus-visible::before{box-shadow:2px 2px 0 var(--accent)}
 .property-editor .field-clear-button:focus-visible>span,.property-option:focus-visible{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--accent)}
-@media(forced-colors:active){.property-trigger:focus-visible,.property-done:focus-visible,.property-editor .field-clear-button:focus-visible,.property-option:focus-visible,.property-editor input:focus-visible{outline:2px solid Highlight;outline-offset:-2px}}
+@media(forced-colors:active){.property-trigger:focus-visible,.property-done:focus-visible,.property-editor .field-clear-button:focus-visible,.property-option:focus-visible,.property-editor input:not([type=checkbox]):focus{outline:2px solid Highlight;outline-offset:-2px}}
 @media(prefers-reduced-motion:no-preference){
   .property-done::before,.property-mark::before{transition:scale var(--motion-release) var(--motion-ease),opacity var(--motion-fast)}
   .property-done:not(:disabled):active::before,.property-trigger:not(:disabled):active .property-mark::before{scale:.8;transition-duration:var(--motion-press)}
