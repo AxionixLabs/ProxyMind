@@ -81,6 +81,7 @@ def test_anthropic_provider_is_available_in_config_and_page() -> None:
     assert "/static/awareness.js" in page
     script = (asset_root() / "static" / "preferences.js").read_text(encoding="utf-8")
     assert "requestConfirmation" in script
+    assert "createConfirmation" in script
     assert "if (!confirm(" not in script
     assert not (asset_root() / "pref.html").exists()
     assert not (asset_root() / "agent.html").exists()
@@ -97,7 +98,7 @@ async def test_configuration_domains_share_single_document(tmp_path) -> None:
             response = await client.get(route)
             assert response.status_code == 200
             assert response.text == root.text
-        for name in ("awareness.js", "preferences.js", "scene.js", "agent.js", "awareness.css"):
+        for name in ("awareness.js", "preferences.js", "scene.js", "agent.js", "awareness.css", "navigation.js", "confirmation.js"):
             assert (await client.get(f"/static/{name}")).status_code == 200
     assert 'id="consciousness"' in root.text
     for domain in ("models", "service", "tools", "agent"):

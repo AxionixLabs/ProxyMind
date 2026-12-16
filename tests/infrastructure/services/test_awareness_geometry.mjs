@@ -48,3 +48,55 @@ test("cosmetic events are bounded, cancellable and do not immediately repeat",()
   events.reset(21000);
   assert.equal(events.sample(21001),null);
 });
+
+const navigationSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/navigation.js",import.meta.url),"utf8");
+const {createNavigation}=await import("data:text/javascript;base64,"+Buffer.from(navigationSource).toString("base64"));
+const confirmationSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/confirmation.js",import.meta.url),"utf8");
+const {createConfirmation}=await import("data:text/javascript;base64,"+Buffer.from(confirmationSource).toString("base64"));
+
+test("navigation has one destination and serializes guarded exits",async()=>{
+  let decide;
+  const changes=[];
+  const navigation=createNavigation(["models","agent"],{
+    canLeave:()=>new Promise(resolve=>{decide=resolve;}),
+    onChange:(next,previous)=>changes.push([previous.state,next.state])
+  });
+  assert.equal(navigation.snapshot().phase,"sleep");
+  assert.equal(await navigation.select("models"),false);
+  await navigation.toggle();
+  await navigation.select("models");
+  assert.equal(navigation.snapshot().domain,"models");
+  const closing=navigation.fold();
+  assert.equal(await navigation.select("agent"),false);
+  decide(false);
+  assert.equal(await closing,false);
+  assert.equal(navigation.snapshot().state,"models");
+  const switching=navigation.select("agent");
+  decide(true);
+  assert.equal(await switching,true);
+  assert.equal(navigation.snapshot().domain,"agent");
+  assert.deepEqual(changes,[["sleep","awake"],["awake","models"],["models","agent"]]);
+});
+
+test("a delayed native close event cannot cancel the next confirmation",async()=>{
+  const controls=new Map();
+  const handlers=new Map();
+  const dialog={
+    open:false,
+    querySelector(id){if(!controls.has(id))controls.set(id,{addEventListener(name,fn){handlers.set(id+name,fn);}});return controls.get(id);},
+    addEventListener(name,fn){handlers.set(name,fn);},
+    showModal(){this.open=true;},
+    close(){this.open=false;}
+  };
+  const confirmation=createConfirmation(dialog);
+  const first=confirmation.request({title:"First"});
+  handlers.get("#cancel-confirm-dialogclick")();
+  assert.equal(await first,false);
+  const second=confirmation.request({title:"Second"});
+  handlers.get("close")();
+  assert.equal(confirmation.pending,true);
+  assert.equal(dialog.open,true);
+  handlers.get("#accept-confirm-dialogclick")();
+  assert.equal(await second,true);
+  assert.equal(confirmation.pending,false);
+});

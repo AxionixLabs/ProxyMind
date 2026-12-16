@@ -50,7 +50,7 @@
         </div>
       </div>
       <div class="provider-editor-body">
-        <div class="dialog-grid">
+        <div class="editor-grid">
           <div class="pair-item">
             <div class="label-row"><label for="provider-name">Name</label></div>
             <div class="clearable-input">
@@ -63,7 +63,7 @@
             <input id="provider-id" required autocomplete="off" spellcheck="false" placeholder="openai-main" />
           </div>
         </div>
-        <div class="dialog-grid">
+        <div class="editor-grid">
           <div class="pair-item">
             <div class="label-row"><label for="provider-kind">Provider Type</label></div>
             <select id="provider-kind"></select>
@@ -73,7 +73,7 @@
             <select id="provider-route"></select>
           </div>
         </div>
-        <div class="dialog-grid">
+        <div class="editor-grid">
           <div class="pair-item">
             <div class="label-row"><label for="provider-model">Model</label></div>
             <div class="clearable-input">
@@ -92,7 +92,7 @@
           </div>
         </div>
         <div class="field">
-          <div class="label-row"><label for="provider-api-key">API Key</label><span class="dialog-secret-status" id="provider-api-key-status">Not configured</span></div>
+          <div class="label-row"><label for="provider-api-key">API Key</label><span class="editor-secret-status" id="provider-api-key-status">Not configured</span></div>
           <div class="clearable-input">
             <input id="provider-api-key" type="password" autocomplete="new-password" placeholder="Enter API key" />
             <button class="field-clear-button" type="button" data-clear-target="provider-api-key" aria-label="Clear API key input" title="Clear API key input"><span aria-hidden="true">&times;</span></button>
@@ -107,7 +107,7 @@
         </div>
         <details id="provider-capacity" class="capacity-disclosure">
           <summary><span>Capacity</span><small id="capacity-summary">Server defaults</small></summary>
-          <div class="dialog-grid">
+          <div class="editor-grid">
           <div class="pair-item">
             <div class="label-row"><label for="provider-context-window">Context window</label></div>
             <input id="provider-context-window" type="number" min="2" step="1" placeholder="Server default" />
@@ -119,9 +119,9 @@
         </div>
         </details>
       </div>
-      <div class="dialog-actions">
+      <div class="editor-actions">
         <button class="provider-button danger" type="button" id="delete-provider">Delete</button>
-        <div class="dialog-actions-end">
+        <div class="editor-actions-end">
           <button class="provider-button" type="button" id="cancel-provider-editor">Cancel</button>
           <button class="provider-button primary" type="submit" id="save-provider">Save Provider</button>
         </div>

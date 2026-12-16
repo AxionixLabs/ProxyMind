@@ -1,7 +1,8 @@
 import { showToast } from "./feedback.js";
 const $ = id => document.getElementById(id);
 const root = $("awareness");
-const visible = () => !$("agent").hidden && !$("agent").inert && !document.hidden;
+let pageActive=true, accessEpoch=0;
+const visible = () => pageActive && !$("agent").hidden && !$("agent").inert && !document.hidden;
 let credential = "", reading = null, updatedAt = 0, lastState = "unknown", copyTimer = 0;
 const states = {
   idle:["未连接","运行 /listen start"],
@@ -29,6 +30,7 @@ function conceal() {
   $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").setAttribute("aria-pressed","false");
 }
 export function clearAccess() {
+  accessEpoch++;
   credential=""; $("credential").value=""; $("key-panel").hidden=true;
   $("key-feedback").textContent=""; delete $("copy-key").dataset.copied;
   $("service-address").textContent="";
@@ -48,7 +50,7 @@ function render(data) {
   setState(updatedAt&&Date.now()-updatedAt>15000?"stale":lastState);
   if(!visible()){if(credential||$("credential").value||!$("key-panel").hidden)clearAccess();return;}
   const next=typeof data.credential==="string"?data.credential:"";
-  if(next!==credential){credential=next;$("credential").value=credential;conceal();}
+  if(next!==credential){accessEpoch++;credential=next;$("credential").value=credential;conceal();}
   $("key-panel").hidden=!credential; $("start-guide").hidden=Boolean(credential);
   $("step-listener").classList.toggle("done",Boolean(data.session_id));
   $("step-key").classList.toggle("done",Boolean(credential));
@@ -76,9 +78,10 @@ export async function refresh(manual=false) {
 }
 async function copy(text,message,key=false){
   if(!text)return;
+  const epoch=accessEpoch;
   try{
     await navigator.clipboard.writeText(text);
-    if(key&&visible()){
+    if(key&&visible()&&epoch===accessEpoch){
       $("key-feedback").textContent="Copied";$("copy-key").dataset.copied="true";
       clearTimeout(copyTimer);copyTimer=setTimeout(()=>{$("key-feedback").textContent="";delete $("copy-key").dataset.copied;},1600);
     }else if(!key)showToast("Copied",message);
@@ -101,6 +104,6 @@ function poll(){
 }
 document.addEventListener("visibilitychange",()=>{if(document.hidden)clearAccess();else refresh();});
 let timer=setInterval(poll,3000);
-window.addEventListener("pagehide",()=>{clearAccess();clearInterval(timer);});
-window.addEventListener("pageshow",event=>{if(!event.persisted)return;clearInterval(timer);timer=setInterval(poll,3000);refresh();});
+window.addEventListener("pagehide",()=>{pageActive=false;clearAccess();clearInterval(timer);});
+window.addEventListener("pageshow",event=>{pageActive=true;if(!event.persisted)return;clearInterval(timer);timer=setInterval(poll,3000);refresh();});
 refresh();

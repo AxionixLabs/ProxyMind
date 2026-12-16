@@ -49,7 +49,7 @@ export function createLivingEvents(domains,random=Math.random) {
 export function createScene(root,nodes) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
-  if(!ctx) return {focus(){},refresh(){}};
+  if(!ctx) return {setNavigation(){}};
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
@@ -58,12 +58,12 @@ export function createScene(root,nodes) {
   const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,position:point(0,0)}));
   let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null;
   let cursor=point(0,0),target=point(0,0),feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
-  let lastDraw=0, coreFocus=0, growth=0, extension=null;
+  let lastDraw=0, coreFocus=0, growth=0, extension=null, awake=false;
   const events=createLivingEvents(branches.map(branch=>branch.domain));
   events.reset(performance.now());
-  const center=node=>{
+  const center=(node,b)=>{
     const mark=node.querySelector(".thought-mark, .core-mark")||node;
-    const a=mark.getBoundingClientRect(),b=root.getBoundingClientRect();
+    const a=mark.getBoundingClientRect();
     return point(a.left+a.width/2-b.left,a.top+a.height/2-b.top);
   };
   function glow(p,r,color,alpha){
@@ -137,11 +137,10 @@ export function createScene(root,nodes) {
     const frameElapsed=lastDraw?clamp(now-lastDraw,0,100):0;
     const dt=lastDraw?clamp(frameElapsed/16.7,0,5):1;
     lastDraw=now;
-    const awake=root.dataset.phase!=="sleep";
     growth=reduced.matches?Number(awake):branchGrowth(growth,awake,frameElapsed);
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
     cursor.x=lerp(cursor.x,target.x,weight);cursor.y=lerp(cursor.y,target.y,weight);
-    coreFocus=lerp(coreFocus,hover===core||selected===core?1:0,weight);
+    coreFocus=lerp(coreFocus,hover===core?1:0,weight);
     const living=events.sample(now,awake&&growth===1&&!reduced.matches&&!selected&&root.dataset.configBusy!=="true");
     const strength=living?Math.sin(Math.PI*living.progress):0;
     const drift=living?.type==="drift"?strength:0;
@@ -214,7 +213,7 @@ export function createScene(root,nodes) {
     const cw=Math.round(width*d),ch=Math.round(height*d);
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(d,0,0,d,0,0);
-    origin=center(core);branches.forEach(branch=>branch.position=center(branch.node));
+    origin=center(core,r);branches.forEach(branch=>branch.position=center(branch.node,r));
     const heading=selected&&document.getElementById(selected.dataset.domain)?.querySelector(".branch-heading");
     const h=heading?.getBoundingClientRect();
     extension=h&&h.width?point(h.left-r.left-8,h.top+h.height/2-r.top):null;
@@ -247,6 +246,7 @@ export function createScene(root,nodes) {
     node.addEventListener("focus",enter);node.addEventListener("blur",leave);
   });
   const observer=new ResizeObserver(resize);observer.observe(root);observer.observe(root.querySelector(".thought-field"));observer.observe(core);anchors.forEach(node=>observer.observe(node));
+  root.querySelectorAll(".branch-content").forEach(node=>observer.observe(node));
   const stateObserver=new MutationObserver(records=>{
     if(records.some(record=>record.attributeName==="data-feedback")){
       feedback=root.dataset.feedback;feedbackAt=performance.now();
@@ -261,5 +261,11 @@ export function createScene(root,nodes) {
   window.addEventListener("pagehide",()=>{suspended=true;if(frame)cancelAnimationFrame(frame);frame=0;});
   window.addEventListener("pageshow",()=>{suspended=false;sync();});
   resize();sync();
-  return {focus(node){selected=node;interact();},refresh:resize};
+  return {setNavigation(state){
+    awake=state.awake;
+    selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
+    if(!awake&&hover!==core)hover=null;
+    activityAt=performance.now();
+    resize();
+  }};
 }

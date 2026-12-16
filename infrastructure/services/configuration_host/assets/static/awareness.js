@@ -1,79 +1,79 @@
-import { requestCloseProviderEditor } from "./preferences.js";
+import { requestCloseProviderEditor, providerWritePending } from "./preferences.js";
 import { clearAccess, refresh as refreshAgent } from "./agent.js";
 import { createScene } from "./scene.js";
+import { createNavigation } from "./navigation.js";
 
 const root = document.getElementById("awareness");
 const core = root.querySelector(".core");
-const nodes = [...root.querySelectorAll(".thought[data-domain]")];
-const branches = [...root.querySelectorAll(".mind-branch")];
-const scene = createScene(root,[...nodes,core]);
-let current = null, awake = false, navigating = false;
+const nodes = new Map([...root.querySelectorAll(".thought[data-domain]")].map(node=>[node.dataset.domain,node]));
+const branches = new Map([...root.querySelectorAll(".mind-branch")].map(branch=>[branch.id,branch]));
+const scene = createScene(root,[...nodes.values(),core]);
+const confirmation = document.getElementById("confirm-dialog");
 
-function render(focus = null) {
-  root.dataset.phase = current ? "focused" : awake ? "awake" : "sleep";
-  if(current) root.dataset.domain = current.id;
+function render(next,previous=null) {
+  root.dataset.phase=next.phase;
+  if(next.domain)root.dataset.domain=next.domain;
   else delete root.dataset.domain;
-  core.setAttribute("aria-expanded",String(awake));
-  core.setAttribute("aria-label",awake ? "Fold Mind" : "Awaken Mind");
-  core.title = awake ? "Fold Mind" : "Awaken Mind";
-  for(const node of nodes){
-    node.inert = !awake;
-    node.setAttribute("aria-expanded",String(current?.id===node.dataset.domain));
+  core.setAttribute("aria-expanded",String(next.awake));
+  core.setAttribute("aria-label",next.awake?"Fold Mind":"Awaken Mind");
+  core.title=next.awake?"Fold Mind":"Awaken Mind";
+  for(const [id,node] of nodes){
+    node.inert=!next.awake;
+    node.setAttribute("aria-expanded",String(id===next.domain));
   }
-  for(const branch of branches){
-    branch.hidden = branch!==current;
-    branch.inert = branch!==current;
+  for(const [id,branch] of branches){
+    branch.hidden=id!==next.domain;
+    branch.inert=branch.hidden;
   }
-  scene.focus(current ? nodes.find(node=>node.dataset.domain===current.id) : null);
-  scene.refresh();
-  focus?.focus({preventScroll:true});
+  if(previous?.domain==="agent" && next.domain!=="agent")clearAccess();
+  if(next.domain && previous?.domain!==next.domain)branches.get(next.domain).querySelector(".branch-content").scrollTop=0;
+  scene.setNavigation(next);
+  if(previous){
+    const focus=next.domain?branches.get(next.domain).querySelector(".branch-heading")
+      :next.awake&&previous.domain?nodes.get(previous.domain):core;
+    focus?.focus({preventScroll:true});
+  }
+  if(next.domain==="agent" && previous?.domain!=="agent")refreshAgent();
 }
 
-async function transition(destination) {
-  if(navigating || document.getElementById("confirm-dialog").open) return;
-  navigating = true;
-  try {
-    const previous = current;
-    const next = destination==="sleep" || destination==="awake" ? null : branches.find(branch=>branch.id===destination);
-    if(!next && destination!=="sleep" && destination!=="awake")return;
-    if(previous && previous!==next){
-      if(previous.id==="models" && !await requestCloseProviderEditor(false))return;
-      if(previous.id==="agent")clearAccess();
-    }
-    awake = destination!=="sleep";
-    current = next;
-    if(next && next!==previous)next.querySelector(".branch-content").scrollTop=0;
-    const focus = next ? next.querySelector(".branch-heading")
-      : awake && previous ? nodes.find(node=>node.dataset.domain===previous.id) : core;
-    render(focus);
-    if(next?.id==="agent" && next!==previous)refreshAgent();
-  }finally{navigating=false;}
+const navigation=createNavigation(nodes.keys(),{
+  blocked:()=>confirmation.open||providerWritePending(),
+  canLeave:domain=>domain!=="models"||requestCloseProviderEditor(false),
+  onChange:render
+});
+core.addEventListener("click",navigation.toggle);
+for(const [id,node] of nodes)node.addEventListener("click",()=>navigation.select(id));
+
+// Only the navigation owner updates navigation control availability.
+function syncNavigationLock(){
+  const disabled=providerWritePending();
+  for(const control of [core,...nodes.values()])control.disabled=disabled;
 }
+root.addEventListener("provider-write-change",syncNavigationLock);
 
-core.addEventListener("click",()=>transition(awake?"sleep":"awake"));
-for(const node of nodes)node.addEventListener("click",()=>transition(current?.id===node.dataset.domain?"awake":node.dataset.domain));
-
-// A primary click begins and ends on the empty perimeter. Form gestures,
-// scrollbar drags and real controls are never interpreted as dismissal.
-const isBlank = target => !target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
-let outsideStart = null;
+// Blank perimeter dismissal requires a complete primary click in the same
+// state; a gesture starting in a control cannot dismiss its branch.
+const isBlank=target=>!target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
+let outsideStart=null;
 root.addEventListener("pointerdown",event=>{
-  outsideStart = awake && event.isPrimary && event.button===0 && isBlank(event.target)
-    ? {phase:root.dataset.phase,branch:current,x:event.clientX,y:event.clientY} : null;
+  const state=navigation.snapshot();
+  outsideStart=state.awake&&event.isPrimary&&event.button===0&&isBlank(event.target)
+    ? {state:state.state,x:event.clientX,y:event.clientY}:null;
 });
 root.addEventListener("pointercancel",()=>{outsideStart=null;});
 root.addEventListener("click",event=>{
   const start=outsideStart;
   outsideStart=null;
-  if(start && start.phase===root.dataset.phase && start.branch===current && isBlank(event.target) &&
-    Math.hypot(event.clientX-start.x,event.clientY-start.y)<10)transition("sleep");
+  if(start&&start.state===navigation.snapshot().state&&isBlank(event.target)&&
+     Math.hypot(event.clientX-start.x,event.clientY-start.y)<10)navigation.fold();
 });
 document.addEventListener("keydown",event=>{
-  if(event.defaultPrevented || event.key!=="Escape" || !awake || document.getElementById("confirm-dialog").open)return;
+  if(event.defaultPrevented||event.key!=="Escape"||!navigation.snapshot().awake||confirmation.open)return;
   event.preventDefault();
-  transition(current?"awake":"sleep");
+  navigation.back();
 });
-render();
+render(navigation.snapshot());
+syncNavigationLock();
 
 const runtime = document.querySelector(".runtime");
 const runtimeRefresh=document.getElementById("runtime-refresh");
@@ -104,7 +104,7 @@ async function runtimeStatus() {
 runtimeRefresh.addEventListener("click",runtimeStatus);
 runtimeStatus();
 const target = location.pathname === "/agent" ? "agent" : location.pathname === "/pref" ? "models" : null;
-if(target) transition(target);
+if(target) navigation.go(target);
 
 function syncVisibility(){root.dataset.suspended=String(document.hidden);}
 document.addEventListener("visibilitychange",syncVisibility);
