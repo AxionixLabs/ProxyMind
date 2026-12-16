@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,depthPoint,drawOceanFallback,createTidalInput,createOceanLife,evolveOceanEvent,lifeDisplacement,bloomParticles,drawOceanLife,createOcean,sampleSymbiosis,coreExchange,senseTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, branchMorphology, branchSeam, branchEmbodiment, embodimentFrame, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, transferBranches, branchMorphology, branchSeam, branchEmbodiment, embodimentFrame, remapEmbodiment, readingRegion, pearlGeometry, drawPearl, tidalCurve, tidalRibbon, drawTidalRibbon, refractionAngle, scenePixelRatio, createLivingRhythm } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -848,4 +848,44 @@ test("domain embodiments follow visible native anchors with bounded tributaries"
     }
     assert.equal(branchEmbodiment("models",head,content,root,[rows[4]]).sprouts.length,0);
   }
+});
+
+test("rapid branch retargeting shares a bounded optical budget without resetting phases",()=>{
+  let phases=[1,0,0,0];
+  const zero=transferBranches(phases,1,0);
+  assert.deepEqual(zero.map(v=>v.phase),phases);
+  for(let i=0;i<240;i++){
+    const selected=Math.floor(i/3)%4;
+    const frame=transferBranches(phases,selected,16);
+    assert.ok(frame.reduce((sum,v)=>sum+v.weight,0)<=1.000000001);
+    for(let j=0;j<4;j++){
+      assert.ok(frame[j].phase>=0&&frame[j].phase<=1);
+      assert.ok(Math.abs(frame[j].phase-phases[j])<=16/220+1e-8);
+      assert.ok(j===selected?frame[j].phase>=phases[j]:frame[j].phase<=phases[j]);
+    }
+    phases=frame.map(v=>v.phase);
+  }
+  const settled=transferBranches(phases,2,1000);
+  assert.deepEqual(settled.map(v=>v.phase),[0,0,1,0]);
+  assert.deepEqual(settled.map(v=>v.weight),[0,0,1,0]);
+  assert.deepEqual(transferBranches(phases,-1,1000).map(v=>v.weight),[0,0,0,0]);
+  assert.deepEqual(transferBranches(phases,0,0,true).map(v=>v.phase),[1,0,0,0]);
+});
+test("retiring optical snapshots remap without losing attachment or growing geometry",()=>{
+  const root={left:0,top:0,width:1440,height:900};
+  const head={left:200,top:200,width:90,height:20};
+  const content={left:195,top:230,width:600,height:300,right:795,bottom:530};
+  const body=branchEmbodiment("models",head,content,root,[{left:215,top:240,width:32,height:32,right:247,bottom:272}]);
+  const projected=remapEmbodiment(body,390/1440,844/900);
+  assert.equal(projected.sprouts.length,body.sprouts.length);
+  assert.equal(projected.sprouts[0].arrival,body.sprouts[0].arrival);
+  for(const u of [0,.2,.6,1]){
+    const a=embodimentFrame(body,u),b=embodimentFrame(projected,u);
+    assert.equal(a.length,b.length);
+    for(let i=0;i<a.length;i++)for(let j=0;j<4;j++){
+      assert.ok(Math.abs(a[i].curve[j].x*390/1440-b[i].curve[j].x)<1e-8);
+      assert.ok(Math.abs(a[i].curve[j].y*844/900-b[i].curve[j].y)<1e-8);
+    }
+  }
+  assert.equal(remapEmbodiment(null,1,1),null);
 });

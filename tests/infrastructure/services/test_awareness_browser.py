@@ -938,3 +938,30 @@ def test_precision_targets_status_and_compact_geometry(awareness_url,width,heigh
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         finally:
             browser.close()
+
+def test_morphogenesis_rapid_retarget_and_resize_preserve_native_domains(awareness_url):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":1440,"height":900})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            for i,domain in enumerate(("models","service","tools","agent","tools","models","agent")):
+                page.locator(f".thought-{domain}").click()
+                playwright.expect(page.locator(f"#{domain}")).to_be_visible()
+                assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
+                if i==2:
+                    page.set_viewport_size({"width":390,"height":844})
+                if i==4:
+                    page.emulate_media(reduced_motion="reduce")
+                assert page.locator(f"#{domain} .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            page.keyboard.press("Escape")
+            assert page.locator(".mind-branch:not([hidden])").count()==0
+            assert page.locator(".mind-branch:not([inert])").count()==0
+            assert not errors
+        finally:
+            browser.close()

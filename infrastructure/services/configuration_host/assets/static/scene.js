@@ -103,6 +103,13 @@ export function contentLink(value,target,elapsed){
 }
 // One link phase grows into the heading and then into a short peripheral
 // seam. Reversing the same phase retires the seam before the connection.
+// Retarget the existing phases, then share one optical budget across
+// incoming and retiring branches. No transition owns the navigation state.
+export function transferBranches(phases,selected,elapsed,reduced=false){
+  const next=phases.map((value,index)=>reduced?Number(index===selected):contentLink(value,index===selected,elapsed));
+  const energy=next.map(easedGrowth),budget=Math.max(1,energy.reduce((sum,value)=>sum+value,0));
+  return next.map((phase,index)=>({phase,weight:energy[index]/budget}));
+}
 export function branchMorphology(progress){
   const u=clamp(progress,0,1);
   return {connection:easedGrowth(u/.64),seam:easedGrowth((u-.64)/.36)};
@@ -160,7 +167,11 @@ export function branchEmbodiment(domain,heading,content,root,targets=[]){
       if(cubicAt(trunk,mid).y<end.y)lo=mid;else hi=mid;
     }
     const at=(lo+hi)/2,from=cubicAt(trunk,at),dx=end.x-from.x;
-    return {at,curve:[from,point(from.x+dx*.34,from.y),point(end.x-dx*.24,end.y-2),end]};
+    // Invert the trunk easing once during geometry measurement.
+    lo=0;hi=1;
+    for(let i=0;i<12;i++){const mid=(lo+hi)/2;if(easedGrowth(mid)<at)lo=mid;else hi=mid;}
+    const arrival=.72*(lo+hi)/2;
+    return {arrival,curve:[from,point(from.x+dx*.34,from.y),point(end.x-dx*.24,end.y-2),end]};
   });
   return {trunk,sprouts};
 }
@@ -171,14 +182,17 @@ export function embodimentFrame(body,progress){
   const u=clamp(progress,0,1),trunk=easedGrowth(u/.72);
   const paths=[{curve:prefixCurve(body.trunk,trunk),strength:trunk}];
   for(const sprout of body.sprouts){
-    // Invert the trunk easing via a bounded search to find its arrival.
-    let lo=0,hi=1;
-    for(let i=0;i<12;i++){const mid=(lo+hi)/2;if(easedGrowth(mid)<sprout.at)lo=mid;else hi=mid;}
-    const arrival=.72*(lo+hi)/2;
-    const strength=easedGrowth((u-arrival)/Math.max(.001,1-arrival));
+    const strength=easedGrowth((u-sprout.arrival)/Math.max(.001,1-sprout.arrival));
     if(strength>0)paths.push({curve:prefixCurve(sprout.curve,strength),strength});
   }
   return paths;
+}
+// A hidden outgoing domain no longer has measurable DOM geometry. Its
+// optical-only snapshot follows viewport coordinates until retirement.
+export function remapEmbodiment(body,sx,sy){
+  if(!body)return null;
+  const map=curve=>curve.map(p=>point(p.x*sx,p.y*sy));
+  return {trunk:map(body.trunk),sprouts:body.sprouts.map(s=>({arrival:s.arrival,curve:map(s.curve)}))};
 }
 export function readingRegion(heading,content){
   const rects=[heading,content].filter(r=>r&&r.width>0&&r.height>0);
@@ -464,6 +478,8 @@ export function createScene(root,nodes,isBlank) {
       root.style.removeProperty("--refraction-angle");
       materialAngle=null;
     }
+    const selectedIndex=branches.findIndex(b=>b.node===selected&&b.linkEnd);
+    const transfer=transferBranches(branches.map(b=>b.link),selectedIndex,frameElapsed,reduced.matches);
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
       const active=selected===branch.node||highlighted(branch.node);
@@ -485,21 +501,21 @@ export function createScene(root,nodes,isBlank) {
         if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
       }
       renderTerminal(branch,q,t,s,focus,pressOwner===branch.node?gesture.charge:0);
-      const linked=selected===branch.node&&Boolean(branch.linkEnd);
-      branch.link=reduced.matches?Number(linked):contentLink(branch.link,linked,frameElapsed);
+      const linked=index===selectedIndex;
+      branch.link=transfer[index].phase;
       if(branch.linkEnd&&branch.link>0){
+        ctx.save();ctx.globalAlpha=growth*transfer[index].weight;
         const {connection,seam}=branchMorphology(branch.link);
         const trace=prefixCurve(tidalCurve(q,branch.linkEnd,.12,branch.phase,t,field),connection);
         drawTidalRibbon(ctx,tidalRibbon(trace,s*.48,focus,t,branch.phase),{water:optics.oceanLight,light:color},focus*connection,t,branch.phase);
         glow(trace[3],5*s,color,.12*connection);
         if(branch.seam&&seam>0){
           for(const {curve:edge,strength} of embodimentFrame(branch.seam,seam)){
-            ctx.beginPath();ctx.moveTo(edge[0].x,edge[0].y);
-            ctx.bezierCurveTo(edge[1].x,edge[1].y,edge[2].x,edge[2].y,edge[3].x,edge[3].y);
-            ctx.strokeStyle=rgba(color,.17*strength*seam);ctx.lineWidth=1;ctx.stroke();
+            stroke(edge,color,.17*strength*seam,1);
             if(strength<1)glow(edge[3],4*s,color,.10*strength*(1-strength));
           }
         }
+        ctx.restore();
       }else if(!linked){branch.linkEnd=null;branch.seam=null;}
       ctx.restore();
     }
@@ -540,8 +556,14 @@ export function createScene(root,nodes,isBlank) {
     geometryDirty=false;
     const r=root.getBoundingClientRect(),d=scenePixelRatio(r.width,r.height,devicePixelRatio||1);
     const dimensionsChanged=width!==r.width||height!==r.height;
-    if(dimensionsChanged&&layoutMotion&&width&&height){
-      layoutMotion={from:captureLayout(),at:performance.now()};
+    if(dimensionsChanged&&width&&height&&r.width&&r.height){
+      if(layoutMotion)layoutMotion={from:captureLayout(),at:performance.now()};
+      const sx=r.width/width,sy=r.height/height;
+      for(const branch of branches){
+        if(branch.node===selected||!branch.linkEnd)continue;
+        branch.linkEnd=point(branch.linkEnd.x*sx,branch.linkEnd.y*sy);
+        branch.seam=remapEmbodiment(branch.seam,sx,sy);
+      }
     }
     width=r.width;height=r.height;
     if(!width||!height)return;
