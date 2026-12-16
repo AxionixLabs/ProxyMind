@@ -9,7 +9,7 @@
 .awareness[data-phase=focused] .mind-space{grid-template-columns:minmax(0,1fr);grid-template-rows:clamp(88px,15svh,132px) minmax(0,1fr);gap:clamp(8px,2vh,20px)}
 .awareness[data-phase=focused] .thought-field{grid-column:1;grid-row:1;width:min(100%,720px);justify-self:center}
 .awareness[data-phase=focused] :is(.thought,.core){min-width:0;min-height:54px;width:clamp(56px,12vw,112px);height:74px;padding:2px;gap:1px;align-content:center;overflow:visible}
-.awareness[data-phase=focused] .core{left:50%;top:40%;width:clamp(58px,15vw,122px);height:78px;color:var(--ink)}
+.awareness[data-phase=focused] .core{left:50%;top:max(40%,39px);width:clamp(58px,15vw,122px);height:78px;color:var(--ink)}
 .awareness[data-phase=focused] .thought-models{left:10%;top:64%}
 .awareness[data-phase=focused] .thought-tools{left:30%;top:38%}
 .awareness[data-phase=focused] .thought-service{left:70%;top:38%}
@@ -109,7 +109,7 @@
 @media(max-width:740px){
   .awareness[data-phase=focused] .mind-space{grid-template-rows:78px minmax(0,1fr);gap:6px}
   .awareness[data-phase=focused] :is(.thought,.core){width:52px;height:54px;min-height:48px;padding:1px;gap:0}
-  .awareness[data-phase=focused] .core{width:54px;height:60px}
+  .awareness[data-phase=focused] .core{width:54px;height:60px;top:max(40%,30px)}
   .awareness[data-phase=focused] :is(.thought-mark,.core-mark){width:30px;height:30px}
   .awareness[data-phase=focused] :is(.thought-mark,.core-mark)::before{inset:12px}
   .awareness[data-phase=focused] .core #active-model{top:calc(50% + 17px);font-size:10px;max-width:52px}
@@ -122,6 +122,7 @@
 @media(max-height:520px) and (min-width:741px){
   .awareness[data-phase=focused] .mind-space{grid-template-rows:76px minmax(0,1fr);gap:4px}
   .awareness[data-phase=focused] :is(.thought,.core){height:58px;min-height:44px}
+  .awareness[data-phase=focused] .core{top:max(40%,29px)}
   .awareness[data-phase=focused] .thought-agent,.awareness[data-phase=focused] .thought-models{top:57%}
   .mind-branch{padding-block:0 4px}
 }
