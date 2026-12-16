@@ -104,15 +104,17 @@ function updateDirty() {
 
 // A single operation owns all disabled states, feedback and navigation locks.
 export function providerWritePending(){return providerOperation(operation);}
-function setOperation(next){
+function setOperation(next,initiating=null){
   const wasProvider=providerWritePending();
   operation=next;
   surface.dataset.configBusy=String(operation!==null);
   for(const [button,kind] of [[ui.saveButton,"save"],[ui.reloadButton,"load"],[ui.saveProviderButton,"provider-save"],[ui.deleteProviderButton,"provider-delete"]]){
     button.setAttribute("aria-busy",String(operation===kind));
   }
-  ui.saveProviderButton.textContent=operation==="provider-save"?"Saving...":"Save Provider";
-  ui.deleteProviderButton.textContent=operation==="provider-delete"?"Deleting...":"Delete";
+  // Preserve labels and dimensions; only the operation owner shows progress.
+  for(const button of ui.providerGrid.querySelectorAll('[data-provider-action="activate"]')){
+    button.setAttribute("aria-busy",String(operation==="activate"&&button===initiating));
+  }
   updateDirty();
   if(wasProvider!==providerWritePending())surface.dispatchEvent(new Event("provider-write-change"));
 }
@@ -559,7 +561,7 @@ async function saveProvider(event) {
 async function activateProvider(providerId) {
   if (operation || !loaded || !ui.providerEditorView.hidden) return;
   const hadFocus=providerRows.get(providerId)?.contains(document.activeElement);
-  setOperation("activate");
+  setOperation("activate",providerRows.get(providerId)?.querySelector('[data-provider-action="activate"]'));
   try {
     await providerRequest("/api/pref/active-provider", {
       method: "PUT",

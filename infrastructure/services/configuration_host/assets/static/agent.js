@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const root = $("awareness");
 let pageActive=true, accessEpoch=0, viewEpoch=0;
 const visible = () => pageActive && !$("agent").hidden && !$("agent").inert && !document.hidden;
-let credential = "", reading = null, updatedAt = 0, lastState = "unknown", copyTimer = 0;
+let credential = "", reading = null, updatedAt = 0, lastState = "unknown", copyTimer = 0, copiedButton = null;
 const states = {
   idle:["未连接","运行 /listen start"],
   connecting:["连接中","正在建立订阅连接"],
@@ -35,17 +35,29 @@ function syncWeb(url){
   }
 }
 function conceal() {
-  $("credential").type="password"; $("reveal-label").textContent="显示";
+  $("credential").type="password";
   $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").setAttribute("aria-pressed","false");
+}
+function clearCopyFeedback(){
+  clearTimeout(copyTimer);copyTimer=0;
+  if(copiedButton)delete copiedButton.dataset.copied;
+  copiedButton=null;
+  $("key-feedback").textContent="";
+}
+function markCopied(button,key){
+  clearCopyFeedback();
+  copiedButton=button;button.dataset.copied="true";
+  if(key)$("key-feedback").textContent="Copied";
+  copyTimer=setTimeout(clearCopyFeedback,1600);
 }
 export function clearAccess() {
   viewEpoch++;accessEpoch++;
   credential=""; $("credential").value=""; $("key-panel").hidden=true;
-  $("key-feedback").textContent=""; delete $("copy-key").dataset.copied;
+  clearCopyFeedback();
   $("service-address").textContent="";
   $("start-guide").hidden=false;
   for(const id of ["step-listener","step-key","step-web"]) $(id).classList.remove("done");
-  syncWeb(null); conceal(); clearTimeout(copyTimer);
+  syncWeb(null); conceal();
 }
 function validWeb(value) {
   try {
@@ -59,7 +71,7 @@ function render(data,epoch) {
   setState(updatedAt&&Date.now()-updatedAt>15000?"stale":lastState);
   if(epoch!==viewEpoch||!visible())return;
   const next=typeof data.credential==="string"?data.credential:"";
-  if(next!==credential){accessEpoch++;credential=next;$("credential").value=credential;conceal();}
+  if(next!==credential){accessEpoch++;clearCopyFeedback();credential=next;$("credential").value=credential;conceal();}
   $("key-panel").hidden=!credential; $("start-guide").hidden=Boolean(credential);
   $("step-listener").classList.toggle("done",Boolean(data.session_id));
   $("step-key").classList.toggle("done",Boolean(credential));
@@ -104,25 +116,23 @@ export async function refresh(manual=false) {
     if(manual){button.disabled=false;button.removeAttribute("aria-busy");if(focused)recoverControlFocus(button);}
   }
 }
-async function copy(text,message,key=false){
+async function copy(text,message,button,key=false){
   if(!text)return;
   const epoch=accessEpoch;
   try{
     await navigator.clipboard.writeText(text);
-    if(key&&visible()&&epoch===accessEpoch){
-      $("key-feedback").textContent="Copied";$("copy-key").dataset.copied="true";
-      clearTimeout(copyTimer);copyTimer=setTimeout(()=>{$("key-feedback").textContent="";delete $("copy-key").dataset.copied;},1600);
-    }else if(!key)showToast("Copied",message);
+    if(visible()&&epoch===accessEpoch)markCopied(button,key);
+    if(!key)showToast("Copied",message);
   }catch{if(!key||(visible()&&epoch===accessEpoch))showToast("Copy failed","Select and copy the text manually.","err");}
 }
 $("reveal").onclick=()=>{
   if(!visible()||!credential)return;
   if($("credential").type==="text"){conceal();return;}
-  $("credential").type="text";$("reveal-label").textContent="隐藏";
+  $("credential").type="text";
   $("reveal").setAttribute("aria-label","隐藏 API Key");$("reveal").setAttribute("aria-pressed","true");
 };
-$("copy-key").onclick=()=>{if(visible()&&credential)copy(credential,"",true);};
-for(const button of document.querySelectorAll("[data-copy]"))button.onclick=()=>copy(button.dataset.copy,"Run it in Mind.");
+$("copy-key").onclick=()=>{if(visible()&&credential)copy(credential,"",$("copy-key"),true);};
+for(const button of document.querySelectorAll("[data-copy]"))button.onclick=()=>copy(button.dataset.copy,"Run it in Mind.",button);
 $("refresh").onclick=()=>{if(visible()&&!$("refresh").disabled)refresh(true);};
 $("auto-refresh").onchange=()=>{if($("auto-refresh").checked)refresh();};
 function poll(){
