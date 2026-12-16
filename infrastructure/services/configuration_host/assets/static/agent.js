@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const root = $("awareness");
 let pageActive=true, accessEpoch=0, viewEpoch=0;
 const visible = () => pageActive && !$("agent").hidden && !$("agent").inert && !document.hidden;
-let credential = "", reading = null, updatedAt = 0, lastState = "unknown", copyTimer = 0, copiedButton = null;
+let credential = "", reading = null, updatedAt = 0, lastState = "unknown", copyTimer = 0, copiedButton = null, copySerial = 0, manualRefresh = null;
 const states = {
   idle:["未连接","运行 /listen start"],
   connecting:["连接中","正在建立订阅连接"],
@@ -50,8 +50,16 @@ function markCopied(button,key){
   if(key)$("key-feedback").textContent="Copied";
   copyTimer=setTimeout(clearCopyFeedback,1600);
 }
+function retireManualRefresh(owner=manualRefresh){
+  if(!owner||manualRefresh!==owner)return false;
+  manualRefresh=null;
+  const button=$("refresh");
+  button.disabled=false;button.removeAttribute("aria-busy");
+  return true;
+}
 export function clearAccess() {
-  viewEpoch++;accessEpoch++;
+  viewEpoch++;accessEpoch++;copySerial++;
+  retireManualRefresh();
   credential=""; $("credential").value=""; $("key-panel").hidden=true;
   clearCopyFeedback();
   $("service-address").textContent="";
@@ -104,26 +112,31 @@ async function refreshCurrent(){
   await reading.promise;
 }
 export async function refresh(manual=false) {
-  const epoch=viewEpoch,button=$("refresh"),focused=manual&&document.activeElement===button;
-  if(manual){button.disabled=true;button.setAttribute("aria-busy","true");}
+  const epoch=viewEpoch,button=$("refresh");
+  if(manual&&(!visible()||manualRefresh))return;
+  const owner=manual?{focused:document.activeElement===button}:null;
+  if(owner){manualRefresh=owner;button.disabled=true;button.setAttribute("aria-busy","true");}
   try{await refreshCurrent();}
   catch{
     if(epoch!==viewEpoch)return;
     lastState="unavailable";setState(lastState);clearAccess();
-    if(manual)showToast("Refresh failed","Unable to read connection status.","err");
+    if(owner){showToast("Refresh failed","Unable to read connection status.","err");if(owner.focused&&visible())recoverControlFocus(button);}
   }
   finally{
-    if(manual){button.disabled=false;button.removeAttribute("aria-busy");if(focused)recoverControlFocus(button);}
+    if(owner&&retireManualRefresh(owner)&&owner.focused&&epoch===viewEpoch&&visible())recoverControlFocus(button);
   }
 }
 async function copy(text,message,button,key=false){
   if(!text)return;
-  const epoch=accessEpoch;
+  const epoch=accessEpoch,serial=++copySerial;
+  clearCopyFeedback();
+  const current=()=>visible()&&epoch===accessEpoch&&serial===copySerial;
   try{
     await navigator.clipboard.writeText(text);
-    if(visible()&&epoch===accessEpoch)markCopied(button,key);
+    if(!current())return;
+    markCopied(button,key);
     if(!key)showToast("Copied",message);
-  }catch{if(!key||(visible()&&epoch===accessEpoch))showToast("Copy failed","Select and copy the text manually.","err");}
+  }catch{if(current())showToast("Copy failed","Select and copy the text manually.","err");}
 }
 $("reveal").onclick=()=>{
   if(!visible()||!credential)return;
