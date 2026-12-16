@@ -525,7 +525,7 @@ export function createScene(root,nodes,isBlank) {
     const transfer=transferBranches(branches.map(b=>b.link),selectedIndex,frameElapsed,reduced.matches);
     if(selected){
       const index=branches.findIndex(b=>b.node===selected);
-      if(index>=0)projectInstrument(branches[index],selectedIndex<0?1:transfer[index].phase);
+      if(index>=0)projectInstrument(branches[index],reduced.matches||selectedIndex<0?1:transfer[index].phase);
     }
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
@@ -648,7 +648,10 @@ export function createScene(root,nodes,isBlank) {
   function invalidateGeometry(){geometryDirty=true;invalidateOptics();}
   function tick(now){
     frame=0;
-    if(suspended||document.hidden||reduced.matches)return;
+    if(suspended||document.hidden)return;
+    // matchMedia.matches may change before its asynchronous change event.
+    // Settle immediately rather than silently abandoning the last frame.
+    if(reduced.matches){sync();return;}
     const moving=Boolean(layoutMotion)||(awake?growth<1:growth>0)||branches.some(b=>b.node===selected?b.linkEnd&&b.link<1:b.link>0);
     const active=now-activityAt<1800||now-feedbackAt<1200||root.dataset.configBusy==="true";
     const interval=sceneInterval({moving,gesturing:gestureActive,active,focused:Boolean(selected)});

@@ -475,7 +475,7 @@ function finishProviderEditor(restoreFocus = true, focusId = providerEditor.id) 
     queueMicrotask(() => {
       if (!ui.providerEditorView.hidden || byId("models").hidden || byId("models").inert) return;
       const target=providerRows.get(focusId)?.querySelector(".provider-synapse") || byId("add-provider");
-      recoverControlFocus(target);
+      recoverControlFocus(target,document,ui.providerEditorView);
     });
   }
 }

@@ -323,6 +323,14 @@ test("focus recovery respects visibility, disabled controls and subsequent user 
   hidden=false;target.isConnected=false;
   assert.equal(recoverControlFocus(target,doc),false);
   assert.equal(calls,1);
+  hidden=false;target.isConnected=true;
+  const retired={hidden:true,contains:node=>node===other};
+  doc.activeElement=other;
+  assert.equal(recoverControlFocus(target,doc,retired),true);
+  assert.equal(calls,2);
+  doc.activeElement=other;retired.hidden=false;
+  assert.equal(recoverControlFocus(target,doc,retired),false);
+  assert.equal(calls,2);
 });
 
 const agentSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/agent.js",import.meta.url),"utf8");
@@ -510,7 +518,8 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   doc.hidden=false;docEvents.visibilitychange();
   assert.equal(draws,3);
   assert.equal(callbacks.size,1);
-  media.matches=true;mediaEvents.change();
+  // The clock must settle even before the media change notification arrives.
+  media.matches=true;advance(16);
   assert.equal(draws,4);
   assert.equal(callbacks.size,0);
   resizeCallback();resizeCallback();
