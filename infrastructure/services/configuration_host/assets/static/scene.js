@@ -1,4 +1,4 @@
-import { createOcean, createTide, createTidalInput, drawOceanFallback } from "./ocean.js";
+import { createOcean, createTide, createTidalInput, createOceanLife, drawOceanLife, drawOceanFallback } from "./ocean.js";
 // The scene projects confirmed configuration and transient interaction, never owns them.
 const TAU = Math.PI * 2;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -41,28 +41,6 @@ export function branchGrowth(value, awake, elapsedMs) {
   return clamp(value+(awake?step:-step),0,1);
 }
 
-// Independent cosmetic events use a bounded, injected random source for tests.
-export function createLivingEvents(domains,random=Math.random) {
-  const types=["pulse","bloom","echo","drift"];
-  let event=null,next=0,previous=null;
-  function schedule(now){next=now+4800+random()*6200;}
-  return {
-    reset(now){event=null;schedule(now);},
-    sample(now,allow=true){
-      if(event && now>=event.at+event.duration)event=null;
-      if(!allow){event=null;if(now>=next)schedule(now);return null;}
-      if(!event && now>=next){
-        const candidates=types.filter(type=>type!==previous);
-        const type=candidates[Math.floor(random()*candidates.length)];
-        const domain=domains[Math.floor(random()*domains.length)];
-        event={type,domain,at:now,duration:1400+random()*1200,phase:random()*TAU};
-        previous=type;schedule(now+event.duration);
-      }
-      return event?{...event,progress:clamp((now-event.at)/event.duration,0,1)}:null;
-    }
-  };
-}
-
 export function createScene(root,nodes) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
@@ -70,7 +48,7 @@ export function createScene(root,nodes) {
   const style=getComputedStyle(root);
   const optics=Object.fromEntries(["models","service","tools","agent","online","fault","danger","draft","ring","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
   const palette=optics;
-  const tide=createTide(),input=createTidalInput();
+  const tide=createTide(),input=createTidalInput(),life=createOceanLife();
   let ocean;
   // Context restoration and loss invalidate only the optical layer.
   ocean=createOcean(document.getElementById("ocean"),root,optics,()=>{if(ocean)interact();});
@@ -82,14 +60,14 @@ export function createScene(root,nodes) {
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, extension=null, awake=false;
   let focusRegion=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
-  let lastLiving=null,sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
+  let sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
   const zero=()=>point(0,0);
   function captureLayout(){
     const r=root.getBoundingClientRect();
     return {core:center(core,r),nodes:branches.map(branch=>center(branch.node,r))};
   }
   function translateMark(node,offset){
-    if(Math.abs(offset.x)<.1&&Math.abs(offset.y)<.1)node.style.removeProperty("translate");
+    if(offset.x===0&&offset.y===0)node.style.removeProperty("translate");
     else node.style.translate=offset.x+"px "+offset.y+"px";
   }
   function layoutAt(now){
@@ -103,8 +81,7 @@ export function createScene(root,nodes) {
     if(done){layoutMotion=null;root.removeAttribute("data-layout-moving");}
     return next;
   }
-  const events=createLivingEvents(branches.map(branch=>branch.domain));
-  events.reset(performance.now());
+  life.reset(performance.now());
   const center=(node,b)=>{
     const mark=node.querySelector(".thought-mark, .core-mark")||node;
     const a=mark.getBoundingClientRect();
@@ -176,6 +153,7 @@ export function createScene(root,nodes) {
     if(draft)membrane(p,r*1.55,r*1.3,t,domain==="service"&&root.dataset.serviceInvalid==="true"?optics.danger:optics.draft,.55,phase);
   }
   function draw(now){
+    if(width<=0||height<=0)return;
     const s=clamp(Math.min(width/690,height/510),.62,1.25);
     const frameElapsed=lastDraw?clamp(now-lastDraw,0,100):0;
     const dt=lastDraw?clamp(frameElapsed/16.7,0,5):1;
@@ -190,20 +168,20 @@ export function createScene(root,nodes) {
     confluence.x=lerp(confluence.x,confluenceTarget.x,weight);
     confluence.y=lerp(confluence.y,confluenceTarget.y,weight);
     coreFocus=lerp(coreFocus,hover===core?1:0,weight);
-    const living=events.sample(now,awake&&growth===1&&!reduced.matches&&!selected&&root.dataset.configBusy!=="true");
-    if(living&&living.at!==lastLiving){const source=branches.find(b=>b.domain===living.domain)?.position||origin;tide.pulse(source.x,source.y,now,.24);lastLiving=living.at;}
-    const strength=living?Math.sin(Math.PI*living.progress):0;
-    const drift=living?.type==="drift"?strength:0;
+    const calm=!reduced.matches&&!selected&&!layoutMotion&&root.dataset.configBusy!=="true"&&
+      gesture.charge<.04&&Math.hypot(gesture.motion.x,gesture.motion.y)<.12&&now-activityAt>1800;
+    const living=life.sample(now,calm);
     const layout=layoutAt(now);
     coreOffset=point(layout.core.x-origin.x,layout.core.y-origin.y);
     translateMark(core,coreOffset);
-    const p=point(layout.core.x+(reduced.matches?0:clamp((pointer.x-width/2)/Math.max(width/2,1),-1,1)*presence*6*s+drift*Math.cos(living?.phase||0)*5*s),layout.core.y+(reduced.matches?0:clamp((pointer.y-height/2)/Math.max(height/2,1),-1,1)*presence*5*s+drift*Math.sin(living?.phase||0)*4*s));
+    const p=point(layout.core.x+(reduced.matches?0:clamp((pointer.x-width/2)/Math.max(width/2,1),-1,1)*presence*6*s),layout.core.y+(reduced.matches?0:clamp((pointer.y-height/2)/Math.max(height/2,1),-1,1)*presence*5*s));
     ctx.clearRect(0,0,width,height);
     const waterFrame={width,height,time:t,core:p,...gesture,focus:focusRegion,confluence,
       presence:reduced.matches?0:presence,charge:reduced.matches?0:gesture.charge,
       motion:reduced.matches?point(0,0):gesture.motion,
-      focused,awake:growth,waves:reduced.matches?[]:tide.sample(now)};
+      focused,awake:growth,life:reduced.matches?null:living,waves:reduced.matches?[]:tide.sample(now)};
     if(!ocean.render(waterFrame))drawOceanFallback(ctx,waterFrame,optics);
+    drawOceanLife(ctx,waterFrame,optics);
 
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
@@ -211,7 +189,6 @@ export function createScene(root,nodes) {
       branch.focus=lerp(branch.focus,active?1:0,weight);
       const focus=branch.focus,color=palette[branch.domain];
       const progress=easedGrowth(growth);
-      const local=living?.domain===branch.domain?strength:0;
       const endpoint=layout.nodes[index];
       const curve=prefixCurve(filament(p,endpoint,branch.bend,Math.sin(t*.48+branch.phase)*9*s),progress);
       const q=curve[3];
@@ -232,16 +209,6 @@ export function createScene(root,nodes) {
       }
       renderTerminal(branch,q,t,s,focus);
       if(extension&&selected===branch.node&&growth>.8)stroke(filament(q,extension,.12),color,.34*focus,1);
-      if(local>0){
-        if(living.type==="pulse")glow(cubicAt(curve,living.progress),12*s,color,.38*local);
-        if(living.type==="bloom"){
-          const stem=cubicAt(curve,.67),a=living.phase;
-          const tip=point(stem.x+Math.cos(a)*20*s*local,stem.y+Math.sin(a)*20*s*local);
-          stroke(filament(stem,tip,.28),color,.3*local,.65);
-          glow(tip,7*s,color,.26*local);
-        }
-        if(living.type==="echo")membrane(q,(12+22*living.progress)*s,(10+16*living.progress)*s,t,color,.24*local,branch.phase);
-      }
       ctx.restore();
     }
     if(growth===0)for(const [index,branch] of branches.entries())projectNode(branch,layout.core,0,layout.nodes[index]);
@@ -307,7 +274,7 @@ export function createScene(root,nodes) {
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
-    events.reset(performance.now());tide.clear();input.reset();lastLiving=null;burst=null;lastDraw=0;
+    life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;
     if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
     if(suspended||document.hidden)return;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);

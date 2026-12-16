@@ -63,6 +63,87 @@ export function createTidalInput(){
   function reset(){down=null;seen=false;inside=false;presence=0;charge=0;velocity=pt();speed=pt();}
   return {move,begin,end,sample,leave,cancel,reset};
 }
+// Ocean life has no timer or independent render loop. One event owns the
+// environment at a time; interaction may retire it but never restart it.
+const smooth=v=>{const t=clamp(v,0,1);return t*t*(3-2*t);};
+export function createOceanLife(random=Math.random){
+  const types=["eddy","bloom","swell"];
+  const rand=()=>clamp(random(),0,.999999);
+  let active=null,previous=null,next=Infinity;
+  function schedule(now){next=now+6500+rand()*6500;}
+  function reset(now){active=null;previous=null;schedule(now);}
+  function strength(event,now){
+    const age=clamp((now-event.at)/event.duration,0,1);
+    return event.energy*smooth(age/.22)*smooth((1-age)/.32);
+  }
+  function sample(now,allowed=true){
+    if(active){
+      const {retire}=active;
+      if(now>=active.at+active.duration||(retire&&now>=retire.at+520)){
+        active=null;schedule(now);
+      }
+    }
+    if(!allowed){
+      if(active&&!active.retire)active.retire={at:now,energy:strength(active,now)};
+      if(!active&&now>=next)schedule(now);
+    }else if(!active&&now>=next){
+      const options=types.filter(type=>type!==previous);
+      const type=options[Math.floor(rand()*options.length)];
+      active={type,x:.18+rand()*.64,y:.19+rand()*.62,at:now,duration:3600+rand()*2400,
+        energy:.38+rand()*.30,angle:rand()*Math.PI*2,spin:rand()<.5?-1:1,seed:rand()*1000,retire:null};
+      previous=type;
+    }
+    if(!active)return null;
+    const age=clamp((now-active.at)/active.duration,0,1);
+    const energy=active.retire?Math.min(strength(active,now),active.retire.energy*(1-smooth((now-active.retire.at)/520))):strength(active,now);
+    const {type,x,y,angle,spin,seed}=active;
+    return {type,x,y,age,energy,angle,spin,seed};
+  }
+  return {reset,sample};
+}
+// One normalized local field is used by the software renderer and mirrored in GLSL.
+export function lifeDisplacement(x,y,life,aspectX=1,aspectY=1){
+  if(!life||life.energy<=0)return {x,y};
+  const dx=x-(life.x-.5)*aspectX,dy=y-(life.y-.5)*aspectY;
+  const r=Math.hypot(dx,dy),e=life.energy;
+  const local=Math.exp(-r*r/.048);
+  if(life.type==="eddy")return {x:x-dy*local*e*life.spin*.72,y:y+dx*local*e*life.spin*.72};
+  if(life.type==="swell"){
+    const a=(Math.sin((r-life.age*.30)*21)*Math.exp(-r*r/.12))*e*.035;
+    return {x:x+dx/Math.max(.015,r)*a,y:y+dy/Math.max(.015,r)*a};
+  }
+  return {x:x+dx*local*e*.12,y:y+dy*local*e*.12};
+}
+const hash=v=>{const n=Math.sin(v*12.9898+78.233)*43758.5453;return n-Math.floor(n);};
+// Not a starfield: a bounded, moving shoal exists only for one bloom.
+export function bloomParticles(life,width,height){
+  if(!life||life.type!=="bloom"||life.energy<=0)return [];
+  const s=Math.min(width,height),count=width<620?18:32;
+  return Array.from({length:count},(_,i)=>{
+    const key=life.seed+i*7.13,a=hash(key)*Math.PI*2;
+    const radius=(.018+.085*Math.sqrt(hash(key+1)))*s;
+    const drift=(life.age-.25)*s*.11;
+    const turn=a+life.age*.65*life.spin;
+    return {x:life.x*width+Math.cos(turn)*radius+Math.cos(life.angle)*drift,
+      y:life.y*height+Math.sin(turn)*radius*.62+Math.sin(life.angle)*drift,
+      radius:.45+hash(key+2)*1.05,
+      opacity:life.energy*(.14+.52*hash(key+3))*(.72+.28*Math.sin(life.age*9+key))};
+  });
+}
+export function drawOceanLife(ctx,frame,colors){
+  const {life,width,height,focus,focused}=frame;
+  if(!life||life.energy<=0)return;
+  const particles=bloomParticles(life,width,height);
+  if(!particles.length)return;
+  ctx.save();
+  for(const p of particles){
+    const quiet=1-.86*focused*Math.exp(-(((p.x-focus.x)/width)**2+((p.y-focus.y)/height)**2)/.075);
+    const a=p.opacity*quiet;
+    ctx.beginPath();ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);
+    ctx.fillStyle="rgba("+colors.pearl+","+a+")";ctx.fill();
+  }
+  ctx.restore();
+}
 export function oceanResolution(width,height,dpr=1){
   const scale=Math.min(Math.max(.5,dpr)*.8,1,Math.sqrt(480000/Math.max(1,width*height)));
   return [Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale))];
@@ -88,6 +169,8 @@ precision highp float;
 out vec4 frag;
 uniform vec2 u_resolution,u_aspect,u_core,u_pointer,u_focus,u_motion,u_press,u_confluence;
 uniform vec4 u_waves[4];
+uniform vec4 u_life;
+uniform vec2 u_lifeShape;
 uniform float u_time,u_awake,u_presence,u_focused,u_charge;
 uniform vec3 u_deep,u_water,u_light;
 float envelope(float x,float s){return exp(-x*x/s);}
@@ -135,6 +218,12 @@ void main(){
     ripple+=a*sin(front*32.0);
     q+=wd/max(dist,.015)*a*.045;
   }
+  vec2 living=p-(u_life.xy-.5)*u_aspect;
+  float livingR=length(living),lifeEnergy=u_life.z,lifeKind=u_life.w;
+  float lifeLocal=exp(-livingR*livingR/.048);
+  if(lifeKind==1.0)q+=vec2(-living.y,living.x)*lifeLocal*lifeEnergy*u_lifeShape.y*.72;
+  else if(lifeKind==3.0)q+=living/max(.015,livingR)*sin((livingR-u_lifeShape.x*.30)*21.0)*exp(-livingR*livingR/.12)*lifeEnergy*.035;
+  else if(lifeKind==2.0)q+=living*lifeLocal*lifeEnergy*.12;
   q=currentPoint(q,core,u_time,u_awake);
   float phase=q.y*9.4+q.x*2.8+1.05*sin(q.x*4.6+t)+.54*sin(q.x*9.2-q.y*3.2-t*.8);
   float phase2=q.y*17.0-q.x*4.7+.85*sin(q.x*6.1+q.y*2.8+t*.61);
@@ -148,7 +237,8 @@ void main(){
   float halo=envelope(r,.095)*(.055+.07*u_awake);
   float pressLight=envelope(pressure-.055*u_charge,.0018)*u_charge*.045;
   float wakeLight=envelope(across,.003)*envelope(along,.035)*min(speed,1.0)*u_presence*.023;
-  float light=(sheet*.10+crest*(.025+.09*sheet)+crossing*.025+foam*crest*.045)*variation+pressLight+wakeLight;
+  float livingLight=lifeLocal*lifeEnergy*(lifeKind==2.0?.035:.018)*(sheet+.45*crest);
+  float light=(sheet*.10+crest*(.025+.09*sheet)+crossing*.025+foam*crest*.045)*variation+pressLight+wakeLight+livingLight;
   vec3 color=u_deep+u_water*(.19+sheet*.18*variation+halo);
   color+=u_light*clamp((light+max(0.0,ripple)*.065)*clearing*edge,0.0,.26);
   color*=.81+.19*edge;
@@ -189,7 +279,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
       vao=gl.createVertexArray();
       if(!vao)throw Error("Ocean vertex array unavailable");
       gl.bindVertexArray(vao);gl.useProgram(program);
-      uniforms=Object.fromEntries(["resolution","aspect","core","pointer","focus","motion","press","confluence","waves[0]","time","awake","presence","focused","charge","deep","water","light"].map(name=>[name,gl.getUniformLocation(program,"u_"+name)]));
+      uniforms=Object.fromEntries(["resolution","aspect","core","pointer","focus","motion","press","confluence","waves[0]","life","lifeShape","time","awake","presence","focused","charge","deep","water","light"].map(name=>[name,gl.getUniformLocation(program,"u_"+name)]));
       for(const [name,value] of Object.entries(colorUniforms))gl.uniform3fv(uniforms[name],value);
       ready=true;setMode("webgl2");
     }catch{
@@ -214,7 +304,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     if(!ready)return false;
     if(gl.isContextLost()){ready=false;setMode("canvas2d");return false;}
     if(!size[0]||!size[1])return false;
-    const {width,height,time,core,pointer,presence,focus,focused,awake,waves,motion={x:0,y:0},charge=0,press=pointer,confluence=core}=frame;
+    const {width,height,time,core,pointer,presence,focus,focused,awake,waves,motion={x:0,y:0},charge=0,press=pointer,confluence=core,life=null}=frame;
     const short=Math.max(1,Math.min(width,height));
     gl.viewport(0,0,...size);gl.useProgram(program);gl.bindVertexArray(vao);
     const v2=(name,a,b)=>gl.uniform2f(uniforms[name],a,b);
@@ -222,6 +312,8 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     for(const [name,p] of [["core",core],["pointer",pointer],["focus",focus],["press",press],["confluence",confluence]])v2(name,p.x/width,p.y/height);
     for(const [name,value] of Object.entries({time,awake,presence,focused,charge}))gl.uniform1f(uniforms[name],value);
     v2("motion",motion.x,motion.y);
+    gl.uniform4f(uniforms.life,life?.x??.5,life?.y??.5,life?.energy??0,life?({eddy:1,bloom:2,swell:3}[life.type]||0):0);
+    v2("lifeShape",life?.age??0,life?.spin??0);
     packed.fill(0);
     waves.slice(-4).forEach((w,i)=>packed.set([w.x/width,w.y/height,w.age,w.amplitude],i*4));
     gl.uniform4fv(uniforms["waves[0]"],packed);
@@ -232,7 +324,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
 // Canvas fallback follows the same flow map, with a bounded mesh of translucent
 // ribbons and narrow broken crests. No image buffers or per-frame textures.
 export function drawOceanFallback(ctx,frame,colors){
-  const {width:w,height:h,time,core,pointer,presence,focus,focused,waves,awake,motion={x:0,y:0},charge=0,press=pointer,confluence=core}=frame;
+  const {width:w,height:h,time,core,pointer,presence,focus,focused,waves,awake,motion={x:0,y:0},charge=0,press=pointer,confluence=core,life=null}=frame;
   const s=Math.max(1,Math.min(w,h)),cx=(core.x-w/2)/s,cy=(core.y-h/2)/s;
   const light=colors.oceanLight;
   const speed=Math.hypot(motion.x,motion.y);
@@ -265,7 +357,8 @@ export function drawOceanFallback(ctx,frame,colors){
         const a=Math.sin(d*32)*Math.exp(-d*d/.012-wave.age*1.5)*wave.amplitude*s*.027;
         x+=wx/dist*a;y+=wy/dist*a;
       }
-      const p=currentPoint((x-w/2)/s,(y-h/2)/s,time,cx,cy,awake);
+      const displaced=lifeDisplacement((x-w/2)/s,(y-h/2)/s,life,w/s,h/s);
+      const p=currentPoint(displaced.x,displaced.y,time,cx,cy,awake);
       const px=p.x*s+w/2,py=p.y*s+h/2;
       const quiet=1-.84*focused*Math.exp(-(((px-focus.x)/w*.83)**2+((py-focus.y)/h)**2)/.075);
       const fade=Math.max(0,Math.sin(Math.PI*j/steps))**.7;

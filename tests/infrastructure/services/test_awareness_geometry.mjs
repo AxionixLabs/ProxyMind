@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback,createTidalInput}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth, spatialPoint } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -37,21 +37,6 @@ test("awakening grows and folding retracts without overshoot",()=>{
   assert.equal(branchGrowth(.9,true,1000),1);
   assert.equal(branchGrowth(.5,true,-50),.5);
 });
-test("cosmetic events are bounded, cancellable and do not immediately repeat",()=>{
-  const events=createLivingEvents(["models","service","tools","agent"],()=>.25);
-  events.reset(0);
-  assert.equal(events.sample(100),null);
-  const first=events.sample(7000);
-  assert.ok(first);
-  assert.equal(first.progress,0);
-  assert.equal(events.sample(7100,false),null);
-  const next=events.sample(20000);
-  assert.ok(next);
-  assert.notEqual(first.type,next.type);
-  events.reset(21000);
-  assert.equal(events.sample(21001),null);
-});
-
 const navigationSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/navigation.js",import.meta.url),"utf8");
 const {createNavigation}=await import("data:text/javascript;base64,"+Buffer.from(navigationSource).toString("base64"));
 const confirmationSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/confirmation.js",import.meta.url),"utf8");
@@ -209,4 +194,47 @@ test("spatial projection begins at the visible location and settles exactly",()=
   assert.deepEqual(spatialPoint(midway,c,0),midway);
   assert.deepEqual(spatialPoint(midway,c,420),c);
   assert.deepEqual(spatialPoint(a,b,0,0),b);
+});
+
+test("ocean life is bounded, retires smoothly and never repeats immediately",()=>{
+  const life=createOceanLife(()=>.25);
+  life.reset(0);
+  assert.equal(life.sample(100),null);
+  const first=life.sample(9000);
+  assert.ok(first&&first.energy===0);
+  const active=life.sample(10300);
+  assert.ok(active.energy>0&&active.energy<=.68);
+  assert.equal(active.type,first.type);
+  const retiring=life.sample(10300,false);
+  assert.equal(retiring.energy,active.energy);
+  assert.ok(life.sample(10560,false).energy<retiring.energy);
+  assert.equal(life.sample(10820,false),null);
+  const next=life.sample(20000);
+  assert.ok(next&&next.type!==first.type);
+  life.reset(21000);
+  assert.equal(life.sample(21001),null);
+  for(let t=22000;t<90000;t+=300)assert.equal(life.sample(t,false),null);
+});
+test("ocean life coordinates, displacement and shoal drawing stay bounded",()=>{
+  for(const type of ["eddy","swell","bloom"]){
+    const life={type,x:.4,y:.6,energy:.68,age:.5,spin:-1,angle:1.2,seed:42};
+    for(let x=-1;x<=1;x+=.1)for(let y=-1;y<=1;y+=.1){
+      const p=lifeDisplacement(x,y,life,1.6,1);
+      assert.ok(Number.isFinite(p.x)&&Number.isFinite(p.y));
+      assert.ok(Math.hypot(p.x-x,p.y-y)<.15);
+    }
+    assert.deepEqual(lifeDisplacement(.2,.4,{...life,energy:0}),{x:.2,y:.4});
+    const shoal=bloomParticles(life,1440,900);
+    assert.equal(shoal.length,type==="bloom"?32:0);
+    assert.deepEqual(shoal,bloomParticles(life,1440,900));
+    if(type==="bloom"){
+      assert.equal(bloomParticles(life,390,844).length,18);
+      assert.notDeepEqual(shoal,bloomParticles({...life,age:.8},1440,900));
+      assert.ok(shoal.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.radius<=1.5&&p.opacity>=0&&p.opacity<=.45));
+      let draws=0;
+      const ctx={save(){},restore(){},beginPath(){},arc(x,y,r){assert.ok(Number.isFinite(x+y+r));},fill(){draws++;}};
+      drawOceanLife(ctx,{life,width:1440,height:900,focused:1,focus:{x:720,y:450}},{pearl:"228,244,224"});
+      assert.equal(draws,32);
+    }
+  }
 });
