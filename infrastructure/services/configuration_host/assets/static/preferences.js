@@ -76,15 +76,17 @@ function setMessage(text, kind = "") {
 }
 
 function updateDirty() {
-  const dirty = loaded && (committedTools !== JSON.stringify(collectPref()) || committedService !== JSON.stringify(collectServiceConfig()));
-  const surface = byId("awareness");
-  surface.dataset.dirty = String(Boolean(dirty));
-  surface.dataset.toolsDirty = String(loaded && committedTools !== JSON.stringify(collectPref()));
+  const toolsDirty = loaded && committedTools !== JSON.stringify(collectPref());
   const serviceDirty = loaded && committedService !== JSON.stringify(collectServiceConfig());
-  surface.dataset.serviceDirty = String(serviceDirty);
+  const dirty = toolsDirty || serviceDirty;
+  const surface = byId("awareness");
+  for(const [key,value] of Object.entries({dirty,toolsDirty,serviceDirty})){
+    if(surface.dataset[key]!==String(value))surface.dataset[key]=String(value);
+  }
   const validDomain = serviceDomainValid();
-  surface.dataset.serviceInvalid = String(!validDomain);
-  byId("service-mode").textContent = !loaded ? "Checking" : !validDomain ? "Invalid HTTP(S) URL" : (collectServiceConfig().domain ? "Custom" : "Built-in") + (serviceDirty ? " · draft" : "");
+  if(surface.dataset.serviceInvalid!==String(!validDomain))surface.dataset.serviceInvalid = String(!validDomain);
+  const mode = !loaded ? "Checking" : !validDomain ? "Invalid HTTP(S) URL" : (collectServiceConfig().domain ? "Custom" : "Built-in") + (serviceDirty ? " · draft" : "");
+  if(byId("service-mode").textContent!==mode)byId("service-mode").textContent=mode;
   byId("service-domain").setAttribute("aria-invalid", String(!validDomain));
   ui.saveButton.disabled = !dirty || pending || ui.providerDialog.open || !validDomain;
   ui.reloadButton.disabled = pending || providerEditor.pending || ui.providerDialog.open;
@@ -112,7 +114,6 @@ function setBusy(busy) {
 function setProviderPending(busy, action = "save") {
   providerEditor.pending = busy;
   ui.saveProviderButton.disabled = busy;
-  ui.saveProviderButton.classList.toggle("is-busy", busy);
   ui.saveProviderButton.setAttribute("aria-busy", busy ? "true" : "false");
   ui.saveProviderButton.textContent = busy && action === "save" ? "Saving..." : "Save Provider";
   ui.deleteProviderButton.disabled = busy;
@@ -519,10 +520,12 @@ async function providerRequest(url, options) {
 }
 
 async function requestData(url, options = {}, fallbackMessage = "Request failed.") {
-  const response = await fetch(url, options);
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.detail || fallbackMessage);
-  return payload.data || {};
+  const response = await fetch(url, {...options,signal:AbortSignal.timeout(15000)});
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload || payload.ok !== true || !payload.data || typeof payload.data !== "object" || Array.isArray(payload.data)) {
+    throw new Error(typeof payload?.detail==="string"?payload.detail:fallbackMessage);
+  }
+  return payload.data;
 }
 
 async function saveProvider(event) {
@@ -642,7 +645,7 @@ async function loadPref(options = {}) {
 }
 
 async function savePref() {
-  if (!loaded || pending || ui.providerDialog.open || !serviceDomainValid()) return;
+  if (!loaded || pending || ui.providerDialog.open || !serviceDomainValid() || ui.saveButton.disabled) return;
   setBusy(true);
   setMessage("Saving local configuration...");
   try {

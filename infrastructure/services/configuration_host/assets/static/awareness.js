@@ -1,49 +1,67 @@
 import "./preferences.js";
 import { clearAccess, refresh as refreshAgent } from "./agent.js";
-import { createScene } from "./scene.js";
+import { createScene, membranePlacement } from "./scene.js";
 
 const root = document.getElementById("awareness");
-const nodes = [...root.querySelectorAll("[data-domain]")];
+const nodes = [...root.querySelectorAll("button[data-domain]")];
 const panels = [...root.querySelectorAll(".domain-panel")];
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-let current = null, anchor = null, transition = null;
+let current = null, anchor = null;
+const transitions = new Map();
 const scene = createScene(root, nodes);
 
 function place(panel, source) {
-  const frame = root.getBoundingClientRect(), rect = (source.querySelector(".thought-mark, .core-mark") || source).getBoundingClientRect();
-  const x = rect.left + rect.width / 2 - frame.left, y = rect.top + rect.height / 2 - frame.top;
-  const halfW = panel.offsetWidth / 2, halfH = panel.offsetHeight / 2;
-  const px = Math.max(halfW + 16, Math.min(frame.width - halfW - 16, x));
-  const bottom = root.querySelector(".coherence").getBoundingClientRect().top - frame.top - 8;
-  const py = Math.max(halfH + 72, Math.min(bottom - halfH, y));
-  panel.style.setProperty("--panel-x", px + "px");
-  panel.style.setProperty("--panel-y", py + "px");
-  panel.style.setProperty("--origin-x", (x - px + halfW) + "px");
-  panel.style.setProperty("--origin-y", (y - py + halfH) + "px");
+  const frame=root.getBoundingClientRect(),rect=(source.querySelector(".thought-mark, .core-mark")||source).getBoundingClientRect();
+  const footer=root.querySelector(".coherence").getBoundingClientRect();
+  const bottom=footer.top-frame.top-8, top=72;
+  panel.style.maxHeight=Math.max(100,bottom-top)+"px";
+  const result=membranePlacement({width:frame.width,top,bottom,panelWidth:panel.offsetWidth,panelHeight:panel.offsetHeight,
+    x:rect.left+rect.width/2-frame.left,y:rect.top+rect.height/2-frame.top});
+  panel.style.setProperty("--panel-x",result.x+"px");
+  panel.style.setProperty("--panel-y",result.y+"px");
+  panel.style.setProperty("--origin-x",result.originX+"px");
+  panel.style.setProperty("--origin-y",result.originY+"px");
 }
-function animate(panel, opening) {
-  transition?.cancel();
-  if (reduce.matches || !panel.animate) return null;
-  const compact = {opacity:0, transform:"translate(-50%, -50%) scale(.16, .12)", borderRadius:"50% 44% 52% 46%"};
-  const middle = {opacity:.86, transform:"translate(-50%, -50%) scale(.88, .82)", borderRadius:"32% 19% 26% 22%"};
-  const expanded = {opacity:1, transform:"translate(-50%, -50%) scale(1)", borderRadius:getComputedStyle(panel).borderRadius};
-  transition = panel.animate(opening ? [compact, middle, expanded] : [expanded, compact], {duration:opening?450:220,easing:"cubic-bezier(.2,.75,.2,1)"});
-  return transition;
+
+function stopAnimation(panel){
+  const old=transitions.get(panel);
+  if(!old)return null;
+  const style=getComputedStyle(panel);
+  const snapshot={opacity:style.opacity,transform:style.transform,borderRadius:style.borderRadius};
+  transitions.delete(panel);old.cancel();
+  return snapshot;
 }
+
+function animate(panel,opening){
+  const snapshot=stopAnimation(panel);
+  if(reduce.matches||!panel.animate)return null;
+  const compact={opacity:0,transform:"translate(-50%, -50%) scale(.16, .12)",borderRadius:"50% 44% 52% 46%"};
+  const middle={opacity:.86,transform:"translate(-50%, -50%) scale(.88, .82)",borderRadius:"32% 19% 26% 22%"};
+  const expanded={opacity:1,transform:"translate(-50%, -50%) scale(1)",borderRadius:getComputedStyle(panel).borderRadius};
+  const frames=opening?(snapshot?[snapshot,expanded]:[compact,middle,expanded]):[snapshot||expanded,compact];
+  const animation=panel.animate(frames,{duration:opening?420:220,easing:"cubic-bezier(.2,.75,.2,1)"});
+  transitions.set(panel,animation);
+  animation.finished.then(()=>{
+    if(transitions.get(panel)!==animation)return;
+    transitions.delete(panel);
+    if(!opening&&current!==panel)panel.hidden=true;
+  },()=>{if(transitions.get(panel)===animation)transitions.delete(panel);});
+  return animation;
+}
+
 function close(restore = true, immediate = false) {
   if (!current) return true;
   const editor = document.getElementById("provider-dialog");
   if (editor.open || document.getElementById("confirm-dialog").open) return false;
-  if (current.id === "agent") clearAccess();
   const old = current, previous = anchor;
+  old.inert = true;
+  if (old.id === "agent") clearAccess();
   current = null; anchor = null;
   nodes.forEach(node => node.setAttribute("aria-expanded","false"));
   scene.focus(null);
   delete root.dataset.domain;
-  old.inert = true;
-  const animation = immediate ? null : animate(old,false);
-  if (animation) animation.finished.then(() => { if(current !== old) old.hidden = true; }).catch(() => { if(current !== old) old.hidden = true; });
-  else old.hidden = true;
+  if(immediate){stopAnimation(old);old.hidden=true;}
+  else if(!animate(old,false))old.hidden=true;
   if (restore) previous?.focus();
   return true;
 }
@@ -51,8 +69,7 @@ function open(source) {
   const panel = document.getElementById(source.dataset.domain);
   if (current === panel) { close(); return; }
   if (!close(false,true)) return;
-  transition?.cancel();
-  for(const other of panels) if(other !== panel) other.hidden = true;
+  for(const other of panels)if(other!==panel){stopAnimation(other);other.hidden=true;other.inert=true;}
   current = panel; anchor = source; panel.hidden = false; panel.inert = false;
   nodes.forEach(node => node.setAttribute("aria-expanded",String(node.dataset.domain === panel.id)));
   place(panel,source); animate(panel,true); scene.focus(source);
@@ -63,12 +80,13 @@ function open(source) {
 nodes.forEach(node => node.addEventListener("click",() => open(node)));
 panels.forEach(panel => panel.querySelector("[data-close]").addEventListener("click",() => close()));
 root.addEventListener("pointerdown",event => {
-  if(current && !event.target.closest(".domain-panel, button[data-domain], .coherence, .runtime, dialog")) close(false);
+  if(current && !event.target.closest(".domain-panel, button[data-domain], .coherence, .runtime, dialog")) close(true);
 });
 document.addEventListener("keydown",event => {
   if(event.key === "Escape" && current && !document.querySelector("dialog[open]")) {event.preventDefault();close();}
 });
 const observer = new ResizeObserver(() => {if(current && anchor) place(current,anchor);});
+reduce.addEventListener("change",()=>{for(const panel of panels){stopAnimation(panel);if(panel!==current){panel.hidden=true;panel.inert=true;}}});
 observer.observe(root); observer.observe(root.querySelector(".coherence")); panels.forEach(panel => observer.observe(panel));
 const runtime = document.querySelector(".runtime");
 let checking = false;
@@ -76,7 +94,7 @@ async function runtimeStatus() {
   if(checking) return;
   checking = true;
   try {
-    const result = await fetch("/ready",{cache:"no-store"});
+    const result = await fetch("/ready",{cache:"no-store",signal:AbortSignal.timeout(8000)});
     const body = await result.json();
     const ready = result.ok && body.ready === true;
     runtime.dataset.state = ready ? "ready" : "error";
@@ -84,16 +102,21 @@ async function runtimeStatus() {
   } catch {
     runtime.dataset.state = "error";
     document.getElementById("runtime-status").textContent = "Offline";
-  } finally { checking = false; }
+  }
   try {
-    const result = await fetch("/version",{cache:"no-store"});
+    const result = await fetch("/version",{cache:"no-store",signal:AbortSignal.timeout(8000)});
     if(result.ok) {
       const body = await result.json();
       if(body.version) document.getElementById("runtime-version").textContent = body.version;
     }
   } catch { /* Keep the embedded product version. */ }
+  finally { checking = false; }
 }
 document.getElementById("runtime-refresh").addEventListener("click",runtimeStatus);
 runtimeStatus();
 const target = location.pathname === "/agent" ? "agent" : location.pathname === "/pref" ? "models" : null;
 if(target) open(nodes.find(node => node.dataset.domain === target));
+
+function syncVisibility(){root.dataset.suspended=String(document.hidden);}
+document.addEventListener("visibilitychange",syncVisibility);
+syncVisibility();

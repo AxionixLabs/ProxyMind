@@ -18,6 +18,36 @@ export function filament(start,end,bend,wave=0) {
   return [start,point(start.x+dx*.27-dy*bend+wave,start.y+dy*.36+dx*bend),
     point(end.x-dx*.25+dy*bend*.55,end.y-dy*.21-dx*bend*.55),end];
 }
+// Layout uses the measured available region, not an assumed footer height.
+export function membranePlacement({width,top,bottom,panelWidth,panelHeight,x,y}) {
+  const halfW=panelWidth/2, halfH=panelHeight/2;
+  const cx=clamp(x,halfW+16,Math.max(halfW+16,width-halfW-16));
+  const cy=clamp(y,top+halfH,Math.max(top+halfH,bottom-halfH));
+  return {x:cx,y:cy,originX:x-cx+halfW,originY:y-cy+halfH};
+}
+
+// Independent cosmetic events use a bounded, injected random source for tests.
+export function createLivingEvents(domains,random=Math.random) {
+  const types=["pulse","bloom","echo","drift"];
+  let event=null,next=0,previous=null;
+  function schedule(now){next=now+4800+random()*6200;}
+  return {
+    reset(now){event=null;schedule(now);},
+    sample(now,allow=true){
+      if(event && now>=event.at+event.duration)event=null;
+      if(!allow){event=null;if(now>=next)schedule(now);return null;}
+      if(!event && now>=next){
+        const candidates=types.filter(type=>type!==previous);
+        const type=candidates[Math.floor(random()*candidates.length)];
+        const domain=domains[Math.floor(random()*domains.length)];
+        event={type,domain,at:now,duration:1400+random()*1200,phase:random()*TAU};
+        previous=type;schedule(now+event.duration);
+      }
+      return event?{...event,progress:clamp((now-event.at)/event.duration,0,1)}:null;
+    }
+  };
+}
+
 export function createScene(root,nodes) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
@@ -29,7 +59,10 @@ export function createScene(root,nodes) {
   const fibers=Array.from({length:48},(_,i)=>({angle:i*2.39996,phase:Math.random()*TAU,length:.45+Math.random()*.55}));
   const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,position:point(0,0)}));
   let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null;
-  let cursor=point(0,0),target=point(0,0),feedbackAt=-10000,feedback="",activityAt=0,burst=null,nextBurst=performance.now()+4500, suspended=false;
+  let cursor=point(0,0),target=point(0,0),feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
+  let lastDraw=0, coreFocus=0;
+  const events=createLivingEvents(branches.map(branch=>branch.domain));
+  events.reset(performance.now());
   const center=node=>{
     const mark=node.querySelector(".thought-mark, .core-mark")||node;
     const a=mark.getBoundingClientRect(),b=root.getBoundingClientRect();
@@ -103,10 +136,15 @@ export function createScene(root,nodes) {
   function draw(now){
     const t=reduced.matches?0:now/1000;
     const s=clamp(Math.min(width/690,height/510),.62,1.25);
-    const dt=last?clamp((now-last)/16.7,1,5):1;
+    const dt=lastDraw?clamp((now-lastDraw)/16.7,0,5):1;
+    lastDraw=now;
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
     cursor.x=lerp(cursor.x,target.x,weight);cursor.y=lerp(cursor.y,target.y,weight);
-    const p=point(origin.x+(reduced.matches?0:cursor.x*9*s),origin.y+(reduced.matches?0:cursor.y*7*s));
+    coreFocus=lerp(coreFocus,hover===core||selected===core?1:0,weight);
+    const living=events.sample(now,!reduced.matches&&!selected&&root.dataset.configBusy!=="true");
+    const strength=living?Math.sin(Math.PI*living.progress):0;
+    const drift=living?.type==="drift"?strength:0;
+    const p=point(origin.x+(reduced.matches?0:cursor.x*9*s+drift*Math.cos(living?.phase||0)*5*s),origin.y+(reduced.matches?0:cursor.y*7*s+drift*Math.sin(living?.phase||0)*4*s));
     ctx.clearRect(0,0,width,height);
     glow(p,Math.min(width*.49,height*.5,340),"83,51,126",.22);
     for(const star of stars)dot(point(star.x*width,star.y*height),star.r,"215,198,241",.08+.19*(.5+.5*Math.sin(t*.31+star.phase)));
@@ -117,14 +155,12 @@ export function createScene(root,nodes) {
       stroke(filament(a0,q,.32,3*Math.sin(t+f.phase)*s),"201,173,242",.13+.16*(.5+.5*Math.sin(t*.64+f.phase)),.65);
       if(i%4===0)glow(q,7*s,"190,156,236",.19);
     }
-    if(!reduced.matches&&now>=nextBurst){
-      burst={domain:branches[Math.floor(Math.random()*branches.length)].domain,at:now};
-      nextBurst=now+4800+Math.random()*6200;
-    }
+
     for(const branch of branches){
       const active=selected?.dataset.domain===branch.domain||hover===branch.node;
       branch.focus=lerp(branch.focus,active?1:0,weight);
       const focus=branch.focus,color=palette[branch.domain],q=branch.position;
+      const local=living?.domain===branch.domain?strength:0;
       const curve=filament(p,q,branch.bend,Math.sin(t*.48+branch.phase)*9*s);
       stroke(curve,color,.24+.27*focus,1);
       for(let j=0;j<3;j++){
@@ -138,9 +174,19 @@ export function createScene(root,nodes) {
         if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
       }
       renderTerminal(branch,q,t,s,focus);
+      if(local>0){
+        if(living.type==="pulse")glow(cubicAt(curve,living.progress),12*s,color,.38*local);
+        if(living.type==="bloom"){
+          const stem=cubicAt(curve,.67),a=living.phase;
+          const tip=point(stem.x+Math.cos(a)*20*s*local,stem.y+Math.sin(a)*20*s*local);
+          stroke(filament(stem,tip,.28),color,.3*local,.65);
+          glow(tip,7*s,color,.26*local);
+        }
+        if(living.type==="echo")membrane(q,(12+22*living.progress)*s,(10+16*living.progress)*s,t,color,.24*local,branch.phase);
+      }
     }
     const dirty=root.dataset.dirty==="true";
-    const breath=1+.06*Math.sin(t*1.3);
+    const breath=1+.06*Math.sin(t*1.3)+.07*coreFocus;
     membrane(p,51*s*breath,42*s*breath,t,"190,161,232",.16,1.2);
     membrane(p,38*s*breath,32*s*breath,-t,"222,202,250",.23,2.5);
     glow(p,80*s*breath,dirty?"205,153,128":"158,116,220",.34);
@@ -150,42 +196,44 @@ export function createScene(root,nodes) {
       glow(q,9*s,"224,203,255",.42);dot(q,1.5*s,"245,237,255",.8);
     }
     const elapsed=now-feedbackAt;
-    if(!reduced.matches&&elapsed>=0&&elapsed<1000){
+    if(!reduced.matches&&(feedback==="ok"||feedback==="err")&&elapsed>=0&&elapsed<1000){
       const u=elapsed/1000;
       const radius=(feedback==="err"?18+49*u:99-82*u)*s;
       membrane(p,radius,radius*.82,t,feedback==="err"?"237,158,169":"224,203,255",.55*Math.sin(Math.PI*u),3);
     }
-    root.dataset.optics="ready";
+    if(root.dataset.optics!=="ready")root.dataset.optics="ready";
   }
   function resize(){
     const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
     width=r.width;height=r.height;
     if(!width||!height)return;
-    canvas.width=Math.round(width*d);canvas.height=Math.round(height*d);
+    const cw=Math.round(width*d),ch=Math.round(height*d);
+    if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(d,0,0,d,0,0);
     origin=center(core);branches.forEach(branch=>branch.position=center(branch.node));
-    draw(performance.now());
+    if(!document.hidden&&!suspended)draw(performance.now());
   }
   function tick(now){
     frame=0;
     if(suspended||document.hidden||reduced.matches)return;
-    const lively=now-activityAt<1800||selected||hover||now-feedbackAt<1200;
+    const lively=now-activityAt<1800||selected||hover||now-feedbackAt<1200||root.dataset.configBusy==="true";
     if(now-last>(lively?32:66)){draw(now);last=now;}
     frame=requestAnimationFrame(tick);
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
+    events.reset(performance.now());burst=null;lastDraw=0;
     if(suspended||document.hidden)return;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
   }
-  function interact(){activityAt=performance.now();if(reduced.matches)draw(activityAt);}
+  function interact(){activityAt=performance.now();if(reduced.matches&&!suspended&&!document.hidden)draw(activityAt);}
   root.addEventListener("pointermove",event=>{
     const r=root.getBoundingClientRect();
     target=point(clamp((event.clientX-r.left-width/2)/Math.max(width/2,1),-1,1),clamp((event.clientY-r.top-height/2)/Math.max(height/2,1),-1,1));
     interact();
   });
   root.addEventListener("pointerleave",()=>{target=point(0,0);hover=null;interact();});
-  anchors.forEach(node=>{
+  [...anchors,core].forEach(node=>{
     const enter=()=>{hover=node;interact();};
     const leave=()=>{if(hover===node)hover=null;interact();};
     node.addEventListener("pointerenter",enter);node.addEventListener("pointerleave",leave);

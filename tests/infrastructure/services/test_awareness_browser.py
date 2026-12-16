@@ -159,6 +159,18 @@ def test_awareness_motion_and_rapid_panel_switch(awareness_url, width, height):
             page.locator(".thought-tools").click()
             playwright.expect(page.locator("#tools")).to_be_visible()
             playwright.expect(page.locator("#service")).to_be_hidden()
+            page.keyboard.press("Escape")
+            page.emulate_media(reduced_motion="reduce")
+            playwright.expect(page.locator("#tools")).to_be_hidden()
+            page.locator(".thought-models").click()
+            panel = page.locator("#models")
+            playwright.expect(panel).to_be_visible()
+            bounds = panel.bounding_box()
+            footer = page.locator(".coherence").bounding_box()
+            assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width + 1
+            assert bounds["y"] + bounds["height"] <= footer["y"] + 1
+            page.keyboard.press("Escape")
+            playwright.expect(panel).to_be_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             assert not errors
         finally:

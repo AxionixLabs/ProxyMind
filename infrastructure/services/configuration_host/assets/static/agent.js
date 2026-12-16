@@ -24,13 +24,14 @@ function disableWeb() {
   const link = $("open-web");
   link.removeAttribute("href"); link.setAttribute("aria-disabled","true"); link.tabIndex=-1;
 }
-export function conceal() {
+function conceal() {
   $("credential").type="password"; $("reveal-label").textContent="显示";
   $("reveal").setAttribute("aria-label","显示 API Key"); $("reveal").setAttribute("aria-pressed","false");
 }
 export function clearAccess() {
   credential=""; $("credential").value=""; $("key-panel").hidden=true;
   $("key-feedback").textContent=""; delete $("copy-key").dataset.copied;
+  $("service-address").textContent="";
   $("start-guide").hidden=false;
   for(const id of ["step-listener","step-key","step-web"]) $(id).classList.remove("done");
   disableWeb(); conceal(); clearTimeout(copyTimer);
@@ -45,7 +46,7 @@ function render(data) {
   if (!data || typeof data !== "object") throw new Error("Invalid connection state");
   updatedAt=Number(data.updated_at_ms)||0; lastState=data.state;
   setState(updatedAt&&Date.now()-updatedAt>15000?"stale":lastState);
-  if(!visible()){clearAccess();return;}
+  if(!visible()){if(credential||$("credential").value||!$("key-panel").hidden)clearAccess();return;}
   const next=typeof data.credential==="string"?data.credential:"";
   if(next!==credential){credential=next;$("credential").value=credential;conceal();}
   $("key-panel").hidden=!credential; $("start-guide").hidden=Boolean(credential);
