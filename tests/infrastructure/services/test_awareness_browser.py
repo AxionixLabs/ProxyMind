@@ -243,19 +243,38 @@ def test_awareness_partial_save_and_unconfirmed_response(awareness_url):
             browser.close()
 
 
-@pytest.mark.parametrize("path,domain", [("/pref", "models"), ("/agent", "agent")])
-def test_awareness_direct_entry(awareness_url, path, domain):
+@pytest.mark.parametrize("path", ["/", "/pref", "/agent"])
+@pytest.mark.parametrize("width,height", [(2048,600), (390,844)])
+def test_awareness_entry_stays_asleep_until_explicit_selection(awareness_url, path, width, height):
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runner:
         browser = runner.chromium.launch()
         try:
-            page = browser.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+            page = browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce")
             page.goto(awareness_url + path)
-            playwright.expect(page.locator(f"#{domain}")).to_be_visible()
-            assert page.locator(".mind-branch:not([hidden])").count() == 1
-            page.keyboard.press("Escape")
-            playwright.expect(page.locator(f"#{domain}")).to_be_hidden()
-            assert page.locator(".mind-branch:not([hidden])").count() == 0
+            root = page.locator("#awareness")
+            core = page.locator(".core")
+            field = page.locator(".thought-field")
+            for _ in range(2):
+                playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+                playwright.expect(root).to_have_attribute("data-phase", "sleep")
+                playwright.expect(core).to_have_attribute("aria-expanded", "false")
+                assert page.locator(".mind-branch:not([hidden])").count() == 0
+                assert page.locator(".mind-branch:not([inert])").count() == 0
+                assert page.locator(".thought:not([inert])").count() == 0
+                assert page.locator(".branch-heading:focus").count() == 0
+                mark = core.locator(".core-mark").bounding_box()
+                area = field.bounding_box()
+                assert abs(mark["x"] + mark["width"]/2 - (area["x"] + area["width"]/2)) <= 2
+                assert abs(mark["y"] + mark["height"]/2 - (area["y"] + area["height"]/2)) <= 3
+                core.click()
+                playwright.expect(root).to_have_attribute("data-phase", "awake")
+                assert page.locator(".mind-branch:not([hidden])").count() == 0
+                domain = "agent" if path == "/agent" else "models"
+                page.locator(f".thought-{domain}").click()
+                playwright.expect(page.locator(f"#{domain}")).to_be_visible()
+                playwright.expect(root).to_have_attribute("data-phase", "focused")
+                page.reload()
         finally:
             browser.close()
 
@@ -560,6 +579,8 @@ def test_failed_provider_save_restores_keyboard_focus(awareness_url):
             page=browser.new_page(viewport={"width":390,"height":844},reduced_motion="reduce")
             page.goto(awareness_url+"/pref")
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
             page.locator("#add-provider").click()
             page.locator("#provider-name").fill("Focus Audit")
             page.route("**/api/pref/providers",lambda route:route.fulfill(status=503,json={"detail":"test failure"}) if route.request.method=="POST" else route.continue_())
@@ -583,6 +604,8 @@ def test_control_material_targets_and_native_toggle(awareness_url,width,height):
             page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
             page.goto(awareness_url+"/pref")
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
             page.locator("#add-provider").click()
             page.locator("#provider-name").fill("Material Audit")
             clear=page.locator('[data-clear-target="provider-name"]')
@@ -615,6 +638,8 @@ def test_rapid_domain_switch_never_retains_outgoing_controls(awareness_url):
             page.on("pageerror",lambda error:errors.append(str(error)))
             page.goto(awareness_url+"/pref")
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-models").click()
             for domain in ("tools","service","agent","models","tools"):
                 page.locator(f".thought-{domain}").click()
                 assert page.locator(".mind-branch:not([hidden])").count()==1

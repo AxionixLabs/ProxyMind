@@ -114,8 +114,6 @@ async function runtimeStatus() {
 }
 runtimeRefresh.addEventListener("click",runtimeStatus);
 runtimeStatus();
-const target = location.pathname === "/agent" ? "agent" : location.pathname === "/pref" ? "models" : null;
-if(target) navigation.go(target);
 
 function syncVisibility(){root.dataset.suspended=String(document.hidden);}
 document.addEventListener("visibilitychange",syncVisibility);
