@@ -352,7 +352,7 @@ export function createScene(root,nodes,isBlank) {
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
-  const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,link:0,linkEnd:null,seam:null,position:point(0,0),offset:point(0,0)}));
+  const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,section:document.getElementById(node.dataset.domain),phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,link:0,linkEnd:null,seam:null,position:point(0,0),offset:point(0,0)}));
   let origin=point(0,0), width=0,height=0,frame=0,selected=null,hover=null,keyboardFocus=null;
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, awake=false;
@@ -361,6 +361,17 @@ export function createScene(root,nodes,isBlank) {
   const zero=()=>point(0,0);
   const highlighted=node=>hover===node||keyboardFocus===node;
   let gestureActive=false,pressOwner=null,pressId=null,geometryDirty=false,materialAngle=null;
+  // Only decorative ink consumes this projection. Native controls become
+  // interactive immediately, and the canvas remains the sole clock for growth.
+  function projectInstrument(branch,progress){
+    const section=branch?.section;
+    if(!section)return;
+    const property="--instrument-growth";
+    const value=progress===null?"":String(Math.round(branchMorphology(progress).seam*100)/100);
+    if(section.style.getPropertyValue(property)===value)return;
+    if(value==="")section.style.removeProperty(property);
+    else section.style.setProperty(property,value);
+  }
   function captureLayout(){
     const r=root.getBoundingClientRect();
     return {core:center(core,r),nodes:branches.map(branch=>center(branch.node,r))};
@@ -512,6 +523,10 @@ export function createScene(root,nodes,isBlank) {
     }
     const selectedIndex=branches.findIndex(b=>b.node===selected&&b.linkEnd);
     const transfer=transferBranches(branches.map(b=>b.link),selectedIndex,frameElapsed,reduced.matches);
+    if(selected){
+      const index=branches.findIndex(b=>b.node===selected);
+      if(index>=0)projectInstrument(branches[index],selectedIndex<0?1:transfer[index].phase);
+    }
     if(growth>0)for(const [index,branch] of branches.entries()){
       ctx.save();ctx.globalAlpha=growth;
       const active=selected===branch.node||highlighted(branch.node);
@@ -614,7 +629,9 @@ export function createScene(root,nodes,isBlank) {
     if(branch&&heading?.width){
       branch.linkEnd=point(heading.left-r.left+2.5,heading.top+heading.height/2-r.top);
       const targets=branch.domain==="models"
-        ?measureModelAnchors(section.querySelectorAll(".provider-row"),content)
+        ?(section.dataset.editing==="true"
+          ?[...section.querySelectorAll(".property-domain i")].map(node=>node.getBoundingClientRect())
+          :measureModelAnchors(section.querySelectorAll(".provider-row"),content))
         :[...section.querySelectorAll(embodimentSelectors[branch.domain])].map(node=>node.getBoundingClientRect());
       branch.seam=branchEmbodiment(branch.domain,heading,content,r,targets);
     }
@@ -649,6 +666,7 @@ export function createScene(root,nodes,isBlank) {
     for(const branch of branches){
       branch.focus=Number(branch.node===selected);
       branch.link=branch.node===selected?1:0;
+      projectInstrument(branch,branch.node===selected?1:null);
       if(!branch.link){branch.linkEnd=null;branch.seam=null;}
     }
     if(suspended||document.hidden)return;
@@ -735,6 +753,9 @@ export function createScene(root,nodes,isBlank) {
     const oldOrigin=from?.core||origin;
     awake=state.awake;
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
+    // Retire DOM projection synchronously; only the canvas's existing
+    // optical snapshot survives a switch. No credential or control is cloned.
+    for(const branch of branches)projectInstrument(branch,branch.node===selected?(reduced.matches||document.hidden||suspended?1:branch.link):null);
     // A selected domain must have complete optical endpoints.
     if(selected)growth=1;
     if(reduced.matches)for(const branch of branches){if(branch.node!==selected){branch.link=0;branch.linkEnd=null;branch.seam=null;}}

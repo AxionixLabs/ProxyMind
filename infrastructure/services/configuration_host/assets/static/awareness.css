@@ -48,8 +48,6 @@ select option{background:#132724;color:var(--ink)}
 #service{--branch-width:440px;--material-rgb:var(--optic-service)}
 #tools{--branch-width:360px;--material-rgb:var(--optic-tools)}
 #agent{--branch-width:440px;--material-rgb:var(--optic-agent)}
-.mind-branch:not([hidden]) .branch-content{animation:branch-arrive var(--motion-soft) var(--motion-ease) both}
-@keyframes branch-arrive{from{opacity:.78}to{opacity:1}}
 .branch-heading{pointer-events:auto;display:flex;align-items:center;flex:none;min-height:22px;margin-bottom:2px;padding-inline:var(--branch-inset);outline-offset:1px}
 .branch-heading h2{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:var(--text-main);line-height:var(--line-main);letter-spacing:.025em;font-weight:500;color:var(--muted)}
 .branch-heading h2 small{font-weight:400;letter-spacing:0}
@@ -350,8 +348,6 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 @media(prefers-reduced-motion:no-preference){
   .property-done svg,.property-mark{transition:scale var(--motion-release) var(--motion-ease)}
   .property-done:not(:disabled):active svg,.property-trigger:not(:disabled):active .property-mark{scale:.8;transition-duration:var(--motion-press)}
-  .mind-branch:not([hidden]) :is(.refraction-paths,.resonance-mark,.conduction-path){animation:instrument-arrive var(--motion-soft) var(--motion-ease) both}
-  @keyframes instrument-arrive{from{opacity:.45}to{opacity:1}}
 }
 .property-domain[aria-expanded=true] i{scale:1.2}
 .property-domain i{transition:scale var(--motion-release),background-color var(--motion-fast),box-shadow var(--motion-fast)}
@@ -363,3 +359,16 @@ select:not(:disabled):active{background-color:#132724;border-color:var(--materia
 .refraction-labels button{min-height:44px}
 .capability:has(input:not(:disabled):active) .conduction-terminal{transform-box:fill-box;transform-origin:center;scale:.8}
 @media(forced-colors:active){.property-done{color:ButtonText}.property-domain[aria-expanded=true]{outline:1px solid Highlight}}
+
+/* Optical choreography: the scene's existing seam phase reaches the native
+   instrument. Only decorative undercurrents grow; values, controls and live
+   status indicators are never masked or delayed. CSS-only mode defaults to 1. */
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+  .provider-grid::before{scale:1 var(--instrument-growth,1);transform-origin:top}
+  .property-domains::before{scale:var(--instrument-growth,1) 1;transform-origin:left}
+  .refraction-in,.conduction-base,.resonance-base{
+    clip-path:inset(0 calc((1 - var(--instrument-growth,1))*100%) 0 0);
+  }
+  .refraction-glass{opacity:calc(.36 + .24 * var(--instrument-growth,1))}
+  .refraction-glass.inner{opacity:calc(.24 + .16 * var(--instrument-growth,1))}
+}

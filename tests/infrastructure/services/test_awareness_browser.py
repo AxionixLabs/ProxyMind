@@ -1229,3 +1229,40 @@ def test_living_property_morphology_preserves_text_row_geometry(awareness_url,wi
             assert page.locator("#provider-editor-body").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
         finally:
             browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844)])
+def test_instrument_projection_retires_with_domain(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            previous=None
+            for domain in ("service","tools","agent","models","service"):
+                page.locator(f".thought-{domain}").click()
+                active=page.locator(f"#{domain}")
+                playwright.expect(active).to_be_visible()
+                assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
+                assert active.evaluate("(n)=>{const v=n.style.getPropertyValue('--instrument-growth');return v!==''&&+v>=0&&+v<=1}")
+                if previous:
+                    assert page.locator(f"#{previous}").evaluate("(n)=>n.hidden&&n.inert&&!n.style.getPropertyValue('--instrument-growth')")
+                assert active.locator(".branch-heading").evaluate("(n)=>n===document.activeElement")
+                previous=domain
+            page.wait_for_function("document.querySelector('#service').style.getPropertyValue('--instrument-growth')==='1'")
+            page.locator(".thought-tools").click()
+            page.emulate_media(reduced_motion="reduce")
+            page.wait_for_function("document.querySelector('#tools').style.getPropertyValue('--instrument-growth')==='1'")
+            before=page.locator("#hosted-tools-perf-engine").is_checked()
+            page.locator(".capability").first.click()
+            assert page.locator("#hosted-tools-perf-engine").is_checked()!=before
+            page.keyboard.press("Escape")
+            assert page.locator(".mind-branch:not([hidden])").count()==0
+            assert page.locator(".mind-branch").evaluate_all("(nodes)=>nodes.every(n=>n.inert&&!n.style.getPropertyValue('--instrument-growth'))")
+            assert not errors
+        finally:
+            browser.close()
