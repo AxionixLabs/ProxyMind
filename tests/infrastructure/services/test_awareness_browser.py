@@ -12,6 +12,14 @@ from infrastructure.config.store import ConfigStore
 from infrastructure.services.configuration_host.app import create_app
 
 
+def choose_option(page, field, value):
+    trigger = page.locator(f"#{field}-trigger")
+    trigger.click()
+    popup = page.locator(f"#{field}-options")
+    popup.locator(f'[data-value="{value}"]').click()
+    assert page.locator(f"#{field}").input_value() == value
+
+
 @pytest.fixture
 def awareness_url(tmp_path):
     app = create_app(ConfigSession(ConfigStore(tmp_path / "config.toml")))
@@ -98,7 +106,8 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             playwright.expect(page.locator("#active-model")).to_have_text("local-test")
             row.locator('[data-provider-action="edit"]').click()
             playwright.expect(page.locator("#provider-editor")).to_be_visible()
-            assert page.locator("#provider-editor").evaluate("(node) => node.previousElementSibling.dataset.providerId") == "browser-test"
+            playwright.expect(page.locator("#provider-overview")).to_be_hidden()
+            assert page.locator("#provider-editor").evaluate("(node) => node.parentElement.classList.contains('branch-content')")
             playwright.expect(page.locator("#provider-api-key")).to_have_value("********")
             playwright.expect(page.locator("#provider-context-window")).to_be_hidden()
             page.locator("#provider-capacity summary").click()
@@ -531,19 +540,19 @@ def test_configuration_remaining_control_contracts(awareness_url):
             page.locator("#provider-search").fill("unlikely-match-123")
             playwright.expect(page.locator("#provider-empty")).to_have_text("No matches")
             page.locator("#provider-search").fill("")
-            page.locator("#provider-status-filter").select_option("active")
-            page.locator("#provider-status-filter").select_option("")
-            page.locator("#provider-kind-filter").select_option("openai")
-            page.locator("#provider-kind-filter").select_option("")
+            choose_option(page, "provider-status-filter", "active")
+            choose_option(page, "provider-status-filter", "")
+            choose_option(page, "provider-kind-filter", "openai")
+            choose_option(page, "provider-kind-filter", "")
             page.locator("#add-provider").click()
             page.locator("#provider-name").fill("Control Audit")
             page.locator('[data-clear-target="provider-name"]').click()
             playwright.expect(page.locator("#provider-name")).to_have_value("")
             page.locator("#provider-name").fill("Control Audit")
             playwright.expect(page.locator("#provider-id")).to_have_value("control-audit")
-            page.locator("#provider-kind").select_option("openai")
-            page.locator("#provider-route").select_option("responses")
-            page.locator("#provider-effort").select_option("high")
+            choose_option(page, "provider-kind", "openai")
+            choose_option(page, "provider-route", "responses")
+            choose_option(page, "provider-effort", "high")
             page.locator("#provider-model").fill("model")
             page.locator('[data-clear-target="provider-model"]').click()
             playwright.expect(page.locator("#provider-model")).to_have_value("")
@@ -612,7 +621,7 @@ def test_control_material_targets_and_native_toggle(awareness_url,width,height):
             box=clear.bounding_box()
             assert box["width"]>=44 and box["height"]>=44
             clear.click(trial=True)
-            page.locator("#provider-kind").click(trial=True)
+            page.locator("#provider-kind-trigger").click(trial=True)
             assert page.locator(".editor-actions").evaluate("(n)=>getComputedStyle(n).display")=="flex"
             page.locator("#cancel-provider-editor").click()
             page.locator("#accept-confirm-dialog").click()
@@ -674,10 +683,10 @@ def test_refraction_preserves_native_fields_and_domain_material(awareness_url):
             search.fill("")
             material=lambda node: node.evaluate("(n)=>getComputedStyle(n).backgroundImage")
             assert "linear-gradient" in material(search)
-            select=page.locator("#provider-kind-filter")
-            assert material(select).count("linear-gradient")==3
-            select.select_option("openai")
-            select.select_option("")
+            select=page.locator("#provider-kind-filter-trigger")
+            assert "linear-gradient" in material(select)
+            choose_option(page, "provider-kind-filter", "openai")
+            choose_option(page, "provider-kind-filter", "")
             search.focus()
             playwright.expect(search).to_be_focused()
             models=search.evaluate("(n)=>getComputedStyle(n).getPropertyValue('--material-rgb').trim()")
@@ -861,7 +870,7 @@ def test_material_boundaries_preserve_native_control_geometry(awareness_url,widt
             page.locator(".thought-models").click()
             prop=lambda node,name:node.evaluate("(n,p)=>getComputedStyle(n).getPropertyValue(p).trim()",name)
             search=page.locator("#provider-search")
-            select=page.locator("#provider-kind-filter")
+            select=page.locator("#provider-kind-filter-trigger")
             add=page.locator("#add-provider")
             assert prop(search,"--material-rgb")==prop(select,"--material-rgb")==prop(add,"--material-rgb")
             assert prop(search,"border-radius")==prop(select,"border-radius")==prop(add,"border-radius")
@@ -889,7 +898,6 @@ def test_material_boundaries_preserve_native_control_geometry(awareness_url,widt
             page.emulate_media(forced_colors="active")
             assert prop(page.locator("#auto-refresh"),"opacity")=="1"
             page.locator(".thought-models").click()
-            assert prop(select,"appearance")=="auto"
             assert prop(select,"background-image")=="none"
         finally:
             browser.close()
@@ -1005,6 +1013,59 @@ def test_morphogenesis_fold_reawakens_without_retired_domains(awareness_url):
             page.evaluate("window.dispatchEvent(new Event('pagehide'));window.dispatchEvent(new Event('pageshow'))")
             playwright.expect(root).to_have_attribute("data-phase","sleep")
             assert page.locator(".mind-branch:not([hidden])").count()==0
+            assert not errors
+        finally:
+            browser.close()
+
+@pytest.mark.parametrize("width,height", [(1440,900),(390,844)])
+def test_control_system_dropdown_and_editor_replacement(awareness_url,width,height):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            page.locator(".thought-agent").click()
+            for selector in ("#refresh",".auto-sync"):
+                node=page.locator(selector)
+                node.hover()
+                assert node.evaluate("(n)=>getComputedStyle(n).backgroundColor")=="rgba(0, 0, 0, 0)"
+                page.mouse.down()
+                assert node.evaluate("(n)=>getComputedStyle(n).backgroundColor")=="rgba(0, 0, 0, 0)"
+                page.mouse.up()
+            page.locator(".thought-models").click()
+            page.locator("#add-provider").click()
+            playwright.expect(page.locator("#provider-overview")).to_be_hidden()
+            editor=page.locator("#provider-editor")
+            playwright.expect(editor).to_be_visible()
+            assert editor.evaluate("(n)=>n.parentElement.classList.contains('branch-content')")
+            body=editor.locator(".provider-editor-body")
+            assert body.evaluate("(n)=>getComputedStyle(n).scrollbarWidth")=="none"
+            assert body.evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            trigger=page.locator("#provider-kind-trigger")
+            trigger.focus()
+            trigger.press("Enter")
+            playwright.expect(trigger).to_have_attribute("aria-expanded","true")
+            popup=page.locator("#provider-kind-options")
+            playwright.expect(popup).to_be_visible()
+            assert popup.evaluate("(n)=>n.matches(':popover-open')")
+            trigger.press("Escape")
+            playwright.expect(trigger).to_have_attribute("aria-expanded","false")
+            playwright.expect(editor).to_be_visible()
+            trigger=page.locator("#provider-effort-trigger")
+            trigger.focus()
+            trigger.press("Enter")
+            trigger.press("End")
+            trigger.press("Enter")
+            assert page.locator("#provider-effort").input_value()=="xhigh"
+            page.locator("#cancel-provider-editor").click()
+            page.locator("#accept-confirm-dialog").click()
+            playwright.expect(page.locator("#provider-overview")).to_be_visible()
+            playwright.expect(page.locator("#add-provider")).to_be_focused()
             assert not errors
         finally:
             browser.close()

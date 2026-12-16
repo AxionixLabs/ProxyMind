@@ -1,8 +1,10 @@
 import { showToast } from "./feedback.js";
+import { createSelectSurface } from "./select-surface.js";
 import { createConfirmation } from "./confirmation.js";
 import { configurationControls, providerOperation, recoverControlFocus } from "./control-policy.js";
 const byId = (id) => document.getElementById(id);
 const surface = byId("awareness");
+const selects = createSelectSurface(surface);
 const ui = Object.freeze({
   saveButton: byId("save-pref"),
   reloadButton: byId("reload-pref"),
@@ -41,7 +43,7 @@ const providerEditor = {
 const confirmation = createConfirmation(ui.confirmDialog);
 const requestConfirmation = confirmation.request;
 const providerRows = new Map();
-let editorAnchor = null;
+let overviewScroll = 0;
 let editorBaseline = "";
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -99,6 +101,7 @@ function updateDirty() {
     field.disabled=!controls.editor||(field===ui.providerId&&Boolean(providerEditor.id));
   }
   for(const button of [ui.saveProviderButton,ui.deleteProviderButton,ui.cancelProviderEditorButton])button.disabled=!controls.editor;
+  selects.sync();
 
 }
 
@@ -378,6 +381,7 @@ function populateProviderFilters() {
     ...kinds.map((item) => `<option value="${escapeHtml(item.value)}">${escapeHtml(item.label)}</option>`),
   ].join("");
   ui.providerKindFilter.value = kinds.some((item) => item.value === current) ? current : "";
+  selects.sync();
 }
 
 function populateProviderRoutes(selectedRoute = "") {
@@ -386,6 +390,7 @@ function populateProviderRoutes(selectedRoute = "") {
   const current = selectedRoute || ui.providerRoute.value;
   ui.providerRoute.innerHTML = routes.map((route) => `<option value="${escapeHtml(route)}">${escapeHtml(routeLabel(route))}</option>`).join("");
   ui.providerRoute.value = routes.includes(current) ? current : routes[0];
+  selects.sync();
 }
 
 function currentProvider() {
@@ -427,38 +432,36 @@ function openProviderEditor(providerId = "") {
   byId("provider-capacity").open = false;
   syncCapacitySummary();
   ui.deleteProviderButton.hidden = !provider;
-  editorAnchor = providerRows.get(providerId) || null;
-  if (editorAnchor) {
-    editorAnchor.dataset.editing = "true";
-    editorAnchor.after(ui.providerEditorView);
-  } else {
-    ui.providerGrid.prepend(ui.providerEditorView);
-  }
-  byId("provider-overview").dataset.editing = "true";
+  const models=byId("models");
+  overviewScroll=models.querySelector(".branch-content").scrollTop;
+  selects.close();
+  byId("provider-overview").hidden=true;
+  byId("provider-overview").inert=true;
+  models.dataset.editing="true";
   editorBaseline = JSON.stringify(collectProvider());
   ui.providerEditorView.hidden = false;
   ui.providerEditorView.inert = false;
   updateDirty();
   ui.providerName.focus({preventScroll:true});
-  ui.providerEditorView.querySelector(".provider-editor-head").scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+  ui.providerEditorView.querySelector(".provider-editor-body").scrollTop=0;
   syncFieldStates();
   syncApiKeyInputState();
 }
 
 function finishProviderEditor(restoreFocus = true, focusId = providerEditor.id) {
   if (ui.providerEditorView.hidden) return;
-  const previous = editorAnchor;
+  selects.close();
   ui.providerEditorView.inert = true;
   ui.providerEditorView.hidden = true;
-  byId("models").querySelector(".branch-content").append(ui.providerEditorView);
   ui.providerForm.reset();
   fieldValue("provider-api-key", "");
-  if (previous) delete previous.dataset.editing;
-  editorAnchor = null;
   editorBaseline = "";
-  delete byId("provider-overview").dataset.editing;
+  delete byId("models").dataset.editing;
+  byId("provider-overview").hidden=false;
+  byId("provider-overview").inert=false;
   resetProviderEditor();
   renderProviders();
+  byId("models").querySelector(".branch-content").scrollTop=overviewScroll;
   if (restoreFocus && !byId("models").hidden) {
     // Restore focus after mutation lock is released.
     queueMicrotask(() => {
