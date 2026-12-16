@@ -16,15 +16,17 @@
 <body>
   <div id="toast-stage" class="toast-stage" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="awareness" id="awareness">
-    <header class="identity"><h1>MIND</h1><span>The Awakening of Mind</span></header>
-    <div class="runtime"><button type="button" id="runtime-refresh" aria-label="Refresh runtime" title="Refresh runtime"><span class="runtime-light" aria-hidden="true"></span><span id="runtime-status" role="status">Checking</span></button><span id="runtime-version">__APP_VERSION__</span></div>
+    <header class="surface-chrome">
+      <div class="identity"><h1>MIND</h1><span>The Awakening of Mind</span></div>
+      <div class="runtime"><button type="button" id="runtime-refresh" aria-label="Refresh runtime" title="Refresh runtime"><span class="runtime-light" aria-hidden="true"></span><span id="runtime-status" role="status">Checking</span></button><span id="runtime-version">__APP_VERSION__</span></div>
+    </header>
     <canvas id="consciousness" aria-hidden="true"></canvas>
     <div class="thought-field" role="group" aria-label="Configuration domains">
       <button class="thought thought-models" type="button" data-domain="models" aria-controls="models" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Models</span></button>
       <button class="thought thought-service" type="button" data-domain="service" aria-controls="service" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Service</span></button>
       <button class="thought thought-tools" type="button" data-domain="tools" aria-controls="tools" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Tools</span></button>
       <button class="thought thought-agent" type="button" data-domain="agent" aria-controls="agent" aria-expanded="false"><span class="thought-mark" aria-hidden="true"></span><span>Agent</span></button>
-      <button class="core" type="button" data-domain="models" aria-label="Active model; open models" aria-controls="models" aria-expanded="false"><span class="core-mark" aria-hidden="true"></span><span id="active-model">Mind</span></button>
+      <button class="core" type="button" data-domain="models" aria-label="Active model; open models" title="Open models" aria-controls="models" aria-expanded="false"><span class="core-mark" aria-hidden="true"></span><span id="active-model">Mind</span></button>
     </div>
     <section id="models" class="domain-panel" aria-labelledby="models-heading" hidden inert>
       <div class="panel-skin" aria-hidden="true"></div>

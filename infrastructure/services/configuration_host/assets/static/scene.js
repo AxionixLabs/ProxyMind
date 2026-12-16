@@ -20,10 +20,10 @@ export function filament(start,end,bend,wave=0) {
 }
 // Layout uses the measured available region, not an assumed footer height.
 export function membranePlacement({width,top,bottom,panelWidth,panelHeight,x,y}) {
-  const halfW=panelWidth/2, halfH=panelHeight/2;
-  const cx=clamp(x,halfW+16,Math.max(halfW+16,width-halfW-16));
-  const cy=clamp(y,top+halfH,Math.max(top+halfH,bottom-halfH));
-  return {x:cx,y:cy,originX:x-cx+halfW,originY:y-cy+halfH};
+  // The surface is centered in the working region; only its optical origin
+  // follows the clicked node. Neither content nor hit targets drift sideways.
+  const cx=width/2, cy=(top+bottom)/2;
+  return {x:cx,y:cy,originX:x-cx+panelWidth/2,originY:y-cy+panelHeight/2};
 }
 
 // Independent cosmetic events use a bounded, injected random source for tests.
@@ -239,7 +239,7 @@ export function createScene(root,nodes) {
     node.addEventListener("pointerenter",enter);node.addEventListener("pointerleave",leave);
     node.addEventListener("focus",enter);node.addEventListener("blur",leave);
   });
-  const observer=new ResizeObserver(resize);observer.observe(root);observer.observe(core);anchors.forEach(node=>observer.observe(node));
+  const observer=new ResizeObserver(resize);observer.observe(root);observer.observe(root.querySelector(".thought-field"));observer.observe(core);anchors.forEach(node=>observer.observe(node));
   const stateObserver=new MutationObserver(records=>{
     if(records.some(record=>record.attributeName==="data-feedback")){
       feedback=root.dataset.feedback;feedbackAt=performance.now();

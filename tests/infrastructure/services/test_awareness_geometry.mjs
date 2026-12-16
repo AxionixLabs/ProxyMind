@@ -31,6 +31,8 @@ test("membrane stays within measured bounds and retains its origin",()=>{
     for(const x of [width*.23,width*.5,width*.77]){
       const y=top+30;
       const p=membranePlacement({width,top,bottom,panelWidth,panelHeight,x,y});
+      assert.equal(p.x,width/2);
+      assert.equal(p.y,(top+bottom)/2);
       assert.ok(p.x-panelWidth/2>=16);
       assert.ok(p.x+panelWidth/2<=width-16);
       assert.ok(p.y-panelHeight/2>=top);

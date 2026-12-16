@@ -337,3 +337,72 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
             assert not errors
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("width,height", [(1440,900),(768,768),(390,844),(320,640)])
+def test_awareness_center_layout_and_perimeter_dismissal(awareness_url,width,height):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser = runner.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width":width,"height":height},reduced_motion="no-preference")
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            field=page.locator(".thought-field")
+            core=page.locator(".core")
+            stage=field.bounding_box()
+            mark=core.locator(".core-mark").bounding_box()
+            assert abs(mark["x"]+mark["width"]/2-width/2)<=2
+            assert abs(mark["y"]+mark["height"]/2-stage["y"]-stage["height"]/2)<=2
+            header=page.locator(".surface-chrome").bounding_box()
+            footer=page.locator(".coherence").bounding_box()
+            assert header["y"]+header["height"]<=stage["y"]+1
+            assert stage["y"]+stage["height"]<=footer["y"]+1
+
+            def assert_centered(panel):
+                bounds=panel.bounding_box()
+                region=field.bounding_box()
+                assert abs(bounds["x"]+bounds["width"]/2-width/2)<=2
+                assert abs(bounds["y"]+bounds["height"]/2-region["y"]-region["height"]/2)<=2
+                assert bounds["x"]>=15
+                assert bounds["x"]+bounds["width"]<=width-15
+                assert bounds["y"]>=region["y"]+6
+                assert bounds["y"]+bounds["height"]<=region["y"]+region["height"]-6
+
+            # The core is a real pointer target, not merely a decorative canvas.
+            core.click()
+            panel=page.locator("#models")
+            playwright.expect(panel).to_be_visible()
+            assert_centered(panel)
+            page.locator("#provider-search").click()
+            playwright.expect(panel).to_be_visible()
+            page.mouse.click(5,stage["y"]+stage["height"]/2)
+            playwright.expect(panel).to_be_hidden()
+            playwright.expect(core).to_be_focused()
+
+            for domain,edge in [("models","right"),("service","top"),("tools","bottom"),("agent","left")]:
+                page.locator(f".thought-{domain}").click()
+                surface=page.locator(f"#{domain}")
+                playwright.expect(surface).to_be_visible()
+                assert_centered(surface)
+                region=field.bounding_box()
+                point={"left":(5,region["y"]+region["height"]/2),
+                       "right":(width-5,region["y"]+region["height"]/2),
+                       "top":(width/2,region["y"]+2),
+                       "bottom":(width/2,region["y"]+region["height"]-2)}[edge]
+                page.mouse.click(*point)
+                playwright.expect(surface).to_be_hidden()
+
+            core.click()
+            page.locator("#add-provider").click()
+            page.locator("#provider-name").fill("Unsaved")
+            page.mouse.click(5,stage["y"]+stage["height"]/2)
+            playwright.expect(page.locator("#confirm-dialog")).to_be_visible()
+            page.locator("#cancel-confirm-dialog").click()
+            playwright.expect(page.locator("#provider-name")).to_have_value("Unsaved")
+            page.mouse.click(width-5,stage["y"]+stage["height"]/2)
+            page.locator("#accept-confirm-dialog").click()
+            playwright.expect(panel).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        finally:
+            browser.close()

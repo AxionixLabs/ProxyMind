@@ -11,7 +11,8 @@ const transitions = new Map();
 const scene = createScene(root, nodes);
 
 const footer = root.querySelector(".coherence");
-const chrome = [root.querySelector(".identity"),root.querySelector(".runtime")];
+const chrome = root.querySelector(".surface-chrome");
+const field = root.querySelector(".thought-field");
 let navigating = false;
 
 function updateCoveredNodes(panel) {
@@ -26,8 +27,9 @@ function updateCoveredNodes(panel) {
 function place(panel, source) {
   const frame = root.getBoundingClientRect();
   const rect = (source.querySelector(".thought-mark, .core-mark") || source).getBoundingClientRect();
-  const bottom = footer.getBoundingClientRect().top-frame.top-8;
-  const top = Math.max(...chrome.map(node=>node.getBoundingClientRect().bottom-frame.top))+10;
+  const region = field.getBoundingClientRect();
+  const top = region.top-frame.top+8;
+  const bottom = region.bottom-frame.top-8;
   const maxHeight = Math.max(100,bottom-top)+"px";
   if(panel.style.maxHeight!==maxHeight)panel.style.maxHeight=maxHeight;
   const result = membranePlacement({width:frame.width,top,bottom,panelWidth:panel.offsetWidth,panelHeight:panel.offsetHeight,
@@ -108,15 +110,27 @@ async function navigate(source=null){
 
 nodes.forEach(node=>node.addEventListener("click",()=>navigate(node)));
 panels.forEach(panel=>panel.querySelector("[data-close]").addEventListener("click",()=>navigate()));
+// An outside click must both begin and end in the blank perimeter. A drag
+// starting in a form, a scrollbar operation, or a real control never dismisses it.
+const isBlank = target => !target.closest(".domain-panel, button, input, select, textarea, a, summary, label, dialog");
+let outsideStart = null;
 root.addEventListener("pointerdown",event=>{
-  if(current && !event.target.closest(".domain-panel, button[data-domain], .coherence, .runtime, dialog"))navigate();
+  outsideStart = current && event.isPrimary && event.button===0 && isBlank(event.target)
+    ? {panel:current,x:event.clientX,y:event.clientY} : null;
+});
+root.addEventListener("pointercancel",()=>{outsideStart=null;});
+root.addEventListener("click",event=>{
+  const start=outsideStart;
+  outsideStart=null;
+  if(start && start.panel===current && isBlank(event.target) &&
+    Math.hypot(event.clientX-start.x,event.clientY-start.y)<10) navigate();
 });
 document.addEventListener("keydown",event=>{
   if(event.key==="Escape"&&current&&!document.querySelector("dialog[open]")){event.preventDefault();navigate();}
 });
 const observer = new ResizeObserver(() => {if(current && anchor) place(current,anchor);});
 reduce.addEventListener("change",()=>{for(const panel of panels){stopAnimation(panel);if(panel!==current){panel.hidden=true;panel.inert=true;}}});
-observer.observe(root); observer.observe(footer); chrome.forEach(node=>observer.observe(node)); panels.forEach(panel=>observer.observe(panel));
+observer.observe(root); observer.observe(footer); observer.observe(chrome); observer.observe(field); panels.forEach(panel=>observer.observe(panel));
 const runtime = document.querySelector(".runtime");
 const runtimeRefresh=document.getElementById("runtime-refresh");
 let checking = false;
