@@ -293,7 +293,11 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     }
   }
   canvas.addEventListener("webglcontextlost",event=>{event.preventDefault();ready=false;setMode("canvas2d");});
-  canvas.addEventListener("webglcontextrestored",initialize);
+  canvas.addEventListener("webglcontextrestored",()=>{
+    initialize();
+    // In reduced-motion mode there is no continuous clock to discover recovery.
+    if(ready)onChange();
+  });
   initialize();
   function resize(w,h,dpr){
     const next=oceanResolution(w,h,dpr);

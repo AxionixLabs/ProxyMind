@@ -259,7 +259,7 @@ test("unavailable WebGL keeps the software surface available",()=>{
   assert.equal(ocean.render({}),false);
 });
 test("WebGL is shown after drawing and loss switches to fallback until restored",()=>{
-  let lost=false,draws=0;
+  let lost=false,draws=0,invalidations=0;
   const gl={
     VERTEX_SHADER:1,FRAGMENT_SHADER:2,COMPILE_STATUS:3,LINK_STATUS:4,TRIANGLES:5,
     createShader(){return {};},shaderSource(){},compileShader(){},getShaderParameter(){return true;},deleteShader(){},
@@ -269,7 +269,7 @@ test("WebGL is shown after drawing and loss switches to fallback until restored"
     isContextLost(){return lost;},drawArrays(){draws++;}
   };
   const listeners={},root={dataset:{}},canvas={hidden:true,getContext(){return gl;},addEventListener(name,fn){listeners[name]=fn;}};
-  const ocean=createOcean(canvas,root,{oceanDeep:"5,18,22",oceanWater:"25,76,71",oceanLight:"103,195,176"});
+  const ocean=createOcean(canvas,root,{oceanDeep:"5,18,22",oceanWater:"25,76,71",oceanLight:"103,195,176"},()=>{invalidations++;});
   assert.equal(canvas.hidden,true);
   ocean.resize(800,600,1);
   const p={x:400,y:300},frame={width:800,height:600,time:0,core:p,pointer:p,focus:p,presence:0,focused:0,awake:0,waves:[]};
@@ -281,7 +281,9 @@ test("WebGL is shown after drawing and loss switches to fallback until restored"
   assert.equal(canvas.hidden,true);
   assert.equal(ocean.render(frame),false);
   lost=false;
+  const beforeRestore=invalidations;
   listeners.webglcontextrestored();
+  assert.equal(invalidations,beforeRestore+1);
   assert.equal(canvas.hidden,true);
   assert.equal(ocean.render(frame),true);
   assert.equal(root.dataset.oceanRenderer,"webgl2");
