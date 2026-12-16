@@ -451,3 +451,26 @@ def test_ocean_canvas_fallback_preserves_navigation(awareness_url):
             assert not errors
         finally:
             browser.close()
+
+
+def test_ocean_background_drag_does_not_fold(awareness_url):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser = runner.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 760})
+            page.goto(awareness_url)
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            page.locator(".core").click()
+            root = page.locator("#awareness")
+            playwright.expect(root).to_have_attribute("data-phase", "awake")
+            page.mouse.move(5, 350)
+            page.mouse.down()
+            page.mouse.move(5, 480, steps=8)
+            page.mouse.move(5, 350, steps=8)
+            page.mouse.up()
+            playwright.expect(root).to_have_attribute("data-phase", "awake")
+            page.mouse.click(5, 350)
+            playwright.expect(root).to_have_attribute("data-phase", "sleep")
+        finally:
+            browser.close()

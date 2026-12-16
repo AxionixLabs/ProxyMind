@@ -14,6 +14,55 @@ export function createTide(limit=4){
     clear(){waves=[];}
   };
 }
+// Passive optical input: no DOM ownership, timers, capture, or business actions.
+// Positions are CSS pixels; velocity is normalized to the short viewport axis.
+export function createTidalInput(){
+  const pt=(x=0,y=0)=>({x,y});
+  const mix=(a,b,k)=>a+(b-a)*k;
+  let target=pt(),position=pt(),velocity=pt(),speed=pt(),seen=false,inside=false,last=0,down=null,presence=0,charge=0,pressPoint=pt();
+  function move(x,y,now,span){
+    if(![x,y,now,span].every(Number.isFinite)||span<=0)return;
+    if(!seen||!inside){position=pt(x,y);velocity=pt();speed=pt();seen=true;}
+    else{
+      const elapsed=Math.max(8,now-last);
+      const factor=1000/elapsed/span;
+      const vx=(x-target.x)*factor,vy=(y-target.y)*factor;
+      const magnitude=Math.hypot(vx,vy);
+      const scale=magnitude>1.6?1.6/magnitude:1;
+      velocity=pt(vx*scale,vy*scale);
+    }
+    target=pt(x,y);inside=true;last=now;
+    if(down)down.travel=Math.max(down.travel,Math.hypot(x-down.x,y-down.y)/span);
+  }
+  function begin(id,x,y,now,span,releaseWave){
+    if(down||!Number.isFinite(now))return false;
+    move(x,y,now,span);
+    down={id,x,y,at:now,travel:0,releaseWave};
+    pressPoint=pt(x,y);return true;
+  }
+  function end(id,x,y,now,span,allow=true){
+    if(!down||down.id!==id)return null;
+    move(x,y,now,span);
+    const gesture=down;down=null;
+    if(!allow||!gesture.releaseWave||(gesture.releaseWave==="drag"&&gesture.travel<.025))return null;
+    return {x,y,amplitude:clamp(.16+clamp((now-gesture.at)/900,0,1)*.48+gesture.travel*.38,.16,.8)};
+  }
+  function sample(now,elapsed){
+    const dt=clamp(elapsed,0,100);
+    const k=1-Math.exp(-dt/65);
+    const v=now-last>100?Math.exp(-dt/100):1;
+    velocity.x*=v;velocity.y*=v;
+    position=pt(mix(position.x,target.x,k),mix(position.y,target.y,k));
+    speed=pt(mix(speed.x,velocity.x,k),mix(speed.y,velocity.y,k));
+    presence=mix(presence,inside?1:0,k);
+    charge=mix(charge,down?clamp(.12+(now-down.at)/750,.12,1):0,1-Math.exp(-dt/85));
+    return {pointer:{...position},motion:{...speed},presence,charge,press:{...pressPoint}};
+  }
+  function leave(){inside=false;velocity=pt();}
+  function cancel(id){if(id===undefined||down?.id===id)down=null;}
+  function reset(){down=null;seen=false;inside=false;presence=0;charge=0;velocity=pt();speed=pt();}
+  return {move,begin,end,sample,leave,cancel,reset};
+}
 export function oceanResolution(width,height,dpr=1){
   const scale=Math.min(Math.max(.5,dpr)*.8,1,Math.sqrt(480000/Math.max(1,width*height)));
   return [Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale))];
@@ -37,9 +86,9 @@ void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Posit
 const fragment=`#version 300 es
 precision highp float;
 out vec4 frag;
-uniform vec2 u_resolution,u_aspect,u_core,u_pointer,u_focus;
+uniform vec2 u_resolution,u_aspect,u_core,u_pointer,u_focus,u_motion,u_press,u_confluence;
 uniform vec4 u_waves[4];
-uniform float u_time,u_awake,u_presence,u_focused;
+uniform float u_time,u_awake,u_presence,u_focused,u_charge;
 uniform vec3 u_deep,u_water,u_light;
 float envelope(float x,float s){return exp(-x*x/s);}
 vec2 currentPoint(vec2 p,vec2 core,float time,float awake){
@@ -63,6 +112,19 @@ void main(){
   vec2 d=p-ptr;
   float pd=length(d);
   q+=d*envelope(pd,.024)*(.72*u_presence);
+  // Directional wake follows pointer velocity, rather than a radial hover glow.
+  vec2 velocity=u_motion;
+  float speed=length(velocity);
+  vec2 direction=velocity/max(speed,.001);
+  vec2 wake=d+direction*.11;
+  float along=dot(wake,direction),across=dot(wake,vec2(-direction.y,direction.x));
+  q-=velocity*.095*exp(-along*along/.052-across*across/.009)*u_presence;
+  vec2 press=p-(u_press-.5)*u_aspect;
+  float pressure=length(press);
+  q+=press*envelope(pressure,.018)*u_charge*.75;
+  vec2 inlet=p-(u_confluence-.5)*u_aspect;
+  float convergence=envelope(length(inlet),.095)*u_focused;
+  q+=inlet*convergence*.19;
   float r=length(p-core);
   float ripple=0.0;
   for(int i=0;i<4;i++){
@@ -84,7 +146,9 @@ void main(){
   float clearing=1.0-.84*u_focused*envelope(length((uv-u_focus)*vec2(.83,1.0)),.075);
   float edge=1.0-.64*smoothstep(.32,1.22,length(p));
   float halo=envelope(r,.095)*(.055+.07*u_awake);
-  float light=(sheet*.10+crest*(.025+.09*sheet)+crossing*.025+foam*crest*.045)*variation;
+  float pressLight=envelope(pressure-.055*u_charge,.0018)*u_charge*.045;
+  float wakeLight=envelope(across,.003)*envelope(along,.035)*min(speed,1.0)*u_presence*.023;
+  float light=(sheet*.10+crest*(.025+.09*sheet)+crossing*.025+foam*crest*.045)*variation+pressLight+wakeLight;
   vec3 color=u_deep+u_water*(.19+sheet*.18*variation+halo);
   color+=u_light*clamp((light+max(0.0,ripple)*.065)*clearing*edge,0.0,.26);
   color*=.81+.19*edge;
@@ -125,7 +189,7 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
       vao=gl.createVertexArray();
       if(!vao)throw Error("Ocean vertex array unavailable");
       gl.bindVertexArray(vao);gl.useProgram(program);
-      uniforms=Object.fromEntries(["resolution","aspect","core","pointer","focus","waves[0]","time","awake","presence","focused","deep","water","light"].map(name=>[name,gl.getUniformLocation(program,"u_"+name)]));
+      uniforms=Object.fromEntries(["resolution","aspect","core","pointer","focus","motion","press","confluence","waves[0]","time","awake","presence","focused","charge","deep","water","light"].map(name=>[name,gl.getUniformLocation(program,"u_"+name)]));
       for(const [name,value] of Object.entries(colorUniforms))gl.uniform3fv(uniforms[name],value);
       ready=true;setMode("webgl2");
     }catch{
@@ -150,13 +214,14 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
     if(!ready)return false;
     if(gl.isContextLost()){ready=false;setMode("canvas2d");return false;}
     if(!size[0]||!size[1])return false;
-    const {width,height,time,core,pointer,presence,focus,focused,awake,waves}=frame;
+    const {width,height,time,core,pointer,presence,focus,focused,awake,waves,motion={x:0,y:0},charge=0,press=pointer,confluence=core}=frame;
     const short=Math.max(1,Math.min(width,height));
     gl.viewport(0,0,...size);gl.useProgram(program);gl.bindVertexArray(vao);
     const v2=(name,a,b)=>gl.uniform2f(uniforms[name],a,b);
     v2("resolution",...size);v2("aspect",width/short,height/short);
-    for(const [name,p] of [["core",core],["pointer",pointer],["focus",focus]])v2(name,p.x/width,p.y/height);
-    for(const [name,value] of Object.entries({time,awake,presence,focused}))gl.uniform1f(uniforms[name],value);
+    for(const [name,p] of [["core",core],["pointer",pointer],["focus",focus],["press",press],["confluence",confluence]])v2(name,p.x/width,p.y/height);
+    for(const [name,value] of Object.entries({time,awake,presence,focused,charge}))gl.uniform1f(uniforms[name],value);
+    v2("motion",motion.x,motion.y);
     packed.fill(0);
     waves.slice(-4).forEach((w,i)=>packed.set([w.x/width,w.y/height,w.age,w.amplitude],i*4));
     gl.uniform4fv(uniforms["waves[0]"],packed);
@@ -167,9 +232,11 @@ export function createOcean(canvas,root,colors,onChange=()=>{}){
 // Canvas fallback follows the same flow map, with a bounded mesh of translucent
 // ribbons and narrow broken crests. No image buffers or per-frame textures.
 export function drawOceanFallback(ctx,frame,colors){
-  const {width:w,height:h,time,core,pointer,presence,focus,focused,waves,awake}=frame;
+  const {width:w,height:h,time,core,pointer,presence,focus,focused,waves,awake,motion={x:0,y:0},charge=0,press=pointer,confluence=core}=frame;
   const s=Math.max(1,Math.min(w,h)),cx=(core.x-w/2)/s,cy=(core.y-h/2)/s;
   const light=colors.oceanLight;
+  const speed=Math.hypot(motion.x,motion.y);
+  const ux=motion.x/Math.max(.001,speed),uy=motion.y/Math.max(.001,speed);
   const rows=w<620?20:30,steps=w<620?32:52;
   ctx.save();
   ctx.lineCap="round";ctx.lineJoin="round";
@@ -182,6 +249,16 @@ export function drawOceanFallback(ctx,frame,colors){
       const dx=x-pointer.x,dy=y-pointer.y;
       const influence=Math.exp(-(dx*dx+dy*dy)/(s*s*.024))*.58*presence;
       x+=dx*influence;y+=dy*influence;
+      const wx=dx/s+ux*.11,wy=dy/s+uy*.11;
+      const along=wx*ux+wy*uy,across=-wx*uy+wy*ux;
+      const wake=Math.exp(-along*along/.052-across*across/.009)*presence*.095*s;
+      x-=motion.x*wake;y-=motion.y*wake;
+      const px0=x-press.x,py0=y-press.y;
+      const pressure=Math.exp(-(px0*px0+py0*py0)/(s*s*.018))*charge*.75;
+      x+=px0*pressure;y+=py0*pressure;
+      const fx=x-confluence.x,fy=y-confluence.y;
+      const converge=Math.exp(-(fx*fx+fy*fy)/(s*s*.095))*focused*.19;
+      x+=fx*converge;y+=fy*converge;
       for(const wave of waves){
         const wx=x-wave.x,wy=y-wave.y,dist=Math.max(1,Math.hypot(wx,wy));
         const d=dist/s-wave.age*.49;
@@ -215,6 +292,14 @@ export function drawOceanFallback(ctx,frame,colors){
       ctx.strokeStyle="rgba("+light+","+(opacity*(i%4===0?.14:.048))+")";
       ctx.lineWidth=i%4===0?1.25:.65;ctx.stroke();
     }
+  }
+  if(charge>.01){
+    const r=s*(.025+.055*charge);
+    const pressure=ctx.createRadialGradient(press.x,press.y,0,press.x,press.y,r);
+    pressure.addColorStop(0,"rgba("+light+","+(charge*.08)+")");
+    pressure.addColorStop(.65,"rgba("+light+","+(charge*.04)+")");
+    pressure.addColorStop(1,"rgba("+light+",0)");
+    ctx.fillStyle=pressure;ctx.fillRect(press.x-r,press.y-r,r*2,r*2);
   }
   const g=ctx.createRadialGradient(core.x,core.y,0,core.x,core.y,s*.38);
   g.addColorStop(0,"rgba("+colors.oceanWater+",.21)");

@@ -1,4 +1,4 @@
-import { createOcean, createTide, drawOceanFallback } from "./ocean.js";
+import { createOcean, createTide, createTidalInput, drawOceanFallback } from "./ocean.js";
 // The scene projects confirmed configuration and transient interaction, never owns them.
 const TAU = Math.PI * 2;
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
@@ -64,7 +64,7 @@ export function createScene(root,nodes) {
   const style=getComputedStyle(root);
   const optics=Object.fromEntries(["models","service","tools","agent","online","fault","danger","draft","ring","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
   const palette=optics;
-  const tide=createTide();
+  const tide=createTide(),input=createTidalInput();
   let ocean;
   // Context restoration and loss invalidate only the optical layer.
   ocean=createOcean(document.getElementById("ocean"),root,optics,()=>{if(ocean)interact();});
@@ -75,7 +75,7 @@ export function createScene(root,nodes) {
   let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null;
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
   let lastDraw=0, coreFocus=0, growth=0, extension=null, awake=false;
-  let pointer=point(0,0),pointerTarget=point(0,0),presence=0,presenceTarget=0,focusRegion=point(0,0),focused=0;
+  let focusRegion=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
   let lastLiving=null,sceneTime=0;
   const events=createLivingEvents(branches.map(branch=>branch.domain));
   events.reset(performance.now());
@@ -158,8 +158,11 @@ export function createScene(root,nodes) {
     const t=reduced.matches?0:sceneTime/1000;
     growth=reduced.matches?Number(awake):branchGrowth(growth,awake,frameElapsed);
     const weight=reduced.matches?1:1-Math.pow(.91,dt);
-    pointer.x=lerp(pointer.x,pointerTarget.x,weight);pointer.y=lerp(pointer.y,pointerTarget.y,weight);
-    presence=lerp(presence,presenceTarget,weight);focused=lerp(focused,selected?1:0,weight);
+    const gesture=input.sample(now,frameElapsed);
+    const {pointer,presence}=gesture;
+    focused=lerp(focused,selected?1:0,weight);
+    confluence.x=lerp(confluence.x,confluenceTarget.x,weight);
+    confluence.y=lerp(confluence.y,confluenceTarget.y,weight);
     coreFocus=lerp(coreFocus,hover===core?1:0,weight);
     const living=events.sample(now,awake&&growth===1&&!reduced.matches&&!selected&&root.dataset.configBusy!=="true");
     if(living&&living.at!==lastLiving){const source=branches.find(b=>b.domain===living.domain)?.position||origin;tide.pulse(source.x,source.y,now,.24);lastLiving=living.at;}
@@ -167,7 +170,9 @@ export function createScene(root,nodes) {
     const drift=living?.type==="drift"?strength:0;
     const p=point(origin.x+(reduced.matches?0:clamp((pointer.x-width/2)/Math.max(width/2,1),-1,1)*presence*6*s+drift*Math.cos(living?.phase||0)*5*s),origin.y+(reduced.matches?0:clamp((pointer.y-height/2)/Math.max(height/2,1),-1,1)*presence*5*s+drift*Math.sin(living?.phase||0)*4*s));
     ctx.clearRect(0,0,width,height);
-    const waterFrame={width,height,time:t,core:p,pointer,presence:reduced.matches?0:presence,focus:focusRegion,
+    const waterFrame={width,height,time:t,core:p,...gesture,focus:focusRegion,confluence,
+      presence:reduced.matches?0:presence,charge:reduced.matches?0:gesture.charge,
+      motion:reduced.matches?point(0,0):gesture.motion,
       focused,awake:growth,waves:reduced.matches?[]:tide.sample(now)};
     if(!ocean.render(waterFrame))drawOceanFallback(ctx,waterFrame,optics);
 
@@ -261,6 +266,8 @@ export function createScene(root,nodes) {
     const region=selected&&document.getElementById(selected.dataset.domain)?.getBoundingClientRect();
     if(region&&region.width)focusRegion=point(region.left+region.width/2-r.left,region.top+region.height/2-r.top);
     else if(!selected&&focused<.01)focusRegion=origin;
+    confluenceTarget=selected?branches.find(branch=>branch.node===selected)?.position||origin:origin;
+    if(!focused||reduced.matches)confluence={...confluenceTarget};
     if(!document.hidden&&!suspended)draw(performance.now());
   }
   function tick(now){
@@ -272,19 +279,36 @@ export function createScene(root,nodes) {
   }
   function sync(){
     if(frame)cancelAnimationFrame(frame);frame=0;
-    events.reset(performance.now());tide.clear();lastLiving=null;burst=null;lastDraw=0;
+    events.reset(performance.now());tide.clear();input.reset();lastLiving=null;burst=null;lastDraw=0;
     if(suspended||document.hidden)return;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
   }
   function interact(){activityAt=performance.now();if(reduced.matches&&!suspended&&!document.hidden)draw(activityAt);}
+  const local=event=>{const r=root.getBoundingClientRect();return [event.clientX-r.left,event.clientY-r.top,performance.now(),Math.max(1,Math.min(r.width,r.height))];};
+  const blank=target=>!target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
   root.addEventListener("pointermove",event=>{
-    const r=root.getBoundingClientRect();
-    pointerTarget=point(event.clientX-r.left,event.clientY-r.top);
-    if(presence<.01)pointer=pointerTarget;
-    presenceTarget=1;
+    if(!event.isPrimary||reduced.matches)return;
+    input.move(...local(event));interact();
+  },{passive:true});
+  root.addEventListener("pointerdown",event=>{
+    if(!event.isPrimary||event.button!==0||reduced.matches)return;
+    // Navigation produces its own tide, while only bare water emits a release wave.
+    if(blank(event.target)||event.target.closest(".core,.thought")){
+      input.begin(event.pointerId,...local(event),blank(event.target)?(awake?"drag":true):false);
+      interact();
+    }
+  },{passive:true});
+  window.addEventListener("pointerup",event=>{
+    if(!event.isPrimary||reduced.matches)return;
+    const inside=root.contains(event.target);
+    const pulse=input.end(event.pointerId,...local(event),inside);
+    if(pulse)tide.pulse(pulse.x,pulse.y,performance.now(),pulse.amplitude);
+    if(!inside||event.pointerType==="touch")input.leave();
     interact();
-  });
-  root.addEventListener("pointerleave",()=>{presenceTarget=0;hover=null;interact();});
+  },{passive:true});
+  window.addEventListener("pointercancel",event=>{input.cancel(event.pointerId);input.leave();interact();},{passive:true});
+  window.addEventListener("blur",()=>{input.reset();hover=null;interact();});
+  root.addEventListener("pointerleave",()=>{input.leave();hover=null;interact();},{passive:true});
   [...anchors,core].forEach(node=>{
     const enter=()=>{hover=node;interact();};
     const leave=()=>{if(hover===node)hover=null;interact();};

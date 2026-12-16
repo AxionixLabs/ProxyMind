@@ -58,13 +58,18 @@ let outsideStart=null;
 root.addEventListener("pointerdown",event=>{
   const state=navigation.snapshot();
   outsideStart=state.awake&&event.isPrimary&&event.button===0&&isBlank(event.target)
-    ? {state:state.state,x:event.clientX,y:event.clientY}:null;
+    ? {state:state.state,id:event.pointerId,x:event.clientX,y:event.clientY,moved:false}:null;
 });
+root.addEventListener("pointermove",event=>{
+  if(outsideStart?.id===event.pointerId&&Math.hypot(event.clientX-outsideStart.x,event.clientY-outsideStart.y)>=10)outsideStart.moved=true;
+},{passive:true});
 root.addEventListener("pointercancel",()=>{outsideStart=null;});
+window.addEventListener("blur",()=>{outsideStart=null;});
+root.addEventListener("pointerleave",()=>{outsideStart=null;});
 root.addEventListener("click",event=>{
   const start=outsideStart;
   outsideStart=null;
-  if(start&&start.state===navigation.snapshot().state&&isBlank(event.target)&&
+  if(start&&!start.moved&&start.state===navigation.snapshot().state&&isBlank(event.target)&&
      Math.hypot(event.clientX-start.x,event.clientY-start.y)<10)navigation.fold();
 });
 document.addEventListener("keydown",event=>{

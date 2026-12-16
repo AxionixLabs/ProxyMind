@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const oceanSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/ocean.js",import.meta.url),"utf8");
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
-const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback}=await import(oceanUrl);
+const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback,createTidalInput}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
 const { cubicAt, filament, branchGrowth, createLivingEvents, prefixCurve, easedGrowth } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
@@ -164,4 +164,37 @@ test("canvas current batches have a bounded stroke count",()=>{
   const frame={width:1440,height:900,time:20,core:{x:720,y:450},pointer:{x:450,y:200},presence:1,focus:{x:1000,y:450},focused:1,waves:[{x:720,y:450,age:.7,amplitude:1}],awake:1};
   drawOceanFallback(ctx,frame,colors);
   assert.ok(strokes>0&&strokes<=228);
+});
+
+test("tidal input follows motion, bounds charge and cancels without a ghost release",()=>{
+  const input=createTidalInput();
+  input.move(40,40,0,400);
+  input.move(440,40,10,400);
+  let frame=input.sample(10,100);
+  assert.ok(frame.motion.x>0&&Math.hypot(frame.motion.x,frame.motion.y)<=1.6);
+  assert.ok(frame.pointer.x>40&&frame.pointer.x<440);
+  assert.ok(input.begin(1,440,40,100,400,true));
+  assert.equal(input.begin(2,440,40,110,400,true),false);
+  for(let i=0;i<10;i++)frame=input.sample(1000+i*100,100);
+  assert.ok(frame.charge>.9&&frame.charge<=1);
+  assert.equal(input.end(2,440,40,2000,400),null);
+  const release=input.end(1,440,40,2000,400);
+  assert.ok(release.amplitude>.6&&release.amplitude<=.8);
+  assert.equal(input.end(1,440,40,2001,400),null);
+  input.begin(3,100,100,2100,400,true);
+  input.cancel(3);
+  assert.equal(input.end(3,100,100,2200,400),null);
+  input.begin(4,100,100,2300,400,"drag");
+  assert.equal(input.end(4,100,100,2400,400),null);
+  input.begin(5,100,100,2500,400,"drag");
+  input.move(150,100,2550,400);
+  input.move(100,100,2600,400);
+  assert.ok(input.end(5,100,100,2700,400));
+  input.begin(6,100,100,2800,400,false);
+  assert.equal(input.end(6,100,100,2900,400),null);
+  input.reset();
+  frame=input.sample(3000,100);
+  assert.equal(frame.charge,0);
+  assert.equal(frame.presence,0);
+  assert.deepEqual(frame.motion,{x:0,y:0});
 });
