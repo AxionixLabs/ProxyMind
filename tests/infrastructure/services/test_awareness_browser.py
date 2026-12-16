@@ -1441,9 +1441,22 @@ def test_definitive_visual_evidence(awareness_url,width,height):
             domain("agent")
             capture("09-agent-disconnected")
             guide=page.locator(".connection-help")
-            guide.locator("summary").click()
+            summary=guide.locator("summary")
+            summary.click()
+            # The native details state changes before its optical reveal settles.
+            page.wait_for_function("""()=>{
+                const guide=document.querySelector('.connection-help');
+                if(!guide.open)return false;
+                const end=guide.lastElementChild.getBoundingClientRect();
+                const bounds=guide.getBoundingClientRect();
+                return end.height>0 && end.bottom<=bounds.bottom+1;
+            }""")
+            last=guide.locator("p").last
+            last.scroll_into_view_if_needed()
+            playwright.expect(last).to_be_in_viewport()
             capture("09-agent-guide")
-            guide.locator("summary").click()
+            summary.click()
+            page.wait_for_function("!document.querySelector('.connection-help').open")
             assert page.request.put(awareness_url+"/api/agent",data={
                 "session_id":"visual-session","credential":"synthetic-device-key",
                 "web_url":"https://example.com/mind","state":"online",
