@@ -6,7 +6,7 @@ const oceanSource=await readFile(new URL("../../../infrastructure/services/confi
 const oceanUrl="data:text/javascript;base64,"+Buffer.from(oceanSource).toString("base64");
 const {createTide,oceanResolution,currentPoint,currentEnvelope,drawOceanFallback,createTidalInput,createOceanLife,lifeDisplacement,bloomParticles,drawOceanLife,createOcean}=await import(oceanUrl);
 const source = await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/scene.js", import.meta.url), "utf8");
-const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
+const { cubicAt, filament, branchGrowth, prefixCurve, easedGrowth, spatialPoint, sceneInterval, contentLink, readingRegion } = await import("data:text/javascript;base64," + Buffer.from(source.replace('"./ocean.js"',JSON.stringify(oceanUrl))).toString("base64"));
 
 test("filament pulses share exact path endpoints", () => {
   for (const bend of [-.3, -.1, 0, .2, .3]) {
@@ -22,7 +22,7 @@ test("filament pulses share exact path endpoints", () => {
     }
   }
 });
-test("opposing neural branches bend differently while retaining endpoints", () => {
+test("opposing tidal branches bend differently while retaining endpoints", () => {
   const a={x:10,y:10}, b={x:110,y:70};
   assert.notDeepEqual(cubicAt(filament(a,b,.24),.5),cubicAt(filament(a,b,-.24),.5));
 });
@@ -361,4 +361,21 @@ test("agent ignores access from a closed view and joins its fresh request",async
   agent.clearAccess();
   assert.equal(element("credential").value,"");
   assert.equal(element("key-panel").hidden,true);
+});
+
+test("content links reverse from current strength and retire without overshoot",()=>{
+  assert.equal(contentLink(0,true,140),.5);
+  assert.equal(contentLink(.5,false,110),0);
+  assert.equal(contentLink(.5,true,140),1);
+  assert.equal(contentLink(1,false,55),.75);
+  assert.equal(contentLink(.75,true,70),1);
+  assert.equal(contentLink(0,false,1000),0);
+  assert.equal(contentLink(1,true,1000),1);
+});
+test("reading region covers actual visible content rather than the full panel",()=>{
+  const heading={left:100,right:500,top:80,bottom:110,width:400,height:30};
+  const content={left:100,right:500,top:120,bottom:240,width:400,height:120};
+  assert.deepEqual(readingRegion(heading,content),{x:300,y:160});
+  assert.deepEqual(readingRegion(heading,null),{x:300,y:95});
+  assert.equal(readingRegion(null,{width:0,height:0}),null);
 });

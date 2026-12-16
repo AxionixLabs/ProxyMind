@@ -8,7 +8,8 @@ const root = document.getElementById("awareness");
 const core = root.querySelector(".core");
 const nodes = new Map([...root.querySelectorAll(".thought[data-domain]")].map(node=>[node.dataset.domain,node]));
 const branches = new Map([...root.querySelectorAll(".mind-branch")].map(branch=>[branch.id,branch]));
-const scene = createScene(root,[...nodes.values(),core]);
+const isBlank=target=>!target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
+const scene = createScene(root,[...nodes.values(),core],isBlank);
 const confirmation = document.getElementById("confirm-dialog");
 
 function render(next,previous=null) {
@@ -23,11 +24,12 @@ function render(next,previous=null) {
     node.inert=!next.awake;
     node.setAttribute("aria-expanded",String(id===next.domain));
   }
-  for(const [id,branch] of branches){
-    branch.hidden=id!==next.domain;
-    branch.inert=branch.hidden;
-  }
   if(previous?.domain==="agent" && next.domain!=="agent")clearAccess();
+  for(const [id,branch] of branches){
+    const active=id===next.domain;
+    branch.inert=!active;
+    branch.hidden=!active;
+  }
   if(next.domain && previous?.domain!==next.domain)branches.get(next.domain).querySelector(".branch-content").scrollTop=0;
   scene.setNavigation(next,from);
   if(previous){
@@ -55,7 +57,6 @@ root.addEventListener("provider-write-change",syncNavigationLock);
 
 // Blank perimeter dismissal requires a complete primary click in the same
 // state; a gesture starting in a control cannot dismiss its branch.
-const isBlank=target=>!target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
 let outsideStart=null;
 root.addEventListener("pointerdown",event=>{
   if(!event.isPrimary)return;

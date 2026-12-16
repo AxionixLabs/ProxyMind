@@ -35,6 +35,19 @@ export function spatialPoint(from,to,elapsed,duration=420){
   const t=easedGrowth(duration>0?elapsed/duration:1);
   return point(lerp(from.x,to.x,t),lerp(from.y,to.y,t));
 }
+// The branch-to-content link uses the current strength when interrupted.
+// A zero target retires the link without retaining any DOM or credentials.
+export function contentLink(value,target,elapsed){
+  const step=Math.max(0,elapsed)/(target?280:220);
+  return clamp(value+(target?step:-step),0,1);
+}
+export function readingRegion(heading,content){
+  const rects=[heading,content].filter(r=>r&&r.width>0&&r.height>0);
+  if(!rects.length)return null;
+  const left=Math.min(...rects.map(r=>r.left)),right=Math.max(...rects.map(r=>r.right));
+  const top=Math.min(...rects.map(r=>r.top)),bottom=Math.max(...rects.map(r=>r.bottom));
+  return point((left+right)/2,(top+bottom)/2);
+}
 // A single bounded growth value drives all four tidal branches.
 export function branchGrowth(value, awake, elapsedMs) {
   const step=Math.max(0,elapsedMs)/360;
@@ -46,7 +59,7 @@ export function branchGrowth(value, awake, elapsedMs) {
 export function sceneInterval({moving=false,gesturing=false,active=false,focused=false}={}){
   return moving?16:gesturing?24:active?32:focused?66:83;
 }
-export function createScene(root,nodes) {
+export function createScene(root,nodes,isBlank) {
   const canvas=document.getElementById("consciousness");
   const ctx=canvas.getContext("2d");
   if(!ctx){root.dataset.oceanRenderer="css";return {captureLayout(){return null;},setNavigation(){}};}
@@ -60,11 +73,11 @@ export function createScene(root,nodes) {
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const anchors=nodes.filter(node=>!node.classList.contains("core"));
   const core=nodes.find(node=>node.classList.contains("core"));
-  const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,position:point(0,0),offset:point(0,0)}));
+  const branches=anchors.map((node,i)=>({node,domain:node.dataset.domain,phase:Math.random()*TAU,bend:(i%2?1:-1)*(.13+Math.random()*.07),focus:0,link:0,linkEnd:null,position:point(0,0),offset:point(0,0)}));
   let origin=point(0,0), width=0,height=0,frame=0,last=0,selected=null,hover=null,keyboardFocus=null;
   let feedbackAt=-10000,feedback="",activityAt=0,burst=null,suspended=false;
-  let lastDraw=0, coreFocus=0, growth=0, extension=null, awake=false;
-  let focusRegion=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
+  let lastDraw=0, coreFocus=0, growth=0, awake=false;
+  let focusRegion=point(0,0),focusTarget=point(0,0),focused=0,confluence=point(0,0),confluenceTarget=point(0,0);
   let sceneTime=0,layoutMotion=null,coreOffset=point(0,0);
   const zero=()=>point(0,0);
   const highlighted=node=>hover===node||keyboardFocus===node;
@@ -173,6 +186,7 @@ export function createScene(root,nodes) {
     gestureActive=gesture.charge>.02||Math.hypot(gesture.motion.x,gesture.motion.y)>.025;
     if(pressId===null&&gesture.charge<.01)pressOwner=null;
     focused=lerp(focused,selected?1:0,weight);
+    focusRegion=point(lerp(focusRegion.x,focusTarget.x,weight),lerp(focusRegion.y,focusTarget.y,weight));
     confluence.x=lerp(confluence.x,confluenceTarget.x,weight);
     confluence.y=lerp(confluence.y,confluenceTarget.y,weight);
     coreFocus=lerp(coreFocus,highlighted(core)?1:0,weight);
@@ -216,10 +230,21 @@ export function createScene(root,nodes) {
         if(v>=0&&v<1)glow(cubicAt(curve,v),14*s,color,.52*Math.sin(Math.PI*v));
       }
       renderTerminal(branch,q,t,s,focus,pressOwner===branch.node?gesture.charge:0);
-      if(extension&&selected===branch.node&&growth>.8)stroke(filament(q,extension,.12),color,.34*focus,1);
+      const linked=selected===branch.node&&Boolean(branch.linkEnd);
+      branch.link=reduced.matches?Number(linked):contentLink(branch.link,linked,frameElapsed);
+      if(branch.linkEnd&&branch.link>0){
+        const strength=easedGrowth(branch.link);
+        const trace=prefixCurve(filament(q,branch.linkEnd,.12),strength);
+        stroke(trace,color,.035*strength,9*s);
+        stroke(trace,color,.34*strength,1);
+        glow(trace[3],5*s,color,.12*strength);
+      }else if(!linked)branch.linkEnd=null;
       ctx.restore();
     }
-    if(growth===0)for(const [index,branch] of branches.entries())projectNode(branch,layout.core,0,layout.nodes[index]);
+    if(growth===0)for(const [index,branch] of branches.entries()){
+      projectNode(branch,layout.core,0,layout.nodes[index]);
+      branch.link=0;branch.linkEnd=null;
+    }
     const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
     const breath=1+.06*Math.sin(t*1.3)+.07*coreFocus-.12*corePressure;
@@ -257,6 +282,10 @@ export function createScene(root,nodes) {
   }
   function resize(){
     const r=root.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.75);
+    const dimensionsChanged=width!==r.width||height!==r.height;
+    if(dimensionsChanged&&layoutMotion&&width&&height){
+      layoutMotion={from:captureLayout(),at:performance.now()};
+    }
     width=r.width;height=r.height;
     if(!width||!height)return;
     ocean.resize(width,height,d);
@@ -264,12 +293,20 @@ export function createScene(root,nodes) {
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(d,0,0,d,0,0);
     const measuredCore=center(core,r);origin=point(measuredCore.x-coreOffset.x,measuredCore.y-coreOffset.y);branches.forEach(branch=>{const measured=center(branch.node,r);branch.position=point(measured.x-branch.offset.x,measured.y-branch.offset.y);});
-    const heading=selected&&document.getElementById(selected.dataset.domain)?.querySelector(".branch-heading");
-    const h=heading?.getBoundingClientRect();
-    extension=h&&h.width?point(h.left-r.left-8,h.top+h.height/2-r.top):null;
-    const region=selected&&document.getElementById(selected.dataset.domain)?.getBoundingClientRect();
-    if(region&&region.width)focusRegion=point(region.left+region.width/2-r.left,region.top+region.height/2-r.top);
-    else if(!selected&&focused<.01)focusRegion=origin;
+    const section=selected&&document.getElementById(selected.dataset.domain);
+    const heading=section?.querySelector(".branch-heading")?.getBoundingClientRect();
+    const content=section?.querySelector(".branch-content")?.getBoundingClientRect();
+    const region=readingRegion(heading,content);
+    const branch=branches.find(b=>b.node===selected);
+    if(branch&&heading?.width){
+      branch.linkEnd=point(heading.left-r.left-8,heading.top+heading.height/2-r.top);
+    }
+    if(region){
+      focusTarget=point(region.x-r.left,region.y-r.top);
+      if(!focused||reduced.matches)focusRegion={...focusTarget};
+    }else if(!selected&&focused<.01){
+      focusTarget=origin;focusRegion={...origin};
+    }
     confluenceTarget=selected?branches.find(branch=>branch.node===selected)?.position||origin:origin;
     if(!focused||reduced.matches)confluence={...confluenceTarget};
     if(!document.hidden&&!suspended)draw(performance.now());
@@ -277,7 +314,7 @@ export function createScene(root,nodes) {
   function tick(now){
     frame=0;
     if(suspended||document.hidden||reduced.matches)return;
-    const moving=Boolean(layoutMotion)||(awake?growth<1:growth>0);
+    const moving=Boolean(layoutMotion)||(awake?growth<1:growth>0)||branches.some(b=>b.node===selected?b.linkEnd&&b.link<1:b.link>0);
     const active=now-activityAt<1800||now-feedbackAt<1200||root.dataset.configBusy==="true";
     const interval=sceneInterval({moving,gesturing:gestureActive,active,focused:Boolean(selected)});
     if(now-last>=interval-.5){draw(now);last=now;}
@@ -287,6 +324,7 @@ export function createScene(root,nodes) {
     if(frame)cancelAnimationFrame(frame);frame=0;
     life.reset(performance.now());tide.clear();input.reset();burst=null;lastDraw=0;last=0;gestureActive=false;pressOwner=null;pressId=null;
     if(layoutMotion){layoutMotion=null;root.removeAttribute("data-layout-moving");}
+    for(const branch of branches){branch.link=branch.node===selected&&branch.linkEnd?1:0;if(!branch.link)branch.linkEnd=null;}
     if(suspended||document.hidden)return;
     draw(performance.now());if(!reduced.matches)frame=requestAnimationFrame(tick);
   }
@@ -298,7 +336,6 @@ export function createScene(root,nodes) {
   }
   function interact(){activityAt=performance.now();if(reduced.matches)invalidateOptics();}
   const local=event=>{const r=root.getBoundingClientRect();return [event.clientX-r.left,event.clientY-r.top,performance.now(),Math.max(1,Math.min(r.width,r.height))];};
-  const blank=target=>!target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
   root.addEventListener("pointermove",event=>{
     if(!event.isPrimary||reduced.matches)return;
     input.move(...local(event));interact();
@@ -306,10 +343,10 @@ export function createScene(root,nodes) {
   root.addEventListener("pointerdown",event=>{
     if(!event.isPrimary||event.button!==0||reduced.matches)return;
     // Navigation produces its own tide, while only bare water emits a release wave.
-    if(blank(event.target)||event.target.closest(".core,.thought")){
+    if(isBlank(event.target)||event.target.closest(".core,.thought")){
       const node=event.target.closest(".core,.thought");
       if(node?.disabled)return;
-      if(input.begin(event.pointerId,...local(event),blank(event.target)?(awake?"drag":true):false)){
+      if(input.begin(event.pointerId,...local(event),isBlank(event.target)?(awake?"drag":true):false)){
         pressOwner=node;pressId=event.pointerId;
       }
       interact();
@@ -358,6 +395,7 @@ export function createScene(root,nodes) {
     selected=anchors.find(node=>node.dataset.domain===state.domain)||null;
     // Direct domain routes are already awake; no hidden optical endpoints.
     if(selected)growth=1;
+    if(reduced.matches)for(const branch of branches){if(branch.node!==selected){branch.link=0;branch.linkEnd=null;}}
     // The responsive layout can change synchronously with navigation.
     // Clear the old projected translation before measuring its new geometry.
     coreOffset=zero();core.style.removeProperty("translate");

@@ -604,3 +604,31 @@ def test_control_material_targets_and_native_toggle(awareness_url,width,height):
             assert page.locator("#agent .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
         finally:
             browser.close()
+
+def test_rapid_domain_switch_never_retains_outgoing_controls(awareness_url):
+    playwright=pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as runner:
+        browser=runner.chromium.launch()
+        try:
+            page=browser.new_page(viewport={"width":390,"height":844})
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            page.goto(awareness_url+"/pref")
+            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
+            for domain in ("tools","service","agent","models","tools"):
+                page.locator(f".thought-{domain}").click()
+                assert page.locator(".mind-branch:not([hidden])").count()==1
+                assert page.locator(".mind-branch:not([inert])").count()==1
+                playwright.expect(page.locator(f"#{domain}")).to_be_visible()
+                assert page.locator("#credential").input_value()==""
+            page.keyboard.press("Escape")
+            playwright.expect(page.locator("#awareness")).to_have_attribute("data-phase","awake")
+            assert page.locator(".mind-branch:not([hidden])").count()==0
+            page.set_viewport_size({"width":320,"height":640})
+            page.locator(".thought-service").click()
+            playwright.expect(page.locator("#service-domain")).to_be_visible()
+            page.locator("#service-domain").fill("https://example.com")
+            assert page.locator("#service .branch-content").evaluate("(node)=>node.scrollWidth<=node.clientWidth+1")
+            assert not errors
+        finally:
+            browser.close()
