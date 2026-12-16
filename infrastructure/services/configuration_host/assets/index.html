@@ -50,7 +50,7 @@
           <h2 id="provider-editor-title">Add Provider</h2>
         </div>
       </div>
-      <div class="provider-editor-body">
+      <div class="provider-editor-body" id="provider-editor-body">
         <div class="editor-grid">
           <div class="pair-item">
             <div class="label-row"><label for="provider-name">Name</label></div>
@@ -67,11 +67,11 @@
         <div class="editor-grid">
           <div class="pair-item">
             <div class="label-row"><label for="provider-kind">Provider Type</label></div>
-            <select id="provider-kind"></select>
+            <select data-property-native id="provider-kind"></select>
           </div>
           <div class="pair-item">
             <div class="label-row"><label for="provider-route">Route</label></div>
-            <select id="provider-route"></select>
+            <select data-property-native id="provider-route"></select>
           </div>
         </div>
         <div class="editor-grid">
@@ -84,7 +84,7 @@
           </div>
           <div class="pair-item">
             <div class="label-row"><label for="provider-effort">Reasoning Effort</label></div>
-            <select id="provider-effort">
+            <select data-property-native id="provider-effort">
                 <option value="low">low</option>
                 <option value="medium">medium</option>
                 <option value="high">high</option>

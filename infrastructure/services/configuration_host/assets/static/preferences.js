@@ -1,10 +1,12 @@
 import { showToast } from "./feedback.js";
 import { createSelectSurface } from "./select-surface.js";
+import { createProperties } from "./properties.js";
 import { createConfirmation } from "./confirmation.js";
 import { configurationControls, providerOperation, recoverControlFocus } from "./control-policy.js";
 const byId = (id) => document.getElementById(id);
 const surface = byId("awareness");
 const selects = createSelectSurface(surface);
+const properties = createProperties(surface);
 const ui = Object.freeze({
   saveButton: byId("save-pref"),
   reloadButton: byId("reload-pref"),
@@ -101,7 +103,7 @@ function updateDirty() {
     field.disabled=!controls.editor||(field===ui.providerId&&Boolean(providerEditor.id));
   }
   for(const button of [ui.saveProviderButton,ui.deleteProviderButton,ui.cancelProviderEditorButton])button.disabled=!controls.editor;
-  selects.sync();
+  selects.sync(); properties.sync();
 
 }
 
@@ -381,7 +383,7 @@ function populateProviderFilters() {
     ...kinds.map((item) => `<option value="${escapeHtml(item.value)}">${escapeHtml(item.label)}</option>`),
   ].join("");
   ui.providerKindFilter.value = kinds.some((item) => item.value === current) ? current : "";
-  selects.sync();
+  selects.sync(); properties.sync();
 }
 
 function populateProviderRoutes(selectedRoute = "") {
@@ -390,7 +392,7 @@ function populateProviderRoutes(selectedRoute = "") {
   const current = selectedRoute || ui.providerRoute.value;
   ui.providerRoute.innerHTML = routes.map((route) => `<option value="${escapeHtml(route)}">${escapeHtml(routeLabel(route))}</option>`).join("");
   ui.providerRoute.value = routes.includes(current) ? current : routes[0];
-  selects.sync();
+  selects.sync(); properties.sync();
 }
 
 function currentProvider() {
@@ -410,6 +412,7 @@ function syncApiKeyInputState() {
     ui.providerApiKeyStatus.textContent = "Not configured";
   }
   syncFieldState(ui.providerApiKey);
+  properties.sync();
 }
 
 function openProviderEditor(providerId = "") {
@@ -429,7 +432,6 @@ function openProviderEditor(providerId = "") {
   fieldValue("provider-base-url", provider?.base_url || "");
   fieldValue("provider-context-window", provider?.model_context_window ?? "");
   fieldValue("provider-compact-limit", provider?.model_auto_compact_token_limit ?? "");
-  byId("provider-capacity").open = false;
   syncCapacitySummary();
   ui.deleteProviderButton.hidden = !provider;
   const models=byId("models");
@@ -442,7 +444,9 @@ function openProviderEditor(providerId = "") {
   ui.providerEditorView.hidden = false;
   ui.providerEditorView.inert = false;
   updateDirty();
-  ui.providerName.focus({preventScroll:true});
+  properties.resetModel(!provider);
+  if(!provider)properties.open("provider-name");
+  else ui.providerEditorView.querySelector("[data-property-group=identity]").focus({preventScroll:true});
   ui.providerEditorView.querySelector(".provider-editor-body").scrollTop=0;
   syncFieldStates();
   syncApiKeyInputState();
@@ -450,11 +454,12 @@ function openProviderEditor(providerId = "") {
 
 function finishProviderEditor(restoreFocus = true, focusId = providerEditor.id) {
   if (ui.providerEditorView.hidden) return;
-  selects.close();
+  selects.close();properties.resetModel();
   ui.providerEditorView.inert = true;
   ui.providerEditorView.hidden = true;
   ui.providerForm.reset();
   fieldValue("provider-api-key", "");
+  properties.sync();
   editorBaseline = "";
   delete byId("models").dataset.editing;
   byId("provider-overview").hidden=false;
@@ -495,6 +500,7 @@ function syncCapacitySummary() {
   if (context) values.push(Number(context).toLocaleString() + " context");
   if (compaction) values.push(Number(compaction).toLocaleString() + " compact");
   byId("capacity-summary").textContent = values.join(" · ") || "Server defaults";
+  properties.sync();
 }
 
 function collectProvider() {
@@ -538,7 +544,10 @@ async function requestData(url, options = {}, fallbackMessage = "Request failed.
 async function saveProvider(event) {
   event.preventDefault();
   if (operation || !loaded || ui.providerEditorView.hidden || confirmation.pending) return;
+  const invalid=[...ui.providerForm.elements].find(field=>field.willValidate&&!field.validity.valid);
+  if(invalid){properties.open(invalid.id);invalid.reportValidity();return;}
   const initiating=document.activeElement;
+  properties.close();
   const data = collectProvider();
   const creating = !providerEditor.id;
   const url = creating ? "/api/pref/providers" : `/api/pref/providers/${encodeURIComponent(providerEditor.id)}`;
@@ -714,10 +723,9 @@ ui.providerGrid.addEventListener("click", (event) => {
   if (action.dataset.providerAction === "edit") openProviderEditor(providerId);
   if (action.dataset.providerAction === "activate") activateProvider(providerId);
 });
+ui.providerForm.noValidate=true;
 ui.providerForm.addEventListener("submit", saveProvider);
 ui.providerForm.addEventListener("invalid", (event) => {
-  const disclosure = event.target.closest("details");
-  if (disclosure) disclosure.open = true;
   const label = event.target.labels?.[0]?.textContent?.trim() || "Required field";
   showToast("Check Provider", `${label}: ${event.target.validationMessage}`, "err");
 }, true);
@@ -725,7 +733,7 @@ ui.providerKind.addEventListener("change", () => populateProviderRoutes());
 ui.providerName.addEventListener("input", (event) => {
   if (!providerEditor.id && !providerEditor.idTouched) {
     fieldValue("provider-id", providerIdFromName(event.target.value));
-    syncFieldState(ui.providerId);
+    syncFieldState(ui.providerId);properties.sync();
   }
 });
 ui.providerId.addEventListener("input", () => {

@@ -85,7 +85,7 @@ export function createSelectSurface(root){
     if(select.selectedIndex>=0&&!unavailable(select.options[select.selectedIndex]))highlight(select.selectedIndex);
     else edge(1);
   }
-  for(const select of root.querySelectorAll("select")){
+  for(const select of root.querySelectorAll("select:not([data-property-native])")){
     const shell=document.createElement("div");shell.className="select-shell";shell.dataset.selectId=select.id;
     const name=select.getAttribute("aria-label")||select.labels?.[0]?.textContent?.trim()||select.id;
     select.before(shell);shell.append(select);
