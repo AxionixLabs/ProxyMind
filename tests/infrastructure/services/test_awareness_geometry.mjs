@@ -382,3 +382,63 @@ test("reading region covers actual visible content rather than the full panel",(
   assert.deepEqual(readingRegion(heading,null),{x:300,y:95});
   assert.equal(readingRegion(null,{width:0,height:0}),null);
 });
+
+test("scene coalesces resize notifications and pauses the single frame clock",()=>{
+  let now=100,draws=0,measures=0,serial=0,resizeCallback;
+  const callbacks=new Map(),docEvents={},windowEvents={},mediaEvents={};
+  const rect={left:0,top:0,width:800,height:600,right:800,bottom:600};
+  const noop=()=>{};
+  const node=(domain,x,y)=>({dataset:domain?{domain}:{},classList:{contains(name){return name==="core"&&!domain;}},
+    style:{translate:"",opacity:"",removeProperty(name){this[name]="";}},
+    querySelector(){return null;},addEventListener:noop,removeAttribute:noop,toggleAttribute:noop,
+    getBoundingClientRect(){return {left:x,top:y,width:44,height:44};}});
+  const root={dataset:{},getBoundingClientRect(){measures++;return rect;},querySelector(){return core;},querySelectorAll(){return [];},
+    addEventListener:noop,removeAttribute:noop,setAttribute:noop};
+  const core=node(null,378,278),nodes=[node("models",140,120),node("service",600,120),node("tools",140,450),node("agent",600,450),core];
+  const ctx={clearRect(){draws++;},createRadialGradient(){return {addColorStop:noop};},
+    fillRect:noop,beginPath:noop,arc:noop,fill:noop,moveTo:noop,bezierCurveTo:noop,stroke:noop,lineTo:noop,closePath:noop,save:noop,restore:noop,setTransform:noop};
+  const canvas={width:0,height:0,getContext(){return ctx;}};
+  const doc={hidden:false,getElementById(){return canvas;},addEventListener(name,fn){docEvents[name]=fn;}};
+  const win={addEventListener(name,fn){windowEvents[name]=fn;}};
+  const media={matches:false,addEventListener(name,fn){mediaEvents[name]=fn;}};
+  const raf=fn=>{callbacks.set(++serial,fn);return serial;};
+  const cancel=id=>callbacks.delete(id);
+  const advance=ms=>{now+=ms;const pending=[...callbacks.values()];callbacks.clear();for(const fn of pending)fn(now);};
+  class Observer{constructor(fn){resizeCallback=fn;}observe(){}}
+  class Mutation{observe(){}}
+  const moduleSource=source.replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
+  const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback",
+    moduleSource+"\nreturn createScene;")(doc,win,()=>({getPropertyValue:()=>"100,150,140"}),()=>media,Observer,Mutation,raf,cancel,{now:()=>now},1,
+    ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback);
+  scene(root,nodes,()=>true);
+  assert.equal(draws,1);
+  assert.equal(callbacks.size,1);
+  const before=measures;
+  for(let i=0;i<10;i++)resizeCallback();
+  assert.equal(draws,1);
+  assert.equal(measures,before);
+  advance(16);
+  assert.equal(draws,2);
+  assert.equal(measures,before+1);
+  assert.equal(callbacks.size,1);
+  doc.hidden=true;docEvents.visibilitychange();
+  assert.equal(callbacks.size,0);
+  resizeCallback();advance(100);
+  assert.equal(draws,2);
+  doc.hidden=false;docEvents.visibilitychange();
+  assert.equal(draws,3);
+  assert.equal(callbacks.size,1);
+  media.matches=true;mediaEvents.change();
+  assert.equal(draws,4);
+  assert.equal(callbacks.size,0);
+  resizeCallback();resizeCallback();
+  assert.equal(callbacks.size,1);
+  advance(16);
+  assert.equal(draws,5);
+  assert.equal(callbacks.size,0);
+  windowEvents.pagehide();resizeCallback();
+  assert.equal(callbacks.size,0);
+  windowEvents.pageshow();
+  assert.equal(draws,6);
+  assert.equal(callbacks.size,0);
+});
