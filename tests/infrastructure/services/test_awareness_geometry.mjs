@@ -334,7 +334,9 @@ test("agent ignores access from a closed view and joins its fresh request",async
       nodes.set(id,{id,dataset:{},classList:{remove(){},toggle(){}},hidden:["agent","key-panel"].includes(id),
         inert:id==="agent",value:"",textContent:"",type:"password",disabled:false,checked:true,tabIndex:-1,isConnected:true,
         setAttribute(k,v){attrs.set(k,String(v));},getAttribute(k){return attrs.get(k)??null;},
-        removeAttribute(k){attrs.delete(k);},hasAttribute(k){return attrs.has(k);},closest(){return null;},focus(){doc.activeElement=this;}});
+        removeAttribute(k){attrs.delete(k);},hasAttribute(k){return attrs.has(k);},closest(){return null;},
+        contains(target){return target===this||id==="key-panel"&&["credential","reveal","copy-key","key-feedback"].includes(target?.id);},
+        focus(){doc.activeElement=this;}});
     }
     return nodes.get(id);
   };
@@ -413,6 +415,18 @@ test("agent ignores access from a closed view and joins its fresh request",async
   assert.equal(element("refresh").disabled,false);
   assert.equal(element("credential").value,"fresh-test-key");
   assert.equal(element("key-panel").hidden,true);
+  element("key-toggle").onclick();
+  element("reveal").onclick();
+  element("credential").focus();
+  assert.equal(element("credential").type,"text");
+  const rotation=agent.refresh();
+  assert.equal(requests.length,5);
+  requests[4](response("rotated-test-key"));
+  await rotation;
+  assert.equal(element("credential").value,"rotated-test-key");
+  assert.equal(element("credential").type,"password");
+  assert.equal(element("key-panel").hidden,true);
+  assert.equal(doc.activeElement,element("key-toggle"));
   agent.clearAccess();
   writes[3].resolve();
   await Promise.resolve();
@@ -455,7 +469,16 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   const ctx={clearRect(){draws++;},createRadialGradient(){return {addColorStop:noop};},
     fillRect:noop,beginPath:noop,arc:noop,fill:noop,moveTo:noop,bezierCurveTo:noop,stroke:noop,lineTo:noop,closePath:noop,save:noop,restore:noop,setTransform:noop};
   const canvas={width:0,height:0,getContext(){return ctx;}};
-  const doc={hidden:false,getElementById(){return canvas;},addEventListener(name,fn){docEvents[name]=fn;}};
+  // Canvas and domain sections have distinct native interfaces.
+  const sections=new Map(["models","service","tools","agent"].map(id=>{
+    const properties=new Map();
+    return [id,{dataset:{},style:{
+      getPropertyValue(name){return properties.get(name)||"";},
+      setProperty(name,value){properties.set(name,String(value));},
+      removeProperty(name){properties.delete(name);}
+    },querySelector(){return null;},querySelectorAll(){return [];}}];
+  }));
+  const doc={hidden:false,getElementById(id){return sections.get(id)||(id==="consciousness"||id==="ocean"?canvas:null);},addEventListener(name,fn){docEvents[name]=fn;}};
   const win={addEventListener(name,fn){windowEvents[name]=fn;}};
   const media={matches:false,addEventListener(name,fn){mediaEvents[name]=fn;}};
   const raf=fn=>{callbacks.set(++serial,fn);return serial;};
@@ -467,8 +490,10 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   const scene=new Function("document","window","getComputedStyle","matchMedia","ResizeObserver","MutationObserver","requestAnimationFrame","cancelAnimationFrame","performance","devicePixelRatio","createOcean","createTide","createTidalInput","createOceanLife","drawOceanLife","drawOceanFallback","depthPoint","sampleSymbiosis","coreExchange","lifeDisplacement","senseTidalInput",
     moduleSource+"\nreturn createScene;")(doc,win,()=>({getPropertyValue:()=>"100,150,140"}),()=>media,Observer,Mutation,raf,cancel,{now:()=>now},1,
     ()=>({resize:noop,render:()=>true}),createTide,createTidalInput,createOceanLife,drawOceanLife,drawOceanFallback,depthPoint,sampleSymbiosis,coreExchange,lifeDisplacement,senseTidalInput);
-  scene(root,nodes,()=>true);
+  const controller=scene(root,nodes,()=>true);
   assert.equal(draws,1);
+  const projection=id=>sections.get(id).style.getPropertyValue("--instrument-growth");
+  assert.ok([...sections.keys()].every(id=>projection(id)===""));
   assert.equal(callbacks.size,1);
   const before=measures;
   for(let i=0;i<10;i++)resizeCallback();
@@ -496,6 +521,17 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   windowEvents.pagehide();resizeCallback();
   assert.equal(callbacks.size,0);
   windowEvents.pageshow();
+  assert.equal(draws,6);
+  assert.equal(callbacks.size,0);
+  // While hidden there is no draw, but ownership still changes synchronously.
+  doc.hidden=true;docEvents.visibilitychange();
+  controller.setNavigation({awake:true,domain:"service"});
+  assert.equal(projection("service"),"1");
+  controller.setNavigation({awake:true,domain:"agent"});
+  assert.equal(projection("service"),"");
+  assert.equal(projection("agent"),"1");
+  controller.setNavigation({awake:false,domain:null});
+  assert.ok([...sections.keys()].every(id=>projection(id)===""));
   assert.equal(draws,6);
   assert.equal(callbacks.size,0);
 });
