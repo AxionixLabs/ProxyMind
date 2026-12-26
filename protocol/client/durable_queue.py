@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 
@@ -349,7 +349,7 @@ async def _request_json(
     timeout: float,
 ) -> JsonValue:
     """可靠发送 Queue 请求并保留结构化服务端错误。"""
-    url = service_endpoints.endpoint(f"/queue{path}")
+    url = service_endpoints.endpoint(f"/v1/queues{path}")
     headers = build_service_headers()
     params = {"cid": cid, "sid": sid}
     try:

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import copy
 import typing
@@ -19,6 +19,7 @@ class TurnInput(object):
     extras: dict[str, typing.Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        """规范化输入身份和文本，隔离可变的附件与扩展数据。"""
         object.__setattr__(
             self,
             "client_message_id",

@@ -47,7 +47,7 @@ def _response(status_code, body):
     return httpx.Response(
         status_code,
         json=body,
-        request=httpx.Request("POST", "https://example.test/tool-approval"),
+        request=httpx.Request("POST", "https://example.test/v1/tools/approvals"),
     )
 
 
@@ -75,7 +75,7 @@ def test_tool_result_error_classifies_transient_http_status() -> None:
     response = httpx.Response(
         503,
         text="upstream temporarily unavailable",
-        request=httpx.Request("POST", "https://example.test/tool-result"),
+        request=httpx.Request("POST", "https://example.test/v1/tools/results"),
     )
 
     error = tools.parse_tool_result_error(response)
@@ -232,7 +232,7 @@ async def test_approval_snapshot_request_parses_pending_record(monkeypatch) -> N
                 }],
             },
         },
-        request=httpx.Request("POST", "https://example.test/turn/approval-snapshot"),
+        request=httpx.Request("POST", "https://example.test/v1/turns/approval-snapshot"),
     ), captured)
 
     snapshot = await tools.reconcile_tool_approval_snapshot(
@@ -247,7 +247,7 @@ async def test_approval_snapshot_request_parses_pending_record(monkeypatch) -> N
     assert snapshot.last_event_seq == 8
     assert snapshot.approvals[0].status == "pending"
     assert snapshot.approvals[0].approval_id == "approval_1"
-    assert captured["url"] == "https://example.test/turn/approval-snapshot"
+    assert captured["url"] == "https://example.test/v1/turns/approval-snapshot"
     assert captured["json"] == {
         "cid": "cid_1",
         "sid": "sid_1",
@@ -282,7 +282,7 @@ async def test_approval_snapshot_accepts_matching_terminal(monkeypatch) -> None:
         },
         request=httpx.Request(
             "POST",
-            "https://example.test/turn/approval-snapshot",
+            "https://example.test/v1/turns/approval-snapshot",
         ),
     ), captured)
 
@@ -338,7 +338,7 @@ async def test_approval_snapshot_rejects_terminal_state_mismatch(
         },
         request=httpx.Request(
             "POST",
-            "https://example.test/turn/approval-snapshot",
+            "https://example.test/v1/turns/approval-snapshot",
         ),
     ), captured)
 
@@ -378,7 +378,7 @@ async def test_approval_snapshot_classifies_http_failure(
             json={"detail": "unavailable"},
             request=httpx.Request(
                 "POST",
-                "https://example.test/turn/approval-snapshot",
+                "https://example.test/v1/turns/approval-snapshot",
             ),
         ),
         captured,
@@ -424,7 +424,7 @@ async def test_tool_result_posts_strict_envelope_once(monkeypatch) -> None:
         request_id="tool_result_request_1",
     )
 
-    assert captured["url"] == "https://example.test/tool-result"
+    assert captured["url"] == "https://example.test/v1/tools/results"
     assert captured["json"] == {
         "request_id": "tool_result_request_1",
         "cid": "cid_1",
@@ -594,7 +594,7 @@ async def test_tool_result_status_uses_execution_deadline_contract(
 
     assert status["execution_deadline_at"] == execution_deadline_at
     assert "expires_at" not in status
-    assert captured["url"] == "https://example.test/tool-result/status"
+    assert captured["url"] == "https://example.test/v1/tools/results/status"
     assert captured["params"] == {
         "cid": "cid_1",
         "sid": "sid_1",
@@ -771,7 +771,7 @@ async def test_amendment_approval_posts_id_and_parses_ack(monkeypatch) -> None:
         tool_status="approved",
         turn_status="active",
     )
-    assert captured["url"] == "https://example.test/tool-approval"
+    assert captured["url"] == "https://example.test/v1/tools/approvals"
     assert captured["headers"] == {"authorization": "test"}
     assert captured["timeout"] == 4.0
     assert captured["json"] == {

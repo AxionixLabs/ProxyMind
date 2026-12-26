@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from metadata import const
 from ..page import render_page
 
-basic_router = APIRouter(tags=["MindConfig"])
+basic_router = APIRouter(tags=["Configuration"])
 
 
 @basic_router.get(path="/", include_in_schema=False)

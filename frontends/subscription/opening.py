@@ -17,6 +17,7 @@ from observability import (
     observe,
     observe_exception,
 )
+from protocol.schema.subscription import AgentOpenData
 from .client import AgentClient
 from .models import AgentConfig
 
@@ -95,44 +96,10 @@ def build_device_id() -> str:
     return f"dev_{digest}"
 
 
-def normalize_open_payload(
-    client: AgentClient,
-    opened: dict[str, typing.Any]
-) -> tuple[str, str, str | None, str | None, str | None, str | None]:
-    """从 `/agents/open` 响应中提取会话与握手信息。"""
-    data = client.unwrap_data(opened)
-
-    session_raw = data.get("session")
-    session = session_raw if isinstance(session_raw, dict) else {}
-    session_id = data.get("session_id") or session.get("session_id")
-
-    ws_token = data.get("ws_token")
-    ws_url_raw = data.get("ws_url")
-    ws_url = ws_url_raw if isinstance(ws_url_raw, str) else None
-
-    resume_token_raw = data.get("resume_token")
-    resume_token = resume_token_raw if isinstance(resume_token_raw, str) else None
-
-    credential_raw = data.get("credential")
-    credential_data = credential_raw if isinstance(credential_raw, dict) else {}
-    credential_token = credential_data.get("token")
-    credential = credential_token if isinstance(credential_token, str) else None
-
-    web_url_raw = data.get("web_url")
-    web_url = web_url_raw if isinstance(web_url_raw, str) else None
-
-    if not isinstance(session_id, str) or not session_id:
-        raise RuntimeError("agent open response missing session_id or ws_token")
-    if not isinstance(ws_token, str) or not ws_token:
-        raise RuntimeError("agent open response missing session_id or ws_token")
-
-    return session_id, ws_token, ws_url, resume_token, credential, web_url
-
-
-async def open_with_fallback(
+async def _open_subscription(
     client: AgentClient,
     config: AgentConfig
-) -> tuple[dict[str, typing.Any], str]:
+) -> tuple[AgentOpenData, str]:
     """使用固定 device_id 发起 open；409 冲突时把服务端错误细节打出来。"""
     try:
         opened = await client.open_session(
@@ -153,11 +120,11 @@ async def open_with_fallback(
 async def open_runtime(
     client: AgentClient,
     config: AgentConfig
-) -> tuple[dict[str, typing.Any], str]:
+) -> tuple[AgentOpenData, str]:
     """持续重试 open，直到成功创建会话。"""
     while True:
         try:
-            return await open_with_fallback(client, config)
+            return await _open_subscription(client, config)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 409:
                 observe(

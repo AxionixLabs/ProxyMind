@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 
@@ -319,7 +319,7 @@ async def reconcile_tool_approval_snapshot(
     try:
         async with open_http_client(lambda: httpx.AsyncClient(timeout=timeout)) as client:
             response = await client.post(
-                service_endpoints.endpoint("/turn/approval-snapshot"),
+                service_endpoints.endpoint("/v1/turns/approval-snapshot"),
                 json={
                     "cid": normalized_cid,
                     "sid": normalized_sid,
@@ -460,6 +460,7 @@ def _approval_snapshot_item(
         )
 
     def text_field(name: str, *, required: bool = False) -> str:
+        """读取工具请求中的文本字段。"""
         raw = value.get(name)
         if raw is None:
             result = ""
@@ -958,7 +959,7 @@ async def post_tool_result(
     validate_tool_result_delivery_budget(payload["result"], call_id=call_id)
     try:
         r = await post_json_reliably(
-            service_endpoints.endpoint("/tool-result"),
+            service_endpoints.endpoint("/v1/tools/results"),
             headers=headers,
             payload=payload,
             timeout=30.0,
@@ -1067,7 +1068,7 @@ async def get_tool_result_status(
         raise ValueError("tool result status requires cid, sid and call_id")
     try:
         response = await get_json_reliably(
-            service_endpoints.endpoint("/tool-result/status"),
+            service_endpoints.endpoint("/v1/tools/results/status"),
             headers=build_service_headers(),
             params={
                 "cid": normalized_cid,
@@ -1168,7 +1169,7 @@ async def renew_tool_result(
     }
     try:
         response = await post_json_reliably(
-            service_endpoints.endpoint("/tool-result/renew"),
+            service_endpoints.endpoint("/v1/tools/results/renew"),
             headers=build_service_headers(),
             payload=payload,
             timeout=timeout,
@@ -1415,7 +1416,7 @@ async def post_tool_approval(
         payload["additional_context"] = contexts
 
     r = await post_json_reliably(
-        service_endpoints.endpoint("/tool-approval"),
+        service_endpoints.endpoint("/v1/tools/approvals"),
         headers=headers,
         payload=dict(payload),
         timeout=timeout,

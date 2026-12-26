@@ -142,7 +142,7 @@ def parse_stream_event(payload):
     """为运行流测试补齐当前持久事件 envelope。"""
     current = dict(payload)
     if str(current.get("type") or "") != "ping":
-        current.setdefault("proto", "mind.chat")
+        current.setdefault("proto", "runtime.v1")
         current.setdefault("cid", "cid_test")
         current.setdefault("sid", "sid_test")
         current.setdefault("turn_id", "turn_test")

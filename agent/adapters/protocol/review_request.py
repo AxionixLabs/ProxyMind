@@ -4,8 +4,8 @@
 from agent.ports import ModelCapabilityError
 from agent.protocol import ReviewStreamRequest
 from protocol.schema.review import (
-    MindReviewRequest,
-    parse_mind_review_request,
+    ReviewRequest,
+    parse_review_request,
 )
 
 __all__ = (
@@ -14,11 +14,11 @@ __all__ = (
 )
 
 
-def wire_review_request(request: ReviewStreamRequest) -> MindReviewRequest:
+def wire_review_request(request: ReviewStreamRequest) -> ReviewRequest:
     """在 HTTP 边界把本地冻结请求重新校验为正式 wire 请求。"""
     if not isinstance(request, ReviewStreamRequest):
         raise TypeError("review stream request is required")
-    return parse_mind_review_request(request.to_dict())
+    return parse_review_request(request.to_dict())
 
 
 def require_review_tools(request: ReviewStreamRequest) -> None:

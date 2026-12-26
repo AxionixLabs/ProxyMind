@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import platform
@@ -45,7 +45,7 @@ async def fetch_manifest(
         async with open_http_client(lambda: httpx.AsyncClient(timeout=10.0)) as client:
             resp = await client.request(
                 "GET",
-                service_endpoints.endpoint("/mind-manifest"),
+                service_endpoints.endpoint("/v1/runtime/manifest"),
                 headers=headers,
                 params=params
             )

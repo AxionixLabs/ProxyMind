@@ -163,7 +163,7 @@ def _output() -> ReviewOutput:
 def _review_event(event_type: str):
     common = {
         "type": event_type,
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": CID,
         "sid": SID,
         "turn_id": TURN_ID,
@@ -180,7 +180,7 @@ def _review_event(event_type: str):
             status="in_progress",
             target=ReviewCustomTarget("Focus on lifecycle correctness."),
             workspace_revision=ClientReviewWorkspace.create().revision,
-            prompt_version="mind-review/1",
+            prompt_version="review/1",
         )
     if event_type == "review.completed":
         return ReviewCompletedEvent(

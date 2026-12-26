@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from agent.adapters.protocol.client import MindChatProtocolClient
+from agent.adapters.protocol.client import RuntimeProtocolClient
 from agent.application.turns.commands import RemoteTurnRecovery
 from agent.application.turns.commands import SessionRecoveryResult
 from agent.application.turns.reviews import create_review_command
@@ -286,7 +286,7 @@ async def test_cold_review_recovery_uses_review_observer_without_resubmit(
         runtime,
         state,
         turn_application,
-        MindChatProtocolClient(),
+        RuntimeProtocolClient(),
         recovery,
         dispatcher=None,
         review_turn_runner=review_observer,
@@ -355,7 +355,7 @@ async def test_queued_review_recovery_redispatches_exact_frozen_command(
     host = SimpleNamespace(
         lifecycle=SimpleNamespace(stop_event=asyncio.Event()),
     )
-    protocol_client = MindChatProtocolClient()
+    protocol_client = RuntimeProtocolClient()
 
     ready = await session_loop._await_durable_session_recovery(
         host,

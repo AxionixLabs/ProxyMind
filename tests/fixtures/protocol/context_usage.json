@@ -1,7 +1,7 @@
 {
   "event": {
     "type": "context.usage.updated",
-    "proto": "mind.chat",
+    "proto": "runtime.v1",
     "cid": "cid_alpha_12345678",
     "sid": "sid_alpha_1_abcdef",
     "turn_id": "turn_context_1",

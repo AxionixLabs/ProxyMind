@@ -26,7 +26,7 @@ from protocol.schema.json_value import (
 from protocol.schema.identifiers import new_request_id
 from protocol.schema.review import (
     ClientReviewWorkspace,
-    MindReviewRequest,
+    ReviewRequest,
     ReviewBaseBranchTarget,
     ReviewCommitTarget,
     ReviewCustomTarget,
@@ -51,7 +51,7 @@ def create_review_command(
     session_mode: typing.Literal["create", "existing"],
 ) -> SubmitReviewCommand:
     """从类型化本地输入创建完整冻结且可持久化的 Review 命令。"""
-    request = MindReviewRequest(
+    request = ReviewRequest(
         request_id=new_request_id("review"),
         cid=cid,
         sid=sid,

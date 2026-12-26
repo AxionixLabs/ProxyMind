@@ -145,7 +145,7 @@ def parse_stream_event(payload):
     """为运行流测试补齐当前持久事件 envelope。"""
     current = dict(payload)
     if str(current.get("type") or "") != "ping":
-        current.setdefault("proto", "mind.chat")
+        current.setdefault("proto", "runtime.v1")
         current.setdefault("cid", "cid_test")
         current.setdefault("sid", "sid_test")
         current.setdefault("turn_id", "turn_test")
@@ -378,7 +378,7 @@ def _durable_tool_call(payload: dict[str, typing.Any]) -> dict[str, typing.Any]:
     """把工具场景补齐为当前流式协议 envelope。"""
     current = dict(payload)
     current.update({
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "presentation_epoch": 1,
     })
     if str(current.get("type") or "") == "tool.approval_required":

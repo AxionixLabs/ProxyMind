@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 
@@ -43,7 +43,7 @@ async def post_effect_reconciliation(
     if frozen_result:
         validate_tool_result_delivery_budget(frozen_result["result"], call_id=frozen_result["call_id"])
     response = await post_json_reliably(
-        service_endpoints.endpoint("/effect/reconcile"),
+        service_endpoints.endpoint("/v1/effects/reconcile"),
         headers=build_service_headers(),
         payload=payload,
         timeout=timeout,

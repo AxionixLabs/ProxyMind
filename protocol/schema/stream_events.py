@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import copy
 import math
@@ -1084,8 +1084,8 @@ def parse_compact_event(
     }:
         raise ValueError("unexpected compact event type")
     proto = _required_text(raw.get("proto"), "proto")
-    if proto != "mind.chat":
-        raise ValueError("compact event proto must be mind.chat")
+    if proto != "runtime.v1":
+        raise ValueError("compact event proto must be runtime.v1")
     event = _context_compaction_event(
         raw,
         {
@@ -1322,7 +1322,7 @@ def _review_event(
             payload.get("prompt_version"),
             "review.started prompt_version",
         )
-        if prompt_version != "mind-review/1":
+        if prompt_version != "review/1":
             raise ValueError("review.started prompt_version is unsupported")
         target_value = payload.get("target")
         if not _is_json_value(target_value):
@@ -1571,6 +1571,8 @@ def _common_fields(
     display = payload.get("display")
     if event_type == "ping":
         proto = _text(payload.get("proto"))
+        if proto and proto != "runtime.v1":
+            raise ValueError("stream event proto must be runtime.v1")
         cid = _text(payload.get("cid"))
         sid = _text(payload.get("sid"))
         turn_id = _text(payload.get("turn_id"))
@@ -1581,8 +1583,8 @@ def _common_fields(
 
     else:
         proto = _required_text(payload.get("proto"), "proto")
-        if proto != "mind.chat":
-            raise ValueError("stream event proto must be mind.chat")
+        if proto != "runtime.v1":
+            raise ValueError("stream event proto must be runtime.v1")
         cid = _required_text(payload.get("cid"), "cid")
         sid = _required_text(payload.get("sid"), "sid")
         turn_id = (

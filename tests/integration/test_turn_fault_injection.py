@@ -23,13 +23,13 @@ from protocol.schema.stream_events import (
     MarkerEvent,
     TurnCompletedEvent,
 )
-from tests.fakes.mind_chat import (
+from tests.fakes.runtime_chat import (
     CommandFault,
     FakeEventKind,
     FakeEventSpec,
     FakeInputState,
-    FakeMindChatFaultPlan,
-    FakeMindChatServer,
+    FakeRuntimeFaultPlan,
+    FakeRuntimeServer,
     SteerBehavior,
 )
 from tests.scenarios.turns import (
@@ -84,7 +84,7 @@ class _Controller:
 
 
 async def _wait_for_steer_count(
-    server: FakeMindChatServer,
+    server: FakeRuntimeServer,
     expected: int,
 ) -> None:
     """等待 Fake Server 收到指定数量的 steer 请求。"""
@@ -132,7 +132,7 @@ _INTERRUPT_INPUTS = {
 
 
 def _control(
-    server: FakeMindChatServer,
+    server: FakeRuntimeServer,
     runtime: TuiRuntime,
 ) -> TuiTurnInputControl:
     """把真实 TUI 输入控制器绑定到 Fake Server。"""
@@ -183,12 +183,12 @@ async def test_production_interrupt_matrix_preserves_gate_and_input_ownership(
     scenario: InterruptScenario,
 ) -> None:
     """以生产输入控制器覆盖完整中断时机、输入和传输矩阵。"""
-    server = FakeMindChatServer(
-        fault_plan=FakeMindChatFaultPlan(
+    server = FakeRuntimeServer(
+        fault_plan=FakeRuntimeFaultPlan(
             interrupt=_INTERRUPT_FAULT[scenario.transport],
         ),
     )
-    await server.post_mind_chat(
+    await server.post_turn(
         turn_id="turn-1",
         initial_event_seq=0,
         status=_INTERRUPT_PHASE_STATUS[scenario.phase],
@@ -240,7 +240,7 @@ async def test_production_interrupt_matrix_preserves_gate_and_input_ownership(
 
     assert server.terminal is None
     with pytest.raises(ProtocolCommandError, match="still active"):
-        await server.post_mind_chat(turn_id="turn-2", initial_event_seq=0)
+        await server.post_turn(turn_id="turn-2", initial_event_seq=0)
     assert server.accepted_interrupt_count == 1
     assert len(set(server.interrupt_requests)) == 1
 
@@ -272,8 +272,8 @@ async def test_production_interrupt_matrix_preserves_gate_and_input_ownership(
         assert runtime.screen.input.buffer.text == ""
         assert runtime.submissions.message_queue.empty()
 
-    await server.post_mind_chat(turn_id="turn-2", initial_event_seq=18)
-    assert server.mind_chat_requests[-1].initial_event_seq == 18
+    await server.post_turn(turn_id="turn-2", initial_event_seq=18)
+    assert server.turn_requests[-1].initial_event_seq == 18
     await runtime.close()
 
 
@@ -283,12 +283,12 @@ async def test_production_interrupt_matrix_preserves_gate_and_input_ownership(
 async def test_escape_interrupt_response_loss_submits_only_sampled_steers(
 ) -> None:
     """验证 Esc 在中断回执丢失时仍只提交按键时的 pending steer。"""
-    server = FakeMindChatServer(
-        fault_plan=FakeMindChatFaultPlan(
+    server = FakeRuntimeServer(
+        fault_plan=FakeRuntimeFaultPlan(
             interrupt=CommandFault.RESPONSE_LOST,
         ),
     )
-    await server.post_mind_chat(
+    await server.post_turn(
         turn_id="turn-1",
         initial_event_seq=0,
         status="running",
@@ -338,7 +338,7 @@ async def test_escape_interrupt_response_loss_submits_only_sampled_steers(
     assert server.accepted_interrupt_count == 1
     assert len(set(server.interrupt_requests)) == 1
     with pytest.raises(ProtocolCommandError, match="still active"):
-        await server.post_mind_chat(turn_id="turn-2", initial_event_seq=0)
+        await server.post_turn(turn_id="turn-2", initial_event_seq=0)
 
     server.settle("interrupted", last_event_seq=18)
     control.handle_event(TurnCompletedEvent(
@@ -358,8 +358,8 @@ async def test_escape_interrupt_response_loss_submits_only_sampled_steers(
     assert runtime.submissions.queued_messages.active
     assert runtime.screen.input.buffer.text == "draft remains editable"
 
-    await server.post_mind_chat(turn_id="turn-2", initial_event_seq=18)
-    assert server.mind_chat_requests[-1].initial_event_seq == 18
+    await server.post_turn(turn_id="turn-2", initial_event_seq=18)
+    assert server.turn_requests[-1].initial_event_seq == 18
     await runtime.close()
 
 
@@ -369,13 +369,13 @@ async def test_escape_interrupt_response_loss_submits_only_sampled_steers(
 async def test_approval_rejection_interrupt_loss_preserves_gate_and_fifo(
 ) -> None:
     """复现审批拒绝、回执丢失、排队输入和延迟终态的组合。"""
-    server = FakeMindChatServer(
-        fault_plan=FakeMindChatFaultPlan(
+    server = FakeRuntimeServer(
+        fault_plan=FakeRuntimeFaultPlan(
             interrupt=CommandFault.RESPONSE_LOST,
             steer=SteerBehavior.REJECT,
         ),
     )
-    await server.post_mind_chat(
+    await server.post_turn(
         turn_id="turn-1",
         initial_event_seq=0,
         status="waiting_approval",
@@ -449,15 +449,15 @@ async def test_approval_rejection_interrupt_loss_preserves_gate_and_fifo(
 
     buffer.validate_and_handle()
     next_submission = await runtime.submissions.read_submission()
-    await server.post_mind_chat(
+    await server.post_turn(
         turn_id="turn-2",
         initial_event_seq=server.client_cursor,
     )
 
     assert next_submission.value == "second query\nthird query"
     assert server.client_cursor == 18
-    assert server.mind_chat_requests[-1].turn_id == "turn-2"
-    assert server.mind_chat_requests[-1].initial_event_seq == 18
+    assert server.turn_requests[-1].turn_id == "turn-2"
+    assert server.turn_requests[-1].initial_event_seq == 18
     assert not runtime.execution_active
 
     await runtime.close()
@@ -470,7 +470,7 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
     tmp_path,
 ) -> None:
     """验证响应丢失后终态快照是下一轮派发的唯一开门事实。"""
-    server = FakeMindChatServer()
+    server = FakeRuntimeServer()
     application = open_turn_application(tmp_path / "runtime.db")
     session_id = "session-durable-fault"
     first = _durable_command(
@@ -490,7 +490,7 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
     )
 
     async def response_lost(_command: SubmitTurnCommand) -> RunResult:
-        await server.post_mind_chat(
+        await server.post_turn(
             turn_id="turn-1",
             initial_event_seq=server.client_cursor,
         )
@@ -506,7 +506,7 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
             "turn-2" if command.run_id == "run-second" else "turn-3"
         )
         dispatched.append(command.run_id)
-        await server.post_mind_chat(
+        await server.post_turn(
             turn_id=turn_id,
             initial_event_seq=server.client_cursor,
         )
@@ -526,7 +526,7 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
     with pytest.raises(RunRecoveryRequired):
         await application.submit(third, complete_remote)
     assert dispatched == []
-    assert [request.turn_id for request in server.mind_chat_requests] == [
+    assert [request.turn_id for request in server.turn_requests] == [
         "turn-1",
     ]
 
@@ -553,7 +553,7 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
     assert dispatched == ["run-second", "run-third"]
     assert [
         (request.turn_id, request.initial_event_seq)
-        for request in server.mind_chat_requests
+        for request in server.turn_requests
     ] == [
         ("turn-1", 0),
         ("turn-2", 18),
@@ -566,12 +566,12 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
 @pytest.mark.anyio
 async def test_committed_steer_response_loss_reconciles_without_resubmit() -> None:
     """验证 steer 已提交但回执丢失时只保留一份服务端事实。"""
-    server = FakeMindChatServer(
-        fault_plan=FakeMindChatFaultPlan(
+    server = FakeRuntimeServer(
+        fault_plan=FakeRuntimeFaultPlan(
             steer=SteerBehavior.COMMIT_RESPONSE_LOST,
         ),
     )
-    await server.post_mind_chat(turn_id="turn-1", initial_event_seq=0)
+    await server.post_turn(turn_id="turn-1", initial_event_seq=0)
     runtime = TuiRuntime()
     control = _control(server, runtime)
     control.handle_event(MarkerEvent(type="turn.started", turn_id="turn-1"))
@@ -603,8 +603,8 @@ async def test_committed_steer_response_loss_reconciles_without_resubmit() -> No
 @pytest.mark.anyio
 async def test_fake_sse_duplicate_gap_and_late_event_feed_same_oracle() -> None:
     """验证 Fake SSE trace 可直接驱动身份、gap 和 cursor 不变量。"""
-    server = FakeMindChatServer(
-        fault_plan=FakeMindChatFaultPlan(events=(
+    server = FakeRuntimeServer(
+        fault_plan=FakeRuntimeFaultPlan(events=(
             FakeEventSpec(
                 FakeEventKind.ASSISTANT_DELTA,
                 event_seq=2,
@@ -631,7 +631,7 @@ async def test_fake_sse_duplicate_gap_and_late_event_feed_same_oracle() -> None:
     )
     harness = TurnScenarioHarness()
     harness.start_turn("turn-1", TurnPhase.REPLAY)
-    await server.post_mind_chat(turn_id="turn-1", initial_event_seq=0)
+    await server.post_turn(turn_id="turn-1", initial_event_seq=0)
     await server.emit_fault_events()
 
     async for event in server.stream_events():

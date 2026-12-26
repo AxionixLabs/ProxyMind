@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 
@@ -194,6 +194,7 @@ def permission_payload(value: typing.Any) -> PermissionPayload:
 
 
 def _approval_flag(value: typing.Any, *, name: str) -> bool:
+    """校验授权策略中的审批标记。"""
     if not isinstance(value, bool):
         raise TypeError(f"granular approval policy {name} must be a boolean")
     return value

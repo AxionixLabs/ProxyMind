@@ -274,7 +274,7 @@ async def test_turn_and_subscription_scopes_freeze_catalog_and_hold_gate(control
             run_bound, turn_application=TurnApplication(runtime_factory=SessionRuntimeOwner),
             environment_snapshot_provider=lambda _host: {"snapshot_id": "test-environment"},
         )
-        client = SimpleNamespace(send_mind_started=AsyncMock(), send_mind_completed=AsyncMock(), send_mind_failed=AsyncMock())
+        client = SimpleNamespace(send_task_started=AsyncMock(), send_task_completed=AsyncMock(), send_task_failed=AsyncMock())
         task = asyncio.create_task(subscription.execute(
             SimpleNamespace(history_workspace=str(config.workspace)), client, SimpleNamespace(),
             SimpleNamespace(session_id="subscription"),
@@ -294,7 +294,7 @@ async def test_turn_and_subscription_scopes_freeze_catalog_and_hold_gate(control
         release.set()
         await task
         if source == "subscription":
-            client.send_mind_completed.assert_awaited_once()
+            client.send_task_completed.assert_awaited_once()
         with resources.external_mcp.use_tools() as view:
             assert "mcp__d__ping" in view.tools
         await resources.external_mcp.restart()

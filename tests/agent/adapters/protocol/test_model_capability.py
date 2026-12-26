@@ -38,7 +38,7 @@ async def test_effect_reconciliation_preserves_explicit_retryable_false(monkeypa
         "repository_database_failure", "rejected", status_code=503, retryable=False,
     )))
     with pytest.raises(ProtocolCommandError) as error:
-        await model_adapter.MindChatProtocolClient().post_effect_reconciliation(
+        await model_adapter.RuntimeProtocolClient().post_effect_reconciliation(
             effect_id="effect-test", request_id="request-test", resolution="committed",
         )
     assert error.value.retryable is False
@@ -47,7 +47,7 @@ async def test_effect_reconciliation_preserves_explicit_retryable_false(monkeypa
 def _model_event(event_type: str = "turn.started") -> SimpleNamespace:
     return SimpleNamespace(
         type=event_type,
-        proto="mind.chat",
+        proto="runtime.v1",
         cid="cid_test",
         sid="sid_test",
         turn_id="turn_test",
@@ -279,7 +279,7 @@ def test_cold_observer_uses_explicit_zero_cursor_after_status_advanced_session(
     monkeypatch.setattr(model_adapter, "_observe_turn", observe_turn)
     event_cursors = model_adapter.ProtocolEventCursorStore()
     event_cursors.advance(cid="cid_test", sid="sid_test", event_seq=12)
-    capability = model_adapter.MindChatProtocolClient(event_cursors)
+    capability = model_adapter.RuntimeProtocolClient(event_cursors)
 
     capability.observe(TurnObservationRequest(
         cid="cid_test",
@@ -373,7 +373,7 @@ async def test_protocol_client_owns_command_transport_boundary(monkeypatch) -> N
     monkeypatch.setattr(model_adapter, "_get_turn_status", turn_status)
     monkeypatch.setattr(model_adapter, "_request_conversation_fork", fork)
 
-    client = model_adapter.MindChatProtocolClient()
+    client = model_adapter.RuntimeProtocolClient()
     receipt = await client.interrupt_turn(
         cid="cid_test",
         sid="sid_test",
@@ -594,7 +594,7 @@ async def test_protocol_client_normalizes_command_errors(monkeypatch) -> None:
         "_post_effect_reconciliation",
         fail_reconcile,
     )
-    client = model_adapter.MindChatProtocolClient()
+    client = model_adapter.RuntimeProtocolClient()
 
     with pytest.raises(ProtocolCommandError) as result_error:
         await client.post_tool_result(
@@ -686,7 +686,7 @@ async def test_protocol_client_reuses_completed_session_cursor(monkeypatch) -> N
         async def _iterate(self):
             yield SimpleNamespace(
                 type="turn.completed",
-                proto="mind.chat",
+                proto="runtime.v1",
                 cid="cid_test",
                 sid="sid_test",
                 turn_id=self.turn_id,
@@ -705,7 +705,7 @@ async def test_protocol_client_reuses_completed_session_cursor(monkeypatch) -> N
     second_raw = RawStream(turn_id="turn_next", last_event_seq=12)
     stream_chat = Mock(side_effect=(first_raw, second_raw))
     monkeypatch.setattr(model_adapter, "stream_chat", stream_chat)
-    client = model_adapter.MindChatProtocolClient()
+    client = model_adapter.RuntimeProtocolClient()
 
     first_stream = client.stream(_request())
     assert [event.event_seq async for event in first_stream] == [9]
@@ -772,7 +772,7 @@ async def test_protocol_client_reconciles_terminal_status_cursor(
     stream_chat = Mock(return_value=RawStream())
     monkeypatch.setattr(model_adapter, "_get_turn_status", get_turn_status)
     monkeypatch.setattr(model_adapter, "stream_chat", stream_chat)
-    client = model_adapter.MindChatProtocolClient()
+    client = model_adapter.RuntimeProtocolClient()
 
     await client.get_turn_status(
         cid="cid_test",
@@ -821,7 +821,7 @@ async def test_protocol_client_reconciles_terminal_input_cursor(monkeypatch) -> 
     stream_chat = Mock(return_value=RawStream())
     monkeypatch.setattr(model_adapter, "_reconcile_turn_inputs", reconcile_inputs)
     monkeypatch.setattr(model_adapter, "stream_chat", stream_chat)
-    client = model_adapter.MindChatProtocolClient()
+    client = model_adapter.RuntimeProtocolClient()
 
     receipt = await client.reconcile_turn_inputs(
         cid="cid_test",
@@ -875,7 +875,7 @@ async def test_protocol_stream_exposes_canonical_item_projection(monkeypatch) ->
                 )
                 yield SimpleNamespace(
                     type=event_type,
-                    proto="mind.chat",
+                    proto="runtime.v1",
                     cid="cid_test",
                     sid="sid_test",
                     turn_id="turn_test",
@@ -891,7 +891,7 @@ async def test_protocol_stream_exposes_canonical_item_projection(monkeypatch) ->
             return None
 
     monkeypatch.setattr(model_adapter, "stream_chat", Mock(return_value=RawStream()))
-    stream = model_adapter.MindChatProtocolClient().stream(_request())
+    stream = model_adapter.RuntimeProtocolClient().stream(_request())
     observed_items = []
     observed_sequences = []
     async for event in stream:
@@ -954,7 +954,7 @@ async def test_protocol_stream_accepts_nonpersistent_retained_gap() -> None:
 ])
 async def test_session_usage_crosses_model_boundary_without_weakening_turn_isolation(changes, accepted):
     payload = {
-        "type": "context.usage.updated", "proto": "mind.chat", "cid": "cid_test", "sid": "sid_test",
+        "type": "context.usage.updated", "proto": "runtime.v1", "cid": "cid_test", "sid": "sid_test",
         "turn_id": "", "event_seq": 3, "presentation_epoch": 1,
         "context_usage": {"model_context_window": None, "last_token_usage": None, "total_token_usage": None,
                           "usage_source": "unknown", "model": "test-model", "route": "responses"},
@@ -1014,7 +1014,7 @@ async def test_protocol_client_reduces_approval_snapshot_before_callback(
 
     monkeypatch.setattr(model_adapter, "stream_chat", stream_chat)
     event_cursors = model_adapter.ProtocolEventCursorStore()
-    stream = model_adapter.MindChatProtocolClient(event_cursors).stream(
+    stream = model_adapter.RuntimeProtocolClient(event_cursors).stream(
         _request(),
         on_approval_snapshot=external_callback,
     )
@@ -1076,7 +1076,7 @@ async def test_protocol_client_does_not_commit_fatal_stream_cursor(monkeypatch) 
 
     stream_chat = Mock(side_effect=(RawStream(), RawStream()))
     monkeypatch.setattr(model_adapter, "stream_chat", stream_chat)
-    client = model_adapter.MindChatProtocolClient()
+    client = model_adapter.RuntimeProtocolClient()
 
     with pytest.raises(ModelCapabilityError):
         async for _event in client.stream(_request()):
@@ -1120,7 +1120,7 @@ async def test_interrupt_wakes_registered_turn_observer_once(
     ))
     monkeypatch.setattr(model_adapter, "stream_chat", Mock(return_value=raw_stream))
     monkeypatch.setattr(model_adapter, "_interrupt_turn", interrupt)
-    client = model_adapter.MindChatProtocolClient()
+    client = model_adapter.RuntimeProtocolClient()
     model_stream = client.stream(_request())
 
     await client.interrupt_turn(
@@ -1236,7 +1236,7 @@ async def test_protocol_model_event_stream_rejects_invalid_event_coordinates() -
         async def _iterate(self):
             yield SimpleNamespace(
                 type="turn.started",
-                proto="mind.chat",
+                proto="runtime.v1",
                 cid="cid_test",
                 sid="sid_test",
                 turn_id="turn_test",
@@ -1296,7 +1296,7 @@ def test_replayed_delivery_error_preserves_protocol_identity_and_retry_decision(
 
 
 def test_model_http_conflict_preserves_server_runtime_details() -> None:
-    request = httpx.Request("POST", "https://example.com/mind-chat")
+    request = httpx.Request("POST", "https://example.com/v1/turns")
     response = httpx.Response(
         409,
         request=request,

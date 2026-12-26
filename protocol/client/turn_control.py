@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 from dataclasses import dataclass
@@ -149,7 +149,7 @@ async def get_turn_status(
     try:
         async with open_http_client(lambda: httpx.AsyncClient(timeout=timeout)) as client:
             response = await client.get(
-                service_endpoints.endpoint("/turn/status"),
+                service_endpoints.endpoint("/v1/turns/status"),
                 params={
                     "cid": normalized_cid,
                     "sid": normalized_sid,
@@ -201,7 +201,7 @@ async def steer_turn(
     }
 
     return await _post_control(
-        "/turn/steer",
+        "/v1/turns/steer",
         cid=cid,
         sid=sid,
         payload=payload,
@@ -229,7 +229,7 @@ async def interrupt_turn(
     )
 
     await _post_empty_ack(
-        "/turn/interrupt",
+        "/v1/turns/interrupt",
         cid=cid,
         sid=sid,
         payload={
@@ -270,7 +270,7 @@ async def reconcile_turn_inputs(
         )
 
     body = await _post_json(
-        "/turn/reconcile",
+        "/v1/turns/reconcile",
         cid=cid,
         sid=sid,
         payload={

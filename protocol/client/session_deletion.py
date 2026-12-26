@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 
@@ -44,7 +44,7 @@ async def _request(command: SessionDeletionRequest, *, query: bool, timeout: flo
     """使用既有鉴权与端点完成一次 HTTP 交换，取消信号由生命周期所有者接管。"""
     try:
         async with open_http_client(lambda: httpx.AsyncClient(timeout=timeout)) as client:
-            url = service_endpoints.endpoint("/session/delete")
+            url = service_endpoints.endpoint("/v1/sessions/delete")
             headers = build_service_headers()
             if query:
                 response = await client.get(url, headers=headers, params={"request_id": command.request_id})

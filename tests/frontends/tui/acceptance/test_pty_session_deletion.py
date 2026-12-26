@@ -2,6 +2,7 @@
 
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -71,7 +72,7 @@ class DeletionServer:
 
             def do_POST(self):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                assert self.path == "/session/delete"
+                assert self.path == "/v1/sessions/delete"
                 assert set(payload) == {"cid", "sid", "request_id", "descendants"}
                 command = SessionDeletionRequest(
                     payload["request_id"], SessionDeletionTarget(payload["cid"], payload["sid"]),
@@ -148,7 +149,7 @@ def deletion_case(tmp_path):
 def launch(directory, server, *, mode="initial", columns=80, rows_count=28, no_color=False):
     return spawn_terminal(
         [sys.executable, "-m", "tests.pty.session_delete_scenario", str(directory), server.url, mode],
-        cwd=Path.cwd(), env={**os.environ, "PYTHONUTF8": "1"},
+        cwd=Path.cwd(), env={**os.environ, "PYTHONUTF8": "1", "RUNTIME_SERVICE_SECRET": secrets.token_urlsafe(32)},
         size=TerminalSize(rows=rows_count, columns=columns),
         terminal=TerminalEnvironment(no_color=no_color),
         failure_artifact_directory=directory / "artifacts",
@@ -207,16 +208,14 @@ def test_native_delete_menu_cancel_confirm_and_scope(deletion_case, columns, row
             actual = "\n".join(line.rstrip() for line in screen.visible_lines).strip("\n")
             assert expected in actual
         terminal.save_failure_artifacts(directory / "default")
-        title_row = next(i for i, line in enumerate(screen.visible_lines) if "Delete this session?" in line)
-        assert terminal.screen.cell(title_row, 2).bold
+        title = terminal.screen.visible_cell("Delete this session?", 2)
+        assert title.data == "D" and title.bold
         terminal.write_user(b"\x1b[B")
         selected = terminal.wait_for_screen_text("› 2. Yes, delete and exit")
         terminal.save_failure_artifacts(directory / "selected")
         (directory / "selected-screen.json").write_text(json.dumps(asdict(selected)), encoding="utf-8")
-        selected_row = next(i for i, line in enumerate(selected.visible_lines) if "› 2." in line)
-        label = terminal.screen.cell(selected_row, 5)
-        cancel_row = next(i for i, line in enumerate(selected.visible_lines) if "1. No, keep" in line)
-        cancel_label = terminal.screen.cell(cancel_row, 5)
+        label = terminal.screen.visible_cell("› 2.", 5)
+        cancel_label = terminal.screen.visible_cell("1. No, keep", 5)
         assert label.bold and not label.reverse
         assert label.background == cancel_label.background
         if no_color:

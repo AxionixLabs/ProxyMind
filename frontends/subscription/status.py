@@ -34,6 +34,7 @@ class AgentStatusOutbox(object):
     """保存未确认终态，并在当前连接或重连后补发。"""
 
     def __init__(self) -> None:
+        """初始化会话绑定、待确认终态和发送锁。"""
         self.pending: dict[str, PendingTerminalStatus] = {}
         self._binding: tuple[AgentClient, typing.Any, AgentSessionRuntime] | None = None
         self._session_id: str | None = None
@@ -83,7 +84,8 @@ class AgentStatusOutbox(object):
         *,
         session_id: str,
     ) -> None:
-        await self._queue("mind.completed", request, session_id=session_id, payload={})
+        """登记任务成功终态并尝试发送。"""
+        await self._queue("task.completed", request, session_id=session_id, payload={})
 
     async def failed(
         self,
@@ -92,8 +94,9 @@ class AgentStatusOutbox(object):
         session_id: str,
         error: BaseException,
     ) -> None:
+        """登记任务异常及对应的失败终态。"""
         await self._queue(
-            "mind.failed",
+            "task.failed",
             request,
             session_id=session_id,
             payload={
@@ -111,8 +114,9 @@ class AgentStatusOutbox(object):
         session_id: str,
         reason: CancelReason,
     ) -> None:
+        """登记任务取消原因并尝试发送。"""
         await self._queue(
-            "mind.cancelled",
+            "task.cancelled",
             request,
             session_id=session_id,
             payload={"reason": reason},
@@ -126,6 +130,7 @@ class AgentStatusOutbox(object):
         session_id: str,
         payload: dict[str, typing.Any],
     ) -> None:
+        """按消息身份保存终态，直至当前会话确认。"""
         envelope = build_envelope(
             message_type,
             session_id,
@@ -141,6 +146,7 @@ class AgentStatusOutbox(object):
         await self._send(message_id)
 
     async def _send(self, message_id: str) -> None:
+        """仅在会话身份匹配时串行发送已登记的终态。"""
         pending = self.pending.get(message_id)
         binding = self._binding
         if pending is None or binding is None:

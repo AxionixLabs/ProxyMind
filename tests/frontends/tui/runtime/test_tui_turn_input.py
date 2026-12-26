@@ -190,7 +190,7 @@ def test_session_title_event_updates_cursor_and_emits_resume_coordinates(
     )
     event = SessionTitleUpdatedEvent(
         type="session.title.updated",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid="cid_1",
         sid="sid_1",
         turn_id="turn_001",
@@ -227,7 +227,7 @@ def test_session_title_event_updates_cursor_and_emits_resume_coordinates(
 
     stale = SessionTitleUpdatedEvent(
         type="session.title.updated",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid="cid_stale",
         sid="sid_stale",
         turn_id="turn_001",

@@ -18,7 +18,7 @@ async def test_local_result_echo_does_not_duplicate_transcript_or_display(monkey
         transcript=SimpleNamespace(append=Mock()), presentation=Mock(),
     )
     event = ToolOutputEvent(
-        type="tool.output", proto="mind.chat", cid="c", sid="s", turn_id="t",
+        type="tool.output", proto="runtime.v1", cid="c", sid="s", turn_id="t",
         presentation_epoch=1, call_id="call", name="read_file", payload={"display": display, "status": "completed"},
     )
     await tool_events.ToolEventHandler.handle_output(handler, event)

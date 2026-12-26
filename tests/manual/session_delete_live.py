@@ -60,7 +60,7 @@ class ForwardingServer:
                 payload = self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 headers = {key: value for key, value in self.headers.items() if key.lower() not in {"host", "connection", "accept-encoding"}}
                 fact = None
-                if self.path.startswith("/session/delete"):
+                if self.path.startswith("/v1/sessions/delete"):
                     fact = {"method": self.command, "path": self.path}
                     if self.command == "POST":
                         fact["request"] = json.loads(payload)
@@ -200,7 +200,7 @@ def launch(directory, workspace, *arguments, columns=100, no_color=False):
 
 def remote_status(client, identity):
     """使用正式查询端点核对远端轮次是否仍存在。"""
-    return client.get("/turn/status", params={key: identity[key] for key in ("cid", "sid", "turn_id")})
+    return client.get("/v1/turns/status", params={key: identity[key] for key in ("cid", "sid", "turn_id")})
 
 
 def target_turns(directory, targets):
@@ -281,7 +281,7 @@ def accept(directory, *, exit_summary=False, route=None, pause_before_delete=Fal
             spec_response = client.get("/openapi.json")
             spec_response.raise_for_status()
             spec = spec_response.json()
-            assert set(spec["paths"]["/session/delete"]) == {"get", "post"}
+            assert set(spec["paths"]["/v1/sessions/delete"]) == {"get", "post"}
             facts["service_version"] = spec["info"]["version"]
             facts["openapi_sha256"] = hashlib.sha256(spec_response.content).hexdigest()
             stage("source_cli_starting")
@@ -306,7 +306,7 @@ def accept(directory, *, exit_summary=False, route=None, pause_before_delete=Fal
                 accepted = wait_for(lambda: response if (response := remote_status(client, root)).status_code == 200 else None)
                 assert accepted.json()["terminal"] is None
                 busy_command = {"cid": root["cid"], "sid": root["sid"], "request_id": new_request_id("delete_busy"), "descendants": []}
-                busy = client.post("/session/delete", json=busy_command)
+                busy = client.post("/v1/sessions/delete", json=busy_command)
                 facts["busy"] = {"status": busy.status_code, "code": busy.json().get("details", {}).get("code")}
                 assert facts["busy"] == {"status": 409, "code": "session_busy"}, facts["busy"]
                 command(terminal, "/delete")
@@ -371,15 +371,15 @@ def accept(directory, *, exit_summary=False, route=None, pause_before_delete=Fal
             frozen = proxy.facts[0]["request"]
             assert {(row["cid"], row["sid"]) for row in [frozen, *frozen["descendants"]]} == {(row["cid"], row["sid"]) for row in targets}
             stage("formal_receipt_and_restart")
-            receipt = client.get("/session/delete", params={"request_id": frozen["request_id"]})
+            receipt = client.get("/v1/sessions/delete", params={"request_id": frozen["request_id"]})
             assert receipt.status_code == 200
-            assert client.post("/session/delete", json=frozen).json() == receipt.json()
+            assert client.post("/v1/sessions/delete", json=frozen).json() == receipt.json()
             assert remote_status(client, root).status_code == 404
             facts["remote_target_statuses"] = [remote_status(client, identity).status_code for identity in facts["target_turns"]]
             assert set(facts["remote_target_statuses"]) == {404}
             assert remote_status(client, control).status_code == 200
             missing_cid = new_cid()
-            missing = client.post("/session/delete", json={"cid": missing_cid, "sid": new_sid(missing_cid), "request_id": new_request_id("delete_missing"), "descendants": []})
+            missing = client.post("/v1/sessions/delete", json={"cid": missing_cid, "sid": new_sid(missing_cid), "request_id": new_request_id("delete_missing"), "descendants": []})
             facts["missing"] = {"status": missing.status_code, "code": missing.json().get("details", {}).get("code")}
             assert facts["missing"] == {"status": 404, "code": "session_missing"}
             facts["receipt"] = receipt.json()
@@ -439,7 +439,7 @@ def cleanup(directory):
                 }
                 journal["requests"].append(frozen)
                 save(cleanup_path, journal)
-            deleted = client.post("/session/delete", json=frozen)
+            deleted = client.post("/v1/sessions/delete", json=frozen)
             assert deleted.status_code == 200
             journal["receipts"].append(deleted.json())
             save(cleanup_path, journal)

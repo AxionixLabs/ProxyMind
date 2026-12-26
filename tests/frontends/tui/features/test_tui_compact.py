@@ -26,7 +26,7 @@ from protocol.schema.stream_events import parse_stream_event
 
 def _compact_event(status="completed", *, before_items=None, after_items=None, latency_ms=None):
     payload = {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "type": f"context.compaction.{status}",
         "cid": "cid",
         "sid": "sid",
@@ -245,7 +245,7 @@ async def test_compact_success_is_committed_to_tui(monkeypatch) -> None:
     async def completed_stream(_payload):
         try:
             yield parse_stream_event({
-                "type": "context.usage.updated", "proto": "mind.chat",
+                "type": "context.usage.updated", "proto": "runtime.v1",
                 "cid": "cid", "sid": "sid", "turn_id": "",
                 "event_seq": 11, "presentation_epoch": 1,
                 "context_usage": {

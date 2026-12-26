@@ -136,12 +136,15 @@ def _verify_execution_directory(terminal: TerminalHarness, expected: Path, marke
     terminal.send_key(PtyKey.ENTER)
     deadline = time.monotonic() + 15
     target = expected / marker
-    while not target.is_file():
+    mcp = expected / "mcp-cwd.txt"
+    # Shell 和 MCP 是独立进程，任一方先完成都不能证明另一方已发布工作目录。
+    while not all(path.is_file() and path.stat().st_size > 0 for path in (target, mcp)):
         if time.monotonic() >= deadline:
-            raise AssertionError(f"Shell did not write in {expected}: {terminal.diagnostics().screen.visible_text}")
+            missing = [path.name for path in (target, mcp) if not path.is_file() or not path.stat().st_size]
+            raise AssertionError(f"Missing {missing} in {expected}: {terminal.diagnostics().screen.visible_text}")
         time.sleep(0.05)
     assert Path(target.read_text(encoding="utf-8")) == expected
-    assert Path((expected / "mcp-cwd.txt").read_text(encoding="utf-8")) == expected
+    assert Path(mcp.read_text(encoding="utf-8")) == expected
     terminal.wait_for_screen_text(f"You ran {command}", timeout=15)
     terminal.wait_for_screen_text("resume-check-model medium", timeout=15)
 

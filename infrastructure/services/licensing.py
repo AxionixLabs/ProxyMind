@@ -35,6 +35,7 @@ from protocol.transport.auth import (
     build_service_query,
 )
 from protocol.transport import config
+from protocol.transport.endpoints import service_endpoints
 
 AuthorizationDataEmitter = typing.Callable[[dict[str, typing.Any]], None]
 
@@ -48,6 +49,7 @@ def mask_fields(data: dict, keys: list[str], mask_char: str = "*", keep: int = 4
     ] = lambda x: x[:keep] + mask_char * max(0, len(x) - keep)
 
     def deep_set(obj: typing.Union[dict, list], path: list[str]) -> None:
+        """按路径定位字符串并在副本中遮蔽指定内容。"""
         if not path:
             return None
 
@@ -242,7 +244,7 @@ async def receive_license(
     observe("license.activation.start")
 
     async with httpx.AsyncClient(headers=headers, timeout=30) as client:
-        bs_lic_data = await send(client, "GET", config.BOOTSTRAP_URL, params=params)
+        bs_lic_data = await send(client, "GET", service_endpoints.endpoint("/v1/bootstrap"), params=params)
         auth_info = verify_signature(bs_lic_data)
 
         if emit_data is not None:

@@ -16,7 +16,7 @@ from starlette.responses import Response
 from starlette.responses import StreamingResponse
 from starlette.routing import Route
 
-from agent.adapters.protocol.client import MindChatProtocolClient
+from agent.adapters.protocol.client import RuntimeProtocolClient
 from agent.ports import ModelCapabilityError
 from agent.ports import ProtocolCommandError
 from agent.ports import TransportRecoveryPhase
@@ -142,16 +142,16 @@ class QueueFaultProxy:
             if name.casefold() not in _HOP_BY_HOP_HEADERS
         }
         body = await request.body()
-        if path in {"/queue", "/queue/start"}:
+        if path in {"/v1/queues", "/v1/queues/start"}:
             digest = hashlib.sha256(body).hexdigest()
             self.request_hashes.setdefault(path, []).append(digest)
-        if path == "/mind-attach":
+        if path == "/v1/turns/attach":
             self._record_attach_cursor(body)
 
         upstream_url = f"{self.upstream}{path}"
         if request.url.query:
             upstream_url = f"{upstream_url}?{request.url.query}"
-        if path in {"/mind-chat", "/mind-attach"}:
+        if path in {"/v1/turns", "/v1/turns/attach"}:
             return await self._forward_stream(
                 path=path,
                 url=upstream_url,
@@ -166,7 +166,7 @@ class QueueFaultProxy:
             content=body,
         )
         self.upstream_statuses.setdefault(path, []).append(response.status_code)
-        if path in {"/queue", "/queue/start"} and attempt == 1:
+        if path in {"/v1/queues", "/v1/queues/start"} and attempt == 1:
             await asyncio.sleep(self.delayed_response_sec)
         return Response(
             content=response.content,
@@ -212,7 +212,7 @@ class QueueFaultProxy:
                         if frame is None:
                             break
                         drop_after_frame = (
-                            path == "/mind-attach"
+                            path == "/v1/turns/attach"
                             and self.stream_drops == 0
                             and b"event_seq" in frame
                             and b'"type":"ping"' not in frame
@@ -273,7 +273,7 @@ def _parser() -> argparse.ArgumentParser:
 async def _verify(config: LiveVerificationConfig, delay: float) -> None:
     cid = new_cid("cid")
     sid = new_sid(cid, "sid")
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
     proxy = QueueFaultProxy(config.domain, delayed_response_sec=delay)
     await proxy.start()
     service_endpoints.configure(proxy.base_url)
@@ -301,8 +301,8 @@ async def _verify(config: LiveVerificationConfig, delay: float) -> None:
             ),
             timeout=delay + 20.0,
         )
-        add_attempts = proxy.request_counts.get("/queue", 0)
-        add_hashes = proxy.request_hashes.get("/queue", [])
+        add_attempts = proxy.request_counts.get("/v1/queues", 0)
+        add_hashes = proxy.request_hashes.get("/v1/queues", [])
         if add_attempts < 2 or len(set(add_hashes)) != 1:
             raise AssertionError(
                 "queue.add did not retry one frozen payload after response loss"
@@ -340,8 +340,8 @@ async def _verify(config: LiveVerificationConfig, delay: float) -> None:
             ),
             timeout=delay + 20.0,
         )
-        start_attempts = proxy.request_counts.get("/queue/start", 0)
-        start_hashes = proxy.request_hashes.get("/queue/start", [])
+        start_attempts = proxy.request_counts.get("/v1/queues/start", 0)
+        start_hashes = proxy.request_hashes.get("/v1/queues/start", [])
         if start_attempts < 2 or len(set(start_hashes)) != 1:
             raise AssertionError(
                 "queue.start did not retry one frozen payload after response loss"
@@ -395,9 +395,9 @@ async def _verify(config: LiveVerificationConfig, delay: float) -> None:
             )
         if proxy.stream_drops != 1:
             raise AssertionError("the first attach stream was not disconnected once")
-        attach_count = proxy.request_counts.get("/mind-attach", 0)
+        attach_count = proxy.request_counts.get("/v1/turns/attach", 0)
         if attach_count < 2:
-            raise AssertionError("SSE disconnect did not reopen /mind-attach")
+            raise AssertionError("SSE disconnect did not reopen /v1/turns/attach")
         cursors = proxy.attach_after_sequences
         if len(cursors) < 2 or cursors[1] <= cursors[0]:
             raise AssertionError("reopened attach did not advance its Session cursor")
@@ -428,8 +428,8 @@ async def _verify(config: LiveVerificationConfig, delay: float) -> None:
             )
         if next_turn.event_sequences[0] <= queued_turn.terminal_sequence:
             raise AssertionError("next Turn did not advance the Session cursor")
-        if proxy.request_counts.get("/mind-chat", 0) != 1:
-            raise AssertionError("Queue Turn recovery submitted an extra /mind-chat")
+        if proxy.request_counts.get("/v1/turns", 0) != 1:
+            raise AssertionError("Queue Turn recovery submitted an extra /v1/turns")
         _print_observation("post-Queue next Turn", next_turn)
         print(
             "PASS Queue fault matrix: exactly-one input, attach-only recovery, "

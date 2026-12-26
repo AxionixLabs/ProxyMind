@@ -30,6 +30,7 @@ from frontends.subscription.models import (
 )
 from frontends.subscription.status import AgentStatusOutbox
 from frontends.subscription.ws import (
+    AgentWsProtocolError,
     build_runtime_llm_conf,
     connect_once,
     handle_server_message,
@@ -61,7 +62,7 @@ def _turn_application() -> TurnApplication:
 
 def _forward_message() -> dict[str, object]:
     return {
-        "type": "mind.forward",
+        "type": "task.dispatch",
         "seq": 7,
         "session_id": "agent-session",
         "message_id": "message-1",
@@ -125,7 +126,7 @@ async def test_attachment_only_forward_reaches_the_canonical_turn_input() -> Non
     attachments=[{'kind':'image','url':'https://media.test/shot.png','filename':'shot.png','mime_type':'image/png'}]
     turn_runner=AsyncMock(return_value=RunResult(status='completed',assistant_text='image received'))
     host=SimpleNamespace(history_workspace='.')
-    client=SimpleNamespace(send_mind_started=AsyncMock(),send_mind_completed=AsyncMock())
+    client=SimpleNamespace(send_task_started=AsyncMock(),send_task_completed=AsyncMock())
     request=AgentForwardRequest(message_id='image-message',call_id='image-call',cid='cid-image',sid='sid-image',
         payload={'turn_id':'image-turn','session_mode':'create','message':'','attachments':attachments})
     assert normalize_forward_request(request.payload)==''
@@ -133,7 +134,7 @@ async def test_attachment_only_forward_reaches_the_canonical_turn_input() -> Non
         host,client,object(),SimpleNamespace(session_id='session'),request)
     assert turn_runner.await_args.kwargs['attachments']==attachments
     assert turn_runner.await_args.kwargs['message']==''
-    client.send_mind_completed.assert_awaited_once()
+    client.send_task_completed.assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -142,8 +143,8 @@ async def test_agent_executor_runs_message_and_sends_completion() -> None:
     turn_runner = AsyncMock(return_value=result)
     host = SimpleNamespace(history_workspace=".")
     client = SimpleNamespace(
-        send_mind_started=AsyncMock(),
-        send_mind_completed=AsyncMock(),
+        send_task_started=AsyncMock(),
+        send_task_completed=AsyncMock(),
     )
     runtime = SimpleNamespace(session_id="agent-session")
     request = AgentForwardRequest(
@@ -182,8 +183,8 @@ async def test_agent_executor_runs_message_and_sends_completion() -> None:
             "sid": "sid-1",
         },
     )
-    client.send_mind_started.assert_awaited_once()
-    client.send_mind_completed.assert_awaited_once()
+    client.send_task_started.assert_awaited_once()
+    client.send_task_completed.assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -192,7 +193,7 @@ async def test_existing_remote_conversation_binds_before_continuing_with_server_
     bind = _recording_mock(sequence, "bind")
     run = _recording_mock(sequence, "run", RunResult(status="completed",assistant_text="continued"))
     host = SimpleNamespace(history_workspace=".",conversation=SimpleNamespace(bind=bind))
-    client = SimpleNamespace(send_mind_started=AsyncMock(),send_mind_completed=AsyncMock())
+    client = SimpleNamespace(send_task_started=AsyncMock(),send_task_completed=AsyncMock())
     request = AgentForwardRequest(message_id="message",call_id="call",cid="same-cid",sid="same-sid",
         payload={"turn_id":"next-turn","session_mode":"existing","message":"继续"})
     await AgentExecutor(run,turn_application=_turn_application()).execute(
@@ -235,8 +236,8 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
     monkeypatch.setattr(root_runner_module, "execute_turn", capture_request)
     executor = AgentExecutor(run_turn, turn_application=_turn_application())
     client = SimpleNamespace(
-        send_mind_started=AsyncMock(), send_mind_completed=AsyncMock(),
-        send_mind_failed=AsyncMock(),
+        send_task_started=AsyncMock(), send_task_completed=AsyncMock(),
+        send_task_failed=AsyncMock(),
     )
     cid = previous_cid if same_conversation else new_cid()
     sid = new_sid(cid)
@@ -254,8 +255,8 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
             assert (requests[-1].cid, requests[-1].sid, requests[-1].turn_id) == (cid, sid, f"turn_remote_{index}")
             if mode == "create":
                 resources.context_recovery.load.assert_not_awaited()
-        assert client.send_mind_completed.await_count == 2
-        client.send_mind_failed.assert_not_awaited()
+        assert client.send_task_completed.await_count == 2
+        client.send_task_failed.assert_not_awaited()
         assert session.snapshot() == {"cid": cid, "sid": sid}
     finally:
         await executor.close()
@@ -278,8 +279,8 @@ async def test_agent_executor_submits_frozen_forward_command() -> None:
 
     application = RecordingApplication()
     client = SimpleNamespace(
-        send_mind_started=AsyncMock(),
-        send_mind_completed=AsyncMock(),
+        send_task_started=AsyncMock(),
+        send_task_completed=AsyncMock(),
     )
     request = AgentForwardRequest(
         message_id="message-1",
@@ -331,8 +332,8 @@ async def test_agent_executor_propagates_tui_turn_id() -> None:
     turn_runner = AsyncMock(return_value=result)
     host = SimpleNamespace(history_workspace=".")
     client = SimpleNamespace(
-        send_mind_started=AsyncMock(),
-        send_mind_completed=AsyncMock(),
+        send_task_started=AsyncMock(),
+        send_task_completed=AsyncMock(),
     )
     request = AgentForwardRequest(
         message_id="message-1",
@@ -362,8 +363,8 @@ async def test_agent_executor_reports_interrupted_result_as_cancelled() -> None:
     turn_runner = AsyncMock(return_value=RunResult(status="interrupted"))
     host = SimpleNamespace(history_workspace=".")
     client = SimpleNamespace(
-        send_mind_started=AsyncMock(),
-        send_mind_cancelled=AsyncMock(),
+        send_task_started=AsyncMock(),
+        send_task_cancelled=AsyncMock(),
     )
     request = AgentForwardRequest(
         message_id="message-1",
@@ -384,7 +385,7 @@ async def test_agent_executor_reports_interrupted_result_as_cancelled() -> None:
         request,
     )
 
-    client.send_mind_cancelled.assert_awaited_once_with(
+    client.send_task_cancelled.assert_awaited_once_with(
         ANY,
         session_id="agent-session",
         cid="cid-1",
@@ -404,8 +405,8 @@ async def test_agent_executor_does_not_report_local_cancellation_as_remote_termi
 
     host = SimpleNamespace(history_workspace=".")
     client = SimpleNamespace(
-        send_mind_started=AsyncMock(),
-        send_mind_cancelled=AsyncMock(),
+        send_task_started=AsyncMock(),
+        send_task_cancelled=AsyncMock(),
     )
     request = AgentForwardRequest(
         message_id="message-1",
@@ -431,7 +432,7 @@ async def test_agent_executor_does_not_report_local_cancellation_as_remote_termi
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    client.send_mind_cancelled.assert_not_awaited()
+    client.send_task_cancelled.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -440,8 +441,8 @@ async def test_agent_executor_reports_execution_failure() -> None:
     turn_runner = AsyncMock(side_effect=error)
     host = SimpleNamespace(history_workspace=".")
     client = SimpleNamespace(
-        send_mind_started=AsyncMock(),
-        send_mind_failed=AsyncMock(),
+        send_task_started=AsyncMock(),
+        send_task_failed=AsyncMock(),
     )
     request = AgentForwardRequest(
         message_id="message-1",
@@ -463,7 +464,7 @@ async def test_agent_executor_reports_execution_failure() -> None:
             request,
         )
 
-    client.send_mind_failed.assert_awaited_once_with(
+    client.send_task_failed.assert_awaited_once_with(
         ANY,
         session_id="agent-session",
         cid="cid-1",
@@ -503,7 +504,7 @@ async def test_terminal_outbox_resends_stable_envelope_until_ack() -> None:
     resent_envelope = client.send_json.await_args.args[1]
 
     assert resent_envelope == first_envelope
-    assert first_envelope["type"] == "mind.cancelled"
+    assert first_envelope["type"] == "task.cancelled"
     assert first_envelope["payload"]["reason"] == "message_deleted"
 
     await handle_server_message(
@@ -527,7 +528,7 @@ async def test_agent_ws_enqueues_message_without_executing_it() -> None:
     events: list[str] = []
     host = SimpleNamespace()
     client = SimpleNamespace(
-        send_mind_received=_recording_mock(events, "received"),
+        send_task_received=_recording_mock(events, "received"),
     )
     runtime = SimpleNamespace(
         session_id="agent-session",
@@ -547,7 +548,7 @@ async def test_agent_ws_enqueues_message_without_executing_it() -> None:
 
     assert seq == 7
     assert events == ["received"]
-    assert client.send_mind_received.await_args.kwargs["disposition"] == "queued"
+    assert client.send_task_received.await_args.kwargs["disposition"] == "queued"
     assert [item.request.message_id for item in inbox.pending_items()] == [
         "message-1"
     ]
@@ -557,7 +558,7 @@ async def test_agent_ws_enqueues_message_without_executing_it() -> None:
 async def test_agent_ws_replay_acknowledges_without_duplicate_inbox_item() -> None:
     host = SimpleNamespace()
     client = SimpleNamespace(
-        send_mind_received=AsyncMock(),
+        send_task_received=AsyncMock(),
     )
     runtime = SimpleNamespace(
         session_id="agent-session",
@@ -576,13 +577,13 @@ async def test_agent_ws_replay_acknowledges_without_duplicate_inbox_item() -> No
         host, client, connection, runtime, message, live_status, handler
     )
 
-    assert client.send_mind_received.await_count == 2
+    assert client.send_task_received.await_count == 2
     assert len(inbox.items) == 1
 
 
 @pytest.mark.anyio
 async def test_agent_ws_marks_auto_run_receipt_intent() -> None:
-    client = SimpleNamespace(send_mind_received=AsyncMock())
+    client = SimpleNamespace(send_task_received=AsyncMock())
     runtime = SimpleNamespace(
         session_id="agent-session",
         forwarded_message_ids=None,
@@ -601,7 +602,7 @@ async def test_agent_ws_marks_auto_run_receipt_intent() -> None:
         ),
     )
 
-    assert client.send_mind_received.await_args.kwargs["disposition"] == "auto_run"
+    assert client.send_task_received.await_args.kwargs["disposition"] == "auto_run"
 
 
 @pytest.mark.anyio
@@ -610,7 +611,7 @@ async def test_agent_client_serializes_receipt_disposition() -> None:
     client.send_json = AsyncMock()
     connection = object()
 
-    await client.send_mind_received(
+    await client.send_task_received(
         connection,
         session_id="agent-session",
         cid="cid-1",
@@ -621,7 +622,7 @@ async def test_agent_client_serializes_receipt_disposition() -> None:
     )
 
     envelope = client.send_json.await_args.args[1]
-    assert envelope["type"] == "mind.received"
+    assert envelope["type"] == "task.received"
     assert envelope["payload"] == {
         "call_id": "call-1",
         "acked_message_id": "message-1",
@@ -639,7 +640,7 @@ async def test_agent_ws_adds_message_before_acknowledging_it() -> None:
             return super().add(request)
 
     client = SimpleNamespace(
-        send_mind_received=_recording_mock(events, "received"),
+        send_task_received=_recording_mock(events, "received"),
     )
     runtime = SimpleNamespace(
         session_id="agent-session",
@@ -677,11 +678,11 @@ async def test_agent_heartbeat_does_not_change_visible_listener_status() -> None
         client,
         connection,
         runtime,
-        {"type": "ping", "seq": 8},
+        {"type": "ping", "seq": None},
         status,
     )
 
-    assert seq == 8
+    assert seq is None
     assert status.snapshot() == (
         "Subscription Online",
         "Waiting for Server Tasks",
@@ -698,6 +699,7 @@ async def test_agent_ready_notifies_listener_readiness() -> None:
     runtime = SimpleNamespace(
         session_id="agent-session",
         ready_received=False,
+        resume_pending=False,
     )
     status = AgentLiveStatus()
 
@@ -706,12 +708,12 @@ async def test_agent_ready_notifies_listener_readiness() -> None:
         SimpleNamespace(),
         object(),
         runtime,
-        {"type": "ready", "seq": 9, "payload": {}},
+        {"type": "ready", "seq": None, "payload": {}},
         status,
         on_ready=ready,
     )
 
-    assert seq == 9
+    assert seq is None
     assert runtime.ready_received
     assert status.snapshot() == (
         "Subscription Online",
@@ -731,7 +733,7 @@ async def test_agent_non_ready_messages_do_not_notify_readiness() -> None:
         client,
         object(),
         runtime,
-        {"type": "ping", "seq": 10},
+        {"type": "ping", "seq": None},
         AgentLiveStatus(),
         on_ready=ready,
     )
@@ -740,33 +742,39 @@ async def test_agent_non_ready_messages_do_not_notify_readiness() -> None:
 
 
 @pytest.mark.anyio
-async def test_agent_replay_propagates_ready_notification() -> None:
-    ready = Mock()
-    runtime = SimpleNamespace(
-        session_id="agent-session",
-        ready_received=False,
-    )
+async def test_agent_replay_validates_whole_batch_before_task_delivery() -> None:
+    runtime = _ws_runtime()
+    runtime.last_acked_seq = 6
+    runtime.resume_pending = True
+    runtime.ready_received = True
+    runtime.replay_next_seq = 9
+    handler = SimpleNamespace(handle=AsyncMock())
+    first = _forward_message()
+    gap = {**first, "seq": 9, "message_id": "message-2"}
+    message = {
+        "type": "replay.batch", "seq": None, "session_id": runtime.session_id,
+        "payload": {"from_seq": 7, "to_seq": 8, "messages": [first, gap]},
+    }
+    args = (SimpleNamespace(), SimpleNamespace(), SimpleNamespace(), runtime, message, AgentLiveStatus(), handler)
+    with pytest.raises(AgentWsProtocolError, match="discontinuous replay"):
+        await handle_server_message(*args)
+    assert runtime.resume_pending and runtime.last_acked_seq == 6
+    handler.handle.assert_not_awaited()
+    gap["seq"] = 8
+    assert await handle_server_message(*args) == 8
+    assert handler.handle.await_count == 2
+    assert not runtime.resume_pending
+    with pytest.raises(AgentWsProtocolError, match="unexpected replay"):
+        await handle_server_message(*args)
 
-    seq = await handle_server_message(
-        SimpleNamespace(),
-        SimpleNamespace(),
-        object(),
-        runtime,
-        {
-            "type": "replay.batch",
-            "seq": 10,
-            "payload": {
-                "messages": [
-                    {"type": "ready", "seq": 11, "payload": {}},
-                ],
-            },
-        },
-        AgentLiveStatus(),
-        on_ready=ready,
-    )
 
-    assert seq == 11
-    ready.assert_called_once_with()
+@pytest.mark.anyio
+async def test_transient_frame_cannot_advance_cursor() -> None:
+    with pytest.raises(AgentWsProtocolError, match="unexpected transient sequence"):
+        await handle_server_message(
+            SimpleNamespace(), SimpleNamespace(), SimpleNamespace(), _ws_runtime(),
+            {"type": "ready", "seq": 1, "payload": {}}, AgentLiveStatus(),
+        )
 
 
 @pytest.mark.anyio
@@ -825,6 +833,31 @@ def _ws_host() -> SimpleNamespace:
             fresh_pref_config=AsyncMock(return_value={"primary": {}}),
         ),
     )
+
+
+@pytest.mark.anyio
+async def test_reconnect_requests_first_unacknowledged_task_at_zero() -> None:
+    context = _WsContext()
+    client = _waiting_ws_client(context, asyncio.Event())
+    client.send_resume = AsyncMock()
+    runtime = _ws_runtime()
+    runtime.resume_pending = True
+    client.recv_json = AsyncMock(side_effect=[
+        {"type": "ready", "seq": None, "payload": {}},
+        {"type": "resume.result", "seq": None, "session_id": runtime.session_id,
+         "payload": {"resumable": True, "next_seq": 2, "replay_from_seq": 1, "replay_to_seq": 1}},
+        {"type": "replay.batch", "session_id": runtime.session_id, "seq": None,
+         "payload": {"from_seq": 1, "to_seq": 1, "messages": [{**_forward_message(), "seq": 1}]}},
+        OSError("disconnected"),
+    ])
+    handler = SimpleNamespace(handle=AsyncMock())
+    ready = Mock(side_effect=lambda: handler.handle.assert_awaited_once())
+    with pytest.raises(OSError, match="disconnected"):
+        await connect_once(_ws_host(), client, runtime, AgentLiveStatus(), handler, on_ready=ready)
+    ready.assert_called_once()
+    assert client.send_resume.await_args.kwargs["last_acked_seq"] == 0
+    assert runtime.last_acked_seq == 1 and not runtime.resume_pending
+    handler.handle.assert_awaited_once()
 
 
 @pytest.mark.anyio

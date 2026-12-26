@@ -5,7 +5,7 @@ import functools
 import typing
 from pathlib import Path
 
-from agent.adapters import MindChatProtocolClient
+from agent.adapters import RuntimeProtocolClient
 from agent.application.services import (
     BuiltinToolRegistryBuilder,
     ClientToolRegistryBuilder,
@@ -66,8 +66,8 @@ def open_effect_journal(db_path: str | Path, *, cid: str, sid: str) -> Execution
 
 
 def open_model_capability() -> ModelCapability:
-    """组合拥有 Session 水位的 mind.chat Protocol Client。"""
-    return MindChatProtocolClient()
+    """组合拥有 Session 水位的 runtime.v1 Protocol Client。"""
+    return RuntimeProtocolClient()
 
 
 def open_environment_capability() -> EnvironmentSnapshotCapability:

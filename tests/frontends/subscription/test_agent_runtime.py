@@ -176,7 +176,7 @@ async def test_remote_cancel_keeps_observation_until_authoritative_terminal(
         run_turn, turn_application=TurnApplication(runtime_factory=SessionRuntimeOwner),
         environment_snapshot_provider=lambda _host: {},
     )
-    client = SimpleNamespace(send_mind_started=AsyncMock(), send_json=AsyncMock())
+    client = SimpleNamespace(send_task_started=AsyncMock(), send_json=AsyncMock())
     runtime = AgentRuntime(
         SimpleNamespace(), config=_config(), client=client, executor=executor,
         supervisor=SimpleNamespace(run=AsyncMock()), protocol_client=protocol,

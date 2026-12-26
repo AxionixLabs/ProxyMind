@@ -41,7 +41,7 @@ def transport():
     factory = httpx.AsyncClient
     with (
         patch("protocol.client.session_deletion.httpx.AsyncClient", side_effect=lambda **kwargs: factory(transport=httpx.MockTransport(handle), **kwargs)),
-        patch("protocol.client.session_deletion.service_endpoints.endpoint", return_value="https://example.test/session/delete"),
+        patch("protocol.client.session_deletion.service_endpoints.endpoint", return_value="https://example.test/v1/sessions/delete"),
         patch("protocol.client.session_deletion.build_service_headers", return_value={"X-App-ID": "test"}),
     ):
         yield requests, responses

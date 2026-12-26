@@ -162,7 +162,7 @@ async def test_run_store_commits_event_snapshot_outbox_and_final_facts(
     assert outbox[0:2] == ("committed", 1)
     assert len(outbox[2]) == 64
     assert outbox[3] == "manual"
-    assert schema_version == 4
+    assert schema_version == 5
 
 
 @pytest.mark.anyio
@@ -221,7 +221,7 @@ async def test_run_store_upgrades_v1_database_with_remote_request_table(
         table = connection.execute(
             "SELECT name FROM sqlite_master WHERE name='run_remote_requests'"
         ).fetchone()
-    assert version == 4
+    assert version == 5
     assert table == ("run_remote_requests",)
 
 
@@ -229,7 +229,7 @@ async def test_run_store_upgrades_v1_database_with_remote_request_table(
 async def test_run_store_upgrades_v2_remote_request_discriminator(
     tmp_path: Path,
 ) -> None:
-    """确保 v2 的 mind.chat 请求按正式判别值原位迁移。"""
+    """确保 v2 的 runtime.v1 请求按正式判别值原位迁移。"""
     db_path = tmp_path / "runtime.db"
     store = SQLiteRunStore(db_path)
     command = _command(trace_context={
@@ -260,9 +260,38 @@ async def test_run_store_upgrades_v2_remote_request_discriminator(
         request_kind = connection.execute(
             "SELECT request_kind FROM run_remote_requests"
         ).fetchone()
-    assert version == 4
+    assert version == 5
     assert "request_kind" in columns
-    assert request_kind == ("mind_chat",)
+    assert request_kind == ("conversation",)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("corrupt", [False, True])
+async def test_v5_reindexes_frozen_requests_atomically(tmp_path: Path, corrupt: bool) -> None:
+    path = tmp_path / "runs.db"
+    store = SQLiteRunStore(path)
+    command = _command(trace_context={"remote_turn": {
+        "cid": "cid_test", "sid": "sid_test", "turn_id": "turn_remote"
+    }})
+    await _append_started(store, command)
+    frozen = await store.save_remote_request(command, _model_request())
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA user_version=4")
+        db.execute("UPDATE run_remote_requests SET request_kind='mind_chat'")
+        if corrupt:
+            db.execute("UPDATE run_remote_requests SET fingerprint='invalid'")
+        before = db.execute("SELECT request_json, fingerprint, revision FROM run_remote_requests").fetchone()
+    if corrupt:
+        with pytest.raises(RunPersistenceConflict, match="fingerprint"):
+            await store.load_remote_request(command.run_id)
+    else:
+        assert await store.load_remote_request(command.run_id) == frozen
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == (4 if corrupt else 5)
+        assert db.execute("SELECT request_kind FROM run_remote_requests").fetchone()[0] == (
+            "mind_chat" if corrupt else "conversation"
+        )
+        assert db.execute("SELECT request_json, fingerprint, revision FROM run_remote_requests").fetchone() == before
 
 
 @pytest.mark.anyio

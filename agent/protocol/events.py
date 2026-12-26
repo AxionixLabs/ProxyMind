@@ -75,8 +75,8 @@ def validate_model_event(event: ModelEvent) -> ModelEvent:
             raise ValueError("model event presentation_epoch must be positive")
         return event
 
-    if event.proto != "mind.chat":
-        raise ValueError("model event proto must be mind.chat")
+    if event.proto != "runtime.v1":
+        raise ValueError("model event proto must be runtime.v1")
     for field_name, value in (
             ("cid", event.cid),
             ("sid", event.sid),

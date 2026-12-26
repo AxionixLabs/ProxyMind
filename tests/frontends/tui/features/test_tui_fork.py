@@ -25,6 +25,12 @@ from protocol.client.fork import (
 )
 
 
+@pytest.fixture(autouse=True)
+def isolated_fork_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """离线分叉测试只验证请求和回执，不读取部署环境的签名凭据。"""
+    monkeypatch.setattr(fork_request, "build_service_headers", lambda: {"X-App-ID": "test"})
+
+
 class ForkHostStub(object):
     """提供会话分支功能测试所需的最小控制接口。"""
 

@@ -259,12 +259,18 @@ class SQLiteRunStore:
         if current_version > RUN_STORE_SCHEMA_VERSION:
             connection.close()
             raise RuntimeError("agent runtime store schema is newer than this client")
-        connection.executescript(RUN_STORE_SCHEMA_SQL)
-        self._migrate_schema(connection, current_version)
-        if current_version < RUN_STORE_SCHEMA_VERSION:
-            connection.execute(
-                f"PRAGMA user_version={RUN_STORE_SCHEMA_VERSION}"
-            )
+        try:
+            connection.executescript(RUN_STORE_SCHEMA_SQL)
+            if current_version < RUN_STORE_SCHEMA_VERSION:
+                with connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                    if current_version < RUN_STORE_SCHEMA_VERSION:
+                        self._migrate_schema(connection, current_version)
+                        connection.execute(f"PRAGMA user_version={RUN_STORE_SCHEMA_VERSION}")
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     @staticmethod
@@ -272,19 +278,34 @@ class SQLiteRunStore:
         connection: sqlite3.Connection,
         current_version: int,
     ) -> None:
-        """把旧 Run store 一次性迁移到显式远端请求判别契约。"""
-        if current_version >= 3:
-            return
-        columns = {
-            str(row[1])
-            for row in connection.execute(
-                "PRAGMA table_info(run_remote_requests)"
-            ).fetchall()
-        }
-        if "request_kind" not in columns:
+        """一次性从冻结请求重建本地类型索引，保留请求正文、指纹与恢复水位。"""
+        if current_version < 3:
+            columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(run_remote_requests)")}
+            if "request_kind" not in columns:
+                connection.execute(
+                    "ALTER TABLE run_remote_requests "
+                    "ADD COLUMN request_kind TEXT NOT NULL DEFAULT 'conversation'"
+                )
+        rows = connection.execute(
+            "SELECT run_id, cid, sid, turn_id, request_json, fingerprint FROM run_remote_requests"
+        )
+        for row in rows:
+            body = str(row["request_json"])
+            if hashlib.sha256(body.encode("utf-8")).hexdigest() != row["fingerprint"]:
+                raise RunPersistenceConflict("persisted remote request fingerprint is invalid")
+            try:
+                value = json.loads(body)
+                if not isinstance(value, dict):
+                    raise ValueError("request must be an object")
+                request = (ReviewStreamRequest.from_dict(value) if "target" in value
+                           else ModelStreamRequest.from_dict(value))
+            except (ValueError, TypeError) as error:
+                raise RunPersistenceConflict("persisted remote request snapshot is malformed") from error
+            if (request.cid, request.sid, request.turn_id) != (row["cid"], row["sid"], row["turn_id"]):
+                raise RunPersistenceConflict("persisted remote request coordinates are inconsistent")
             connection.execute(
-                "ALTER TABLE run_remote_requests "
-                "ADD COLUMN request_kind TEXT NOT NULL DEFAULT 'mind_chat'"
+                "UPDATE run_remote_requests SET request_kind = ? WHERE run_id = ?",
+                (remote_request_kind(request), row["run_id"]),
             )
 
     def _append_event(
@@ -962,10 +983,10 @@ def _remote_request_snapshot(
             "persisted remote request snapshot is malformed"
         )
     raw_kind = str(row["request_kind"])
-    if raw_kind == "mind_chat":
-        request_kind = "mind_chat"
-    elif raw_kind == "mind_review":
-        request_kind = "mind_review"
+    if raw_kind == "conversation":
+        request_kind = "conversation"
+    elif raw_kind == "review":
+        request_kind = "review"
     else:
         raise RunPersistenceConflict(
             "persisted remote request kind is invalid"

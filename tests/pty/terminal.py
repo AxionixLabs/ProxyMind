@@ -419,6 +419,14 @@ class TerminalScreen:
                 cursor=cursor,
             )
 
+    def visible_cell(self, text: str, column: int) -> TerminalCell:
+        """在同一屏幕帧内定位可见文本并读取对应行的单元格。"""
+        with self._condition:
+            for row, line in enumerate(self._screen.display):
+                if text in line:
+                    return self.cell(row, column)
+            raise AssertionError(f"text is absent from the visible screen: {text!r}")
+
     def wait_for_text(
         self,
         expected: str,

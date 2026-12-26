@@ -27,7 +27,7 @@ from agent.protocol import (
 from agent.stores import SQLiteRunStore
 from protocol.schema.review import (
     ClientReviewWorkspace,
-    MindReviewRequest,
+    ReviewRequest,
     ReviewCustomTarget,
     ReviewExecutionOptions,
 )
@@ -53,7 +53,7 @@ def _request(
     patch: str = "diff --git a/a.py b/a.py\n",
 ) -> ReviewStreamRequest:
     """构造经过 wire 契约校验的本地 Review 请求。"""
-    wire_request = MindReviewRequest(
+    wire_request = ReviewRequest(
         session_mode="existing",
         request_id=REQUEST_ID,
         cid=CID,

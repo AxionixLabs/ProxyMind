@@ -25,8 +25,8 @@ ModelStreamEndReason: typing.TypeAlias = typing.Literal[
 ]
 
 RemoteRequestKind: typing.TypeAlias = typing.Literal[
-    "mind_chat",
-    "mind_review",
+    "conversation",
+    "review",
 ]
 
 _RESERVED_MODEL_OPTIONS = frozenset({
@@ -412,9 +412,9 @@ RemoteStreamRequest: typing.TypeAlias = ModelStreamRequest | ReviewStreamRequest
 def remote_request_kind(request: RemoteStreamRequest) -> RemoteRequestKind:
     """返回冻结远端请求的持久化判别值。"""
     if isinstance(request, ModelStreamRequest):
-        return "mind_chat"
+        return "conversation"
     if isinstance(request, ReviewStreamRequest):
-        return "mind_review"
+        return "review"
     raise TypeError("remote stream request is invalid")
 
 
@@ -423,9 +423,9 @@ def remote_request_from_dict(
     value: Mapping[str, ThawedJsonValue],
 ) -> RemoteStreamRequest:
     """按持久化判别值还原正式远端请求联合。"""
-    if kind == "mind_chat":
+    if kind == "conversation":
         return ModelStreamRequest.from_dict(value)
-    if kind == "mind_review":
+    if kind == "review":
         return ReviewStreamRequest.from_dict(value)
     raise ValueError("persisted remote request kind is invalid")
 

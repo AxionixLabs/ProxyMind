@@ -74,11 +74,11 @@ def main() -> None:
             """在实际事件之后关闭一次当前连接，让正式恢复逻辑重新接入。"""
             async for line in original_lines(response):
                 path = response.request.url.path
-                if path == "/mind-attach" and options.replay_delay > 0 and not delayed:
+                if path == "/v1/turns/attach" and options.replay_delay > 0 and not delayed:
                     delayed.add(path)
                     await asyncio.sleep(options.replay_delay)
                 yield line
-                if not options.disconnect_event or disconnected or path not in {"/mind-chat", "/compact"} or not line.startswith("data:"):
+                if not options.disconnect_event or disconnected or path not in {"/v1/turns", "/compact"} or not line.startswith("data:"):
                     continue
                 payload = json.loads(line[len("data:"):])
                 if isinstance(payload, dict) and payload.get("type") == options.disconnect_event:

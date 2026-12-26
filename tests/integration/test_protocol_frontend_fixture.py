@@ -4,13 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent.adapters.protocol.client import MindChatProtocolClient
+from agent.adapters.protocol.client import RuntimeProtocolClient
 from agent.protocol import ModelStreamRequest
 from agent.adapters.protocol import client as protocol_client_module
 
 
 class _FixtureStream:
-    """提供三类前端共享的固定 mind.chat 事件序列。"""
+    """提供三类前端共享的固定 runtime.v1 事件序列。"""
 
     def __init__(self, events: tuple[object, ...]) -> None:
         self._events = events
@@ -32,7 +32,7 @@ class _FixtureStream:
 
 def _fixture_events() -> tuple[object, ...]:
     common = {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_frontend_fixture",
         "sid": "sid_frontend_fixture",
         "turn_id": "turn_frontend_fixture",
@@ -157,7 +157,7 @@ def _request() -> ModelStreamRequest:
     )
 
 
-async def _consume_frontend(client: MindChatProtocolClient) -> dict[str, object]:
+async def _consume_frontend(client: RuntimeProtocolClient) -> dict[str, object]:
     """模拟任意前端读取 Protocol Client 的统一投影。"""
     stream = client.stream(_request())
     observed = []
@@ -200,7 +200,7 @@ async def test_tui_desktop_and_web_share_one_canonical_projection(monkeypatch) -
             "stream_chat",
             lambda *_args, **_kwargs: _FixtureStream(_fixture_events()),
         )
-        snapshot = await _consume_frontend(MindChatProtocolClient())
+        snapshot = await _consume_frontend(RuntimeProtocolClient())
         if expected is None:
             expected = snapshot
         else:

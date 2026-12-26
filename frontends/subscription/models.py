@@ -28,6 +28,8 @@ class AgentSessionRuntime:
     device_id: str
     client_version: str
     last_acked_seq: int = 0
+    resume_pending: bool = False
+    replay_next_seq: int | None = None
     ready_received: bool = False
     forwarded_message_ids: set[str] | None = None
 

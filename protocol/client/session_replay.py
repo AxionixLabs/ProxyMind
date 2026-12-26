@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 from dataclasses import dataclass
@@ -27,7 +27,7 @@ class SessionContextSnapshot:
 async def recover_session_context(cid: str, sid: str, *, after_seq: int = 0) -> SessionContextSnapshot:
     """通过报告授权读取完整分页，在单次超时及取消范围内关闭传输。"""
     async with asyncio.timeout(15):
-        grant = await open_session_view_access(cid, sid, proto="mind.chat")
+        grant = await open_session_view_access(cid, sid, proto="runtime.v1")
         token = grant.get("vt")
         if not isinstance(token, str) or not token:
             raise ValueError("context recovery requires a report view token")
@@ -36,7 +36,7 @@ async def recover_session_context(cid: str, sid: str, *, after_seq: int = 0) -> 
         async with open_http_client(lambda: httpx.AsyncClient(timeout=10)) as client:
             while True:
                 response = await client.get(
-                    service_endpoints.endpoint("/mind-replay"),
+                    service_endpoints.endpoint("/v1/events/replay"),
                     params={"cid": cid, "sid": sid, "vt": token, "after_seq": cursor, "limit": 5000},
                 )
                 response.raise_for_status()

@@ -64,10 +64,10 @@ from protocol.schema.stream_events import (
     TurnCompletedEvent,
     TurnInputAcceptedEvent,
 )
-from tests.fakes.mind_chat import (
+from tests.fakes.runtime_chat import (
     CommandFault,
-    FakeMindChatFaultPlan,
-    FakeMindChatServer,
+    FakeRuntimeFaultPlan,
+    FakeRuntimeServer,
 )
 
 
@@ -281,9 +281,9 @@ def _active_turn(
     attachments: tuple[dict[str, str], ...] = (),
     extras: dict[str, str] | None = None,
     started: bool = True,
-) -> tuple[TuiTurnInputControl, FakeMindChatServer]:
+) -> tuple[TuiTurnInputControl, FakeRuntimeServer]:
     """创建使用真实输入控制器和有状态协议端口的活动 Turn。"""
-    server = FakeMindChatServer()
+    server = FakeRuntimeServer()
     server.cid = _CID
     server.sid = _SID
     server.turn_id = _TURN_ID
@@ -307,7 +307,7 @@ def _active_turn(
 
 def _complete_turn(
     control: TuiTurnInputControl,
-    server: FakeMindChatServer,
+    server: FakeRuntimeServer,
     *,
     status: str = "completed",
 ) -> None:
@@ -763,7 +763,7 @@ async def _run_interrupt_feedback(
     """经产品轮次执行器验收按键反馈，远端回执和终态由父进程放行。"""
     control, server = _active_turn(runtime, started=phase != "early")
     if phase in {"response_lost", "timeout"}:
-        server.fault_plan = FakeMindChatFaultPlan(interrupt=CommandFault(phase))
+        server.fault_plan = FakeRuntimeFaultPlan(interrupt=CommandFault(phase))
     context = OutputSurfaceContext(
         surface_id="surface-interrupt-feedback", cid=_CID, sid=_SID,
         turn_id=_TURN_ID, agent_id="root",

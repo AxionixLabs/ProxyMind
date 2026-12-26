@@ -94,40 +94,40 @@ class AgentForwardHandler(typing.Protocol):
 def normalize_forward_request(
     payload: dict[str, typing.Any]
 ) -> str:
-    """解析 `mind.forward` 载荷中的执行参数。"""
+    """解析 `task.dispatch` 载荷中的执行参数。"""
     message = payload.get("message")
     if not isinstance(message, str):
-        raise ValueError("mind.forward payload.message must be a string")
+        raise ValueError("task.dispatch payload.message must be a string")
     attachments = payload.get("attachments", [])
     if not isinstance(attachments, list) or len(attachments) > 8:
-        raise ValueError("mind.forward attachments must contain at most eight items")
+        raise ValueError("task.dispatch attachments must contain at most eight items")
     for item in attachments:
         if not isinstance(item, dict) or item.get("kind") not in {"image", "file"}:
-            raise ValueError("mind.forward attachment is invalid")
+            raise ValueError("task.dispatch attachment is invalid")
         if not any(isinstance(item.get(key), str) and item[key] for key in ("url", "data_url", "text")):
-            raise ValueError("mind.forward attachment content is required")
+            raise ValueError("task.dispatch attachment content is required")
     if not message.strip() and not attachments:
-        raise ValueError("mind.forward payload.message must be non-empty")
+        raise ValueError("task.dispatch payload.message must be non-empty")
 
     metadata_raw = payload.get("metadata")
     if metadata_raw is not None and not isinstance(metadata_raw, dict):
-        raise ValueError("mind.forward payload.metadata must be an object")
+        raise ValueError("task.dispatch payload.metadata must be an object")
 
     return message
 
 
 def resolve_forward_timeout_sec(payload: dict[str, typing.Any]) -> float | None:
-    """解析 `mind.forward` 的超时设置。"""
+    """解析 `task.dispatch` 的超时设置。"""
     if (raw := payload.get("timeout_sec")) in (None, ""):
         return None
 
     try:
         timeout_sec = float(raw)
     except (TypeError, ValueError) as exc:
-        raise ValueError("mind.forward payload.timeout_sec must be numeric") from exc
+        raise ValueError("task.dispatch payload.timeout_sec must be numeric") from exc
 
     if timeout_sec <= 0:
-        raise ValueError("mind.forward payload.timeout_sec must be greater than 0")
+        raise ValueError("task.dispatch payload.timeout_sec must be greater than 0")
 
     return timeout_sec
 
@@ -204,11 +204,11 @@ class AgentExecutor(object):
             if session_mode == "existing":
                 await host.conversation.bind(request.cid, request.sid, source="web")
             elif session_mode != "create":
-                raise ValueError("mind.forward session_mode must be create or existing")
+                raise ValueError("task.dispatch session_mode must be create or existing")
             turn_id = request.payload["turn_id"]
             if not isinstance(turn_id, str) or not turn_id.strip():
-                raise ValueError("mind.forward turn_id is required")
-            await client.send_mind_started(
+                raise ValueError("task.dispatch turn_id is required")
+            await client.send_task_started(
                 connection,
                 session_id=runtime.session_id,
                 cid=request.cid,
@@ -268,7 +268,7 @@ class AgentExecutor(object):
             if status_outbox is not None:
                 await status_outbox.completed(request, session_id=runtime.session_id)
             else:
-                await client.send_mind_completed(
+                await client.send_task_completed(
                     connection,
                     session_id=runtime.session_id,
                     cid=request.cid,
@@ -283,7 +283,7 @@ class AgentExecutor(object):
                     error=error,
                 )
             else:
-                await client.send_mind_failed(
+                await client.send_task_failed(
                     connection,
                     session_id=runtime.session_id,
                     cid=request.cid,
@@ -367,7 +367,7 @@ class AgentExecutor(object):
                 reason=reason,
             )
             return None
-        await client.send_mind_cancelled(
+        await client.send_task_cancelled(
             connection,
             session_id=runtime.session_id,
             cid=request.cid,
@@ -561,7 +561,7 @@ class InboxForwardHandler(object):
 
         seen = get_runtime_message_cache(runtime)
         if request.message_id in seen:
-            await client.send_mind_received(
+            await client.send_task_received(
                 connection,
                 session_id=runtime.session_id,
                 cid=request.cid,
@@ -583,7 +583,7 @@ class InboxForwardHandler(object):
             self.context_callback(item, client, connection, runtime, live_status)
 
         try:
-            await client.send_mind_received(
+            await client.send_task_received(
                 connection,
                 session_id=runtime.session_id,
                 cid=request.cid,

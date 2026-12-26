@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent.adapters.protocol.client import MindChatProtocolClient
+from agent.adapters.protocol.client import RuntimeProtocolClient
 from agent.ports import ModelCapabilityError
 from agent.ports import ModelEventStream
 from agent.ports import ProtocolCommandError
@@ -165,7 +165,7 @@ def _request(
 
 
 async def _consume_turn(
-    client: MindChatProtocolClient,
+    client: RuntimeProtocolClient,
     request: ModelStreamRequest,
     *,
     started: asyncio.Event | None = None,
@@ -179,7 +179,7 @@ async def _consume_turn(
 
 
 async def _consume_observed_turn(
-    client: MindChatProtocolClient,
+    client: RuntimeProtocolClient,
     request: ModelStreamRequest,
 ) -> TurnObservation:
     """仅通过 attach 消费一个已由 Queue start 创建的 Turn。"""
@@ -259,7 +259,7 @@ async def _verify(config: LiveVerificationConfig) -> None:
     """执行完成、中断、冲突、对账和下一轮 cursor 场景。"""
     cid = new_cid("cid")
     sid = new_sid(cid, "sid")
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
 
     normal = await asyncio.wait_for(
         _consume_turn(
@@ -316,8 +316,8 @@ async def _verify(config: LiveVerificationConfig) -> None:
                 f"contract: code={error.code!r}, status={status_code!r}"
             ) from error
     else:
-        raise AssertionError("a second /mind-chat started before terminal")
-    print("PASS execution gate: active Turn rejected the second /mind-chat")
+        raise AssertionError("a second /v1/turns started before terminal")
+    print("PASS execution gate: active Turn rejected the second /v1/turns")
 
     queued_request = _request(
         config,
@@ -422,14 +422,14 @@ async def _verify(config: LiveVerificationConfig) -> None:
         turn_id=active_turn_id,
     )
     if status.terminal is None:
-        raise AssertionError("terminal /turn/status snapshot is missing")
+        raise AssertionError("terminal /v1/turns/status snapshot is missing")
     if (
         status.status != interrupted.terminal_status
         or status.last_event_seq != interrupted.terminal_sequence
         or status.terminal.last_event_seq != interrupted.terminal_sequence
     ):
-        raise AssertionError("/turn/status is not equivalent to turn.completed")
-    print("PASS terminal snapshot: /turn/status matches turn.completed")
+        raise AssertionError("/v1/turns/status is not equivalent to turn.completed")
+    print("PASS terminal snapshot: /v1/turns/status matches turn.completed")
 
     reconciliation_id = f"message_{short_uid(20)}"
     reconciliation = await client.reconcile_turn_inputs(

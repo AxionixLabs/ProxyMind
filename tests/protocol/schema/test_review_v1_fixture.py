@@ -10,10 +10,10 @@ from protocol.schema.review import (
     ReviewCommitTarget,
     ReviewCustomTarget,
     ReviewUncommittedTarget,
-    parse_mind_review_request,
+    parse_review_request,
 )
 
-FIXTURE_SHA256 = "c9c0f7ce3169173dd62b2b3e5f48a5053b24b878970f545bfa44424be8a2b7e5"
+FIXTURE_SHA256 = "9bece39a14ea8394514b7188c145627ec791bc10512dfc8e2fe0f9d6a715e56a"
 
 
 def test_review_v1_shared_fixture_hash_matches_appserver_contract(
@@ -30,10 +30,10 @@ def test_review_v1_shared_fixture_parses_all_targets_and_fingerprints(
     """严格解析四类空 workspace 请求并核对服务端指纹。"""
     fixture_path = fixtures_root / "review_v1_requests.json"
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
-    assert fixture["protocol"] == "mind-review/1"
+    assert fixture["protocol"] == "review/1"
 
     requests = [
-        parse_mind_review_request(item["request"])
+        parse_review_request(item["request"])
         for item in fixture["cases"]
     ]
 

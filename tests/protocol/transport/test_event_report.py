@@ -10,13 +10,17 @@ from protocol.transport.events import (
     EventReportPool,
 )
 from protocol.schema.stream_events import parse_stream_event
+from protocol.transport.session_views import (
+    open_session_view_access,
+    post_stream_event,
+)
 
 
 def test_report_binds_typed_stream_metadata() -> None:
     report = EventReport("cid", "sid")
     event = parse_stream_event({
         "type": "turn.started",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid",
         "sid": "sid",
         "turn_id": "turn_test",
@@ -27,12 +31,30 @@ def test_report_binds_typed_stream_metadata() -> None:
 
     report.bind_event(event)
 
-    assert report.proto == "mind.chat"
+    assert report.proto == "runtime.v1"
     assert report.presentation_epoch == 2
     assert report.round == 3
 
     report.emit({"type": "probe"})
-    assert report.q.get_nowait()["presentation_epoch"] == 2
+    queued = report.q.get_nowait()
+    assert queued["presentation_epoch"] == 2
+    assert queued["proto"] == "runtime.v1"
+    assert not {"seq", "event_seq"}.intersection(queued)
+
+
+@pytest.mark.anyio
+async def test_wrong_protocol_is_rejected_before_signing_or_queueing() -> None:
+    report = EventReport("cid", "sid")
+    invalid = {"type": "ping", "proto": "mind.chat"}
+    with pytest.raises(ValueError, match="runtime.v1"):
+        parse_stream_event(invalid)
+    with pytest.raises(ValueError, match="protocol mismatch"):
+        report.emit(invalid)
+    assert report.q.empty()
+    with pytest.raises(ValueError, match="runtime.v1"):
+        await post_stream_event("cid", "sid", invalid)
+    with pytest.raises(ValueError, match="session view protocol"):
+        await open_session_view_access("cid", "sid", proto="mind.chat")
 
 
 def test_report_resets_turn_round_and_keeps_default_proto() -> None:
@@ -42,7 +64,7 @@ def test_report_resets_turn_round_and_keeps_default_proto() -> None:
 
     report.begin_turn("next")
 
-    assert report.proto == report.default_proto() == "mind.chat"
+    assert report.proto == report.default_proto() == "runtime.v1"
     assert report.presentation_epoch == 1
     assert report.round == 1
 

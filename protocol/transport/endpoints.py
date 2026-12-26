@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import os
 import typing
@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 from protocol.transport import config
 
-SERVICE_DOMAIN_ENV = "MIND_SERVICE_DOMAIN"
+SERVICE_DOMAIN_ENV = "RUNTIME_SERVICE_DOMAIN"
 
 
 def normalize_domain(value: typing.Any) -> str:
@@ -32,6 +32,7 @@ class ServiceEndpoints(object):
         default_domain: str,
         env_name: str = SERVICE_DOMAIN_ENV
     ) -> None:
+        """设置默认服务地址及部署配置项名称。"""
         self.default_domain = normalize_domain(default_domain)
         self.env_name = str(env_name or SERVICE_DOMAIN_ENV)
         self.configured = ""

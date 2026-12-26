@@ -20,7 +20,7 @@ from starlette.responses import Response
 from starlette.responses import StreamingResponse
 from starlette.routing import Route
 
-from agent.adapters.protocol.client import MindChatProtocolClient
+from agent.adapters.protocol.client import RuntimeProtocolClient
 from agent.application.tools.coding_schemas import shell_command_input_schema
 from agent.ports import (
     ApprovalSnapshotCallback,
@@ -229,7 +229,7 @@ class LiveFaultProxy:
         if request.url.query:
             upstream_url = f"{upstream_url}?{request.url.query}"
 
-        if path in {"/mind-chat", "/mind-attach"}:
+        if path in {"/v1/turns", "/v1/turns/attach"}:
             return await self._forward_stream(
                 path=path,
                 url=upstream_url,
@@ -244,7 +244,7 @@ class LiveFaultProxy:
             content=body,
         )
         self.upstream_statuses.setdefault(path, []).append(response.status_code)
-        if path == "/tool-approval":
+        if path == "/v1/tools/approvals":
             self.approval_response_forwarded.set()
             if (
                 self.request_counts[path] == 1
@@ -282,7 +282,7 @@ class LiveFaultProxy:
                 async for chunk in response.aiter_bytes():
                     observed = (observed + chunk)[-1024:]
                     drop_after_chunk = (
-                        path == "/mind-chat"
+                        path == "/v1/turns"
                         and self.drop_first_approval_stream
                         and self.stream_drops == 0
                         and b"tool.approval_required" in observed
@@ -506,7 +506,7 @@ def _next_turn_request(
 
 
 async def _open_pending_approval(
-    client: MindChatProtocolClient,
+    client: RuntimeProtocolClient,
     request: ModelStreamRequest,
     *,
     on_recovery_status: RecoveryStatusCallback | None = None,
@@ -575,7 +575,7 @@ def _assert_settled_stream(
 
 async def _verify_next_turn(
     config: LiveApprovalConfig,
-    client: MindChatProtocolClient,
+    client: RuntimeProtocolClient,
     *,
     cid: str,
     sid: str,
@@ -628,7 +628,7 @@ async def _timeout_scenario(config: LiveApprovalConfig) -> None:
     """验证首个审批响应超时后以同一 request id 取得重复回执。"""
     cid = new_cid("cid")
     sid = new_sid(cid, "sid")
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
     request = _approval_request(
         config,
         cid=cid,
@@ -658,9 +658,9 @@ async def _timeout_scenario(config: LiveApprovalConfig) -> None:
         service_endpoints.configure(config.domain)
         await proxy.close()
 
-    if proxy.request_counts.get("/tool-approval", 0) < 2:
+    if proxy.request_counts.get("/v1/tools/approvals", 0) < 2:
         raise AssertionError("approval timeout did not trigger a same-id retry")
-    if proxy.upstream_statuses.get("/tool-approval", []).count(200) < 2:
+    if proxy.upstream_statuses.get("/v1/tools/approvals", []).count(200) < 2:
         raise AssertionError("approval timeout retry did not reach duplicate ACK")
     terminal = await asyncio.wait_for(
         _finish_turn(run),
@@ -676,7 +676,7 @@ async def _timeout_scenario(config: LiveApprovalConfig) -> None:
     )
     print(
         "PASS approval response timeout: "
-        f"decision_posts={proxy.request_counts['/tool-approval']} "
+        f"decision_posts={proxy.request_counts['/v1/tools/approvals']} "
         f"terminal={terminal.status}@{terminal.last_event_seq} "
         f"next=completed@{next_terminal.last_event_seq}"
     )
@@ -686,7 +686,7 @@ async def _disconnect_scenario(config: LiveApprovalConfig) -> None:
     """验证审批事件后的 SSE 断线经快照和 attach 恢复。"""
     cid = new_cid("cid")
     sid = new_sid(cid, "sid")
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
     proxy = LiveFaultProxy(config.domain, drop_first_approval_stream=True)
     await proxy.start()
     recovery_phases: list[str] = []
@@ -772,7 +772,7 @@ async def _disconnect_scenario(config: LiveApprovalConfig) -> None:
             "approval disconnect missed recovery phases: "
             + ", ".join(sorted(required_phases.difference(recovery_phases)))
         )
-    if proxy.request_counts.get("/mind-attach", 0) < 1:
+    if proxy.request_counts.get("/v1/turns/attach", 0) < 1:
         raise AssertionError("approval disconnect did not attach after snapshot")
     next_terminal = await _verify_next_turn(
         config,
@@ -784,7 +784,7 @@ async def _disconnect_scenario(config: LiveApprovalConfig) -> None:
     )
     print(
         "PASS approval SSE disconnect: "
-        f"drops={proxy.stream_drops} attach={proxy.request_counts['/mind-attach']} "
+        f"drops={proxy.stream_drops} attach={proxy.request_counts['/v1/turns/attach']} "
         f"terminal={terminal.status}@{terminal.last_event_seq} "
         f"next=completed@{next_terminal.last_event_seq}"
     )
@@ -794,7 +794,7 @@ async def _duplicate_scenario(config: LiveApprovalConfig) -> None:
     """验证传输重复、语义重复和两类冲突均不覆盖首个决定。"""
     cid = new_cid("cid")
     sid = new_sid(cid, "sid")
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
     request = _approval_request(
         config,
         cid=cid,

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import contextlib
 import typing
@@ -46,7 +46,7 @@ async def stream_compact_events(
     last_event_seq = 0
     terminal: ContextCompactionEvent | None = None
     async with contextlib.aclosing(streaming(
-        service_endpoints.endpoint("/compact"),
+        service_endpoints.endpoint("/v1/sessions/compact"),
         headers=build_service_headers(),
         payload=payload,
         timeout=timeout,

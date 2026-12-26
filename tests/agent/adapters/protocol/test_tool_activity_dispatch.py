@@ -67,7 +67,7 @@ class _Handler:
 def _scope() -> dict[str, typing.Any]:
     """返回工具批次事件的固定 Turn scope。"""
     return {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_test",
         "sid": "sid_test",
         "turn_id": "turn_test",

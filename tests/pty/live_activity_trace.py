@@ -53,7 +53,7 @@ def main() -> None:
                 if (
                     options.replay_delay > 0
                     and not delayed
-                    and response.request.url.path == "/mind-attach"
+                    and response.request.url.path == "/v1/turns/attach"
                 ):
                     delayed.add("mind-attach")
                     await asyncio.sleep(options.replay_delay)
@@ -61,7 +61,7 @@ def main() -> None:
                 if (
                     not options.disconnect_stream_once
                     or disconnected
-                    or response.request.url.path != "/mind-chat"
+                    or response.request.url.path != "/v1/turns"
                     or not line.startswith("data:")
                 ):
                     continue

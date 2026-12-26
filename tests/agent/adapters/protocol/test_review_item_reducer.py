@@ -24,7 +24,7 @@ def _started(event_seq: int = 1) -> ReviewStartedEvent:
     workspace = ClientReviewWorkspace.create()
     return ReviewStartedEvent(
         type="review.started",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid=CID,
         sid=SID,
         turn_id=TURN_ID,
@@ -36,14 +36,14 @@ def _started(event_seq: int = 1) -> ReviewStartedEvent:
         status="in_progress",
         target=ReviewCustomTarget("Focus on lifecycle correctness."),
         workspace_revision=workspace.revision,
-        prompt_version="mind-review/1",
+        prompt_version="review/1",
     )
 
 
 def _completed(event_seq: int = 2) -> ReviewCompletedEvent:
     return ReviewCompletedEvent(
         type="review.completed",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid=CID,
         sid=SID,
         turn_id=TURN_ID,
@@ -97,7 +97,7 @@ def test_review_item_spans_provider_retry_attempts() -> None:
 
     reducer.apply(TurnRetryingEvent(
         type="turn.retrying",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid=CID,
         sid=SID,
         turn_id=TURN_ID,

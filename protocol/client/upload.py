@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import mimetypes
 import time
@@ -38,6 +38,7 @@ async def upload_file_stream(
         phase: str = "uploading"
     ) -> dict[str, typing.Any]:
 
+        """构造当前文件的上传进度事件。"""
         elapsed_sec = max(0.0, time.monotonic() - progress_started_at)
         speed = (float(current_uploaded_bytes) / elapsed_sec) if elapsed_sec > 0 else 0.0
 
@@ -60,6 +61,7 @@ async def upload_file_stream(
         name: str,
         value: str
     ) -> bytes:
+        """按表单边界编码普通字段。"""
         return (
             f"--{part_boundary}\r\n"
             f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
@@ -72,6 +74,7 @@ async def upload_file_stream(
         filename: str,
         content_type: str
     ) -> bytes:
+        """生成文件分段的表单头部。"""
         return (
             f"--{part_boundary}\r\n"
             f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
@@ -81,9 +84,11 @@ async def upload_file_stream(
     def multipart_closing(
         part_boundary: str
     ) -> bytes:
+        """生成多段表单的结束边界。"""
         return f"\r\n--{part_boundary}--\r\n".encode(config.CHARSET)
 
     async def body() -> typing.AsyncGenerator[bytes, None]:
+        """依次发送表单字段、文件块和结束边界。"""
         yield field_agent
         yield field_prefix
         yield field_file
@@ -143,7 +148,7 @@ async def upload_file_stream(
         )
 
     async with open_http_client(lambda: httpx.AsyncClient(timeout=timeout)) as client:
-        r = await client.post(service_endpoints.endpoint("/upload"), headers=headers, content=body())
+        r = await client.post(service_endpoints.endpoint("/v1/files"), headers=headers, content=body())
         r.raise_for_status()
 
         if progress_callback is not None:

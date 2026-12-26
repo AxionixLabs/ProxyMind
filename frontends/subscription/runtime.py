@@ -452,7 +452,7 @@ class AgentRuntime(object):
                                       since=self._interaction_started.get(message_id, time.time()), clear=clear)
         try:
             await context.client.send_json(context.connection, build_envelope(
-                "mind.interaction", context.runtime.session_id, cid=item.request.cid,
+                "task.interaction", context.runtime.session_id, cid=item.request.cid,
                 sid=item.request.sid, payload=payload,
             ))
         except Exception as error:

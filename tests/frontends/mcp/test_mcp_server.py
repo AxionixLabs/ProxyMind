@@ -126,7 +126,7 @@ def test_mcp_server_exposes_one_structured_tool(tmp_path) -> None:
 
     tools = server._tool_manager.list_tools()
 
-    assert [tool.name for tool in tools] == ["mind_exec"]
+    assert [tool.name for tool in tools] == ["agent_execute"]
     assert tools[0].parameters["required"] == ["prompt"]
     properties = tools[0].parameters["properties"]
     assert "mode" not in properties
@@ -703,10 +703,10 @@ async def test_mcp_stdio_handshake(
             ) as session:
                 initialized = await session.initialize()
                 tools = await session.list_tools()
-                result = await session.call_tool("mind_exec", {"prompt": ""})
+                result = await session.call_tool("agent_execute", {"prompt": ""})
 
     assert initialized.serverInfo.name == const.APP_DESC
-    assert [tool.name for tool in tools.tools] == ["mind_exec"]
+    assert [tool.name for tool in tools.tools] == ["agent_execute"]
     assert result.isError is False
     assert result.structuredContent is not None
     assert result.structuredContent["status"] == "failed"

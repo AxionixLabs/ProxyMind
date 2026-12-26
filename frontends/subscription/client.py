@@ -13,6 +13,12 @@ import websockets
 from websockets.asyncio.client import ClientConnection
 
 from metadata import const
+from protocol.schema.subscription import (
+    AgentOpenData,
+    AgentOpenResponse,
+    AgentResumeData,
+    AgentResumeResponse,
+)
 from protocol.transport import config
 from .wire import (
     build_envelope,
@@ -21,7 +27,7 @@ from .wire import (
 
 
 class AgentClient(object):
-    """`/agents` 协议使用的 HTTP + WS 订阅客户端。"""
+    """`/v1/agents` 协议使用的 HTTP + WS 订阅客户端。"""
 
     def __init__(
         self,
@@ -48,11 +54,9 @@ class AgentClient(object):
         method: str,
         path: str,
         *,
-        token_kind: typing.Literal["client", "admin"],
         json_body: typing.Any = None,
-        params: dict[str, typing.Any] | None = None
     ) -> dict[str, typing.Any]:
-        """用指定身份令牌发起 HTTP 请求，并统一返回 JSON 响应。"""
+        """使用仅限订阅端的令牌发起 HTTP 请求，并统一返回 JSON 响应。"""
         timeout = httpx.Timeout(
             connect=self.timeout_sec,
             read=max(30.0, self.timeout_sec),
@@ -60,12 +64,7 @@ class AgentClient(object):
             pool=self.timeout_sec,
         )
 
-        if token_kind == "client":
-            header_name = "X-Agent-Token"
-            token_value = config.AGENT_CLIENT_SECRET
-        else:
-            header_name = "X-Agent-Admin-Token"
-            token_value = config.AGENT_ADMIN_SECRET
+        token_value = config.agent_client_token()
 
         verify: str | bool = True
         if self.base_url.startswith("https://"):
@@ -77,11 +76,10 @@ class AgentClient(object):
                 method=method,
                 url=f"{self.base_url}{path}",
                 headers={
-                    header_name: token_value,
+                    "X-Agent-Token": token_value,
                     "Content-Type": "application/json",
                 },
                 json=json_body,
-                params=params
             )
 
         response.raise_for_status()
@@ -103,8 +101,8 @@ class AgentClient(object):
         platform: str,
         arch: str,
         hostname: str | None = None,
-    ) -> dict[str, typing.Any]:
-        """调用 `/agents/open` 创建新的订阅会话。"""
+    ) -> AgentOpenData:
+        """调用 `/v1/agents/open` 创建新的订阅会话。"""
         payload = {
             "device_id": device_id,
             "agent_id": agent_id,
@@ -113,9 +111,11 @@ class AgentClient(object):
             "arch": arch,
             "hostname": hostname or socket.gethostname(),
         }
-        return await self._request(
-            method="POST", path="/agents/open", token_kind="client", json_body=payload
-        )
+        response = await self._request(method="POST", path="/v1/agents/open", json_body=payload)
+        data = AgentOpenResponse.model_validate(response).data
+        if data.session.device_id != device_id or data.session.agent_id != agent_id:
+            raise ValueError("subscription identity mismatch")
+        return data
 
     async def resume_session(
         self,
@@ -123,74 +123,19 @@ class AgentClient(object):
         session_id: str,
         resume_token: str,
         last_acked_seq: int,
-        device_id: str | None = None,
-        agent_id: str | None = None,
-    ) -> dict[str, typing.Any]:
-        """调用 `/agents/resume` 恢复已存在的订阅会话。"""
-        payload: dict[str, typing.Any] = {
-            "session_id": session_id,
-            "resume_token": resume_token,
-            "last_acked_seq": last_acked_seq
-        }
-        if device_id:
-            payload["device_id"] = device_id
-        if agent_id:
-            payload["agent_id"] = agent_id
-
-        return await self._request(
-            method="POST", path="/agents/resume", token_kind="client", json_body=payload
+    ) -> AgentResumeData:
+        """用会话身份和已确认水位续订，禁止切换到其他会话。"""
+        response = await self._request(
+            method="POST", path="/v1/agents/resume",
+            json_body={"session_id": session_id, "resume_token": resume_token, "last_acked_seq": last_acked_seq},
         )
-
-    @staticmethod
-    def unwrap_data(payload: dict[str, typing.Any]) -> dict[str, typing.Any]:
-        """当服务端把协议体包在顶层 `data` 字段时，取出真实内容。"""
-        data = payload.get("data")
-        if isinstance(data, dict):
-            return data
-        return payload
-
-    @staticmethod
-    def build_selector(
-        selector: dict[str, typing.Any] | None = None,
-        *,
-        session_id: str | None = None,
-        agent_session_id: str | None = None,
-        agent_id: str | None = None,
-        device_id: str | None = None,
-        session_strategy: str | None = None,
-    ) -> dict[str, typing.Any]:
-        """构造管理面使用的 `selector` 负载。"""
-        merged = dict(selector or {})
-
-        if session_id:
-            merged["session_id"] = session_id
-        if agent_session_id:
-            merged["agent_session_id"] = agent_session_id
-        if agent_id:
-            merged["agent_id"] = agent_id
-        if device_id:
-            merged["device_id"] = device_id
-        if session_strategy:
-            merged["session_strategy"] = session_strategy
-
-        return merged
-
-    @classmethod
-    def build_selector_params(
-        cls,
-        selector: dict[str, typing.Any] | None = None,
-        **kwargs: typing.Any
-    ) -> dict[str, typing.Any]:
-        """把 `selector` 编码成 GET 查询参数。"""
-        merged = cls.build_selector(selector, **kwargs)
-        return {
-            f"selector.{key}": value
-            for key, value in merged.items()
-            if value not in (None, "")
-        }
+        data = AgentResumeResponse.model_validate(response).data
+        if data.session_id != session_id:
+            raise ValueError("resumed session identity mismatch")
+        return data
 
     def build_ws_url(self, *, session_id: str, ws_token: str, ws_base_url: str | None = None) -> str:
-        """拼出 `/agents/ws` 连接地址，并处理 HTTP/WS 协议前缀转换。"""
+        """拼出 `/v1/agents/ws` 连接地址，并处理 HTTP/WS 协议前缀转换。"""
         query = urlencode({"session_id": session_id, "ws_token": ws_token})
         source = (ws_base_url or self.base_url).rstrip("/")
 
@@ -200,10 +145,10 @@ class AgentClient(object):
         else:
             source = ensure_ws_base(source)
 
-        if source.endswith("/agents/ws"):
+        if source.endswith("/v1/agents/ws"):
             return f"{source}?{query}"
 
-        return f"{source}/agents/ws?{query}"
+        return f"{source}/v1/agents/ws?{query}"
 
     async def connect_ws(
         self,
@@ -305,7 +250,7 @@ class AgentClient(object):
         """回复服务端 `ping`，维持连接心跳。"""
         await self.send_json(connection, build_envelope("pong", session_id))
 
-    async def send_mind_received(
+    async def send_task_received(
         self,
         connection: ClientConnection,
         *,
@@ -316,11 +261,11 @@ class AgentClient(object):
         acked_message_id: str,
         disposition: typing.Literal["queued", "auto_run"]
     ) -> None:
-        """发送 `mind.received`，确认已收到指定 `mind.forward`。"""
+        """发送 `task.received`，确认已收到指定 `task.dispatch`。"""
         await self.send_json(
             connection,
             build_envelope(
-                message_type="mind.received",
+                message_type="task.received",
                 session_id=session_id,
                 cid=cid,
                 sid=sid,
@@ -332,7 +277,7 @@ class AgentClient(object):
             )
         )
 
-    async def send_mind_started(
+    async def send_task_started(
         self,
         connection: ClientConnection,
         *,
@@ -341,11 +286,11 @@ class AgentClient(object):
         sid: str,
         call_id: str
     ) -> None:
-        """发送 `mind.started`，告知服务端本地已开始执行任务。"""
+        """发送 `task.started`，告知服务端本地已开始执行任务。"""
         await self.send_json(
             connection,
             build_envelope(
-                message_type="mind.started",
+                message_type="task.started",
                 session_id=session_id,
                 cid=cid,
                 sid=sid,
@@ -353,7 +298,7 @@ class AgentClient(object):
             )
         )
 
-    async def send_mind_completed(
+    async def send_task_completed(
         self,
         connection: ClientConnection,
         *,
@@ -362,11 +307,11 @@ class AgentClient(object):
         sid: str,
         call_id: str
     ) -> None:
-        """发送 `mind.completed`，告知服务端本地已完成任务。"""
+        """发送 `task.completed`，告知服务端本地已完成任务。"""
         await self.send_json(
             connection,
             build_envelope(
-                message_type="mind.completed",
+                message_type="task.completed",
                 session_id=session_id,
                 cid=cid,
                 sid=sid,
@@ -374,7 +319,7 @@ class AgentClient(object):
             )
         )
 
-    async def send_mind_failed(
+    async def send_task_failed(
         self,
         connection: ClientConnection,
         *,
@@ -385,11 +330,11 @@ class AgentClient(object):
         error_type: str,
         error_message: str
     ) -> None:
-        """发送 `mind.failed`，告知服务端本地任务失败。"""
+        """发送 `task.failed`，告知服务端本地任务失败。"""
         await self.send_json(
             connection,
             build_envelope(
-                message_type="mind.failed",
+                message_type="task.failed",
                 session_id=session_id,
                 cid=cid,
                 sid=sid,
@@ -403,7 +348,7 @@ class AgentClient(object):
             )
         )
 
-    async def send_mind_cancelled(
+    async def send_task_cancelled(
         self,
         connection: ClientConnection,
         *,
@@ -417,11 +362,11 @@ class AgentClient(object):
             "client_shutdown"
         ]
     ) -> None:
-        """发送 `mind.cancelled`，告知服务端任务已被本地取消。"""
+        """发送 `task.cancelled`，告知服务端任务已被本地取消。"""
         await self.send_json(
             connection,
             build_envelope(
-                message_type="mind.cancelled",
+                message_type="task.cancelled",
                 session_id=session_id,
                 cid=cid,
                 sid=sid,
@@ -430,92 +375,6 @@ class AgentClient(object):
                     "reason": reason
                 }
             )
-        )
-
-    async def get_status(
-        self,
-        *,
-        selector: dict[str, typing.Any] | None = None,
-        session_id: str | None = None,
-        agent_session_id: str | None = None,
-        agent_id: str | None = None,
-        device_id: str | None = None,
-        session_strategy: str | None = None
-    ) -> dict[str, typing.Any]:
-        """调用 `/agents/status` 查询指定会话状态。"""
-        return await self._request(
-            method="GET",
-            path="/agents/status",
-            token_kind="admin",
-            params=self.build_selector_params(
-                selector,
-                session_id=session_id,
-                agent_session_id=agent_session_id,
-                agent_id=agent_id,
-                device_id=device_id,
-                session_strategy=session_strategy,
-            )
-        )
-
-    async def list_sessions(
-        self,
-        *,
-        selector: dict[str, typing.Any] | None = None,
-        session_id: str | None = None,
-        agent_session_id: str | None = None,
-        agent_id: str | None = None,
-        device_id: str | None = None,
-        session_strategy: str | None = None
-    ) -> dict[str, typing.Any]:
-        """调用 `/agents/sessions` 查询会话列表。"""
-        return await self._request(
-            method="GET",
-            path="/agents/sessions",
-            token_kind="admin",
-            params=self.build_selector_params(
-                selector,
-                session_id=session_id,
-                agent_session_id=agent_session_id,
-                agent_id=agent_id,
-                device_id=device_id,
-                session_strategy=session_strategy,
-            )
-        )
-
-    async def close_session(
-        self,
-        *,
-        selector: dict[str, typing.Any] | None = None,
-        session_id: str | None = None,
-        agent_session_id: str | None = None,
-        agent_id: str | None = None,
-        device_id: str | None = None,
-        session_strategy: str | None = None,
-        reason: str | None = None,
-        force: bool | None = None
-    ) -> dict[str, typing.Any]:
-        """调用 `/agents/close` 关闭指定会话。"""
-        payload: dict[str, typing.Any] = {
-            "selector": self.build_selector(
-                selector,
-                session_id=session_id,
-                agent_session_id=agent_session_id,
-                agent_id=agent_id,
-                device_id=device_id,
-                session_strategy=session_strategy,
-            )
-        }
-
-        if reason:
-            payload["reason"] = reason
-        if force is not None:
-            payload["force"] = force
-
-        return await self._request(
-            method="POST",
-            path="/agents/close",
-            token_kind="admin",
-            json_body=payload
         )
 
 

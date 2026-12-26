@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import hashlib
 import json
@@ -848,7 +848,7 @@ def parse_review_execution(value: JsonValue) -> ReviewExecutionOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class MindReviewRequest:
+class ReviewRequest:
     """描述启动可靠代码审查 Turn 的冻结请求。"""
 
     request_id: str
@@ -884,7 +884,7 @@ class MindReviewRequest:
         object.__setattr__(self, "sid", normalized_sid)
 
     def request_payload(self) -> JsonObject:
-        """返回服务端 `/mind-review` 使用的严格请求对象。"""
+        """返回服务端 `/v1/reviews` 使用的严格请求对象。"""
         return {
             "request_id": self.request_id,
             "cid": self.cid,
@@ -932,9 +932,9 @@ class MindReviewRequest:
         return canonical_review_digest(payload)
 
 
-def parse_mind_review_request(value: JsonValue) -> MindReviewRequest:
+def parse_review_request(value: JsonValue) -> ReviewRequest:
     """严格解析已持久化的 Review 请求。"""
-    payload = _mapping(value, "mind review request")
+    payload = _mapping(value, "review request")
     _exact_fields(
         payload,
         frozenset({
@@ -948,7 +948,7 @@ def parse_mind_review_request(value: JsonValue) -> MindReviewRequest:
             "execution",
             "session_mode",
         }),
-        "mind review request",
+        "review request",
     )
     request_id = payload["request_id"]
     cid = payload["cid"]
@@ -957,12 +957,12 @@ def parse_mind_review_request(value: JsonValue) -> MindReviewRequest:
     delivery = payload["delivery"]
     session_mode = payload["session_mode"]
     if not all(isinstance(item, str) for item in (request_id, cid, sid, turn_id)):
-        raise TypeError("mind review request identity fields must be text")
+        raise TypeError("review request identity fields must be text")
     if delivery not in {"inline", "detached"}:
         raise ValueError("review delivery is invalid")
     if session_mode != "create" and session_mode != "existing":
         raise ValueError("review session mode is invalid")
-    return MindReviewRequest(
+    return ReviewRequest(
         request_id=request_id,
         cid=cid,
         sid=sid,
@@ -984,7 +984,7 @@ class ReviewSession:
 
 
 @dataclass(frozen=True, slots=True)
-class MindReviewReceipt:
+class ReviewReceipt:
     """描述 Review 命令完成持久登记后的回执。"""
 
     request_id: str
@@ -996,13 +996,13 @@ class MindReviewReceipt:
     delivery: ReviewDelivery
 
 
-def parse_review_response(value: JsonValue) -> MindReviewReceipt:
-    """严格解析 `/mind-review` 的成功响应。"""
-    payload = _mapping(value, "mind review response")
-    _exact_fields(payload, frozenset({"ok", "data"}), "mind review response")
+def parse_review_response(value: JsonValue) -> ReviewReceipt:
+    """严格解析 `/v1/reviews` 的成功响应。"""
+    payload = _mapping(value, "review response")
+    _exact_fields(payload, frozenset({"ok", "data"}), "review response")
     if payload["ok"] is not True:
-        raise ValueError("mind review response ok must be true")
-    data = _mapping(payload["data"], "mind review response data")
+        raise ValueError("review response ok must be true")
+    data = _mapping(payload["data"], "review response data")
     _exact_fields(
         data,
         frozenset({
@@ -1014,7 +1014,7 @@ def parse_review_response(value: JsonValue) -> MindReviewReceipt:
             "review_session",
             "delivery",
         }),
-        "mind review response data",
+        "review response data",
     )
     session = _mapping(data["review_session"], "review session")
     _exact_fields(session, frozenset({"cid", "sid"}), "review session")
@@ -1023,7 +1023,7 @@ def parse_review_response(value: JsonValue) -> MindReviewReceipt:
         for name in ("request_id", "status", "cid", "sid", "turn_id", "delivery")
     }
     if not all(isinstance(item, str) for item in text_fields.values()):
-        raise TypeError("mind review response fields must be text")
+        raise TypeError("review response fields must be text")
     review_cid = session["cid"]
     review_sid = session["sid"]
     if not isinstance(review_cid, str) or not isinstance(review_sid, str):
@@ -1031,9 +1031,9 @@ def parse_review_response(value: JsonValue) -> MindReviewReceipt:
     status = text_fields["status"]
     delivery = text_fields["delivery"]
     if status not in {"accepted", "idempotent"}:
-        raise ValueError("mind review response status is invalid")
+        raise ValueError("review response status is invalid")
     if delivery not in {"inline", "detached"}:
-        raise ValueError("mind review response delivery is invalid")
+        raise ValueError("review response delivery is invalid")
     request_id = normalize_request_id(text_fields["request_id"])
     turn_id = normalize_turn_id(text_fields["turn_id"])
     cid = text_fields["cid"].strip()
@@ -1044,8 +1044,8 @@ def parse_review_response(value: JsonValue) -> MindReviewReceipt:
         normalized_review_cid,
         normalized_review_sid,
     ):
-        raise ValueError("mind review response contains invalid session identity")
-    return MindReviewReceipt(
+        raise ValueError("review response contains invalid session identity")
+    return ReviewReceipt(
         request_id=request_id,
         status=status,
         cid=cid,

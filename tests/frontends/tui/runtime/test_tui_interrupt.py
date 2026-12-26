@@ -62,15 +62,11 @@ async def _wait_for_input_text(runtime: TuiRuntime, text: str) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 1.0
 
-    while loop.time() < deadline:
-        if runtime.screen.input.buffer.text == text:
-            return None
-        await asyncio.sleep(0.001)
-
-    raise AssertionError(
-        "input text did not become "
-        f"{text!r}: {runtime.screen.input.buffer.text!r}"
-    )
+    while (current := runtime.screen.input.buffer.text) != text:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise AssertionError(f"input text did not become {text!r}: {current!r}")
+        await asyncio.sleep(min(remaining, 0.001))
 
 
 def test_interrupt_state_consumes_exit_requests() -> None:

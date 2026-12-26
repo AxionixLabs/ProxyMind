@@ -8,7 +8,7 @@ import pytest
 
 from agent.adapters.protocol import client as review_adapter
 from agent.adapters.protocol.client import (
-    MindChatProtocolClient,
+    RuntimeProtocolClient,
     ProtocolEventCursorStore,
 )
 from agent.ports import (
@@ -23,8 +23,8 @@ from protocol.client.review import (
 )
 from protocol.schema.review import (
     ClientReviewWorkspace,
-    MindReviewReceipt,
-    MindReviewRequest,
+    ReviewReceipt,
+    ReviewRequest,
     ReviewCustomTarget,
     ReviewExecutionOptions,
     ReviewOutput,
@@ -83,9 +83,9 @@ class _ReviewWireStream:
         self.recovery_probe_requested = True
 
 
-def _wire_request(*, patch: str = "") -> MindReviewRequest:
+def _wire_request(*, patch: str = "") -> ReviewRequest:
     """构造可由客户端持久化的 inline Review 请求。"""
-    return MindReviewRequest(
+    return ReviewRequest(
         session_mode="existing",
         request_id=REQUEST_ID,
         cid=CID,
@@ -111,7 +111,7 @@ def _stream_request(*, patch: str = "") -> ReviewStreamRequest:
 def _submission(events: tuple) -> ReviewSubmission:
     """构造已确认登记的 Review 回执和观察流。"""
     return ReviewSubmission(
-        receipt=MindReviewReceipt(
+        receipt=ReviewReceipt(
             request_id=REQUEST_ID,
             status="accepted",
             cid=CID,
@@ -130,7 +130,7 @@ def _events(*, include_turn_terminal: bool = True) -> tuple:
     events = (
         ReviewStartedEvent(
             type="review.started",
-            proto="mind.chat",
+            proto="runtime.v1",
             cid=CID,
             sid=SID,
             turn_id=TURN_ID,
@@ -142,11 +142,11 @@ def _events(*, include_turn_terminal: bool = True) -> tuple:
             status="in_progress",
             target=request.target,
             workspace_revision=request.workspace.revision,
-            prompt_version="mind-review/1",
+            prompt_version="review/1",
         ),
         ReviewCompletedEvent(
             type="review.completed",
-            proto="mind.chat",
+            proto="runtime.v1",
             cid=CID,
             sid=SID,
             turn_id=TURN_ID,
@@ -169,7 +169,7 @@ def _events(*, include_turn_terminal: bool = True) -> tuple:
     return events + (
         TurnCompletedEvent(
             type="turn.completed",
-            proto="mind.chat",
+            proto="runtime.v1",
             cid=CID,
             sid=SID,
             turn_id=TURN_ID,
@@ -190,7 +190,7 @@ async def test_review_capability_submits_then_validates_terminal_stream(
     submit = AsyncMock(return_value=_submission(_events()))
     monkeypatch.setattr(review_adapter, "_submit_review", submit)
     cursors = ProtocolEventCursorStore()
-    client = MindChatProtocolClient(cursors)
+    client = RuntimeProtocolClient(cursors)
 
     stream = await client.review(local_request)
     delivered = [event async for event in stream]
@@ -219,7 +219,7 @@ async def test_review_observation_replays_without_resubmitting(
     submit = AsyncMock()
     monkeypatch.setattr(review_adapter, "_observe_turn", observe)
     monkeypatch.setattr(review_adapter, "_submit_review", submit)
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
 
     stream = client.observe_review(
         local_request,
@@ -260,7 +260,7 @@ async def test_review_capability_submits_empty_workspace_with_read_only_tools(
     monkeypatch.setattr(review_adapter, "_submit_review", submit)
     request = _stream_request()
 
-    stream = await MindChatProtocolClient().review(request)
+    stream = await RuntimeProtocolClient().review(request)
     delivered = [event async for event in stream]
 
     assert delivered[-1].type == "turn.completed"
@@ -283,7 +283,7 @@ async def test_review_capability_maps_unknown_submission_to_recovery(
     )
 
     with pytest.raises(ModelCapabilityError) as raised:
-        await MindChatProtocolClient().review(
+        await RuntimeProtocolClient().review(
             _stream_request()
         )
 
@@ -306,7 +306,7 @@ async def test_review_stream_eof_before_turn_terminal_requires_recovery(
         )),
     )
     cursors = ProtocolEventCursorStore()
-    stream = await MindChatProtocolClient(cursors).review(request)
+    stream = await RuntimeProtocolClient(cursors).review(request)
 
     with pytest.raises(ModelCapabilityError) as raised:
         _ = [event async for event in stream]
@@ -325,7 +325,7 @@ async def test_review_stream_rejects_conflicting_turn_terminal(
     events = list(_events())
     events[-1] = TurnCompletedEvent(
         type="turn.completed",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid=CID,
         sid=SID,
         turn_id=TURN_ID,
@@ -341,7 +341,7 @@ async def test_review_stream_rejects_conflicting_turn_terminal(
         AsyncMock(return_value=_submission(tuple(events))),
     )
     cursors = ProtocolEventCursorStore()
-    stream = await MindChatProtocolClient(cursors).review(
+    stream = await RuntimeProtocolClient(cursors).review(
         _stream_request()
     )
 
@@ -362,7 +362,7 @@ async def test_review_stream_rejects_a_second_terminal_from_interrupt_race(
     started = _events()[0]
     cancelled = ReviewCancelledEvent(
         type="review.cancelled",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid=CID,
         sid=SID,
         turn_id=TURN_ID,
@@ -376,7 +376,7 @@ async def test_review_stream_rejects_a_second_terminal_from_interrupt_race(
     )
     duplicate = ReviewCancelledEvent(
         type="review.cancelled",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid=CID,
         sid=SID,
         turn_id=TURN_ID,
@@ -394,7 +394,7 @@ async def test_review_stream_rejects_a_second_terminal_from_interrupt_race(
         AsyncMock(return_value=_submission((started, cancelled, duplicate))),
     )
     cursors = ProtocolEventCursorStore()
-    stream = await MindChatProtocolClient(cursors).review(request)
+    stream = await RuntimeProtocolClient(cursors).review(request)
 
     with pytest.raises(ModelCapabilityError) as raised:
         _ = [event async for event in stream]
@@ -425,7 +425,7 @@ async def test_review_interrupt_probes_active_observation(monkeypatch) -> None:
         client_message_id=None,
     ))
     monkeypatch.setattr(review_adapter, "_interrupt_turn", interrupt)
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
     stream = await client.review(
         _stream_request()
     )

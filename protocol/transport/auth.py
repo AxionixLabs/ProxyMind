@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import base64
 import hashlib
@@ -70,7 +70,7 @@ def build_service_headers() -> dict[str, str]:
     )
     signing_input = f"{header_part}.{payload_part}".encode()
     signature = hmac.new(
-        config.SHARED_SECRET.encode(),
+        config.service_secret().encode(),
         signing_input,
         hashlib.sha256,
     ).digest()

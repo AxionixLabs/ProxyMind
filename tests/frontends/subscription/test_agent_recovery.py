@@ -24,7 +24,7 @@ def session_runtime():
 
 
 def http_error(status, code):
-    request = httpx.Request("POST", "https://example.test/agents/resume")
+    request = httpx.Request("POST", "https://example.test/v1/agents/resume")
     response = httpx.Response(status, request=request, json={"details": {"code": code}})
     return httpx.HTTPStatusError("request failed", request=request, response=response)
 
@@ -85,12 +85,16 @@ async def test_missing_resume_token_opens_a_fresh_session():
 @pytest.mark.anyio
 async def test_resume_adopts_both_new_tokens_and_preserves_confirmation_state():
     old = session_runtime()
-    client = Mock(spec=AgentClient)
-    client.unwrap_data.side_effect = AgentClient.unwrap_data
-    client.resume_session = AsyncMock(return_value={"data": {
+    client = AgentClient(base_url="https://example.test")
+    data = {
         "resumable": True, "session_id": "session-1", "ws_token": "new-ws",
-        "resume_token": "new-resume", "ws_url": "wss://example.test/agents/ws",
-    }})
+        "resume_token": "new-resume", "ws_url": "wss://example.test/v1/agents/ws",
+        "next_seq": 8, "replay_from_seq": 8, "replay_to_seq": 8,
+        "credential": {"token": "refreshed-key", "credential_type": "api_key",
+                       "public_id": "agentpub_test", "scopes": ["agent.invoke"]},
+        "web_url": "https://example.test/chat",
+    }
+    client._request = AsyncMock(return_value={"ok": True, "data": data})
     connection = connection_for(client)
     connection.open_session_runtime = AsyncMock()
 
@@ -98,8 +102,18 @@ async def test_resume_adopts_both_new_tokens_and_preserves_confirmation_state():
     assert (recovered.ws_token, recovered.resume_token) == ("new-ws", "new-resume")
     assert recovered.session_id == old.session_id
     assert recovered.last_acked_seq == 7
+    assert recovered.resume_pending
     assert recovered.forwarded_message_ids is old.forwarded_message_ids
-    assert recovered.credential == old.credential
+    assert recovered.credential == "refreshed-key"
+    client._request.assert_awaited_once_with(
+        method="POST", path="/v1/agents/resume",
+        json_body={"session_id": "session-1", "resume_token": "old-resume", "last_acked_seq": 7},
+    )
+    with pytest.raises(ValueError, match="identity mismatch"):
+        await client.resume_session(session_id="other", resume_token="token", last_acked_seq=7)
+    data["resumable"] = "false"
+    with pytest.raises(ValueError, match="resumable"):
+        await client.resume_session(session_id="session-1", resume_token="token", last_acked_seq=7)
     assert old.ws_token is None
     connection.open_session_runtime.assert_not_awaited()
 

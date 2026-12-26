@@ -301,7 +301,7 @@ def main() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    url = f"http://127.0.0.1:{server.server_port}/session/delete"
+    url = f"http://127.0.0.1:{server.server_port}/v1/sessions/delete"
     try:
         evidence = asyncio.run(_accept(url, state))
     finally:

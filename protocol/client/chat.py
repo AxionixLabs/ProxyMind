@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import contextlib
@@ -188,7 +188,7 @@ class TurnEventStream(object):
             raise ValueError("turn status is missing terminal snapshot")
         return {
             "type": terminal.type,
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "cid": attach_target["cid"],
             "sid": attach_target["sid"],
             "turn_id": terminal.turn_id,
@@ -220,7 +220,7 @@ class TurnEventStream(object):
         if attach_target is None:
             raise ValueError("turn stream is missing recovery coordinates")
         if (
-            event.proto != "mind.chat"
+            event.proto != "runtime.v1"
             or event.cid != attach_target["cid"]
             or event.sid != attach_target["sid"]
             or (
@@ -273,7 +273,7 @@ class TurnEventStream(object):
             raise RuntimeError("chat payload is unavailable")
 
         return streaming(
-            service_endpoints.endpoint("/mind-chat"),
+            service_endpoints.endpoint("/v1/turns"),
             build_service_headers(),
             payload,
             self._timeout,
@@ -284,7 +284,7 @@ class TurnEventStream(object):
         payload: JsonObject = dict(self._required_attach_target())
         payload["after_seq"] = self.last_event_seq
         return streaming(
-            service_endpoints.endpoint("/mind-attach"),
+            service_endpoints.endpoint("/v1/turns/attach"),
             build_service_headers(),
             payload,
             self._timeout,

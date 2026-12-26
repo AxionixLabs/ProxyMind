@@ -31,7 +31,7 @@ def test_review_status_title_and_interrupt_keep_codex_layout_order() -> None:
     )
     title_event = SessionTitleUpdatedEvent(
         type="session.title.updated",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid="cid_review",
         sid="sid_review",
         turn_id="turn_review",

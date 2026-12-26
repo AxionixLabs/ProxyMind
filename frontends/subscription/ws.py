@@ -70,9 +70,15 @@ class AgentWsProtocolError(RuntimeError):
 
 
 def extract_message_seq(message: dict[str, typing.Any]) -> int | None:
-    """读取服务端消息序号。"""
+    """只允许持久任务携带正整数序号，临时控制帧不得推进恢复水位。"""
     seq = message.get("seq")
-    return seq if isinstance(seq, int) else None
+    if message.get("type") in ("task.dispatch", "task.control"):
+        if type(seq) is not int or not 0 < seq < 2**63:
+            raise AgentWsProtocolError("AGENT_WS_INVALID_SEQUENCE", "invalid task sequence")
+        return seq
+    if seq is not None:
+        raise AgentWsProtocolError("AGENT_WS_INVALID_SEQUENCE", "unexpected transient sequence")
+    return None
 
 
 def update_last_acked_seq(runtime: AgentSessionRuntime, seq: int | None) -> None:
@@ -178,7 +184,7 @@ def parse_forward_request(
     if not session_id or session_id != runtime.session_id:
         raise AgentWsProtocolError(
             "AGENT_WS_SESSION_MISMATCH",
-            f"mind.forward session_id mismatch expected={runtime.session_id} actual={session_id or '-'}",
+            f"task.dispatch session_id mismatch expected={runtime.session_id} actual={session_id or '-'}",
             action="reopen"
         )
     if not call_id:
@@ -237,6 +243,9 @@ async def handle_server_message(
 
         runtime.ready_received = True
 
+        if runtime.resume_pending:
+            live_status.update("Restoring Subscription", "Waiting for task replay")
+            return None
         if on_ready is not None:
             on_ready()
 
@@ -256,34 +265,51 @@ async def handle_server_message(
         return current_seq
 
     if message_type == "replay.batch":
-        payload_raw = message.get("payload")
-        payload = payload_raw if isinstance(payload_raw, dict) else {}
-        messages_raw = payload.get("messages")
-        replayed = messages_raw if isinstance(messages_raw, list) else []
+        payload = message.get("payload")
+        if (not runtime.resume_pending or message.get("session_id") != runtime.session_id
+                or not isinstance(payload, dict)):
+            raise AgentWsProtocolError("AGENT_WS_INVALID_REPLAY", "unexpected replay batch")
+        replayed = payload.get("messages")
+        start = runtime.last_acked_seq + 1
+        if (not isinstance(replayed, list) or len(replayed) > 500
+                or runtime.replay_next_seq != start + len(replayed)
+                or type(payload.get("from_seq")) is not int or payload["from_seq"] != start
+                or type(payload.get("to_seq")) is not int or payload["to_seq"] != start + max(0, len(replayed) - 1)):
+            raise AgentWsProtocolError("AGENT_WS_INVALID_REPLAY", "invalid replay bounds")
+        for seq, item in enumerate(replayed, start):
+            if (not isinstance(item, dict) or item.get("session_id") != runtime.session_id
+                    or extract_message_seq(item) != seq):
+                raise AgentWsProtocolError("AGENT_WS_INVALID_REPLAY", "discontinuous replay")
 
         live_status.update(
             "Replaying History", f"replay.batch × {len(replayed)}"
         )
         observe("agent.ws.replay", count=len(replayed))
-        handled_seq = current_seq
+        handled_seq = None
         for replay_message in replayed:
-            if isinstance(replay_message, dict):
-                replay_seq = await handle_server_message(
-                    host,
-                    client,
-                    connection,
-                    runtime,
-                    replay_message,
-                    live_status,
-                    forward_handler,
-                    on_ready=on_ready,
-                    on_ack=on_ack,
-                )
-                if isinstance(replay_seq, int):
-                    handled_seq = replay_seq if handled_seq is None else max(handled_seq, replay_seq)
+            handled_seq = await handle_server_message(
+                host, client, connection, runtime, replay_message, live_status,
+                forward_handler, on_ready=on_ready, on_ack=on_ack,
+            )
+        runtime.resume_pending = False
+        runtime.replay_next_seq = None
+        live_status.update("Subscription Online", "Task replay complete")
+        if on_ready is not None:
+            on_ready()
         return handled_seq
 
     if message_type == "resume.result":
+        payload = message.get("payload")
+        start = runtime.last_acked_seq + 1
+        if (not runtime.resume_pending or not runtime.ready_received or runtime.replay_next_seq is not None
+                or message.get("session_id") != runtime.session_id or not isinstance(payload, dict)
+                or payload.get("resumable") is not True
+                or type(payload.get("next_seq")) is not int or not start <= payload["next_seq"] <= start + 500
+                or type(payload.get("replay_from_seq")) is not int or payload["replay_from_seq"] != start
+                or type(payload.get("replay_to_seq")) is not int
+                or payload["replay_to_seq"] != max(start, payload["next_seq"] - 1)):
+            raise AgentWsProtocolError("AGENT_WS_INVALID_REPLAY", "inconsistent resume result")
+        runtime.replay_next_seq = payload["next_seq"]
         live_status.update(
             "Resume Confirmed", "Server accepted resume, waiting for replay"
         )
@@ -304,10 +330,10 @@ async def handle_server_message(
         )
         raise AgentWsProtocolError(code, message_text, action="reopen")
 
-    if message_type == "mind.forward":
+    if message_type == "task.dispatch":
         request = parse_forward_request(runtime, message)
         if request is None:
-            return current_seq
+            raise AgentWsProtocolError("AGENT_WS_INVALID_DISPATCH", "invalid task dispatch")
 
         if forward_handler is None:
             raise RuntimeError("agent forward handler is required")
@@ -321,9 +347,10 @@ async def handle_server_message(
         )
         return current_seq
 
-    if message_type == "mind.control":
-        if forward_handler is not None and message.get("session_id") == runtime.session_id:
-            await forward_handler.handle_control(message)
+    if message_type == "task.control":
+        if forward_handler is None or message.get("session_id") != runtime.session_id:
+            raise AgentWsProtocolError("AGENT_WS_INVALID_CONTROL", "unbound task control")
+        await forward_handler.handle_control(message)
         return current_seq
 
     if message_type == "ack":
@@ -443,7 +470,7 @@ async def connect_once(
         if on_connected is not None:
             on_connected(client, connection, runtime, live_status)
 
-        if runtime.last_acked_seq > 0:
+        if runtime.resume_pending:
             live_status.update(
                 "Resuming Session", f"Sending resume · seq={runtime.last_acked_seq}"
             )
@@ -461,7 +488,7 @@ async def connect_once(
             observe(
                 "agent.ws.resume.skipped",
                 session_id=runtime.session_id,
-                reason="no_acked_sequence",
+                reason="new_subscription",
             )
 
         ready_deadline = (
@@ -506,6 +533,9 @@ async def connect_once(
                 call_id=payload.get("call_id"),
             )
 
+            seq = extract_message_seq(message)
+            if seq is not None and (runtime.resume_pending or seq != runtime.last_acked_seq + 1):
+                raise AgentWsProtocolError("AGENT_WS_SEQUENCE_GAP", "live task outside the current window")
             handled_seq = await handle_server_message(
                 host,
                 client,
@@ -520,7 +550,7 @@ async def connect_once(
 
             update_last_acked_seq(runtime, handled_seq)
 
-            if connection_ready.is_set():
+            if connection_ready.is_set() and not runtime.resume_pending:
                 ready_deadline = None
 
 

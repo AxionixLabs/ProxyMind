@@ -506,7 +506,7 @@ class TurnObservationCapability(typing.Protocol):
 
 @typing.runtime_checkable
 class ProtocolCommandClient(typing.Protocol):
-    """提供 mind.chat 控制命令、工具结果和审批命令的传输端口。
+    """提供 runtime.v1 控制命令、工具结果和审批命令的传输端口。
 
     实现方负责校验并提交稳定的 Session/Turn/Call 身份；前端和运行流只依赖该
     端口，不直接导入 HTTP 请求模块或拼接协议载荷。命令结果必须保持幂等，未知

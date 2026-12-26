@@ -1,11 +1,11 @@
 {
   "operations": {
-    "add": ["POST", "/queue"],
-    "list": ["GET", "/queue"],
-    "update": ["PATCH", "/queue/{submission_id}"],
-    "delete": ["DELETE", "/queue/{submission_id}"],
-    "reorder": ["POST", "/queue/reorder"],
-    "start": ["POST", "/queue/start"]
+    "add": ["POST", "/v1/queues"],
+    "list": ["GET", "/v1/queues"],
+    "update": ["PATCH", "/v1/queues/{submission_id}"],
+    "delete": ["DELETE", "/v1/queues/{submission_id}"],
+    "reorder": ["POST", "/v1/queues/reorder"],
+    "start": ["POST", "/v1/queues/start"]
   },
   "item": {
     "queue_seq": 1,

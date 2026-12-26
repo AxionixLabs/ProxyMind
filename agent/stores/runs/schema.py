@@ -8,7 +8,7 @@ from agent.stores.sessions.retirement import (
     key_guard_sql,
 )
 
-RUN_STORE_SCHEMA_VERSION: typing.Final = 4
+RUN_STORE_SCHEMA_VERSION: typing.Final = 5
 RUN_SNAPSHOT_VERSION: typing.Final = 1
 
 RUN_STORE_SCHEMA_SQL = """

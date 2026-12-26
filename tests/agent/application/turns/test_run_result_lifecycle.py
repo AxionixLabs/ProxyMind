@@ -143,7 +143,7 @@ def parse_stream_event(payload):
     """为运行流测试补齐当前持久事件 envelope。"""
     current = dict(payload)
     if str(current.get("type") or "") != "ping":
-        current.setdefault("proto", "mind.chat")
+        current.setdefault("proto", "runtime.v1")
         current.setdefault("cid", "cid_test")
         current.setdefault("sid", "sid_test")
         current.setdefault("turn_id", "turn_test")
@@ -1621,7 +1621,7 @@ async def test_stream_preserves_reconciliation_required_without_normal_failure(
     monkeypatch,
 ) -> None:
     result, host = await _run_stream(monkeypatch, [{
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "type": "turn.reconciliation_required",
         "turn_id": "turn_test",
         "presentation_epoch": 1,
@@ -1670,7 +1670,7 @@ async def test_stream_auto_reconciles_known_effect_and_completes_new_attempt(
 
     result, host = await _run_stream(monkeypatch, [
         {
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "type": "turn.reconciliation_required",
             "turn_id": "turn_test",
             "presentation_epoch": 1,
@@ -1678,20 +1678,20 @@ async def test_stream_auto_reconciles_known_effect_and_completes_new_attempt(
             "error": "effect ledger commit result is unknown",
         },
         {
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "type": "presentation.superseded",
             "turn_id": "turn_test",
             "presentation_epoch": 2,
             "superseded_epoch": 1,
         },
         {
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "type": "turn.started",
             "turn_id": "turn_test",
             "presentation_epoch": 2,
         },
         {
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "type": "text.delta",
             "turn_id": "turn_test",
             "presentation_epoch": 2,
@@ -1699,14 +1699,14 @@ async def test_stream_auto_reconciles_known_effect_and_completes_new_attempt(
             "text": "recovered answer",
         },
         {
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "type": "text.done",
             "turn_id": "turn_test",
             "presentation_epoch": 2,
             "segment_id": "attempt-2:assistant:1",
         },
         {
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "type": "turn.completed",
             "turn_id": "turn_test",
             "presentation_epoch": 2,

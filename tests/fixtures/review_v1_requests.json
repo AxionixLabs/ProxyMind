@@ -1,5 +1,5 @@
 {
-  "protocol": "mind-review/1",
+  "protocol": "review/1",
   "cases": [
     {
       "name": "uncommitted_empty_workspace",

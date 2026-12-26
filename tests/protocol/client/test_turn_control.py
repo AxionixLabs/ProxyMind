@@ -30,7 +30,7 @@ async def test_turn_status_returns_validated_authoritative_snapshot(
             "created_at": 10.0,
             "updated_at": 12.5,
         },
-        request=httpx.Request("GET", "https://example.com/turn/status"),
+        request=httpx.Request("GET", "https://example.com/v1/turns/status"),
     )
 
     class ClientStub:
@@ -72,7 +72,7 @@ async def test_turn_status_returns_validated_authoritative_snapshot(
     assert snapshot.last_event_seq == 17
     assert captured == {
         "timeout": 4.0,
-        "url": "https://example.com/turn/status",
+        "url": "https://example.com/v1/turns/status",
         "params": {
             "cid": "cid_1",
             "sid": "sid_1",
@@ -86,7 +86,7 @@ async def test_turn_status_returns_validated_authoritative_snapshot(
 async def test_turn_status_preserves_http_status_code(monkeypatch) -> None:
     response = httpx.Response(
         404,
-        request=httpx.Request("GET", "https://example.com/turn/status"),
+        request=httpx.Request("GET", "https://example.com/v1/turns/status"),
     )
 
     class ClientStub:
@@ -132,7 +132,7 @@ async def test_turn_status_rejects_missing_terminal_snapshot(monkeypatch) -> Non
             "created_at": 10.0,
             "updated_at": 12.5,
         },
-        request=httpx.Request("GET", "https://example.com/turn/status"),
+        request=httpx.Request("GET", "https://example.com/v1/turns/status"),
     )
 
     class ClientStub:
@@ -175,7 +175,7 @@ async def test_steer_request_uses_session_query_and_stable_message_id(
             "turn_id": "turn_001",
             "client_message_id": "message_1",
         },
-        request=httpx.Request("POST", "https://example.com/turn/steer"),
+        request=httpx.Request("POST", "https://example.com/v1/turns/steer"),
     )
 
     class ClientStub:
@@ -221,7 +221,7 @@ async def test_steer_request_uses_session_query_and_stable_message_id(
 
     assert result.status == "accepted"
     assert result.request_id == "steer_request_1"
-    assert captured["url"] == "https://example.com/turn/steer"
+    assert captured["url"] == "https://example.com/v1/turns/steer"
     assert captured["params"] == {"cid": "cid_1", "sid": "sid_1"}
     assert captured["headers"] == {"authorization": "test"}
     assert captured["timeout"] == 4.0
@@ -262,7 +262,7 @@ async def test_reconcile_request_validates_complete_classification(
             "retry_ids": ["message_2"],
             "unknown_ids": [],
         },
-        request=httpx.Request("POST", "https://example.com/turn/reconcile"),
+        request=httpx.Request("POST", "https://example.com/v1/turns/reconcile"),
     )
 
     class ClientStub:
@@ -307,7 +307,7 @@ async def test_reconcile_request_validates_complete_classification(
     assert result.terminal.status == "interrupted"
     assert result.terminal.last_event_seq == 18
     assert result.terminal.duration_ms == 12_345
-    assert captured["url"] == "https://example.com/turn/reconcile"
+    assert captured["url"] == "https://example.com/v1/turns/reconcile"
     assert captured["params"] == {"cid": "cid_1", "sid": "sid_1"}
     assert captured["headers"] == {"authorization": "test"}
     assert captured["json"] == {
@@ -533,7 +533,7 @@ async def test_interrupt_requires_empty_204_acknowledgement(monkeypatch) -> None
             "turn_id": "turn_other",
             "client_message_id": None,
         },
-        request=httpx.Request("POST", "https://example.com/turn/interrupt"),
+        request=httpx.Request("POST", "https://example.com/v1/turns/interrupt"),
     )
 
     class ClientStub:
@@ -567,7 +567,7 @@ async def test_interrupt_requires_empty_204_acknowledgement(monkeypatch) -> None
 async def test_interrupt_synthesizes_receipt_from_empty_ack(monkeypatch) -> None:
     response = httpx.Response(
         204,
-        request=httpx.Request("POST", "https://example.com/turn/interrupt"),
+        request=httpx.Request("POST", "https://example.com/v1/turns/interrupt"),
     )
 
     class ClientStub:
@@ -608,7 +608,7 @@ async def test_interrupt_preserves_structured_server_error(monkeypatch) -> None:
                 "message": "turn cannot accept the interrupt command",
             },
         },
-        request=httpx.Request("POST", "https://example.com/turn/interrupt"),
+        request=httpx.Request("POST", "https://example.com/v1/turns/interrupt"),
     )
 
     class ClientStub:

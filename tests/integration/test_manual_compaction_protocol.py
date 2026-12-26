@@ -32,7 +32,7 @@ from protocol.schema.stream_events import (
 
 def _event(status: str, **fields: JsonValue) -> JsonObject:
     payload: JsonObject = {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "type": f"context.compaction.{status}",
         "cid": "cid-1",
         "sid": "sid-1",
@@ -102,7 +102,7 @@ def _compact_http(
         patch.object(
             compact.service_endpoints,
             "endpoint",
-            return_value="https://appserver.test/compact",
+            return_value="https://appserver.test/v1/sessions/compact",
         ),
     ):
         yield _CompactExchange(requests, response, client)
@@ -147,7 +147,7 @@ async def test_manual_compaction_consumes_current_server_sse_and_closes_at_termi
     assert len(exchange.requests) == 1
     request = exchange.requests[0]
     assert request.method == "POST"
-    assert request.url.path == "/compact"
+    assert request.url.path == "/v1/sessions/compact"
     payload = json.loads(request.content)
     assert payload["cid"] == "cid-1"
     assert payload["sid"] == "sid-1"
@@ -159,7 +159,7 @@ async def test_manual_compaction_consumes_current_server_sse_and_closes_at_termi
 @pytest.mark.anyio
 async def test_manual_compaction_delivers_usage_before_closed_terminal() -> None:
     usage: JsonObject = {
-        "type": "context.usage.updated", "proto": "mind.chat",
+        "type": "context.usage.updated", "proto": "runtime.v1",
         "cid": "cid-1", "sid": "sid-1", "turn_id": "",
         "event_seq": 11, "presentation_epoch": 1,
         "context_usage": {
@@ -198,7 +198,7 @@ async def test_manual_compaction_delivers_usage_before_closed_terminal() -> None
 @pytest.mark.parametrize("field", ["cid", "sid", "turn_id"])
 async def test_manual_compaction_rejects_usage_for_other_operation(field) -> None:
     usage: JsonObject = {
-        "type": "context.usage.updated", "proto": "mind.chat",
+        "type": "context.usage.updated", "proto": "runtime.v1",
         "cid": "cid-1", "sid": "sid-1", "turn_id": "",
         "event_seq": 11, "presentation_epoch": 1,
         "context_usage": {
@@ -276,7 +276,7 @@ async def test_manual_recovery_paginates_real_wire_and_preserves_terminal_metada
     def handle(request):
         requests.append(request)
         assert request.method == "GET"
-        assert request.url.path == "/mind-replay"
+        assert request.url.path == "/v1/events/replay"
         first = request.url.params["after_seq"] == "1"
         return httpx.Response(200, json={"ok": True, "data": {
             "context_usage": None,

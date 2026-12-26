@@ -6,25 +6,35 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import pytest
 
 from frontends.subscription.external_access import publish_external_access
-from frontends.subscription.opening import normalize_open_payload
+from frontends.subscription.client import AgentClient
 
 
-def test_agent_open_payload_preserves_server_web_url() -> None:
-    web_url = "https://example.test/mind"
-    client = SimpleNamespace(
-        unwrap_data=lambda payload: payload["data"],
-    )
-
-    normalized = normalize_open_payload(client, {
-        "data": {
-            "session_id": "session-1",
-            "ws_token": "ws-token-1",
-            "credential": {"token": "credential-1"},
-            "web_url": web_url,
-        },
-    })
-
-    assert normalized[-1] == web_url
+@pytest.mark.anyio
+async def test_agent_open_payload_preserves_server_web_url() -> None:
+    web_url = "https://example.test/chat"
+    client = AgentClient(base_url="https://example.test")
+    data = {
+        "session": {"session_id": "session-1", "device_id": "device", "agent_id": "agent"},
+        "ws_url": "wss://example.test/v1/agents/ws", "ws_token": "ws-token-1", "resume_token": "resume-1",
+        "credential": {"token": "credential-1", "credential_type": "api_key", "public_id": "agentpub_test",
+                       "scopes": ["agent.invoke"]},
+        "web_url": web_url,
+    }
+    client._request = AsyncMock(return_value={"ok": True, "data": data})
+    args = dict(device_id="device", agent_id="agent", client_version="1", platform="windows", arch="x64")
+    result = await client.open_session(**args)
+    assert result.web_url == web_url and result.session.session_id == "session-1"
+    assert all(value not in repr(result) for value in ("ws-token-1", "resume-1", "credential-1"))
+    with pytest.raises(ValueError, match="identity mismatch"):
+        await client.open_session(**{**args, "agent_id": "different"})
+    data["ws_url"] = "wss://example.test/agents/ws"
+    with pytest.raises(ValueError, match="WebSocket endpoint"):
+        await client.open_session(**args)
+    data["ws_url"] = "wss://example.test/v1/agents/ws"
+    del data["session"]
+    data["session_id"] = "session-1"
+    with pytest.raises(ValueError, match="session"):
+        await client.open_session(**args)
 
 
 @pytest.mark.anyio
@@ -43,7 +53,7 @@ async def test_agent_access_sync_bypasses_proxy_environment(monkeypatch) -> None
     runtime = SimpleNamespace(
         session_id="session-1",
         credential="credential-1",
-        web_url="https://example.test/mind",
+        web_url="https://example.test/chat",
     )
 
     await publish_external_access(
@@ -84,11 +94,14 @@ def test_local_connection_page_serves_state_and_icon_without_caching_keys():
     from infrastructure.services.configuration_host.app import create_app
     with TestClient(create_app(SimpleNamespace())) as client:
         assert client.get("/api/agent").json()["data"]["state"] == "idle"
-        response = client.put("/api/agent",json={"credential":"device-key","web_url":"https://example.test/mind","state":"online"})
+        response = client.put("/api/agent",json={"credential":"device-key","web_url":"https://example.test/chat","state":"online"})
         assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
         body = client.get("/api/agent").json()["data"]
         assert body["has_credential"] and body["updated_at_ms"] > 0
         assert client.put("/api/agent",json={"web_url":"javascript:alert(1)"}).status_code == 422
         page = client.get("/agent")
-        assert "/static/favicon.svg" in page.text and "/static/agent.js" in page.text
+        assert "/static/favicon.svg" in page.text and "/static/awareness.js" in page.text
+        entry = client.get("/static/awareness.js")
+        assert entry.status_code == 200 and 'from "./agent.js"' in entry.text
+        assert client.get("/static/agent.js").status_code == 200
         assert client.get("/static/favicon.svg").status_code == 200

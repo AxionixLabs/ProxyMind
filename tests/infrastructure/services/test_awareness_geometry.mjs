@@ -361,7 +361,7 @@ test("agent ignores access from a closed view and joins its fresh request",async
   agent.clearAccess();element("agent").hidden=true;element("agent").inert=true;
   element("agent").hidden=false;element("agent").inert=false;
   const next=agent.refresh(),joined=agent.refresh();
-  const response=credential=>({ok:true,json:async()=>({ok:true,data:{state:"online",credential,session_id:"fake",web_url:"https://example.com/mind",updated_at_ms:Date.now()}})});
+  const response=credential=>({ok:true,json:async()=>({ok:true,data:{state:"online",credential,session_id:"fake",web_url:"https://example.com/chat",updated_at_ms:Date.now()}})});
   requests[0](response("old-test-key"));
   for(let i=0;i<24&&requests.length<2;i++)await Promise.resolve();
   assert.equal(element("credential").value,"");

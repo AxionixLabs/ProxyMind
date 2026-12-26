@@ -38,13 +38,13 @@ def _recovery_recorder(events: list[tuple[str, int]]):
 
 @pytest.fixture(autouse=True)
 def current_wire_envelope(monkeypatch) -> None:
-    """让伪传输使用当前 mind.chat 持久事件 envelope。"""
+    """让伪传输使用当前 runtime.v1 持久事件 envelope。"""
     parser = chat.parse_stream_event
 
     def parse(payload):
         current = dict(payload)
         if str(current.get("type") or "") != "ping":
-            current.setdefault("proto", "mind.chat")
+            current.setdefault("proto", "runtime.v1")
             current.setdefault("cid", "cid_1")
             current.setdefault("sid", "sid_1")
             current.setdefault("presentation_epoch", 1)
@@ -300,7 +300,7 @@ async def test_stream_chat_parses_events_and_filters_ping(monkeypatch) -> None:
     assert isinstance(events[1], TurnCompletedEvent)
     assert events[1].turn_id == "turn_001"
     build_payload.assert_awaited_once()
-    endpoint.assert_called_once_with("/mind-chat")
+    endpoint.assert_called_once_with("/v1/turns")
     make_headers.assert_called_once_with()
 
 
@@ -355,7 +355,7 @@ async def test_compaction_events_continue_same_turn_without_new_request(
         "message": "hello",
         "metadata": {"cid": "cid_1", "sid": "sid_1"},
     })
-    endpoint = Mock(return_value="https://example.com/mind-chat")
+    endpoint = Mock(return_value="https://example.com/v1/turns")
     transport = Mock(return_value=streaming())
     monkeypatch.setattr(chat, "build_chat_payload", build_payload)
     monkeypatch.setattr(chat, "build_service_headers", Mock(return_value={}))
@@ -375,7 +375,7 @@ async def test_compaction_events_continue_same_turn_without_new_request(
     assert isinstance(events[1], ContextCompactionEvent)
     assert isinstance(events[2], ContextCompactionEvent)
     build_payload.assert_awaited_once()
-    endpoint.assert_called_once_with("/mind-chat")
+    endpoint.assert_called_once_with("/v1/turns")
     transport.assert_called_once()
 
 
@@ -445,7 +445,7 @@ async def test_observe_turn_attaches_without_submitting_chat(monkeypatch) -> Non
 
     assert [event.event_seq for event in events] == [3, 4]
     assert calls == [(
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns/attach",
         {
             "cid": "cid_1",
             "sid": "sid_1",
@@ -572,7 +572,7 @@ async def test_internal_gap_waits_for_terminal_snapshot(monkeypatch) -> None:
     assert isinstance(events[1], TurnCompletedEvent)
     assert event_stream.last_event_seq == 4
     assert event_stream.end_reason == "settled"
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
 
 
 @pytest.mark.anyio
@@ -637,7 +637,7 @@ async def test_terminal_prevents_late_transport_failure_from_reopening_turn(monk
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "turn.completed",
                 "status": "failed",
@@ -660,7 +660,7 @@ async def test_terminal_prevents_late_transport_failure_from_reopening_turn(monk
     assert len(events) == 1
     assert isinstance(events[0], TurnCompletedEvent)
     assert event_stream.end_reason == "settled"
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
     assert reconnecting == []
 
 
@@ -809,7 +809,7 @@ async def test_recovery_probe_observes_terminal_without_silence_timeout(
         "turn.completed",
     ]
     assert events[-1].status == "interrupted"
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
     status_probe.assert_awaited_once()
     assert recovery_phases == [
         ("replaying", 1),
@@ -873,7 +873,7 @@ async def test_control_probe_waits_for_terminal_after_active_snapshot(
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "turn.started",
                 "turn_id": "turn_001",
@@ -914,7 +914,7 @@ async def test_control_probe_waits_for_terminal_after_active_snapshot(
         "turn.started",
         "turn.completed",
     ]
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
     assert status_probe.await_count == 2
 
 
@@ -927,7 +927,7 @@ async def test_control_settlement_reprobes_while_source_events_continue(
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-attach"):
+        if url.endswith("/v1/turns/attach"):
             assert _payload["after_seq"] == 1
             yield {
                 "type": "turn.completed",
@@ -980,8 +980,8 @@ async def test_control_settlement_reprobes_while_source_events_continue(
     assert events[-1].last_event_seq == 9
     assert event_stream.last_event_seq == 9
     assert calls == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
     assert status_probe.await_count == 2
 
@@ -995,7 +995,7 @@ async def test_control_probe_replays_unseen_events_before_terminal(
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-attach"):
+        if url.endswith("/v1/turns/attach"):
             assert _payload["after_seq"] == 1
             yield {
                 "type": "text.delta",
@@ -1051,8 +1051,8 @@ async def test_control_probe_replays_unseen_events_before_terminal(
     assert events[-1].last_event_seq == 7
     assert event_stream.last_event_seq == 7
     assert calls == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
 
 
@@ -1107,7 +1107,7 @@ async def test_silent_stream_timeout_attaches_and_reports_reconnecting(
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -1140,8 +1140,8 @@ async def test_silent_stream_timeout_attaches_and_reports_reconnecting(
         TurnCompletedEvent,
     ]
     assert calls == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
     assert reconnecting == [
         ("reconnecting", 1),
@@ -1160,7 +1160,7 @@ async def test_replay_catches_up_before_waiting_for_the_next_live_event(monkeypa
             caught_up.set()
 
     async def streaming(url, _headers, _payload, _timeout):
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {"type": "turn.started", "turn_id": "turn_001", "event_seq": 1}
             raise httpx.ReadError("connection closed")
         await release.wait()
@@ -1197,7 +1197,7 @@ async def test_missing_observed_turn_stops_recovery_without_resubmission(monkeyp
     stream = chat.stream_chat({}, "hello", [])
     with pytest.raises(chat.TurnStatusRequestError, match="no longer exists"):
         await asyncio.wait_for(_collect(stream), timeout=1.0)
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
     assert stream.end_reason == "fatal"
 
 
@@ -1214,7 +1214,7 @@ async def test_missing_turn_confirmed_without_stream_events_is_not_resubmitted(
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             if len(calls) > 1:
                 yield {
                     "type": "turn.completed",
@@ -1271,8 +1271,8 @@ async def test_missing_turn_confirmed_without_stream_events_is_not_resubmitted(
         await asyncio.wait_for(_collect(stream), timeout=1.0)
 
     assert calls == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
     assert stream.last_event_seq == 0
     assert stream.end_reason == "fatal"
@@ -1286,7 +1286,7 @@ async def test_missing_turn_confirmed_without_stream_events_is_not_resubmitted(
 @pytest.mark.anyio
 async def test_cursor_conflict_stops_attach_without_resetting_cursor(monkeypatch) -> None:
     async def streaming(url, _headers, _payload, _timeout):
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             raise httpx.ReadError("connection closed")
         request = httpx.Request("POST", url)
         response = httpx.Response(409, request=request, json={
@@ -1347,7 +1347,7 @@ async def test_ping_cannot_mask_a_missing_terminal_event(monkeypatch) -> None:
     assert len(events) == 1
     assert isinstance(events[0], TurnCompletedEvent)
     assert events[0].status == "interrupted"
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
     assert recovery == [
         ("reconnecting", 0),
         ("replaying", 0),
@@ -1385,7 +1385,7 @@ async def test_healthy_ping_keeps_long_tool_connection_open(monkeypatch) -> None
     events = await asyncio.wait_for(_collect(event_stream), timeout=1.0)
     assert queried.is_set()
     assert len(events) == 1
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
     assert recovery == []
 
 
@@ -1397,7 +1397,7 @@ async def test_disconnect_attaches_after_last_sequence_and_deduplicates_replay(
 
     async def streaming(url, headers, payload, timeout):
         calls.append((url, headers, payload, timeout))
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -1458,8 +1458,8 @@ async def test_disconnect_attaches_after_last_sequence_and_deduplicates_replay(
     assert event_stream.last_event_seq == 4
     assert event_stream.end_reason == "settled"
     assert [call[0] for call in calls] == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
     assert calls[1][2] == {
         "cid": "cid_1",
@@ -1477,7 +1477,7 @@ async def test_replay_reports_caught_up_after_last_historical_event(
     recovery = []
 
     async def streaming(url, _headers, _payload, _timeout):
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -1532,7 +1532,7 @@ async def test_chat_conflict_does_not_attach_reused_turn(monkeypatch) -> None:
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             response = httpx.Response(
                 409,
                 json={"detail": {"code": "turn_id_reused"}},
@@ -1552,7 +1552,7 @@ async def test_chat_conflict_does_not_attach_reused_turn(monkeypatch) -> None:
         async for _event in event_stream:
             pass
 
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
     assert event_stream.end_reason == "fatal"
 
 
@@ -1598,8 +1598,8 @@ async def test_disconnect_before_first_event_resubmits_same_chat_when_missing(
     assert len(events) == 1
     assert isinstance(events[0], TurnCompletedEvent)
     assert [url for url, _payload in calls] == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-chat",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns",
     ]
     assert calls[0][1] is payload
     assert calls[1][1] is payload
@@ -1629,7 +1629,7 @@ async def test_disconnect_before_first_event_attaches_when_status_unavailable(
 
     async def streaming(url, _headers, payload, _timeout):
         calls.append((url, payload))
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             raise OSError("response headers were lost")
         yield {
             "type": "turn.completed",
@@ -1646,8 +1646,8 @@ async def test_disconnect_before_first_event_attaches_when_status_unavailable(
     assert len(events) == 1
     assert isinstance(events[0], TurnCompletedEvent)
     assert [url for url, _payload in calls] == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
     assert calls[1][1] == {
         "cid": "cid_1",
@@ -1693,8 +1693,8 @@ async def test_ping_before_first_event_still_probes_before_resubmit(
     assert len(events) == 1
     assert isinstance(events[0], TurnCompletedEvent)
     assert [url for url, _payload in calls] == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-chat",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns",
     ]
     status_probe.assert_awaited_once_with(
         cid="cid_1",
@@ -1715,7 +1715,7 @@ async def test_disconnect_before_first_event_attaches_when_turn_exists(
 
     async def streaming(url, _headers, payload, _timeout):
         calls.append((url, payload))
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             raise OSError("response headers were lost")
         yield {
             "type": "turn.completed",
@@ -1732,8 +1732,8 @@ async def test_disconnect_before_first_event_attaches_when_turn_exists(
     assert len(events) == 1
     assert isinstance(events[0], TurnCompletedEvent)
     assert [url for url, _payload in calls] == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
     assert calls[1][1] == {
         "cid": "cid_1",
@@ -1769,7 +1769,7 @@ async def test_fatal_status_probe_error_stops_pre_event_recovery(
             pass
 
     assert raised.value.status_code == 401
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
     assert event_stream.end_reason == "fatal"
 
 
@@ -1783,7 +1783,7 @@ async def test_attach_does_not_retry_nonrecoverable_client_error(
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -1811,8 +1811,8 @@ async def test_attach_does_not_retry_nonrecoverable_client_error(
         await anext(iterator)
 
     assert calls == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
     assert event_stream.end_reason == "fatal"
 
@@ -1823,7 +1823,7 @@ async def test_ping_resets_attach_backoff(monkeypatch) -> None:
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -1866,7 +1866,7 @@ async def test_attach_retries_beyond_previous_budget_until_completed(
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -1908,7 +1908,7 @@ async def test_duplicate_replay_keeps_backoff_and_caps_delay(
 
     async def streaming(url, _headers, payload, _timeout):
         calls.append((url, payload))
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -2015,7 +2015,7 @@ async def test_filtered_session_sequence_advances_without_false_gap(monkeypatch)
     assert [
         event.text for event in events if isinstance(event, TextDeltaEvent)
     ] == ["one", "three"]
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
 
 
 @pytest.mark.anyio
@@ -2037,7 +2037,7 @@ async def test_attach_restores_approval_snapshot_before_replay(monkeypatch) -> N
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -2076,8 +2076,8 @@ async def test_attach_restores_approval_snapshot_before_replay(monkeypatch) -> N
         turn_id="turn_001",
     )
     assert calls == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
 
 
@@ -2099,7 +2099,7 @@ async def test_snapshot_transient_failure_retries_before_event_attach(
 
     async def streaming(url, _headers, _payload, _timeout):
         calls.append(url)
-        if url.endswith("/mind-chat"):
+        if url.endswith("/v1/turns"):
             yield {
                 "type": "text.delta",
                 "turn_id": "turn_001",
@@ -2147,8 +2147,8 @@ async def test_snapshot_transient_failure_retries_before_event_attach(
     assert chat.reconcile_tool_approval_snapshot.await_count == 2
     assert chat.get_turn_status.await_count == 2
     assert calls == [
-        "https://example.com/mind-chat",
-        "https://example.com/mind-attach",
+        "https://example.com/v1/turns",
+        "https://example.com/v1/turns/attach",
     ]
 
 
@@ -2196,7 +2196,7 @@ async def test_snapshot_contract_failure_prevents_event_attach(monkeypatch) -> N
         _ = [event async for event in stream]
 
     assert stream.end_reason == "fatal"
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
 
 
 @pytest.mark.anyio
@@ -2276,7 +2276,7 @@ async def test_control_probe_interrupts_snapshot_retry_backoff(monkeypatch) -> N
     assert terminal.status == "interrupted"
     assert chat.get_turn_status.await_count == 2
     assert chat.reconcile_tool_approval_snapshot.await_count == 1
-    assert calls == ["https://example.com/mind-chat"]
+    assert calls == ["https://example.com/v1/turns"]
 
 
 @pytest.mark.anyio

@@ -195,6 +195,7 @@ class _McpRequestState(object):
     """记录单次 MCP 请求已经绑定的会话。"""
 
     def __init__(self) -> None:
+        """初始化尚未绑定会话的请求上下文。"""
         self.session_id: str | None = None
 
 
@@ -536,6 +537,7 @@ def create_mcp_server(
     async def lifespan(
         _: FastMCP[McpServerRuntime]
     ) -> typing.AsyncIterator[McpServerRuntime]:
+        """为当前 MCP 服务打开运行时并在退出时释放资源。"""
         runtime = await McpServerRuntime.open(
             resolved_layout,
             config_overrides,
@@ -553,7 +555,7 @@ def create_mcp_server(
     server: FastMCP[McpServerRuntime] = FastMCP(
         name=const.APP_DESC,
         instructions=(
-            f"Use mind_exec to run {const.APP_DESC} agent tasks in the configured "
+            f"Use agent_execute to run {const.APP_DESC} agent tasks in the configured "
             "workspace. Calls are serialized; pass a returned session_id to "
             "continue a session."
         ),
@@ -563,14 +565,14 @@ def create_mcp_server(
     )
 
     @server.tool(
-        name="mind_exec",
+        name="agent_execute",
         title=f"{const.APP_DESC} Exec",
         description=(
             f"执行 {const.APP_DESC} agent 任务，并支持超时、取消和可选会话续接。"
         ),
         structured_output=True,
     )
-    async def mind_exec(
+    async def agent_execute(
         prompt: str,
         context: Context[typing.Any, McpServerRuntime, typing.Any],
         sandbox_mode: SandboxMode | None = None,

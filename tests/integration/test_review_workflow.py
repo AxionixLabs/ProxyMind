@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from agent.adapters.protocol.client import (
-    MindChatProtocolClient,
+    RuntimeProtocolClient,
     ProtocolEventCursorStore,
 )
 from agent.adapters.protocol import client as protocol_client_module
@@ -56,8 +56,8 @@ from protocol.client.review import ReviewSubmission
 from protocol.schema.json_value import JsonObject
 from protocol.schema.review import (
     ClientReviewWorkspace,
-    MindReviewReceipt,
-    MindReviewRequest,
+    ReviewReceipt,
+    ReviewRequest,
     ReviewBaseBranchTarget,
     ReviewCommitTarget,
     ReviewCustomTarget,
@@ -65,7 +65,7 @@ from protocol.schema.review import (
     ReviewSession,
     ReviewTarget,
     ReviewUncommittedTarget,
-    parse_mind_review_request,
+    parse_review_request,
 )
 from protocol.schema.stream_events import (
     StreamEvent,
@@ -114,7 +114,7 @@ def _review_tools():
 
 
 async def _consume_review_stream(
-    client: MindChatProtocolClient,
+    client: RuntimeProtocolClient,
     request: ReviewStreamRequest,
     sink: _Sink,
     *,
@@ -263,7 +263,7 @@ def _review_payloads(
 ) -> tuple[JsonObject, JsonObject, JsonObject]:
     """构造可经 wire parser 校验的 Review 完整事件序列。"""
     common: JsonObject = {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": CID,
         "sid": SID,
         "turn_id": TURN_ID,
@@ -280,7 +280,7 @@ def _review_payloads(
         "status": "in_progress",
         "target": target.request_payload(),
         "workspace_revision": workspace.revision,
-        "prompt_version": "mind-review/1",
+        "prompt_version": "review/1",
     }
     completed: JsonObject = {
         **common,
@@ -352,7 +352,7 @@ async def test_controllable_protocol_accepts_all_empty_workspace_targets(
         """严格解析请求并返回 accepted 或 idempotent 回执。"""
         assert headers == {"authorization": "test"}
         assert timeout == 60.0
-        parsed = parse_mind_review_request(payload)
+        parsed = parse_review_request(payload)
         assert parsed.target == target
         assert parsed.workspace == workspace
         assert parsed.execution.tools
@@ -372,7 +372,7 @@ async def test_controllable_protocol_accepts_all_empty_workspace_targets(
                     "delivery": "inline",
                 },
             },
-            request=httpx.Request("POST", "https://example.test/mind-review"),
+            request=httpx.Request("POST", "https://example.test/v1/reviews"),
         )
 
     async def streaming(
@@ -410,7 +410,7 @@ async def test_controllable_protocol_accepts_all_empty_workspace_targets(
 
     sink = _Sink()
     result = await _consume_review_stream(
-        MindChatProtocolClient(),
+        RuntimeProtocolClient(),
         command.request,
         sink,
         hint="target matrix",
@@ -447,7 +447,7 @@ async def test_review_response_loss_retries_the_same_frozen_identity(
         tools=_review_tools(),
     )
     attempts: list[JsonObject] = []
-    committed_requests: dict[str, MindReviewRequest] = {}
+    committed_requests: dict[str, ReviewRequest] = {}
 
     class ResponseLostClient:
         async def __aenter__(self):
@@ -464,12 +464,12 @@ async def test_review_response_loss_retries_the_same_frozen_identity(
             headers: dict[str, str],
             json: JsonObject,
         ) -> httpx.Response:
-            assert url.endswith("/mind-review")
+            assert url.endswith("/v1/reviews")
             assert params is None
             assert headers == {"authorization": "test"}
             payload = dict(json)
             attempts.append(payload)
-            parsed = parse_mind_review_request(payload)
+            parsed = parse_review_request(payload)
             existing = committed_requests.setdefault(parsed.request_id, parsed)
             assert existing == parsed
             if len(attempts) == 1:
@@ -553,7 +553,7 @@ async def test_review_response_loss_retries_the_same_frozen_identity(
 
     sink = _Sink()
     result = await _consume_review_stream(
-        MindChatProtocolClient(),
+        RuntimeProtocolClient(),
         command.request,
         sink,
         hint="Focus on lifecycle boundaries",
@@ -628,7 +628,7 @@ async def test_review_full_chain_reconnects_without_duplicate_projection(
                     "delivery": "inline",
                 },
             },
-            request=httpx.Request("POST", "https://example.test/mind-review"),
+            request=httpx.Request("POST", "https://example.test/v1/reviews"),
         )
 
     async def streaming(
@@ -638,7 +638,7 @@ async def test_review_full_chain_reconnects_without_duplicate_projection(
         _timeout: float,
     ) -> AsyncIterator[JsonObject]:
         """首次 attach 后断线，第二次重放重复项并交付终态。"""
-        assert url.endswith("/mind-attach")
+        assert url.endswith("/v1/turns/attach")
         attach_payloads.append(dict(payload))
         operations.append(f"attach:{payload['after_seq']}")
         if len(attach_payloads) == 1:
@@ -682,7 +682,7 @@ async def test_review_full_chain_reconnects_without_duplicate_projection(
         store,
         runtime_factory=SessionRuntimeOwner,
     )
-    protocol_client = MindChatProtocolClient(ProtocolEventCursorStore())
+    protocol_client = RuntimeProtocolClient(ProtocolEventCursorStore())
     sink = _Sink()
 
     async def execute(
@@ -746,7 +746,7 @@ async def test_review_interrupt_waits_for_cancelled_then_turn_terminal(
     started = asyncio.Event()
     event_payloads = _review_payloads(target, workspace)
     cancelled = {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": CID,
         "sid": SID,
         "turn_id": TURN_ID,
@@ -764,7 +764,7 @@ async def test_review_interrupt_waits_for_cancelled_then_turn_terminal(
     attach_cursors: list[int] = []
 
     async def streaming(url, _headers, payload, _timeout):
-        assert url.endswith("/mind-attach")
+        assert url.endswith("/v1/turns/attach")
         attach_cursors.append(payload["after_seq"])
         if len(attach_cursors) == 1:
             yield event_payloads[0]
@@ -801,7 +801,7 @@ async def test_review_interrupt_waits_for_cancelled_then_turn_terminal(
         on_approval_snapshot=AsyncMock(),
     )
     submission = ReviewSubmission(
-        receipt=MindReviewReceipt(
+        receipt=ReviewReceipt(
             request_id=command.request.request_id,
             status="accepted",
             cid=CID,
@@ -836,7 +836,7 @@ async def test_review_interrupt_waits_for_cancelled_then_turn_terminal(
         )
 
     monkeypatch.setattr(protocol_client_module, "_interrupt_turn", interrupt)
-    protocol_client = MindChatProtocolClient()
+    protocol_client = RuntimeProtocolClient()
     sink = _Sink()
     delivered: list[str] = []
     runtime = TuiRuntime()

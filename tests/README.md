@@ -37,7 +37,7 @@
 
 - `scenarios/turns.py`：Turn 场景、确定性组合选择和 Runtime 稳定不变量；
 - `scenarios/frames.py`：逻辑 frame 事实与跨帧原子性断言；
-- `fakes/mind_chat.py`：不可变故障计划、正式命令端口和请求/事件事实记录；
+- `fakes/runtime_chat.py`：不可变故障计划、正式命令端口和请求/事件事实记录；
 - `pty/`：跨平台 PTY、终端输入和渲染验收设施；
 - `fixtures/`：无行为的正式协议、配置和展示输入；
 - `frontends/tui/rendering/frame_scenarios.py`：TUI frame 输入构造、同步等待与可见事实读取；

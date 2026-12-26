@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 from copy import deepcopy
@@ -29,6 +29,7 @@ class ConversationForkRequestError(Exception):
         code: str = "",
         retryable: bool = False
     ) -> None:
+        """保存会话分叉失败的状态码、原因和重试属性。"""
         super().__init__(message)
 
         self.message = message
@@ -94,13 +95,13 @@ async def request_conversation_fork(
     try:
         async with open_http_client(lambda: httpx.AsyncClient(timeout=timeout)) as client:
             response = await client.post(
-                service_endpoints.endpoint("/fork"),
+                service_endpoints.endpoint("/v1/sessions/fork"),
                 headers=build_service_headers(),
                 json=payload,
             )
     except httpx.RequestError as error:
         raise ConversationForkRequestError(
-            "Conversation fork request failed. Try /fork again.",
+            "Conversation fork request failed. Try /v1/sessions/fork again.",
             retryable=True,
         ) from error
 
@@ -115,7 +116,7 @@ async def request_conversation_fork(
             code = "source_missing"
         if response.status_code == 409 and code == "source_busy":
             raise ConversationForkRequestError(
-                "Conversation is busy. Try /fork again after the current turn finishes.",
+                "Conversation is busy. Try /v1/sessions/fork again after the current turn finishes.",
                 status_code=response.status_code,
                 code=code,
                 retryable=True,

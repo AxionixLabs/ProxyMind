@@ -24,7 +24,6 @@ from .models import (
 )
 from .opening import (
     extract_http_error_detail,
-    normalize_open_payload,
     open_runtime,
     is_tls_certificate_error,
     summarize_tls_certificate_error,
@@ -116,17 +115,15 @@ class AgentConnection(object):
         """打开订阅会话，并复用本地去重与任务状态。"""
         opened, device_id = await open_runtime(self.client, self.config)
 
-        session_id, ws_token, ws_url, resume_token, credential, web_url = normalize_open_payload(
-            self.client, opened
-        )
+        session_id = opened.session.session_id
 
         runtime = AgentSessionRuntime(
             session_id=session_id,
-            ws_token=ws_token,
-            resume_token=resume_token,
-            credential=credential,
-            web_url=web_url,
-            ws_url=ws_url,
+            ws_token=opened.ws_token,
+            resume_token=opened.resume_token,
+            credential=opened.credential.token,
+            web_url=opened.web_url,
+            ws_url=opened.ws_url,
             device_id=device_id,
             client_version=self.config.client_version,
             forwarded_message_ids=None if previous is None else previous.forwarded_message_ids,
@@ -157,8 +154,6 @@ class AgentConnection(object):
                 session_id=runtime.session_id,
                 resume_token=runtime.resume_token,
                 last_acked_seq=runtime.last_acked_seq,
-                device_id=runtime.device_id,
-                agent_id=self.config.agent_id,
             )
         except httpx.HTTPStatusError as error:
             code = extract_http_error_detail(error).get("code")
@@ -173,8 +168,7 @@ class AgentConnection(object):
             self.live_status.update("Resume Expired", "Opening a fresh subscription session")
             return await self.open_session_runtime(previous=runtime)
 
-        resume_data = self.client.unwrap_data(resume_resp)
-        resumable = bool(resume_data.get("resumable"))
+        resumable = resume_resp.resumable
 
         observe(
             "agent.session.resume_status",
@@ -184,23 +178,21 @@ class AgentConnection(object):
         )
 
         if resumable:
-            session_id, ws_token, ws_url, resume_token, credential, web_url = normalize_open_payload(
-                self.client, resume_resp
-            )
             self.live_status.update(
                 "Resume Succeeded", "Refreshing handshake and reusing session"
             )
             return AgentSessionRuntime(
-                session_id=session_id,
-                ws_token=ws_token,
-                resume_token=resume_token,
-                credential=credential or runtime.credential,
-                web_url=web_url,
-                ws_url=ws_url,
+                session_id=resume_resp.session_id,
+                ws_token=resume_resp.ws_token,
+                resume_token=resume_resp.resume_token,
+                credential=resume_resp.credential.token,
+                web_url=resume_resp.web_url,
+                ws_url=resume_resp.ws_url,
                 device_id=runtime.device_id,
                 client_version=runtime.client_version,
                 last_acked_seq=runtime.last_acked_seq,
-                ready_received=runtime.ready_received,
+                resume_pending=True,
+                ready_received=False,
                 forwarded_message_ids=runtime.forwarded_message_ids,
             )
 
@@ -253,7 +245,7 @@ class AgentSupervisor(object):
         try:
             observe("agent.supervisor.start")
             self.live_status.update(
-                "Opening Session", "Requesting /agents/open"
+                "Opening Session", "Requesting /v1/agents/open"
             )
 
             if runtime is None:

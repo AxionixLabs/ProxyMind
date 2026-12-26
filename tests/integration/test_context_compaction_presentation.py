@@ -50,7 +50,7 @@ async def test_automatic_compaction_reaches_only_its_bound_activity_surface() ->
     session = create_tui_output_session("", context=context, runtime=runtime)
     await session.activity.open()
     event = parse_stream_event({
-        "type": "context.compaction.started", "proto": "mind.chat",
+        "type": "context.compaction.started", "proto": "runtime.v1",
         "cid": "cid_test", "sid": "sid_test", "turn_id": "turn_test",
         "event_seq": 1, "presentation_epoch": 1, "item_id": "compaction_test",
         "item_kind": "context_compaction", "item_status": "in_progress",
@@ -99,7 +99,7 @@ async def test_compaction_event_uses_shared_lifecycle_projection() -> None:
     transcript = Mock()
     event = parse_stream_event({
         "type": "context.compaction.completed",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_test",
         "sid": "sid_test",
         "turn_id": "turn_test",

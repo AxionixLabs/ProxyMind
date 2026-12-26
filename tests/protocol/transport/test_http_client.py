@@ -37,7 +37,7 @@ async def test_slow_client_construction_keeps_event_loop_responsive() -> None:
     async def request() -> None:
         async with open_http_client(create_client) as session:
             request_threads.append(threading.get_ident())
-            await session.get("https://example.test/turn/status")
+            await session.get("https://example.test/v1/turns/status")
 
     task = asyncio.create_task(request())
     try:
@@ -78,7 +78,7 @@ async def test_repeated_cancellation_during_construction_closes_without_sending(
 
     async def request() -> None:
         async with open_http_client(create_client) as session:
-            await session.post("https://example.test/mind-chat")
+            await session.post("https://example.test/v1/turns")
 
     task = asyncio.create_task(request())
     try:

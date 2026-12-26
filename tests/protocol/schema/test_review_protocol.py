@@ -7,7 +7,7 @@ import pytest
 from protocol.schema.review import (
     REVIEW_EMPTY_WORKSPACE_REVISION,
     ClientReviewWorkspace,
-    MindReviewRequest,
+    ReviewRequest,
     ReviewBaseBranchTarget,
     ReviewCommitTarget,
     ReviewCustomTarget,
@@ -15,7 +15,7 @@ from protocol.schema.review import (
     ReviewUncommittedTarget,
     ReviewWorkspaceFile,
     canonical_review_digest,
-    parse_mind_review_request,
+    parse_review_request,
     parse_review_output,
     parse_review_response,
     parse_review_target,
@@ -68,9 +68,9 @@ def _request(
     *,
     target=None,
     workspace=None,
-) -> MindReviewRequest:
+) -> ReviewRequest:
     """构造严格 Review 请求。"""
-    return MindReviewRequest(
+    return ReviewRequest(
         session_mode="existing",
         request_id=REQUEST_ID,
         cid=CID,
@@ -112,7 +112,7 @@ def _event(event_type: str, **fields) -> dict:
     }[event_type]
     return {
         "type": event_type,
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": CID,
         "sid": SID,
         "turn_id": TURN_ID,
@@ -224,7 +224,7 @@ def test_request_round_trip_keeps_only_read_only_execution_fields() -> None:
     request = _request()
     payload = request.request_payload()
 
-    assert parse_mind_review_request(payload) == request
+    assert parse_review_request(payload) == request
     assert payload["execution"] == {
         "llm_conf": {"primary": {"model": "test"}},
         "additional_context": [],
@@ -361,7 +361,7 @@ def test_review_events_are_strictly_typed() -> None:
         "review.started",
         target={"type": "uncommitted_changes"},
         workspace_revision="sha256:" + "a" * 64,
-        prompt_version="mind-review/1",
+        prompt_version="review/1",
     ))
     completed = parse_stream_event(_event("review.completed", output=_output()))
     failed = parse_stream_event(_event("review.failed", error="provider failed"))
@@ -386,7 +386,7 @@ def test_review_events_are_strictly_typed() -> None:
     (
         {"item_id": "another-review"},
         {"status": "completed"},
-        {"prompt_version": "mind-review/2"},
+        {"prompt_version": "review/2"},
         {"legacy": True},
     ),
 )
@@ -397,7 +397,7 @@ def test_review_started_rejects_identity_status_version_and_unknown_fields(
         "review.started",
         target={"type": "uncommitted_changes"},
         workspace_revision="sha256:" + "a" * 64,
-        prompt_version="mind-review/1",
+        prompt_version="review/1",
     )
     payload.update(mutation)
 

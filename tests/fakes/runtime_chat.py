@@ -1,4 +1,4 @@
-"""提供可编排协议故障的最小有状态 mind.chat 测试服务。"""
+"""提供可编排协议故障的最小有状态 runtime.v1 测试服务。"""
 
 import asyncio
 import enum
@@ -70,8 +70,8 @@ class FakeServerEvent:
 
 
 @dataclass(frozen=True, slots=True)
-class FakeMindChatRequest:
-    """记录一次 `/mind-chat` 请求及其起始游标。"""
+class FakeRuntimeRequest:
+    """记录一次 `/v1/turns` 请求及其起始游标。"""
 
     turn_id: str
     initial_event_seq: int
@@ -88,7 +88,7 @@ class FakeEventSpec:
 
 
 @dataclass(frozen=True, slots=True)
-class FakeMindChatFaultPlan:
+class FakeRuntimeFaultPlan:
     """组合命令、工具结果与事件序列故障。"""
 
     interrupt: CommandFault = CommandFault.NORMAL
@@ -124,7 +124,7 @@ class FakeServerFact:
     status: str = ""
 
 
-class FakeMindChatServer:
+class FakeRuntimeServer:
     """实现控制端口并精确注入提交后丢响应等传输窗口。
 
     本实现不创建后台 task、socket 或进程；事件队列由场景调用方显式写入和消费，因而没有
@@ -134,7 +134,7 @@ class FakeMindChatServer:
     def __init__(
         self,
         *,
-        fault_plan: FakeMindChatFaultPlan = FakeMindChatFaultPlan(),
+        fault_plan: FakeRuntimeFaultPlan = FakeRuntimeFaultPlan(),
     ) -> None:
         self.fault_plan = fault_plan
         self.cid = "cid-test"
@@ -144,7 +144,7 @@ class FakeMindChatServer:
         self.terminal: TurnCompletedSnapshot | None = None
         self.last_event_seq = 0
         self.client_cursor = 0
-        self.mind_chat_requests: list[FakeMindChatRequest] = []
+        self.turn_requests: list[FakeRuntimeRequest] = []
         self.interrupt_requests: list[str] = []
         self.steer_requests: list[tuple[str, str]] = []
         self.tool_result_requests: list[FakeToolResultRequest] = []
@@ -162,14 +162,14 @@ class FakeMindChatServer:
         """返回服务端当前持有的输入归属快照。"""
         return dict(self._input_states)
 
-    async def post_mind_chat(
+    async def post_turn(
         self,
         *,
         turn_id: str,
         initial_event_seq: int,
         status: TurnRuntimeStatus = "running",
     ) -> None:
-        """模拟 `/mind-chat`，并拒绝权威终态前的下一 Turn。"""
+        """模拟 `/v1/turns`，并拒绝权威终态前的下一 Turn。"""
         if self.turn_id and self.terminal is None:
             raise ProtocolCommandError(
                 "turn_conflict",
@@ -179,12 +179,12 @@ class FakeMindChatServer:
         self.turn_id = turn_id
         self.status = status
         self.terminal = None
-        self.mind_chat_requests.append(FakeMindChatRequest(
+        self.turn_requests.append(FakeRuntimeRequest(
             turn_id,
             initial_event_seq,
         ))
         self._record(
-            "mind_chat",
+            "conversation",
             event_seq=initial_event_seq,
             status=status,
         )
@@ -279,7 +279,7 @@ class FakeMindChatServer:
         turn_id: str,
         request_id: str | None = None,
     ) -> TurnControlReceipt:
-        """模拟幂等 `/turn/interrupt` 及提交后的传输失败。"""
+        """模拟幂等 `/v1/turns/interrupt` 及提交后的传输失败。"""
         self._validate_turn(cid, sid, turn_id)
         resolved_request_id = request_id or "interrupt-request"
         self.interrupt_requests.append(resolved_request_id)
@@ -309,7 +309,7 @@ class FakeMindChatServer:
         turn_input: SteerTurnInput,
         request_id: str | None = None,
     ) -> TurnControlReceipt:
-        """模拟幂等 `/turn/steer` 和服务端输入归属。"""
+        """模拟幂等 `/v1/turns/steer` 和服务端输入归属。"""
         self._validate_turn(cid, sid, turn_id)
         resolved_request_id = request_id or "steer-request"
         self.steer_requests.append((
@@ -462,7 +462,7 @@ class FakeMindChatServer:
         before_turn_id: str | None = None,
     ) -> ConversationForkReceipt:
         """拒绝超出本 Fake Server 场景边界的分支请求。"""
-        raise AssertionError("fork_session is outside FakeMindChatServer scope")
+        raise AssertionError("fork_session is outside FakeRuntimeServer scope")
 
     async def post_tool_result(
         self,
@@ -565,7 +565,7 @@ class FakeMindChatServer:
         request_id: str | None = None,
     ) -> Mapping[str, ThawedJsonValue]:
         """拒绝超出本 Fake Server 场景边界的工具续期请求。"""
-        raise AssertionError("renew_tool_result is outside FakeMindChatServer scope")
+        raise AssertionError("renew_tool_result is outside FakeRuntimeServer scope")
 
     async def post_tool_approval(
         self,
@@ -584,7 +584,7 @@ class FakeMindChatServer:
         additional_context: Sequence[str] = (),
     ) -> None:
         """拒绝超出本 Fake Server 场景边界的审批提交请求。"""
-        raise AssertionError("post_tool_approval is outside FakeMindChatServer scope")
+        raise AssertionError("post_tool_approval is outside FakeRuntimeServer scope")
 
     async def post_effect_reconciliation(
         self,
@@ -598,7 +598,7 @@ class FakeMindChatServer:
     ) -> None:
         """拒绝超出本 Fake Server 场景边界的效果对账请求。"""
         raise AssertionError(
-            "post_effect_reconciliation is outside FakeMindChatServer scope"
+            "post_effect_reconciliation is outside FakeRuntimeServer scope"
         )
 
     def _validate_turn(self, cid: str, sid: str, turn_id: str) -> None:

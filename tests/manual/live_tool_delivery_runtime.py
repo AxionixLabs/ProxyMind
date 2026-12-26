@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 
-from agent.adapters.protocol.client import MindChatProtocolClient
+from agent.adapters.protocol.client import RuntimeProtocolClient
 from agent.adapters.protocol.tool_results import ToolResultDelivery
 from agent.application.tools.coding_schemas import shell_command_input_schema
 from agent.composition import open_effect_journal
@@ -72,7 +72,7 @@ def delivery(client, journal, post):
 async def child(args):
     record = json.loads(sys.stdin.buffer.read())
     journal = open_effect_journal(record["journal"], cid=record["cid"], sid=record["sid"])
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
     if args.child == "persist":
         shell = (
             ("powershell.exe", "-NoProfile", "-NonInteractive", "-Command")
@@ -153,7 +153,7 @@ async def verify_invalid_input(config, payload):
         for invalid in ("bad\x00path", "bad\ud800path", {"bad\x00key": 1}):
             candidate = {**payload, "result": {**payload["result"], "data": {"nested": [invalid]}}}
             response = await client.post(
-                f"{config.domain.rstrip('/')}/tool-result", headers=build_service_headers(),
+                f"{config.domain.rstrip('/')}/v1/tools/results", headers=build_service_headers(),
                 content=json.dumps(candidate),
             )
             assert response.status_code == 422, response.text
@@ -198,7 +198,7 @@ async def verify(args):
     config = dataclasses.replace(config, pref_config={**config.pref_config, "primary": primary})
     cid = new_cid()
     sid = new_sid(cid)
-    client = MindChatProtocolClient()
+    client = RuntimeProtocolClient()
     print(f"SESSION cid={cid} sid={sid}")
     with tempfile.TemporaryDirectory(prefix="tool-delivery-e2e-") as temporary:
         root = Path(temporary)

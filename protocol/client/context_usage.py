@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from protocol.client.session_replay import recover_session_context
 from protocol.schema.stream_events import ContextUsageUpdatedEvent

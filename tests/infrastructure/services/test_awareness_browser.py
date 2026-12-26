@@ -183,7 +183,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             assert page.request.get(awareness_url + "/api/service-config").json()["data"]["domain"] == "https://api.example.com"
             response = page.request.put(awareness_url + "/api/agent", data={
                 "session_id": "browser-session", "credential": "browser-device-key",
-                "web_url": "https://example.com/mind", "state": "online",
+                "web_url": "https://example.com/chat", "state": "online",
             })
             assert response.ok
             page.locator(".thought-agent").click()
@@ -866,7 +866,7 @@ def test_native_action_feedback_keeps_geometry_and_retires_on_exit(awareness_url
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             assert page.request.put(awareness_url+"/api/agent",data={
                 "session_id":"motion-session","credential":"motion-device-key",
-                "web_url":"https://example.com/mind","state":"online",
+                "web_url":"https://example.com/chat","state":"online",
             }).ok
             page.locator(".core").click()
             page.locator(".thought-agent").click()
@@ -1300,7 +1300,7 @@ def test_optical_precision_long_key_and_rotation(awareness_url,width,height):
             def publish(key,state="online"):
                 assert page.request.put(awareness_url+"/api/agent",data={
                     "session_id":"precision-session","credential":key,
-                    "web_url":"https://example.com/mind","state":state,
+                    "web_url":"https://example.com/chat","state":state,
                 }).ok
             key="precision-"+("a"*180)
             publish(key)
@@ -1508,7 +1508,7 @@ def test_definitive_visual_evidence(awareness_url,width,height):
             page.wait_for_function("!document.querySelector('.connection-help').open")
             assert page.request.put(awareness_url+"/api/agent",data={
                 "session_id":"visual-session","credential":"synthetic-device-key",
-                "web_url":"https://example.com/mind","state":"online",
+                "web_url":"https://example.com/chat","state":"online",
             }).ok
             page.locator("#refresh").click()
             playwright.expect(page.locator("#key-toggle")).to_be_enabled()

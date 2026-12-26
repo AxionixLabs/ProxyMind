@@ -74,7 +74,7 @@ SessionTurnIdentity: typing.TypeAlias = tuple[str, str, str]
 
 
 class _WireEventStream(typing.Protocol):
-    """描述既有 mind.chat 传输提供的最小流生命周期。"""
+    """描述既有 runtime.v1 传输提供的最小流生命周期。"""
 
     end_reason: str | None
     last_event_seq: int
@@ -146,7 +146,7 @@ class ProtocolEventCursorStore:
 
 
 class ProtocolModelEventStream:
-    """校验 mind.chat 事件，并在完整结算后提交 Session 水位。"""
+    """校验 runtime.v1 事件，并在完整结算后提交 Session 水位。"""
 
     def __init__(
         self,
@@ -291,8 +291,8 @@ class ProtocolModelEventStream:
             raise ValueError("model event does not match request coordinates")
 
 
-class MindChatProtocolClient:
-    """实现首个独立 mind.chat Protocol Client 生产切片。
+class RuntimeProtocolClient:
+    """实现首个独立 runtime.v1 Protocol Client 生产切片。
 
     客户端负责冻结请求到 wire 参数的映射、Session 事件水位和模型流生命周期；
     后续 turn control、工具结果与审批命令应复用本边界，不回流到前端控制器。

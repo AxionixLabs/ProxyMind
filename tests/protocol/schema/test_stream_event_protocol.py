@@ -30,7 +30,7 @@ def parse_stream_event(payload):
     """为协议单测补齐当前 wire envelope。"""
     current = dict(payload)
     if str(current.get("type") or "") != "ping":
-        current.setdefault("proto", "mind.chat")
+        current.setdefault("proto", "runtime.v1")
         current.setdefault("cid", "cid_test")
         current.setdefault("sid", "sid_test")
         current.setdefault("turn_id", "turn_test")
@@ -144,7 +144,7 @@ def _complete_item_projection(payload) -> None:
 def _durable_tool_event() -> dict:
     """构造最新客户端工具调用协议事件。"""
     return {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_test",
         "sid": "sid_test",
         "type": "tool.call",
@@ -250,7 +250,7 @@ def test_tool_call_batch_boundaries_are_typed_and_strict() -> None:
 def test_formal_item_projection_requires_matching_domain_identity() -> None:
     payload = {
         "type": "text.delta",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_test",
         "sid": "sid_test",
         "turn_id": "turn_test",
@@ -317,7 +317,7 @@ def test_assistant_text_phase_is_strict_and_consistent_across_event_types(
 def test_formal_item_projection_is_required_only_for_display_events() -> None:
     display_event = {
         "type": "tool.call",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_test",
         "sid": "sid_test",
         "turn_id": "turn_test",
@@ -332,7 +332,7 @@ def test_formal_item_projection_is_required_only_for_display_events() -> None:
 
     control_event = {
         "type": "turn.started",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_test",
         "sid": "sid_test",
         "turn_id": "turn_test",
@@ -391,7 +391,7 @@ def test_tool_call_requires_name_and_call_id() -> None:
 
 def test_presentation_superseded_requires_preceding_epoch() -> None:
     event = parse_stream_event({
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "type": "presentation.superseded",
         "turn_id": "turn_test",
         "presentation_epoch": 2,
@@ -401,7 +401,7 @@ def test_presentation_superseded_requires_preceding_epoch() -> None:
 
     with pytest.raises(ValueError, match="must precede"):
         parse_stream_event({
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "type": "presentation.superseded",
             "turn_id": "turn_test",
             "presentation_epoch": 2,
@@ -502,7 +502,7 @@ def test_text_meta_event_copies_structured_metadata() -> None:
         "sources": sources,
         "source_count": 1,
         "builtin_call_ids": ["builtin-1"],
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "round": 2,
     }
 
@@ -514,7 +514,7 @@ def test_text_meta_event_copies_structured_metadata() -> None:
     assert event.sources == ({"url": "https://example.com"},)
     assert event.source_count == 1
     assert event.builtin_call_ids == ("builtin-1",)
-    assert event.proto == "mind.chat"
+    assert event.proto == "runtime.v1"
     assert event.round == 2
 
 
@@ -572,7 +572,7 @@ def test_client_tool_call_allows_missing_optional_reason(name) -> None:
 
 def test_turn_reconciliation_required_is_a_typed_terminal_pause() -> None:
     event = parse_stream_event({
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "type": "turn.reconciliation_required",
         "turn_id": "turn_test",
         "presentation_epoch": 2,
@@ -636,7 +636,7 @@ def test_text_events_require_stable_item_identity(event_type, segment_id) -> Non
     with pytest.raises(ValueError, match=f"{event_type} segment_id"):
         _parse_stream_event({
             **payload,
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "cid": "cid_test",
             "sid": "sid_test",
             "turn_id": "turn_test",
@@ -707,7 +707,7 @@ def test_retrying_can_name_the_item_it_supersedes() -> None:
 )
 def test_stream_event_rejects_invalid_current_envelope(field, value) -> None:
     payload = {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_test",
         "sid": "sid_test",
         "turn_id": "turn_test",
@@ -744,7 +744,7 @@ def test_stream_event_rejects_invalid_explicit_event_sequence(event_seq) -> None
 def test_tool_approval_and_output_events_copy_payloads() -> None:
     approval = parse_stream_event({
         "type": "tool.approval_required",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "conversation-1",
         "sid": "session-1",
         "turn_id": "turn-1",
@@ -807,7 +807,7 @@ def _approval_review_payload(status: str, *, event_seq: int = 1) -> dict:
             if status == "in_progress"
             else "tool.approval_review.completed"
         ),
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "conversation-1",
         "sid": "session-1",
         "turn_id": "turn-1",
@@ -952,7 +952,7 @@ def test_approval_review_rejects_invalid_state_payloads() -> None:
 def test_tool_call_batch_buffer_ignores_completed_batch_replay() -> None:
     start = _parse_stream_event({
         "type": "tool.calls.start",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "conversation-1",
         "sid": "session-1",
         "turn_id": "turn-1",
@@ -965,7 +965,7 @@ def test_tool_call_batch_buffer_ignores_completed_batch_replay() -> None:
     })
     call = _parse_stream_event({
         "type": "tool.call",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "conversation-1",
         "sid": "session-1",
         "turn_id": "turn-1",
@@ -980,7 +980,7 @@ def test_tool_call_batch_buffer_ignores_completed_batch_replay() -> None:
     })
     done = _parse_stream_event({
         "type": "tool.calls.done",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "conversation-1",
         "sid": "session-1",
         "turn_id": "turn-1",
@@ -1007,7 +1007,7 @@ def test_tool_call_batch_buffer_ignores_completed_batch_replay() -> None:
 def test_tool_call_batch_buffer_rejects_call_outside_batch() -> None:
     call = _parse_stream_event({
         "type": "tool.call",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "conversation-1",
         "sid": "session-1",
         "turn_id": "turn-1",
@@ -1028,7 +1028,7 @@ def test_tool_call_batch_buffer_rejects_call_outside_batch() -> None:
 def test_tool_approval_allows_missing_optional_reason() -> None:
     approval = parse_stream_event({
         "type": "tool.approval_required",
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "conversation-1",
         "sid": "session-1",
         "turn_id": "turn-1",
@@ -1179,7 +1179,7 @@ def test_tool_approval_requires_available_decisions() -> None:
     with pytest.raises(ValueError, match="available_decisions"):
         _parse_stream_event({
             "type": "tool.approval_required",
-            "proto": "mind.chat",
+            "proto": "runtime.v1",
             "cid": "cid_test",
             "sid": "sid_test",
             "turn_id": "turn_test",

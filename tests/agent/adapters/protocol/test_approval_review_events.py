@@ -97,7 +97,7 @@ def _review_event(
 ):
     payload = {
         "type": event_type,
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid-review",
         "sid": "sid-review",
         "turn_id": "turn-review",
@@ -181,7 +181,7 @@ async def test_review_handler_clears_replaced_epoch_and_ignores_stale_review() -
 
     replacement = MarkerEvent(
         type="turn.started",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid="cid-review",
         sid="sid-review",
         turn_id="turn-review",

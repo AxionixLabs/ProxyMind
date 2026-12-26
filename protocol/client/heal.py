@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 
@@ -38,7 +38,7 @@ async def stream_heal(
     }
 
     async for event in streaming(
-        service_endpoints.endpoint("/mind-heal"),
+        service_endpoints.endpoint("/v1/diagnostics/repair"),
         build_service_headers(),
         payload,
         timeout,

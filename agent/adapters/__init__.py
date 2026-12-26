@@ -4,13 +4,13 @@
 from .agents.execution import StreamSubagentExecution
 from .agents.messages import SteeringMessageDelivery
 from .protocol.client import (
-    MindChatProtocolClient,
+    RuntimeProtocolClient,
     ProtocolEventCursorStore,
     ProtocolModelEventStream,
 )
 
 __all__ = (
-    "MindChatProtocolClient",
+    "RuntimeProtocolClient",
     "ProtocolEventCursorStore",
     "ProtocolModelEventStream",
     "SteeringMessageDelivery",

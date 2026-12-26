@@ -4,24 +4,24 @@ import pytest
 
 from agent.ports import ProtocolCommandClient
 from agent.ports import ProtocolCommandError
-from tests.fakes.mind_chat import CommandFault
-from tests.fakes.mind_chat import FakeEventKind
-from tests.fakes.mind_chat import FakeEventSpec
-from tests.fakes.mind_chat import FakeMindChatFaultPlan
-from tests.fakes.mind_chat import FakeMindChatServer
-from tests.fakes.mind_chat import SteerBehavior
-from tests.fakes.mind_chat import ToolResultBehavior
+from tests.fakes.runtime_chat import CommandFault
+from tests.fakes.runtime_chat import FakeEventKind
+from tests.fakes.runtime_chat import FakeEventSpec
+from tests.fakes.runtime_chat import FakeRuntimeFaultPlan
+from tests.fakes.runtime_chat import FakeRuntimeServer
+from tests.fakes.runtime_chat import SteerBehavior
+from tests.fakes.runtime_chat import ToolResultBehavior
 
 
-def test_fake_mind_chat_implements_the_protocol_command_port() -> None:
+def test_fake_runtime_chat_implements_the_protocol_command_port() -> None:
     """确保 Fake 与生产命令端口保持结构一致。"""
-    assert isinstance(FakeMindChatServer(), ProtocolCommandClient)
+    assert isinstance(FakeRuntimeServer(), ProtocolCommandClient)
 
 
 @pytest.mark.anyio
 async def test_fault_plan_composes_commands_tools_and_event_trace() -> None:
     """确保不同故障维度可在一个不可变计划中组合。"""
-    plan = FakeMindChatFaultPlan(
+    plan = FakeRuntimeFaultPlan(
         interrupt=CommandFault.RESPONSE_LOST,
         steer=SteerBehavior.PENDING,
         tool_result=ToolResultBehavior.COMMIT_RESPONSE_LOST,
@@ -30,8 +30,8 @@ async def test_fault_plan_composes_commands_tools_and_event_trace() -> None:
             FakeEventSpec(FakeEventKind.STREAM_CLOSED, 4),
         ),
     )
-    server = FakeMindChatServer(fault_plan=plan)
-    await server.post_mind_chat(turn_id="turn-plan", initial_event_seq=0)
+    server = FakeRuntimeServer(fault_plan=plan)
+    await server.post_turn(turn_id="turn-plan", initial_event_seq=0)
     await server.emit_fault_events()
 
     events = [event async for event in server.stream_events()]
@@ -57,10 +57,10 @@ async def test_tool_result_loss_reports_authoritative_status(
     received: bool,
 ) -> None:
     """确保丢失回执后可区分未提交与已提交结果。"""
-    server = FakeMindChatServer(
-        fault_plan=FakeMindChatFaultPlan(tool_result=behavior),
+    server = FakeRuntimeServer(
+        fault_plan=FakeRuntimeFaultPlan(tool_result=behavior),
     )
-    await server.post_mind_chat(turn_id="turn-tool", initial_event_seq=0)
+    await server.post_turn(turn_id="turn-tool", initial_event_seq=0)
 
     with pytest.raises(ProtocolCommandError, match="response was lost"):
         await server.post_tool_result(
@@ -102,8 +102,8 @@ async def test_tool_result_loss_reports_authoritative_status(
 @pytest.mark.anyio
 async def test_tool_result_is_immutable_after_acceptance() -> None:
     """确保 Fake 不允许第二个请求覆盖已接收工具结果。"""
-    server = FakeMindChatServer()
-    await server.post_mind_chat(turn_id="turn-tool", initial_event_seq=0)
+    server = FakeRuntimeServer()
+    await server.post_turn(turn_id="turn-tool", initial_event_seq=0)
     await server.post_tool_result(
         server.cid,
         server.sid,

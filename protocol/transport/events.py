@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import contextlib
@@ -31,7 +31,6 @@ class EventReport(object):
         self.presentation_epoch: int = 1
         self.round: int = 1
         self.timeout: float = 30.0
-        self.seq: int = 0
         self.q: asyncio.Queue[dict[str, typing.Any]] = asyncio.Queue(maxsize=2000)
         self.stop: asyncio.Event = asyncio.Event()
         self.worker: typing.Optional[asyncio.Task] = None
@@ -55,7 +54,7 @@ class EventReport(object):
     @staticmethod
     def default_proto() -> str:
         """返回默认事件协议名。"""
-        return "mind.chat"
+        return "runtime.v1"
 
     def begin_turn(
         self,
@@ -82,19 +81,18 @@ class EventReport(object):
 
     def bind_event(self, event: StreamEvent) -> None:
         """绑定服务端事件携带的报告元数据。"""
-        if event.proto:
-            self.proto = event.proto
+        if event.proto and event.proto != self.proto:
+            raise ValueError("event protocol mismatch")
         self.presentation_epoch = event.presentation_epoch
         self.set_round(event.round)
 
     def emit(self, event: dict[str, typing.Any]) -> None:
         """
         非阻塞投递事件。
-        - 自动注入协议坐标、展示轮次和序号
+        - 自动注入协议坐标和展示轮次，由服务端分配持久序号
         - 队列满则丢弃（避免拖死主链路）
         """
         try:
-            self.seq += 1
             ev = dict(event or {})
             ev.setdefault("ts", time.time())
             ev.setdefault("proto", self.proto)
@@ -103,7 +101,8 @@ class EventReport(object):
             ev.setdefault("turn_id", self.turn_id)
             ev["presentation_epoch"] = self.presentation_epoch
             ev.setdefault("round", self.round)
-            ev.setdefault("seq", self.seq)
+            if ev["proto"] != self.proto:
+                raise ValueError("event protocol mismatch")
 
             self.q.put_nowait(ev)
 

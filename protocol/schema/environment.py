@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import copy
 import datetime
@@ -144,6 +144,7 @@ def normalize_environment_provider(value: typing.Any) -> EnvironmentProvider:
 
 
 def _shell(value: typing.Any) -> EnvironmentShell:
+    """校验并规范化命令解释器信息。"""
     data = _mapping(value, label="shell")
     _require_fields(
         data,
@@ -164,6 +165,7 @@ def _shell(value: typing.Any) -> EnvironmentShell:
 
 
 def _workspace(value: typing.Any) -> EnvironmentWorkspace:
+    """校验工作区位置和元数据。"""
     data = _mapping(value, label="workspace")
     _require_fields(
         data,
@@ -186,6 +188,7 @@ def _capabilities(
     *,
     label: str,
 ) -> dict[str, EnvironmentCapability]:
+    """按名称校验环境能力集合。"""
     data = _mapping(value, label=label)
     capabilities: dict[str, EnvironmentCapability] = {}
     for name, capability in data.items():
@@ -198,6 +201,7 @@ def _capabilities(
 
 
 def _capability(value: typing.Any, *, label: str) -> EnvironmentCapability:
+    """校验单项能力的字段与状态。"""
     data = _mapping(value, label=label)
     _require_fields(
         data,
@@ -229,6 +233,7 @@ def _capability(value: typing.Any, *, label: str) -> EnvironmentCapability:
 
 
 def _providers(value: typing.Any) -> dict[str, EnvironmentProvider]:
+    """检查能力提供方列表。"""
     data = _mapping(value, label="providers")
     providers: dict[str, EnvironmentProvider] = {}
     for name, provider in data.items():
@@ -238,6 +243,7 @@ def _providers(value: typing.Any) -> dict[str, EnvironmentProvider]:
 
 
 def _extensions(value: typing.Any, *, label: str) -> dict[str, typing.Any]:
+    """校验扩展数据的键和值。"""
     data = _mapping(value, label=label)
     _validate_extension_value(data, label=label, depth=0)
     return copy.deepcopy(data)
@@ -249,6 +255,7 @@ def _validate_extension_value(
     label: str,
     depth: int,
 ) -> None:
+    """递归校验允许传输的扩展值。"""
     if depth > 8:
         raise ValueError(f"{label} exceeds the supported nesting depth")
     if value is None or isinstance(value, (str, bool, int, float)):
@@ -267,6 +274,7 @@ def _validate_extension_value(
 
 
 def _mapping(value: typing.Any, *, label: str) -> dict[str, typing.Any]:
+    """要求字段为映射并返回其键值。"""
     if not isinstance(value, dict):
         raise TypeError(f"{label} must be an object")
     if any(not isinstance(key, str) for key in value):
@@ -281,6 +289,7 @@ def _require_fields(
     required: frozenset[str],
     label: str,
 ) -> None:
+    """检查必要环境字段是否完整。"""
     unknown = sorted(set(data).difference(allowed))
     if unknown:
         raise ValueError(f"{label} contains unknown fields: {', '.join(unknown)}")
@@ -290,6 +299,7 @@ def _require_fields(
 
 
 def _captured_at(value: typing.Any) -> str:
+    """解析并校验环境采集时间。"""
     captured_at = _required_text(value, label="captured_at")
     parsed_text = (
         captured_at[:-1] + "+00:00"
@@ -308,6 +318,7 @@ def _captured_at(value: typing.Any) -> str:
 
 
 def _environment_status(value: typing.Any) -> EnvironmentStatus:
+    """校验环境状态枚举值。"""
     if value == "available":
         return "available"
     if value == "starting":
@@ -318,24 +329,28 @@ def _environment_status(value: typing.Any) -> EnvironmentStatus:
 
 
 def _required_text(value: typing.Any, *, label: str) -> str:
+    """读取非空的必填文本。"""
     if not isinstance(value, str) or not value.strip():
         raise TypeError(f"{label} must be a non-empty string")
     return value.strip()
 
 
 def _optional_text(value: typing.Any, *, label: str) -> str | None:
+    """规范化可选文本值。"""
     if value is None:
         return None
     return _required_text(value, label=label)
 
 
 def _text_list(value: typing.Any, *, label: str) -> list[str]:
+    """校验文本列表的元素类型。"""
     if not isinstance(value, list):
         raise TypeError(f"{label} must be a list")
     return [_required_text(item, label=label) for item in value]
 
 
 def _unique_text_list(value: typing.Any, *, label: str) -> list[str]:
+    """校验文本列表及元素唯一性。"""
     items = _text_list(value, label=label)
     if len(set(items)) != len(items):
         raise ValueError(f"{label} must not contain duplicates")

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from dataclasses import dataclass
 
@@ -15,8 +15,8 @@ from protocol.schema.json_value import (
     JsonObject,
 )
 from protocol.schema.review import (
-    MindReviewReceipt,
-    MindReviewRequest,
+    ReviewReceipt,
+    ReviewRequest,
     parse_review_response,
 )
 from protocol.transport.auth import build_service_headers
@@ -51,7 +51,7 @@ class ReviewRequestError(Exception):
 class ReviewSubmission:
     """保存已确认的 Review 回执及其既有 Turn 观察流。"""
 
-    receipt: MindReviewReceipt
+    receipt: ReviewReceipt
     events: TurnEventStream
 
 
@@ -111,8 +111,8 @@ def _http_error(response: httpx.Response, body: JsonObject) -> ReviewRequestErro
 
 
 def _validate_receipt(
-    receipt: MindReviewReceipt,
-    request: MindReviewRequest,
+    receipt: ReviewReceipt,
+    request: ReviewRequest,
 ) -> None:
     """确认服务端回执属于冻结请求且交付坐标一致。"""
     if (
@@ -135,7 +135,7 @@ def _validate_receipt(
 
 
 async def submit_review(
-    request: MindReviewRequest,
+    request: ReviewRequest,
     *,
     timeout: float = 60.0,
     on_recovery_status: RecoveryStatusCallback | None = None,
@@ -146,7 +146,7 @@ async def submit_review(
     """可靠登记 Review，并只观察回执确认的既有 Turn。"""
     try:
         response = await post_json_reliably(
-            service_endpoints.endpoint("/mind-review"),
+            service_endpoints.endpoint("/v1/reviews"),
             headers=build_service_headers(),
             payload=request.request_payload(),
             timeout=timeout,

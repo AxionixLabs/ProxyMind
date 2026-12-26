@@ -112,12 +112,8 @@ def test_movable_tests_do_not_derive_root_from_file_depth() -> None:
     assert violations == []
 
 
-def test_python_sources_start_with_canonical_mind_header() -> None:
-    """确保生产源码以统一编码与 Mind 商标注释开头。"""
-    canonical_header = (
-        "# -*- coding: utf-8 -*-",
-        "# Notes: ==== Mind™ ====",
-    )
+def test_python_sources_start_with_canonical_header() -> None:
+    """独立协议 SDK 使用中性标记，宿主源码保留产品商标。"""
     legacy_notes = "# Notes: ==== Mind(TM) ===="
     violations: list[str] = []
 
@@ -125,11 +121,18 @@ def test_python_sources_start_with_canonical_mind_header() -> None:
         relative = path.relative_to(PROJECT_ROOT)
         lines = path.read_text(encoding="utf-8-sig").splitlines()
         header_index = int(bool(lines) and lines[0].startswith("#!"))
+        sdk = relative.parts[0] == "protocol"
+        canonical_header = (
+            "# -*- coding: utf-8 -*-",
+            "# Notes: ==== Runtime ====" if sdk else "# Notes: ==== Mind™ ====",
+        )
         if tuple(lines[header_index:header_index + 2]) != canonical_header:
             violations.append(str(relative))
             continue
         if legacy_notes in lines:
             violations.append(f"{relative} retains legacy Mind notes")
+        if sdk and any("mind" in line.casefold() for line in lines):
+            violations.append(f"{relative} contains a host brand in the protocol SDK")
 
     assert not violations, "production modules lack the canonical header:\n" + "\n".join(
         violations

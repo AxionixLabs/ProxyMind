@@ -884,7 +884,7 @@ def test_patch_session_approval_updates_file_cache(tmp_path) -> None:
 def test_approval_event_preserves_identity_and_environment_fields() -> None:
     approval = approval_from_event(ToolApprovalRequiredEvent(
         type="tool.approval_required",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid="conversation-1",
         sid="session-1",
         turn_id="turn-1",

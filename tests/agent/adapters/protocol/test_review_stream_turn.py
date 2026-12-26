@@ -11,7 +11,7 @@ from unittest.mock import (
 
 import pytest
 
-from agent.adapters.protocol.client import MindChatProtocolClient
+from agent.adapters.protocol.client import RuntimeProtocolClient
 from protocol.schema.stream_events import parse_stream_event
 from agent.adapters.protocol.items import CanonicalItemReducer
 from agent.adapters.protocol.review_events import ReviewEventProjector
@@ -296,7 +296,7 @@ def _events():
     target = ReviewCustomTarget("Focus on lifecycle correctness.")
     workspace = ClientReviewWorkspace.create()
     common = {
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": CID,
         "sid": SID,
         "turn_id": TURN_ID,
@@ -314,7 +314,7 @@ def _events():
             status="in_progress",
             target=target,
             workspace_revision=workspace.revision,
-            prompt_version="mind-review/1",
+            prompt_version="review/1",
             **common,
         ),
         SessionTitleUpdatedEvent(
@@ -472,7 +472,7 @@ async def test_review_reuses_standard_activity_and_tool_event_pump(
         execute_tool,
     )
     usage = parse_stream_event({
-        "type": "context.usage.updated", "proto": "mind.chat",
+        "type": "context.usage.updated", "proto": "runtime.v1",
         "cid": CID, "sid": SID, "turn_id": TURN_ID,
         "event_seq": 1, "presentation_epoch": 1,
         "context_usage": {
@@ -532,7 +532,7 @@ async def test_review_reuses_standard_activity_and_tool_event_pump(
             dispatcher=HookRuntime.empty(),
         ),
     )
-    protocol_client = MindChatProtocolClient()
+    protocol_client = RuntimeProtocolClient()
     protocol_client.post_tool_result = AsyncMock(side_effect=lambda *_args, **_kwargs: result_received.set())
     protocol_client.get_tool_result_status = AsyncMock(return_value={})
     protocol_client.post_effect_reconciliation = AsyncMock(return_value={})

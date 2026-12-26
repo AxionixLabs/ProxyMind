@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
+
+import os
 
 from metadata import const
 
@@ -16,33 +18,8 @@ MASTER   = r"7zUyfFya8Av0_ixhxKgLeGfVkKF0xy5qQw9pGnEobEZx6kgjKmrUVHiUvdlibNKwybf
 ISSUER   = r"https://auth.helix.local/issuer"
 AUDIENCE = r"helix-mcp-api"
 
-AGENT_CLIENT_SECRET = r"177P81LAw5fdeUp2IRX9q-i6hW9gCPTiBHKzkpSC9tE"
-AGENT_ADMIN_SECRET  = r"U2d73xNcBFU8Gewr9DKk_-8-048tfosxfFvqiu0v_Wo"
-SHARED_SECRET       = r"xosspWbJNo9hUjR4OceTuSLshorCn0IXucTKO0hmdSI="
 
 DOMAIN = r"https://api.appserverx.com"
-
-WEB_CHAT_URL      = f"{DOMAIN}/mind"
-SESSION_VIEW_ACCESS_URL   = f"{DOMAIN}/sessions/view-access"
-HEAL_LIC_URL      = f"{DOMAIN}/mind-heal-license"
-MANIFEST_URL      = f"{DOMAIN}/mind-manifest"
-STREAM_EVENT_URL  = f"{DOMAIN}/events-ingest"
-FILE_STREAM_URL   = f"{DOMAIN}/upload"
-TOOL_RESULT_URL   = f"{DOMAIN}/tool-result"
-TOOL_APPROVAL_URL = f"{DOMAIN}/tool-approval"
-STREAM_CHAT_URL   = f"{DOMAIN}/mind-chat"
-STREAM_HEAL_URL   = f"{DOMAIN}/mind-heal"
-BOOTSTRAP_URL     = f"{DOMAIN}/bootstrap"
-
-TEMPLATE_META_URL  = r""
-BUSINESS_CASE_URL  = r""
-SPEECH_META_URL    = r""
-SPEECH_VOICE_URL   = r""
-GLOBAL_CF_URL      = f"{DOMAIN}/global-configuration"
-PREDICT_URL        = r""
-TOOLKIT_META_URL   = r""
-MODEL_META_URL     = r""
-X_TEMPLATE_VERSION = r""
 
 KEEPALIVE_SEC         = 300.0
 KEEPALIVE_TIMEOUT_SEC = 3.0
@@ -58,6 +35,22 @@ RJGiJMXLK0kZ4Q2G7uA1ORJNa5E9n534nhFquHbjF6WJ07GTz8Y1tmYqdovQ1dtP
 cwIDAQAB
 -----END PUBLIC KEY-----
 """
+
+
+def agent_client_token() -> str:
+    """从部署配置读取订阅凭据，缺失时停止联网。"""
+    token = os.environ.get("AGENT_CLIENT_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("AGENT_CLIENT_TOKEN is required for subscriptions")
+    return token
+
+
+def service_secret() -> str:
+    """获取当前应用的远端请求签名凭据。"""
+    secret = os.environ.get("RUNTIME_SERVICE_SECRET", "").strip()
+    if not secret:
+        raise RuntimeError("RUNTIME_SERVICE_SECRET is required for signed requests")
+    return secret
 
 
 if __name__ == '__main__':

@@ -58,7 +58,7 @@ async def test_reliable_post_does_not_retry_explicit_permanent_server_error(monk
     sleep = AsyncMock()
     monkeypatch.setattr(reliable.asyncio, "sleep", sleep)
     actual = await reliable.post_json_reliably(
-        "https://example.test/tool-result", headers={}, payload={}, timeout=3,
+        "https://example.test/v1/tools/results", headers={}, payload={}, timeout=3,
         client_factory=factory, retry_delays=(0, 0.2, 0.5),
     )
     assert actual is response
@@ -131,7 +131,7 @@ async def test_reliable_json_mutation_reuses_method_payload_and_identity(
 
     response = await reliable.send_json_reliably(
         "DELETE",
-        "https://example.test/queue/submission_1",
+        "https://example.test/v1/queues/submission_1",
         headers={"authorization": "test"},
         payload=payload,
         timeout=3.0,

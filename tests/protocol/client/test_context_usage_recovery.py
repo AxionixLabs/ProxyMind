@@ -24,7 +24,7 @@ async def test_recovery_finishes_pages_without_treating_snapshot_as_cursor(usage
     requests = []
     def handle(request):
         requests.append(request)
-        assert request.url.path == '/mind-replay'
+        assert request.url.path == '/v1/events/replay'
         assert request.url.params['vt'] == 'view-test'
         first = request.url.params['after_seq'] == '0'
         return httpx.Response(200, json={'ok': True, 'data': {
@@ -113,7 +113,7 @@ async def test_recovery_transport_error_does_not_expose_view_token():
 @pytest.mark.anyio
 @pytest.mark.parametrize('status', [401, 403, 404, 503])
 async def test_recovery_preserves_explicit_access_denial_without_private_url(status):
-    response = httpx.Response(status, request=httpx.Request('GET', 'https://service/mind-replay?vt=private'))
+    response = httpx.Response(status, request=httpx.Request('GET', 'https://service/v1/events/replay?vt=private'))
     with (
         patch('agent.adapters.protocol.context_usage.recover_context_usage', AsyncMock(
             side_effect=httpx.HTTPStatusError('private view URL', request=response.request, response=response),

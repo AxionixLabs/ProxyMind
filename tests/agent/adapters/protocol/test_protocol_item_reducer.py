@@ -24,7 +24,7 @@ def _payload(
 ) -> dict:
     payload = {
         "type": event_type,
-        "proto": "mind.chat",
+        "proto": "runtime.v1",
         "cid": "cid_test",
         "sid": "sid_test",
         "turn_id": "turn_test",
@@ -201,7 +201,7 @@ def _approval_snapshot(
 def _approval_event(*, event_seq: int) -> ToolApprovalRequiredEvent:
     return ToolApprovalRequiredEvent(
         type="tool.approval_required",
-        proto="mind.chat",
+        proto="runtime.v1",
         cid="cid_test",
         sid="sid_test",
         turn_id="turn_test",

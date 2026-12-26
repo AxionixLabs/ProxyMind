@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 
@@ -17,7 +17,9 @@ async def post_stream_event(
     *,
     timeout: float = 30.0
 ) -> None:
-    """事件上报：把一条事件写入服务端缓存并广播给 SSE 订阅者。"""
+    """提交当前协议的事件，持久化序号由服务端分配。"""
+    if event.get("proto") != "runtime.v1":
+        raise ValueError("event proto must be runtime.v1")
     headers = build_service_headers()
     payload = {
         "cid": cid,
@@ -25,7 +27,7 @@ async def post_stream_event(
         "event": event
     }
     async with open_http_client(lambda: httpx.AsyncClient(timeout=timeout)) as client:
-        r = await client.post(service_endpoints.endpoint("/events-ingest"), headers=headers, json=payload)
+        r = await client.post(service_endpoints.endpoint("/v1/events/ingest"), headers=headers, json=payload)
         r.raise_for_status()
 
 
@@ -33,27 +35,24 @@ async def open_session_view_access(
     cid: str,
     sid: str,
     *,
-    proto: str | None = None,
+    proto: typing.Literal["runtime.v1", "batch.v1"] = "batch.v1",
     timeout: float = 10.0
 ) -> dict[str, typing.Any]:
     """获取服务端会话的只读访问凭据和查看地址。"""
+    if proto not in ("runtime.v1", "batch.v1"):
+        raise ValueError("invalid session view protocol")
     headers = build_service_headers()
-    payload: dict[str, typing.Any] = {
-        "cid": cid,
-        "sid": sid
-    }
-    if isinstance(proto, str) and proto.strip():
-        payload["proto"] = proto.strip()
+    payload = {"cid": cid, "sid": sid, "proto": proto}
 
     async with open_http_client(lambda: httpx.AsyncClient(timeout=timeout)) as client:
-        r = await client.post(service_endpoints.endpoint("/sessions/view-access"), headers=headers, json=payload)
+        r = await client.post(service_endpoints.endpoint("/v1/sessions/view-access"), headers=headers, json=payload)
         r.raise_for_status()
         body = r.json()
 
     if not isinstance(body, dict):
         raise RuntimeError("sessions/view-access returned non-object payload")
-    if not body.get("ok"):
-        raise RuntimeError(f"sessions/view-access rejected payload: {body}")
+    if body.get("ok") is not True:
+        raise RuntimeError("session view access was rejected")
 
     data = body.get("data")
     if not isinstance(data, dict):

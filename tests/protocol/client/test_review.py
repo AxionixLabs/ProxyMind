@@ -14,7 +14,7 @@ from protocol.client import (
 )
 from protocol.schema.review import (
     ClientReviewWorkspace,
-    MindReviewRequest,
+    ReviewRequest,
     ReviewCustomTarget,
     ReviewExecutionOptions,
 )
@@ -36,9 +36,9 @@ def _tools() -> tuple[dict, ...]:
     },)
 
 
-def _request() -> MindReviewRequest:
+def _request() -> ReviewRequest:
     """构造最小 inline Review 请求。"""
-    return MindReviewRequest(
+    return ReviewRequest(
         session_mode="existing",
         request_id=REQUEST_ID,
         cid=CID,
@@ -62,7 +62,7 @@ def _response(
     sid: str = SID,
     request_id: str = REQUEST_ID,
 ) -> httpx.Response:
-    """构造 `/mind-review` 回执。"""
+    """构造 `/v1/reviews` 回执。"""
     return httpx.Response(
         status_code,
         json={
@@ -77,7 +77,7 @@ def _response(
                 "delivery": "inline",
             },
         },
-        request=httpx.Request("POST", "https://example.com/mind-review"),
+        request=httpx.Request("POST", "https://example.com/v1/reviews"),
     )
 
 
@@ -115,7 +115,7 @@ async def test_submit_review_reliably_registers_then_observes_receipt_turn(
     assert submission.receipt.status == status
     assert submission.events is event_stream
     post.assert_awaited_once_with(
-        "https://example.com/mind-review",
+        "https://example.com/v1/reviews",
         headers={"authorization": "test"},
         payload=request.request_payload(),
         timeout=4.0,
@@ -153,7 +153,7 @@ async def test_submit_review_maps_formal_http_failures(
     response = httpx.Response(
         status_code,
         json={"detail": {"code": code, "message": "review rejected"}},
-        request=httpx.Request("POST", "https://example.com/mind-review"),
+        request=httpx.Request("POST", "https://example.com/v1/reviews"),
     )
     monkeypatch.setattr(
         review,
@@ -177,7 +177,7 @@ async def test_submit_review_keeps_http_classification_without_json(
     response = httpx.Response(
         503,
         text="service unavailable",
-        request=httpx.Request("POST", "https://example.com/mind-review"),
+        request=httpx.Request("POST", "https://example.com/v1/reviews"),
     )
     monkeypatch.setattr(
         review,
@@ -244,7 +244,7 @@ async def test_submit_review_rejects_unknown_receipt_fields(monkeypatch) -> None
     response = httpx.Response(
         202,
         json=body,
-        request=httpx.Request("POST", "https://example.com/mind-review"),
+        request=httpx.Request("POST", "https://example.com/v1/reviews"),
     )
     monkeypatch.setattr(
         review,
@@ -259,7 +259,7 @@ async def test_submit_review_rejects_unknown_receipt_fields(monkeypatch) -> None
 @pytest.mark.anyio
 async def test_failed_inline_review_confirms_session_usage_before_terminal(monkeypatch) -> None:
     request = _request()
-    common = {"proto": "mind.chat", "cid": CID, "sid": SID, "turn_id": TURN_ID, "presentation_epoch": 1}
+    common = {"proto": "runtime.v1", "cid": CID, "sid": SID, "turn_id": TURN_ID, "presentation_epoch": 1}
     item = {"item_id": "review_item", "review_item_id": "review_item", "item_kind": "review"}
     total = {
         "total_tokens": 570, "input_tokens": 500, "cached_input_tokens": 350,
@@ -277,7 +277,7 @@ async def test_failed_inline_review_confirms_session_usage_before_terminal(monke
             **common, **item, "type": "review.started", "event_seq": 1,
             "status": "in_progress", "item_status": "in_progress",
             "target": request.target.request_payload(), "workspace_revision": request.workspace.revision,
-            "prompt_version": "mind-review/1",
+            "prompt_version": "review/1",
         }
         yield {**usage, "event_seq": 2, "context_usage": {
             **snapshot, "total_token_usage": {**dict.fromkeys(total, 0), "unreported_calls": 1},
