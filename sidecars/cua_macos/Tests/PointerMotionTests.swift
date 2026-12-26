@@ -7,23 +7,34 @@ final class PointerMotionTests: XCTestCase {
         var elapsed = Duration.zero
         for frame in 1...144 {
             let work = Duration.microseconds(300 + frame % 7 * 1100)
-            let next = try XCTUnwrap(motion.nextDeadline(after: elapsed + work))
+            let next = try XCTUnwrap(motion.nextDeadline(startedAt: elapsed, checkedAt: elapsed + work))
             XCTAssertEqual(next, Duration.seconds(frame) / 120)
             elapsed = next
         }
         XCTAssertEqual(elapsed, .milliseconds(1200))
-        XCTAssertNil(motion.nextDeadline(after: elapsed))
+        XCTAssertNil(motion.nextDeadline(startedAt: elapsed, checkedAt: elapsed))
         XCTAssertEqual(motion.progress(at: elapsed), 1)
     }
 
     func testDroppedFramesJumpToCurrentTimeWithoutReplaying() {
         let motion = PointerMotion(milliseconds: 120)
-        XCTAssertEqual(motion.nextDeadline(after: .milliseconds(33)), Duration.seconds(4) / 120)
-        XCTAssertEqual(motion.nextDeadline(after: Duration.seconds(4) / 120), Duration.seconds(5) / 120)
+        let boundary = Duration.seconds(4) / 120
+        XCTAssertEqual(motion.nextDeadline(startedAt: .milliseconds(33), checkedAt: .milliseconds(33)), boundary)
+        XCTAssertEqual(motion.nextDeadline(startedAt: boundary, checkedAt: boundary), Duration.seconds(5) / 120)
         XCTAssertEqual(motion.progress(at: .milliseconds(60)), 0.5)
-        XCTAssertEqual(motion.nextDeadline(after: .milliseconds(118)), .milliseconds(120))
-        XCTAssertNil(motion.nextDeadline(after: .milliseconds(135)))
+        XCTAssertEqual(motion.nextDeadline(startedAt: .milliseconds(118), checkedAt: .milliseconds(119)), .milliseconds(120))
+        XCTAssertNil(motion.nextDeadline(startedAt: .milliseconds(118), checkedAt: .milliseconds(135)))
         XCTAssertEqual(motion.progress(at: .milliseconds(135)), 1)
+    }
+
+    func testSlowCheckResumesAtCurrentTimeAndKeepsTheOriginalCadence() throws {
+        let motion = PointerMotion(milliseconds: 120)
+        let late = try XCTUnwrap(motion.nextDeadline(startedAt: .zero, checkedAt: .milliseconds(9)))
+        XCTAssertEqual(late, .milliseconds(9))
+        XCTAssertEqual(motion.nextDeadline(startedAt: late, checkedAt: .milliseconds(15)), Duration.seconds(2) / 120)
+        let stalled = try XCTUnwrap(motion.nextDeadline(startedAt: .milliseconds(17), checkedAt: .milliseconds(51)))
+        XCTAssertEqual(stalled, .milliseconds(51))
+        XCTAssertEqual(motion.nextDeadline(startedAt: stalled, checkedAt: .milliseconds(57)), Duration.seconds(7) / 120)
     }
 
     @MainActor

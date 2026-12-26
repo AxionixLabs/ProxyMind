@@ -13,12 +13,13 @@ struct PointerMotion {
         return t * t * (3 - 2 * t)
     }
 
-    func nextDeadline(after elapsed: Duration) -> Duration? {
+    /// 校验跨过帧边界时，下一轮已到期。按本轮开始时间选取帧号，避免额外空等一个周期。
+    func nextDeadline(startedAt start: Duration, checkedAt elapsed: Duration) -> Duration? {
         guard elapsed < duration else { return nil }
-        // 从整帧号计算绝对时间，避免累计取整误差，恰好落在边界时必须前进一帧。
-        let frame = Int((elapsed / Duration.seconds(1)) * Double(Self.rate)) + 1
+        let frame = Int((start / Duration.seconds(1)) * Double(Self.rate)) + 1
         let next = Duration.seconds(frame) / Self.rate
-        return min(duration, next > elapsed ? next : Duration.seconds(frame + 1) / Self.rate)
+        let boundary = next > start ? next : Duration.seconds(frame + 1) / Self.rate
+        return min(duration, max(elapsed, boundary))
     }
 
     /// 每个实际投递的位置都先通过实时校验。即使最后一帧超时也只提交一次精确终点。
@@ -28,12 +29,16 @@ struct PointerMotion {
         let start = clock.now
         while true {
             try Task.checkCancellation()
+            let frameStart = start.duration(to: clock.now)
             try check()
             let elapsed = start.duration(to: clock.now)
             try submit(progress(at: elapsed))
-            if elapsed >= duration { return }
-            if let deadline = nextDeadline(after: start.duration(to: clock.now)) {
-                try await clock.sleep(until: start.advanced(by: deadline), tolerance: .zero)
+            guard let next = nextDeadline(startedAt: frameStart, checkedAt: elapsed) else { return }
+            let deadline = start.advanced(by: next)
+            if deadline > clock.now {
+                try await clock.sleep(until: deadline, tolerance: .zero)
+            } else {
+                await Task.yield()
             }
         }
     }
