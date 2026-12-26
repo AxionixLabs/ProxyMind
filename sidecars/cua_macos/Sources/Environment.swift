@@ -118,19 +118,31 @@ struct WindowInfo {
     let title: String
     let visible: Bool
     let layer: Int
+
+    private static func decode(_ value: NSDictionary) -> WindowInfo? {
+        guard let id = value.object(forKey: kCGWindowNumber) as? NSNumber,
+              let pid = value.object(forKey: kCGWindowOwnerPID) as? NSNumber,
+              let rectangle = value.object(forKey: kCGWindowBounds) as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: rectangle),
+              let layer = value.object(forKey: kCGWindowLayer) as? NSNumber else { return nil }
+        return WindowInfo(id: id.uint32Value, pid: pid.int32Value, bounds: bounds,
+                          title: value.object(forKey: kCGWindowName) as? String ?? "",
+                          visible: value.object(forKey: kCGWindowIsOnscreen) as? Bool ?? false,
+                          layer: layer.intValue)
+    }
+
+    /// Quartz 的窗口列表按原始 CGWindowID 存放，不使用 NSNumber 对象或 CFType 保留回调。
+    static func current(id: CGWindowID, pid: pid_t) -> WindowInfo? {
+        var entry = UnsafeRawPointer(bitPattern: UInt(id))
+        guard entry != nil, let ids = CFArrayCreate(nil, &entry, 1, nil),
+              let values = CGWindowListCreateDescriptionFromArray(ids) as? [NSDictionary],
+              values.count == 1, let window = decode(values[0]), window.id == id, window.pid == pid else { return nil }
+        return window
+    }
+
     static func all(onScreen: Bool = false) -> [WindowInfo] {
         let options: CGWindowListOption = onScreen ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionAll, .excludeDesktopElements]
         guard let values = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [NSDictionary] else { return [] }
-        return values.compactMap { value in
-            guard let id = value.object(forKey: kCGWindowNumber) as? NSNumber,
-                  let pid = value.object(forKey: kCGWindowOwnerPID) as? NSNumber,
-                  let rectangle = value.object(forKey: kCGWindowBounds) as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: rectangle),
-                  let layer = value.object(forKey: kCGWindowLayer) as? NSNumber else { return nil }
-            return WindowInfo(id: id.uint32Value, pid: pid.int32Value, bounds: bounds,
-                              title: value.object(forKey: kCGWindowName) as? String ?? "",
-                              visible: value.object(forKey: kCGWindowIsOnscreen) as? Bool ?? false,
-                              layer: layer.intValue)
-        }
+        return values.compactMap(decode)
     }
 }

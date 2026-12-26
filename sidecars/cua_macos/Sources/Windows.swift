@@ -16,12 +16,14 @@ struct WindowSnapshot: Equatable {
 final class WindowReference {
     let reference = UUID().uuidString
     let element: AXUIElement
+    let application: AXUIElement
     let id: CGWindowID
     let pid: pid_t
     let launched: Date?
     var revision: UInt64 = 0
     init(element: AXUIElement, info: WindowInfo, launched: Date?) {
         self.element = element; id = info.id; pid = info.pid; self.launched = launched
+        application = AXUIElementCreateApplication(info.pid)
     }
 }
 
@@ -155,9 +157,9 @@ final class Windows {
         }
         guard let window = references[reference], let app = NSRunningApplication(processIdentifier: window.pid),
               !app.isTerminated, app.launchDate == window.launched,
-              let live = try? AX.elements(AXUIElementCreateApplication(window.pid), kAXWindowsAttribute, limit: 256),
+              let live = try? AX.elements(window.application, kAXWindowsAttribute, limit: 256),
               live.items.contains(where: { CFEqual($0, window.element) }),
-              WindowInfo.all().contains(where: { $0.id == window.id && $0.pid == window.pid }) else {
+              WindowInfo.current(id: window.id, pid: window.pid) != nil else {
             observations.removeValue(forKey: reference)
             throw DesktopFailure("stale_window", "Window identity expired; enumerate again.")
         }
@@ -167,7 +169,7 @@ final class Windows {
         let permissions = Permissions.current()
         guard permissions.accessibility else { throw DesktopFailure("accessibility_denied", "Accessibility permission was revoked; reset after granting it.") }
         guard let bounds = AX.bounds(window.element), bounds.width > 0, bounds.height > 0,
-              let native = WindowInfo.all().first(where: { $0.id == window.id && $0.pid == window.pid }),
+              let native = WindowInfo.current(id: window.id, pid: window.pid),
               native.bounds == bounds else { throw DesktopFailure("window_changed", "Window geometry changed.") }
         let minimized = AX.bool(window.element, kAXMinimizedAttribute)
         let app = NSRunningApplication(processIdentifier: window.pid)
@@ -178,6 +180,19 @@ final class Windows {
                               permissions: permissions, displays: DesktopEnvironment.displays(),
                               allowsControlActions: inputSupported && permissions.input && app.map { DesktopEnvironment.permitsInput($0) } == true)
     }
+    /// 首尾完整校验之间只查目标窗口。屏幕、Space 或应用切换都会推进修订号，即使随后恢复也会失效。
+    func checkMotion(_ window: WindowReference, observation: Observation, permissions: Permissions) throws {
+        let recorded = observation.snapshot
+        guard references[window.reference] === window, observations[window.reference]?.reference == observation.reference,
+              window.revision == recorded.revision, recorded.permissions == permissions,
+              let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == window.pid,
+              !app.isTerminated, !app.isHidden, app.launchDate == window.launched,
+              let native = WindowInfo.current(id: window.id, pid: window.pid),
+              native.visible, native.bounds == recorded.bounds else {
+            throw DesktopFailure("window_changed", "Window, display or permission state changed during movement.")
+        }
+    }
+
     func observe(_ reference: String, screenshot: Bool, checkActivity: @MainActor () throws -> Void) async throws -> JSON {
         observations.removeValue(forKey: reference); expire()
         let window = try lookup(reference), before = try snapshot(window)

@@ -22,19 +22,43 @@ struct InputEvent: Encodable {
     let sourcePID: Int64
 }
 
+struct MotionSample: Encodable {
+    let listening: Bool
+    let timestamps: [CGEventTimestamp]
+}
+
 @MainActor
 final class EventTrace {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private(set) var events: [InputEvent] = []
+    private var motionPID: Int64?
+    private var timestamps: [CGEventTimestamp] = []
+
+    /// 仅在专项验收期间采集指定进程的移动时间戳，不记录用户的轨迹或坐标。
+    func motion(_ pid: Int64? = nil) -> MotionSample {
+        if let pid {
+            motionPID = pid
+            timestamps.removeAll(keepingCapacity: true)
+        }
+        return MotionSample(listening: tap.map { CGEvent.tapIsEnabled(tap: $0) } == true, timestamps: timestamps)
+    }
+
     func start() {
-        let types: [CGEventType] = [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .scrollWheel]
+        let types: [CGEventType] = [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .scrollWheel, .mouseMoved]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
             eventsOfInterest: mask, callback: { _, type, event, context in
                 if let context {
                     let trace = Unmanaged<EventTrace>.fromOpaque(context).takeUnretainedValue()
                     MainActor.assumeIsolated {
+                        if type == .mouseMoved {
+                            if let pid = trace.motionPID, trace.timestamps.count < 256,
+                               event.getIntegerValueField(.eventSourceUnixProcessID) == pid {
+                                trace.timestamps.append(event.timestamp)
+                            }
+                            return
+                        }
                         let flags = UInt(event.flags.rawValue), sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
                         if trace.events.last?.type != UInt(type.rawValue) || trace.events.last?.flags != flags || trace.events.last?.sourcePID != sourcePID {
                             if trace.events.count == 64 { trace.events.removeFirst() }
@@ -207,6 +231,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     private func command(_ command: String) {
         let parts = command.split(separator: " ")
         if parts.count == 2, parts[0] == "overlays", let pid = pid_t(parts[1]) { overlays(pid: pid); return }
+        if parts.first == "motion" {
+            let sample = trace.motion(parts.count == 2 ? Int64(parts[1]) : nil)
+            guard var data = try? JSONEncoder().encode(sample) else { return }
+            data.append(10); FileHandle.standardOutput.write(data)
+            return
+        }
         switch command {
         case "small":
             window.setContentSize(NSSize(width: 640, height: 380)); window.center()

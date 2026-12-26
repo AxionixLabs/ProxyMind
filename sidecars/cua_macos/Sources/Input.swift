@@ -238,14 +238,17 @@ final class Input {
 
     func close() { _ = endActivity() }
 
-    private func permission() throws {
+    @discardableResult
+    private func permission() throws -> Permissions {
         try checkActivity()
         guard !lifetime.inputCancelled else { throw DesktopFailure("input_interrupted", "Desktop input was cancelled.") }
-        guard monitor != nil, Permissions.current().input else {
+        let permissions = Permissions.current()
+        guard monitor != nil, permissions.input else {
             throw DesktopFailure("input_guard_unavailable", "Accessibility, event posting and input monitoring permissions are required.")
         }
         try overlay.requireVisible()
         try DesktopEnvironment.requireInteractive()
+        return permissions
     }
     private func idle() throws {
         for code in 0..<128 where CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(code)) {
@@ -257,14 +260,14 @@ final class Input {
     }
     private func focused(_ window: WindowReference) throws {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
-              let focused = AX.element(AXUIElementCreateApplication(window.pid), kAXFocusedWindowAttribute),
+              let focused = AX.element(window.application, kAXFocusedWindowAttribute),
               CFEqual(focused, window.element) else { throw DesktopFailure("focus_changed", "Target window is not focused.") }
     }
 
     /// 只锁定明确观察到的焦点，不比较文本内容，允许同一控件在逐字输入时更新自己的值。
     private func keyboardFocus(_ control: ControlReference?, in window: WindowReference) throws {
         guard let control else { return }
-        guard let current = AX.element(AXUIElementCreateApplication(window.pid), kAXFocusedUIElementAttribute),
+        guard let current = AX.element(window.application, kAXFocusedUIElementAttribute),
               CFEqual(current, control.element), AX.belongs(current, to: window), AX.bool(current, kAXFocusedAttribute) else {
             throw DesktopFailure("focus_changed", "Keyboard focus changed or is unavailable. Observe again.")
         }
@@ -304,6 +307,7 @@ final class Input {
         guard let event else { throw DesktopFailure("input_rejected", "Cannot create a Quartz input event.") }
         // 守护进程的登记和 AX 命中检查可能阻塞，提交前再检查一次 Esc。
         try monitor?.check()
+        guard !lifetime.inputCancelled else { throw DesktopFailure("input_interrupted", "Desktop input was cancelled.") }
         event.setIntegerValueField(.eventSourceUserData, value: tag)
         event.post(tap: .cghidEventTap); submitted += 1
     }
@@ -313,20 +317,22 @@ final class Input {
         guard current == observation.snapshot else { throw DesktopFailure("window_changed", "Window or display state changed during input.") }
     }
     private func move(to target: CGPoint, duration: Int, dragFrom origin: CGPoint? = nil,
-                      window: WindowReference, observation: Observation) async throws {
+                      window: WindowReference, observation: Observation, lease: GuardClient) async throws {
         // 拖拽始终从经过验证的按下位置插值，用户移动系统鼠标不会改变后续提交的轨迹。
-        let start = origin ?? CGEvent(source: nil)?.location ?? target, began = ProcessInfo.processInfo.systemUptime
-        repeat {
-            try check(window, observation: observation)
-            let fraction = duration == 0 ? 1 : min(1, (ProcessInfo.processInfo.systemUptime - began) * 1000 / Double(duration))
-            let fractionSmooth = fraction * fraction * (3 - 2 * fraction)
-            let position = CGPoint(x: start.x + (target.x - start.x) * fractionSmooth, y: start.y + (target.y - start.y) * fractionSmooth)
+        let start = origin ?? CGEvent(source: nil)?.location ?? target
+        try await PointerMotion(milliseconds: duration).run(check: {
+            let permissions = try permission()
+            try focused(window)
+            try windows.checkMotion(window, observation: observation, permissions: permissions)
+        }, submit: { fraction in
+            let position = fraction == 1 ? target : CGPoint(x: start.x + (target.x - start.x) * fraction,
+                                                           y: start.y + (target.y - start.y) * fraction)
             if origin != nil { try hit(position, window: window) }
+            try lease.requireRunning()
             try post(CGEvent(mouseEventSource: nil, mouseType: origin != nil ? .leftMouseDragged : .mouseMoved,
                              mouseCursorPosition: position, mouseButton: .left))
-            if fraction >= 1 { break }
-            try await Task.sleep(nanoseconds: 8_000_000)
-        } while true
+        })
+        try check(window, observation: observation)
         try hit(target, window: window)
     }
     func activate(_ reference: String) async throws -> JSON {
@@ -411,17 +417,17 @@ final class Input {
         }
         let guardProcess = try GuardClient(tag: tag)
         defer { guardProcess.close() }
-        try check(window, observation: observation)
         overlay.fitPointer(to: observation.snapshot.bounds.size)
         try check(window, observation: observation)
         submitted = 0
         do {
             switch operation {
             case .move(let target, let duration):
-                try await move(to: point(target, observation: observation), duration: duration, window: window, observation: observation)
+                try await move(to: point(target, observation: observation), duration: duration, window: window,
+                               observation: observation, lease: guardProcess)
             case .click(let target, let button, let count):
                 let position = try point(target, observation: observation)
-                try await move(to: position, duration: 120, window: window, observation: observation)
+                try await move(to: position, duration: 120, window: window, observation: observation, lease: guardProcess)
                 for click in 1...count {
                     try check(window, observation: observation)
                     try hit(point(target, observation: observation), window: window)
@@ -434,22 +440,21 @@ final class Input {
                 }
             case .drag(let start, let end, let duration):
                 let origin = try point(start, observation: observation), destination = try point(end, observation: observation)
-                try await move(to: origin, duration: 120, window: window, observation: observation)
-                try check(window, observation: observation); try hit(origin, window: window)
+                try await move(to: origin, duration: 120, window: window, observation: observation, lease: guardProcess)
                 try guardProcess.command("hold mouse:0")
                 try post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
                                  mouseCursorPosition: origin, mouseButton: .left))
                 overlay.feedback(.dragStarted)
                 var released = false
                 defer { overlay.feedback(released ? .dragReleased : .dragCancelled) }
-                try await move(to: destination, duration: duration, dragFrom: origin, window: window, observation: observation)
+                try await move(to: destination, duration: duration, dragFrom: origin, window: window,
+                               observation: observation, lease: guardProcess)
                 try checkActivity()
                 try guardProcess.releaseMouse(.left, at: destination); submitted += 1
                 released = true
             case .scroll(let target, let x, let y):
                 let position = try point(target, observation: observation)
-                try await move(to: position, duration: 120, window: window, observation: observation)
-                try check(window, observation: observation); try hit(position, window: window)
+                try await move(to: position, duration: 120, window: window, observation: observation, lease: guardProcess)
                 let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(y), wheel2: Int32(-x), wheel3: 0)
                 event?.location = position
                 try post(event)

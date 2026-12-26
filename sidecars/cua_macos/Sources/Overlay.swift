@@ -6,14 +6,22 @@ final class PassivePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     /// 活动覆盖层不取得焦点或命中鼠标，只有独立视觉预览允许被捕获。
-    convenience init(title: String, preview: Bool = false) {
-        self.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    convenience init(title: String, frame: NSRect, preview: Bool = false) {
+        self.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         self.title = title
+        // AppKit 的窗口出入场动画会临时缩放整个面板。只有面板内的流光和指针反馈需要动画。
+        animationBehavior = .none
         isOpaque = false; backgroundColor = .clear; hasShadow = false
         ignoresMouseEvents = true; hidesOnDeactivate = false
         level = .statusBar; sharingType = preview ? .readOnly : .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isReleasedWhenClosed = false
+    }
+
+    /// 首帧和换屏时都先确定视图尺寸，再以该尺寸计算边光图层。
+    func prepareFrame(_ target: NSRect) {
+        if frame != target { setFrame(target, display: false, animate: false) }
+        layoutIfNeeded()
     }
 }
 
@@ -94,22 +102,31 @@ final class ExitHintView: NSView {
 private final class DisplayOverlay {
     let glow: PassivePanel
     let hint: PassivePanel?
-    let edges = EdgeGlowView(frame: .zero)
+    let edges: EdgeGlowView
 
-    init(preview: Bool, escapeAvailable: Bool) {
-        glow = PassivePanel(title: "Desktop activity glow", preview: preview)
-        hint = escapeAvailable ? PassivePanel(title: "Esc 退出控制", preview: preview) : nil
+    init(on screen: NSScreen, preview: Bool, escapeAvailable: Bool) {
+        glow = PassivePanel(title: "Desktop activity glow", frame: screen.frame, preview: preview)
+        hint = escapeAvailable ? PassivePanel(title: "Esc 退出控制", frame: ExitHintView.frame(on: screen), preview: preview) : nil
+        edges = EdgeGlowView(frame: NSRect(origin: .zero, size: screen.frame.size))
         glow.contentView = edges
         edges.wantsLayer = true
-        hint?.contentView = ExitHintView(frame: .zero)
+        hint?.contentView = ExitHintView(frame: NSRect(origin: .zero, size: ExitHintView.size))
     }
 
     /// 同一显示器的两个面板跨调用保留，显示器布局改变时才重定位。
     func show(on screen: NSScreen, animated: Bool) {
-        glow.setFrame(screen.frame, display: false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glow.prepareFrame(screen.frame)
+        hint?.prepareFrame(ExitHintView.frame(on: screen))
         edges.setMotion(enabled: animated)
-        hint?.setFrame(ExitHintView.frame(on: screen), display: true)
-        glow.orderFrontRegardless(); hint?.orderFrontRegardless()
+        glow.displayIfNeeded()
+        hint?.displayIfNeeded()
+        CATransaction.commit()
+        if !glow.isVisible || hint?.isVisible == false {
+            glow.orderFrontRegardless()
+            hint?.orderFrontRegardless()
+        }
     }
 
     func close() {
@@ -122,14 +139,16 @@ private final class DisplayOverlay {
 @MainActor
 private final class CursorOverlay: NSObject {
     private let panel: PassivePanel
-    private let view = CursorFeedbackView(frame: .zero)
+    private let view: CursorFeedbackView
     private var clock: CADisplayLink?
     private var lastLocation: CGPoint?
     private var targetSize: CGSize?
     var isVisible: Bool { panel.isVisible && clock != nil }
 
     init(preview: Bool) {
-        panel = PassivePanel(title: "Desktop cursor feedback", preview: preview)
+        let view = CursorFeedbackView(frame: .zero)
+        self.view = view
+        panel = PassivePanel(title: "Desktop cursor feedback", frame: view.frame(at: NSEvent.mouseLocation), preview: preview)
         super.init()
         panel.contentView = view
         view.wantsLayer = true
@@ -172,7 +191,7 @@ private final class CursorOverlay: NSObject {
         guard resize || location != lastLocation else { return }
         lastLocation = location
         let frame = view.frame(at: location)
-        if resize { panel.setFrame(frame, display: true) }
+        if resize { panel.setFrame(frame, display: true, animate: false) }
         else { panel.setFrameOrigin(frame.origin) }
     }
 
@@ -265,7 +284,7 @@ final class Overlay: NSObject {
         let screens = NSScreen.screens
         for screen in screens {
             let id = DesktopEnvironment.displayID(screen)
-            let panels = displays.removeValue(forKey: id) ?? DisplayOverlay(preview: isPreview, escapeAvailable: escapeAvailable)
+            let panels = displays.removeValue(forKey: id) ?? DisplayOverlay(on: screen, preview: isPreview, escapeAvailable: escapeAvailable)
             panels.show(on: screen, animated: animateEdges)
             next[id] = panels
         }

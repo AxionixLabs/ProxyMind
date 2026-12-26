@@ -5,6 +5,7 @@ import io
 import json
 import os
 import signal
+import statistics
 import sys
 import typing
 from contextlib import asynccontextmanager
@@ -339,6 +340,11 @@ class FixtureInputEvent(BaseModel):
     sourcePID: int
 
 
+class MotionSample(BaseModel):
+    listening: bool
+    timestamps: list[int]
+
+
 class FixtureState(BaseModel):
     ready: bool
     count: int
@@ -401,21 +407,26 @@ class MacWindow:
         return OverlaySample.model_validate_json(await self.exchange(f"overlays {pid}"))
 
     async def wait_for_panels(self, pid: int, *, active: bool) -> OverlaySample:
-        """等待 Window Server 发布全部活动面板或完成撤场。"""
+        """等待 Window Server 发布各屏完整几何或完成撤场。窗口数先于最终位置到达。"""
         for _ in range(100):
             sample = await self.overlays(pid)
-            expected = len(sample.displays) * 2 + 1 if active else 0
-            if sample.displays and sum(item.visible for item in sample.windows) == expected:
-                if not active or pointer_distance(sample, cursor_panel(sample)) < 2:
-                    return sample
+            if active and matching_panel_ids(sample) is not None:
+                return sample
+            if not active and sample.displays and not any(item.visible for item in sample.windows):
+                return sample
             await asyncio.sleep(0.025)
         pytest.fail(f"Unexpected macOS overlay state for active={active}: {sample}")
 
 
+def cursor_candidates(sample: OverlaySample) -> list[FixtureOverlay]:
+    """识别符合指针光晕几何和可见度的面板。"""
+    return [item for item in sample.windows if item.visible and item.alpha > 0.5
+            and 53 <= item.width <= 67 and abs(item.width - item.height) <= 1]
+
+
 def cursor_panel(sample: OverlaySample) -> FixtureOverlay:
     """整个活动只有一个跟随真实指针的光晕。"""
-    cursors = [item for item in sample.windows if item.visible and item.alpha > 0.5
-               and 53 <= item.width <= 67 and abs(item.width - item.height) <= 1]
+    cursors = cursor_candidates(sample)
     assert len(cursors) == 1, sample
     return cursors[0]
 
@@ -426,18 +437,62 @@ def pointer_distance(sample: OverlaySample, pointer: FixtureOverlay) -> float:
                abs(pointer.y + pointer.height / 2 - sample.cursorY))
 
 
-def activity_panels(sample: OverlaySample) -> set[int]:
-    """核对各屏边光和提示以及唯一的指针光晕，返回所有活动窗口身份。"""
-    visible = [item for item in sample.windows if item.visible and item.alpha > 0.5]
-    assert sample.displays and len(visible) == len(sample.displays) * 2 + 1, sample
-    assert pointer_distance(sample, cursor_panel(sample)) < 2
+def matching_panel_ids(sample: OverlaySample) -> set[int] | None:
+    """每块屏幕独占一对已就位的窗口。等待条件与后续稳定性断言使用同一组几何要求。"""
+    visible = [item for item in sample.windows if item.visible]
+    if not sample.displays or len(visible) != len(sample.displays) * 2 + 1 or any(item.alpha <= 0.5 for item in visible):
+        return None
+    cursors = cursor_candidates(sample)
+    if len(cursors) != 1 or pointer_distance(sample, cursors[0]) >= 2:
+        return None
+    found = {cursors[0].id}
     for screen in sample.displays:
-        assert any(abs(item.x - screen.x) <= 1 and abs(item.y - screen.y) <= 1
-                   and abs(item.width - screen.width) <= 1 and abs(item.height - screen.height) <= 1 for item in visible)
-        assert any(abs(item.width - 156) <= 1 and abs(item.height - 58) <= 1
-                   and abs(item.x + item.width / 2 - screen.x - screen.width / 2) <= 1
-                   and abs(item.y + (item.height - 34) / 2 - screen.usableTop - 18) <= 1 for item in visible)
-    return {item.id for item in visible}
+        glow = next((item for item in visible if item.id not in found
+                     and abs(item.x - screen.x) <= 1 and abs(item.y - screen.y) <= 1
+                     and abs(item.width - screen.width) <= 1 and abs(item.height - screen.height) <= 1), None)
+        if glow is None:
+            return None
+        found.add(glow.id)
+        hint = next((item for item in visible if item.id not in found
+                     and abs(item.width - 156) <= 1 and abs(item.height - 58) <= 1
+                     and abs(item.x + item.width / 2 - screen.x - screen.width / 2) <= 1
+                     and abs(item.y + (item.height - 34) / 2 - screen.usableTop - 18) <= 1), None)
+        if hint is None:
+            return None
+        found.add(hint.id)
+    return found
+
+
+def activity_panels(sample: OverlaySample) -> set[int]:
+    """活动中的每次采样都必须满足完整几何，不能依赖重试掩盖中途的闪烁。"""
+    panels = matching_panel_ids(sample)
+    assert panels is not None, sample
+    return panels
+
+
+@pytest.mark.anyio
+async def test_macos_panel_readiness_requires_complete_geometry_before_returning() -> None:
+    screens = [ScreenFrame(x=0, y=0, width=1920, height=1080, usableTop=28),
+               ScreenFrame(x=-1440, y=20, width=1440, height=900, usableTop=48)]
+
+    def panel(identifier: int, x: int, y: int, width: int, height: int) -> FixtureOverlay:
+        return FixtureOverlay(id=identifier, x=x, y=y, width=width, height=height, visible=True, alpha=1, title="")
+
+    windows = [panel(1, 0, 0, 1920, 1080), panel(2, 882, 34, 156, 58),
+               panel(3, -1440, 20, 1440, 900), panel(4, -798, 54, 156, 58), panel(5, 100, 200, 60, 60)]
+    ready = OverlaySample(windows=windows, displays=screens, reduceMotion=False, cursorX=130, cursorY=230, frontmostPID=1)
+    incomplete = []
+    for index, update in [(2, {"width": 1438}), (3, {"y": 56}), (4, {"width": 50}), (4, {"x": 102}), (1, {"id": 4})]:
+        partial = windows.copy()
+        partial[index] = partial[index].model_copy(update=update)
+        sample = ready.model_copy(update={"windows": partial})
+        assert matching_panel_ids(sample) is None
+        incomplete.append(sample)
+    fixture = MacWindow(AsyncMock(spec=asyncio.subprocess.Process))
+    with patch.object(fixture, "overlays", new_callable=AsyncMock, side_effect=[*incomplete, ready]) as samples:
+        assert await fixture.wait_for_panels(1, active=True) is ready
+        assert samples.await_count == len(incomplete) + 1
+    assert activity_panels(ready) == {1, 2, 3, 4, 5}
 
 
 @dataclass(frozen=True)
@@ -836,6 +891,48 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
     assert sizes[0] < sizes[1] and sizes[0] == sizes[2], sizes
     await session.close()
     assert not (await fixture.overlays(session._process.pid)).windows
+
+
+@pytest.mark.anyio
+async def test_macos_pointer_motion_cadence(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow,
+) -> None:
+    """分开统计提交速率和 Quartz 事件时间戳，排除观察、守护进程启停及屏幕刷新耗时。"""
+    session, fixture = macos_session, macos_window
+    window = await find_macos_fixture(session, fixture)
+    await session.activate(window.reference)
+    await fixture.wait_for_panels(session._process.pid, active=True)
+    duration_ms = 1200
+    rates: list[float] = []
+    p95_gaps: list[float] = []
+    for fraction in (0.75, 0.25, 0.75):
+        state = await session.observe(window.reference, screenshot=True)
+        assert state.image is not None
+        target = DesktopPoint(round(state.image.width * fraction), round(state.image.height * 0.7))
+        initial = MotionSample.model_validate_json(await fixture.exchange(f"motion {session._process.pid}"))
+        assert initial.listening and not initial.timestamps, "The fixture needs Input Monitoring to measure Quartz events"
+        result = await session.input(DesktopInput(window.reference, state.reference, DesktopMove(target, duration_ms)))
+        sample = initial
+        for _ in range(20):
+            sample = MotionSample.model_validate_json(await fixture.exchange("motion"))
+            assert sample.listening
+            if len(sample.timestamps) >= result.events_submitted:
+                break
+            await asyncio.sleep(0.01)
+        samples = sample.timestamps
+        assert 3 <= len(samples) <= result.events_submitted <= 145
+        gaps = [(b - a) / 1_000_000 for a, b in zip(samples, samples[1:])]
+        assert min(gaps) > 0 and 0.95 * duration_ms <= sum(gaps) <= 1.05 * duration_ms
+        rate = 1000 * len(gaps) / sum(gaps)
+        p95 = statistics.quantiles(gaps, n=100, method="inclusive")[94]
+        submitted_hz = (result.events_submitted - 1) * 1000 / duration_ms
+        print(f"macOS movement: submitted={result.events_submitted} ({submitted_hz:.2f} Hz), observed={len(samples)}, "
+              f"Quartz={rate:.2f} Hz, P95 gap={p95:.2f} ms")
+        rates.append(rate)
+        p95_gaps.append(p95)
+    # 三次中位数容许 5% 调度损耗，同时限制长间隔，避免靠成批补发弥补停顿。
+    assert statistics.median(rates) >= 120 * 0.95, rates
+    assert statistics.median(p95_gaps) <= 2 * 1000 / 120, p95_gaps
 
 
 @pytest.mark.anyio
