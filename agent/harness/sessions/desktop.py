@@ -3,9 +3,11 @@
 
 import asyncio
 from dataclasses import dataclass
+from functools import partial
 
 from agent.ports.desktop import (
     ActivateDesktopWindow,
+    DesktopActivity,
     DesktopCommand,
     DesktopError,
     DesktopInput,
@@ -25,6 +27,8 @@ class _DesktopEntry:
 
     scope: DesktopScope | None = None
     session: DesktopSessionPort | None = None
+    activity: DesktopActivity | None = None
+    ending: asyncio.Task[bool] | None = None
     active: asyncio.Task[DesktopResult] | None = None
     closing: asyncio.Task[None] | None = None
     closed: bool = False
@@ -51,6 +55,7 @@ class DesktopRuntime:
             raise ValueError("Desktop session and workspace are required")
         if self._closed:
             raise DesktopError("unavailable", "Desktop runtime is closed")
+        scope.activity.require_open()
         entry = self._entries.get(scope.session_id)
         if entry is None:
             if len(self._entries) >= 128:
@@ -60,12 +65,18 @@ class DesktopRuntime:
         async with self._operation_lock:
             if self._closed or entry.closed:
                 raise DesktopError("unavailable", "Desktop session was closed while queued")
+            scope.activity.require_open()
+            if entry.activity is not None and entry.activity is not scope.activity:
+                raise DesktopError("desktop_busy", "Another turn owns this desktop session")
             active = asyncio.create_task(self._execute(entry, scope, command))
             entry.active = active
             try:
                 return await active
             except DesktopError as error:
-                if error.code in {"timeout", "protocol_error", "transport_closed", "unavailable"}:
+                if error.code in {"user_interrupted", "input_stopped"}:
+                    scope.activity.stopped = True
+                if error.code in {"timeout", "protocol_error", "transport_closed", "unavailable",
+                                   "overlay_unavailable", "input_monitor_unavailable"}:
                     await self.close_session(scope.session_id)
                 raise
             except BaseException:
@@ -77,11 +88,17 @@ class DesktopRuntime:
     async def _execute(self, entry: _DesktopEntry, scope: DesktopScope, command: DesktopCommand) -> DesktopResult:
         """在唯一执行锁内替换变更的信封并调用原生端口。"""
         if entry.session is not None and entry.scope != scope:
+            await self._release_activity(entry)
             await entry.session.close()
             entry.session = None
+            scope.activity.require_open()
         if entry.session is None:
             entry.session = await self._factory()
+        scope.activity.require_open()
+        if entry.activity is None:
             entry.scope = scope
+            entry.activity = scope.activity
+            scope.activity.on_close = partial(self._end_activity, scope.session_id)
         if isinstance(command, ListDesktopWindows):
             return await entry.session.list_windows()
         if isinstance(command, ObserveDesktopWindow):
@@ -95,31 +112,78 @@ class DesktopRuntime:
             return await entry.session.input(command)
         raise TypeError("Unsupported desktop command")
 
-    async def reset_session(self, session_id: str) -> None:
-        """通过同一关闭路径重置桌面引用，不重置 JS 内核。"""
-        await self.close_session(session_id)
+    async def _release_activity(self, entry: _DesktopEntry) -> None:
+        """同步空闲期间的 Esc 退出状态，不让 reset 或信封切换清除本轮停止决定。"""
+        activity = entry.activity
+        if activity is None or entry.session is None:
+            return
+        if entry.ending is None:
+            entry.ending = asyncio.create_task(entry.session.end_activity())
+        try:
+            if await entry.ending:
+                activity.stopped = True
+        except BaseException:
+            activity.stopped = True
+            raise
+        finally:
+            if entry.activity is activity:
+                entry.activity = None
+                entry.ending = None
+
+    async def _end_activity(self, session_id: str, activity: DesktopActivity) -> None:
+        """工具排空后收束本轮活动，不排在其他会话的输入或安装之后。"""
+        entry = self._entries.get(session_id)
+        if entry is None or entry.closed or entry.activity is not activity:
+            return
+        if entry.active is not None:
+            await self.close_session(session_id)
+            return
+        try:
+            await self._release_activity(entry)
+        except BaseException:
+            await self._close(session_id, entry, reset=False)
+            raise
+
+    async def reset_session(self, session_id: str, activity: DesktopActivity) -> None:
+        """回收桌面会话；中止尚未完成的输入时，不允许本轮自动恢复。"""
+        entry = self._entries.get(session_id)
+        if entry is None:
+            return
+        if activity.closed or (entry.activity is not None and entry.activity is not activity):
+            raise DesktopError("desktop_busy", "Cannot reset another turn's desktop activity")
+        if entry.active is not None and entry.activity is not None:
+            entry.activity.stopped = True
+        await self._close(session_id, entry, reset=True)
 
     async def close_session(self, session_id: str) -> None:
         """先禁止旧条目继续执行，再共享可重试的资源回收任务。"""
         entry = self._entries.get(session_id)
         if entry is None:
             return
+        await self._close(session_id, entry, reset=False)
+
+    async def _close(self, session_id: str, entry: _DesktopEntry, *, reset: bool) -> None:
+        """关闭、重置和并发等待者共用同一份资源回收任务。"""
         entry.closed = True
         closing = entry.closing
         if closing is None or (closing.done() and (closing.cancelled() or closing.exception() is not None)):
-            closing = asyncio.create_task(self._close_entry(session_id, entry))
+            closing = asyncio.create_task(self._close_entry(session_id, entry, reset=reset))
             entry.closing = closing
         await asyncio.shield(closing)
 
-    async def _close_entry(self, session_id: str, entry: _DesktopEntry) -> None:
+    async def _close_entry(self, session_id: str, entry: _DesktopEntry, *, reset: bool) -> None:
         """回收活动调用及原生进程，完成前保留所有权供失败重试。"""
-        if entry.active is not None:
-            entry.active.cancel()
-            await asyncio.gather(entry.active, return_exceptions=True)
-        if entry.session is not None:
-            await entry.session.close()
-        if self._entries.get(session_id) is entry:
-            del self._entries[session_id]
+        try:
+            if entry.active is not None:
+                entry.active.cancel()
+                await asyncio.gather(entry.active, return_exceptions=True)
+            elif reset or entry.ending is not None:
+                await self._release_activity(entry)
+        finally:
+            if entry.session is not None:
+                await entry.session.close()
+            if self._entries.get(session_id) is entry:
+                del self._entries[session_id]
 
     async def close(self) -> None:
         """拒绝新调用并关闭全部会话，等待方取消不会中断后台回收。"""

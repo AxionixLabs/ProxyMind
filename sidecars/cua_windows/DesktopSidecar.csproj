@@ -10,4 +10,7 @@
     <AssemblyName>desktop-sidecar</AssemblyName>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
+  </ItemGroup>
 </Project>

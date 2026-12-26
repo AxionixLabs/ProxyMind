@@ -21,6 +21,7 @@ from agent.ports.desktop import (
     DesktopExecutionPort,
     DesktopInput,
     DesktopInputResult,
+    DesktopInvoke,
     DesktopKey,
     DesktopMove,
     DesktopObservation,
@@ -29,6 +30,7 @@ from agent.ports.desktop import (
     DesktopResult,
     DesktopScope,
     DesktopScroll,
+    DesktopSetValue,
     DesktopText,
     DesktopWindows,
     ListDesktopWindows,
@@ -42,6 +44,8 @@ _FIELDS = {
     "list_windows": (), "reset": (), "activate": ("window",),
     "observe": ("window", "screenshot"), "validate_observation": ("window", "observation"),
     "click": ("window", "observation", "target", "button", "count"),
+    "invoke": ("window", "observation", "target"),
+    "set_value": ("window", "observation", "target", "text"),
     "move": ("window", "observation", "target", "duration_ms"),
     "drag": ("window", "observation", "start", "end", "duration_ms"),
     "scroll": ("window", "observation", "target", "delta_x", "delta_y"),
@@ -55,6 +59,26 @@ _POINT_SCHEMA: dict[str, ThawedJsonValue] = {
                                      "y": {"type": "integer", "minimum": 0, "maximum": 16000000}},
     "required": ["x", "y"], "additionalProperties": False,
 }
+_ELEMENT_SCHEMA: dict[str, ThawedJsonValue] = {
+    "type": "object", "properties": {"element": {"type": "integer", "minimum": 0, "maximum": 255}},
+    "required": ["element"], "additionalProperties": False,
+}
+
+
+def _action_schema(action: str, fields: tuple[str, ...]) -> dict[str, ThawedJsonValue]:
+    """按动作约束目标种类和文本长度，只有替换控件值允许清空。"""
+    properties: dict[str, ThawedJsonValue] = {"action": {"const": action}}
+    if action in ("invoke", "set_value"):
+        properties["target"] = _ELEMENT_SCHEMA
+    if action in ("move", "scroll"):
+        properties["target"] = _POINT_SCHEMA
+    if action == "type_text":
+        properties["text"] = {"minLength": 1}
+    if action == "drag":
+        properties["duration_ms"] = {"minimum": 50}
+    return {"properties": properties, "required": ["action", *fields], "maxProperties": len(fields) + 1}
+
+
 COMPUTER_INPUT_SCHEMA: dict[str, ThawedJsonValue] = {
     "type": "object",
     "properties": {
@@ -62,9 +86,7 @@ COMPUTER_INPUT_SCHEMA: dict[str, ThawedJsonValue] = {
         "window": {"type": "string", "minLength": 1, "maxLength": 64},
         "screenshot": {"type": "boolean"},
         "observation": {"type": "string", "minLength": 1, "maxLength": 64},
-        "target": {"oneOf": [_POINT_SCHEMA, {"type": "object", "properties": {
-            "element": {"type": "integer", "minimum": 0, "maximum": 255}},
-            "required": ["element"], "additionalProperties": False}]},
+        "target": {"oneOf": [_POINT_SCHEMA, _ELEMENT_SCHEMA]},
         "start": _POINT_SCHEMA, "end": _POINT_SCHEMA,
         "button": {"type": "string", "enum": ["left", "right", "middle"]},
         "count": {"type": "integer", "minimum": 1, "maximum": 2},
@@ -73,14 +95,11 @@ COMPUTER_INPUT_SCHEMA: dict[str, ThawedJsonValue] = {
         "delta_y": {"type": "integer", "minimum": -20, "maximum": 20},
         "keys": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": True,
                  "items": {"type": "string", "enum": sorted(_KEYS)}},
-        "text": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "text": {"type": "string", "maxLength": 2048},
     },
     "required": ["action"],
     "additionalProperties": False,
-    "oneOf": [
-        {"properties": {"action": {"const": action}}, "required": ["action", *fields], "maxProperties": len(fields) + 1}
-        for action, fields in _FIELDS.items()
-    ],
+    "oneOf": [_action_schema(action, fields) for action, fields in _FIELDS.items()],
 }
 
 
@@ -127,6 +146,12 @@ def _point(value: ThawedJsonValue) -> DesktopPoint:
 
 def _operation(action: str, arguments: dict[str, ThawedJsonValue]) -> DesktopOperation:
     """把完整输入参数转换为具名值，拒绝未定义目标与按键。"""
+    if action in ("invoke", "set_value"):
+        raw = arguments["target"]
+        if not isinstance(raw, dict) or set(raw) != {"element"}:
+            raise ValueError("Expected a control target {element}")
+        index = _integer(raw["element"], 0, 255)
+        return DesktopInvoke(index) if action == "invoke" else DesktopSetValue(index, _text(arguments["text"], allow_empty=True))
     if action == "click":
         raw = arguments["target"]
         target = _integer(raw["element"], 0, 255) if isinstance(raw, dict) and set(raw) == {"element"} else _point(raw)
@@ -154,11 +179,16 @@ def _operation(action: str, arguments: dict[str, ThawedJsonValue]) -> DesktopOpe
             keys.append(value)
         return DesktopKey(tuple(keys))
     if action == "type_text":
-        value = arguments["text"]
-        if not isinstance(value, str) or not value or "\0" in value or len(value.encode("utf-16-le")) > 4096:
-            raise ValueError("Expected 1..2048 UTF-16 units without NUL")
-        return DesktopText(value)
+        return DesktopText(_text(arguments["text"], allow_empty=False))
     raise ValueError("Unsupported input action")
+
+
+def _text(value: ThawedJsonValue, *, allow_empty: bool) -> str:
+    """按原生文本单位限制长度，禁止空字符及不完整的代理对。"""
+    if (not isinstance(value, str) or (not allow_empty and not value) or "\0" in value or len(value) > 2048
+            or len(value.encode("utf-16-le")) > 4096):
+        raise ValueError(f"Expected {0 if allow_empty else 1}..2048 UTF-16 units without NUL")
+    return value
 
 
 async def _authorize(
@@ -177,12 +207,17 @@ async def _authorize(
         raise DesktopError("approval_required", "Desktop operation requires approval under the current policy")
     if coordinator is None:
         raise DesktopError("approval_unavailable", "Desktop approval coordinator is unavailable")
+    justification = f"执行桌面操作 {arguments['action']}，目标和输入参数以本次请求为准。"
+    if arguments["action"] == "set_value":
+        justification = "直接替换指定文本框的全部内容，空文本将清空该控件。窗口可以处于后台。"
+    elif arguments["action"] == "invoke":
+        justification = "直接调用指定按钮一次。窗口可以处于后台。"
     outcome = await coordinator.request_outcome({
         "kind": "computer", "tool": "computer", "id": f"desktop:{turn.sid}:{turn.turn_id}:{call_id}",
         "call_id": call_id, "sid": turn.sid, "turn_id": turn.turn_id,
         "cwd": turn.cwd, "environment_id": "desktop", "arguments": arguments,
         "available_decisions": ["accept", "decline", "cancel"],
-        "justification": f"执行桌面操作 {arguments['action']}，目标和输入参数以本次请求为准。",
+        "justification": justification,
         "agent_id": turn.agent.agent_id, "agent_type": turn.agent.agent_type, "agent_depth": turn.agent.depth,
     })
     if outcome.decision == "cancel":
@@ -201,11 +236,13 @@ def _bounds(value: DesktopBounds) -> dict[str, ThawedJsonValue]:
 def _data(result: DesktopResult) -> dict[str, ThawedJsonValue]:
     """投影观察元数据，图像由附件路径单独交付。"""
     if isinstance(result, DesktopInputResult):
-        return {"eventsSubmitted": result.events_submitted, "requiresObservation": result.requires_observation}
+        return {"eventsSubmitted": result.events_submitted, "requiresObservation": result.requires_observation,
+                "effect": result.effect, "verified": result.effect == "confirmed"}
     if isinstance(result, DesktopWindows):
         windows: list[ThawedJsonValue] = [{
             "window": value.reference, "title": value.title, "pid": value.pid,
             "bounds": _bounds(value.bounds), "displayScale": value.display_scale, "minimized": value.minimized,
+            "foreground": value.foreground,
         } for value in result.windows]
         return {"windows": windows, "truncated": result.truncated}
     if isinstance(result, DesktopObservation):
@@ -213,6 +250,7 @@ def _data(result: DesktopResult) -> dict[str, ThawedJsonValue]:
             "index": value.index, "parent": value.parent, "name": value.name, "role": value.role,
             "automationId": value.automation_id, "enabled": value.enabled, "offscreen": value.offscreen,
             "password": value.password, "bounds": None if value.bounds is None else _bounds(value.bounds),
+            "focused": value.focused, "actions": list(value.actions),
         } for value in result.controls]
         return {
             "window": result.window, "observation": result.reference, "capturedAt": result.captured_at,
@@ -224,6 +262,19 @@ def _data(result: DesktopResult) -> dict[str, ThawedJsonValue]:
     return {}
 
 
+def _failure(code: str) -> dict[str, ThawedJsonValue]:
+    """给出恢复观察或停止的建议，禁止从不确定的结果推导重试或自动切换输入方式。"""
+    data: dict[str, ThawedJsonValue] = {"error": code}
+    if code in {"user_interrupted", "input_stopped", "approval_cancelled", "approval_denied"}:
+        data["nextAction"] = "stop"
+    elif code in {"stale_window", "window_unavailable", "transport_closed", "timeout", "protocol_error"}:
+        data["nextAction"] = "list_windows"
+    elif code in {"stale_observation", "window_changed", "control_changed", "control_disabled", "control_unavailable",
+                  "invalid_target", "target_obscured", "focus_changed", "input_interrupted", "input_rejected"}:
+        data["nextAction"] = "observe"
+    return data
+
+
 def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: ApprovalCoordinatorPort | None) -> list[ClientTool]:
     """构造单一桌面工具，执行前授权，调用级上下文不跨 Turn 保存。"""
 
@@ -233,17 +284,18 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
             command = _command(arguments)
         except ValueError as error:
             return client_tool_result(tool="computer", ok=False, text=str(error), data={"error": "invalid_arguments"})
+        turn = runtime.turn_context
         try:
             if command is None:
-                await executor.reset_session(runtime.turn_context.sid)
+                await executor.reset_session(turn.sid, turn.desktop_activity)
                 result = None
             else:
+                turn.desktop_activity.require_open()
                 await _authorize(runtime, arguments, approval_coordinator)
-                turn = runtime.turn_context
-                result = await executor.execute(DesktopScope(turn.sid, turn.cwd, turn.permissions), command)
+                result = await executor.execute(DesktopScope(turn.sid, turn.cwd, turn.permissions, turn.desktop_activity), command)
         except DesktopError as error:
             return client_tool_result(tool="computer", ok=False, text=f"{error.code}: {error.detail}",
-                                      args=arguments, data={"error": error.code})
+                                      args=arguments, data=_failure(error.code))
         attachments: list[dict[str, ThawedJsonValue]] = []
         if isinstance(result, DesktopObservation) and result.image is not None:
             mime = result.image.mime_type
@@ -252,7 +304,11 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
                 "kind": "image", "mime_type": mime, "filename": f"desktop-window.{extension}", "detail": "original",
                 "data_url": f"data:{mime};base64," + base64.b64encode(result.image.content).decode("ascii"),
             })
-        return client_tool_result(tool="computer", ok=True, text=f"Desktop {arguments['action']} completed.",
+        summary = f"Desktop {arguments['action']} completed."
+        if isinstance(result, DesktopInputResult):
+            summary = (f"Desktop {arguments['action']} submitted. Effect: {result.effect}. "
+                       "Observe again to verify the application state. Do not replay.")
+        return client_tool_result(tool="computer", ok=True, text=summary,
                                   args=arguments, data=_data(result), attachments=attachments)
 
     return [ClientTool(
@@ -260,8 +316,11 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
         description=(
             "观察本机桌面窗口。list_windows 枚举；observe 必须传 window 和 screenshot 布尔值；"
             "validate_observation 校验 window 与 observation；reset 关闭本会话桌面进程并作废引用。"
-            "activate 显式激活 window；click/move/drag/scroll/press_key/type_text 执行输入，必须传 window、最新 observation。"
-            "每次输入或激活后必须重新 observe 验证应用结果；eventsSubmitted 只说明系统收到了事件。"
+            "每次输入必须传 window 和最新 observation。优先用节点 actions 明确列出的 invoke 调用按钮或 set_value 整体替换文本框的值，"
+            "两者只接受 target:{element:控件index}，可以在后台执行，无需 activate。set_value 必填 text，空串清空，最多 2048 个 UTF-16 单元。"
+            "activate 显式激活 window。click/move/drag/scroll/press_key/type_text 为物理输入，先确认窗口 foreground 和控件 focused。"
+            "每次输入或激活后必须重新 observe 验证应用结果。eventsSubmitted 仅表示提交次数，effect 为 confirmed 时 verified=true，仅表示文本读回一致，"
+            "mismatch 表示读回不同，unverifiable 表示无法确认。失败时参考 nextAction 重新观察、枚举或停止。不得自动改用其他输入方式或重复提交。"
             "click 的 target 为 {element:控件index} 或 {x,y}；其他指针动作使用截图像素坐标，必须来自 screenshot=true 的观察。"
             "坐标原点是截图左上角，x<image.width、y<image.height；bounds.x/y 是屏幕位置，不要加到截图坐标上。"
             "选择控件必须检查 enabled=true、offscreen=false、password=false；不可点击禁用子控件，应观察并选择实际可交互的父控件。"
@@ -271,15 +330,15 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
             "scroll 必填 delta_x/delta_y(-20..20，正数向右/上)；press_key 使用大写 keys 数组，如 ['CTRL','A']；type_text 使用 text。"
             "用户指定 computer/UI 操作时使用本工具完成，不改用 shell 操作文件。"
             "引用不能跨会话使用，观察完成后有效期 120 秒；窗口或目标控件变化后须重新观察。失败输入不得自动重放。"
-            "桌面会话在同一 sid 内跨调用保持；蓝光和代理指针只在 activate 或真实输入动作期间显示，"
-            "动作结束立即隐藏，list_windows/observe/validate_observation/reset 与模型思考期间不显示。"
+            "桌面会话在同一 sid 内跨调用保持，观察不能跨轮使用。有输入权限时，首次获准使用后各屏持续泛光并提示 Esc 退出控制，"
+            "包括截图和思考间隙。指针反馈持续跟随，用户移动鼠标不会退出。"
             "input_busy 表示动作开始前检测到按键占用，未执行输入；松开后重新观察，无需 reset。"
-            "用户鼠标键盘介入会停止输入；只有用户明确要求继续后才 reset 重建，禁止自行重试。reset 也可中止活动操作。"
+            "用户按 Esc 退出本轮桌面控制。user_interrupted 或 input_stopped 后立即停止，禁止自行 reset 或重试。"
             "JS 示例：var shot = await host.tool('computer', {action:'observe',window:windowRef,screenshot:true});"
             "console.log(shot.data); await host.emitImage(shot); 所有动作的结构化结果均读取 result.data，"
             "host.tool 成功返回的对象没有顶层 ok；失败会抛异常，不要用 result.ok 判断成败。"
             "不要读取 result.output.tree，不要丢弃工具结果外层对象。坐标动作使用 shot.data.observation；"
-            "不要再取 screenshot=false 的观察替换它。控件 index 仅供 click，move 不接受 element。"
+            "不要再取 screenshot=false 的观察替换它。move 不接受 element。"
             "JS 顶层使用可重复声明的 var，辅助函数先定义后调用；不预写包含未知界面的连续操作。"
         ),
         meta={"hidden": False, "domain": "client", "class": "action"},

@@ -3,15 +3,18 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace DesktopSidecar;
 
-/// <summary>在一次 CUA 会话内替换系统光标并负责异常退出后的恢复。</summary>
-internal static class SystemCursorManager
+/// <summary>为单轮桌面活动持有独立的光标守护进程，最后一个活动结束时恢复当前用户的光标方案。</summary>
+internal sealed class SystemCursorManager : IDisposable
 {
     private const uint SystemParametersSetCursors = 0x0057;
-    private const uint SystemParametersSendChange = 0x0002;
+    private const string Owners = @"Local\ProxyMind.DesktopCursor.Owners";
+    private const string Transition = @"Local\ProxyMind.DesktopCursor.Transition";
+    private readonly Process process;
     private static readonly uint[] CursorIds =
     [
         32512, 32513, 32514, 32515, 32516,
@@ -19,8 +22,12 @@ internal static class SystemCursorManager
         32648, 32649, 32650, 32651, 32671, 32672,
     ];
 
-    /// <summary>启动独立 manager，使 sidecar 崩溃时仍能恢复系统光标。</summary>
-    internal static Process Start(int parentId)
+    private SystemCursorManager(Process process) => this.process = process;
+
+    internal bool Exited => process.HasExited;
+
+    /// <summary>等待守护确认替换成功后才交付代理指针，启动失败同样走恢复路径。</summary>
+    internal static SystemCursorManager Start()
     {
         string executable = Environment.ProcessPath ??
             throw new DesktopError("cursor_unavailable", "Executable location is unavailable.");
@@ -36,77 +43,115 @@ internal static class SystemCursorManager
             start.ArgumentList.Add(typeof(Program).Assembly.Location);
         start.ArgumentList.Add("--system-cursor-manager");
         start.ArgumentList.Add("--parent-pid");
-        start.ArgumentList.Add(parentId.ToString());
-        return Process.Start(start) ??
+        start.ArgumentList.Add(Environment.ProcessId.ToString());
+        Process child = Process.Start(start) ??
             throw new DesktopError("cursor_unavailable", "Cannot start the system cursor manager.");
-    }
-
-    /// <summary>处理 manager 命令，并在管道断开或父进程退出时恢复光标。</summary>
-    internal static async Task<int> Run(int parentId)
-    {
-        using Process parent = Process.GetProcessById(parentId);
-        Task parentExit = parent.WaitForExitAsync();
-        bool suppressed = false;
+        var manager = new SystemCursorManager(child);
         try
         {
-            while (true)
+            child.StandardInput.WriteLine("suppress");
+            child.StandardInput.Flush();
+            if (child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult() == "ok")
+                return manager;
+        }
+        catch (Exception error) when (error is IOException or TimeoutException or InvalidOperationException)
+        {
+            manager.Dispose();
+            throw new DesktopError("cursor_unavailable", "The system cursor manager could not start.");
+        }
+        manager.Dispose();
+        throw new DesktopError("cursor_unavailable", "The system cursor manager could not suppress the cursor.");
+    }
+
+    /// <summary>管道关闭即结束活动。守护异常退出时，宿主也检查是否仍有其他活动持有方案。</summary>
+    public void Dispose()
+    {
+        using (process)
+        {
+            process.StandardInput.Close();
+            if (!process.WaitForExit(2000))
             {
-                Task<string?> read = Console.In.ReadLineAsync();
-                Task completed = await Task.WhenAny(read, parentExit);
-                if (completed == parentExit) break;
-                string? command = await read;
-                if (command is null) break;
-                if (command == "suppress")
-                {
-                    if (!suppressed)
-                    {
-                        // 标记先于替换，部分 SetSystemCursor 失败时 finally 仍会恢复完整方案。
-                        suppressed = true;
-                        SuppressSystemCursors();
-                    }
-                    Console.WriteLine("ok");
-                }
-                else if (command == "restore")
-                {
-                    RestoreSystemCursors();
-                    suppressed = false;
-                    Console.WriteLine("ok");
-                }
-                else if (command == "shutdown")
-                {
-                    RestoreSystemCursors();
-                    suppressed = false;
-                    Console.WriteLine("ok");
-                    break;
-                }
-                else
-                {
-                    Console.WriteLine("error");
-                    return 2;
-                }
-                Console.Out.Flush();
+                process.Kill();
+                process.WaitForExit(2000);
             }
+            if (!process.HasExited || process.ExitCode != 0) Release(null);
+        }
+    }
+
+    /// <summary>一个守护只服务一次活动，父进程退出或私有管道 EOF 都释放当前份额。</summary>
+    internal static async Task<int> Run(int parentId)
+    {
+        try
+        {
+            using Process parent = Process.GetProcessById(parentId);
+            using var input = new StreamReader(Console.OpenStandardInput());
+            Task parentExit = parent.WaitForExitAsync();
+            Task<string?> command = input.ReadLineAsync();
+            if (await Task.WhenAny(command, parentExit) != command || await command != "suppress") return 2;
+            EventWaitHandle owner = Acquire();
+            try
+            {
+                Console.WriteLine("ok");
+                Console.Out.Flush();
+                await Task.WhenAny(parentExit, input.ReadLineAsync());
+            }
+            finally { Release(owner); }
             return 0;
         }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException)
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException or ArgumentException)
         {
             Console.Error.WriteLine(error.Message);
             return 1;
         }
-        finally
-        {
-            if (suppressed)
-            {
-                try { RestoreSystemCursors(); }
-                catch (Win32Exception error) { Console.Error.WriteLine(error.Message); }
-            }
-        }
     }
 
-    /// <summary>恢复当前 Windows 光标方案，允许重复调用。</summary>
-    internal static void RestoreSystemCursors()
+    /// <summary>系统光标为整个登录会话共享。用命名对象的存活期计数，进程崩溃时内核自动释放其句柄。</summary>
+    private static EventWaitHandle Acquire()
     {
-        if (!SystemParametersInfo(SystemParametersSetCursors, 0, nint.Zero, SystemParametersSendChange))
+        using var gate = new Mutex(false, Transition);
+        Enter(gate);
+        try
+        {
+            var owner = new EventWaitHandle(false, EventResetMode.ManualReset, Owners, out bool first);
+            if (!first) return owner;
+            try
+            {
+                SuppressSystemCursors();
+                return owner;
+            }
+            catch
+            {
+                owner.Dispose();
+                RestoreSystemCursors();
+                throw;
+            }
+        }
+        finally { gate.ReleaseMutex(); }
+    }
+
+    private static void Release(EventWaitHandle? owner)
+    {
+        using var gate = new Mutex(false, Transition);
+        Enter(gate);
+        try
+        {
+            owner?.Dispose();
+            if (EventWaitHandle.TryOpenExisting(Owners, out EventWaitHandle? remaining)) remaining.Dispose();
+            else RestoreSystemCursors();
+        }
+        finally { gate.ReleaseMutex(); }
+    }
+
+    private static void Enter(Mutex gate)
+    {
+        try { gate.WaitOne(); }
+        catch (AbandonedMutexException) { /* 上一个守护退出，当前线程已取得锁。 */ }
+    }
+
+    /// <summary>只重载当前方案，不改用户配置，也不等待其他应用处理设置广播。</summary>
+    private static void RestoreSystemCursors()
+    {
+        if (!SystemParametersInfo(SystemParametersSetCursors, 0, nint.Zero, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot restore the Windows cursor scheme.");
     }
 

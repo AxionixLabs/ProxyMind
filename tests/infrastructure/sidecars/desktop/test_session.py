@@ -21,6 +21,18 @@ async def start_fixture(root: Path, mode: str, *, timeout: float = 5) -> Desktop
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["escape", "normal"])
+async def test_activity_end_keeps_transport_open(repository_root: Path, mode: str) -> None:
+    session = await start_fixture(repository_root, mode)
+    try:
+        await session.list_windows()
+        assert await session.end_activity() is (mode == "escape")
+        assert not (await session.list_windows()).windows
+    finally:
+        await session.close()
+
+
+@pytest.mark.anyio
 async def test_handshake_concurrent_requests_stderr_and_close(repository_root: Path) -> None:
     session = await start_fixture(repository_root, "stderr")
     try:

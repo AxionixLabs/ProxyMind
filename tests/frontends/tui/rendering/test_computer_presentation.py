@@ -78,6 +78,19 @@ def test_computer_full_transcript_keeps_failure_explanation():
     assert "window-1" in transcript and "stale_observation" in transcript
 
 
+@pytest.mark.parametrize(("effect", "label", "style"), [
+    ("mismatch", "Text differs from requested value", ERROR_DOT_STYLE),
+    ("confirmed", "Verified text replacement", SUCCESS_DOT_STYLE),
+    ("unverifiable", "Text replacement unconfirmed", UNCONFIRMED_DOT_STYLE),
+])
+def test_text_replacement_summary_reports_readback_without_contents(effect, label, style):
+    view = NativeToolResultView("computer", {"action": "set_value", "text": "PRIVATE INPUT"}, True,
+                                {"effect": effect, "eventsSubmitted": 1, "requiresObservation": True}, 10, "one")
+    display = render_computer_activity((computer_action(view),), finished=True, terminal_width=80)
+    assert label in display.plain_text and "PRIVATE INPUT" not in display.plain_text
+    assert display.spans[0].style == style
+
+
 async def _start(session, call_id, action="observe"):
     await session.activity.emit(ToolStarted(**_scope(), tool_id=call_id, tool_kind="client", name="computer"))
     await session.presentation.emit(ToolStartView("computer", {"action": action, "text": "PRIVATE INPUT"}, call_id))

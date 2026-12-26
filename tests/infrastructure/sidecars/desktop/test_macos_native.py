@@ -20,6 +20,7 @@ import pytest
 from PIL import (
     Image,
     ImageChops,
+    ImageGrab,
 )
 from pydantic import BaseModel
 
@@ -28,10 +29,12 @@ from agent.ports.desktop import (
     DesktopDrag,
     DesktopError,
     DesktopInput,
+    DesktopInvoke,
     DesktopKey,
     DesktopMove,
     DesktopPoint,
     DesktopScroll,
+    DesktopSetValue,
     DesktopText,
     DesktopWindow,
 )
@@ -79,10 +82,25 @@ async def test_macos_protocol_strictness_unicode_and_eof(macos_executable: Path)
         assert process.returncode == 0 and len(lines) == 4, stderr.decode()
         capabilities = decode_capabilities(decode_response(lines[0], "中文🙂"))
         assert capabilities.platform == "macos" and capabilities.coordinate_space == "logical_screen_points"
+        assert "end_activity" in capabilities.actions
+        assert capabilities.control_actions == (("invoke", "set_value") if capabilities.input_supported else ())
         assert [json.loads(line)["error"]["code"] for line in lines[1:]] == ["duplicate_request", "invalid_request", "protocol_version"]
         diagnostics = [json.loads(line) for line in stderr.splitlines()]
         assert len(diagnostics) == 3
         assert all({"id", "action", "phase", "code"} <= item.keys() for item in diagnostics)
+
+
+@pytest.mark.anyio
+async def test_macos_end_activity_is_strict_and_idle_without_input_permissions(macos_executable: Path) -> None:
+    async with native_process(macos_executable) as process:
+        payload = encode_request("invalid", "end_activity", {"stop": True}) + encode_request("end", "end_activity", {})
+        stdout, stderr = await asyncio.wait_for(process.communicate(payload), 5)
+        assert process.returncode == 0, stderr.decode()
+        invalid, completed = stdout.splitlines(keepends=True)
+        with pytest.raises(DesktopError) as rejected:
+            decode_response(invalid, "invalid")
+        assert rejected.value.code == "invalid_request"
+        assert decode_response(completed, "end") == {"stopped": False}
 
 
 @pytest.mark.anyio
@@ -266,7 +284,8 @@ async def test_macos_fixture_observation_input_and_stale_identity(macos_executab
                 break
             await asyncio.sleep(0.1)
         assert window is not None, {"truncated": listing.truncated, "pids": [window.pid for window in listing.windows]}
-        await session.activate(window.reference)
+        activation = await session.activate(window.reference)
+        assert activation.requires_observation and activation.effect == "unverifiable"
         await asyncio.sleep(0.2)
         state = await session.observe(window.reference, screenshot=True)
         assert state.tree_error is None and state.image is not None
@@ -278,7 +297,7 @@ async def test_macos_fixture_observation_input_and_stale_identity(macos_executab
         assert max(abs(a-b) for a, b in zip(image.convert("RGB").getpixel((40, image.height-40)), (22, 38, 65))) <= 3
         counter = next(control for control in state.controls if control.automation_id == "increment")
         result = await session.input(DesktopInput(window.reference, state.reference, DesktopClick(counter.index, "left", 1)))
-        assert result.events_submitted >= 2
+        assert result.events_submitted >= 2 and result.effect == "unverifiable"
         with pytest.raises(DesktopError, match="Observation"):
             await session.validate_observation(window.reference, state.reference)
         state = await session.observe(window.reference, screenshot=False)
@@ -324,6 +343,7 @@ class FixtureState(BaseModel):
     ready: bool
     count: int
     text: str
+    otherText: str
     heldKeys: list[int]
     hardwareKeys: list[int]
     flags: int
@@ -334,19 +354,28 @@ class FixtureState(BaseModel):
     events: list[FixtureInputEvent]
 
 
-class FixtureOverlay(BaseModel):
-    id: int
-    title: str
-    visible: bool
-    alpha: float
+class DisplayFrame(BaseModel):
     x: float
     y: float
     width: float
     height: float
 
 
+class ScreenFrame(DisplayFrame):
+    usableTop: float
+
+
+class FixtureOverlay(DisplayFrame):
+    id: int
+    title: str
+    visible: bool
+    alpha: float
+
+
 class OverlaySample(BaseModel):
     windows: list[FixtureOverlay]
+    displays: list[ScreenFrame]
+    reduceMotion: bool
     cursorX: float
     cursorY: float
     frontmostPID: int
@@ -371,6 +400,88 @@ class MacWindow:
         """从 Window Server 读取指定进程的真实窗口和系统指针位置。"""
         return OverlaySample.model_validate_json(await self.exchange(f"overlays {pid}"))
 
+    async def wait_for_panels(self, pid: int, *, active: bool) -> OverlaySample:
+        """等待 Window Server 发布全部活动面板或完成撤场。"""
+        for _ in range(100):
+            sample = await self.overlays(pid)
+            expected = len(sample.displays) * 2 + 1 if active else 0
+            if sample.displays and sum(item.visible for item in sample.windows) == expected:
+                if not active or pointer_distance(sample, cursor_panel(sample)) < 2:
+                    return sample
+            await asyncio.sleep(0.025)
+        pytest.fail(f"Unexpected macOS overlay state for active={active}: {sample}")
+
+
+def cursor_panel(sample: OverlaySample) -> FixtureOverlay:
+    """整个活动只有一个跟随真实指针的光晕。"""
+    cursors = [item for item in sample.windows if item.visible and item.alpha > 0.5
+               and 53 <= item.width <= 67 and abs(item.width - item.height) <= 1]
+    assert len(cursors) == 1, sample
+    return cursors[0]
+
+
+def pointer_distance(sample: OverlaySample, pointer: FixtureOverlay) -> float:
+    """计算光晕中心与系统指针热点的最大单轴误差。"""
+    return max(abs(pointer.x + pointer.width / 2 - sample.cursorX),
+               abs(pointer.y + pointer.height / 2 - sample.cursorY))
+
+
+def activity_panels(sample: OverlaySample) -> set[int]:
+    """核对各屏边光和提示以及唯一的指针光晕，返回所有活动窗口身份。"""
+    visible = [item for item in sample.windows if item.visible and item.alpha > 0.5]
+    assert sample.displays and len(visible) == len(sample.displays) * 2 + 1, sample
+    assert pointer_distance(sample, cursor_panel(sample)) < 2
+    for screen in sample.displays:
+        assert any(abs(item.x - screen.x) <= 1 and abs(item.y - screen.y) <= 1
+                   and abs(item.width - screen.width) <= 1 and abs(item.height - screen.height) <= 1 for item in visible)
+        assert any(abs(item.width - 156) <= 1 and abs(item.height - 58) <= 1
+                   and abs(item.x + item.width / 2 - screen.x - screen.width / 2) <= 1
+                   and abs(item.y + (item.height - 34) / 2 - screen.usableTop - 18) <= 1 for item in visible)
+    return {item.id for item in visible}
+
+
+@dataclass(frozen=True)
+class PreviewPixels:
+    edge: bytes
+    interior: bytes
+    green: bytes
+    caption: bytes
+    pointer: bytes
+
+
+def preview_pixels(glow: FixtureOverlay, hint: FixtureOverlay, pointer: FixtureOverlay) -> PreviewPixels:
+    """按窗口身份单独采样可捕获的预览，不读取背景桌面。"""
+    assert glow.id > 0 and hint.id > 0 and pointer.id > 0
+    with ImageGrab.grab(window=glow.id) as image:
+        opacity = image.getchannel("A")
+        width, height = opacity.size
+        assert opacity.crop((width // 3, height // 3, 2 * width // 3, 2 * height // 3)).getbbox() is None
+
+        def ring(channel: Image.Image, distance: float) -> bytes:
+            """以逻辑点指定采样深度，兼容 Retina 与普通显示器。"""
+            inset = round(distance * width / glow.width)
+            return b"".join(channel.crop(region).tobytes() for region in (
+                (inset, inset, width - inset, inset + 1),
+                (width - inset - 1, inset, width - inset, height - inset),
+                (inset, height - inset - 1, width - inset, height - inset),
+                (inset, inset, inset + 1, height - inset),
+            ))
+
+        edge = ring(opacity, 3)
+        interior = ring(opacity, min(86, 0.07 * min(glow.width, glow.height)))
+        green = ring(image.getchannel("G"), 12)
+        assert 40 <= min(edge) <= max(edge) <= 200
+        assert min(interior) >= 20 and max(interior) >= 45
+    with ImageGrab.grab(window=hint.id) as image:
+        assert image.getchannel("A").getextrema()[1] > 240
+        caption = image.tobytes()
+    with ImageGrab.grab(window=pointer.id) as image:
+        # 背景透明，中心是半透明光晕，没有叠在系统光标上的第二个箭头。
+        alpha = image.getchannel("A").tobytes()
+        assert 50 <= alpha[image.height // 2 * image.width + image.width // 2] <= 80
+        assert min(alpha) == 0 and max(alpha) <= 80
+        return PreviewPixels(edge, interior, green, caption, image.tobytes())
+
 
 @pytest.fixture
 async def macos_session(macos_executable: Path) -> typing.AsyncIterator[DesktopSidecarSession]:
@@ -384,8 +495,8 @@ async def macos_session(macos_executable: Path) -> typing.AsyncIterator[DesktopS
         await session.close()
 
 
-@pytest.fixture
-async def macos_window(macos_session: DesktopSidecarSession, repository_root: Path) -> typing.AsyncIterator[MacWindow]:
+@asynccontextmanager
+async def fixture_window(repository_root: Path) -> typing.AsyncIterator[MacWindow]:
     """创建独立 AppKit 夹具，并在断言失败时同样回收进程。"""
     executable = repository_root / ".cache/cua-macos-fixture/release/desktop-fixture"
     assert executable.is_file(), "Build tests/fixtures/cua_macos first"
@@ -406,6 +517,13 @@ async def macos_window(macos_session: DesktopSidecarSession, repository_root: Pa
                 await process.wait()
 
 
+@pytest.fixture
+async def macos_window(macos_session: DesktopSidecarSession, repository_root: Path) -> typing.AsyncIterator[MacWindow]:
+    """在可用的真实桌面会话中创建目标窗口。"""
+    async with fixture_window(repository_root) as window:
+        yield window
+
+
 async def find_macos_fixture(session: DesktopSidecarSession, fixture: MacWindow) -> DesktopWindow:
     """等待正式枚举端口识别夹具的主窗口。"""
     for _ in range(30):
@@ -418,20 +536,276 @@ async def find_macos_fixture(session: DesktopSidecarSession, fixture: MacWindow)
 
 
 @pytest.mark.anyio
-async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
+async def test_macos_background_actions_preserve_foreground_focus_and_pointer(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow, repository_root: Path,
+) -> None:
+    session, target = macos_session, macos_window
+    await target.state("blur_entry")
+    async with fixture_window(repository_root) as foreground:
+        await foreground.state("move")
+        front = await find_macos_fixture(session, foreground)
+        await session.activate(front.reference)
+        await foreground.state("focus_entry")
+        assert (await find_macos_fixture(session, foreground)).foreground
+        background = await find_macos_fixture(session, target)
+        assert not background.foreground
+        focused = await session.observe(front.reference, screenshot=False)
+        assert next(node for node in focused.controls if node.automation_id == "entry").focused
+        initial = await foreground.wait_for_panels(session._process.pid, active=True)
+        assert initial.frontmostPID == foreground.process.pid
+        panels = activity_panels(initial)
+        for text in ("后台🙂 text", ""):
+            observation = await session.observe(background.reference, screenshot=False)
+            entry = next(node for node in observation.controls if node.automation_id == "entry")
+            assert not entry.focused and entry.actions == ("set_value",)
+            result = await session.input(DesktopInput(background.reference, observation.reference, DesktopSetValue(entry.index, text)))
+            assert result.events_submitted == 1 and result.requires_observation and result.effect == "confirmed"
+            assert (await target.state()).text == text
+            with pytest.raises(DesktopError) as consumed:
+                await session.validate_observation(background.reference, observation.reference)
+            assert consumed.value.code == "stale_observation"
+            assert (await foreground.overlays(session._process.pid)).frontmostPID == foreground.process.pid
+        observation = await session.observe(background.reference, screenshot=False)
+        button = next(node for node in observation.controls if node.automation_id == "increment")
+        assert button.actions == ("invoke",)
+        command = DesktopInput(background.reference, observation.reference, DesktopInvoke(button.index))
+        invoked = await session.input(command)
+        assert invoked.events_submitted == 1 and invoked.requires_observation and invoked.effect == "unverifiable"
+        with pytest.raises(DesktopError) as replay:
+            await session.input(command)
+        assert replay.value.code == "stale_observation"
+        for _ in range(50):
+            state = await target.state()
+            if state.count:
+                break
+            await asyncio.sleep(0.02)
+        assert state.count == 1 and not state.heldButtons and not state.heldKeys
+        assert all(event.sourcePID != session._process.pid for event in state.events)
+        after = await foreground.overlays(session._process.pid)
+        assert activity_panels(after) == panels
+        assert (after.frontmostPID, after.cursorX, after.cursorY) == (initial.frontmostPID, initial.cursorX, initial.cursorY)
+        assert not (await find_macos_fixture(session, target)).foreground
+        assert (await find_macos_fixture(session, foreground)).foreground
+        focused = await session.observe(front.reference, screenshot=False)
+        assert next(node for node in focused.controls if node.automation_id == "entry").focused
+        assert not (await foreground.state()).text
+
+
+@pytest.mark.anyio
+async def test_macos_semantic_actions_reject_protected_and_unadvertised_targets(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow,
+) -> None:
+    session, fixture = macos_session, macos_window
+    window = await find_macos_fixture(session, fixture)
+    for identifier in ("secret", "readonly", "increment", "entry"):
+        observation = await session.observe(window.reference, screenshot=False)
+        target = next(node for node in observation.controls if node.automation_id == identifier)
+        assert all("protected fixture value" not in item.name for item in observation.controls)
+        if identifier == "secret":
+            assert target.password and not target.name and not target.actions
+        elif identifier == "readonly":
+            assert not target.actions
+        operation = DesktopInvoke(target.index) if identifier == "entry" else DesktopSetValue(target.index, "private text")
+        with pytest.raises(DesktopError) as rejected:
+            await session.input(DesktopInput(window.reference, observation.reference, operation))
+        assert rejected.value.code == "input_rejected" and "private text" not in rejected.value.detail
+        with pytest.raises(DesktopError) as consumed:
+            await session.validate_observation(window.reference, observation.reference)
+        assert consumed.value.code == "stale_observation"
+    result = await fixture.state()
+    assert result.count == 0 and not result.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("change", ["concurrent_edit", "disable_button", "replace_button"])
+async def test_macos_semantic_actions_reject_changed_value_or_control(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow, change: str,
+) -> None:
+    session, fixture = macos_session, macos_window
+    await fixture.state("blur_entry")
+    window = await find_macos_fixture(session, fixture)
+    observation = await session.observe(window.reference, screenshot=False)
+    editing = change == "concurrent_edit"
+    identifier = "entry" if editing else "increment"
+    target = next(node for node in observation.controls if node.automation_id == identifier)
+    assert target.actions == (("set_value",) if editing else ("invoke",))
+    operation = DesktopSetValue(target.index, "private replacement") if editing else DesktopInvoke(target.index)
+    await fixture.state(change)
+    with pytest.raises(DesktopError) as changed:
+        await session.input(DesktopInput(window.reference, observation.reference, operation))
+    assert changed.value.code == "window_changed"
+    assert "external edit" not in changed.value.detail and "private replacement" not in changed.value.detail
+    with pytest.raises(DesktopError) as consumed:
+        await session.validate_observation(window.reference, observation.reference)
+    assert consumed.value.code == "stale_observation"
+    result = await fixture.state()
+    assert result.count == 0 and result.text == ("external edit" if editing else "")
+    current = await session.observe(window.reference, screenshot=False)
+    live = next(node for node in current.controls if node.automation_id == identifier)
+    if change == "disable_button":
+        assert not live.enabled and not live.actions
+    else:
+        assert live.actions == target.actions and live.bounds == target.bounds and live.name == target.name
+
+
+@pytest.mark.anyio
+async def test_macos_semantic_actions_respect_exclusive_lease(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow, macos_executable: Path,
+) -> None:
+    session, fixture = macos_session, macos_window
+    window = await find_macos_fixture(session, fixture)
+    observation = await session.observe(window.reference, screenshot=False)
+    button = next(node for node in observation.controls if node.automation_id == "increment")
+    command = DesktopInput(window.reference, observation.reference, DesktopInvoke(button.index))
+    async with native_process(macos_executable, guard=True) as owner:
+        assert owner.stdin is not None and owner.stdout is not None
+        owner.stdin.write(b"begin 1\n")
+        await owner.stdin.drain()
+        assert await asyncio.wait_for(owner.stdout.readline(), 2) == b"ok\n"
+        with pytest.raises(DesktopError) as busy:
+            await session.input(command)
+        assert busy.value.code == "desktop_busy"
+    with pytest.raises(DesktopError) as consumed:
+        await session.input(command)
+    assert consumed.value.code == "stale_observation"
+    assert (await fixture.state()).count == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["press_key", "type_text"])
+async def test_macos_keyboard_rejects_focus_transfer_inside_the_same_window(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow, kind: str,
+) -> None:
+    session, fixture = macos_session, macos_window
+    window = await find_macos_fixture(session, fixture)
+    await session.activate(window.reference)
+    await fixture.state("focus_entry")
+    observed = await session.observe(window.reference, screenshot=False)
+    assert next(node for node in observed.controls if node.automation_id == "entry").focused
+    await fixture.state("focus_other")
+    operation = DesktopKey(("A",)) if kind == "press_key" else DesktopText("must not appear")
+    with pytest.raises(DesktopError) as changed:
+        await session.input(DesktopInput(window.reference, observed.reference, operation))
+    assert changed.value.code == "focus_changed"
+    with pytest.raises(DesktopError) as consumed:
+        await session.validate_observation(window.reference, observed.reference)
+    assert consumed.value.code == "stale_observation"
+    state = await fixture.state()
+    assert not state.text and not state.otherText and not state.heldKeys
+    assert all(event.sourcePID != session._process.pid for event in state.events)
+    assert (await find_macos_fixture(session, fixture)).foreground
+
+
+@pytest.mark.anyio
+async def test_macos_tab_can_advance_focus_but_transferring_during_typing_interrupts_remaining_text(
     macos_session: DesktopSidecarSession, macos_window: MacWindow,
 ) -> None:
     session, fixture = macos_session, macos_window
     window = await find_macos_fixture(session, fixture)
     await session.activate(window.reference)
+    await fixture.state("focus_entry")
+    observed = await session.observe(window.reference, screenshot=False)
+    assert next(node for node in observed.controls if node.automation_id == "entry").focused
+    tab = await session.input(DesktopInput(window.reference, observed.reference, DesktopKey(("TAB",))))
+    assert tab.events_submitted == 2 and tab.effect == "unverifiable"
+    changed = await session.observe(window.reference, screenshot=False)
+    assert next(node for node in changed.controls if node.automation_id == "other").focused
+    await fixture.state("focus_entry")
+    await fixture.state("transfer_on_edit")
+    refreshed = await session.observe(window.reference, screenshot=False)
+    text = "x" * 32
+    with pytest.raises(DesktopError) as interrupted:
+        await session.input(DesktopInput(window.reference, refreshed.reference, DesktopText(text)))
+    assert interrupted.value.code == "input_interrupted"
+    result = await fixture.state()
+    assert result.text and len(result.text) < len(text) and not result.otherText and not result.heldKeys
+    with pytest.raises(DesktopError) as consumed:
+        await session.validate_observation(window.reference, refreshed.reference)
+    assert consumed.value.code == "stale_observation"
+
+
+@pytest.mark.anyio
+async def test_macos_continuous_activity_ends_on_idle_escape_or_explicit_end(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow,
+) -> None:
+    session, fixture = macos_session, macos_window
+    pid = session._process.pid
+    await fixture.wait_for_panels(pid, active=False)
+    window = await find_macos_fixture(session, fixture)
+    panels = activity_panels(await fixture.wait_for_panels(pid, active=True))
+    await session.activate(window.reference)
+    assert activity_panels(await fixture.wait_for_panels(pid, active=True)) == panels
+    observation = await session.observe(window.reference, screenshot=True)
+    assert observation.image is not None
+    center = DesktopPoint(round(observation.image.width * 0.5), round(observation.image.height * 0.75))
+    await session.input(DesktopInput(window.reference, observation.reference, DesktopMove(center, 120)))
+    observation = await session.observe(window.reference, screenshot=False)
+    await session.validate_observation(window.reference, observation.reference)
+    await trial_mouse_motion(fixture, pid)
+    await asyncio.sleep(0.3)
+    assert activity_panels(await fixture.overlays(pid)) == panels
+    await session.input(DesktopInput(window.reference, observation.reference, DesktopKey(("ESC",))))
+    fresh = await session.observe(window.reference, screenshot=False)
+    assert activity_panels(await fixture.wait_for_panels(pid, active=True)) == panels
+    assert await session.end_activity() is False
+    await fixture.wait_for_panels(pid, active=False)
+    with pytest.raises(DesktopError) as stale:
+        await session.validate_observation(window.reference, fresh.reference)
+    assert stale.value.code == "stale_observation"
+
+    resumed = await session.observe(window.reference, screenshot=False)
+    activity_panels(await fixture.wait_for_panels(pid, active=True))
+    await fixture.state("escape")
+    await fixture.wait_for_panels(pid, active=False)
+    with pytest.raises(DesktopError) as blocked:
+        await session.list_windows()
+    assert blocked.value.code == "input_stopped"
+    with pytest.raises(DesktopError) as blocked:
+        await session.input(DesktopInput(window.reference, resumed.reference, DesktopText("must not appear")))
+    assert blocked.value.code == "input_stopped"
+    await fixture.wait_for_panels(pid, active=False)
+    assert await session.end_activity() is True
+    assert await session.end_activity() is False
+    with pytest.raises(DesktopError) as stale:
+        await session.validate_observation(window.reference, resumed.reference)
+    assert stale.value.code == "stale_observation"
+    await session.observe(window.reference, screenshot=False)
+    activity_panels(await fixture.wait_for_panels(pid, active=True))
+
+
+async def trial_mouse_motion(fixture: MacWindow, pid: int) -> None:
+    """没有输入操作时，同一个光晕仍须跟随外部鼠标移动。"""
+    previous = await fixture.overlays(pid)
+    original = cursor_panel(previous)
+    await fixture.state("move_cursor")
+    for _ in range(40):
+        sample = await fixture.overlays(pid)
+        pointer = cursor_panel(sample)
+        assert pointer.id == original.id and pointer.width == original.width
+        if abs(sample.cursorX - previous.cursorX) >= 4 and pointer_distance(sample, pointer) < 2:
+            return
+        await asyncio.sleep(0.01)
+    pytest.fail("The pointer did not move or the idle halo failed to follow it")
+
+
+@pytest.mark.anyio
+async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow,
+) -> None:
+    session, fixture = macos_session, macos_window
+    window = await find_macos_fixture(session, fixture)
+    initial = await fixture.wait_for_panels(session._process.pid, active=True)
+    pointer_id = cursor_panel(initial).id
+    panels = activity_panels(initial)
+    await session.activate(window.reference)
     sizes: list[float] = []
-    identities: set[int] | None = None
     for size in ("small", "large", "small"):
         await fixture.state(size)
         window = await find_macos_fixture(session, fixture)
         state = await session.observe(window.reference, screenshot=True)
         assert state.image is not None
         cursor = await fixture.overlays(session._process.pid)
+        assert activity_panels(cursor) == panels
         fraction = 0.3 if cursor.cursorX > window.bounds.x + window.bounds.width * 0.5 else 0.7
         target = DesktopPoint(round(state.image.width * fraction), round(state.image.height * 0.7))
         active = asyncio.create_task(session.input(DesktopInput(window.reference, state.reference, DesktopMove(target, 1200))))
@@ -439,19 +813,13 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
         try:
             while not active.done():
                 sample = await fixture.overlays(session._process.pid)
-                visible = [item for item in sample.windows if item.visible and item.alpha > 0.5]
-                assert len(visible) <= 2
-                if len(visible) == 2:
-                    assert sample.frontmostPID == fixture.process.pid
-                    current = {item.id for item in visible}
-                    if identities is None:
-                        identities = current
-                    assert current == identities
-                    pointer = min(visible, key=lambda item: item.width)
-                    widths.append(pointer.width)
-                    positions.append((pointer.x, pointer.y))
-                    distances.append(max(abs(pointer.x + pointer.width / 2 - sample.cursorX),
-                                         abs(pointer.y + pointer.height / 2 - sample.cursorY)))
+                assert {item.id for item in sample.windows if item.visible and item.alpha > 0.5} == panels
+                assert sample.frontmostPID == fixture.process.pid
+                pointer = cursor_panel(sample)
+                assert pointer.id == pointer_id
+                widths.append(pointer.width)
+                positions.append((pointer.x, pointer.y))
+                distances.append(pointer_distance(sample, pointer))
                 await asyncio.sleep(0.025)
             assert (await active).events_submitted > 0
         finally:
@@ -462,12 +830,9 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
         assert widths and all(53 <= width <= 67 for width in widths)
         assert sorted(distances)[len(distances) // 2] < 12
         sizes.append(sorted(widths)[len(widths) // 2])
-        for _ in range(25):
-            idle = await fixture.overlays(session._process.pid)
-            if not any(item.visible for item in idle.windows):
-                break
-            await asyncio.sleep(0.02)
-        assert not any(item.visible for item in idle.windows), idle
+        idle = await fixture.wait_for_panels(session._process.pid, active=True)
+        assert activity_panels(idle) == panels
+        assert cursor_panel(idle).width == sizes[-1]
     assert sizes[0] < sizes[1] and sizes[0] == sizes[2], sizes
     await session.close()
     assert not (await fixture.overlays(session._process.pid)).windows
@@ -480,12 +845,14 @@ async def test_macos_blocking_and_click_through_panels(
     session, fixture = macos_session, macos_window
     window = await find_macos_fixture(session, fixture)
     await session.activate(window.reference)
+    panels = activity_panels(await fixture.wait_for_panels(session._process.pid, active=True))
     await fixture.state("block")
     state = await session.observe(window.reference, screenshot=False)
     button = next(control for control in state.controls if control.automation_id == "increment")
     with pytest.raises(DesktopError) as blocked:
         await session.input(DesktopInput(window.reference, state.reference, DesktopClick(button.index, "left", 1)))
     assert blocked.value.code == "target_obscured"
+    assert activity_panels(await fixture.overlays(session._process.pid)) == panels
     result = await fixture.state()
     assert result.count == 0 and result.blockerClicks == 0
     await fixture.state("through")
@@ -495,10 +862,13 @@ async def test_macos_blocking_and_click_through_panels(
     result = await fixture.state()
     assert result.count == 1 and result.blockerClicks == 0
     assert not result.heldButtons and not result.heldKeys
+    assert activity_panels(await fixture.wait_for_panels(session._process.pid, active=True)) == panels
+    await asyncio.sleep(0.85)
+    assert activity_panels(await fixture.overlays(session._process.pid)) == panels
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("ending", ["complete", "cancel", "eof", "kill", "interrupt"])
+@pytest.mark.parametrize("ending", ["complete", "move_cursor", "target_changed", "cancel", "eof", "kill", "escape"])
 async def test_macos_drag_release_and_interruption(
     macos_session: DesktopSidecarSession, macos_window: MacWindow, ending: str,
 ) -> None:
@@ -509,6 +879,7 @@ async def test_macos_drag_release_and_interruption(
     assert state.image is not None
     start = DesktopPoint(round(state.image.width * 0.2), round(state.image.height * 0.8))
     end = DesktopPoint(round(state.image.width * 0.6), start.y)
+    panels = activity_panels(await fixture.wait_for_panels(session._process.pid, active=True))
     active = asyncio.create_task(session.input(DesktopInput(window.reference, state.reference, DesktopDrag(start, end, 1200))))
     try:
         for _ in range(100):
@@ -520,36 +891,50 @@ async def test_macos_drag_release_and_interruption(
             await asyncio.sleep(0.01)
         else:
             pytest.fail("Drag never held its mouse button")
+        during = await fixture.overlays(session._process.pid)
+        assert {item.id for item in during.windows if item.visible and item.alpha > 0.5} == panels
+        assert during.frontmostPID == fixture.process.pid
         if ending == "cancel":
             active.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await active
-        elif ending in {"eof", "kill", "interrupt"}:
+        elif ending in {"eof", "kill", "escape"}:
             if ending == "kill":
                 session._process.kill()
             elif ending == "eof":
                 assert session._process.stdin is not None
                 session._process.stdin.close()
             else:
-                await fixture.state("interrupt")
+                await fixture.state("escape")
             with pytest.raises(DesktopError) as interrupted:
                 await active
-            if ending == "interrupt":
+            if ending == "escape":
                 assert interrupted.value.code == "user_interrupted"
-                fresh = await session.observe(window.reference, screenshot=False)
+                await fixture.wait_for_panels(session._process.pid, active=False)
                 with pytest.raises(DesktopError) as stopped:
-                    await session.input(DesktopInput(window.reference, fresh.reference, DesktopText("must not appear")))
+                    await session.observe(window.reference, screenshot=False)
                 assert stopped.value.code == "input_stopped"
+                assert await session.end_activity() is True
+        elif ending == "target_changed":
+            await fixture.state("move")
+            with pytest.raises(DesktopError) as interrupted:
+                await active
+            assert interrupted.value.code == "input_interrupted"
+            assert activity_panels(await fixture.wait_for_panels(session._process.pid, active=True)) == panels
         else:
+            if ending == "move_cursor":
+                await fixture.state("move_cursor")
             assert (await active).events_submitted > 2
             result = await fixture.state()
             assert result.drags > 0
             assert not result.heldKeys and not result.heldButtons, result
+            assert activity_panels(await fixture.wait_for_panels(session._process.pid, active=True)) == panels
             state = await session.observe(window.reference, screenshot=True)
             result = await fixture.state()
             assert not result.heldKeys and not result.heldButtons, result
             await session.input(DesktopInput(window.reference, state.reference, DesktopScroll(end, 1, 2)))
             assert (await fixture.state()).scrolls > 0
+            assert activity_panels(await fixture.wait_for_panels(session._process.pid, active=True)) == panels
         for _ in range(100):
             result = await fixture.state()
             if not result.heldButtons and not result.heldKeys:
@@ -680,27 +1065,34 @@ async def test_macos_window_capture_excludes_visible_overlay(
         DesktopPoint(round(positioning.image.width * 0.6), round(positioning.image.height * 0.7)), 120)))
     before = await session.observe(window.reference, screenshot=True)
     assert before.image is not None
-    preview = await asyncio.create_subprocess_exec(str(macos_executable), "--preview", "5",
+    preview = await asyncio.create_subprocess_exec(str(macos_executable), "--preview", "20",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
-        for _ in range(30):
-            sample = await fixture.overlays(preview.pid)
-            visible = [item for item in sample.windows if item.visible and item.alpha > 0.9]
-            if len(visible) == 2:
-                break
-            await asyncio.sleep(0.025)
-        assert len(visible) == 2
-        pointer = min(visible, key=lambda item: item.width)
-        assert 53 <= pointer.width <= 67
-        assert abs(pointer.x + pointer.width / 2 - sample.cursorX) < 2
-        assert abs(pointer.y + pointer.height / 2 - sample.cursorY) < 2
+        sample = await fixture.wait_for_panels(preview.pid, active=True)
+        panels = activity_panels(sample)
+        pointer = cursor_panel(sample)
         after = await session.observe(window.reference, screenshot=True)
         assert after.image is not None
         assert before.bounds == after.bounds
         later = await fixture.overlays(preview.pid)
-        moved = next(item for item in later.windows if item.id == pointer.id)
-        assert abs(moved.x + moved.width / 2 - later.cursorX) < 2
-        assert abs(moved.y + moved.height / 2 - later.cursorY) < 2
+        assert activity_panels(later) == panels
+        moved = cursor_panel(later)
+        visible = [item for item in sample.windows if item.visible and item.alpha > 0.9]
+        glow = max(visible, key=lambda item: item.width * item.height)
+        hint = next(item for item in visible if abs(item.width - 156) <= 1)
+        first_frame = await asyncio.to_thread(preview_pixels, glow, hint, pointer)
+        await asyncio.sleep(0.75)
+        next_frame = await asyncio.to_thread(preview_pixels, glow, hint, pointer)
+        assert first_frame.caption == next_frame.caption
+        assert first_frame.pointer == next_frame.pointer
+        if sample.reduceMotion:
+            assert first_frame == next_frame
+        else:
+            # 边缘各处的亮暗不同步，较深的光晕也有位移，青蓝峰与靛蓝底之间可辨。
+            changes = [a - b for a, b in zip(first_frame.edge, next_frame.edge, strict=True)]
+            assert min(changes) <= -5 and max(changes) >= 5
+            assert max(abs(a - b) for a, b in zip(first_frame.interior, next_frame.interior, strict=True)) >= 5
+            assert max(first_frame.green) - min(first_frame.green) >= 25
         # 预览允许捕获；独立窗口过滤仍须排除与目标重叠的边缘柔光和鼠标光晕。
         scale_x, scale_y = before.image.width / before.bounds.width, before.image.height / before.bounds.height
         left = round((min(pointer.x, moved.x) - before.bounds.x - 10) * scale_x)
@@ -714,6 +1106,9 @@ async def test_macos_window_capture_excludes_visible_overlay(
             difference = ImageChops.difference(first.convert("RGB"), second.convert("RGB")).crop((left, top, right, bottom))
             # SCK 转为 sRGB 时可能产生个位数舍入差；蓝色光晕的差异远高于此阈值。
             assert all(maximum <= 3 for _, maximum in difference.getextrema()), difference.getextrema()
+        assert await session.end_activity() is False
+        await fixture.state("escape")
+        assert await asyncio.wait_for(preview.wait(), 3) == 0
     finally:
         if preview.returncode is None:
             preview.terminate()

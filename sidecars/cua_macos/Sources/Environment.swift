@@ -24,6 +24,11 @@ struct DisplayIdentity: Equatable {
 
 @MainActor
 enum DesktopEnvironment {
+    static func permitsInput(_ app: NSRunningApplication) -> Bool {
+        guard let bundle = app.bundleIdentifier else { return true }
+        return !["com.apple.loginwindow", "com.apple.SecurityAgent", "com.apple.systempreferences"].contains(bundle)
+    }
+
     static var primaryTop: CGFloat {
         NSScreen.screens.first(where: { displayID($0) == CGMainDisplayID() })?.frame.maxY ?? 0
     }
@@ -54,8 +59,7 @@ enum DesktopEnvironment {
         guard !IsSecureEventInputEnabled() else {
             throw DesktopFailure("desktop_unavailable", "Secure Input is active.")
         }
-        if let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-           ["com.apple.loginwindow", "com.apple.SecurityAgent", "com.apple.systempreferences"].contains(bundle) {
+        if let app = NSWorkspace.shared.frontmostApplication, !permitsInput(app) {
             throw DesktopFailure("desktop_unavailable", "The current system security surface cannot receive automation.")
         }
     }

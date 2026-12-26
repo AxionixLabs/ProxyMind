@@ -16,6 +16,7 @@ internal abstract class PreviewOverlayWindow : Window
     private nint handle;
     private (int X, int Y)? previousPosition;
     internal bool ExcludeFromCapture { get; init; }
+    internal Action? DisplayChanged { get; init; }
 
     /// <summary>建立不激活、不命中、不进入任务栏的透明窗口。</summary>
     protected PreviewOverlayWindow(string title)
@@ -70,8 +71,9 @@ internal abstract class PreviewOverlayWindow : Window
     }
 
     /// <summary>拒绝鼠标激活与命中，保持底层应用交互。</summary>
-    private static nint WindowMessage(nint window, int message, nint wparam, nint lparam, ref bool handled)
+    private nint WindowMessage(nint window, int message, nint wparam, nint lparam, ref bool handled)
     {
+        if (message is 0x007E or 0x02E0) DisplayChanged?.Invoke();
         if (message == 0x0084)
         {
             handled = true;

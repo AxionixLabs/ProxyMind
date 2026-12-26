@@ -434,12 +434,14 @@ def _computer_history_block(
         result = _transcript_tool_result(payload.get("result"), expected_ok=ok is True, error=payload.get("error"))
         screenshot = isinstance(result.data.get("image"), dict)
         error = result.data.get("error")
+        effect = result.data.get("effect")
         previous = actions.get(key)
         if previous is None or ok is not None:
             actions[key] = ComputerAction(
                 call_id, action if isinstance(action, str) else "", screenshot, ok,
                 error if isinstance(error, str) and ok is False else "",
                 ("interrupted" if interrupted else "unconfirmed") if ok is None else "",
+                effect=effect if ok and action == "set_value" and isinstance(effect, str) else "",
             )
         records.extend(_tool_blocks(entry, terminal_width=width, hyperlinks=hyperlinks, terminal_capabilities=capabilities))
     renderer = partial(

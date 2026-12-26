@@ -15,10 +15,14 @@ from agent.ports.desktop import (
     DesktopBounds,
     DesktopCapabilities,
     DesktopControl,
+    DesktopControlAction,
     DesktopError,
     DesktopImage,
     DesktopInputResult,
+    DesktopInvoke,
     DesktopObservation,
+    DesktopOperation,
+    DesktopSetValue,
     DesktopWindow,
     DesktopWindows,
 )
@@ -60,32 +64,64 @@ def decode_response(frame: bytes, request_id: str) -> dict[str, ThawedJsonValue]
     raise DesktopError(_string(failure["code"], 64), _string(failure["message"], 4096))
 
 
+def _control_actions(value: ThawedJsonValue) -> tuple[DesktopControlAction, ...]:
+    """收窄原生控件能力，拒绝未知或重复动作。"""
+    actions: list[DesktopControlAction] = []
+    for action in _array(value, 2):
+        if action != "invoke" and action != "set_value":
+            raise DesktopError("protocol_error", "Unknown desktop control action")
+        if action in actions:
+            raise DesktopError("protocol_error", "Duplicate desktop control action")
+        actions.append(action)
+    return tuple(actions)
+
+
 def decode_capabilities(value: dict[str, ThawedJsonValue]) -> DesktopCapabilities:
     """验证握手能力，支持平台差异而不假设两边能力相同。"""
-    _fields(value, "protocol", "platform", "actions", "coordinateSpace", "captureSupported", "inputSupported")
+    _fields(value, "protocol", "platform", "activityScope", "actions", "coordinateSpace",
+            "captureSupported", "inputSupported", "controlActions")
     if _integer(value["protocol"]) != 1:
         raise DesktopError("protocol_error", "Unsupported desktop protocol")
+    if value["activityScope"] != "turn":
+        raise DesktopError("protocol_error", "Desktop activity must be scoped to one turn")
     platform = _string(value["platform"], 16)
     if platform not in {"windows", "macos"}:
         raise DesktopError("protocol_error", "Unknown desktop platform")
     actions = tuple(_string(item, 32) for item in _array(value["actions"], 32))
-    if len(set(actions)) != len(actions) or not {"list_windows", "observe", "validate_observation"}.issubset(actions):
-        raise DesktopError("protocol_error", "Desktop observation capabilities missing or duplicated")
+    required = {"list_windows", "observe", "validate_observation", "end_activity"}
+    if len(set(actions)) != len(actions) or not required.issubset(actions):
+        raise DesktopError("protocol_error", "Desktop runtime lacks activity control or has invalid capabilities")
     input_supported = _boolean(value["inputSupported"])
+    control_actions = _control_actions(value["controlActions"])
+    if control_actions != (("invoke", "set_value") if input_supported else ()):
+        raise DesktopError("protocol_error", "Desktop control capabilities are inconsistent")
     input_actions = set(actions) & {"activate", "input"}
     if input_actions != ({"activate", "input"} if input_supported else set()):
         raise DesktopError("protocol_error", "Desktop input capabilities are inconsistent")
     return DesktopCapabilities(platform, actions, _coordinate_space(value["coordinateSpace"]),
-                               _boolean(value["captureSupported"]), input_supported)
+                               _boolean(value["captureSupported"]), input_supported, control_actions)
 
 
-def decode_input_result(value: dict[str, ThawedJsonValue]) -> DesktopInputResult:
+def decode_activity_end(value: dict[str, ThawedJsonValue]) -> bool:
+    """校验本轮收束回执，区分正常完成和用户在空闲期间按 Esc 退出。"""
+    _fields(value, "stopped")
+    return _boolean(value["stopped"])
+
+
+def decode_input_result(value: dict[str, ThawedJsonValue], operation: DesktopOperation | None = None) -> DesktopInputResult:
     """验证输入提交事实，不把系统接受事件等同于应用完成业务操作。"""
-    _fields(value, "eventsSubmitted", "requiresObservation")
+    _fields(value, "eventsSubmitted", "requiresObservation", "effect")
     count = _integer(value["eventsSubmitted"])
     if count > 10000 or not _boolean(value["requiresObservation"]):
         raise DesktopError("protocol_error", "Invalid desktop input result")
-    return DesktopInputResult(count, True)
+    if isinstance(operation, (DesktopInvoke, DesktopSetValue)) and count != 1:
+        raise DesktopError("protocol_error", "Expected one desktop control submission")
+    effect = value["effect"]
+    if effect == "unverifiable":
+        return DesktopInputResult(count, True, effect)
+    if isinstance(operation, DesktopSetValue) and (effect == "confirmed" or effect == "mismatch"):
+        return DesktopInputResult(count, True, effect)
+    raise DesktopError("protocol_error", "Invalid desktop effect for this action")
 
 
 def decode_observation_validated(value: dict[str, ThawedJsonValue]) -> None:
@@ -99,12 +135,14 @@ def decode_windows(value: dict[str, ThawedJsonValue]) -> DesktopWindows:
     windows: list[DesktopWindow] = []
     for raw in _array(value["windows"], 128):
         window = _mapping(raw)
-        _fields(window, "window", "title", "pid", "bounds", "displayScale", "minimized")
+        _fields(window, "window", "title", "pid", "bounds", "displayScale", "minimized", "foreground")
         windows.append(DesktopWindow(
             _string(window["window"], 64), _string(window["title"], 1024),
             _integer(window["pid"], minimum=1), _bounds(window["bounds"]),
-            _positive(window["displayScale"]), _boolean(window["minimized"]),
+            _positive(window["displayScale"]), _boolean(window["minimized"]), _boolean(window["foreground"]),
         ))
+    if sum(item.foreground for item in windows) > 1:
+        raise DesktopError("protocol_error", "Multiple foreground windows")
     if len({item.reference for item in windows}) != len(windows):
         raise DesktopError("protocol_error", "Duplicate desktop window references")
     return DesktopWindows(tuple(windows), _boolean(value["truncated"]))
@@ -120,15 +158,23 @@ def decode_observation(value: dict[str, ThawedJsonValue], expected_window: str) 
     controls: list[DesktopControl] = []
     for raw in _array(tree["nodes"], 256):
         node = _mapping(raw)
-        _fields(node, "index", "parent", "name", "role", "automationId", "enabled", "offscreen", "password", "bounds")
+        _fields(node, "index", "parent", "name", "role", "automationId", "enabled", "offscreen", "password",
+                "bounds", "focused", "actions")
         index = _integer(node["index"])
         parent = _integer(node["parent"], minimum=-1)
         if index != len(controls) or parent >= index or (index > 0 and parent < 0):
             raise DesktopError("protocol_error", "Invalid desktop control hierarchy")
-        controls.append(DesktopControl(index, parent, _string(node["name"], 1024),
+        control = DesktopControl(index, parent, _string(node["name"], 1024),
             _string(node["role"], 128), _string(node["automationId"], 1024),
             _boolean(node["enabled"]), _boolean(node["offscreen"]), _boolean(node["password"]),
-            None if node["bounds"] is None else _bounds(node["bounds"])))
+            None if node["bounds"] is None else _bounds(node["bounds"]),
+            _boolean(node["focused"]), _control_actions(node["actions"]))
+        if control.actions and (
+            len(control.actions) != 1 or not control.enabled or control.offscreen or control.password
+            or control.bounds is None or control.bounds.width <= 0 or control.bounds.height <= 0
+        ):
+            raise DesktopError("protocol_error", "Desktop control is not actionable")
+        controls.append(control)
     tree_error = None if tree["error"] is None else _string(tree["error"], 128)
     return DesktopObservation(expected_window, _string(value["observation"], 64),
         _string(value["capturedAt"], 64), _bounds(value["bounds"]), _positive(value["displayScale"]),

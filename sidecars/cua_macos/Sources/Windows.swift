@@ -6,9 +6,11 @@ struct WindowSnapshot: Equatable {
     let scale: CGFloat
     let minimized: Bool
     let visible: Bool
+    let applicationActive: Bool
     let revision: UInt64
     let permissions: Permissions
     let displays: [DisplayIdentity]
+    let allowsControlActions: Bool
 }
 
 final class WindowReference {
@@ -20,29 +22,6 @@ final class WindowReference {
     var revision: UInt64 = 0
     init(element: AXUIElement, info: WindowInfo, launched: Date?) {
         self.element = element; id = info.id; pid = info.pid; self.launched = launched
-    }
-}
-
-struct ControlReference {
-    let element: AXUIElement
-    let name: String
-    let role: String
-    let identifier: String
-    let bounds: CGRect?
-    let enabled: Bool
-    let password: Bool
-    init(_ element: AXUIElement) {
-        self.element = element
-        role = AX.string(element, kAXRoleAttribute, limit: 128)
-        password = AX.string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
-        let title = AX.string(element, kAXTitleAttribute), description = AX.string(element, kAXDescriptionAttribute)
-        name = !title.isEmpty ? title : (!description.isEmpty ? description : (password ? "" : AX.string(element, kAXValueAttribute)))
-        identifier = AX.string(element, kAXIdentifierAttribute)
-        bounds = AX.bounds(element); enabled = AX.bool(element, kAXEnabledAttribute, default: true)
-    }
-    func matches(_ other: ControlReference) -> Bool {
-        CFEqual(element, other.element) && name == other.name && role == other.role && identifier == other.identifier &&
-        bounds == other.bounds && enabled == other.enabled && password == other.password
     }
 }
 
@@ -58,12 +37,15 @@ struct Observation {
 
 @MainActor
 final class Windows {
+    /// 与握手一致，运行中新增的输入权限由下一次会话声明，权限撤销则立即生效。
+    let inputSupported: Bool
     private(set) var references: [String: WindowReference] = [:]
     private var observations: [String: Observation] = [:]
     private var observers: [pid_t: AXObserver] = [:]
     private var displayObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
-    init() {
+    init(inputSupported: Bool) {
+        self.inputSupported = inputSupported
         displayObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.reviseAll() } }
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
@@ -120,37 +102,50 @@ final class Windows {
             AXObserverRemoveNotification(observer, window.element, name as CFString)
         }
     }
-    func list() throws -> JSON {
+    func list(checkActivity: @MainActor () throws -> Void) throws -> JSON {
         guard Permissions.current().accessibility else { throw DesktopFailure("accessibility_denied", "Grant Accessibility to Desktop Sidecar, then reset the desktop session.") }
         expire()
         let native = WindowInfo.all()
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         var kept: [String: WindowReference] = [:], result: [JSON] = [], truncated = false
+        defer {
+            // Esc 中断枚举时保留旧窗口身份，撤销尚未提交到引用表的新观察器。
+            for (reference, window) in kept where references[reference] == nil { untrack(window) }
+            let active = Set(references.values.map(\.pid))
+            for pid in Array(observers.keys) where !active.contains(pid) {
+                if let observer = observers.removeValue(forKey: pid) {
+                    CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+                }
+            }
+        }
         for app in NSWorkspace.shared.runningApplications where app.processIdentifier != getpid() && app.activationPolicy == .regular {
+            try checkActivity()
             let root = AXUIElementCreateApplication(app.processIdentifier)
             AXUIElementSetMessagingTimeout(root, 0.2)
             guard let windows = try? AX.elements(root, kAXWindowsAttribute, limit: 129) else { truncated = true; continue }
+            let focused = frontmost == app.processIdentifier ? AX.element(root, kAXFocusedWindowAttribute) : nil
             truncated = truncated || windows.truncated
             for element in windows.items {
+                try checkActivity()
                 guard let bounds = AX.bounds(element), bounds.width > 0, bounds.height > 0 else { continue }
                 let candidates = native.filter { $0.pid == app.processIdentifier && $0.layer == 0 && $0.bounds == bounds }
                 guard candidates.count == 1, let info = candidates.first else { truncated = true; continue }
                 guard result.count < 128 else { truncated = true; break }
                 let previous = references.values.first { $0.id == info.id && $0.pid == info.pid && $0.launched == app.launchDate && CFEqual($0.element, element) }
                 let window = previous ?? WindowReference(element: element, info: info, launched: app.launchDate)
-                if previous == nil { try track(window) }
                 kept[window.reference] = window
+                if previous == nil { try track(window) }
+                let minimized = AX.bool(element, kAXMinimizedAttribute)
+                let foreground = !minimized && info.visible && focused.map { CFEqual(element, $0) } == true
                 result.append(.object(["window": .string(window.reference), "title": .string(AX.string(element, kAXTitleAttribute)),
                     "pid": .integer(Int(window.pid)), "bounds": Coordinates.json(bounds),
                     "displayScale": .number(DesktopEnvironment.scale(for: bounds)),
-                    "minimized": .bool(AX.bool(element, kAXMinimizedAttribute))]))
+                    "foreground": .bool(foreground), "minimized": .bool(minimized)]))
             }
         }
+        try checkActivity()
         for (reference, window) in references where kept[reference] == nil { untrack(window); observations.removeValue(forKey: reference) }
         references = kept
-        let active = Set(kept.values.map(\.pid))
-        for pid in Array(observers.keys) where !active.contains(pid) {
-            if let observer = observers.removeValue(forKey: pid) { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode) }
-        }
         return .object(["windows": .array(result), "truncated": .bool(truncated)])
     }
     func lookup(_ reference: String) throws -> WindowReference {
@@ -175,16 +170,21 @@ final class Windows {
               let native = WindowInfo.all().first(where: { $0.id == window.id && $0.pid == window.pid }),
               native.bounds == bounds else { throw DesktopFailure("window_changed", "Window geometry changed.") }
         let minimized = AX.bool(window.element, kAXMinimizedAttribute)
-        let visible = native.visible && NSRunningApplication(processIdentifier: window.pid)?.isHidden == false
+        let app = NSRunningApplication(processIdentifier: window.pid)
+        let visible = native.visible && app?.isHidden == false
         if requireVisible && (minimized || !visible) { throw DesktopFailure("window_unavailable", "Window is hidden, minimized or on another Space.") }
         return WindowSnapshot(bounds: bounds, scale: DesktopEnvironment.scale(for: bounds), minimized: minimized,
-                              visible: visible, revision: window.revision, permissions: permissions, displays: DesktopEnvironment.displays())
+                              visible: visible, applicationActive: app?.isActive == true, revision: window.revision,
+                              permissions: permissions, displays: DesktopEnvironment.displays(),
+                              allowsControlActions: inputSupported && permissions.input && app.map { DesktopEnvironment.permitsInput($0) } == true)
     }
-    func observe(_ reference: String, screenshot: Bool) async throws -> JSON {
+    func observe(_ reference: String, screenshot: Bool, checkActivity: @MainActor () throws -> Void) async throws -> JSON {
         observations.removeValue(forKey: reference); expire()
         let window = try lookup(reference), before = try snapshot(window)
-        let tree = controls(window)
+        let tree = try controls(window, snapshot: before, checkActivity: checkActivity)
+        try checkActivity()
         let image = screenshot ? try await Capture.window(window.id, bounds: before.bounds) : nil
+        try checkActivity()
         guard before == (try snapshot(lookup(reference))) else { throw DesktopFailure("window_changed", "Window changed while observing.") }
         let observation = Observation(window: reference, snapshot: before, controls: tree.controls,
                                       imageWidth: image?.width ?? 0, imageHeight: image?.height ?? 0)
@@ -195,28 +195,32 @@ final class Windows {
             "tree": .object(["nodes": .array(tree.nodes), "truncated": .bool(tree.truncated), "error": tree.error.map(JSON.string) ?? .null]),
             "image": image?.json ?? .null])
     }
-    private func controls(_ window: WindowReference) -> (controls: [ControlReference], nodes: [JSON], truncated: Bool, error: String?) {
+    private func controls(_ window: WindowReference, snapshot: WindowSnapshot, checkActivity: @MainActor () throws -> Void) throws
+        -> (controls: [ControlReference], nodes: [JSON], truncated: Bool, error: String?) {
         var controls: [ControlReference] = [], nodes: [JSON] = [], truncated = false, failure: String?
-        let bounds = AX.bounds(window.element) ?? .zero
         let deadline = ProcessInfo.processInfo.systemUptime + 3
-        func visit(_ element: AXUIElement, parent: Int, depth: Int) {
+        @MainActor func visit(_ element: AXUIElement, parent: Int, path: [Int], visible: Bool, protected: Bool) throws {
+            try checkActivity()
             guard controls.count < 256 else { truncated = true; return }
             guard ProcessInfo.processInfo.systemUptime < deadline else { truncated = true; failure = "accessibility_timeout"; return }
-            let control = ControlReference(element), index = controls.count
+            let control = ControlReference(element, window: window, snapshot: snapshot, path: path,
+                                           visible: visible, protectedAncestor: protected)
+            let index = controls.count
             controls.append(control)
-            let relative = control.bounds.map { $0.offsetBy(dx: -bounds.minX, dy: -bounds.minY) }
-            nodes.append(.object(["index": .integer(index), "parent": .integer(parent), "name": .string(control.name),
-                "role": .string(control.role), "automationId": .string(control.identifier), "enabled": .bool(control.enabled),
-                "offscreen": .bool(control.bounds.map { !$0.intersects(bounds) } ?? false), "password": .bool(control.password),
-                "bounds": relative.map(Coordinates.json) ?? .null]))
-            do {
-                let children = try AX.elements(element, kAXChildrenAttribute, limit: depth < 8 ? 256 - controls.count : 1)
-                if depth == 8 { truncated = truncated || !children.items.isEmpty || children.truncated; return }
-                truncated = truncated || children.truncated
-                for child in children.items { visit(child, parent: index, depth: depth + 1) }
-            } catch { truncated = true; failure = "accessibility_unavailable" }
+            nodes.append(control.node(index: index, parent: parent, origin: snapshot.bounds.origin))
+            let children: (items: [AXUIElement], truncated: Bool)
+            do { children = try AX.elements(element, kAXChildrenAttribute, limit: path.count < 8 ? 256 - controls.count : 1) }
+            catch { truncated = true; failure = "accessibility_unavailable"; return }
+            if path.count == 8 { truncated = truncated || !children.items.isEmpty || children.truncated; return }
+            truncated = truncated || children.truncated
+            guard !children.items.isEmpty else { return }
+            let visibleChildren = AX.visibleChildren(element)
+            for (position, child) in children.items.enumerated() {
+                let exposed = visible && visibleChildren?.contains(where: { CFEqual(child, $0) }) != false
+                try visit(child, parent: index, path: path + [position], visible: exposed, protected: control.password)
+            }
         }
-        visit(window.element, parent: -1, depth: 0)
+        try visit(window.element, parent: -1, path: [], visible: true, protected: false)
         return (controls, nodes, truncated, failure)
     }
     func validate(_ reference: String, observation: String) throws -> Observation {
@@ -232,6 +236,8 @@ final class Windows {
         return recorded
     }
     func invalidate(_ reference: String) { observations.removeValue(forKey: reference) }
+    /// 活动结束后保留窗口身份，新一段操作必须重新观察。
+    func invalidateObservations() { observations.removeAll() }
     private func expire() {
         let now = ProcessInfo.processInfo.systemUptime
         observations = observations.filter { now - $0.value.created < 120 && references[$0.key] != nil }

@@ -130,29 +130,42 @@ internal static class Program
                 ValidateFields(parameters);
                 return new JsonObject
                 {
-                    ["protocol"] = 1, ["platform"] = "windows",
-                    ["actions"] = new JsonArray("list_windows", "observe", "validate_observation", "activate", "input"),
+                    ["protocol"] = 1, ["platform"] = "windows", ["activityScope"] = "turn",
+                    ["actions"] = new JsonArray("list_windows", "observe", "validate_observation", "activate", "input", "end_activity"),
                     ["coordinateSpace"] = "physical_screen_pixels",
                     ["captureSupported"] = WindowCapture.IsSupported,
                     ["inputSupported"] = true,
+                    ["controlActions"] = new JsonArray("invoke", "set_value"),
                 };
+            case "end_activity":
+                ValidateFields(parameters);
+                return windows.EndActivity();
             case "list_windows":
                 ValidateFields(parameters);
-                return windows.List();
+                windows.EnsureActivity();
+                JsonObject listing = windows.List();
+                windows.CheckEscape();
+                return listing;
             case "observe":
                 ValidateFields(parameters, "window", "screenshot");
                 string reference = RequiredString(parameters, "window", 64);
                 bool screenshot = parameters.GetProperty("screenshot").GetBoolean();
-                return await windows.Observe(reference, screenshot, cancellation);
+                windows.EnsureActivity();
+                JsonObject observation = await windows.Observe(reference, screenshot, cancellation);
+                windows.CheckEscape();
+                return observation;
             case "validate_observation":
                 ValidateFields(parameters, "window", "observation");
+                windows.EnsureActivity();
                 return windows.ValidateObservation(RequiredString(parameters, "window", 64),
                     RequiredString(parameters, "observation", 64));
             case "activate":
                 ValidateFields(parameters, "window");
+                windows.EnsureActivity();
                 return await Task.Run(() => windows.Activate(RequiredString(parameters, "window", 64), cancellation), cancellation);
             case "input":
                 ValidateFields(parameters, "window", "observation", "operation");
+                windows.EnsureActivity();
                 return await Task.Run(() => windows.Input(RequiredString(parameters, "window", 64),
                     RequiredString(parameters, "observation", 64), parameters.GetProperty("operation"), cancellation), cancellation);
             default:
@@ -198,6 +211,7 @@ internal static class Program
         if (code is "overlay_unavailable" or "cursor_unavailable") return "overlay";
         if (code == "input_guard_unavailable") return "cleanup";
         if (action == "hello") return "startup";
+        if (action == "end_activity") return "cleanup";
         if (action is "list_windows" or "observe" or "validate_observation") return "observation";
         if (action is "activate" or "input") return "input";
         return "communication";

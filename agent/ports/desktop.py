@@ -2,9 +2,19 @@
 # Notes: ==== Mind™ ====
 
 import typing
-from dataclasses import dataclass
+from collections.abc import (
+    Awaitable,
+    Callable,
+)
+from dataclasses import (
+    dataclass,
+    field,
+)
 
 from agent.domain.policies import PermissionSettings
+
+DesktopControlAction: typing.TypeAlias = typing.Literal["invoke", "set_value"]
+DesktopEffect: typing.TypeAlias = typing.Literal["confirmed", "mismatch", "unverifiable"]
 
 
 class DesktopError(RuntimeError):
@@ -36,6 +46,7 @@ class DesktopCapabilities:
     coordinate_space: str
     capture_supported: bool
     input_supported: bool
+    control_actions: tuple[DesktopControlAction, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +59,7 @@ class DesktopWindow:
     bounds: DesktopBounds
     display_scale: float
     minimized: bool
+    foreground: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +83,8 @@ class DesktopControl:
     offscreen: bool
     password: bool
     bounds: DesktopBounds | None
+    focused: bool
+    actions: tuple[DesktopControlAction, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +137,10 @@ class DesktopSessionPort(typing.Protocol):
         """验证会话内最新观察的时效与窗口状态；成功不表示授权或承诺后续状态不变。"""
         ...
 
+    async def end_activity(self) -> bool:
+        """幂等收起本轮覆盖层、释放 Esc 监听并作废观察，返回用户是否已按 Esc 退出。"""
+        ...
+
     async def close(self) -> None:
         """幂等关闭原生进程并回收传输资源。"""
         ...
@@ -136,13 +154,39 @@ class DesktopSessionPort(typing.Protocol):
         ...
 
 
+@dataclass(slots=True, eq=False)
+class DesktopActivity:
+    """标识单轮桌面控制，直接调用与 JS 嵌套调用共享，禁止跨轮复用。
+
+    Harness 在首次获准执行时登记收尾函数。Esc 退出状态随本轮保留，重置原生
+    进程不能恢复控制；流式执行者排空工具调用后负责关闭本轮活动。
+    """
+
+    stopped: bool = field(default=False, init=False)
+    closed: bool = field(default=False, init=False)
+    on_close: Callable[["DesktopActivity"], Awaitable[None]] | None = field(default=None, init=False, repr=False)
+
+    def require_open(self) -> None:
+        """拒绝已结束或被用户终止的轮次再次启动桌面操作。"""
+        if self.closed or self.stopped:
+            raise DesktopError("input_stopped", "Desktop control ended for this turn. Do not retry or reset.")
+
+    async def close(self) -> None:
+        """先封闭新操作，再收束当前轮次拥有的原生资源。"""
+        self.closed = True
+        if self.on_close is not None:
+            await self.on_close(self)
+            self.on_close = None
+
+
 @dataclass(frozen=True, slots=True)
 class DesktopScope:
-    """冻结桌面引用所属的会话、工作目录和权限信封，任一变化均重建原生会话。"""
+    """冻结原生会话的范围。切换活动时复用进程，工作目录或权限改变时必须重建。"""
 
     session_id: str
     cwd: str
     permissions: PermissionSettings
+    activity: DesktopActivity = field(compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,7 +267,24 @@ class DesktopText:
     text: str
 
 
-DesktopOperation: typing.TypeAlias = DesktopClick | DesktopMove | DesktopDrag | DesktopScroll | DesktopKey | DesktopText
+@dataclass(frozen=True, slots=True)
+class DesktopInvoke:
+    """通过本次观察声明的控件动作调用一次按钮，不注入鼠标事件。"""
+
+    element: int
+
+
+@dataclass(frozen=True, slots=True)
+class DesktopSetValue:
+    """用指定文本替换可写控件的值，空串表示清空，原生实现负责核对读回值。"""
+
+    element: int
+    text: str
+
+
+DesktopOperation: typing.TypeAlias = (
+    DesktopClick | DesktopMove | DesktopDrag | DesktopScroll | DesktopKey | DesktopText | DesktopInvoke | DesktopSetValue
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,10 +305,11 @@ class ActivateDesktopWindow:
 
 @dataclass(frozen=True, slots=True)
 class DesktopInputResult:
-    """说明输入已提交系统，不声称目标应用已经完成预期业务行为。"""
+    """记录单次提交和控件读回结果。只有能核对写入后的值时才允许报告一致或不一致。"""
 
     events_submitted: int
     requires_observation: bool
+    effect: DesktopEffect
 
 
 DesktopCommand: typing.TypeAlias = ListDesktopWindows | ObserveDesktopWindow | ValidateDesktopObservation | ActivateDesktopWindow | DesktopInput
@@ -264,8 +326,8 @@ class DesktopExecutionPort(typing.Protocol):
         """在指定冻结信封内执行已校验的观察命令。"""
         ...
 
-    async def reset_session(self, session_id: str) -> None:
-        """关闭指定桌面会话，使它的全部窗口与观察引用失效。"""
+    async def reset_session(self, session_id: str, activity: DesktopActivity) -> None:
+        """关闭指定桌面会话，使其所有引用失效；不得重置其他轮次的活动。"""
         ...
 
 

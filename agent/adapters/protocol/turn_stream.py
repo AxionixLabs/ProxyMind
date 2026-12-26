@@ -80,6 +80,7 @@ from agent.ports import (
 )
 from agent.ports import OutputControlPort
 from agent.ports import OutputSessionFactory
+from agent.ports.desktop import DesktopError
 from observability import (
     observe,
     observe_exception,
@@ -699,8 +700,14 @@ async def stream_turn(
             usage=outcome.usage or None,
         )
     finally:
-        if tool_dispatcher is not None:
-            await cleanup.await_cleanup(tool_dispatcher.aclose())
+        try:
+            if tool_dispatcher is not None:
+                await cleanup.await_cleanup(tool_dispatcher.aclose())
+        finally:
+            try:
+                await cleanup.await_cleanup(turn_context.desktop_activity.close())
+            except DesktopError as error:
+                observe_exception("stream.desktop_activity_close_failed", error)
         if approval_review_handler is not None:
             try:
                 await cleanup.await_cleanup(approval_review_handler.close())

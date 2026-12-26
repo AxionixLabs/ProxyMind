@@ -433,7 +433,7 @@ class NetworkApprovalAction:
 
 @dataclass(frozen=True, slots=True)
 class DesktopApprovalAction:
-    """描述本地桌面观察审批，不使用命令、MCP 或线上审批类型代替。"""
+    """描述本地桌面观察与操作的单次审批。"""
 
     identity: ApprovalIdentity
     execution: ExecutionIdentity
@@ -442,10 +442,10 @@ class DesktopApprovalAction:
     kind: typing.ClassVar[ApprovalActionKind] = ApprovalActionKind.DESKTOP
 
     def __post_init__(self) -> None:
-        """限定当前桌面审批只接受已实现的观察动作。"""
+        """限定当前桌面审批只接受已实现的动作。"""
         _require_action_components(self.identity, self.execution, self.fingerprint)
         if self.operation not in {"list_windows", "observe", "validate_observation", "activate", "click", "move",
-                                  "drag", "scroll", "press_key", "type_text"}:
+                                  "drag", "scroll", "press_key", "type_text", "invoke", "set_value"}:
             raise ValueError("Unsupported desktop approval operation")
 
 

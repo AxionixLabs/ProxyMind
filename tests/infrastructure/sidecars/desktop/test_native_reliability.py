@@ -54,7 +54,7 @@ async def controlled_window(repository_root: Path, native_executable: Path) -> t
     """创建带受控命令通道的专用窗口，结束时通过 EOF 或终止回收。"""
     executable = repository_root / "tests/fixtures/cua_windows/bin/Release/net10.0-windows/Fixture.exe"
     assert executable.is_file()
-    process = await asyncio.create_subprocess_exec(str(executable), stdin=asyncio.subprocess.PIPE,
+    process = await asyncio.create_subprocess_exec(str(executable), stdin=asyncio.subprocess.PIPE, limit=256 * 1024,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         assert process.stdout is not None
@@ -108,12 +108,57 @@ async def test_js_native_observation_and_reset(
             assert screenshot.size == (metadata["image"]["width"], metadata["image"]["height"])
             assert screenshot.width > 100 and screenshot.height > 100
         assert len(sessions) == 1
+        submitted = await harness.execute("""
+            var box = observation.data.tree.nodes.find(n => n.automationId === 'textInput' && n.actions.includes('set_value'));
+            var changed = await host.tool('computer', {action:'set_value', window:windowRef,
+                observation:observation.data.observation, target:{element:box.index}, text:''});
+            var next = await host.tool('computer', {action:'observe', window:windowRef, screenshot:false});
+            var button = next.data.tree.nodes.find(n => n.automationId === 'increment' && n.actions.includes('invoke'));
+            var pressed = await host.tool('computer', {action:'invoke', window:windowRef,
+                observation:next.data.observation, target:{element:button.index}});
+            console.log(JSON.stringify([changed.data.effect, changed.data.verified, pressed.data.effect, pressed.data.verified]));
+        """, "call_native_controls")
+        assert submitted.result.ok, submitted.result.fields
+        assert json.loads(submitted.result.fields["data"]["output"]) == ["confirmed", True, "unverifiable", False]
+        state = json.loads(await controlled_window.exchange("state"))
+        assert state["text"] == "" and state["count"] == 1
         assert (await harness.execute("await host.tool('computer', {action:'reset'});", "call_native_reset")).result.ok
         assert sessions[0]._process.returncode == 0
         stale = await harness.execute("await host.tool('computer', {action:'validate_observation', window:windowRef, observation:observation.data.observation});", "call_native_stale")
         assert not stale.result.ok
         assert len(sessions) == 2
+        query = f"overlays {sessions[1]._process.pid}"
+        assert json.loads(await controlled_window.exchange(query))["overlays"]
+        await harness.turn.desktop_activity.close()
+        assert not json.loads(await controlled_window.exchange(query))["allocated"]
+        assert sessions[1]._process.returncode is None
     assert all(session._process.returncode == 0 for session in sessions)
+
+
+@pytest.mark.anyio
+async def test_js_turn_cleanup_and_escape_before_reset(
+    native_executable: Path, tmp_path: Path, controlled_window: ControlledWindow,
+) -> None:
+    sessions: list[DesktopSidecarSession] = []
+
+    async def create_session() -> DesktopSidecarSession:
+        session = await create_desktop_session(native_executable)
+        sessions.append(session)
+        return session
+
+    async with computer_harness(tmp_path, create_session) as harness:
+        listing = "await host.tool('computer', {action:'list_windows'});"
+        assert (await harness.execute(listing, "call_list")).result.ok
+        query = f"overlays {sessions[0]._process.pid}"
+        visible = json.loads(await controlled_window.exchange(query))
+        assert len(visible["overlays"]) == visible["displays"] + 1 >= 2
+        await controlled_window.command("activate")
+        await controlled_window.command("interrupt")
+        assert (await harness.execute("await host.tool('computer', {action:'reset'});", "call_reset")).result.ok
+        assert not (await harness.execute(listing, "call_stopped")).result.ok
+        assert len(sessions) == 1 and sessions[0]._process.returncode == 0
+        await harness.turn.desktop_activity.close()
+        assert not json.loads(await controlled_window.exchange(query))["allocated"]
 
 
 @pytest.mark.anyio

@@ -12,7 +12,7 @@ enum ReleaseGuard {
         guard fstat(descriptor, &metadata) == 0, metadata.st_uid == getuid(), metadata.st_mode & S_IFMT == S_IFREG,
               metadata.st_mode & 0o077 == 0 else { return 1 }
         var locked = false, held: [String] = [], tag: Int64 = 0
-        func release(_ item: String, clickCount: Int64 = 1) {
+        func release(_ item: String, clickCount: Int64 = 1, point: CGPoint? = nil) {
             let pieces = item.split(separator: ":")
             guard pieces.count == 2, let number = UInt16(pieces[1]) else { return }
             let event: CGEvent?
@@ -23,7 +23,9 @@ enum ReleaseGuard {
             }
             else if pieces[0] == "mouse", let button = CGMouseButton(rawValue: UInt32(number)) {
                 let type: CGEventType = button == .left ? .leftMouseUp : button == .right ? .rightMouseUp : .otherMouseUp
-                event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGEvent(source: nil)?.location ?? .zero, mouseButton: button)
+                // 正常抬起沿用已验证的落点；父进程中断时只在当前位置释放按下状态。
+                let location = point ?? CGEvent(source: nil)?.location ?? .zero
+                event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: clickCount)
             } else { return }
             event?.setIntegerValueField(.eventSourceUserData, value: tag); event?.post(tap: .cghidEventTap)
@@ -75,10 +77,16 @@ enum ReleaseGuard {
                               (key[0] == "key" && code < 128) || (key[0] == "mouse" && code < 3) else { return 1 }
                         held.append(String(parts[1]))
                     case "release":
-                        guard locked, (2...3).contains(parts.count), held.contains(String(parts[1])) else { return 1 }
-                        let clicks = parts.count == 3 ? Int64(parts[2]) : 1
-                        guard let clicks, (1...2).contains(clicks) else { return 1 }
-                        release(String(parts[1]), clickCount: clicks); held.removeAll { $0 == parts[1] }
+                        guard locked, parts.count >= 2, held.contains(String(parts[1])) else { return 1 }
+                        if parts[1].hasPrefix("mouse:") {
+                            guard parts.count == 5, let clicks = Int64(parts[2]), (1...2).contains(clicks),
+                                  let x = Double(parts[3]), x.isFinite, let y = Double(parts[4]), y.isFinite else { return 1 }
+                            release(String(parts[1]), clickCount: clicks, point: CGPoint(x: x, y: y))
+                        } else {
+                            guard parts.count == 2 else { return 1 }
+                            release(String(parts[1]))
+                        }
+                        held.removeAll { $0 == parts[1] }
                     case "end": guard parts.count == 1 else { return 1 }; cleanup()
                     default: return 1
                     }
@@ -103,8 +111,15 @@ final class GuardClient {
         do { try process.run(); try command("begin \(tag)") }
         catch { close(); throw error }
     }
-    func command(_ command: String) throws {
+    /// 鼠标移动不取消输入，抬起事件和按下事件必须使用同一套已校验的屏幕坐标。
+    func releaseMouse(_ button: CGMouseButton, at point: CGPoint, clicks: Int = 1) throws {
+        try command("release mouse:\(button.rawValue) \(clicks) \(point.x) \(point.y)")
+    }
+    func requireRunning() throws {
         guard !closed, process.isRunning else { throw DesktopFailure("input_guard_unavailable", "Input release guard exited.") }
+    }
+    func command(_ command: String) throws {
+        try requireRunning()
         do { try input.fileHandleForWriting.write(contentsOf: Data((command + "\n").utf8)) }
         catch { throw DesktopFailure("input_guard_unavailable", "Input release guard pipe closed.") }
         let deadline = ProcessInfo.processInfo.systemUptime + 1

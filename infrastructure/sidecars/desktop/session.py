@@ -18,17 +18,20 @@ from agent.ports.desktop import (
     DesktopError,
     DesktopInput,
     DesktopInputResult,
+    DesktopInvoke,
     DesktopKey,
     DesktopMove,
     DesktopObservation,
     DesktopPoint,
     DesktopScroll,
+    DesktopSetValue,
     DesktopText,
     DesktopWindows,
 )
 from agent.protocol.json_value import ThawedJsonValue
 from infrastructure.sidecars.desktop.protocol import (
     RESPONSE_LIMIT,
+    decode_activity_end,
     decode_capabilities,
     decode_input_result,
     decode_observation,
@@ -105,6 +108,10 @@ class DesktopSidecarSession:
         """通过版本化协议枚举真实窗口。"""
         return await self._request("list_windows", {}, decode_windows)
 
+    async def end_activity(self) -> bool:
+        """收束可见活动，保留原生进程及窗口引用。"""
+        return await self._request("end_activity", {}, decode_activity_end)
+
     async def activate(self, window: str) -> DesktopInputResult:
         """显式请求激活窗口，不把窗口枚举视为激活授权。"""
         self._require_input()
@@ -116,6 +123,10 @@ class DesktopSidecarSession:
         operation = command.operation
         payload: dict[str, ThawedJsonValue]
         match operation:
+            case DesktopInvoke():
+                payload = {"kind": "invoke", "target": {"element": operation.element}}
+            case DesktopSetValue():
+                payload = {"kind": "set_value", "target": {"element": operation.element}, "text": operation.text}
             case DesktopClick():
                 payload = {"kind": "click", "target": _target(operation.target),
                            "button": operation.button, "count": operation.count}
@@ -132,7 +143,7 @@ class DesktopSidecarSession:
             case DesktopText():
                 payload = {"kind": "type_text", "text": operation.text}
         return await self._request("input", {"window": command.window, "observation": command.observation,
-                                             "operation": payload}, decode_input_result)
+                                             "operation": payload}, lambda value: decode_input_result(value, operation))
 
     def _require_input(self) -> None:
         """以当前进程握手的能力为准，缺失能力时不发送输入。"""
@@ -151,6 +162,8 @@ class DesktopSidecarSession:
                 raise DesktopError("protocol_error", "Desktop screenshot result mismatch")
             if result.coordinate_space != self.capabilities.coordinate_space:
                 raise DesktopError("protocol_error", "Desktop observation coordinate space mismatch")
+            if any(action not in self.capabilities.control_actions for node in result.controls for action in node.actions):
+                raise DesktopError("protocol_error", "Unadvertised desktop control action")
             return result
 
         return await self._request("observe", {"window": window, "screenshot": screenshot}, decode)

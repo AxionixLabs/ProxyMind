@@ -537,6 +537,8 @@ async def test_review_reuses_standard_activity_and_tool_event_pump(
     protocol_client.get_tool_result_status = AsyncMock(return_value={})
     protocol_client.post_effect_reconciliation = AsyncMock(return_value={})
     input_events = []
+    end_desktop = AsyncMock()
+    context.desktop_activity.on_close = end_desktop
 
     result = await stream_turn(
         _McpSession(),
@@ -555,6 +557,7 @@ async def test_review_reuses_standard_activity_and_tool_event_pump(
     )
 
     assert result.status == "completed"
+    end_desktop.assert_awaited_once_with(context.desktop_activity)
     assert result.assistant_text == "No findings."
     session_state.record_context_usage.assert_called_once()
     assert session_state.record_context_usage.call_args.args[0].turn_id == ""

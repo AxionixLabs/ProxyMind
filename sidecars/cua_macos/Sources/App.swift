@@ -3,12 +3,16 @@ import AppKit
 @MainActor
 final class Driver {
     private let lifetime: Lifetime
+    private let capabilities: Permissions
     private let windows: Windows
     private let input: Input
     private var ids = Set<String>()
     private var diagnostics = 0
     init(lifetime: Lifetime) {
-        self.lifetime = lifetime; windows = Windows(); input = Input(windows: windows, lifetime: lifetime)
+        self.lifetime = lifetime
+        capabilities = Permissions.current()
+        windows = Windows(inputSupported: capabilities.input)
+        input = Input(windows: windows, lifetime: lifetime)
     }
     func run(parent: pid_t) async -> Int32 {
         defer { lifetime.stop(); input.close(); windows.close() }
@@ -45,32 +49,59 @@ final class Driver {
     private func phase(_ action: String?) -> String {
         switch action {
         case "hello": return "startup"
+        case "end_activity": return "cleanup"
         case "list_windows", "observe", "validate_observation": return "observation"
         case "activate", "input": return "input"
         default: return "communication"
         }
     }
+    /// 除握手与收束外，读写共用同一段可退出的桌面活动。Esc 在观察中到达也不交付旧结果。
+    private func withActivity(_ action: @MainActor () async throws -> JSON) async throws -> JSON {
+        try input.beginActivity()
+        let result: JSON
+        do { result = try await action() }
+        catch { try input.checkActivity(); throw error }
+        try input.checkActivity()
+        return result
+    }
+
     private func dispatch(_ request: Request) async throws -> JSON {
         let p = request.parameters
         switch request.action {
         case "hello":
             _ = try p.fields()
-            let permissions = Permissions.current()
-            let actions = ["list_windows", "observe", "validate_observation"] + (permissions.input ? ["activate", "input"] : [])
-            return .object(["protocol": .integer(1), "platform": .string("macos"), "actions": .array(actions.map(JSON.string)),
-                "coordinateSpace": .string("logical_screen_points"), "captureSupported": .bool(permissions.capture), "inputSupported": .bool(permissions.input)])
-        case "list_windows": _ = try p.fields(); return try windows.list()
+            let actions = ["list_windows", "observe", "validate_observation", "end_activity"] + (capabilities.input ? ["activate", "input"] : [])
+            return .object(["protocol": .integer(1), "platform": .string("macos"), "activityScope": .string("turn"),
+                "actions": .array(actions.map(JSON.string)),
+                "controlActions": .array(capabilities.input ? ControlAction.allCases.map { .string($0.rawValue) } : []),
+                "coordinateSpace": .string("logical_screen_points"), "captureSupported": .bool(capabilities.capture), "inputSupported": .bool(capabilities.input)])
+        case "end_activity":
+            _ = try p.fields()
+            return .object(["stopped": .bool(input.endActivity())])
+        case "list_windows":
+            _ = try p.fields()
+            return try await withActivity { try windows.list(checkActivity: input.checkActivity) }
         case "observe":
             _ = try p.fields("window", "screenshot")
-            return try await windows.observe(p["window"].string(limit: 64), screenshot: p["screenshot"].boolean())
+            let window = try p["window"].string(limit: 64), screenshot = try p["screenshot"].boolean()
+            return try await withActivity {
+                try await windows.observe(window, screenshot: screenshot, checkActivity: input.checkActivity)
+            }
         case "validate_observation":
             _ = try p.fields("window", "observation")
-            _ = try windows.validate(p["window"].string(limit: 64), observation: p["observation"].string(limit: 64))
-            return .object([:])
-        case "activate": _ = try p.fields("window"); return try await input.activate(p["window"].string(limit: 64))
+            let window = try p["window"].string(limit: 64), observation = try p["observation"].string(limit: 64)
+            return try await withActivity {
+                _ = try windows.validate(window, observation: observation)
+                return .object([:])
+            }
+        case "activate":
+            _ = try p.fields("window")
+            let window = try p["window"].string(limit: 64)
+            return try await withActivity { try await input.activate(window) }
         case "input":
             _ = try p.fields("window", "observation", "operation")
-            return try await input.perform(p["window"].string(limit: 64), observation: p["observation"].string(limit: 64), operation: p["operation"])
+            let window = try p["window"].string(limit: 64), observation = try p["observation"].string(limit: 64)
+            return try await withActivity { try await input.perform(window, observation: observation, operation: p["operation"]) }
         default: throw DesktopFailure("unsupported_action", "Action is not supported.")
         }
     }

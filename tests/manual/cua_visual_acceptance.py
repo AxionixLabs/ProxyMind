@@ -97,7 +97,7 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
             "每次输入前重新 observe(screenshot=true)，坐标从实际截图确定，不要碰窗口边框。结果元数据读取 result.data；"
             "不要打印图片 Base64。之后单击 Increment counter 一次，观察确认 Count: 1。再点击 Text input，Ctrl+A，"
             f"输入完整文本『{text}』，观察并展示最终截图确认。只能使用 computer 或 js_repl 嵌套 computer。"
-            "如果发生外部输入介入则停止，禁止自动 reset 或重试失败输入。最后报告实际完成的移动次数、计数和文字。"
+            "如果用户按 Esc 退出则停止，禁止自动 reset 或重试失败输入。最后报告实际完成的移动次数、计数和文字。"
         )
         argv = [sys.executable, str(repository / "mind.py"), "-a", "never", "-s", "danger-full-access",
                 "-c", "features.computer=true", "-c", "features.js_repl=true"]
@@ -115,13 +115,31 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
             result = None
             sample_count = 0
             maximum_visible = 0
+            visible_handles: set[int] = set()
+            interrupted = False
+            hidden = False
+            all_hidden = False
             payload = TypeAdapter(dict[str, JsonValue])
             with (directory / "overlay-samples.jsonl").open("x", encoding="utf-8") as samples:
                 while time.monotonic() - started < 1200:
                     state = await fixture.exchange("overlays 0")
                     snapshot = payload.validate_json(state)
                     overlays = snapshot.get("overlays")
-                    assert isinstance(overlays, list)
+                    displays = snapshot.get("displays")
+                    assert isinstance(overlays, list) and isinstance(displays, int) and displays > 0
+                    all_hidden = not overlays
+                    if len(overlays) == displays + 1:
+                        handles: set[int] = set()
+                        for item in overlays:
+                            assert isinstance(item, dict)
+                            handle = item.get("handle")
+                            assert isinstance(handle, int)
+                            handles.add(handle)
+                        if not visible_handles:
+                            visible_handles = handles
+                        interrupted |= hidden or handles != visible_handles
+                    elif visible_handles:
+                        hidden = True
                     maximum_visible = max(maximum_visible, len(overlays))
                     samples.write(json.dumps({"elapsed": round(time.monotonic() - started, 3),
                                               "state": snapshot}) + "\n")
@@ -147,12 +165,14 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
             expected = payload.validate_json(final_state)
             moves, failures = tool_outcomes(state_directory, previous_sessions)
             passed = (result is not None and result[1] == "completed" and exit_code == 0
-                      and moves == 12 and failures == 0 and maximum_visible >= 2
+                      and moves == 12 and failures == 0 and bool(visible_handles) and not interrupted
+                      and all_hidden
                       and remaining["allocated"] == [] and remaining["overlays"] == []
                       and expected["count"] == 1 and expected["text"] == text and not expected["held"])
             summary = {"entry": argv, "state_home": str(state_directory), "run": result, "exit_code": exit_code, "samples": sample_count,
                        "completed_moves": moves, "tool_failures": failures,
-                       "maximum_visible_overlays": maximum_visible, "passed": passed,
+                       "maximum_visible_overlays": maximum_visible, "interrupted_overlay": interrupted,
+                       "hidden_before_exit": all_hidden, "passed": passed,
                        "scope": "Real model + Mind TUI; overlay sampling does not measure presented frame rate"}
             (directory / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
             print(json.dumps(summary, ensure_ascii=True), flush=True)

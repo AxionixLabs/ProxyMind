@@ -16,46 +16,76 @@ internal sealed class NativeInput : IDisposable
 {
     // Windows 输入路径可能截断 dwExtraInfo 高 32 位，标记必须可跨该边界完整保留。
     internal static readonly nuint InjectionTag = (nuint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
-    private InputSurface? surface;
+    private readonly InputSurface surface = new();
     private Process? guardian;
-    private Process? cursorManager;
     private readonly HashSet<string> held = new(StringComparer.Ordinal);
     private int submitted;
     private Action? validate;
     private CancellationToken cancellation;
 
-    /// <summary>占有系统会话输入锁，操作结束前收束覆盖层及本实例按下状态。</summary>
+    internal bool Stopped => surface.Stopped;
+    internal void EnsureActivity() => surface.EnsureActivity();
+    internal void CheckEscape() => surface.CheckEscape();
+
+    /// <summary>单次输入持锁，结束后恢复目标线程的显示计数并释放按下状态。</summary>
     internal int Run(nint target, NativeWindows.WindowBounds bounds, Action check, Action operation,
         CancellationToken token, bool activate = false, bool allowBackground = false)
     {
-        EnsureGuardian();
-        GuardCommand("begin");
-        submitted = 0;
-        validate = check;
-        cancellation = token;
-        bool cursorSuppressed = false;
-        try
+        return RunExclusive(() =>
         {
-            EnsureInteractiveDesktop();
-            WaitForReleasedInput();
+            validate = check;
             if (activate && Foreground != target && !allowBackground)
             {
                 if (!Activate(target)) throw new DesktopError("activation_failed", "Windows did not grant foreground activation.");
                 Thread.Sleep(50);
             }
-            EnsureCursorManager();
-            CursorManagerCommand("suppress");
-            cursorSuppressed = true;
-            surface ??= new InputSurface();
-            surface.Begin(target, bounds, allowBackground);
+            surface.BeginInput(target, bounds, allowBackground);
             surface.HideNativeCursor(target);
             Check();
             operation();
             return submitted;
+        }, token, restoreCursor: true);
+    }
+
+    /// <summary>在相同的输入租约内重新定位控件，只提交一次，不激活窗口或接管其输入队列。</summary>
+    internal string RunControl(Func<Func<string>> resolve, CancellationToken token)
+    {
+        return RunExclusive(() =>
+        {
+            Func<string> submit = resolve();
+            token.ThrowIfCancellationRequested();
+            EnsureInteractiveDesktop();
+            CheckGuardian();
+            surface.CheckActivity();
+            string effect = submit();
+            submitted = 1;
+            return effect;
+        }, token, restoreCursor: false);
+    }
+
+    private T RunExclusive<T>(Func<T> operation, CancellationToken token, bool restoreCursor)
+    {
+        EnsureGuardian();
+        try { GuardCommand("begin"); }
+        catch (DesktopError error) when (error.Code == "input_guard_unavailable")
+        {
+            StopGuardian();
+            throw;
+        }
+        submitted = 0;
+        cancellation = token;
+        try
+        {
+            WaitForReleasedInput();
+            surface.CheckActivity();
+            T result = operation();
+            CheckEscape();
+            return result;
         }
         catch (DesktopError error) when (submitted > 0)
         {
-            throw new DesktopError("input_interrupted", $"{error.Code}: {error.Message}; {submitted} input events were submitted. Observe before any new action; never replay.");
+            throw new DesktopError(error.Code == "user_interrupted" ? error.Code : "input_interrupted",
+                $"{error.Code}: {error.Message}; {submitted} input events were submitted. Never replay.");
         }
         catch (Exception error) when (error is Win32Exception or IOException)
         {
@@ -67,28 +97,20 @@ internal sealed class NativeInput : IDisposable
             try { ReleaseHeld(); }
             finally
             {
-                try { surface?.RestoreNativeCursor(); }
+                try { if (restoreCursor) surface.RestoreNativeCursor(); }
                 finally
                 {
-                    try { surface?.End(); }
-                    finally
+                    validate = null;
+                    if (guardian is not null)
                     {
-                        try
+                        try { GuardCommand("end"); }
+                        catch (DesktopError)
                         {
-                            if (cursorSuppressed) CursorManagerCommand("restore");
-                        }
-                        finally
-                        {
-                            try { StopCursorManager(); }
-                            finally
-                            {
-                                validate = null;
-                                if (guardian is not null)
-                                {
-                                    try { GuardCommand("end"); }
-                                    catch (DesktopError) { StopGuardian(); throw; }
-                                }
-                            }
+                            StopGuardian();
+                            CheckEscape();
+                            if (submitted > 0)
+                                throw new DesktopError("input_interrupted", "Input guard disconnected after submission. Never replay.");
+                            throw;
                         }
                     }
                 }
@@ -102,9 +124,11 @@ internal sealed class NativeInput : IDisposable
         var elapsed = Stopwatch.StartNew();
         long quietSince = -1;
         int heldKey = 0;
+        var lastInput = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
+            CheckEscape();
             EnsureInteractiveDesktop();
             int currentKey = 0;
             for (int key = 1; key < 256; key++)
@@ -112,7 +136,13 @@ internal sealed class NativeInput : IDisposable
                 { currentKey = key; break; }
             long now = elapsed.ElapsedMilliseconds;
             if (currentKey != 0) { heldKey = currentKey; quietSince = -1; }
-            else if (quietSince < 0) quietSince = now;
+            else if (quietSince < 0)
+            {
+                // 已空闲的桌面不再为每次操作固定等待 100 ms。时间异常或曾有按键占用时仍完整等待。
+                if (heldKey == 0 && GetLastInputInfo(ref lastInput) &&
+                    unchecked((uint)Environment.TickCount - lastInput.Time) is >= 100 and <= int.MaxValue) return;
+                quietSince = now;
+            }
             if (quietSince >= 0 && now - quietSince >= 100) return;
             if (now >= 1000)
                 throw new DesktopError("input_busy", $"Windows reports virtual key 0x{heldKey:X2} held or recently released; no input was submitted. Release it, then observe again. Reset is not required.");
@@ -125,18 +155,16 @@ internal sealed class NativeInput : IDisposable
     {
         if (cancellation.IsCancellationRequested)
             throw new DesktopError("input_cancelled", "Desktop operation was cancelled.");
-        surface?.Check();
+        surface.Check();
         EnsureInteractiveDesktop();
         validate?.Invoke();
     }
-
-    /// <summary>同步输入覆盖层的窗口边界，随后由快照校验停止过期操作。</summary>
-    internal void UpdateBounds(NativeWindows.WindowBounds bounds) => surface?.UpdateBounds(bounds);
 
     /// <summary>按真实时间插值，停帧后跳到当前进度，避免补播积压鼠标位置。</summary>
     internal void Move(int x, int y, int duration, Action<int, int>? validatePoint = null)
     {
         if (!GetCursorPos(out Point origin)) throw new DesktopError("input_unavailable", "Cursor position is unavailable.");
+        using var timer = duration == 0 ? null : new MotionTimer();
         var elapsed = Stopwatch.StartNew();
         do
         {
@@ -146,56 +174,69 @@ internal sealed class NativeInput : IDisposable
             int currentX = (int)Math.Round(origin.X + (x - origin.X) * eased);
             int currentY = (int)Math.Round(origin.Y + (y - origin.Y) * eased);
             validatePoint?.Invoke(currentX, currentY);
-            int left = GetSystemMetrics(76), top = GetSystemMetrics(77);
-            int width = GetSystemMetrics(78), height = GetSystemMetrics(79);
-            if (width < 2 || height < 2 || currentX < left || currentX >= left + width || currentY < top || currentY >= top + height)
-                throw new DesktopError("coordinate_invalid", "Point is outside the current virtual desktop.");
-            Send(Mouse(0x8000 | 0x4000 | 0x0001, 0,
-                (int)Math.Round((currentX - left) * 65535.0 / (width - 1)),
-                (int)Math.Round((currentY - top) * 65535.0 / (height - 1))));
+            Send(AbsoluteMove(currentX, currentY));
+            surface.RequestPointerSample();
             if (progress >= 1) break;
-            Thread.Sleep(8);
+            timer?.WaitNext(elapsed, duration);
         } while (true);
-        surface?.SynchronizePointer();
         Check();
     }
 
+    private static Input AbsoluteMove(int x, int y)
+    {
+        int left = GetSystemMetrics(76), top = GetSystemMetrics(77);
+        int width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+        if (width < 2 || height < 2 || x < left || x >= left + width || y < top || y >= top + height)
+            throw new DesktopError("coordinate_invalid", "Point is outside the current virtual desktop.");
+        return Mouse(0x8000 | 0x4000 | 0x0001, 0,
+            (int)Math.Round((x - left) * 65535.0 / (width - 1)),
+            (int)Math.Round((y - top) * 65535.0 / (height - 1)));
+    }
+
     /// <summary>点击前再次验证命中窗口，成功提交后才播放点击反馈。</summary>
-    internal void Click(string button, int count, Action hitTest)
+    internal void Click(string button, int count, Point point, Action<int, int> hit)
     {
         for (int index = 0; index < count; index++)
         {
-            Check();
-            hitTest();
-            Hold("mouse:" + button);
-            try { Thread.Sleep(25); Check(); }
-            finally { Release("mouse:" + button); }
-            surface?.Pulse();
+            string name = "mouse:" + button;
+            RegisterHold(name);
+            hit(point.X, point.Y);
+            // 定位、按下与抬起使用一次 SendInput，避免鼠标移动把单击变为拖拽。
+            Send(AbsoluteMove(point.X, point.Y), StateInput(name, false), StateInput(name, true));
+            ConfirmRelease(name);
+            surface.Feedback(PointerAction.Click);
             if (index + 1 < count) Thread.Sleep(70);
         }
-        Thread.Sleep(140);
     }
 
     /// <summary>滚轮按单格提交，每格之间检查停止条件。</summary>
-    internal void Scroll(int horizontal, int vertical)
+    internal void Scroll(int horizontal, int vertical, Point point, Action<int, int> hit)
     {
+        int total = Math.Abs(horizontal) + Math.Abs(vertical);
+        using var timer = total > 1 ? new MotionTimer() : null;
+        var elapsed = Stopwatch.StartNew();
+        int submittedSteps = 0;
         foreach (var axis in new[] { (horizontal, 0x1000u), (vertical, 0x0800u) })
             for (int index = 0; index < Math.Abs(axis.Item1); index++)
             {
                 Check();
-                Send(Mouse(axis.Item2, unchecked((uint)(Math.Sign(axis.Item1) * 120))));
-                Thread.Sleep(8);
+                hit(point.X, point.Y);
+                Send(AbsoluteMove(point.X, point.Y), Mouse(axis.Item2, unchecked((uint)(Math.Sign(axis.Item1) * 120))));
+                if (submittedSteps == 0) surface.Scroll(horizontal, vertical);
+                if (++submittedSteps < total) timer?.WaitNext(elapsed);
             }
     }
 
     /// <summary>使用 Unicode 包逐字符提交，不改写用户剪贴板。</summary>
-    internal void Text(string text)
+    internal void Text(string text, Action checkFocus)
     {
         const int chunkSize = 64;
-        for (int offset = 0; offset < text.Length; offset += chunkSize)
+        for (int offset = 0; offset < text.Length;)
         {
             Check();
+            checkFocus();
             int count = Math.Min(chunkSize, text.Length - offset);
+            if (offset + count < text.Length && char.IsHighSurrogate(text[offset + count - 1])) count--;
             var inputs = new Input[count * 2];
             for (int index = 0; index < count; index++)
             {
@@ -204,6 +245,7 @@ internal sealed class NativeInput : IDisposable
                 inputs[index * 2 + 1] = Key(0, value, 4 | 2);
             }
             Send(inputs);
+            offset += count;
             Thread.Sleep(count);
         }
         Check();
@@ -212,25 +254,57 @@ internal sealed class NativeInput : IDisposable
     /// <summary>组合键只在本次操作持有，所有退出路径释放已按下键。</summary>
     internal void Keys(ushort[] keys)
     {
-        foreach (ushort key in keys) { Check(); Hold("key:" + key); }
+        foreach (ushort key in keys)
+        {
+            string name = "key:" + key;
+            RegisterHold(name);
+            Send(StateInput(name, false));
+        }
         Thread.Sleep(30);
         Check();
         for (int index = keys.Length - 1; index >= 0; index--) Release("key:" + keys[index]);
     }
 
     /// <summary>先确认守护进程记录按下意图，再提交系统事件，覆盖父进程异常退出窗口。</summary>
-    internal void Hold(string name)
+    private void RegisterHold(string name)
     {
+        Check();
         GuardCommand("hold " + name);
         held.Add(name);
-        Send(StateInput(name, false));
+        Check();
+    }
+
+    /// <summary>正常拖放将首尾定位分别与按下和抬起同批提交，异常路径只释放，不追赶旧目标。</summary>
+    internal void Drag(Point start, Point end, int duration, Action<int, int> hit)
+    {
+        const string name = "mouse:left";
+        Move(start.X, start.Y, 160);
+        RegisterHold(name);
+        hit(start.X, start.Y);
+        Send(AbsoluteMove(start.X, start.Y), StateInput(name, false));
+        bool dropped = false;
+        try
+        {
+            surface.Feedback(PointerAction.Grab);
+            Move(end.X, end.Y, duration, hit);
+            hit(end.X, end.Y);
+            Send(AbsoluteMove(end.X, end.Y), StateInput(name, true));
+            ConfirmRelease(name);
+            dropped = true;
+        }
+        finally { surface.Feedback(dropped ? PointerAction.Drop : PointerAction.CancelDrag); }
     }
 
     /// <summary>先释放系统状态，随后移除守护进程记录；重复释放不生成新动作。</summary>
-    internal void Release(string name)
+    private void Release(string name)
     {
         if (!held.Contains(name)) return;
-        Send(StateInput(name, true));
+        Submit([StateInput(name, true)]);
+        ConfirmRelease(name);
+    }
+
+    private void ConfirmRelease(string name)
+    {
         held.Remove(name);
         GuardCommand("release " + name);
     }
@@ -268,6 +342,7 @@ internal sealed class NativeInput : IDisposable
 
     private void EnsureGuardian()
     {
+        if (guardian is { HasExited: true }) StopGuardian();
         if (guardian is not null) return;
         string executable = Environment.ProcessPath ?? throw new DesktopError("input_guard_unavailable", "Executable location is unavailable.");
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
@@ -278,32 +353,23 @@ internal sealed class NativeInput : IDisposable
         guardian = Process.Start(start) ?? throw new DesktopError("input_guard_unavailable", "Cannot start input release guard.");
     }
 
-    private void EnsureCursorManager()
+    private void CheckGuardian()
     {
-        if (cursorManager is not null) return;
-        cursorManager = SystemCursorManager.Start(Process.GetCurrentProcess().Id);
-    }
-
-    private void CursorManagerCommand(string command)
-    {
-        try
-        {
-            if (cursorManager is null)
-                throw new DesktopError("cursor_unavailable", "System cursor manager is not running.");
-            cursorManager.StandardInput.WriteLine(command);
-            cursorManager.StandardInput.Flush();
-            string? reply = cursorManager.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(2))
-                .GetAwaiter().GetResult();
-            if (reply != "ok")
-                throw new DesktopError("cursor_unavailable", "System cursor manager did not acknowledge the operation.");
-        }
-        catch (Exception error) when (error is IOException or TimeoutException)
-        {
-            throw new DesktopError("cursor_unavailable", "System cursor manager failed to acknowledge within its deadline.");
-        }
+        if (guardian is not { HasExited: false })
+            throw new DesktopError("input_guard_unavailable", "The input lease is no longer held.");
     }
 
     private void Send(params Input[] inputs)
+    {
+        // UIA 目标验证和守护登记可能阻塞，提交前重新检查；兜底释放不经过此门禁。
+        if (cancellation.IsCancellationRequested)
+            throw new DesktopError("input_cancelled", "Desktop operation was cancelled.");
+        CheckGuardian();
+        surface.Check();
+        Submit(inputs);
+    }
+
+    private void Submit(Input[] inputs)
     {
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
         submitted += (int)sent;
@@ -403,37 +469,8 @@ internal sealed class NativeInput : IDisposable
         try { ReleaseHeld(); }
         finally
         {
-            try { surface?.Dispose(); }
-            finally
-            {
-                try { StopCursorManager(); }
-                finally { StopGuardian(); }
-            }
-        }
-    }
-
-    private void StopCursorManager()
-    {
-        if (cursorManager is null) return;
-        Process current = cursorManager;
-        cursorManager = null;
-        try
-        {
-            current.StandardInput.Close();
-            if (!current.WaitForExit(2000))
-            {
-                current.Kill(entireProcessTree: true);
-                current.WaitForExit(2000);
-            }
-        }
-        finally
-        {
-            current.Dispose();
-            try { SystemCursorManager.RestoreSystemCursors(); }
-            catch (Win32Exception error)
-            {
-                throw new DesktopError("cursor_unavailable", $"Cannot restore the Windows cursor scheme ({error.NativeErrorCode}).");
-            }
+            try { surface.Dispose(); }
+            finally { StopGuardian(); }
         }
     }
 
@@ -502,6 +539,8 @@ internal sealed class NativeInput : IDisposable
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [StructLayout(LayoutKind.Sequential)] private struct LastInput { internal uint Size, Time; }
+    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput info);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);

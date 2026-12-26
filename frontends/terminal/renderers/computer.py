@@ -41,6 +41,8 @@ _ACTION_LABELS = {
     "scroll": ("Scrolling", "Scrolled"),
     "press_key": ("Pressing keys", "Pressed keys"),
     "type_text": ("Typing text", "Typed text"),
+    "invoke": ("Invoking button", "Submitted button action"),
+    "set_value": ("Replacing text", "Submitted text replacement"),
     "reset": ("Resetting desktop session", "Reset desktop session"),
 }
 
@@ -55,23 +57,31 @@ class ComputerAction:
     ok: bool | None = None
     error: str = ""
     unresolved: str = ""
+    effect: str = ""
 
     @property
     def pending(self) -> bool:
         """返回尚未收到结果且未结束观察的调用。"""
         return self.ok is None and not self.unresolved
 
+    @property
+    def readback_missing(self) -> bool:
+        """区分替换文本后无法核对的结果和本来就没有读回的操作。"""
+        return self.action == "set_value" and self.ok is True and self.effect == "unverifiable"
+
 
 def computer_action(view: ToolStartView | NativeToolResultView) -> ComputerAction:
     """从既有工具视图收窄动作与错误码，默认摘要不展示输入文本或原始载荷。"""
     action = view.arguments.get("action")
     error = ""
-    if isinstance(view, NativeToolResultView) and not view.ok:
-        data = view.data
-        if isinstance(data, dict):
-            value = data.get("error")
-            if isinstance(value, str):
-                error = value
+    effect = ""
+    if isinstance(view, NativeToolResultView) and isinstance(view.data, dict):
+        value = view.data.get("error")
+        if not view.ok and isinstance(value, str):
+            error = value
+        readback = view.data.get("effect")
+        if view.ok and action == "set_value" and isinstance(readback, str):
+            effect = readback
     return ComputerAction(
         call_id=view.call_id,
         action=action if isinstance(action, str) else "",
@@ -79,6 +89,7 @@ def computer_action(view: ToolStartView | NativeToolResultView) -> ComputerActio
         if isinstance(view, NativeToolResultView) else view.arguments.get("screenshot") is True,
         ok=view.ok if isinstance(view, NativeToolResultView) else None,
         error=error,
+        effect=effect,
     )
 
 
@@ -105,7 +116,8 @@ def render_computer_activity(
             spans=(TextSpan(title[:1], WAITING_DOT_STYLE), TextSpan(title[1:], TextStyle(dim=True))),
         )
     failures = sum(action.ok is False for action in actions)
-    unresolved = sum(bool(action.unresolved) for action in actions)
+    mismatches = sum(action.effect == "mismatch" for action in actions)
+    unresolved = sum(bool(action.unresolved) or action.readback_missing for action in actions)
     pending = sum(action.pending for action in actions)
     label = (
         "Awaiting computer results" if finished and pending
@@ -114,6 +126,8 @@ def render_computer_activity(
     suffix = f" · {count} {'action' if count == 1 else 'actions'}"
     if failures:
         suffix += f" · {failures} failed"
+    if mismatches:
+        suffix += f" · {mismatches} {'mismatch' if mismatches == 1 else 'mismatches'}"
     if finished and pending:
         suffix += f" · {pending} pending"
     if unresolved:
@@ -126,13 +140,20 @@ def render_computer_activity(
     if selected is None:
         selected = next((action for action in reversed(actions) if action.pending), None)
     if selected is None:
-        selected = next((action for action in reversed(actions) if action.ok is False or action.unresolved), actions[-1])
+        selected = next((action for action in reversed(actions) if action.ok is False or action.unresolved
+                         or action.effect == "mismatch" or action.readback_missing), actions[-1])
     labels = _ACTION_LABELS.get(selected.action, ("Computer action", "Computer action finished"))
     detail = labels[0] if selected.pending else labels[1]
     if selected.screenshot and selected.action == "observe" and selected.ok:
         detail = "Captured screenshot"
     if selected.ok is False:
         detail = f"Failed: {labels[0]}" + (f" · {selected.error}" if selected.error else "")
+    elif selected.effect == "mismatch":
+        detail = "Text differs from requested value"
+    elif selected.effect == "confirmed":
+        detail = "Verified text replacement"
+    elif selected.readback_missing:
+        detail = "Text replacement unconfirmed"
     elif selected.unresolved:
         detail = f"{labels[0]} · result unconfirmed"
     elif finished and selected.pending:
@@ -143,7 +164,7 @@ def render_computer_activity(
         detail += f" · {key_label} details"
     glyph = (
         TraceGlyph.ACTIVE if not finished
-        else TraceGlyph.FAILURE if failures
+        else TraceGlyph.FAILURE if failures or mismatches
         else TraceGlyph.WAITING if pending
         else TraceGlyph.UNCONFIRMED if unresolved
         else TraceGlyph.SUCCESS
@@ -157,12 +178,13 @@ def render_computer_activity(
     secondary = TextStyle(dim=True)
     marker_style = (
         secondary if not finished
-        else ERROR_DOT_STYLE if failures
+        else ERROR_DOT_STYLE if failures or mismatches
         else WAITING_DOT_STYLE if pending
         else UNCONFIRMED_DOT_STYLE if unresolved
         else SUCCESS_DOT_STYLE
     )
-    detail_style = semantic_text_style(TerminalSemanticRole.FAILURE) if selected.ok is False else secondary
+    detail_style = (semantic_text_style(TerminalSemanticRole.FAILURE)
+                    if selected.ok is False or selected.effect == "mismatch" else secondary)
     spans = (
         TextSpan(marker + " ", marker_style),
         TextSpan(title[:len(label)], TextStyle(bold=True)),

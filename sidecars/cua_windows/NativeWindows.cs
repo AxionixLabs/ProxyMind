@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
+using Interop.UIAutomationClient;
 
 namespace DesktopSidecar;
 
@@ -20,9 +22,37 @@ internal sealed class NativeWindows : IDisposable
     private readonly Dictionary<string, CachedObservation> observations = new(StringComparer.Ordinal);
     private readonly WindowLifetimes lifetimes = new();
     private readonly WindowCapture capture = new();
+    // 观察和执行共享同一个 MTA 客户端。旧托管 UIA 客户端会在调用控件前自动激活后台窗口。
+    private readonly Lazy<IUIAutomation2> automation = new(() =>
+    {
+        var client = (IUIAutomation2)new CUIAutomation8();
+        client.AutoSetFocus = 0;
+        client.ConnectionTimeout = 1500;
+        client.TransactionTimeout = 2000;
+        return client;
+    });
     private NativeInput? input;
 
     internal static void EnablePhysicalCoordinates() => SetProcessDpiAwarenessContext(new nint(-4));
+
+    /// <summary>首次桌面请求开始活动，后续请求复用同一组可见窗口和退出监听。</summary>
+    internal void EnsureActivity()
+    {
+        input ??= new NativeInput();
+        input.EnsureActivity();
+    }
+
+    internal void CheckEscape() => input?.CheckEscape();
+
+    /// <summary>结束本轮活动并作废观察。窗口身份跟踪仍归原生会话持有。</summary>
+    internal JsonObject EndActivity()
+    {
+        NativeInput? current = input;
+        input = null;
+        observations.Clear();
+        current?.Dispose();
+        return new JsonObject { ["stopped"] = current?.Stopped ?? false };
+    }
 
     internal JsonObject List()
     {
@@ -31,6 +61,7 @@ internal sealed class NativeWindows : IDisposable
         var references = new Dictionary<WindowIdentity, string>();
         foreach (var existing in windows) references.Add(existing.Value, existing.Key);
         var handles = new List<nint>();
+        nint foreground = NativeInput.Foreground;
         bool limited = false;
         EnumWindows((handle, parameter) =>
         {
@@ -41,6 +72,7 @@ internal sealed class NativeWindows : IDisposable
         }, nint.Zero);
         foreach (nint handle in handles)
         {
+            CheckEscape();
             var title = new StringBuilder(1024);
             GetWindowText(handle, title, title.Capacity);
             if (title.Length == 0) continue;
@@ -64,7 +96,7 @@ internal sealed class NativeWindows : IDisposable
             {
                 ["window"] = reference, ["title"] = title.ToString(), ["pid"] = pid,
                 ["bounds"] = bounds.ToJson(), ["displayScale"] = dpi / 96.0,
-                ["minimized"] = IsIconic(handle),
+                ["minimized"] = IsIconic(handle), ["foreground"] = handle == foreground,
             });
         }
         windows.Clear();
@@ -83,8 +115,10 @@ internal sealed class NativeWindows : IDisposable
         if (!windows.TryGetValue(reference, out WindowIdentity? identity))
             throw new DesktopError("stale_window", "List windows again; reference is no longer valid.");
         WindowSnapshot snapshot = Snapshot(identity);
-        ControlObservation controls = await Task.Run(() => ReadControls(identity.Handle, snapshot.Bounds, cancellation), cancellation);
+        ControlObservation controls = await Task.Run(() => ReadControls(identity, snapshot.Bounds, cancellation), cancellation);
+        CheckEscape();
         JsonObject? image = screenshot ? await capture.Capture(identity.Handle, cancellation) : null;
+        CheckEscape();
         if (Snapshot(identity) != snapshot)
             throw new DesktopError("window_changed", "Window changed during observation; observe again.");
         string token = Guid.NewGuid().ToString("N");
@@ -126,10 +160,10 @@ internal sealed class NativeWindows : IDisposable
             throw new DesktopError("stale_window", "List windows again before activating.");
         WindowSnapshot snapshot = Snapshot(identity);
         bool desktopTarget = NativeInput.IsDesktopWindow(identity.Handle);
-        input ??= new NativeInput();
+        NativeInput activity = input ?? throw new DesktopError("input_stopped", "Desktop control is inactive.");
         try
         {
-            int submitted = input.Run(identity.Handle, snapshot.Bounds, () => CheckInputSnapshot(snapshot), () => { },
+            int submitted = activity.Run(identity.Handle, snapshot.Bounds, () => CheckInputSnapshot(snapshot), () => { },
                 cancellation, activate: true, allowBackground: desktopTarget);
             return InputResult(submitted);
         }
@@ -141,9 +175,17 @@ internal sealed class NativeWindows : IDisposable
     {
         ValidateObservation(reference, token);
         CachedObservation observation = observations[reference];
+        observations.Remove(reference);
         WindowSnapshot snapshot = observation.Snapshot;
         bool desktopTarget = NativeInput.IsDesktopWindow(snapshot.Identity.Handle);
-        input ??= new NativeInput();
+        NativeInput activity = input ?? throw new DesktopError("input_stopped", "Desktop control is inactive.");
+        if (InputOperations.Control(operation) is { } request)
+        {
+            if (request.Index >= observation.Controls.Count || observation.Controls[request.Index].Action != request.Kind)
+                throw new DesktopError("input_rejected", "This control did not offer the requested action. Observe again.");
+            string effect = activity.RunControl(() => ResolveControl(observation, request), cancellation);
+            return InputResult(1, effect);
+        }
         var controlsToCheck = new List<ObservedControl>();
 
         NativeInput.Point Resolve(JsonElement target)
@@ -180,17 +222,14 @@ internal sealed class NativeWindows : IDisposable
                 throw new DesktopError("target_obscured", "Input point does not hit the observed target window.");
         }
 
-        Action execute = InputOperations.Prepare(operation, input, Resolve, Hit);
-        try
+        ObservedControl? focused = observation.Controls.Find(control => control.Focused);
+        Action execute = InputOperations.Prepare(operation, activity, Resolve, Hit, () => CheckKeyboardFocus(focused));
+        int submitted = activity.Run(snapshot.Identity.Handle, snapshot.Bounds, () =>
         {
-            int submitted = input.Run(snapshot.Identity.Handle, snapshot.Bounds, () =>
-            {
-                CheckInputSnapshot(snapshot);
-                foreach (ObservedControl control in controlsToCheck) ValidateControl(control);
-            }, execute, cancellation, allowBackground: desktopTarget);
-            return InputResult(submitted);
-        }
-        finally { observations.Remove(reference); }
+            CheckInputSnapshot(snapshot);
+            foreach (ObservedControl control in controlsToCheck) ValidateControl(control);
+        }, execute, cancellation, allowBackground: desktopTarget);
+        return InputResult(submitted);
     }
 
     private void CheckInputSnapshot(WindowSnapshot snapshot)
@@ -198,32 +237,156 @@ internal sealed class NativeWindows : IDisposable
         WindowSnapshot current = Snapshot(snapshot.Identity);
         if (current.Bounds != snapshot.Bounds || current.Dpi != snapshot.Dpi)
         {
-            input?.UpdateBounds(current.Bounds);
             throw new DesktopError("window_changed", "Window geometry changed during input.");
         }
+    }
+
+    /// <summary>部分 UIA 提供方会同时标记窗口及子控件，按实际键盘接收者消除歧义。</summary>
+    private int[]? KeyboardFocus(nint window)
+    {
+        if (NativeInput.Foreground != window) return null;
+        try { return automation.Value.GetFocusedElement()?.GetRuntimeId(); }
+        catch (Exception error) when (ProviderFailure(error)) { return null; }
+    }
+
+    /// <summary>窗口仍在前台时也可能切换了编辑框。只核对观察中明确标记的焦点。</summary>
+    private void CheckKeyboardFocus(ObservedControl? focused)
+    {
+        if (focused is null) return;
+        try
+        {
+            var current = automation.Value.GetFocusedElement();
+            if (current is not null && automation.Value.CompareElements(focused.Element, current) != 0 &&
+                focused.RuntimeId.SequenceEqual(current.GetRuntimeId())) return;
+        }
+        catch (Exception error) when (ProviderFailure(error))
+        {
+            throw new DesktopError("focus_changed", "Cannot revalidate keyboard focus. Observe again.");
+        }
+        throw new DesktopError("focus_changed", "Keyboard focus moved to another control. Observe again.");
     }
 
     private static void ValidateControl(ObservedControl control)
     {
         try
         {
-            var current = control.Element.Current;
-            if (!current.IsEnabled)
+            IUIAutomationElement current = control.Element;
+            if (current.CurrentIsEnabled == 0)
                 throw new DesktopError("control_disabled", "The observed control is disabled. Choose an enabled visible control from a fresh observation.");
-            if (current.IsOffscreen || current.IsPassword || current.BoundingRectangle.IsEmpty)
+            var rect = ControlBounds(current.CurrentBoundingRectangle);
+            if (control.Password || current.CurrentIsOffscreen != 0 || current.CurrentIsPassword != 0 || rect.IsEmpty)
                 throw new DesktopError("control_unavailable", "The observed control is hidden, protected or has no clickable bounds.");
-            if (current.BoundingRectangle != control.Bounds || current.Name != control.Name ||
-                current.AutomationId != control.AutomationId || !control.Element.GetRuntimeId().SequenceEqual(control.RuntimeId))
+            if (rect != control.Bounds || (current.CurrentName ?? "") != control.Name ||
+                (current.CurrentAutomationId ?? "") != control.AutomationId || !current.GetRuntimeId().SequenceEqual(control.RuntimeId))
                 throw new DesktopError("control_changed", "Observed control identity, name or bounds changed; observe again.");
         }
-        catch (Exception error) when (error is ElementNotAvailableException or COMException or UnauthorizedAccessException)
+        catch (Exception error) when (ProviderFailure(error))
         {
             throw new DesktopError("control_unavailable", "Observed control is no longer accessible.");
         }
     }
 
-    private static JsonObject InputResult(int submitted) => new()
-        { ["eventsSubmitted"] = submitted, ["requiresObservation"] = true };
+    private static bool ProviderFailure(Exception error) => error is
+        InvalidOperationException or COMException or UnauthorizedAccessException or
+        NotSupportedException or ArgumentException or TimeoutException;
+
+    private static System.Windows.Rect ControlBounds(tagRECT rect) =>
+        rect.right <= rect.left || rect.bottom <= rect.top ? System.Windows.Rect.Empty :
+            new System.Windows.Rect(rect.left, rect.top, (double)rect.right - rect.left, (double)rect.bottom - rect.top);
+
+    private static byte[] ValueDigest(string value) => SHA256.HashData(MemoryMarshal.AsBytes(value.AsSpan()));
+
+    /// <summary>只为支持对应 UIA 模式的控件声明动作。源文本不进入观察缓存或协议。</summary>
+    private static string? AvailableAction(IUIAutomationElement element, int role, out byte[]? digest)
+    {
+        digest = null;
+        try
+        {
+            if (role == ControlType.Button.Id && element.GetCurrentPattern(InvokePattern.Pattern.Id)
+                is IUIAutomationInvokePattern) return "invoke";
+            if (role == ControlType.Edit.Id && element.GetCurrentPattern(ValuePattern.Pattern.Id)
+                is IUIAutomationValuePattern value && value.CurrentIsReadOnly == 0 && value.CurrentValue is string text)
+            {
+                digest = ValueDigest(text);
+                return "set_value";
+            }
+        }
+        catch (Exception error) when (ProviderFailure(error)) { return null; }
+        return null;
+    }
+
+    /// <summary>沿 UIA 控件树核对归属，防止跨窗口重挂或同位置替换后把输入给另一个控件。</summary>
+    private bool BelongsToWindow(ObservedControl control, WindowIdentity identity)
+    {
+        IUIAutomationElement? element = control.Element;
+        if (element.CurrentProcessId != identity.Pid || element.CurrentControlType != control.Role) return false;
+        IUIAutomation2 client = automation.Value;
+        var root = client.ElementFromHandle(identity.Handle);
+        var walker = client.ControlViewWalker;
+        for (int depth = 0; depth <= 8 && element is not null; depth++)
+        {
+            if (element.CurrentIsPassword != 0) return false;
+            if (client.CompareElements(element, root) != 0) return true;
+            element = walker.GetParentElement(element);
+        }
+        return false;
+    }
+
+    private Func<string> ResolveControl(CachedObservation observation, InputOperations.ControlRequest request)
+    {
+        ObservedControl control = observation.Controls[request.Index];
+        WindowIdentity identity = observation.Snapshot.Identity;
+        try
+        {
+            if (!BelongsToWindow(control, identity) || (control.Element.CurrentHasKeyboardFocus != 0) != control.Focused)
+                throw new DesktopError("window_changed", "Control ownership or focus changed. Observe again.");
+            ValidateControl(control);
+            Action submit;
+            IUIAutomationValuePattern? readBack = null;
+            if (request.Kind == "invoke" && control.Element.GetCurrentPattern(InvokePattern.Pattern.Id)
+                is IUIAutomationInvokePattern press)
+                submit = press.Invoke;
+            else if (request.Kind == "set_value" && request.Value is string text &&
+                control.Element.GetCurrentPattern(ValuePattern.Pattern.Id) is IUIAutomationValuePattern value &&
+                value.CurrentIsReadOnly == 0 && value.CurrentValue is string current && control.ValueDigest is { } digest &&
+                ValueDigest(current).AsSpan().SequenceEqual(digest))
+            {
+                submit = () => value.SetValue(text);
+                readBack = value;
+            }
+            else throw new DesktopError("window_changed", "Control capability or contents changed. Observe again.");
+            if (Snapshot(identity) != observation.Snapshot || Stopwatch.GetElapsedTime(observation.Completed) >= ObservationLifetime)
+                throw new DesktopError("window_changed", "Window or observation changed. Observe again.");
+            return () => SubmitControl(submit, control, identity, readBack, request.Value);
+        }
+        catch (Exception error) when (ProviderFailure(error))
+        {
+            throw new DesktopError("window_changed", "Control is no longer accessible. Observe again.");
+        }
+    }
+
+    /// <summary>调用返回后单独核对原控件。提供方报错时动作可能已生效，禁止重发。</summary>
+    private string SubmitControl(Action submit, ObservedControl control, WindowIdentity identity,
+        IUIAutomationValuePattern? readBack, string? expected)
+    {
+        try { submit(); }
+        catch (Exception error) when (ProviderFailure(error))
+        {
+            throw new DesktopError("input_interrupted", "Control submission outcome is unknown. Observe again. Never replay.");
+        }
+        if (readBack is null) return "unverifiable";
+        try
+        {
+            if (!BelongsToWindow(control, identity) || control.Element.CurrentIsPassword != 0 ||
+                !control.Element.GetRuntimeId().SequenceEqual(control.RuntimeId) || readBack.CurrentValue is not string actual)
+                return "unverifiable";
+            return string.Equals(expected, actual, StringComparison.Ordinal) ? "confirmed" : "mismatch";
+        }
+        catch (Exception error) when (ProviderFailure(error)) { return "unverifiable"; }
+    }
+
+    private static JsonObject InputResult(int submitted, string effect = "unverifiable") => new()
+        { ["eventsSubmitted"] = submitted, ["requiresObservation"] = true, ["effect"] = effect };
 
     /// <summary>在事件版本前后检查原生身份、可见性、位置和 DPI，拒绝混合状态。</summary>
     private WindowSnapshot Snapshot(WindowIdentity identity)
@@ -267,50 +430,77 @@ internal sealed class NativeWindows : IDisposable
         }
     }
 
-    private static ControlObservation ReadControls(nint handle, WindowBounds bounds, CancellationToken cancellation)
+    private ControlObservation ReadControls(WindowIdentity identity, WindowBounds bounds, CancellationToken cancellation)
     {
         var nodes = new JsonArray();
         var controls = new List<ObservedControl>();
         bool truncated = false;
         try
         {
-            AutomationElement root = AutomationElement.FromHandle(handle);
-            var queue = new Queue<(AutomationElement Element, int Parent, int Depth)>();
+            IUIAutomation2 client = automation.Value;
+            var walker = client.ControlViewWalker;
+            var cache = client.CreateCacheRequest();
+            foreach (AutomationProperty property in new[] {
+                AutomationElement.BoundingRectangleProperty, AutomationElement.NameProperty, AutomationElement.AutomationIdProperty,
+                AutomationElement.ControlTypeProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty,
+                AutomationElement.IsPasswordProperty, AutomationElement.ProcessIdProperty })
+                cache.AddProperty(property.Id);
+            var root = client.ElementFromHandleBuildCache(identity.Handle, cache);
+            int[]? focus = KeyboardFocus(identity.Handle);
+            var windowRect = new System.Windows.Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+            var queue = new Queue<(IUIAutomationElement Element, int Parent, int Depth)>();
             queue.Enqueue((root, -1, 0));
             var stopwatch = Stopwatch.StartNew();
             while (queue.Count > 0)
             {
                 cancellation.ThrowIfCancellationRequested();
+                CheckEscape();
                 if (nodes.Count >= 256 || stopwatch.Elapsed > TimeSpan.FromSeconds(3)) { truncated = true; break; }
                 var (element, parent, depth) = queue.Dequeue();
-                var info = element.Current;
-                var rect = info.BoundingRectangle;
+                var rect = ControlBounds(element.CachedBoundingRectangle);
                 int index = nodes.Count;
-                controls.Add(new ObservedControl(element, element.GetRuntimeId(), rect, info.Name, info.AutomationId));
+                bool enabled = element.CachedIsEnabled != 0, offscreen = element.CachedIsOffscreen != 0;
+                bool password = element.CachedIsPassword != 0 || (parent >= 0 && controls[parent].Password);
+                string name = password ? "" : element.CachedName ?? "", automationId = element.CachedAutomationId ?? "";
+                int role = element.CachedControlType;
+                string? action = null;
+                byte[]? digest = null;
+                if (enabled && !offscreen && !password && rect.Width > 0 && rect.Height > 0 &&
+                    rect.IntersectsWith(windowRect) && (role == ControlType.Button.Id || role == ControlType.Edit.Id) &&
+                    element.CachedProcessId == identity.Pid)
+                    action = AvailableAction(element, role, out digest);
+                int[] runtimeId = element.GetRuntimeId();
+                bool focused = focus is not null && runtimeId.SequenceEqual(focus);
+                var control = new ObservedControl(element, runtimeId, rect, name, automationId, role, focused, password, action, digest);
                 nodes.Add(new JsonObject
                 {
                     ["index"] = index, ["parent"] = parent,
-                    ["name"] = Limit(info.Name), ["role"] = info.ControlType.ProgrammaticName,
-                    ["automationId"] = Limit(info.AutomationId), ["enabled"] = info.IsEnabled,
-                    ["offscreen"] = info.IsOffscreen, ["password"] = info.IsPassword,
+                    ["name"] = Limit(name), ["role"] = ControlType.LookupById(role)?.ProgrammaticName ?? "ControlType.Custom",
+                    ["automationId"] = Limit(automationId), ["enabled"] = enabled,
+                    ["offscreen"] = offscreen, ["password"] = password, ["focused"] = focused,
+                    ["actions"] = action is null ? new JsonArray() : new JsonArray(action),
                     ["bounds"] = rect.IsEmpty ? null : new JsonObject
                     {
                         ["x"] = rect.X - bounds.X, ["y"] = rect.Y - bounds.Y,
                         ["width"] = rect.Width, ["height"] = rect.Height,
                     },
                 });
+                controls.Add(control);
                 if (depth >= 8) { truncated = true; continue; }
-                AutomationElement? child = TreeWalker.ControlViewWalker.GetFirstChild(element);
+                IUIAutomationElement? child = walker.GetFirstChildElementBuildCache(element, cache);
                 while (child is not null)
                 {
-                    if (queue.Count + nodes.Count >= 256) { truncated = true; break; }
+                    cancellation.ThrowIfCancellationRequested();
+                    CheckEscape();
+                    if (queue.Count + nodes.Count >= 256 || stopwatch.Elapsed > TimeSpan.FromSeconds(3))
+                    { truncated = true; break; }
                     queue.Enqueue((child, index, depth + 1));
-                    child = TreeWalker.ControlViewWalker.GetNextSibling(child);
+                    child = walker.GetNextSiblingElementBuildCache(child, cache);
                 }
             }
             return new ControlObservation(new JsonObject { ["nodes"] = nodes, ["truncated"] = truncated, ["error"] = null }, controls);
         }
-        catch (Exception error) when (error is ElementNotAvailableException or UnauthorizedAccessException or COMException)
+        catch (Exception error) when (ProviderFailure(error))
         {
             return new ControlObservation(new JsonObject { ["nodes"] = nodes, ["truncated"] = true, ["error"] = "accessibility_unavailable" }, controls);
         }
@@ -328,8 +518,8 @@ internal sealed class NativeWindows : IDisposable
 
     private sealed record WindowIdentity(nint Handle, uint Pid, uint ThreadId, string Generation);
     private sealed record WindowSnapshot(WindowIdentity Identity, WindowBounds Bounds, uint Dpi, long Revision);
-    private sealed record ObservedControl(AutomationElement Element, int[] RuntimeId, System.Windows.Rect Bounds,
-        string Name, string AutomationId);
+    private sealed record ObservedControl(IUIAutomationElement Element, int[] RuntimeId, System.Windows.Rect Bounds,
+        string Name, string AutomationId, int Role, bool Focused, bool Password, string? Action, byte[]? ValueDigest);
     private sealed record ControlObservation(JsonObject Tree, List<ObservedControl> Controls);
     private sealed record CachedObservation(string Token, WindowSnapshot Snapshot, long Completed,
         List<ObservedControl> Controls, int ImageWidth, int ImageHeight);

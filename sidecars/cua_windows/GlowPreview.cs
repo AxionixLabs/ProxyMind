@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 
 namespace DesktopSidecar;
@@ -38,13 +41,7 @@ internal static class GlowPreview
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var windows = new List<PreviewOverlayWindow>();
         var pointers = new List<PointerPreviewWindow>();
-        var screens = new List<ScreenBounds>();
-        EnumDisplayMonitors(nint.Zero, nint.Zero,
-            (nint monitor, nint context, ref ScreenBounds bounds, nint parameter) =>
-            {
-                screens.Add(bounds);
-                return true;
-            }, nint.Zero);
+        List<ScreenBounds> screens = Displays();
         if (screens.Count == 0)
         {
             Console.Error.WriteLine("No interactive display is available.");
@@ -81,17 +78,14 @@ internal static class GlowPreview
             var frameTiming = new PreviewFrameTiming();
             TimeSpan? fadeStarted = null;
             TimeSpan lastRender = TimeSpan.MinValue;
-            int previousPulse = -1;
             EventHandler renderPointer = (sender, args) =>
             {
                 if (fadeStarted is not null || args is not RenderingEventArgs rendering || rendering.RenderingTime == lastRender) return;
                 lastRender = rendering.RenderingTime;
                 frameTiming.Record(elapsed.Elapsed.TotalMilliseconds);
                 double time = elapsed.Elapsed.TotalSeconds;
-                int pulse = (int)Math.Floor(time / 2.6);
                 foreach (PointerPreviewWindow window in pointers)
-                    window.AnimatePointer(time, pulse != previousPulse && pulse > 0);
-                previousPulse = pulse;
+                    window.AnimatePointer(time);
             };
             CompositionTarget.Rendering += renderPointer;
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
@@ -135,6 +129,19 @@ internal static class GlowPreview
             foreach (PreviewOverlayWindow window in windows)
                 if (window.IsVisible) window.Close();
         }
+    }
+
+    /// <summary>枚举当前交互桌面的各显示器物理边界，保留负坐标。</summary>
+    internal static List<ScreenBounds> Displays()
+    {
+        var screens = new List<ScreenBounds>();
+        EnumDisplayMonitors(nint.Zero, nint.Zero,
+            (nint monitor, nint context, ref ScreenBounds bounds, nint parameter) =>
+            {
+                screens.Add(bounds);
+                return true;
+            }, nint.Zero);
+        return screens;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -190,7 +197,7 @@ internal sealed record FrameTimingSummary(int Samples, double MeanMs, double P95
 /// <summary>承载蓝光绘制，不取得焦点，不参与鼠标命中或任务栏。</summary>
 internal sealed class GlowWindow : PreviewOverlayWindow
 {
-    private GlowPreview.ScreenBounds screen;
+    private readonly GlowPreview.ScreenBounds screen;
 
     /// <summary>创建透明窗口，随后使用物理显示器边界定位。</summary>
     internal GlowWindow(GlowPreview.ScreenBounds screen) : base("Desktop visual preview")
@@ -198,24 +205,71 @@ internal sealed class GlowWindow : PreviewOverlayWindow
         this.screen = screen;
         Width = screen.Right - screen.Left;
         Height = screen.Bottom - screen.Top;
-        Content = new EdgeGlow();
+        var surface = new Grid { IsHitTestVisible = false, UseLayoutRounding = true };
+        surface.Children.Add(new EdgeGlow());
+        surface.Children.Add(new ActivityHint());
+        Content = surface;
     }
 
     /// <summary>在句柄就绪时铺满物理显示器。</summary>
     protected override void OnSourceInitialized(EventArgs args)
     {
         base.OnSourceInitialized(args);
-        SetPhysicalBounds(screen.Left, screen.Top, screen.Right - screen.Left, screen.Bottom - screen.Top);
+        FitDisplay();
     }
 
-    /// <summary>同步窗口边界，支持目标窗口移动、调整大小和显示器切换后的短暂视觉收敛。</summary>
-    internal void MoveToBounds(GlowPreview.ScreenBounds next)
+    internal void FitDisplay() =>
+        SetPhysicalBounds(screen.Left, screen.Top, screen.Right - screen.Left, screen.Bottom - screen.Top);
+}
+
+/// <summary>与柔光共用穿透窗口的退出提示，按逻辑尺寸绘制，静止时不调度动画。</summary>
+internal sealed class ActivityHint : FrameworkElement
+{
+    internal ActivityHint()
     {
-        if (screen.Left == next.Left && screen.Top == next.Top && screen.Right == next.Right && screen.Bottom == next.Bottom) return;
-        screen = next;
-        Width = next.Right - next.Left;
-        Height = next.Bottom - next.Top;
-        SetPhysicalBounds(next.Left, next.Top, next.Right - next.Left, next.Bottom - next.Top);
+        Width = 124;
+        Height = 34;
+        Margin = new Thickness(0, 18, 0, 0);
+        HorizontalAlignment = HorizontalAlignment.Center;
+        VerticalAlignment = VerticalAlignment.Top;
+        Effect = new DropShadowEffect
+        {
+            Color = Color.FromRgb(23, 49, 94), Opacity = 0.20, BlurRadius = 12, ShadowDepth = 4, Direction = 270,
+        };
+    }
+
+    protected override void OnRender(DrawingContext context)
+    {
+        var bounds = new Rect(0.5, 0.5, Width - 1, Height - 1);
+        double radius = bounds.Height / 2;
+        var background = new LinearGradientBrush(Colors.White, Color.FromRgb(247, 250, 255), 90);
+        context.DrawRoundedRectangle(background, new Pen(Brushes.White, 1), bounds, radius, radius);
+
+        // 左侧贴合外轮廓，右上和右下分别使用 7 和 23 的圆角形成弧面。
+        Geometry section = Geometry.Parse("M 17,1 H 40 A 7,7 0 0 1 47,8 V 10 A 23,23 0 0 1 24,33 H 17 A 16,16 0 0 1 17,1 Z");
+        context.PushTransform(new TranslateTransform(1, 0));
+        context.DrawGeometry(new SolidColorBrush(Color.FromArgb(140, 182, 210, 252)), null, section);
+        context.Pop();
+        var blue = new LinearGradientBrush(Color.FromRgb(230, 244, 255), Color.FromRgb(204, 222, 253), 50);
+        context.DrawGeometry(blue, null, section);
+
+        Label(context, "Esc", 23, 12, "Segoe UI", FontWeights.SemiBold, Color.FromRgb(34, 89, 177));
+        Label(context, "退出控制", 83, 13, "Microsoft YaHei UI, Microsoft YaHei, Segoe UI", FontWeights.Normal, Color.FromRgb(37, 49, 67));
+    }
+
+    private void Label(DrawingContext context, string text, double center, double size, string family, FontWeight weight, Color color)
+    {
+        var face = new Typeface(new FontFamily(family), FontStyles.Normal, weight, FontStretches.Normal);
+        double scale = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var brush = new SolidColorBrush(color);
+        var label = new FormattedText(text, CultureInfo.GetCultureInfo("zh-CN"), FlowDirection.LeftToRight,
+            face, size, brush, scale);
+        // 直接绘制字形轮廓，避免透明窗口在关闭字体平滑的桌面上退化成锯齿位图。
+        Geometry glyphs = label.BuildGeometry(new Point(0, 0));
+        Rect ink = glyphs.Bounds;
+        context.PushTransform(new TranslateTransform(center - ink.X - ink.Width / 2, (Height - ink.Height) / 2 - ink.Y));
+        context.DrawGeometry(brush, null, glyphs);
+        context.Pop();
     }
 }
 
@@ -224,6 +278,7 @@ internal sealed class PointerPreviewWindow : PreviewOverlayWindow
 {
     private readonly GlowPreview.ScreenBounds screen;
     private readonly AgentPointer pointer = new();
+    private int previousStop;
 
     /// <summary>为当前显示器创建局部指针画布。</summary>
     internal PointerPreviewWindow(GlowPreview.ScreenBounds screen) : base("Desktop pointer preview")
@@ -238,11 +293,11 @@ internal sealed class PointerPreviewWindow : PreviewOverlayWindow
     protected override void OnSourceInitialized(EventArgs args)
     {
         base.OnSourceInitialized(args);
-        AnimatePointer(0, false);
+        AnimatePointer(0);
     }
 
     /// <summary>仅演示代理指针的运动与反馈，不生成系统鼠标输入。</summary>
-    internal void AnimatePointer(double seconds, bool pulse)
+    internal void AnimatePointer(double seconds)
     {
         ReadOnlySpan<Point> stops =
         [
@@ -251,7 +306,7 @@ internal sealed class PointerPreviewWindow : PreviewOverlayWindow
         ];
         double segment = seconds / 2.6;
         int index = (int)Math.Floor(segment) % stops.Length;
-        double progress = segment - Math.Floor(segment);
+        double progress = Math.Min(1, (segment - Math.Floor(segment)) * 1.45);
         double eased = progress * progress * progress * (progress * (progress * 6 - 15) + 10);
         Point start = stops[index];
         Point end = stops[(index + 1) % stops.Length];
@@ -265,68 +320,20 @@ internal sealed class PointerPreviewWindow : PreviewOverlayWindow
             Width = pointer.Extent;
             Height = pointer.Extent;
         }
-        MovePhysical(
-            (int)Math.Round(screen.Left + x * (screen.Right - screen.Left) - pointer.Hotspot * dpi.DpiScaleX),
-            (int)Math.Round(screen.Top + (y - arc) * (screen.Bottom - screen.Top) - pointer.Hotspot * dpi.DpiScaleY));
-        if (pulse) pointer.Pulse();
-    }
-}
-
-/// <summary>以宽幅透明渐变和四角柔光覆盖屏幕边缘，不绘制边框线。</summary>
-internal sealed class EdgeGlow : FrameworkElement
-{
-    /// <summary>固定大面积柔光的绘制，移动反馈由独立指针窗口承担。</summary>
-    internal EdgeGlow()
-    {
-        IsHitTestVisible = false;
-    }
-
-    /// <summary>按当前窗口逻辑尺寸铺满边缘与四角，向屏幕内部连续衰减。</summary>
-    protected override void OnRender(DrawingContext context)
-    {
-        base.OnRender(context);
-        double width = ActualWidth;
-        double height = ActualHeight;
-        if (width < 2 || height < 2) return;
-        double depth = Math.Clamp(Math.Min(width, height) * 0.14, 105, 165);
-        var bounds = new Rect(0, 0, width, height);
-        context.PushClip(new RectangleGeometry(bounds));
-        context.DrawRectangle(Gradient(new Point(0, 0), new Point(1, 0)), null, new Rect(0, 0, depth, height));
-        context.DrawRectangle(Gradient(new Point(1, 0), new Point(0, 0)), null, new Rect(width - depth, 0, depth, height));
-        context.DrawRectangle(Gradient(new Point(0, 0), new Point(0, 1)), null, new Rect(0, 0, width, depth));
-        context.DrawRectangle(Gradient(new Point(0, 1), new Point(0, 0)), null, new Rect(0, height - depth, width, depth));
-        double radius = depth * 1.75;
-        Corner(context, new Point(0, 0), radius, Color.FromRgb(61, 150, 255));
-        Corner(context, new Point(width, 0), radius, Color.FromRgb(74, 178, 255));
-        Corner(context, new Point(width, height), radius, Color.FromRgb(79, 133, 255));
-        Corner(context, new Point(0, height), radius, Color.FromRgb(47, 137, 255));
-        context.Pop();
-    }
-
-    /// <summary>建立由边缘向内衰减的蓝色透明渐变。</summary>
-    private static LinearGradientBrush Gradient(Point start, Point end)
-    {
-        var brush = new LinearGradientBrush { StartPoint = start, EndPoint = end };
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(185, 53, 137, 255), 0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(156, 49, 130, 255), 0.08));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(102, 48, 120, 250), 0.24));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(46, 49, 115, 247), 0.46));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(10, 48, 112, 245), 0.76));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 48, 112, 245), 1));
-        brush.Freeze();
-        return brush;
-    }
-
-    /// <summary>补足屏幕四角的光量，避免矩形边缘相接时出现空角。</summary>
-    private static void Corner(DrawingContext context, Point center, double radius, Color color)
-    {
-        var brush = new RadialGradientBrush();
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(145, color.R, color.G, color.B), 0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(96, color.R, color.G, color.B), 0.24));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(35, color.R, color.G, color.B), 0.52));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(7, color.R, color.G, color.B), 0.78));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1));
-        brush.Freeze();
-        context.DrawEllipse(brush, null, center, radius, radius);
+        var point = new Point(screen.Left + x * (screen.Right - screen.Left),
+            screen.Top + (y - arc) * (screen.Bottom - screen.Top));
+        MovePhysical((int)Math.Round(point.X - pointer.Hotspot * dpi.DpiScaleX),
+            (int)Math.Round(point.Y - pointer.Hotspot * dpi.DpiScaleY));
+        pointer.Track(point, dpi, seconds, SystemParameters.ClientAreaAnimation);
+        int stop = progress == 1 ? (index + 1) % stops.Length : index;
+        if (stop == previousStop) return;
+        previousStop = stop;
+        switch (stop)
+        {
+            case 1: pointer.Feedback(PointerAction.Click); break;
+            case 2: pointer.Feedback(PointerAction.Grab); break;
+            case 3: pointer.Feedback(PointerAction.Drop); break;
+            case 0: pointer.Scroll(0, -1); break;
+        }
     }
 }

@@ -5,6 +5,7 @@ struct State: Encodable {
     let ready: Bool
     let count: Int
     let text: String
+    let otherText: String
     let heldKeys: [Int]
     let hardwareKeys: [Int]
     let flags: UInt64
@@ -68,9 +69,19 @@ struct OverlayWindow: Encodable {
 
 struct OverlayState: Encodable {
     let windows: [OverlayWindow]
+    let displays: [DisplayFrame]
+    let reduceMotion: Bool
     let cursorX: Double
     let cursorY: Double
     let frontmostPID: pid_t
+}
+
+struct DisplayFrame: Encodable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+    let usableTop: Double
 }
 
 final class InputView: NSView {
@@ -88,16 +99,27 @@ final class BlockingPanel: NSPanel {
 }
 
 @MainActor
-final class Fixture: NSObject, NSApplicationDelegate {
+final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     private let window = NSWindow(contentRect: NSRect(x: 160, y: 180, width: 640, height: 380),
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
     private let entry = NSTextField(frame: NSRect(x: 50, y: 180, width: 500, height: 32))
+    private let secret = NSSecureTextField(frame: NSRect(x: 50, y: 130, width: 200, height: 28))
+    private let otherEntry = NSTextField(frame: NSRect(x: 300, y: 130, width: 250, height: 28))
+    private var transferOnEdit = false
+    private lazy var button = makeButton()
     private let label = NSTextField(labelWithString: "Count: 0")
     private let surface = InputView(frame: NSRect(x: 0, y: 0, width: 640, height: 380))
     private var blocker: BlockingPanel?
     private var blockerClicks = 0
     private let trace = EventTrace()
     private var count = 0
+    private func makeButton() -> NSButton {
+        let button = NSButton(title: "Increment counter", target: self, action: #selector(increment))
+        button.frame = NSRect(x: 50, y: 270, width: 200, height: 40)
+        button.setAccessibilityIdentifier("increment")
+        return button
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         trace.start()
         window.title = "CUA macOS Fixture"
@@ -105,13 +127,19 @@ final class Fixture: NSObject, NSApplicationDelegate {
         window.contentView = surface
         window.contentView?.wantsLayer = true
         window.contentView?.layer?.backgroundColor = NSColor(srgbRed: 22/255, green: 38/255, blue: 65/255, alpha: 1).cgColor
-        let button = NSButton(title: "Increment counter", target: self, action: #selector(increment))
-        button.frame = NSRect(x: 50, y: 270, width: 200, height: 40)
-        button.setAccessibilityIdentifier("increment")
         label.frame = NSRect(x: 280, y: 280, width: 200, height: 24)
         label.textColor = .white
+        label.setAccessibilityIdentifier("readonly")
         entry.setAccessibilityIdentifier("entry"); entry.setAccessibilityLabel("Fixture text")
-        for view in [button, label, entry] { window.contentView?.addSubview(view) }
+        otherEntry.setAccessibilityIdentifier("other"); otherEntry.setAccessibilityLabel("Other fixture text")
+        secret.setAccessibilityIdentifier("secret"); secret.setAccessibilityLabel("Fixture password")
+        secret.stringValue = "protected fixture value"
+        for view in [button, label, entry, secret, otherEntry] { window.contentView?.addSubview(view) }
+        entry.delegate = self
+        window.autorecalculatesKeyViewLoop = false
+        entry.nextKeyView = otherEntry
+        otherEntry.nextKeyView = entry
+        window.initialFirstResponder = entry
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         state()
         DispatchQueue.global().async {
@@ -123,9 +151,14 @@ final class Fixture: NSObject, NSApplicationDelegate {
     }
     @objc private func increment() { count += 1; label.stringValue = "Count: \(count)" }
     @objc private func blockedClick() { blockerClicks += 1 }
+    func controlTextDidChange(_ notification: Notification) {
+        guard transferOnEdit else { return }
+        transferOnEdit = false
+        DispatchQueue.main.async { self.window.makeFirstResponder(self.otherEntry) }
+    }
     func applicationWillTerminate(_ notification: Notification) { trace.close() }
     private func state() {
-        let state = State(ready: window.isVisible, count: count, text: entry.stringValue,
+        let state = State(ready: window.isVisible, count: count, text: entry.stringValue, otherText: otherEntry.stringValue,
             heldKeys: (0..<128).filter { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) },
             hardwareKeys: (0..<128).filter { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) },
             flags: CGEventSource.flagsState(.combinedSessionState).rawValue,
@@ -147,7 +180,16 @@ final class Fixture: NSObject, NSApplicationDelegate {
                 x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
         }
         let cursor = CGEvent(source: nil)?.location ?? .zero
-        let state = OverlayState(windows: windows, cursorX: cursor.x, cursorY: cursor.y,
+        let displays: [DisplayFrame] = NSScreen.screens.compactMap { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+            let frame = CGDisplayBounds(id.uint32Value)
+            let topInset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
+            return DisplayFrame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height,
+                                usableTop: frame.minY + topInset)
+        }
+        let state = OverlayState(windows: windows, displays: displays,
+                                 reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                 cursorX: cursor.x, cursorY: cursor.y,
                                  frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
         guard var data = try? JSONEncoder().encode(state) else { return }
         data.append(10); FileHandle.standardOutput.write(data)
@@ -173,9 +215,24 @@ final class Fixture: NSObject, NSApplicationDelegate {
         case "block": cover(ignoresMouse: false)
         case "through": cover(ignoresMouse: true)
         case "unblock": blocker?.close(); blocker = nil
-        case "interrupt":
-            if let point = CGEvent(source: nil)?.location {
+        case "focus_entry": window.makeFirstResponder(entry)
+        case "focus_other": window.makeFirstResponder(otherEntry)
+        case "transfer_on_edit": transferOnEdit = true
+        case "blur_entry": window.makeFirstResponder(nil)
+        case "concurrent_edit": entry.stringValue = "external edit"
+        case "disable_button": button.isEnabled = false
+        case "replace_button":
+            let replacement = makeButton()
+            surface.replaceSubview(button, with: replacement)
+            button = replacement
+        case "move_cursor":
+            if var point = CGEvent(source: nil)?.location {
+                point.x += point.x < window.frame.midX ? 8 : -8
                 CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+            }
+        case "escape":
+            for down in [true, false] {
+                CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap)
             }
         case "move": window.setFrameOrigin(NSPoint(x: window.frame.minX + 40, y: window.frame.minY + 30))
         case "minimize": window.miniaturize(nil)

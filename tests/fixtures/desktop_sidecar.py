@@ -10,10 +10,10 @@ def main() -> None:
         request = json.loads(line)
         if request["action"] == "hello":
             result = {
-                "protocol": 1, "platform": "macos" if mode == "macos" else "windows",
-                "actions": ["list_windows", "observe", "validate_observation"],
+                "protocol": 1, "platform": "macos" if mode == "macos" else "windows", "activityScope": "turn",
+                "actions": ["list_windows", "observe", "validate_observation", "end_activity"],
                 "coordinateSpace": "logical_screen_points" if mode == "macos" else "physical_screen_pixels",
-                "captureSupported": True, "inputSupported": False,
+                "captureSupported": True, "inputSupported": False, "controlActions": [],
             }
         else:
             if mode == "timeout":
@@ -30,6 +30,8 @@ def main() -> None:
                 sys.stderr.write("diagnostic" * 10000)
                 sys.stderr.flush()
             result = {} if request["action"] == "validate_observation" else {"windows": [], "truncated": False}
+            if request["action"] == "end_activity":
+                result = {"stopped": mode == "escape"}
             if mode == "wrong_coordinates" and request["action"] == "observe":
                 result = {
                     "window": request["parameters"]["window"], "observation": "observation",

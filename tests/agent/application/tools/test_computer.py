@@ -28,12 +28,15 @@ from agent.domain.policies import preset_permissions
 from agent.ports.approvals import ApprovalCoordinatorPort
 from agent.ports.desktop import (
     DesktopBounds,
+    DesktopError,
     DesktopExecutionPort,
     DesktopImage,
     DesktopInput,
     DesktopInputResult,
+    DesktopInvoke,
     DesktopKey,
     DesktopObservation,
+    DesktopSetValue,
     DesktopWindows,
 )
 from agent.ports.mcp_session import McpSessionPort
@@ -88,6 +91,13 @@ async def test_invalid_arguments_never_prompt_or_execute(arguments: dict[str, Th
     {"action": "press_key", "keys": ["F01"]},
     {"action": "type_text", "text": "🐱" * 1025},
     {"action": "type_text", "text": "private\0text"},
+    {"action": "type_text", "text": ""},
+    {"action": "invoke", "target": {"x": 3, "y": 4}},
+    {"action": "invoke", "target": {"element": 256}},
+    {"action": "invoke", "target": {"element": 2}, "count": 1},
+    {"action": "set_value", "target": {"element": False}, "text": "unsafe"},
+    {"action": "set_value", "target": {"element": 0}, "text": "🐱" * 1025},
+    {"action": "set_value", "target": {"element": 0}, "text": "private\0text"},
 ])
 async def test_invalid_input_never_reaches_approval_or_runtime(fields: dict[str, ThawedJsonValue]) -> None:
     executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
@@ -101,14 +111,57 @@ async def test_invalid_input_never_reaches_approval_or_runtime(fields: dict[str,
 @pytest.mark.anyio
 async def test_input_approval_binds_exact_keys_and_reports_submission() -> None:
     executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
-    executor.execute.return_value = DesktopInputResult(4, True)
+    executor.execute.return_value = DesktopInputResult(4, True, "unverifiable")
     result = await computer_tools(executor, approval_coordinator=coordinator)[0].handler(
         {"action": "press_key", "window": "window", "observation": "observation", "keys": ["CTRL", "A"]}, context())
     payload = coordinator.request_outcome.call_args.args[0]
     action = domain_action_from_request(build_approval_request(payload))
     assert isinstance(action, DesktopApprovalAction) and action.operation == "press_key"
     assert executor.execute.call_args.args[1] == DesktopInput("window", "observation", DesktopKey(("CTRL", "A")))
-    assert result.ok and result.data == {"eventsSubmitted": 4, "requiresObservation": True}
+    assert result.ok and result.data == {
+        "eventsSubmitted": 4, "requiresObservation": True, "effect": "unverifiable", "verified": False,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("operation", [DesktopInvoke(3), DesktopSetValue(3, ""), DesktopSetValue(3, "测试🐱")])
+async def test_control_approval_binds_action_target_and_full_value(operation: DesktopInvoke | DesktopSetValue) -> None:
+    executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
+    args: dict[str, ThawedJsonValue] = {"window": "window", "observation": "o", "target": {"element": 3}}
+    if isinstance(operation, DesktopSetValue):
+        args.update(action="set_value", text=operation.text)
+        executor.execute.return_value = DesktopInputResult(1, True, "mismatch")
+    else:
+        args["action"] = "invoke"
+        executor.execute.return_value = DesktopInputResult(1, True, "unverifiable")
+    result = await computer_tools(executor, approval_coordinator=coordinator)[0].handler(args, context())
+    assert result.ok and result.data["effect"] == executor.execute.return_value.effect
+    assert result.data["verified"] is False
+    assert "Do not replay" in result.text and "测试" not in result.text
+    executor.execute.assert_awaited_once()
+    assert executor.execute.call_args.args[1] == DesktopInput("window", "o", operation)
+    payload = coordinator.request_outcome.call_args.args[0]
+    action = domain_action_from_request(build_approval_request(payload))
+    assert isinstance(action, DesktopApprovalAction) and action.operation == args["action"]
+    assert payload["arguments"] == args
+    changed = {**args, "text": "different"} if isinstance(operation, DesktopSetValue) else {**args, "target": {"element": 4}}
+    other = domain_action_from_request(build_approval_request({**payload, "arguments": changed}))
+    assert other.fingerprint != action.fingerprint
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("code", "next_action"), [
+    ("stale_window", "list_windows"), ("input_interrupted", "observe"), ("focus_changed", "observe"),
+    ("user_interrupted", "stop"), ("input_stopped", "stop"),
+])
+async def test_failed_control_action_only_advises_observation_or_stop(code: str, next_action: str) -> None:
+    executor = AsyncMock(spec=DesktopExecutionPort)
+    executor.execute.side_effect = DesktopError(code, "Operation interrupted")
+    tool = computer_tools(executor, approval_coordinator=approval("accept"))[0]
+    result = await tool.handler({"action": "invoke", "window": "w", "observation": "o", "target": {"element": 1}}, context())
+    assert not result.ok and result.data == {"error": code, "nextAction": next_action}
+    executor.execute.assert_awaited_once()
+    executor.reset_session.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -169,7 +222,7 @@ async def test_approval_policy_and_reset_do_not_infer_workspace_authorization() 
     coordinator.request_outcome.assert_not_called()
     reset = await tool.handler({"action": "reset"}, runtime)
     assert reset.ok
-    executor.reset_session.assert_awaited_once_with("sid_test")
+    executor.reset_session.assert_awaited_once_with("sid_test", runtime.turn_context.desktop_activity)
 
 
 @pytest.mark.anyio

@@ -22,8 +22,9 @@ from tests.fixtures.computer import computer_harness
 
 def native_session() -> AsyncMock:
     session = AsyncMock(spec=DesktopSessionPort)
+    session.end_activity.return_value = False
     bounds = DesktopBounds(-100, 20, 1, 1)
-    session.list_windows.return_value = DesktopWindows((DesktopWindow("window", "fixture", 10, bounds, 1, False),), False)
+    session.list_windows.return_value = DesktopWindows((DesktopWindow("window", "fixture", 10, bounds, 1, False, True),), False)
     session.observe.return_value = DesktopObservation("window", "observation", "2026-11-05T00:00:00Z", bounds,
         1, "physical_screen_pixels", (), False, None, DesktopImage(1, 1, base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="), "image/png"))
@@ -58,6 +59,26 @@ async def test_js_computer_preserves_image_metadata_and_reset_scope(tmp_path: Pa
         assert (await harness.execute("await host.tool('computer', {action:'list_windows'});", "call_after_reset")).result.ok
         assert factory.await_count == 2
     assert native.close.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_direct_and_nested_calls_share_escape_and_turn_cleanup(tmp_path: Path) -> None:
+    session = native_session()
+    async with computer_harness(tmp_path, AsyncMock(return_value=session)) as harness:
+        direct = ToolInvocation(turn=harness.turn, name="computer", call_id="call_direct",
+                                arguments={"action": "list_windows"})
+        assert (await harness.runner.execute(direct, use_coding_trace=True)).result.ok
+        session.list_windows.side_effect = DesktopError("input_stopped", "Esc")
+        failed = await harness.execute("await host.tool('computer', {action:'list_windows'});", "call_escaped")
+        assert not failed.result.ok
+        assert not (await harness.runner.execute(replace(direct, call_id="call_blocked"), use_coding_trace=True)).result.ok
+        assert harness.interaction.present_approval.await_count == 2
+        assert session.list_windows.await_count == 2
+        session.end_activity.assert_not_called()
+        await harness.turn.desktop_activity.close()
+        session.end_activity.assert_awaited_once()
+        session.close.assert_not_called()
+        assert not replace(harness.turn, turn_id="turn_next").desktop_activity.stopped
 
 
 @pytest.mark.anyio
