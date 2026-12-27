@@ -4,7 +4,10 @@
 """定义设备订阅开通与恢复的独立响应结构。"""
 
 import typing
-from urllib.parse import urlsplit
+from urllib.parse import (
+    parse_qs,
+    urlsplit,
+)
 
 from pydantic import (
     BaseModel,
@@ -14,6 +17,7 @@ from pydantic import (
 )
 
 _Text = typing.Annotated[str, Field(min_length=1, pattern=r"\S")]
+_CHAT_BRAND_PARAMS = frozenset({"brand_name", "brand_icon", "welcome_text", "page_title"})
 
 
 class _Record(BaseModel):
@@ -49,10 +53,20 @@ class _Access(_Record):
     @field_validator("web_url")
     @classmethod
     def _check_web(cls, value: str) -> str:
-        """确保浏览器入口与公开的会话页面路径一致。"""
+        """校验订阅对话页及其公开品牌参数，保留服务端原始编码。"""
         url = urlsplit(value)
         if (url.scheme not in {"http", "https"} or not url.hostname or url.username is not None
-                or url.path != "/chat" or url.query or url.fragment):
+                or url.path != "/chat" or url.fragment):
+            raise ValueError("invalid chat page endpoint")
+        try:
+            params = parse_qs(
+                url.query, keep_blank_values=True, strict_parsing=True,
+                errors="strict", max_num_fields=len(_CHAT_BRAND_PARAMS),
+            )
+        except ValueError:
+            raise ValueError("invalid chat page endpoint") from None
+        if any(name not in _CHAT_BRAND_PARAMS or len(values) != 1 or not values[0].strip()
+               for name, values in params.items()):
             raise ValueError("invalid chat page endpoint")
         return value
 

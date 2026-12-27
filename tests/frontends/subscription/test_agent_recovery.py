@@ -83,7 +83,11 @@ async def test_missing_resume_token_opens_a_fresh_session():
 
 
 @pytest.mark.anyio
-async def test_resume_adopts_both_new_tokens_and_preserves_confirmation_state():
+@pytest.mark.parametrize("web_url", [
+    "https://example.test/chat",
+    "https://example.test/chat?page_title=Team+%26+Chat",
+])
+async def test_resume_adopts_both_new_tokens_and_preserves_confirmation_state(web_url):
     old = session_runtime()
     client = AgentClient(base_url="https://example.test")
     data = {
@@ -92,7 +96,7 @@ async def test_resume_adopts_both_new_tokens_and_preserves_confirmation_state():
         "next_seq": 8, "replay_from_seq": 8, "replay_to_seq": 8,
         "credential": {"token": "refreshed-key", "credential_type": "api_key",
                        "public_id": "agentpub_test", "scopes": ["agent.invoke"]},
-        "web_url": "https://example.test/chat",
+        "web_url": web_url,
     }
     client._request = AsyncMock(return_value={"ok": True, "data": data})
     connection = connection_for(client)
@@ -105,6 +109,7 @@ async def test_resume_adopts_both_new_tokens_and_preserves_confirmation_state():
     assert recovered.resume_pending
     assert recovered.forwarded_message_ids is old.forwarded_message_ids
     assert recovered.credential == "refreshed-key"
+    assert recovered.web_url == web_url
     client._request.assert_awaited_once_with(
         method="POST", path="/v1/agents/resume",
         json_body={"session_id": "session-1", "resume_token": "old-resume", "last_acked_seq": 7},
