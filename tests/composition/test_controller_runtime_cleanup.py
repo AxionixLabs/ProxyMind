@@ -125,8 +125,9 @@ async def test_manual_compaction_tracks_kernel_status_without_stream_cursor(stat
     started = CompactEvent(status="started", cid=cid, sid=sid)
     session.record_compaction(started)
     session.record_compaction(replace(started, sid="other", status="completed"))
+    session.record_compaction(replace(started, trigger="automatic", phase="pre_turn", status="completed"))
     assert session._manual_compaction_pending
-    session.record_compaction(replace(started, status=status))
+    session.record_compaction(replace(started, status=status, turn_id="compact-turn", item_id="compact-item"))
     await session.end(reason="exit")
     assert session.take_exit_snapshot().execution_settled is (status != "unknown")
     resources.transcript.append.assert_not_called()

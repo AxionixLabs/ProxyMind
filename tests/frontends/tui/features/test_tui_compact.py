@@ -59,7 +59,7 @@ def _compact_hooks():
     }
 
 
-def test_manual_progress_clock_starts_at_remote_started_and_ignores_duplicates() -> None:
+def test_manual_progress_clock_starts_at_kernel_started_and_ignores_duplicates() -> None:
     status = conversation.CompactLiveStatus()
     assert status.snapshot().started_at is None
     with patch("frontends.tui.features.conversation.time.perf_counter", return_value=12.0) as clock:
@@ -393,11 +393,11 @@ def test_fork_interruption_uses_the_shared_neutral_prefix() -> None:
 
 
 @pytest.mark.anyio
-async def test_pre_compact_hook_blocks_remote_operation(monkeypatch, tmp_path) -> None:
-    remote_calls = []
+async def test_pre_compact_hook_blocks_kernel_operation(monkeypatch, tmp_path) -> None:
+    kernel_calls = []
 
-    async def remote_stream(self, **_kwargs):
-        remote_calls.append(True)
+    async def kernel_stream(self, **_kwargs):
+        kernel_calls.append(True)
         if False:
             yield {}
 
@@ -435,7 +435,7 @@ async def test_pre_compact_hook_blocks_remote_operation(monkeypatch, tmp_path) -
         def hook_scope(self, context):
             return HookExecutionScope(context=context, dispatcher=runtime)
 
-    monkeypatch.setattr(_Compactor, "stream", remote_stream)
+    monkeypatch.setattr(_Compactor, "stream", kernel_stream)
 
     result = await _compact(
         ApplicationHostStub(),
@@ -445,16 +445,16 @@ async def test_pre_compact_hook_blocks_remote_operation(monkeypatch, tmp_path) -
 
     assert not result.ok
     assert result.message == "Context compaction blocked: keep current context"
-    assert not remote_calls
+    assert not kernel_calls
     assert [event for event, _payload in runner.calls] == ["PreCompact"]
 
 
 @pytest.mark.anyio
 async def test_pre_compact_hook_failure_does_not_block(monkeypatch, tmp_path) -> None:
-    remote_calls = []
+    kernel_calls = []
 
-    async def remote_stream(self, **_kwargs):
-        remote_calls.append(True)
+    async def kernel_stream(self, **_kwargs):
+        kernel_calls.append(True)
         yield _compact_event()
 
     class Runner(object):
@@ -470,7 +470,7 @@ async def test_pre_compact_hook_failure_does_not_block(monkeypatch, tmp_path) ->
     runner = Runner()
     runtime = _compact_hook_runtime(tmp_path, runner)
     host = _HookedCompactHost(tmp_path, runtime)
-    monkeypatch.setattr(_Compactor, "stream", remote_stream)
+    monkeypatch.setattr(_Compactor, "stream", kernel_stream)
 
     result = await _compact(
         host,
@@ -479,7 +479,7 @@ async def test_pre_compact_hook_failure_does_not_block(monkeypatch, tmp_path) ->
     )
 
     assert result.ok
-    assert remote_calls == [True]
+    assert kernel_calls == [True]
     assert [event for event, _payload in runner.calls] == [
         "PreCompact",
         "PostCompact",
@@ -488,7 +488,7 @@ async def test_pre_compact_hook_failure_does_not_block(monkeypatch, tmp_path) ->
 
 @pytest.mark.anyio
 async def test_compact_hooks_share_operation_scope(monkeypatch, tmp_path) -> None:
-    async def remote_stream(self, **_kwargs):
+    async def kernel_stream(self, **_kwargs):
         yield _compact_event(before_items=12, after_items=4)
 
     definitions = resolve_hook_definitions(
@@ -522,7 +522,7 @@ async def test_compact_hooks_share_operation_scope(monkeypatch, tmp_path) -> Non
         def hook_scope(self, context):
             return HookExecutionScope(context=context, dispatcher=runtime)
 
-    monkeypatch.setattr(_Compactor, "stream", remote_stream)
+    monkeypatch.setattr(_Compactor, "stream", kernel_stream)
 
     result = await _compact(
         ApplicationHostStub(),
@@ -676,7 +676,7 @@ async def test_post_compact_hook_controls_next_turn(monkeypatch, tmp_path) -> No
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("after_completion", (False, True))
-async def test_cancel_preserves_remote_fact_and_closes_transcript(monkeypatch, tmp_path, after_completion) -> None:
+async def test_cancel_preserves_kernel_fact_and_closes_transcript(monkeypatch, tmp_path, after_completion) -> None:
     pending = asyncio.Event()
 
     async def stream(self, **_kwargs):
@@ -710,7 +710,7 @@ async def test_cancel_preserves_remote_fact_and_closes_transcript(monkeypatch, t
     assert progress[-1].status == ("completed" if after_completion else "unknown")
     assert progress[-1].item_id == "compaction-1"
     if not after_completion:
-        assert progress[-1].message == "Stopped waiting for context compaction; server continues."
+        assert progress[-1].message == "Stopped waiting for context compaction; outcome unknown."
     assert [event for event, _payload in runner.calls] == ["PreCompact"]
     writer.close.assert_called_once()
 

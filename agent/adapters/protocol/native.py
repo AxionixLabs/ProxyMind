@@ -97,6 +97,7 @@ if typing.TYPE_CHECKING:
         ReceiptStore,
     )
     from agent_runtime.generated.v2_all import (
+        ContextCompactionThreadItem,
         ThreadItem,
         Turn,
     )
@@ -157,6 +158,13 @@ def _inputs(execution: TurnExecution) -> list[Payload]:
     return items
 
 
+def _compaction_latency(item: ContextCompactionThreadItem) -> int | None:
+    """仅在内核提供起止时间时计算压缩耗时。"""
+    if item.started_at_ms is None or item.completed_at_ms is None:
+        return None
+    return max(0, item.completed_at_ms - item.started_at_ms)
+
+
 @dataclass(slots=True)
 class NativeOutput:
     """把内核的消息和终态投递到当前前端与本地转录。"""
@@ -195,16 +203,13 @@ class NativeOutput:
             self.compactions[item.id] = completed
             self.compaction_seq += 1
             context = self.output.context
-            elapsed = None
-            if item.started_at_ms is not None and item.completed_at_ms is not None:
-                elapsed = max(0, item.completed_at_ms - item.started_at_ms)
             change = ContextCompactionEvent(
                 type="context.compaction.completed" if completed else "context.compaction.started",
                 cid=context.cid, sid=context.sid, turn_id=context.turn_id,
                 event_seq=self.compaction_seq, item_id=item.id, item_kind="context_compaction",
                 item_status="completed" if completed else "in_progress",
                 phase="mid_turn" if self.tool_starts or self.buffered else "pre_turn",
-                trigger="automatic", reason="context_limit", latency_ms=elapsed,
+                trigger="automatic", reason="context_limit", latency_ms=_compaction_latency(item),
             )
             await self.activity.context_compaction(change)
             await handle_lifecycle_event(change, presentation=self.output.presentation, transcript=self.transcript)
@@ -603,7 +608,7 @@ class NativeCompaction:
     cwd: str
 
     async def stream(self, *, cid: str, sid: str, pref_config: Payload) -> typing.AsyncIterator[CompactEvent]:
-        """等待压缩完成事件，未绑定的会话不创建远程历史。"""
+        """只压缩已绑定的线程，以本次新增的压缩记录确认终态。"""
         if not self.runtime.home.is_dir():
             yield CompactEvent("failed", error_type="empty_history")
             return
@@ -617,9 +622,15 @@ class NativeCompaction:
             AsyncAgentRuntimeClient,
             ReceiptStore,
         )
-        from agent_runtime.generated.v2_all import ThreadStatusChangedNotification
+        from agent_runtime.errors import JsonRpcError
+        from agent_runtime.generated.v2_all import (
+            ContextCompactionThreadItem,
+            ThreadStatusChangedNotification,
+        )
 
         yield CompactEvent("started", cid=cid, sid=sid)
+        attempted = False
+        history = None
         try:
             with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
                 config = self.runtime.configure(self.cwd, pref_config, store, operation="compact")
@@ -627,7 +638,12 @@ class NativeCompaction:
                     await client.initialize()
                     resumed = await client.thread_resume(tid, {"sandbox": "read-only", "approvalPolicy": "never"})
                     known = {turn.id for turn in resumed.thread.turns}
-                    await client.thread_compact(tid)
+                    attempted = True
+                    try:
+                        await client.thread_compact(tid)
+                    except JsonRpcError:
+                        attempted = False
+                        raise
                     # SDK 将轮次事件隔离在专用队列，压缩接口只返回空回执。
                     active = False
                     async with asyncio.timeout(180):
@@ -639,18 +655,29 @@ class NativeCompaction:
                             if active and event.status.root.type == "idle":
                                 break
                     history = await client.thread_read(tid, include_turns=True)
-                    for turn in reversed(history.thread.turns):
-                        if turn.id not in known and any(item.root.type == "contextCompaction" for item in turn.items):
-                            yield CompactEvent(
-                                "completed" if turn.status.value == "completed" else "failed",
-                                cid=cid, sid=sid, item_id=turn.id, message=turn.error.message if turn.error else "",
-                            )
-                            return
-                    yield CompactEvent("unknown", cid=cid, sid=sid, message="未找到压缩完成记录")
-        except TimeoutError:
-            yield CompactEvent("unknown", cid=cid, sid=sid, message="压缩结果待确认")
         except (AgentRuntimeError, OSError, ValueError) as exc:
-            yield CompactEvent("failed", cid=cid, sid=sid, message=str(exc))
+            if history is None:
+                if attempted:
+                    yield CompactEvent("unknown", cid=cid, sid=sid, message="压缩结果待确认")
+                else:
+                    yield CompactEvent("failed", cid=cid, sid=sid, message=str(exc))
+                return
+
+        for turn in reversed(history.thread.turns):
+            if turn.id in known:
+                continue
+            item = next((i.root for i in turn.items if isinstance(i.root, ContextCompactionThreadItem)), None)
+            if item is None:
+                continue
+            if turn.status.value == "inProgress":
+                break
+            yield CompactEvent(
+                "completed" if turn.status.value == "completed" else "failed",
+                cid=cid, sid=sid, turn_id=turn.id, item_id=item.id,
+                latency_ms=_compaction_latency(item), message=turn.error.message if turn.error else "",
+            )
+            return
+        yield CompactEvent("unknown", cid=cid, sid=sid, message="未找到压缩完成记录")
 
 
 if __name__ == '__main__':

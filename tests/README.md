@@ -6,6 +6,9 @@
 `tests/fixtures/public_identifiers.py` 集中记录跨测试使用的已发布命令、配置键和文件名。
 这些期望值独立于生产代码，避免两边同时漂移时测试仍通过。
 
+`integration/test_native_kernel.py` 中启动真实 CLI 或 `mcp-server` 的用例要求 macOS 或 Windows
+及已安装的内核和 SDK。其他平台仍运行协议、回执和状态恢复测试，跳过的用例不计入实机验收。
+
 测试集使用 pytest 作为执行内核，目录按 `ARCHITECTURE.md` 中的稳定责任所有者组织，marker
 只表达跨目录的风险门禁或环境要求。本文是测试归属、测试设施和执行方式的唯一长期说明。
 

@@ -321,6 +321,65 @@ async def test_native_compaction_records_only_one_confirmed_completion():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("stage", "expected"), [
+    ("initialize", "failed"),
+    ("rejected", "failed"),
+    ("thread_compact", "unknown"),
+    ("next_notification", "unknown"),
+    ("thread_read", "unknown"),
+    ("inProgress", "unknown"),
+    ("missing", "unknown"),
+    ("failed", "failed"),
+    ("completed", "completed"),
+    ("__aexit__", "completed"),
+])
+async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypatch, stage, expected):
+    sdk = pytest.importorskip("agent_runtime")
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    from agent_runtime.errors import (
+        InvalidParamsError,
+        TransportClosedError,
+    )
+
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    cwd = str(tmp_path)
+    ThreadBinding(tmp_path, cwd, "c", "s").resolve("thread")
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    monkeypatch.setattr(sdk, "AsyncAgentRuntimeClient", Mock(return_value=client))
+    item = api.ThreadItem.model_validate({
+        "id": "compact", "type": "contextCompaction", "startedAtMs": 10, "completedAtMs": 117,
+    })
+    previous = SimpleNamespace(id="previous", status=api.TurnStatus.completed, items=[item], error=None)
+    client.thread_resume.return_value.thread.turns = [previous]
+    client.next_notification.side_effect = [
+        SimpleNamespace(payload=api.ThreadStatusChangedNotification.model_validate({
+            "threadId": "thread", "status": {"type": status, "activeFlags": []},
+        })) for status in ("active", "idle")
+    ]
+    turns = [previous]
+    if stage != "missing":
+        status = api.TurnStatus(stage) if stage in {"failed", "inProgress"} else api.TurnStatus.completed
+        turns.append(SimpleNamespace(id="turn", status=status, items=[item], error=None))
+    client.thread_read.return_value.thread.turns = turns
+    if stage == "rejected":
+        client.thread_compact.side_effect = InvalidParamsError(-32602, "invalid thread")
+    elif stage in {"initialize", "thread_compact", "next_notification", "thread_read", "__aexit__"}:
+        getattr(client, stage).side_effect = TransportClosedError("closed")
+
+    events = [event async for event in NativeCompaction(runtime, cwd).stream(
+        cid="c", sid="s", pref_config={
+            "primary": {"enabled": True, "model": "local", "base_url": "http://127.0.0.1:9999/v1"},
+        },
+    )]
+    assert [event.status for event in events] == ["started", expected]
+    client.initialize.assert_awaited_once()
+    assert client.thread_compact.await_count == (0 if stage == "initialize" else 1)
+    if expected == "completed":
+        assert (events[-1].turn_id, events[-1].item_id, events[-1].latency_ms) == ("turn", "compact", 107)
+
+
+@pytest.mark.anyio
 async def test_unknown_receipt_does_not_resubmit(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
@@ -350,6 +409,12 @@ def test_javascript_nested_tools_respect_turn_catalog():
     }
 
 
+requires_desktop_cli = pytest.mark.skipif(
+    sys.platform not in {"darwin", "win32"}, reason="The desktop CLI requires macOS or Windows",
+)
+
+
+@requires_desktop_cli
 @pytest.mark.parametrize("javascript", [False, True])
 def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, javascript):
     runtime = NativeRuntime.discover(repository_root, tmp_path)
@@ -440,6 +505,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         assert commands and "credential-sentinel" not in repr(commands)
 
 
+@requires_desktop_cli
 @pytest.mark.anyio
 async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_root):
     runtime = NativeRuntime.discover(repository_root, tmp_path)
@@ -520,6 +586,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                     "primary": {"enabled": True, "base_url": endpoint, "model": "local-test", "route": "responses"},
                 })]
                 assert [event.status for event in events] == ["started", "completed"], events[-1].message
+                assert events[-1].turn_id and events[-1].item_id
                 sessions = NativeSessions(runtime, Mock(), lambda: cwd, Mock(), Mock())
                 request = ThreadDeletionRequest("test", ThreadDeletionTarget(cid, sid))
                 assert await sessions.delete(request) == await sessions.recover(request)

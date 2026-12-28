@@ -138,7 +138,7 @@ async def compact_conversation(
                     observe(
                         "compact.failed",
                         level="ERROR",
-                        reason=event.message or "remote_failed",
+                        reason=event.message or "kernel_failed",
                     )
                     break
 
@@ -193,7 +193,6 @@ async def compact_conversation(
         if result.outcome != "completed":
             message = (
                 "Context compaction cancelled before submission." if not attempted
-                else "Stopped waiting for context compaction; server continues." if observed is not None and observed.item_id
                 else "Stopped waiting for context compaction; outcome unknown."
             )
             stopped = replace(observed or CompactEvent(status="unknown"), status="unknown", message=message)

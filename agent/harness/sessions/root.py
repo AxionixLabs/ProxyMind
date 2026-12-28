@@ -454,8 +454,8 @@ class RootConversationSession:
         return metadata
 
     def record_compaction(self, event: CompactEvent) -> None:
-        """记录前台手动压缩的确认状态，内核返回前无需事件序号。"""
-        if (event.cid, event.sid) != (self.cid, self.sid) or event.turn_id or event.trigger != "manual":
+        """按会话和触发方式识别手动压缩，完成记录可携带内核轮次标识。"""
+        if (event.cid, event.sid) != (self.cid, self.sid) or event.trigger != "manual" or event.phase != "standalone":
             return
         self._manual_compaction_pending = event.status in {"started", "unknown"}
 
