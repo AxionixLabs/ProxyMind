@@ -32,7 +32,7 @@ python build.py
 
 本地进程通过 stdio 通信。可用 `EIDOS_HOME` 指定独立且持久的状态目录，默认使用客户端状态根下的 `kernel/`。
 没有客户端模型地址时可以在该目录的 `config.toml` 显式选择模型服务，使用 `AGENT_MODEL_KEY` 传递所需密钥。
-宿主直接运行的 Shell 等功能仍使用宿主沙箱。桌面自动化和工具服务保持独立安装。
+仅需隔离的宿主工作区命令按需创建沙箱客户端。桌面自动化和工具服务保持独立安装。
 
 ## 更换产品显示名
 
@@ -135,11 +135,8 @@ Server contract + protocol/schema + protocol/client
 `README.md` 和 `docs/` 只负责入口、解释与教学，不得反向定义 Architecture Truth。
 维护时需要保证系统架构、客户端架构、正式协议、实现与用户文档一致。
 
-审批与恢复的验证要覆盖实际交付边界：
-
-- 审批评审事件样本包含服务端持久事件信封，按正式字段集合校验，未声明字段仍须拒绝。
-- `command` 审批覆盖 `shell_command` 与 `exec_command` 两个正式执行入口；同一调用按命令动作匹配，命令、工作目录、shell、TTY 或权限变化仍须拒绝。
-- replay、gap 和传输重试期间正文上屏或关闭时补刷正文，保持恢复活动投影；追平后按当前正文状态交还活动区。
+审批与恢复验收需要覆盖实际交付边界。核对 SDK 审批回调的轮次及调用身份，确保未声明的动态工具被拒绝。
+取消后按回执确认内核终态，缺少确认时保留待核对状态。分别测试供应商有用量和无用量的退出摘要。
 
 ## 执行边界
 
@@ -147,8 +144,8 @@ Server contract + protocol/schema + protocol/client
 验收采用本机回环模型服务、隔离状态目录与实际 Eidos 进程。缺失 SDK 或原生程序造成的跳过不能视为实机通过。
 不需要配置远端执行服务。
 
-- `exec` 和交互会话共用统一模型轮次、工具生命周期和请求协议
-- `agent` 是订阅入口，负责 `/v1/agents/open`、`/v1/agents/ws`、恢复链路和远端任务映射
+- `exec`、交互会话与 stdio MCP 通过 Eidos SDK 提交轮次。普通执行和只读审查都不要求订阅服务。
+- 订阅适配器独立维护连接、任务映射和消息回执。
 - 本地工具服务是可选能力提供者，由 `--helix` 或 `/helix-link` 显式接入，不下沉到 `CompositeToolRuntime` 自动启动；`/helix-mode` 只选择工具过滤器
 - 工具过滤策略保留独立过滤模式，调用来源确定前不得复用为应用运行模式
 
@@ -156,7 +153,6 @@ Server contract + protocol/schema + protocol/client
 - 如果改了工具过滤逻辑，必须同步更新对应策略测试和工具说明
 - 如果改了 CLI 帮助或示例，也要确认 `README` 和 `docs/` 是否仍然对齐
 - 不要在文档里承诺未实现的 REPL 指令
-- 不要把 `agent` 写成 REPL 内部状态；它是独立 CLI 入口
 - 不要在 CLI、TUI、请求协议或会话状态中重新引入 `chat / fast / xtra`
 
 外接 MCP OAuth 按 [OAuth 验收指南](mcp-oauth-acceptance.md) 验证选定运行入口及系统凭据库，

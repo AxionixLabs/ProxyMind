@@ -291,8 +291,8 @@ class ProcessSessionManager(object):
 
     def __init__(
         self,
-        sandbox_client: SandboxClient | None = None,
         *,
+        sandbox_factory: typing.Callable[[], SandboxClient] | None = None,
         process_capability: ProcessCapability | None = None,
         interactive_process_capability: InteractiveProcessCapability | None = None,
         network_proxy: ManagedNetworkProxy | None = None,
@@ -311,11 +311,20 @@ class ProcessSessionManager(object):
         self._reaper_task: asyncio.Task[None] | None = None
         self._reaper_wakeup = asyncio.Event()
         self._closing = False
-        self._sandbox_client = sandbox_client
+        self._sandbox_factory = sandbox_factory
+        self._sandbox_client: SandboxClient | None = None
         self._process_capability = process_capability
         self._interactive_process_capability = interactive_process_capability
         self._network_proxy = network_proxy
         self._network_blocked_handler_factory = network_blocked_handler_factory
+
+    def _require_sandbox(self) -> SandboxClient:
+        """首次受限调用时创建工作区专属客户端，缺失时禁止降级执行。"""
+        if self._sandbox_client is None:
+            if self._sandbox_factory is None:
+                raise SandboxUnavailable("sandbox client is not configured")
+            self._sandbox_client = self._sandbox_factory()
+        return self._sandbox_client
 
     @property
     def change_revision(self) -> int:
@@ -483,8 +492,7 @@ class ProcessSessionManager(object):
                 handle = await self._process_capability.spawn(process_spec)
                 process = _CapabilityProcess(handle)
             elif spec.sandbox_mode in {"read-only", "workspace-read", "workspace-write"}:
-                if self._sandbox_client is None:
-                    raise SandboxUnavailable("sandbox client is not configured")
+                sandbox = self._require_sandbox()
                 spawn_kwargs: dict[str, typing.Any] = {
                     "argv": spec.args,
                     "cwd": spec.cwd,
@@ -496,7 +504,7 @@ class ProcessSessionManager(object):
                 }
                 if spec.additional_permissions is not None:
                     spawn_kwargs["additional_permissions"] = spec.additional_permissions
-                process = await self._sandbox_client.spawn(
+                process = await sandbox.spawn(
                     **spawn_kwargs,
                 )
             else:

@@ -59,11 +59,8 @@
 它声明的端口，不能复制生产状态机来计算期望结果。禁止新增 `support/`、`utils/`、`common/`
 等通用收纳模块；仓库路径通过根 `conftest.py` 的 pytest fixture 显式注入。
 
-Turn 场景使用调用方提供的固定 seed，并在失败信息中输出 seed 与完整 trace。Runtime trace 包含
-Turn/epoch、事件序号、cursor、输入 owner、lease、终态和执行门状态；Fake Server trace 包含命令
-请求身份、Turn、事件序号、输入 owner 和工具结果状态。Fake Server 不创建后台 task、socket 或
-进程；PTY 资源由 context manager 关闭。场景与 Fake 使用 event 或零延迟让步同步，真实 PTY、
-sidecar 和终端时序可以保留带明确截止时间的轮询。
+轮次场景使用调用方提供的固定 seed，失败时输出执行轨迹。内核集成测试使用隔离目录和回环模型服务。
+PTY 资源由上下文管理器关闭。场景优先使用事件同步，真实进程和终端时序允许带截止时间的轮询。
 
 OAuth CLI 的完整用例由 `integration/test_mcp_oauth_cli.py` 和
 `test_mcp_oauth_concurrency.py` 组合生产入口、授权适配器和凭据存储验证。
@@ -175,7 +172,7 @@ python -m pytest tests/integration/test_sandbox_console.py --import-mode=importl
 | 旧事件与终端展示 | `tests/integration/test_turn_fault_injection.py` | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py` |
 | 资源关闭                    | `tests/agent/harness/execution/test_execution_resources.py::test_execution_resources_close_owned_runtime_resources`   | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_terminal_modes_restore_after_render_failure`                  |
 | TUI frame 原子性            | `tests/frontends/tui/runtime/test_tui_frame_contract.py::test_typed_event_trace_satisfies_frame_contract`             | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_dynamic_layout_regions_do_not_overlap`                        |
-| 严格 wire 契约              | `tests/protocol/schema/test_stream_event_protocol.py::test_stream_event_rejects_removed_fields`                       | `tests/protocol/client/test_tool_requests.py::test_tool_result_rejects_noncanonical_envelopes`                                |
+| 轮次恢复与旧库升级 | `tests/agent/stores/runs/test_agent_run_store.py::test_upgrade_discards_request_cache_and_preserves_running_turn` | `tests/agent/harness/sessions/test_review_run_lifecycle.py::test_upgrade_preserves_review_identity_and_rolls_back_on_conflict` |
 
 ## 覆盖率与变异评估
 
@@ -189,7 +186,7 @@ python -m pytest -q --cov=agent --cov=protocol --cov=frontends --cov=infrastruct
 
 风险覆盖按上一节的 node id 和 `runtime_p0`、`runtime_fault`、`runtime_frame`、`runtime_stateful`
 证据判断，不把 marker 数量折算为百分比。定向 mutation 只考虑
-`protocol/schema/stream_events.py`、`agent/adapters/protocol/items.py`、
+`protocol/schema/stream_events.py`、`agent/adapters/protocol/native.py`、
 `agent/domain/approvals/rules.py` 和 `agent/stores/effects/journal.py`。mutation 工具暂不进入默认依赖
 或日常验证；先审阅 branch gap，再以单模块试点验证 survivor 是否对应真实风险缺口。
 

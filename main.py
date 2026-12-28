@@ -311,22 +311,26 @@ def create_workspace_coding(
         and not isinstance(application_layout, ApplicationLayout)
     ):
         raise TypeError("application_layout must be ApplicationLayout")
-    resolved_layout = application_layout or resolve_application_layout(
-        entry_file=Path(__file__),
-        argv0=Path(__file__).name,
-    )
-    sandbox_client = SandboxClient(
-        workspace_root=root,
-        executable=sandbox_executable_path(resolved_layout),
-        platform=resolved_layout.platform,
-    )
+
+    def create_host_sandbox() -> SandboxClient:
+        """仅在工作区工具首次请求受限进程时解析宿主沙箱。"""
+        layout = application_layout or resolve_application_layout(
+            entry_file=Path(__file__),
+            argv0=Path(__file__).name,
+        )
+        return SandboxClient(
+            workspace_root=root,
+            executable=sandbox_executable_path(layout),
+            platform=layout.platform,
+        )
+
     effective_network_proxy = network_proxy
     if effective_network_proxy is None and network_access == "restricted":
         effective_network_proxy = ManagedNetworkProxy(
             network_policy or StaticNetworkPolicy(),
         )
     process_sessions = ProcessSessionManager(
-        sandbox_client,
+        sandbox_factory=create_host_sandbox,
         process_capability=process_capability,
         interactive_process_capability=interactive_process_capability,
         network_proxy=effective_network_proxy,

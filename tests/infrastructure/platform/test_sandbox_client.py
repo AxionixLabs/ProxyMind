@@ -510,8 +510,9 @@ def test_native_coding_reuses_application_layout_for_sandbox_paths(tmp_path) -> 
     )
 
     try:
-        sandbox_client = coding._process_sessions._sandbox_client
-        assert sandbox_client is not None
+        assert coding._process_sessions._sandbox_client is None
+        sandbox_client = coding._process_sessions._require_sandbox()
+        assert coding._process_sessions._require_sandbox() is sandbox_client
         assert sandbox_client.executable == sandbox_executable_path(layout)
         assert sandbox_client.platform == layout.platform
     finally:
@@ -568,7 +569,7 @@ def test_composition_resolves_source_sandbox_layout_when_omitted(
     )
     expected = sandbox_executable_path(layout)
     try:
-        client = coding._process_sessions._sandbox_client
+        client = coding._process_sessions._require_sandbox()
         assert client is not None
         assert client.executable == expected
     finally:
@@ -732,7 +733,7 @@ async def test_sidecar_control_failures_return_stable_tool_reasons(
         ),
         process=process,
     )
-    manager = ProcessSessionManager(sandbox_client=client)
+    manager = ProcessSessionManager(sandbox_factory=lambda: client)
 
     manager.sessions[session.session_id] = session
     coding = WorkspaceCoding(root=tmp_path, process_sessions=manager)
@@ -792,7 +793,7 @@ async def test_process_session_manager_owns_byte_output_snapshot(tmp_path) -> No
         ),
         process=process,
     )
-    manager = ProcessSessionManager(sandbox_client=client)
+    manager = ProcessSessionManager(sandbox_factory=lambda: client)
     encoded = "中文\n".encode("utf-8")
 
     await manager._record_output(session, "stdout", encoded[:2])
@@ -844,7 +845,7 @@ async def test_exec_session_projects_inferred_sandbox_denial_after_prior_drain(
         ),
         process=process,
     )
-    manager = ProcessSessionManager(sandbox_client=client)
+    manager = ProcessSessionManager(sandbox_factory=lambda: client)
     manager.sessions[session.session_id] = session
     coding = WorkspaceCoding(root=tmp_path, process_sessions=manager)
     stderr = (
@@ -893,7 +894,7 @@ async def test_sandbox_spawn_failure_uses_shared_tool_mapping(
         application_layout=layout,
         network_access="enabled",
     )
-    client = coding._process_sessions._sandbox_client
+    client = coding._process_sessions._require_sandbox()
     assert client is not None
 
     async def fail_spawn(**_kwargs):
@@ -942,7 +943,7 @@ async def test_unknown_execution_error_is_not_sandbox_unavailable(
         application_layout=layout,
         network_access="enabled",
     )
-    client = coding._process_sessions._sandbox_client
+    client = coding._process_sessions._require_sandbox()
     assert client is not None
 
     async def fail_spawn(**_kwargs):
@@ -1406,7 +1407,7 @@ async def test_unknown_outcome_is_fail_closed_for_both_command_entries(
         application_layout=layout,
         network_access="enabled",
     )
-    client = coding._process_sessions._sandbox_client
+    client = coding._process_sessions._require_sandbox()
     assert client is not None
     spawn_count = [0]
 
