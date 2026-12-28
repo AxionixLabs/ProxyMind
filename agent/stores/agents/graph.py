@@ -24,6 +24,7 @@ from agent.ports.session_deletion import (
     LocalDeletionTarget,
     SessionDeletionConflict,
 )
+from agent.protocol.commands import persistent_preferences
 from agent.stores.sessions.retirement import (
     key_guard_sql,
     retire_keys,
@@ -566,7 +567,7 @@ def _record_payload(record: AgentGraphRecord) -> dict[str, typing.Any]:
                 "approvals_reviewer": thread.permissions.approvals_reviewer,
                 "network_access": thread.permissions.network_access,
             },
-            "pref_config": thread.config_snapshot(),
+            "pref_config": persistent_preferences(thread.config_snapshot()),
             "spawn_turn_id": thread.spawn_turn_id,
             "fork_turns": thread.fork_turns,
             "fork_context": {

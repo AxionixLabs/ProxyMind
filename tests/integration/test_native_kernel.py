@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import threading
 import tomllib
@@ -45,7 +46,10 @@ from agent.ports.session_deletion import (
     ThreadDeletionRequest,
     ThreadDeletionTarget,
 )
-from agent.protocol.commands import SteerTurnInput
+from agent.protocol.commands import (
+    SteerTurnInput,
+    SubmitTurnCommand,
+)
 from infrastructure.config.paths import STATE_HOME_ENV
 from metadata import const
 
@@ -209,6 +213,27 @@ def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path
         assert "AGENT_MODEL_KEY" not in config.env
 
 
+def test_durable_preferences_resolve_credentials_only_for_the_selected_profile(tmp_path):
+    sdk = pytest.importorskip("agent_runtime")
+    primary = {
+        "provider": "profile", "kind": "openai_compatible", "enabled": True,
+        "apikey": "credential-sentinel", "route": "chat_completions", "model": "local",
+        "base_url": "http://127.0.0.1:9876/v1",
+    }
+    preferences = {"primary": primary}
+    command = SubmitTurnCommand.create(message="test", pref_config=preferences)
+    assert "credential-sentinel" not in json.dumps(command.to_dict())
+    runtime = NativeRuntime(Path(sys.executable), tmp_path, lambda: preferences)
+    snapshot = command.pref_config_value()
+    with sdk.ReceiptStore() as store:
+        config = runtime.configure(str(tmp_path), snapshot, store)
+        assert config.env["AGENT_MODEL_KEY"] == "credential-sentinel"
+        for field, changed in (("provider", "other"), ("base_url", "http://127.0.0.1:1234/v1")):
+            other = {"primary": {**snapshot["primary"], field: changed}}
+            config = runtime.configure(str(tmp_path), other, store)
+            assert "AGENT_MODEL_KEY" not in config.env
+
+
 def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
@@ -246,6 +271,65 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
     client.turn_start.assert_not_awaited()
     client.reconcile_turn.assert_awaited_once_with("tid", "key")
     sink.finish.assert_awaited_once_with(None)
+
+
+def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root):
+    runtime = NativeRuntime.discover(repository_root, tmp_path)
+    if not runtime.binary.is_file():
+        pytest.skip("Requires the native host binary")
+    pytest.importorskip("agent_runtime")
+    observed = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            observed.append((self.path, self.headers.get("Authorization"), body["model"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for delta, reason in (({"role": "assistant", "content": "local-chat-ok"}, None), ({}, "stop")):
+                chunk = {
+                    "id": "chatcmpl-local", "object": "chat.completion.chunk", "created": 1, "model": body["model"],
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": reason}],
+                }
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        endpoint = f"http://127.0.0.1:{model.server_port}/v1"
+        (tmp_path / "config.toml").write_text(
+            'model_provider = "profile"\n[model_providers.profile]\nkind = "openai_compatible"\n'
+            'model = "original"\nroute = "chat_completions"\napi_key = "credential-sentinel"\n'
+            f'base_url = "{endpoint}"\n', encoding="utf-8",
+        )
+        env = {k: v for k, v in os.environ.items() if k.upper() in {
+            "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
+        }}
+        env.update({
+            "HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
+            f"{const.APP_NAME.upper()}_HOME": str(tmp_path), STATE_HOME_ENV: str(tmp_path),
+            "EIDOS_HOME": str(tmp_path / "kernel"), "EIDOS_SERVER_BIN": str(runtime.binary),
+        })
+        thread = threading.Thread(target=model.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = subprocess.run(
+                [sys.executable, str(repository_root / "main.py"), "exec", "--model", "override", "--json", "hello"],
+                cwd=tmp_path, env=env, capture_output=True, timeout=45,
+            )
+        finally:
+            model.shutdown()
+            thread.join()
+    assert result.returncode == 0, (result.stdout[-400:], result.stderr[-400:])
+    assert observed == [("/v1/chat/completions", "Bearer credential-sentinel", "override")]
+    assert b"local-chat-ok" in result.stdout
+    assert b"credential-sentinel" not in result.stdout + result.stderr
+    databases = list(tmp_path.rglob("runtime.db"))
+    assert databases
+    for path in databases:
+        with sqlite3.connect(path) as db:
+            commands = db.execute("SELECT command_json FROM run_snapshots").fetchall()
+        assert commands and "credential-sentinel" not in repr(commands)
 
 
 @pytest.mark.anyio

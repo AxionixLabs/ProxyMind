@@ -86,6 +86,18 @@ def _checkpoint(
     )
 
 
+def test_graph_store_keeps_credentials_out_of_checkpoints(tmp_path):
+    path = tmp_path / "graph.db"
+    store = AgentGraphStore(path)
+    checkpoint = _checkpoint(1)
+    record = checkpoint.records[0]
+    thread = replace(record.thread, pref_config={"primary": {"model": "test", "apikey": "credential-sentinel"}})
+    assert store.save(replace(checkpoint, records=(replace(record, thread=thread),)))
+    restored = store.load(checkpoint.root_session_id)
+    assert restored.records[0].thread.config_snapshot() == {"primary": {"model": "test"}}
+    assert b"credential-sentinel" not in path.read_bytes()
+
+
 def test_graph_store_round_trips_latest_checkpoint(tmp_path) -> None:
     store = AgentGraphStore(tmp_path / "agents.db")
     latest = _checkpoint(2)

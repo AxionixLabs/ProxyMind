@@ -165,7 +165,7 @@ async def compact_conversation(
             else:
                 unknown = replace(
                     observed or CompactEvent(status="unknown"), status="unknown",
-                    message="Lost contact with context compaction; remote outcome unknown.",
+                    message="Lost contact with context compaction; outcome unknown.",
                 )
                 result = replace(result, outcome="unknown", message=unknown.message, summary=unknown.message, event=unknown)
                 observe(
@@ -194,7 +194,7 @@ async def compact_conversation(
             message = (
                 "Context compaction cancelled before submission." if not attempted
                 else "Stopped waiting for context compaction; server continues." if observed is not None and observed.item_id
-                else "Stopped waiting for context compaction; remote outcome unknown."
+                else "Stopped waiting for context compaction; outcome unknown."
             )
             stopped = replace(observed or CompactEvent(status="unknown"), status="unknown", message=message)
             result = replace(result, outcome="unknown", message=message, summary=message, event=stopped)
@@ -212,8 +212,8 @@ async def compact_conversation(
         )
         result = CompactResult(
             outcome="unknown" if attempted else "failed",
-            message="Context compaction observation failed; remote outcome unknown." if attempted else f"Context compaction failed{detail}",
-            summary="Context compaction observation failed; remote outcome unknown." if attempted else f"Context compaction failed{detail}",
+            message="Context compaction observation failed; outcome unknown." if attempted else f"Context compaction failed{detail}",
+            summary="Context compaction observation failed; outcome unknown." if attempted else f"Context compaction failed{detail}",
             transcript_path=transcript_path,
             trigger=trigger,
             trigger_source=trigger_source,

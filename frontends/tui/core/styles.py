@@ -742,7 +742,7 @@ def exit_summary_fragments(snapshot: SessionExitSnapshot) -> tuple[tuple[str, st
             notice(text)
 
     if not snapshot.remote_stop_confirmed and snapshot.disposition != "deleted":
-        notice("Remote work may still be running.")
+        notice("Work may still be running.")
     if snapshot.disposition == "recoverable":
         notice("To continue this session, run:", f"{const.APP_NAME} resume {snapshot.sid}")
     elif snapshot.disposition == "archived":

@@ -17,6 +17,7 @@ from agent.protocol import (
     ReviewStreamRequest,
     SubmitReviewCommand,
 )
+from agent.protocol.commands import persistent_preferences
 from agent.protocol.json_value import JsonValue as FrozenJsonValue
 from protocol.client.payload import request_llm_conf
 from protocol.schema.json_value import (
@@ -60,7 +61,7 @@ def create_review_command(
         target=target,
         workspace=workspace,
         execution=ReviewExecutionOptions(
-            llm_conf=request_llm_conf(dict(pref_config)),
+            llm_conf=request_llm_conf(persistent_preferences(pref_config)),
             tools=tools,
             metadata={"cid": cid, "sid": sid},
         ),

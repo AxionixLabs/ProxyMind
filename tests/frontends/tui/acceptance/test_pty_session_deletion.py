@@ -284,7 +284,7 @@ def test_native_exit_uses_actual_lifecycle_outcome(deletion_case, mode):
         raw = terminal.session.output_text()
         if mode == "unconfirmed":
             assert raw.count("Token usage so far:") == 1
-            assert "Remote work may still be running." in raw
+            assert "Work may still be running." in raw
             assert published.RESUME in raw
         else:
             assert "Token usage" not in raw

@@ -380,7 +380,8 @@ class ApplicationHost:
         )
         root = application_layout.root if application_layout else Path(__file__).resolve().parent
         self.local_sessions = NativeSessions(
-            NativeRuntime.discover(root, state_home()), history, lambda: self.history_workspace,
+            NativeRuntime.discover(root, state_home(), active_preferences=self.settings.preference_config),
+            history, lambda: self.history_workspace,
             transcripts.writer, transcripts.path_for_session,
         )
         self.conversation = RootConversationSession(

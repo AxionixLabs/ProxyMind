@@ -230,6 +230,19 @@ class ConversationForkReceipt:
     prompt: ForkPrompt | None = None
 
 
+def persistent_preferences(
+    preferences: Mapping[str, ThawedJsonValue],
+) -> dict[str, ThawedJsonValue]:
+    """保留模型选择和上下文参数，持久命令及子任务快照不携带供应商密钥。"""
+    snapshot = dict(preferences)
+    primary = snapshot.get("primary")
+    if isinstance(primary, Mapping):
+        snapshot["primary"] = {
+            key: value for key, value in primary.items() if key not in {"apikey", "api_key"}
+        }
+    return snapshot
+
+
 @dataclass(frozen=True, slots=True)
 class SubmitTurnCommand:
     """描述一次本地主动 Turn 提交及其稳定幂等身份。"""
@@ -361,7 +374,7 @@ class SubmitTurnCommand:
             message=message,
             attachments=tuple(attachments),
             environment_snapshot=environment_snapshot,
-            pref_config=pref_config,
+            pref_config=persistent_preferences(pref_config) if pref_config is not None else None,
             extras=extras,
             idempotency_key=idempotency_key or resolved_command_id,
             causation_id=causation_id,

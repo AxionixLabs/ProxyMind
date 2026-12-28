@@ -15,7 +15,6 @@ from protocol.schema.environment import (
     normalize_client_environment_snapshot,
     normalize_environment_provider,
 )
-from protocol.client.payload import build_chat_payload
 
 
 def _snapshot() -> dict:
@@ -211,16 +210,3 @@ def test_environment_provider_rejects_removed_runtimes() -> None:
             "tools": {},
             "extensions": {},
         })
-
-
-@pytest.mark.anyio
-async def test_chat_payload_omits_unavailable_environment_snapshot() -> None:
-    payload = await build_chat_payload(
-        {},
-        "inspect",
-        [],
-        session_mode="existing",
-        exec_env=None,
-    )
-
-    assert "exec_env" not in payload

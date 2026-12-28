@@ -28,9 +28,13 @@ class NativeRuntime:
 
     binary: Path
     home: Path
+    active_preferences: typing.Callable[[], typing.Mapping[str, ThawedJsonValue]] | None = None
 
     @classmethod
-    def discover(cls, root: Path, state: Path) -> NativeRuntime:
+    def discover(
+        cls, root: Path, state: Path, *,
+        active_preferences: typing.Callable[[], typing.Mapping[str, ThawedJsonValue]] | None = None,
+    ) -> NativeRuntime:
         """优先使用显式路径，其次使用安装包内核和开发环境程序。"""
         platform = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
         name = "eidos-server.exe" if sys.platform == "win32" else "eidos-server"
@@ -41,7 +45,8 @@ class NativeRuntime:
         binary = Path(configured) if configured else bundled
         if not configured and not bundled.is_file():
             binary = Path(shutil.which(name) or bundled)
-        return cls(binary, Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve())
+        home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
+        return cls(binary, home, active_preferences)
 
     def configure(
         self,
@@ -105,8 +110,16 @@ class NativeRuntime:
                     overrides.append(prefix + f"models={{ {slug} = {{ context_window = {window} }} }}")
                 if "model_auto_compact_token_limit" in limits:
                     overrides.append(f"model_auto_compact_token_limit={limits['model_auto_compact_token_limit']}")
-                if primary.get("apikey"):
-                    env["AGENT_MODEL_KEY"] = str(primary["apikey"])
+                key = primary.get("apikey")
+                if not key and provider and self.active_preferences is not None:
+                    current = self.active_preferences().get("primary")
+                    if isinstance(current, dict) and current.get("enabled") and all(
+                        current.get(field) == primary.get(field)
+                        for field in ("provider", "kind", "route", "base_url")
+                    ):
+                        key = current.get("apikey")
+                if isinstance(key, str) and key:
+                    env["AGENT_MODEL_KEY"] = key
                     overrides.append(prefix + 'env_key="AGENT_MODEL_KEY"')
             elif primary.get("apikey"):
                 raise ValueError(f"请在客户端 config.toml 的 {section} 中填写密钥对应的模型服务地址 base_url")

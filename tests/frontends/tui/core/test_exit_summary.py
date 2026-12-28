@@ -74,7 +74,7 @@ def test_unavailable_sessions_keep_usage_and_applicable_guidance(disposition, en
 def test_unconfirmed_remote_stop_uses_observed_usage_label():
     rendered = text(replace(snapshot(), remote_stop_confirmed=False))
     assert rendered.startswith("■ Token usage so far: total=2,701")
-    assert "■ Remote work may still be running.\n■ To continue this session, run:" in rendered
+    assert "■ Work may still be running.\n■ To continue this session, run:" in rendered
 
 
 def test_deleted_session_without_usage_is_silent():

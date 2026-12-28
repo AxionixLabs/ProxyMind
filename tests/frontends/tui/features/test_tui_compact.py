@@ -230,10 +230,10 @@ async def test_compact_empty_stream_finishes_unknown_activity_status(monkeypatch
 
     final = snapshots[0]()
     assert final.done is True
-    assert final.message == "Lost contact with context compaction; remote outcome unknown."
+    assert final.message == "Lost contact with context compaction; outcome unknown."
     status = next(view for view in host.views if view.type == "tui.compact.status")
     assert status.renderable.plain_text == (
-        "• Lost contact with context compaction; remote outcome unknown."
+        "• Lost contact with context compaction; outcome unknown."
     )
 
 
@@ -371,7 +371,7 @@ async def test_compact_cancellation_clears_animation_without_failure(
         view for view in host.views
         if view.type == "tui.compact.status"
     )
-    assert interrupted.renderable.plain_text == "• Stopped waiting for context compaction; remote outcome unknown."
+    assert interrupted.renderable.plain_text == "• Stopped waiting for context compaction; outcome unknown."
 
 
 def test_fork_interruption_uses_the_shared_neutral_prefix() -> None:

@@ -94,12 +94,13 @@ def test_create_review_command_projects_only_wire_llm_fields_and_tools() -> None
     )
 
     execution = command.request.to_dict()["execution"]
+    assert "test-key" not in repr(command.to_dict())
     assert execution["llm_conf"] == {
         "primary": {
             "provider": "openai_compatible",
             "route": "responses",
             "model": "gpt-test",
-            "apikey": "test-key",
+            "apikey": "",
             "base_url": "https://example.test/v1",
             "reasoning_effort": "xhigh",
         },
