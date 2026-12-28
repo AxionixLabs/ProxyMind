@@ -114,14 +114,14 @@ class TerminalReplyConfig:
 
     foreground: str | None = "rgb:eeee/eeee/eeee"
     background: str | None = "rgb:1111/1111/1111"
-    cursor_row: int = 1
-    cursor_column: int = 1
+    cursor_row: int | None = None
+    cursor_column: int | None = None
     keyboard_flags: int | None = 7
     primary_device_attributes: str | None = "64;1;2"
     max_query_bytes: int = _DEFAULT_MAX_QUERY_BYTES
 
     def __post_init__(self) -> None:
-        if self.cursor_row <= 0 or self.cursor_column <= 0:
+        if any(value is not None and value <= 0 for value in (self.cursor_row, self.cursor_column)):
             raise ValueError("terminal cursor response must be one-based")
         if self.max_query_bytes < 16:
             raise ValueError("terminal query byte budget must be at least 16")
@@ -251,9 +251,10 @@ class TerminalQueryResponder:
         """返回当前保留的未完成控制序列字节数。"""
         return max(len(self._pending), len(self._mode_pending))
 
-    def feed(self, data: bytes) -> TerminalProtocolBatch:
+    def feed(self, data: bytes, *, cursor_reports: tuple[bytes, ...] = ()) -> TerminalProtocolBatch:
         """消费新增输出并返回完整查询与模式事件。"""
         self._pending.extend(data)
+        reports = iter(cursor_reports)
         query_events: list[TerminalQueryEvent] = []
         while self._pending:
             match = self._next_match()
@@ -264,7 +265,14 @@ class TerminalQueryResponder:
                 break
             start, pattern, query = match
             del self._pending[:start + len(pattern)]
-            query_events.append(TerminalQueryEvent(query, self._response(query)))
+            response = self._response(query)
+            if (
+                query is TerminalQuery.CURSOR_POSITION
+                and self._config.cursor_row is None
+                and self._config.cursor_column is None
+            ):
+                response = next(reports, response)
+            query_events.append(TerminalQueryEvent(query, response))
         return TerminalProtocolBatch(
             queries=tuple(query_events),
             modes=self._feed_modes(data),
@@ -284,8 +292,8 @@ class TerminalQueryResponder:
     def _response(self, query: TerminalQuery) -> bytes | None:
         if query is TerminalQuery.CURSOR_POSITION:
             return (
-                f"\x1b[{self._config.cursor_row};"
-                f"{self._config.cursor_column}R"
+                f"\x1b[{self._config.cursor_row or 1};"
+                f"{self._config.cursor_column or 1}R"
             ).encode("ascii")
         if query is TerminalQuery.DEFAULT_FOREGROUND:
             return self._osc_response(10, self._config.foreground)
@@ -342,6 +350,18 @@ class TerminalQueryResponder:
         return f"\x1b]{slot};{value}\x1b\\".encode("ascii")
 
 
+class _ReportingScreen(pyte.HistoryScreen):
+    """在解析查询的瞬间记录光标位置，同批后续重绘不能改变响应。"""
+
+    def __init__(self, columns: int, lines: int, history: int) -> None:
+        self.cursor_reports: list[bytes] = []
+        super().__init__(columns, lines, history=history)
+
+    def write_process_input(self, data: str) -> None:
+        if data.endswith("R"):
+            self.cursor_reports.append(data.encode("ascii"))
+
+
 class TerminalScreen:
     """把真实 PTY 输出投影为可等待、可检查的 VT Screen。"""
 
@@ -351,15 +371,15 @@ class TerminalScreen:
         self._condition = threading.Condition(threading.RLock())
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._pending_keyboard_restore = b""
-        self._screen = pyte.HistoryScreen(
+        self._screen = _ReportingScreen(
             size.columns,
             size.rows,
             history=history,
         )
         self._stream = pyte.Stream(self._screen, strict=False)
 
-    def feed(self, data: bytes) -> None:
-        """增量解析原始 UTF-8 与 VT 控制序列。"""
+    def feed(self, data: bytes) -> tuple[bytes, ...]:
+        """增量解析 UTF-8 与 VT 控制序列，按顺序返回本批光标响应。"""
         with self._condition:
             # pyte 不识别 Kitty 的 CSI < u，会把末尾 u 误写入画布；原始字节及模式记录仍保留。
             restore = b"\x1b[<u"
@@ -368,8 +388,10 @@ class TerminalScreen:
                              if pending.endswith(restore[:size])), 0)
             self._pending_keyboard_restore = pending[-retained:] if retained else b""
             text = self._decoder.decode(pending[:-retained] if retained else pending)
+            self._screen.cursor_reports.clear()
             self._stream.feed(text)
             self._condition.notify_all()
+            return tuple(self._screen.cursor_reports)
 
     def resize(self, size: TerminalSize) -> None:
         """让 Screen oracle 与原生终端使用相同行列。"""
@@ -672,9 +694,9 @@ class TerminalHarness:
                 chunk = output[offset:]
                 offset = len(output)
                 if chunk:
-                    self.screen.feed(chunk)
+                    reports = self.screen.feed(chunk)
                     with self._condition:
-                        batch = self._responder.feed(chunk)
+                        batch = self._responder.feed(chunk, cursor_reports=reports)
                     for event in batch.queries:
                         if event.response is not None and not self._closing.is_set():
                             try:

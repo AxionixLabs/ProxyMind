@@ -65,6 +65,16 @@ def test_terminal_environment_can_declare_windows_terminal() -> None:
     assert environment["WT_SESSION"] == "pty-session"
 
 
+def test_cursor_queries_follow_output_even_when_split_or_batched() -> None:
+    screen = TerminalScreen(TerminalSize(rows=8, columns=40))
+    responder = TerminalQueryResponder(TerminalReplyConfig())
+    replies = []
+    for chunk in (b"abc\r\n\x1b[", b"6nzz\x1b[6n\r\n"):
+        batch = responder.feed(chunk, cursor_reports=screen.feed(chunk))
+        replies.extend(event.response for event in batch.queries)
+    assert replies == [b"\x1b[2;1R", b"\x1b[2;3R"]
+
+
 def test_query_responder_bounds_partial_and_unknown_sequences() -> None:
     """验证截断、超长和未知序列不会形成无界缓存。"""
     config = TerminalReplyConfig(max_query_bytes=64)

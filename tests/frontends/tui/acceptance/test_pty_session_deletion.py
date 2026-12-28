@@ -226,7 +226,15 @@ def test_native_delete_menu_cancel_confirm_and_scope(deletion_case, columns, row
         if columns == 80 and not no_color:
             terminal.resize(TerminalSize(rows=18, columns=36))
             terminal.write_user(b"\x1b[D")
-            wait_for(lambda: "ads will also be deleted." in terminal.screen.snapshot().visible_text)
+            def narrow_warning_visible() -> bool:
+                lines = terminal.screen.snapshot().visible_lines
+                warning = "Cannot be undone. Subagent threads will also be deleted."
+                return any(
+                    first.strip() + second.strip() == warning
+                    for first, second in zip(lines, lines[1:])
+                )
+
+            wait_for(narrow_warning_visible)
             terminal.wait_for_screen_text("› 2. Yes, delete and exit")
             terminal.save_failure_artifacts(directory / "resized-narrow")
             terminal.resize(TerminalSize(rows=28, columns=80))
