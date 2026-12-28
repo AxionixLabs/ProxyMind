@@ -40,6 +40,7 @@ __all__ = (
     "JS_REPL_RESET_TOOL",
     "JS_REPL_TOOL",
     "JS_REPL_TOOL_NAMES",
+    "NESTED_PROCESS_TOOLS",
     "javascript_tools",
 )
 

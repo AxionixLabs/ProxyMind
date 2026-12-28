@@ -24,10 +24,13 @@ from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
     Payload,
     host_tools,
+    javascript_catalog,
 )
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.adapters.protocol.turn_setup import prepare_stream_turn
+from agent.application.tools.execution import ToolExecutionAdapter
+from agent.application.tools.javascript import JS_REPL_TOOL_NAMES
 from agent.application.turns.compact_result import CompactEvent
 from agent.application.turns.execution import (
     TurnExecution,
@@ -54,8 +57,11 @@ from agent.harness.execution.turn_continuation import (
     MAX_STOP_CONTINUATIONS,
     turn_continuation_count,
 )
+from agent.harness.hooks.tool_lifecycle import ToolCallCoordinator
 from agent.harness.hooks.turn_lifecycle import TurnHookEvents
+from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports import (
+    EffectJournalFactory,
     McpSessionPort,
     OutputSession,
     OutputSessionFactory,
@@ -347,6 +353,8 @@ class NativeKernel:
     review: bool = False
     sessions: NativeSessions | None = None
     child_output: OutputSessionFactory | None = None
+    tool_execution: ToolExecutionAdapter | None = None
+    effect_journal: EffectJournalFactory | None = None
 
     async def __call__(
         self, session: McpSessionPort, pref_config: Payload, tools: list[Payload], *,
@@ -396,7 +404,22 @@ class NativeKernel:
                     execution, message=decision.message,
                     additional_context=(*execution.additional_context, *decision.additional_context),
                 )
-                callbacks = HostCallbacks(ctx, session, {} if self.review else host_tools(tools), preferences, self.elicitation)
+                exported = {} if self.review else host_tools(tools)
+                callbacks = HostCallbacks(ctx, session, exported, preferences, self.elicitation)
+                if JS_REPL_TOOL_NAMES.intersection(exported):
+                    if session is None or self.tool_execution is None or self.effect_journal is None:
+                        raise RuntimeError("缺少本轮脚本工具执行端口")
+                    # 顶层工具转录由内核事件统一生成，避免 Hook 再记一次。
+                    coordinator = ToolCallCoordinator(
+                        prepared.hook_scope,
+                        command_sessions=ctx.session_context.command_hook_sessions if ctx.session_context else None,
+                    )
+                    callbacks.javascript = ClientToolCallRunner(
+                        session=session, output_control=output.control, presentation=output.presentation,
+                        tools=javascript_catalog(tools, exported), pref_config=preferences,
+                        tool_call_coordinator=coordinator, tool_execution=self.tool_execution,
+                        activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),
+                    )
                 skills = _skill_context(prepared.skills)
                 result = await self._execute(
                     replace(execution, additional_context=(*execution.additional_context, *skills)), callbacks, sink,

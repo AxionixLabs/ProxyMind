@@ -115,6 +115,8 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
     )
     kwargs = run_review_turn.await_args.kwargs
     assert kwargs["kernel"].review
+    assert kwargs["kernel"].tool_execution is None
+    assert kwargs["kernel"].effect_journal is None
     assert kwargs["kernel"].runtime is controller.local_sessions.runtime
     assert kwargs["permissions"].sandbox_mode == "read-only"
     assert kwargs["permissions"].approval_policy == "never"

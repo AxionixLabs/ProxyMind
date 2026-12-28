@@ -604,6 +604,10 @@ JavaScript REPL 是本地执行能力，稳定工具名为 `js_repl` 和 `js_rep
 参数、授权和结果投影；Harness 负责会话生命周期；`infrastructure.sidecars.javascript` 负责
 进程、私有 IPC 和固化资产；`sidecars/js_repl` 只保存随产品发布的运行时文件。
 
+仅当本轮目录包含启用的内置脚本工具时，宿主才向 Eidos 注册脚本回调。外部工具不能占用
+脚本工具名。脚本的嵌套调用限于本轮已导出的扩展、受策略保护的进程操作和图片读取。
+顶层工具的开始与终态由 Eidos 事件生成，回调只交付工具结果和 Hook 反馈。
+
 Sidecar 必须满足：
 
 - 执行端口与会话生命周期端口分离，由组合根注入；

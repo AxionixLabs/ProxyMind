@@ -142,6 +142,8 @@ class BoundRootTurnRunner:
             kernel=NativeKernel(
                 controller.local_sessions.runtime, controller.conversation.history, controller.elicitation,
                 review=native_review,
+                tool_execution=None if native_review else controller.runtime_services.tool_execution,
+                effect_journal=None if native_review else controller.runtime_services.create_effect_journal,
                 sessions=controller.local_sessions,
             ),
             approval_coordinator=controller.approval_coordinator,

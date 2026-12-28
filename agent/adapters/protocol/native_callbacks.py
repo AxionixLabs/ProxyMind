@@ -5,12 +5,22 @@ import typing
 from dataclasses import dataclass
 
 from agent.application.approvals.mcp import authorize_mcp_tool_call
-from agent.application.turns.context import TurnContext
+from agent.application.tools.catalog import meta_for_tool
+from agent.application.tools.javascript import (
+    JS_REPL_TOOL_NAMES,
+    NESTED_PROCESS_TOOLS,
+)
+from agent.application.tools.media import VIEW_IMAGE_TOOL
+from agent.application.turns.context import (
+    ToolInvocation,
+    TurnContext,
+)
 from agent.domain.mcp_elicitation import (
     ElicitationField,
     ElicitationRequest,
     McpInvocation,
 )
+from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports import McpSessionPort
 from agent.ports.approval_core import ApprovalActionCoordinatorPort
 from agent.ports.mcp_elicitation import McpElicitationHandler
@@ -20,18 +30,39 @@ Payload = dict[str, ThawedJsonValue]
 
 
 def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
-    """仅导出宿主提供的桌面、可选服务和外部工具，命令与文件操作由内核执行。"""
+    """导出桌面、脚本和外部工具，顶层命令与文件操作由内核执行。"""
     result: dict[str, Payload] = {}
     for tool in tools:
         name, schema, meta = tool.get("name"), tool.get("inputSchema"), tool.get("meta")
         if not isinstance(name, str) or not name or not isinstance(schema, dict):
             continue
-        if name != "computer" and not (isinstance(meta, dict) and (meta.get("external") or meta.get("service"))):
+        if name in JS_REPL_TOOL_NAMES:
+            if (
+                not isinstance(meta, dict) or meta.get("client_builtin") is not True
+                or meta.get("external") or meta.get("service")
+            ):
+                continue
+        elif name != "computer" and not (isinstance(meta, dict) and (meta.get("external") or meta.get("service"))):
             continue
         if name in result:
             raise ValueError(f"重复的宿主工具 {name}")
         result[name] = {"type": "function", "name": name, "description": str(tool.get("description") or name), "inputSchema": schema}
     return result
+
+
+def javascript_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Payload]:
+    """脚本可调用本轮宿主扩展及受本地策略保护的进程和图片读取工具。"""
+    allowed: list[Payload] = []
+    for tool in tools:
+        name, meta = tool.get("name"), tool.get("meta")
+        if not isinstance(name, str):
+            continue
+        if name in exported or (
+            (name in NESTED_PROCESS_TOOLS or name == VIEW_IMAGE_TOOL)
+            and isinstance(meta, dict) and meta.get("client_builtin") is True and not meta.get("external")
+        ):
+            allowed.append(tool)
+    return allowed
 
 
 @dataclass(slots=True)
@@ -43,6 +74,7 @@ class HostCallbacks:
     tools: dict[str, Payload]
     preferences: Payload
     elicitation: McpElicitationHandler | None
+    javascript: ClientToolCallRunner | None = None
 
     async def answer(self, method: str, params: Payload) -> Payload:
         """在当前事件循环等待工具、用户输入和最小范围的一次性审批。"""
@@ -113,6 +145,23 @@ class HostCallbacks:
             return denied
         if not isinstance(name, str) or name not in self.tools or not isinstance(args, dict) or not isinstance(call, str) or not call:
             return denied
+        if name in JS_REPL_TOOL_NAMES:
+            if self.javascript is None:
+                return denied
+            invocation = ToolInvocation(
+                turn=self.context, call_id=call, name=name, arguments=args,
+                meta=meta_for_tool(self.javascript.tools, name),
+            )
+            outcome = await self.javascript.execute(invocation, use_coding_trace=True, display=False)
+            result_text = "\n".join((outcome.result.text, *outcome.additional_context))
+            content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
+            attachments = outcome.result.fields.get("attachments")
+            if isinstance(attachments, list):
+                for attachment in attachments:
+                    url = attachment.get("data_url") if isinstance(attachment, dict) else None
+                    if isinstance(url, str) and url.lower().startswith("data:image/") and ";base64," in url:
+                        content.append({"type": "inputImage", "imageUrl": url})
+            return {"success": outcome.result.ok, "contentItems": content}
         descriptor = self.session.mcp_approval_descriptor(name, args)
         if descriptor is not None:
             coordinator = self.context.approval_coordinator

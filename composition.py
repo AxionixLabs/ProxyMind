@@ -417,6 +417,8 @@ class ApplicationHost:
             NativeKernel(
                 self.local_sessions.runtime, history, self.elicitation,
                 sessions=self.local_sessions, child_output=subagent_session_factory,
+                tool_execution=runtime_services.tool_execution,
+                effect_journal=runtime_services.create_effect_journal,
             )
         )
         self.subagent_turn_runner = TurnRunner(self.execution)

@@ -37,6 +37,7 @@ from agent.adapters.protocol.native import (
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
     host_tools,
+    javascript_catalog,
 )
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
@@ -167,6 +168,8 @@ def test_native_thread_binding_never_replaces_or_crosses_workspaces(tmp_path):
 async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     tools = host_tools([
         {"name": "exec_command", "inputSchema": {}},
+        {"name": "js_repl", "inputSchema": {}, "meta": {"external": True}},
+        {"name": "js_repl_reset", "inputSchema": {}, "meta": {"service": True}},
         {"name": "computer", "inputSchema": {}},
         {"name": "lookup", "inputSchema": {}, "meta": {"service": True}},
     ])
@@ -335,12 +338,27 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
     sink.finish.assert_awaited_once_with(None)
 
 
-def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root):
+def test_javascript_nested_tools_respect_turn_catalog():
+    catalog = [
+        {"name": name, "meta": {"client_builtin": True}, "inputSchema": {}}
+        for name in ("js_repl", "js_repl_reset", "apply_patch", "shell_command", "request_permissions", "computer")
+    ]
+    exported = host_tools(catalog)
+    assert set(exported) == {"js_repl", "js_repl_reset", "computer"}
+    assert {tool["name"] for tool in javascript_catalog(catalog, exported)} == {
+        "js_repl", "js_repl_reset", "computer", "shell_command",
+    }
+
+
+@pytest.mark.parametrize("javascript", [False, True])
+def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, javascript):
     runtime = NativeRuntime.discover(repository_root, tmp_path)
     if not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
     pytest.importorskip("agent_runtime")
     observed = []
+    catalogs = []
+    outputs = []
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -349,7 +367,24 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            for delta, reason in (({"role": "assistant", "content": "local-chat-ok"}, None), ({}, "stop")):
+            names = {tool.get("function", {}).get("name") for tool in body.get("tools", [])}
+            catalogs.append(names)
+            outputs.extend(str(message.get("content")) for message in body["messages"] if message["role"] == "tool")
+            response = {"role": "assistant", "content": "local-chat-ok"}
+            stop = "stop"
+            if javascript and len(observed) == 1 and "js_repl" in names:
+                code = (
+                    'const nested = await host.tool("shell_command", {command: "echo nested-ok"});'
+                    'console.log(123 * 456, nested.data.stdout, nested.data.execution_backend);'
+                    'try { await host.tool("shell_command", {command: "echo denied > forbidden.txt"}); }'
+                    'catch { console.log("write-blocked"); }'
+                )
+                response = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "call_js", "type": "function",
+                    "function": {"name": "js_repl", "arguments": json.dumps({"code": code})},
+                }]}
+                stop = "tool_calls"
+            for delta, reason in ((response, None), ({}, stop)):
                 chunk = {
                     "id": "chatcmpl-local", "object": "chat.completion.chunk", "created": 1, "model": body["model"],
                     "choices": [{"index": 0, "delta": delta, "finish_reason": reason}],
@@ -360,7 +395,9 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
         endpoint = f"http://127.0.0.1:{model.server_port}/v1"
         (tmp_path / "config.toml").write_text(
-            'model_provider = "profile"\n[model_providers.profile]\nkind = "openai_compatible"\n'
+            'sandbox_mode = "read-only"\napproval_policy = "never"\n'
+            f'model_provider = "profile"\n[features]\njs_repl = {str(javascript).lower()}\n'
+            '[model_providers.profile]\nkind = "openai_compatible"\n'
             'model = "original"\nroute = "chat_completions"\napi_key = "credential-sentinel"\n'
             f'base_url = "{endpoint}"\n', encoding="utf-8",
         )
@@ -383,7 +420,16 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             model.shutdown()
             thread.join()
     assert result.returncode == 0, (result.stdout[-400:], result.stderr[-400:])
-    assert observed == [("/v1/chat/completions", "Bearer credential-sentinel", "override")]
+    assert catalogs
+    for names in catalogs:
+        assert names.intersection({"js_repl", "js_repl_reset"}) == ({"js_repl", "js_repl_reset"} if javascript else set())
+    if javascript:
+        assert len(outputs) == 1 and "56088" in outputs[0] and "nested-ok" in outputs[0], outputs
+        assert "write-blocked" in outputs[0]
+        assert not (tmp_path / "forbidden.txt").exists()
+        if sys.platform == "darwin":
+            assert "macos" in outputs[0]
+    assert observed == [("/v1/chat/completions", "Bearer credential-sentinel", "override")] * (2 if javascript else 1)
     assert b"local-chat-ok" in result.stdout
     assert b"credential-sentinel" not in result.stdout + result.stderr
     databases = list(tmp_path.rglob("runtime.db"))
