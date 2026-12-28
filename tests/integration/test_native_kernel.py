@@ -534,7 +534,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
             if index == "1":
                 item = {"id": "fc_1", "type": "function_call", "name": "exec_command", "call_id": "probe", "arguments": ""}
                 emit("response.output_item.added", output_index=0, item=item)
-                item["arguments"] = json.dumps({"cmd": "echo local-execution-ok"})
+                item["arguments"] = json.dumps({"cmd": "echo 启动输出-local-execution-ok"})
                 emit("response.function_call_arguments.delta", output_index=0, item_id=item["id"], delta=item["arguments"])
                 emit("response.function_call_arguments.done", output_index=0, item_id=item["id"], arguments=item["arguments"])
             else:
@@ -570,10 +570,12 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                     first = (await client.call_tool("agent_execute", {"prompt": "first"})).structuredContent
                     assert first["assistant_text"] == "reply-2"
                     assert "exec_command" in {spec.get("name") for spec in requests[0]["tools"]}
-                    assert any(
-                        item.get("type") == "function_call_output" and "local-execution-ok" in str(item["output"])
-                        for item in requests[1]["input"]
-                    )
+                    outputs = [
+                        str(item["output"]) for item in requests[1]["input"]
+                        if item.get("type") == "function_call_output" and item.get("call_id") == "probe"
+                    ]
+                    assert len(outputs) == 1
+                    assert outputs[0].count("启动输出-local-execution-ok") == 1
                     sid = first["session_id"]
                     second = (await client.call_tool("agent_execute", {"prompt": "second", "session_id": sid})).structuredContent
                     assert second["assistant_text"] == "reply-3"
