@@ -27,7 +27,7 @@ class ServiceToolEnvironmentPort(typing.Protocol):
 class TurnEnvironmentHost(typing.Protocol):
     """描述环境快照适配器所需的最小运行宿主。
 
-    实现方持有工作区、进程级环境能力和可选的 Helix 执行环境；适配器只在一次
+    实现方持有工作区、进程级环境能力和可选的工具服务执行环境；适配器只在一次
     Turn 登记前读取快照，不得修改宿主状态或延长能力生命周期。
     """
 

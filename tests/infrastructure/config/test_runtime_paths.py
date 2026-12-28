@@ -42,7 +42,7 @@ def test_runtime_directories_are_owned_by_state_home(
     )
 
 
-def test_process_environment_propagates_config_state_and_helix_roots(
+def test_process_environment_propagates_config_state_and_tool_service_roots(
     tmp_path,
 ) -> None:
     config_root = tmp_path / "config"
@@ -58,19 +58,19 @@ def test_process_environment_propagates_config_state_and_helix_roots(
     ) == {
         CONFIG_HOME_ENV: str(config_root),
         STATE_HOME_ENV: str(state_root),
-        runtime_paths.HX_HOME_ENV: str(state_root / "helix"),
-        runtime_paths.HELIX_STORAGE_ROOT_ENV: str(state_root / "helix"),
+        runtime_paths.TOOL_SERVICE_HOME_ENV: str(tmp_path / ".helix"),
+        runtime_paths.TOOL_SERVICE_STORAGE_ROOT_ENV: str(tmp_path / ".helix"),
     }
 
 
-def test_process_environment_preserves_explicit_helix_home(tmp_path) -> None:
+def test_process_environment_preserves_explicit_tool_service_home(tmp_path) -> None:
     config_root = tmp_path / "config"
     state_root = tmp_path / "state"
-    helix_root = tmp_path / "helix-explicit"
+    tool_service_root = tmp_path / "custom-service-home"
     environment = {
         CONFIG_HOME_ENV: str(config_root),
         STATE_HOME_ENV: str(state_root),
-        runtime_paths.HX_HOME_ENV: str(helix_root),
+        runtime_paths.TOOL_SERVICE_HOME_ENV: str(tool_service_root),
     }
 
     propagated = runtime_paths.process_env(
@@ -78,8 +78,18 @@ def test_process_environment_preserves_explicit_helix_home(tmp_path) -> None:
         user_home=tmp_path,
     )
 
-    assert propagated[runtime_paths.HX_HOME_ENV] == str(helix_root)
-    assert propagated[runtime_paths.HELIX_STORAGE_ROOT_ENV] == str(helix_root)
+    assert propagated[runtime_paths.TOOL_SERVICE_HOME_ENV] == str(tool_service_root)
+    assert propagated[runtime_paths.TOOL_SERVICE_STORAGE_ROOT_ENV] == str(tool_service_root)
+
+
+def test_process_environment_preserves_separate_storage_root(tmp_path) -> None:
+    environment = {
+        runtime_paths.TOOL_SERVICE_HOME_ENV: str(tmp_path / "service"),
+        runtime_paths.TOOL_SERVICE_STORAGE_ROOT_ENV: str(tmp_path / "data"),
+    }
+    propagated = runtime_paths.process_env(environment=environment, user_home=tmp_path)
+    for name, value in environment.items():
+        assert propagated[name] == value
 
 
 def test_existing_config_only_needs_to_be_readable(
@@ -209,7 +219,7 @@ def test_state_home_is_reused_across_processes_and_isolated_between_cases(
     first_state_root = tmp_path / "case-001"
     second_state_root = tmp_path / "case-002"
     base_environment = dict(os.environ)
-    base_environment.pop(runtime_paths.HX_HOME_ENV, None)
+    base_environment.pop(runtime_paths.TOOL_SERVICE_HOME_ENV, None)
     base_environment[CONFIG_HOME_ENV] = str(config_root)
 
     first_environment = {

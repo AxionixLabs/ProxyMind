@@ -21,8 +21,8 @@ from infrastructure.config.store import (
 from infrastructure.errors import AppError
 from metadata import const
 
-HX_HOME_ENV = "HELIX_HOME"
-HELIX_STORAGE_ROOT_ENV = "HELIX_STORAGE_ROOT"
+TOOL_SERVICE_HOME_ENV = "HELIX_HOME"
+TOOL_SERVICE_STORAGE_ROOT_ENV = "HELIX_STORAGE_ROOT"
 
 
 def config_home(
@@ -43,17 +43,16 @@ def state_home(
     return default_state_home(environment=environment, user_home=user_home)
 
 
-def helix_home(
+def tool_service_home(
     *,
     environment: typing.Mapping[str, str] | None = None,
     user_home: Path | None = None,
 ) -> Path:
-    """返回 Helix 数据根，显式覆盖优先于状态根默认值。"""
+    """解析服务独立的主目录，不继承宿主配置和状态目录。"""
     source = os.environ if environment is None else environment
-    return Path(
-        source.get(HX_HOME_ENV)
-        or state_home(environment=source, user_home=user_home) / "helix"
-    ).expanduser()
+    if root := source.get(TOOL_SERVICE_HOME_ENV):
+        return Path(root).expanduser()
+    return (Path.home() if user_home is None else user_home) / ".helix"
 
 
 def application_config_path() -> Path:
@@ -194,13 +193,14 @@ def process_env(
     source = os.environ if environment is None else environment
     config_root = config_home(environment=source, user_home=user_home)
     state_root = state_home(environment=source, user_home=user_home)
-    hx = helix_home(environment=source, user_home=user_home)
+    service_home = tool_service_home(environment=source, user_home=user_home)
+    storage_root = Path(source.get(TOOL_SERVICE_STORAGE_ROOT_ENV) or service_home)
 
     return {
         CONFIG_HOME_ENV: str(config_root),
         STATE_HOME_ENV: str(state_root),
-        HX_HOME_ENV: str(hx),
-        HELIX_STORAGE_ROOT_ENV: str(hx),
+        TOOL_SERVICE_HOME_ENV: str(service_home),
+        TOOL_SERVICE_STORAGE_ROOT_ENV: str(storage_root.expanduser()),
     }
 
 

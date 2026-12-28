@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 import contextlib
 import os
@@ -8,53 +8,23 @@ from pathlib import Path
 
 from backend.utilities import const
 
-CONFIG_HOME_ENV = "MIND_HOME"
-STATE_HOME_ENV = "MIND_STATE_HOME"
-HX_HOME_ENV = "HELIX_HOME"
+SERVICE_HOME_ENV = "HELIX_HOME"
 
 DATA_STORAGE_DIR = r"storage"
 DATA_OUTPUT_DIR = r"outputs"
 STORAGE_ENV_NAME = f"{const.APP_NAME.upper()}_STORAGE_ROOT"
 
 
-def state_home(
+def tool_service_home(
     *,
     environment: typing.Mapping[str, str] | None = None,
     user_home: Path | None = None,
 ) -> Path:
-    """返回 Helix 使用的运行状态根目录。"""
+    """解析服务独立的数据目录，仅接受服务专用的路径配置。"""
     source = os.environ if environment is None else environment
-    fallback_home = Path.home() if user_home is None else user_home
-    return Path(
-        source.get(STATE_HOME_ENV)
-        or source.get(CONFIG_HOME_ENV)
-        or fallback_home / ".mind"
-    ).expanduser()
-
-
-def helix_home(
-    *,
-    environment: typing.Mapping[str, str] | None = None,
-    user_home: Path | None = None,
-) -> Path:
-    """返回 Helix 数据根，显式覆盖优先于状态根默认值。"""
-    source = os.environ if environment is None else environment
-    return Path(
-        source.get(HX_HOME_ENV)
-        or state_home(environment=source, user_home=user_home) / const.APP_NAME
-    ).expanduser()
-
-
-def platform_data_root() -> Path:
-    """返回首选应用数据根目录。"""
-    return helix_home()
-
-
-def candidate_data_roots() -> list[Path]:
-    """返回数据根目录候选；仅保留显式覆盖或统一默认目录。"""
-    if raw := os.environ.get(STORAGE_ENV_NAME):
-        return [Path(raw).expanduser()]
-    return [platform_data_root()]
+    if root := source.get(STORAGE_ENV_NAME) or source.get(SERVICE_HOME_ENV):
+        return Path(root).expanduser()
+    return (Path.home() if user_home is None else user_home) / ".helix"
 
 
 def ensure_writable_dir(path: Path) -> Path:
@@ -84,7 +54,7 @@ def ensure_writable_file(path: Path) -> Path:
 
 def data_root() -> Path:
     """返回可写应用数据根目录；不可写时直接抛错。"""
-    return ensure_writable_dir(candidate_data_roots()[0])
+    return ensure_writable_dir(tool_service_home())
 
 
 def storage_dir() -> Path:

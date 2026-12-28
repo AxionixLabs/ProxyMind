@@ -143,24 +143,27 @@ def test_python_sources_start_with_canonical_header() -> None:
 
 def test_source_names_and_docstrings_are_brand_neutral() -> None:
     """检查源码文件名、定义和说明文字，允许保留旧协议断言及真实启动命令。"""
+    brands = ("mind", "helix", "代理思维", "双螺旋")
     violations: list[str] = []
     for path in _all_python_sources():
         relative = path.relative_to(PROJECT_ROOT)
-        if "mind" in path.stem.casefold():
+        if relative.as_posix() != "backend/helix.py" and any(
+            brand in path.stem.casefold() for brand in brands
+        ):
             violations.append(str(relative))
         for node in ast.walk(_parsed_source(path)):
             if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             name = "" if isinstance(node, ast.Module) else node.name
             doc = ast.get_docstring(node, clean=False) or ""
-            if "mind" in name.casefold() or "mind" in doc.casefold() or "代理思维" in doc:
+            if any(brand in name.casefold() or brand in doc.casefold() for brand in brands):
                 violations.append(f"{relative} {name}")
     assert not violations, violations
 
 
 def test_client_display_text_excludes_legacy_brand_literals() -> None:
     """拦截旧品牌字面量。新显示名可与领域术语重名，改名效果由隔离构建测试验证。"""
-    names = {"Mind", "代理思维"}
+    names = {"Mind", "代理思维", "Helix", "双螺旋"}
     violations: list[str] = []
     for path in _production_python_sources():
         relative = path.relative_to(PROJECT_ROOT)
@@ -186,6 +189,9 @@ def test_published_copy_excludes_legacy_brand_literals() -> None:
     sources = [
         *PROJECT_ROOT.glob("ARCHITECTURE*.md"),
         PROJECT_ROOT / "README.md",
+        PROJECT_ROOT / "backend" / "compile.md",
+        *(PROJECT_ROOT / "backend" / "web").glob("*.html"),
+        PROJECT_ROOT / "backend" / "web" / "static" / "site.webmanifest",
         *(PROJECT_ROOT / "docs").rglob("*.md"),
         *(PROJECT_ROOT / ".github" / "workflows").glob("*.yml"),
         *npm.glob("*.md"),
@@ -206,7 +212,7 @@ def test_published_copy_excludes_legacy_brand_literals() -> None:
     for path in sources:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             text = identifiers.sub("", line)
-            if any(name in text for name in ("Mind", "MIND", "代理思维")) or "proxymind" in text.casefold():
+            if any(name in text for name in ("Mind", "MIND", "代理思维", "Helix", "双螺旋")) or "proxymind" in text.casefold():
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}:{number}")
     assert not violations, violations
 

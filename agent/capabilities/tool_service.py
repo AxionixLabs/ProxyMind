@@ -11,8 +11,8 @@ from collections.abc import (
 
 from agent.ports import (
     CapabilityError,
-    HelixCapability,
-    HelixState,
+    ToolServiceCapability,
+    ToolServiceState,
 )
 
 LifecycleCallback: typing.TypeAlias = Callable[
@@ -21,8 +21,8 @@ LifecycleCallback: typing.TypeAlias = Callable[
 ]
 
 
-class InMemoryHelixCapability:
-    """提供无进程副作用的 Helix 生命周期能力替身。"""
+class InMemoryToolServiceCapability:
+    """提供无进程副作用的工具服务生命周期能力替身。"""
 
     def __init__(
         self,
@@ -37,18 +37,18 @@ class InMemoryHelixCapability:
         self._on_restart = on_restart
         self._on_stop = on_stop
         self._on_close = on_close
-        self._state: HelixState = "stopped"
+        self._state: ToolServiceState = "stopped"
         self._lock = asyncio.Lock()
 
     @property
-    def state(self) -> HelixState:
-        """返回当前 Helix 生命周期状态。"""
+    def state(self) -> ToolServiceState:
+        """返回当前工具服务生命周期状态。"""
         return self._state
 
     async def ensure_ready(self, *, wait_sec: float = 10.0) -> None:
-        """串行启动 Helix，并将启动失败归一化。"""
+        """串行启动工具服务，并将启动失败归一化。"""
         if wait_sec <= 0:
-            raise ValueError("Helix wait_sec must be positive")
+            raise ValueError("Tool service wait_sec must be positive")
         async with self._lock:
             self._require_not_closed()
             if self._state == "ready":
@@ -60,16 +60,16 @@ class InMemoryHelixCapability:
                 self._state = "failed"
                 raise CapabilityError(
                     "helix_start_failed",
-                    str(error).strip() or "Helix startup failed",
+                    str(error).strip() or "Tool service startup failed",
                     retryable=True,
                     details={"exception_type": type(error).__name__},
                 ) from error
             self._state = "ready"
 
     async def restart(self, *, wait_sec: float = 10.0) -> None:
-        """串行重启 Helix，并在成功后回到 ready。"""
+        """串行重启工具服务，并在成功后回到 ready。"""
         if wait_sec <= 0:
-            raise ValueError("Helix wait_sec must be positive")
+            raise ValueError("Tool service wait_sec must be positive")
         async with self._lock:
             self._require_not_closed()
             self._state = "restarting"
@@ -79,14 +79,14 @@ class InMemoryHelixCapability:
                 self._state = "failed"
                 raise CapabilityError(
                     "helix_restart_failed",
-                    str(error).strip() or "Helix restart failed",
+                    str(error).strip() or "Tool service restart failed",
                     retryable=True,
                     details={"exception_type": type(error).__name__},
                 ) from error
             self._state = "ready"
 
     async def stop(self) -> None:
-        """停止 Helix 并保留能力对象供后续启动。"""
+        """停止工具服务并保留能力对象供后续启动。"""
         async with self._lock:
             self._require_not_closed()
             if self._state == "stopped":
@@ -97,13 +97,13 @@ class InMemoryHelixCapability:
                 self._state = "failed"
                 raise CapabilityError(
                     "helix_stop_failed",
-                    str(error).strip() or "Helix stop failed",
+                    str(error).strip() or "Tool service stop failed",
                     details={"exception_type": type(error).__name__},
                 ) from error
             self._state = "stopped"
 
     async def aclose(self) -> None:
-        """幂等关闭 Helix 并禁止新的生命周期操作。"""
+        """幂等关闭工具服务并禁止新的生命周期操作。"""
         async with self._lock:
             if self._state == "closed":
                 return None
@@ -112,7 +112,7 @@ class InMemoryHelixCapability:
             except Exception as error:
                 raise CapabilityError(
                     "helix_close_failed",
-                    str(error).strip() or "Helix close failed",
+                    str(error).strip() or "Tool service close failed",
                     details={"exception_type": type(error).__name__},
                 ) from error
             finally:
@@ -121,7 +121,7 @@ class InMemoryHelixCapability:
     def _require_not_closed(self) -> None:
         """拒绝关闭后的生命周期操作。"""
         if self._state == "closed":
-            raise CapabilityError("helix_closed", "Helix capability is closed")
+            raise CapabilityError("helix_closed", "Tool service capability is closed")
 
     @staticmethod
     async def _run_callback(callback: LifecycleCallback | None) -> None:
@@ -133,8 +133,8 @@ class InMemoryHelixCapability:
             await result
 
 
-if not isinstance(InMemoryHelixCapability(), HelixCapability):
-    raise TypeError("InMemoryHelixCapability must implement HelixCapability")
+if not isinstance(InMemoryToolServiceCapability(), ToolServiceCapability):
+    raise TypeError("InMemoryToolServiceCapability must implement ToolServiceCapability")
 
 
 if __name__ == '__main__':

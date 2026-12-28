@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only - keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 import shutil
 import typing
@@ -7,7 +7,7 @@ from functools import lru_cache
 
 
 class EnvironmentCapability(typing.TypedDict):
-    """描述 Helix 对客户端公开的单项能力。"""
+    """描述工具服务对客户端公开的单项能力。"""
 
     available: bool
     command: str | None
@@ -18,7 +18,7 @@ class EnvironmentCapability(typing.TypedDict):
 
 
 class EnvironmentProvider(typing.TypedDict):
-    """描述 Helix 提供方的固定环境协议结构。"""
+    """描述工具服务提供方的固定环境协议结构。"""
 
     tools: dict[str, EnvironmentCapability]
     extensions: dict[str, typing.Any]
@@ -26,7 +26,7 @@ class EnvironmentProvider(typing.TypedDict):
 
 @lru_cache(maxsize=1)
 def _cached_exec_env() -> EnvironmentProvider:
-    """返回缓存的 Helix 能力提供方事实。"""
+    """返回缓存的工具服务环境信息。"""
     return EnvironmentProvider(
         tools={
             name: tool_bin(name)
@@ -37,12 +37,12 @@ def _cached_exec_env() -> EnvironmentProvider:
 
 
 def exec_env() -> EnvironmentProvider:
-    """返回 Helix 能力提供方事实。"""
+    """返回工具服务环境信息。"""
     return _cached_exec_env()
 
 
 def tool_bin(command: str) -> EnvironmentCapability:
-    """返回单个 Helix 命令行工具的固定能力结构。"""
+    """返回单个命令行工具的可用性信息。"""
     executable = shutil.which(command)
     return EnvironmentCapability(
         available=executable is not None,

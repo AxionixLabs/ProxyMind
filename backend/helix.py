@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 import contextlib
 import typing
@@ -15,7 +15,7 @@ from pydantic import AnyHttpUrl
 from backend.mcp_core.core_cli import Cli
 from backend.mcp_hub.hub_manage import DeviceManage
 from backend.middlewares import register_middlewares
-from backend.middlewares.mid_auth import HelixTokenVerifier
+from backend.middlewares.mid_auth import ServiceTokenVerifier
 from backend.register import register_all_tools
 from backend.routers import register_routers
 from backend.utilities import const
@@ -29,13 +29,13 @@ cmd_lines = cli.parse_cmd
 log_level = cmd_lines.level
 
 mcp: FastMCP = FastMCP(
-    name=const.APP_DESC,
+    name=const.MCP_SERVER_NAME,
     website_url=const.APP_URL,
     host="127.0.0.1",
     port=3333,
     log_level=log_level,
     json_response=True,
-    token_verifier=HelixTokenVerifier(),
+    token_verifier=ServiceTokenVerifier(),
     auth=AuthSettings(
         issuer_url=AnyHttpUrl(const.ISSUER),
         resource_server_url=AnyHttpUrl(const.RS_URL),

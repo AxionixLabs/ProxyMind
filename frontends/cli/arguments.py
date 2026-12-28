@@ -6,7 +6,7 @@ import argparse
 from metadata import const
 from .commands import (
     COMPLETION_SHELLS,
-    HELIX_PROFILES,
+    TOOL_SERVICE_PROFILES,
 )
 from .help import CliArgumentParser
 from .invocation import (
@@ -22,7 +22,7 @@ COMPLETION_HELP = "Generate shell completion scripts"
 AGENT_HELP = "Manage remote task subscriptions"
 AGENT_LISTEN_HELP = "Listen for remotely dispatched tasks"
 UPGRADE_HELP = "Manage runtime component upgrades"
-UPGRADE_HELIX_HELP = "Update Helix runtime components"
+UPGRADE_TOOL_SERVICE_HELP = "Update local tool service components"
 DOCTOR_HELP = "Diagnose the local runtime environment"
 MCP_HELP = "Manage external MCP servers"
 MCP_SERVER_HELP = "Start the MCP server over stdio"
@@ -31,7 +31,7 @@ OPTION_HELP = "Print help (see a summary with '-h')"
 
 IMAGE_FLAGS = ("-i", "--image")
 MODEL_FLAGS = ("-m", "--model")
-HELIX_FLAGS = ("-H", "--helix")
+TOOL_SERVICE_FLAGS = ("-H", "--helix")
 
 PROMPT_VALUE_OPTIONS = frozenset((*IMAGE_FLAGS, *MODEL_FLAGS))
 PROMPT_VALUE_PREFIXES = ("--image=", "--model=")
@@ -61,22 +61,22 @@ def _add_prompt_context_options(
     )
 
 
-def _add_helix_option(
+def _add_tool_service_option(
     container: ArgumentContainer,
     *,
-    dest: str = "helix_profile",
+    dest: str = "tool_service_profile",
 ) -> None:
-    """登记可选工具过滤配置的 Helix 接入参数。"""
+    """登记可选工具过滤配置的工具服务接入参数。"""
     container.add_argument(
-        *HELIX_FLAGS,
+        *TOOL_SERVICE_FLAGS,
         nargs="?",
         const="app",
         default=None,
-        choices=HELIX_PROFILES,
+        choices=TOOL_SERVICE_PROFILES,
         dest=dest,
         metavar="PROFILE",
         help=(
-            "Start or reuse the local Helix runtime and attach its MCP tools. "
+            "Start or reuse the local tool service and connect its MCP tools. "
             "When PROFILE is omitted, app is used "
             "[possible values: app, api]"
         ),
@@ -139,7 +139,7 @@ def create_cli_parser() -> CliArgumentParser:
             "be trusted"
         ),
     )
-    _add_helix_option(exec_options)
+    _add_tool_service_option(exec_options)
     _add_prompt_context_options(exec_options)
     exec_options.add_argument(
         "-h",
@@ -190,7 +190,7 @@ def create_cli_parser() -> CliArgumentParser:
         action="store_true",
         help="Include sessions created by non-interactive commands",
     )
-    _add_helix_option(resume_options)
+    _add_tool_service_option(resume_options)
     _add_prompt_context_options(resume_options)
     resume_options.add_argument(
         "-h",
@@ -258,7 +258,7 @@ def create_cli_parser() -> CliArgumentParser:
         add_help=False,
     )
     listen_options = listen_parser.add_argument_group("Options")
-    _add_helix_option(listen_options)
+    _add_tool_service_option(listen_options)
     listen_options.add_argument(
         "-h",
         "--help",
@@ -288,19 +288,19 @@ def create_cli_parser() -> CliArgumentParser:
         metavar="",
         required=True,
     )
-    upgrade_helix_parser = upgrade_subparsers.add_parser(
+    upgrade_tool_service_parser = upgrade_subparsers.add_parser(
         "helix",
         prog=f"{const.APP_NAME} upgrade helix",
-        help=UPGRADE_HELIX_HELP,
+        help=UPGRADE_TOOL_SERVICE_HELP,
         description=(
-            "Download or update Helix runtime components for this platform."
+            "Download or update local tool service components for this platform."
         ),
-        help_title=f"{const.APP_DESC} Upgrade Helix",
+        help_title=f"{const.APP_DESC} Upgrade Local Tools",
         usage="%(prog)s [OPTIONS]",
         add_help=False,
     )
-    upgrade_helix_options = upgrade_helix_parser.add_argument_group("Options")
-    upgrade_helix_options.add_argument(
+    upgrade_tool_service_options = upgrade_tool_service_parser.add_argument_group("Options")
+    upgrade_tool_service_options.add_argument(
         "-h",
         "--help",
         action="help",
@@ -724,7 +724,7 @@ def create_cli_parser() -> CliArgumentParser:
         image_dest="root_images",
         model_dest="root_model",
     )
-    _add_helix_option(root_options, dest="root_helix_profile")
+    _add_tool_service_option(root_options, dest="root_tool_service_profile")
     root_options.add_argument(
         "-h",
         "--help",
@@ -751,7 +751,7 @@ def create_cli_parser() -> CliArgumentParser:
         ("agent",): agent_parser,
         ("agent", "listen"): listen_parser,
         ("upgrade",): upgrade_parser,
-        ("upgrade", "helix"): upgrade_helix_parser,
+        ("upgrade", "helix"): upgrade_tool_service_parser,
         ("doctor",): doctor_parser,
         ("mcp",): mcp_parser,
         ("mcp", "list"): mcp_list_parser,
@@ -780,7 +780,7 @@ def create_interactive_parser() -> argparse.ArgumentParser:
         add_help=False,
     )
     _add_prompt_context_options(parser)
-    _add_helix_option(parser)
+    _add_tool_service_option(parser)
     parser.add_argument("prompt", nargs="?")
     return parser
 

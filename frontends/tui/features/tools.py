@@ -139,7 +139,7 @@ def summarize_tool_groups(
             auth_by_group[key] = "N/A"
 
         else:
-            key = ("builtin", "Helix MCP", "local")
+            key = ("builtin", "Local MCP", "local")
             auth_by_group[key] = "Managed"
 
         grouped[key].append(name)

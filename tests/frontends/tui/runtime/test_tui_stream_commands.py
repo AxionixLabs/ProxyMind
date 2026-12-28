@@ -466,7 +466,7 @@ async def test_cancel_cleanup_failure_still_releases_activity_handoff() -> None:
 
 
 @pytest.mark.anyio
-async def test_helix_link_stream_command_blocks_only_the_next_model_turn(
+async def test_tool_service_link_stream_command_blocks_only_the_next_model_turn(
     monkeypatch,
 ) -> None:
     runtime = TuiRuntime()
@@ -508,7 +508,7 @@ async def test_helix_link_stream_command_blocks_only_the_next_model_turn(
     async def monitor_exec_status(_runtime, _host) -> None:
         return None
 
-    async def link_helix_runtime(_host) -> None:
+    async def link_tool_service_runtime(_host) -> None:
         link_started.set()
         await release_link.wait()
 
@@ -526,7 +526,7 @@ async def test_helix_link_stream_command_blocks_only_the_next_model_turn(
         return execute()
 
     monkeypatch.setattr(loop, "monitor_exec_status", monitor_exec_status)
-    monkeypatch.setattr(barriers, "link_helix_runtime", link_helix_runtime)
+    monkeypatch.setattr(barriers, "link_tool_service_runtime", link_tool_service_runtime)
     monkeypatch.setattr(loop, "run_tui_model_turn", run_model_turn)
     monkeypatch.setattr(
         barriers,
@@ -799,7 +799,7 @@ async def test_quit_during_stream_barrier_cancels_background_startup(
         ),
     )
 
-    async def link_helix_runtime(_host) -> None:
+    async def link_tool_service_runtime(_host) -> None:
         link_started.set()
         try:
             await asyncio.Future()
@@ -819,7 +819,7 @@ async def test_quit_during_stream_barrier_cancels_background_startup(
         "monitor_exec_status",
         AsyncMock(return_value=None),
     )
-    monkeypatch.setattr(barriers, "link_helix_runtime", link_helix_runtime)
+    monkeypatch.setattr(barriers, "link_tool_service_runtime", link_tool_service_runtime)
     monkeypatch.setattr(loop, "run_tui_model_turn", run_model_turn)
     monkeypatch.setattr(
         barriers,
@@ -943,7 +943,7 @@ async def test_idle_mcp_start_commits_result_before_next_query(
 
 
 @pytest.mark.anyio
-async def test_ctrl_c_cancels_helix_foreground_task_without_exiting(
+async def test_ctrl_c_cancels_tool_service_foreground_task_without_exiting(
     monkeypatch,
 ) -> None:
     runtime = TuiRuntime()
@@ -955,7 +955,7 @@ async def test_ctrl_c_cancels_helix_foreground_task_without_exiting(
     views = []
     pref_config = {"primary": {"model": "test-model"}}
 
-    async def link_helix_runtime(_host) -> None:
+    async def link_tool_service_runtime(_host) -> None:
         link_started.set()
         try:
             await asyncio.Future()
@@ -997,8 +997,8 @@ async def test_ctrl_c_cancels_helix_foreground_task_without_exiting(
     )
     monkeypatch.setattr(
         barriers,
-        "link_helix_runtime",
-        link_helix_runtime,
+        "link_tool_service_runtime",
+        link_tool_service_runtime,
     )
 
     runtime.submissions.message_queue.put_nowait("/helix-link")
@@ -1029,7 +1029,7 @@ async def test_ctrl_c_cancels_helix_foreground_task_without_exiting(
         if view.type == "tui.helix.interrupted"
     )
     assert fragments_text(interrupted.renderable.fragments) == (
-        "• Helix MCP · interrupted"
+        "• Local MCP · interrupted"
     )
 
     runtime.submissions.message_queue.put_nowait("/quit")

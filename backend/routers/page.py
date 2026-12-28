@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
+
+import html
 
 from fastapi.responses import Response
 
@@ -8,10 +10,11 @@ from backend.utilities.paths import resource_path
 
 
 def render_page(name: str) -> Response:
-    """读取并返回带版本占位替换的静态页面。"""
-    html = resource_path("web", name)
-    content = html.read_text(encoding=const.CHARSET, errors="replace")
+    """将服务显示名写入 HTML 文本和属性，脚本只使用版本号。"""
+    path = resource_path("web", name)
+    content = path.read_text(encoding=const.CHARSET, errors="replace")
     content = content.replace("__APP_VERSION__", const.APP_VERSION)
+    content = content.replace("__APP_DESC__", html.escape(const.APP_DESC))
     return Response(content, media_type="text/html; charset=utf-8")
 
 

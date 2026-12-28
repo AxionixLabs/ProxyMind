@@ -45,7 +45,7 @@ def _normalize_tool_profile(value: str) -> ToolFilterMode:
         return "app"
     if value == "api":
         return "api"
-    raise ValueError(f"Invalid Helix tool profile: {value}")
+    raise ValueError(f"Invalid local tool profile: {value}")
 
 
 class ExecutionResources:
@@ -157,7 +157,7 @@ class ExecutionResources:
     def set_service_tool_profile(self, tool_profile: ToolFilterMode) -> None:
         """切换已经链接的本地服务工具档位。"""
         if not self._service_linked:
-            raise RuntimeError("Helix MCP is not linked")
+            raise RuntimeError("Local MCP is not linked")
         normalized = _normalize_tool_profile(tool_profile)
         self._service_tool_profile = normalized
         observe("helix.tool_profile.changed", tool_profile=normalized)
@@ -181,7 +181,7 @@ class ExecutionResources:
             return None
         profile = self._service_tool_profile
         if profile is None:
-            raise RuntimeError("Helix tool profile is not selected")
+            raise RuntimeError("local tool profile is not selected")
         return profile
 
     def service_exec_env_snapshot(self) -> dict[str, typing.Any] | None:

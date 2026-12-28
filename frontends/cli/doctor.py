@@ -366,20 +366,20 @@ def _mcp_config_check(context: DoctorContext) -> DoctorCheck:
     )
 
 
-def _helix_check(context: DoctorContext) -> DoctorCheck:
-    """检查当前运行形态下的 Helix 组件。"""
+def _tool_service_check(context: DoctorContext) -> DoctorCheck:
+    """检查当前运行形态下的工具服务组件。"""
     spec = context.runtime_spec
     if spec is None:
         return DoctorCheck(
             "helix",
-            "Helix runtime",
+            "Local tool runtime",
             "warn",
             "runtime cannot be resolved on this platform",
         )
     if not context.packaged:
         return DoctorCheck(
             "helix",
-            "Helix runtime",
+            "Local tool runtime",
             "pass",
             "development Python module",
             " ".join(spec.launch_command),
@@ -389,13 +389,13 @@ def _helix_check(context: DoctorContext) -> DoctorCheck:
     if executable.is_file():
         return DoctorCheck(
             "helix",
-            "Helix runtime",
+            "Local tool runtime",
             "pass",
             str(executable),
         )
     return DoctorCheck(
         "helix",
-        "Helix runtime",
+        "Local tool runtime",
         "warn",
         "runtime asset is not installed",
         str(executable),
@@ -470,7 +470,7 @@ def diagnose(context: DoctorContext) -> DoctorReport:
         _state_home_check(context),
         _config_check(context),
         _mcp_config_check(context),
-        _helix_check(context),
+        _tool_service_check(context),
     ]
     checks.extend(_tool_check(context, tool) for tool in DOCTOR_TOOLS)
     return DoctorReport(checks=tuple(checks))

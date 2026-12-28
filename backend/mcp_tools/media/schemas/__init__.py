@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 from backend.mcp_tools.media.schemas.schema_audio import (
     AudioFileArg,

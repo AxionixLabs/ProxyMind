@@ -7,7 +7,7 @@ import pytest
 
 from agent.capabilities import (
     InMemoryFilesystemCapability,
-    InMemoryHelixCapability,
+    InMemoryToolServiceCapability,
     InMemoryMcpCapability,
     InMemoryProcessCapability,
     LocalFilesystemCapability,
@@ -90,7 +90,7 @@ async def test_in_memory_mcp_normalizes_missing_and_failed_tools() -> None:
 
 
 @pytest.mark.anyio
-async def test_in_memory_helix_serializes_lifecycle_and_close() -> None:
+async def test_in_memory_tool_service_serializes_lifecycle_and_close() -> None:
     calls: list[str] = []
 
     async def start() -> None:
@@ -105,7 +105,7 @@ async def test_in_memory_helix_serializes_lifecycle_and_close() -> None:
     async def close() -> None:
         calls.append("close")
 
-    capability = InMemoryHelixCapability(
+    capability = InMemoryToolServiceCapability(
         on_start=start,
         on_restart=restart,
         on_stop=stop,
@@ -128,11 +128,11 @@ async def test_in_memory_helix_serializes_lifecycle_and_close() -> None:
 
 
 @pytest.mark.anyio
-async def test_in_memory_helix_normalizes_start_failure() -> None:
+async def test_in_memory_tool_service_normalizes_start_failure() -> None:
     async def fail() -> None:
         raise RuntimeError("not ready")
 
-    capability = InMemoryHelixCapability(on_start=fail)
+    capability = InMemoryToolServiceCapability(on_start=fail)
     with pytest.raises(CapabilityError) as captured:
         await capability.ensure_ready()
 

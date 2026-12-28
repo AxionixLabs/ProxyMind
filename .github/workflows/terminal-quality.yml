@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'agent/**'
+      - 'backend/**'
       - 'protocol/**'
       - 'frontends/**'
       - 'infrastructure/**'
@@ -109,7 +110,8 @@ jobs:
       - name: Syntax and architecture checks
         if: matrix.os == 'ubuntu-latest'
         run: |
-          python -m compileall -q agent protocol frontends infrastructure observability metadata
+          python -m compileall -q agent protocol frontends infrastructure observability metadata backend
+          python -m pytest backend/tests -q
           python -m pytest tests/test_package_architecture.py tests/architecture -q
       - name: Real terminal rendering acceptance
         # 避免 pytest prepend 模式将 tests/pty 暴露为标准库同名顶层包。

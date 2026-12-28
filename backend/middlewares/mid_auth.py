@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 import base64
 import hashlib
@@ -32,8 +32,8 @@ def derive_hs256_secret(*, step_sec: int = 300, ts: int | None = None) -> str:
     return base64.urlsafe_b64encode(digest).decode(const.CHARSET).rstrip("=")
 
 
-class HelixTokenVerifier(TokenVerifier):
-    """HelixTokenVerifier class."""
+class ServiceTokenVerifier(TokenVerifier):
+    """验证本地工具服务的访问令牌。"""
 
     async def verify_token(self, token: str) -> typing.Optional[AccessToken]:
         """
@@ -65,7 +65,7 @@ class HelixTokenVerifier(TokenVerifier):
                 """
                 return AccessToken(
                     token=token,
-                    client_id="helix",
+                    client_id=const.APP_NAME,
                     scopes=claims.get("scope", "").split()
                 )
 

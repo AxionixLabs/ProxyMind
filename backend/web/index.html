@@ -3,13 +3,13 @@
 <head>
     <meta charset="utf-8"/>
     <meta content="width=device-width,initial-scale=1" name="viewport"/>
-    <title>Helix</title>
+    <title>__APP_DESC__</title>
     <meta content="dark" name="color-scheme"/>
     <link href="/static/favicon-96x96.png" rel="icon" sizes="96x96" type="image/png"/>
     <link href="/static/favicon.svg" rel="icon" type="image/svg+xml"/>
     <link href="/static/favicon.ico" rel="shortcut icon"/>
     <link href="/static/apple-touch-icon.png" rel="apple-touch-icon" sizes="180x180"/>
-    <meta content="Helix" name="apple-mobile-web-app-title"/>
+    <meta content="__APP_DESC__" name="apple-mobile-web-app-title"/>
     <link href="/static/site.webmanifest" rel="manifest"/>
     <style>
         :root {
@@ -785,8 +785,8 @@
             </div>
         </div>
         <div class="pad hero-head-pad">
-            <div class="eyebrow">Helix</div>
-            <h1><span class="hero-title signal-title" data-text="HELIX SERVER">HELIX SERVER</span></h1>
+            <div class="eyebrow">__APP_DESC__</div>
+            <h1><span class="hero-title signal-title" data-text="MCP SERVER">MCP SERVER</span></h1>
             <p class="sub">统一查看常用内容、工作进度与当前状态。</p>
             <div id="page-nav"></div>
         </div>
@@ -1004,7 +1004,7 @@
     renderHeroTools(entryConfig.heroTools);
     renderTip(entryConfig.tipLines);
     mountNav("page-nav", entryConfig.nav, "/");
-    mountFooter("page-footer", "HELIX · workspace · v__APP_VERSION__");
+    mountFooter("page-footer", "Workspace · v__APP_VERSION__");
     renderOverview(entryConfig.overview);
 
     let statusLoadTask = null;

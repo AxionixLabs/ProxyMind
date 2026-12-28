@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 import random
 import typing
@@ -15,13 +15,13 @@ from backend.utilities import const
 from backend.utilities.storage.logs import ensure_log_path
 
 
-class _HelixBaseError(BaseException):
-    """_HelixBaseError class."""
+class _ServiceBaseError(BaseException):
+    """定义本地工具服务的异常基类。"""
     pass
 
 
-class HelixError(_HelixBaseError):
-    """HelixError class."""
+class ServiceError(_ServiceBaseError):
+    """携带本地工具服务的运行错误。"""
 
     def __init__(self, msg: typing.Any):
         """记录运行时错误消息。"""
@@ -29,7 +29,7 @@ class HelixError(_HelixBaseError):
 
     def __str__(self):
         """把内部错误消息格式化成统一错误文本。"""
-        return f"<{const.APP_DESC}Error> {self.msg}"
+        return f"<ServiceError> {self.msg}"
 
     __repr__ = __str__
 

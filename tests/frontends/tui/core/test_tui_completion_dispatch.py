@@ -346,7 +346,7 @@ async def test_stream_command_result_uses_natural_layout_after_turn() -> None:
                 assert handled == ["/helix-link"]
 
                 runtime.queue_background_block(
-                    FragmentBlock((("", "■ Helix MCP ready"),)),
+                    FragmentBlock((("", "■ Local MCP ready"),)),
                 )
                 runtime.commit_active_renderable(
                     FragmentBlock((("", "streaming answer\nfinished"),)),
@@ -365,7 +365,7 @@ async def test_stream_command_result_uses_natural_layout_after_turn() -> None:
                 result_row = next(
                     row
                     for row, text in rows.items()
-                    if "Helix MCP ready" in text
+                    if "Local MCP ready" in text
                 )
 
                 assert input_position.ypos - result_row == 3

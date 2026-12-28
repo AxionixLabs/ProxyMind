@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 # ========【应用基础信息】========
-APP_ITEM = r"HelixAI"
-APP_NAME = r"helix"
-APP_DESC = r"Helix"
-APP_CN = r"双螺旋"
+APP_DESC = "Tool Service"
+APP_CN = "本地工具服务"
 APP_VERSION = r"1.0.0"
 APP_YEAR = r"2026"
 APP_LICENSE = r"Proprietary License"
@@ -16,7 +14,10 @@ AUTHOR = r"AceKeppel"
 EMAIL = r"AceKeppel@outlook.com"
 APP_URL = r"https://github.com/PlaxtonFlarion/SoftwareCenter"
 
-PUBLISHER = f"{APP_DESC} Technologies Inc."
+# 独立服务的命令、挂载路径、协议注册名与包身份不随展示名称变化。
+APP_NAME = "helix"
+MCP_SERVER_NAME = "Helix"
+MACOS_BUNDLE_ID = "Helix"
 COPYRIGHT = f"Copyright (C) {APP_YEAR} {APP_DESC}. All rights reserved."
 
 DECLARE = f"""\

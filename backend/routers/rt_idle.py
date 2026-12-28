@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 import json
 
@@ -74,7 +74,7 @@ async def api_keepalive(request: Request) -> dict:
     返回:
         {
           "ok": true,
-          "service": "helix keepalive",
+          "service": "<service> keepalive",
           "ttl_sec": 1800.0,
           "idle_sec": 0.0,
           "keepalive_sec": 300.0,

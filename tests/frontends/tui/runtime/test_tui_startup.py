@@ -11,7 +11,7 @@ import pytest
 from frontends.cli import bootstrap
 from frontends.interaction.contracts import PromptContext
 from infrastructure.mcp import external_runtime as external
-from frontends.helix import runtime as service_runtime
+from frontends.tool_service import runtime as service_runtime
 from infrastructure.mcp import tool_runtime
 from infrastructure.mcp.external_runtime import ExternalMcpRuntime
 from agent.harness.mcp.owner import McpRuntimeOwner
@@ -25,7 +25,7 @@ from agent.ports import (
 from agent.ports.mcp_runtime import McpServiceSnapshot
 from frontends.tui.core.render import fragments_text
 from frontends.tui.core.runtime import TuiRuntime
-from frontends.tui.features import helix
+from frontends.tui.features import tool_service
 from frontends.tui.session import loop
 from agent.domain.policies import preset_permissions
 from agent.application import TurnApplication
@@ -112,7 +112,7 @@ async def test_query_is_consumed_while_runtime_download_is_active() -> None:
     started = asyncio.Event()
     state = {
         "stage": "downloading",
-        "filename": "helix.zip",
+        "filename": "service.zip",
         "phase": 0.5,
         "done": 5,
         "total": 10,
@@ -231,7 +231,7 @@ async def test_tui_loop_reads_query_while_preference_refresh_is_pending(
         ({"tool_profile": "api"}, "api"),
     ),
 )
-async def test_tui_starts_external_mcp_before_helix_background(
+async def test_tui_starts_external_mcp_before_tool_service_background(
     monkeypatch,
     startup_options,
     expected_profile,
@@ -239,13 +239,13 @@ async def test_tui_starts_external_mcp_before_helix_background(
     calls = []
     views = []
 
-    async def prepare_helix(
+    async def prepare_tool_service(
         _host,
         tool_profile="app",
         *,
         download_confirmed=False,
     ):
-        calls.append(("helix", tool_profile, download_confirmed))
+        calls.append(("tool-service", tool_profile, download_confirmed))
         return True
 
     class ApplicationHostStub(object):
@@ -284,7 +284,7 @@ async def test_tui_starts_external_mcp_before_helix_background(
         async def _stop_activity(self, _kind=None, *, settle=True):
             assert not settle
 
-    monkeypatch.setattr(helix, "prepare_tui_service_runtime", prepare_helix)
+    monkeypatch.setattr(tool_service, "prepare_tui_service_runtime", prepare_tool_service)
 
     host = ApplicationHostStub()
     await bootstrap.start_tui_external_mcp(host)
@@ -292,7 +292,7 @@ async def test_tui_starts_external_mcp_before_helix_background(
 
     assert calls == [
         ("external", True),
-        ("helix", expected_profile, True),
+        ("tool-service", expected_profile, True),
     ]
     status = next(
         view for view in views
@@ -301,11 +301,11 @@ async def test_tui_starts_external_mcp_before_helix_background(
     assert status.renderable.plain_text == (
         "■ External MCP ready · 1/1 servers · 2 tools"
     )
-    helix_status = next(
+    tool_service_status = next(
         view for view in views
         if view.type == "tui.helix.status"
     )
-    assert helix_status.renderable.plain_text == "■ Helix MCP ready"
+    assert tool_service_status.renderable.plain_text == "■ Local MCP ready"
 
 
 @pytest.mark.anyio

@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from infrastructure.errors import AppError
-from infrastructure.services import helix_capability
-from infrastructure.services.helix_capability import ServerManageHelixCapability
+from infrastructure.services import tool_service_capability
+from infrastructure.services.tool_service_capability import ManagedToolServiceCapability
 from infrastructure.services import runtime_owner
 from infrastructure.services.runtime_owner import ServiceRuntimeOwner
 
@@ -155,7 +155,7 @@ async def test_service_runtime_owner_closes_keepalive_before_manager(
 
 
 @pytest.mark.anyio
-async def test_server_manage_helix_capability_owns_lifecycle_port(monkeypatch) -> None:
+async def test_server_manage_tool_service_capability_owns_lifecycle_port(monkeypatch) -> None:
     terminated: list[int] = []
     manager = SimpleNamespace(
         port=9123,
@@ -168,8 +168,8 @@ async def test_server_manage_helix_capability_owns_lifecycle_port(monkeypatch) -
     async def terminate(port: int) -> None:
         terminated.append(port)
 
-    monkeypatch.setattr(helix_capability, "terminate_port_process", terminate)
-    capability = ServerManageHelixCapability(manager)
+    monkeypatch.setattr(tool_service_capability, "terminate_port_process", terminate)
+    capability = ManagedToolServiceCapability(manager)
 
     await capability.ensure_ready(wait_sec=2.0)
     assert capability.state == "ready"

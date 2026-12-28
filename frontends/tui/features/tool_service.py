@@ -10,7 +10,7 @@ from agent.ports.presentation import (
     StyledBlock,
     TextSpan
 )
-from frontends.helix.runtime import (
+from frontends.tool_service.runtime import (
     ensure_service_runtime_asset,
     prepare_and_start_service_runtime,
 )
@@ -53,8 +53,8 @@ if typing.TYPE_CHECKING:
     from ..application import TuiApplicationHost
 
 DOWNLOAD_OPTIONS: tuple[tuple[bool, str, str], ...] = (
-    (True, "Download MCP", "fetch and install Helix now"),
-    (False, "Skip for now", "continue without Helix tools"),
+    (True, "Download MCP", "fetch and install the local runtime now"),
+    (False, "Skip for now", "continue without local MCP tools"),
 )
 
 TOOL_PROFILE_OPTIONS: tuple[tuple[ToolFilterMode, str, str], ...] = (
@@ -69,7 +69,7 @@ def _present(
     *,
     view_type: str = "tui.command",
 ) -> None:
-    """发送一项 Helix 功能展示。"""
+    """发送一项工具服务功能展示。"""
     host.frontend.application.emit(ApplicationView(
         type=view_type,
         renderable=renderable,
@@ -77,22 +77,22 @@ def _present(
 
 
 def _label_detail(label: str, detail: str) -> FragmentBlock:
-    """生成标题和次要详情组成的 Helix 状态块。"""
+    """生成标题和次要详情组成的工具服务状态块。"""
     return fragment_block(
         TextSpan(f"{label} ", ACCENT_STYLE),
         TextSpan(f"· {detail}", MUTED_STYLE),
     )
 
 
-def _present_helix_result(
+def _present_tool_service_result(
     host: "TuiApplicationHost",
     *,
     state: str,
     error: str = ""
 ) -> None:
-    """展示 Helix MCP 的最终状态。"""
+    """展示本地 MCP 的最终状态。"""
     if state == "stopped":
-        view = McpStatusView("Helix MCP stopped", "ready", True)
+        view = McpStatusView("Local MCP stopped", "ready", True)
     elif state == "stop_failed":
         details = (
             (McpStatusDetail(error, "failed"),)
@@ -100,7 +100,7 @@ def _present_helix_result(
             else ()
         )
         view = McpStatusView(
-            "Helix MCP stop failed",
+            "Local MCP stop failed",
             "failed",
             True,
             details,
@@ -108,7 +108,7 @@ def _present_helix_result(
     else:
         view = inbuild_status_view({
             "state": state,
-            "label": "Helix MCP",
+            "label": "Local MCP",
             "error": error,
         })
 
@@ -123,8 +123,8 @@ def _present_helix_result(
     _present(host, view_type="tui.gap")
 
 
-def _helix_error_detail(error: BaseException) -> str:
-    """返回 Helix 操作失败时使用的简短详情。"""
+def _tool_service_error_detail(error: BaseException) -> str:
+    """返回工具服务操作失败时使用的简短详情。"""
     if isinstance(error, AppError):
         return str(error.message)
 
@@ -152,13 +152,13 @@ class TuiUpgradeProgress(object):
         await self.runtime.hold_activity_status("download")
 
 
-def render_helix_mode_result(host: "TuiApplicationHost", mode: ToolFilterMode) -> None:
+def render_tool_service_mode_result(host: "TuiApplicationHost", mode: ToolFilterMode) -> None:
     """展示工具过滤模式切换结果。"""
     _present(
         host,
         fragment_block(
             TextSpan("• ", BODY_STYLE),
-            TextSpan("Helix tool filter set to ", BRIGHT_STYLE),
+            TextSpan("Tool filter set to ", BRIGHT_STYLE),
             TextSpan(mode, BRIGHT_STYLE),
         ),
         view_type="tui.helix.status",
@@ -166,7 +166,7 @@ def render_helix_mode_result(host: "TuiApplicationHost", mode: ToolFilterMode) -
     _present(host, view_type="tui.gap")
 
 
-def render_helix_download_result(host: "TuiApplicationHost", command: str) -> None:
+def render_tool_service_download_result(host: "TuiApplicationHost", command: str) -> None:
     """展示运行时下载完成后的重新打开提示。"""
     _present(host, command_result_block(
         command,
@@ -176,14 +176,14 @@ def render_helix_download_result(host: "TuiApplicationHost", command: str) -> No
     _present(host, view_type="tui.gap")
 
 
-def render_helix_command_failure(
+def render_tool_service_command_failure(
     host: "TuiApplicationHost",
     command: str,
     error: BaseException | str
 ) -> None:
-    """展示 Helix 命令失败结果。"""
+    """展示工具服务命令失败结果。"""
     detail = (
-        _helix_error_detail(error)
+        _tool_service_error_detail(error)
         if isinstance(error, BaseException)
         else str(error).strip()
     )
@@ -199,11 +199,11 @@ def render_helix_command_failure(
     _present(host, view_type="tui.gap")
 
 
-def render_helix_notice(
+def render_tool_service_notice(
     host: "TuiApplicationHost",
     message: str
 ) -> None:
-    """展示不带命令前缀的 Helix 普通状态提示。"""
+    """展示不带命令前缀的工具服务普通状态提示。"""
     _present(
         host,
         fragment_block(
@@ -215,29 +215,29 @@ def render_helix_notice(
     _present(host, view_type="tui.gap")
 
 
-def render_helix_link_result(host: "TuiApplicationHost", linked: bool) -> None:
-    """展示 Helix 接入操作的最终结果。"""
+def render_tool_service_link_result(host: "TuiApplicationHost", linked: bool) -> None:
+    """展示工具服务接入操作的最终结果。"""
     if not linked:
         return None
 
-    _present_helix_result(host, state="ready")
+    _present_tool_service_result(host, state="ready")
 
 
-def render_helix_link_failure(host: "TuiApplicationHost", error: BaseException) -> None:
-    """展示 Helix 接入操作的失败结果。"""
-    _present_helix_result(
+def render_tool_service_link_failure(host: "TuiApplicationHost", error: BaseException) -> None:
+    """展示工具服务接入操作的失败结果。"""
+    _present_tool_service_result(
         host,
         state="failed",
-        error=_helix_error_detail(error),
+        error=_tool_service_error_detail(error),
     )
 
 
-def render_helix_interrupted(
+def render_tool_service_interrupted(
     host: "TuiApplicationHost",
     *,
-    label: str = "Helix MCP"
+    label: str = "Local MCP"
 ) -> None:
-    """展示 Helix 前台操作被用户中断的状态。"""
+    """展示工具服务前台操作被用户中断的状态。"""
     _present(
         host,
         interrupted_status_block(label),
@@ -246,24 +246,24 @@ def render_helix_interrupted(
     _present(host, view_type="tui.gap")
 
 
-def render_helix_stop_result(host: "TuiApplicationHost", _result: typing.Any = None) -> None:
-    """展示 Helix 停止操作的成功结果。"""
-    _present_helix_result(host, state="stopped")
+def render_tool_service_stop_result(host: "TuiApplicationHost", _result: typing.Any = None) -> None:
+    """展示工具服务停止操作的成功结果。"""
+    _present_tool_service_result(host, state="stopped")
 
 
-def render_helix_stop_failure(host: "TuiApplicationHost", error: BaseException) -> None:
-    """展示 Helix 停止操作的失败结果。"""
-    _present_helix_result(
+def render_tool_service_stop_failure(host: "TuiApplicationHost", error: BaseException) -> None:
+    """展示工具服务停止操作的失败结果。"""
+    _present_tool_service_result(
         host,
         state="stop_failed",
-        error=_helix_error_detail(error),
+        error=_tool_service_error_detail(error),
     )
 
 
-def render_helix_home_result(host: "TuiApplicationHost", url: str | None) -> None:
-    """展示 Helix 首页操作的最终结果。"""
+def render_tool_service_home_result(host: "TuiApplicationHost", url: str | None) -> None:
+    """展示工具服务首页操作的最终结果。"""
     if url is None:
-        _present(host, _label_detail("Helix", "skipped"))
+        _present(host, _label_detail("Tool service", "skipped"))
     else:
         _present(host, info_text_block(
             f"Opened {url} in your browser.",
@@ -272,13 +272,13 @@ def render_helix_home_result(host: "TuiApplicationHost", url: str | None) -> Non
     _present(host, view_type="tui.gap")
 
 
-def render_helix_home_failure(host: "TuiApplicationHost", error: BaseException) -> None:
-    """展示 Helix 首页操作的失败结果。"""
-    detail = _helix_error_detail(error)
+def render_tool_service_home_failure(host: "TuiApplicationHost", error: BaseException) -> None:
+    """展示工具服务首页操作的失败结果。"""
+    detail = _tool_service_error_detail(error)
     _present(
         host,
         failure_text_block(
-            f"Failed to open browser for {helix_runtime_home_url(host)}: "
+            f"Failed to open browser for {tool_service_runtime_home_url(host)}: "
             f"{detail}",
         ),
         view_type="tui.helix.status",
@@ -286,8 +286,8 @@ def render_helix_home_failure(host: "TuiApplicationHost", error: BaseException) 
     _present(host, view_type="tui.gap")
 
 
-def helix_runtime_home_url(host: "TuiApplicationHost") -> str:
-    """返回当前 Helix 服务管理器确认的首页地址。"""
+def tool_service_runtime_home_url(host: "TuiApplicationHost") -> str:
+    """返回当前工具服务管理器确认的首页地址。"""
     server_manager = host.service_runtime.manager
 
     url = str(server_manager.url or "").strip()
@@ -295,27 +295,27 @@ def helix_runtime_home_url(host: "TuiApplicationHost") -> str:
     return (url or config.BASE_URL).rstrip("/")
 
 
-def unlink_helix_runtime(host: "TuiApplicationHost") -> None:
-    """从当前工具会话移除 Helix MCP，不停止本地服务。"""
+def unlink_tool_service_runtime(host: "TuiApplicationHost") -> None:
+    """从当前工具会话移除本地 MCP，不停止本地服务。"""
     was_linked = host.execution.is_service_linked()
     host.execution.unlink_service()
 
     if not was_linked:
-        render_helix_notice(host, "Helix MCP already unlinked")
+        render_tool_service_notice(host, "Local MCP already unlinked")
         return None
 
-    render_helix_notice(host, "Helix MCP unlinked")
+    render_tool_service_notice(host, "Local MCP unlinked")
 
 
 async def confirm_runtime_download(
     runtime: TuiRuntime,
     _context: ServiceRuntimeContext
 ) -> bool:
-    """在主 TUI 中确认是否下载缺失的 Helix 运行时。"""
+    """在主 TUI 中确认是否下载缺失的工具运行时。"""
     result = await runtime.select_menu(MenuRequest(
-        title="Helix Runtime Setup",
+        title="Local Tool Setup",
         view_id="helix:runtime-setup",
-        status="Download the Helix runtime required for MCP tools.",
+        status="Download the local runtime required for MCP tools.",
         help_text="",
         footer_hint=STANDARD_MENU_FOOTER_HINT,
         description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
@@ -340,15 +340,15 @@ async def download_service_runtime(
     )
 
 
-async def choose_helix_tool_profile(
+async def choose_tool_service_profile(
     runtime: TuiRuntime,
     current: ToolFilterMode
 ) -> ToolFilterMode | None:
     """选择当前服务连接使用的工具过滤模式。"""
     selected = await runtime.select_menu(MenuRequest(
-        title="Update Helix Tool Mode",
+        title="Update Local Tool Mode",
         view_id="helix:tool-mode",
-        status="Choose the tool filter used by the connected Helix MCP.",
+        status="Choose the tool filter used by the connected local MCP server.",
         help_text="",
         footer_hint=STANDARD_MENU_FOOTER_HINT,
         description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
@@ -374,22 +374,22 @@ async def choose_helix_tool_profile(
     return selected
 
 
-async def open_helix_home(host: "TuiApplicationHost") -> str | None:
+async def open_tool_service_home(host: "TuiApplicationHost") -> str | None:
     """打开已经连接的服务管理首页。"""
     if not host.execution.is_service_linked():
-        raise AppError("Helix MCP is not connected")
+        raise AppError("Local MCP is not connected")
 
-    url = helix_runtime_home_url(host)
+    url = tool_service_runtime_home_url(host)
     await FileAssist.open_url(url)
     return url
 
 
-async def stop_helix_runtime(host: "TuiApplicationHost") -> None:
-    """显示停止活动并关闭 Helix 服务。"""
+async def stop_tool_service_runtime(host: "TuiApplicationHost") -> None:
+    """显示停止活动并关闭工具服务。"""
     runtime = require_tui_runtime(host.frontend.runtime)
     if host.activity.enabled:
         await runtime.begin_operation_status(
-            lambda: {"summary": "Helix MCP stopping"},
+            lambda: {"summary": "Local MCP stopping"},
         )
     host.execution.unlink_service()
     await host.service_runtime.stop()
@@ -399,10 +399,10 @@ async def prepare_tui_service_runtime(
     host: "TuiApplicationHost",
     tool_profile: ToolFilterMode = "app",
     *,
-    label: str = "Helix MCP",
+    label: str = "Local MCP",
     download_confirmed: bool = False
 ) -> bool:
-    """通过当前 TUI 完成下载确认并启动 Helix 运行时。"""
+    """通过当前 TUI 完成下载确认并启动工具运行时。"""
     runtime = require_tui_runtime(host.frontend.runtime)
 
     return await prepare_and_start_service_runtime(
@@ -425,7 +425,7 @@ async def confirm_tui_service_runtime_startup(host: "TuiApplicationHost") -> boo
     return await confirm_runtime_download(runtime, context)
 
 
-async def link_helix_runtime(
+async def link_tool_service_runtime(
     host: "TuiApplicationHost",
     tool_profile: ToolFilterMode = "app",
     *,
@@ -443,8 +443,8 @@ async def link_helix_runtime(
     )
 
 
-async def finish_helix_activity(host: "TuiApplicationHost") -> None:
-    """结束 Helix 前台操作占用的运行时活动区域。"""
+async def finish_tool_service_activity(host: "TuiApplicationHost") -> None:
+    """结束工具服务前台操作占用的运行时活动区域。"""
     await host.activity.stop("inbuild", settle=False)
 
 

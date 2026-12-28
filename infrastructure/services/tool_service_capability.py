@@ -3,33 +3,33 @@
 
 from agent.ports import (
     CapabilityError,
-    HelixState,
+    ToolServiceState,
 )
 from infrastructure.platform.ports import terminate_port_process
 from infrastructure.services.server_manager import ServerManage
 
-__all__ = ("ServerManageHelixCapability",)
+__all__ = ("ManagedToolServiceCapability",)
 
 
-class ServerManageHelixCapability:
-    """把本地 ServerManage 生命周期适配到 HelixCapability 端口。"""
+class ManagedToolServiceCapability:
+    """把本地 ServerManage 生命周期适配到 ToolServiceCapability 端口。"""
 
     def __init__(self, manager: ServerManage) -> None:
         """绑定一个服务管理器并初始化能力状态。"""
         self._manager = manager
-        self._state: HelixState = "stopped"
+        self._state: ToolServiceState = "stopped"
 
     @property
-    def state(self) -> HelixState:
+    def state(self) -> ToolServiceState:
         """返回当前服务能力状态。"""
         return self._state
 
     async def ensure_ready(self, *, wait_sec: float = 10.0) -> None:
         """启动服务并等待健康检查通过。"""
         if wait_sec <= 0:
-            raise ValueError("Helix wait_sec must be positive")
+            raise ValueError("Tool service wait_sec must be positive")
         if self._state == "closed":
-            raise CapabilityError("helix_closed", "Helix capability is closed")
+            raise CapabilityError("helix_closed", "Tool service capability is closed")
         if self._state == "ready":
             return None
         self._state = "starting"
@@ -39,7 +39,7 @@ class ServerManageHelixCapability:
             self._state = "failed"
             raise CapabilityError(
                 "helix_start_failed",
-                str(error).strip() or "Helix startup failed",
+                str(error).strip() or "Tool service startup failed",
                 retryable=True,
                 details={"exception_type": type(error).__name__},
             ) from error
@@ -48,9 +48,9 @@ class ServerManageHelixCapability:
     async def restart(self, *, wait_sec: float = 10.0) -> None:
         """重启服务并等待健康检查通过。"""
         if wait_sec <= 0:
-            raise ValueError("Helix wait_sec must be positive")
+            raise ValueError("Tool service wait_sec must be positive")
         if self._state == "closed":
-            raise CapabilityError("helix_closed", "Helix capability is closed")
+            raise CapabilityError("helix_closed", "Tool service capability is closed")
         self._state = "restarting"
         try:
             await self._manager.restart()
@@ -59,7 +59,7 @@ class ServerManageHelixCapability:
             self._state = "failed"
             raise CapabilityError(
                 "helix_restart_failed",
-                str(error).strip() or "Helix restart failed",
+                str(error).strip() or "Tool service restart failed",
                 retryable=True,
                 details={"exception_type": type(error).__name__},
             ) from error
@@ -67,7 +67,7 @@ class ServerManageHelixCapability:
             self._state = "failed"
             raise CapabilityError(
                 "helix_restart_failed",
-                "Helix was not ready after restart",
+                "Tool service was not ready after restart",
                 retryable=True,
             )
         self._state = "ready"
@@ -75,14 +75,14 @@ class ServerManageHelixCapability:
     async def stop(self) -> None:
         """停止服务进程但保留管理器。"""
         if self._state == "closed":
-            raise CapabilityError("helix_closed", "Helix capability is closed")
+            raise CapabilityError("helix_closed", "Tool service capability is closed")
         try:
             await terminate_port_process(self._manager.port)
         except Exception as error:
             self._state = "failed"
             raise CapabilityError(
                 "helix_stop_failed",
-                str(error).strip() or "Helix stop failed",
+                str(error).strip() or "Tool service stop failed",
                 retryable=True,
                 details={"exception_type": type(error).__name__},
             ) from error
@@ -98,7 +98,7 @@ class ServerManageHelixCapability:
             self._state = "closed"
             raise CapabilityError(
                 "helix_close_failed",
-                str(error).strip() or "Helix close failed",
+                str(error).strip() or "Tool service close failed",
                 details={"exception_type": type(error).__name__},
             ) from error
         self._state = "closed"

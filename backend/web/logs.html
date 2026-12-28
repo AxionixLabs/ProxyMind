@@ -3,13 +3,13 @@
 <head>
     <meta charset="utf-8"/>
     <meta content="width=device-width,initial-scale=1" name="viewport"/>
-    <title>Helix Logs</title>
+    <title>__APP_DESC__ Logs</title>
     <meta content="dark" name="color-scheme"/>
     <link href="/static/favicon-96x96.png" rel="icon" sizes="96x96" type="image/png"/>
     <link href="/static/favicon.svg" rel="icon" type="image/svg+xml"/>
     <link href="/static/favicon.ico" rel="shortcut icon"/>
     <link href="/static/apple-touch-icon.png" rel="apple-touch-icon" sizes="180x180"/>
-    <meta content="Helix" name="apple-mobile-web-app-title"/>
+    <meta content="__APP_DESC__" name="apple-mobile-web-app-title"/>
     <link href="/static/site.webmanifest" rel="manifest"/>
     <style>
         :root {
@@ -1079,7 +1079,7 @@
             </div>
         </div>
         <div class="pad hero-head-pad">
-            <div class="eyebrow">Helix</div>
+            <div class="eyebrow">__APP_DESC__</div>
             <h1><span class="hero-title signal-title" data-text="Server Logs">Server Logs</span></h1>
             <p class="sub">集中查看近期记录，并按需要筛选。</p>
             <div id="page-nav"></div>
@@ -1181,7 +1181,7 @@
         {title: "Logs", href: "/logs", tag: "logs"},
         {title: "Runtime", href: "/idle", tag: "runtime"}
     ], "/logs");
-    mountFooter("page-footer", "HELIX · workspace · v__APP_VERSION__");
+    mountFooter("page-footer", "Workspace · v__APP_VERSION__");
 
     const banner = document.getElementById("banner");
     const metricsHost = document.getElementById("metrics");
@@ -1197,12 +1197,12 @@
     const previewMode = location.protocol === "file:";
     const previewPayload = {
         exists: true,
-        path: "/preview/data/storage/helix.log",
+        path: "/preview/data/storage/service.log",
         line_count: 7,
         truncated: false,
         size: 248,
         lines: [
-            "2026-03-22 10:08:11.102 | INFO     | helix boot",
+            "2026-03-22 10:08:11.102 | INFO     | service started",
             "2026-03-22 10:08:12.328 | DEBUG    | idle watcher ready",
             "2026-03-22 10:08:14.884 | WARNING  | runtime queue delayed",
             "2026-03-22 10:08:18.015 | ERROR    | probe failed: preview",

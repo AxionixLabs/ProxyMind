@@ -525,13 +525,13 @@ def test_mcp_lifecycle_owner_is_harness_owned() -> None:
     assert "config_session" not in runtime_source
 
 
-def test_helix_lifecycle_adapter_is_owned_by_infrastructure() -> None:
-    """确保服务生命周期和具体 Helix capability 均由 infrastructure 持有。"""
-    adapter_path = PROJECT_ROOT / "infrastructure" / "services" / "helix_capability.py"
+def test_tool_service_lifecycle_adapter_is_owned_by_infrastructure() -> None:
+    """确保服务生命周期和具体工具服务能力均由 infrastructure 持有。"""
+    adapter_path = PROJECT_ROOT / "infrastructure" / "services" / "tool_service_capability.py"
     owner_path = PROJECT_ROOT / "infrastructure" / "services" / "runtime_owner.py"
     legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "service_lifecycle.py"
 
-    assert adapter_path.is_file(), "Helix lifecycle adapter is missing"
+    assert adapter_path.is_file(), "Tool service lifecycle adapter is missing"
     assert owner_path.is_file(), "service runtime owner is missing"
     assert not legacy_path.is_file(), "legacy service runtime owner still exists"
     owner_source = owner_path.read_text(encoding="utf-8-sig")
@@ -549,7 +549,7 @@ def test_helix_lifecycle_adapter_is_owned_by_infrastructure() -> None:
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}"
                     )
 
-    assert not violations, "legacy Helix adapter imports remain:\n" + "\n".join(
+    assert not violations, "legacy tool service adapter imports remain:\n" + "\n".join(
         violations
     )
 
@@ -561,16 +561,16 @@ def test_service_runtime_setup_is_infrastructure_owned() -> None:
         PROJECT_ROOT
         / "infrastructure"
         / "services"
-        / "helix_environment.py"
+        / "tool_service_environment.py"
     )
-    runtime_path = PROJECT_ROOT / "frontends" / "helix" / "runtime.py"
+    runtime_path = PROJECT_ROOT / "frontends" / "tool_service" / "runtime.py"
     legacy_paths = (
         PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "service_runtime.py",
         PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "service_exec_env.py",
     )
     assert setup_path.is_file(), "service runtime setup module is missing"
-    assert environment_path.is_file(), "Helix environment adapter is missing"
-    assert runtime_path.is_file(), "frontend Helix orchestration is missing"
+    assert environment_path.is_file(), "Tool service environment adapter is missing"
+    assert runtime_path.is_file(), "frontend tool service orchestration is missing"
     assert not any(path.is_file() for path in legacy_paths)
 
     setup_source = setup_path.read_text(encoding="utf-8-sig")
@@ -615,7 +615,7 @@ def test_service_runtime_setup_is_infrastructure_owned() -> None:
                 f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> "
                 f"{node.module}"
             )
-    assert not violations, "legacy Helix imports remain:\n" + "\n".join(violations)
+    assert not violations, "legacy tool service imports remain:\n" + "\n".join(violations)
 
 
 def test_external_mcp_infrastructure_has_responsibility_modules() -> None:

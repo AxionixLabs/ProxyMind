@@ -3,13 +3,13 @@
 <head>
     <meta charset="utf-8"/>
     <meta content="width=device-width,initial-scale=1" name="viewport"/>
-    <title>Helix Idle</title>
+    <title>__APP_DESC__ Idle</title>
     <meta content="dark" name="color-scheme"/>
     <link href="/static/favicon-96x96.png" rel="icon" sizes="96x96" type="image/png"/>
     <link href="/static/favicon.svg" rel="icon" type="image/svg+xml"/>
     <link href="/static/favicon.ico" rel="shortcut icon"/>
     <link href="/static/apple-touch-icon.png" rel="apple-touch-icon" sizes="180x180"/>
-    <meta content="Helix" name="apple-mobile-web-app-title"/>
+    <meta content="__APP_DESC__" name="apple-mobile-web-app-title"/>
     <link href="/static/site.webmanifest" rel="manifest"/>
     <style>
         :root {
@@ -1038,7 +1038,7 @@
             </div>
         </div>
         <div class="pad hero-head-pad">
-            <div class="eyebrow">Helix</div>
+            <div class="eyebrow">__APP_DESC__</div>
             <h1><span class="hero-title signal-title" data-text="Runtime Board">Runtime Board</span></h1>
             <p class="sub">查看当前任务、会话和结果概览。</p>
             <div id="page-nav"></div>
@@ -1170,7 +1170,7 @@
         {title: "Logs", href: "/logs", tag: "logs"},
         {title: "Runtime", href: "/idle", tag: "runtime"}
     ], "/idle");
-    mountFooter("page-footer", "HELIX · workspace · v__APP_VERSION__");
+    mountFooter("page-footer", "Workspace · v__APP_VERSION__");
 
     const overviewHost = document.getElementById("overview");
     const jobsHost = document.getElementById("jobs-list");

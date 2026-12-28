@@ -67,22 +67,22 @@ from ..features.conversation import (
     render_fork_result
 )
 from ..features.diff import show_workspace_diff
-from ..features.helix import (
-    choose_helix_tool_profile,
+from ..features.tool_service import (
+    choose_tool_service_profile,
     confirm_runtime_download,
     download_service_runtime,
-    open_helix_home,
-    render_helix_command_failure,
-    render_helix_download_result,
-    render_helix_home_failure,
-    render_helix_home_result,
-    render_helix_interrupted,
-    render_helix_mode_result,
-    render_helix_notice,
-    render_helix_stop_failure,
-    render_helix_stop_result,
-    stop_helix_runtime,
-    unlink_helix_runtime
+    open_tool_service_home,
+    render_tool_service_command_failure,
+    render_tool_service_download_result,
+    render_tool_service_home_failure,
+    render_tool_service_home_result,
+    render_tool_service_interrupted,
+    render_tool_service_mode_result,
+    render_tool_service_notice,
+    render_tool_service_stop_failure,
+    render_tool_service_stop_result,
+    stop_tool_service_runtime,
+    unlink_tool_service_runtime
 )
 from ..features.history import (
     HistoryResumePreviewLoader,
@@ -274,8 +274,8 @@ class TuiCommandDispatcher(object):
             ),
             "helix_mode": lambda _request: StreamBarrierAction(
                 lambda: self.foreground_tasks.start(
-                    "Helix tool mode",
-                    lambda: self._choose_helix_mode(
+                    "Local tool mode",
+                    lambda: self._choose_tool_service_mode(
                         present_on_cancel=False,
                         wait_for_download=False,
                     ),
@@ -371,8 +371,8 @@ class TuiCommandDispatcher(object):
             ),
             "helix_home": lambda _request: StreamBarrierAction(
                 lambda: self.foreground_tasks.start(
-                    "Helix Home preparation",
-                    lambda: self._open_helix_home(wait_for_completion=False),
+                    "Tool Service Home preparation",
+                    lambda: self._open_tool_service_home(wait_for_completion=False),
                 )
             ),
             "skills": lambda _request: StreamBarrierAction(
@@ -682,9 +682,9 @@ class TuiCommandDispatcher(object):
             )
         )
 
-    def _finish_helix_home(self, home_url: str) -> None:
-        """展示 Helix 首页打开结果并刷新工作区关联状态。"""
-        render_helix_home_result(self.host, home_url)
+    def _finish_tool_service_home(self, home_url: str) -> None:
+        """展示工具服务首页打开结果并刷新工作区关联状态。"""
+        render_tool_service_home_result(self.host, home_url)
         self.state.invalidate_workspace()
 
     def copy_last_response(self) -> None:
@@ -1047,7 +1047,7 @@ class TuiCommandDispatcher(object):
         )
         return replace(row, status=ResumeSessionStatus.ACTIVE)
 
-    async def _download_missing_helix_runtime(
+    async def _download_missing_tool_service_runtime(
         self,
         command: str,
         *,
@@ -1065,41 +1065,41 @@ class TuiCommandDispatcher(object):
             return True
 
         self.foreground_tasks.start(
-            "Helix runtime download",
+            "Local tool runtime download",
             lambda: download_service_runtime(self.host, context),
             activity_kind="download",
-            on_succeeded=lambda _downloaded: render_helix_download_result(
+            on_succeeded=lambda _downloaded: render_tool_service_download_result(
                 self.host,
                 command,
             ),
-            on_failed=lambda error: render_helix_command_failure(
+            on_failed=lambda error: render_tool_service_command_failure(
                 self.host,
                 command,
                 error,
             ),
-            on_cancelled=lambda: render_helix_interrupted(
+            on_cancelled=lambda: render_tool_service_interrupted(
                 self.host,
-                label="Helix download",
+                label="Tool service download",
             ),
         )
         if wait_for_completion:
             await self.foreground_tasks.wait()
         return True
 
-    async def _choose_helix_mode(
+    async def _choose_tool_service_mode(
         self,
         *,
         present_on_cancel: bool = True,
         wait_for_download: bool = True,
     ) -> None:
-        """选择并应用后续模型轮次使用的 Helix 工具过滤模式。"""
+        """选择并应用后续模型轮次使用的本地工具过滤模式。"""
         if not self.host.execution.is_service_linked():
-            render_helix_notice(
+            render_tool_service_notice(
                 self.host,
-                "Helix MCP is not connected",
+                "Local MCP is not connected",
             )
             return None
-        if await self._download_missing_helix_runtime(
+        if await self._download_missing_tool_service_runtime(
             "/helix-mode",
             wait_for_completion=wait_for_download,
             present_on_cancel=present_on_cancel,
@@ -1108,35 +1108,35 @@ class TuiCommandDispatcher(object):
 
         current = self.host.execution.tool_profile_for_turn()
         if current is None:
-            render_helix_notice(
+            render_tool_service_notice(
                 self.host,
-                "Helix tool mode is unavailable",
+                "Local tool mode is unavailable",
             )
             return None
 
-        selected = await choose_helix_tool_profile(self.runtime, current)
+        selected = await choose_tool_service_profile(self.runtime, current)
         if selected is None:
             if present_on_cancel:
                 self._present()
             return None
 
         self.host.execution.set_service_tool_profile(selected)
-        render_helix_mode_result(self.host, selected)
+        render_tool_service_mode_result(self.host, selected)
         self.state.invalidate_workspace()
 
-    async def _open_helix_home(
+    async def _open_tool_service_home(
         self,
         *,
         wait_for_completion: bool = True,
     ) -> None:
-        """准备运行时并打开当前已连接的 Helix 首页。"""
+        """准备运行时并打开当前已连接的工具服务首页。"""
         if not self.host.execution.is_service_linked():
-            render_helix_notice(
+            render_tool_service_notice(
                 self.host,
-                "Helix MCP is not connected",
+                "Local MCP is not connected",
             )
             return None
-        if await self._download_missing_helix_runtime(
+        if await self._download_missing_tool_service_runtime(
             "/helix-home",
             wait_for_completion=wait_for_completion,
             present_on_cancel=wait_for_completion,
@@ -1144,16 +1144,16 @@ class TuiCommandDispatcher(object):
             return None
 
         self.foreground_tasks.start(
-            "Helix Home",
-            lambda: open_helix_home(self.host),
-            on_succeeded=self._finish_helix_home,
-            on_failed=lambda error: render_helix_home_failure(
+            "Tool Service Home",
+            lambda: open_tool_service_home(self.host),
+            on_succeeded=self._finish_tool_service_home,
+            on_failed=lambda error: render_tool_service_home_failure(
                 self.host,
                 error,
             ),
-            on_cancelled=lambda: render_helix_interrupted(
+            on_cancelled=lambda: render_tool_service_interrupted(
                 self.host,
-                label="Helix Home",
+                label="Tool Service Home",
             ),
         )
         if wait_for_completion:
@@ -1407,47 +1407,47 @@ class TuiCommandDispatcher(object):
             return DispatchAction.HANDLED
 
         if matches_command(command, "helix_link"):
-            self.foreground_tasks.start_helix_link()
+            self.foreground_tasks.start_tool_service_link()
             await self.foreground_tasks.wait()
             self.state.invalidate_workspace()
             return DispatchAction.HANDLED
 
         if matches_command(command, "helix_mode"):
-            await self._choose_helix_mode()
+            await self._choose_tool_service_mode()
             return DispatchAction.HANDLED
 
         if matches_command(command, "helix_unlink"):
-            unlink_helix_runtime(self.host)
+            unlink_tool_service_runtime(self.host)
             self.state.invalidate_workspace()
             return DispatchAction.HANDLED
 
         if matches_command(command, "helix_home"):
-            await self._open_helix_home()
+            await self._open_tool_service_home()
             return DispatchAction.HANDLED
 
         if matches_command(command, "helix_stop"):
             if not self.host.execution.is_service_linked():
-                render_helix_notice(
+                render_tool_service_notice(
                     self.host,
-                    "Helix MCP is not connected",
+                    "Local MCP is not connected",
                 )
                 return DispatchAction.HANDLED
 
             self.foreground_tasks.start(
-                "Helix MCP stop",
-                lambda: stop_helix_runtime(self.host),
+                "Local MCP stop",
+                lambda: stop_tool_service_runtime(self.host),
                 activity_kind="operation",
-                on_succeeded=lambda result: render_helix_stop_result(
+                on_succeeded=lambda result: render_tool_service_stop_result(
                     self.host,
                     result,
                 ),
-                on_failed=lambda error: render_helix_stop_failure(
+                on_failed=lambda error: render_tool_service_stop_failure(
                     self.host,
                     error,
                 ),
-                on_cancelled=lambda: render_helix_interrupted(
+                on_cancelled=lambda: render_tool_service_interrupted(
                     self.host,
-                    label="Helix MCP stop",
+                    label="Local MCP stop",
                 ),
             )
             await self.foreground_tasks.wait()

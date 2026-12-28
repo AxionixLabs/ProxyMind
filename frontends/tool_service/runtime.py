@@ -12,7 +12,7 @@ from collections.abc import (
 from agent.domain.tool_policy import ToolFilterMode
 from agent.ports.frontend import FrontendActivityPort
 from agent.ports.process_lifecycle import ProcessLifecyclePort
-from infrastructure.services.helix_environment import fetch_service_exec_env
+from infrastructure.services.tool_service_environment import fetch_service_exec_env
 from infrastructure.services.runtime_context import (
     ServiceRuntimeContext,
     ServiceRuntimeSpec,
@@ -32,8 +32,8 @@ from observability import (
 )
 
 
-class HelixServiceRuntimePort(typing.Protocol):
-    """描述 Helix 启动编排使用的服务生命周期能力。
+class ToolServiceRuntimePort(typing.Protocol):
+    """描述工具服务启动编排使用的服务生命周期能力。
 
     实现方持有服务进程、启动互斥和保活资源；调用方不得绕过该端口创建或关闭
     进程所有者。
@@ -64,7 +64,7 @@ class HelixServiceRuntimePort(typing.Protocol):
         ...
 
 
-class HelixToolLinkPort(typing.Protocol):
+class ToolServiceLinkPort(typing.Protocol):
     """描述服务启动完成后链接工具会话所需的端口。"""
 
     def link_service(
@@ -77,15 +77,15 @@ class HelixToolLinkPort(typing.Protocol):
         ...
 
 
-class HelixRuntimeHost(typing.Protocol):
-    """描述 Helix 前台启动编排所需的最小宿主。
+class ToolServiceRuntimeHost(typing.Protocol):
+    """描述工具服务前台启动编排所需的最小宿主。
 
     实现方拥有服务运行时和前端活动状态；本模块只串行准备、展示并链接一次服务，
     不接管宿主或后台服务的最终关闭生命周期。
     """
 
-    service_runtime: HelixServiceRuntimePort
-    execution: HelixToolLinkPort
+    service_runtime: ToolServiceRuntimePort
+    execution: ToolServiceLinkPort
     activity: FrontendActivityPort
     lifecycle: ProcessLifecyclePort
 
@@ -147,9 +147,9 @@ async def prepare_service_runtime(
 
 
 async def start_service_runtime(
-    host: HelixRuntimeHost,
+    host: ToolServiceRuntimeHost,
     *,
-    label: str = "Helix MCP",
+    label: str = "Local MCP",
     defer_activity_stop: bool = False
 ) -> None:
     """启动服务运行时并维护状态动画。"""
@@ -190,10 +190,10 @@ async def start_service_runtime(
 
 
 async def prepare_and_start_service_runtime(
-    host: HelixRuntimeHost,
+    host: ToolServiceRuntimeHost,
     *,
     tool_profile: ToolFilterMode = "app",
-    label: str = "Helix MCP",
+    label: str = "Local MCP",
     confirm_download: typing.Callable[
                           [ServiceRuntimeContext],
                           typing.Awaitable[bool],

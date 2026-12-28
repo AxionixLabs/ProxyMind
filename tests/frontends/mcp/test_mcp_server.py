@@ -686,7 +686,8 @@ async def test_mcp_stdio_handshake(
     repository = repository_root
     environment = dict(os.environ)
     environment["MIND_HOME"] = str(tmp_path / ".mind")
-    environment["HELIX_HOME"] = str(tmp_path / ".mind" / "helix")
+    environment["HELIX_HOME"] = str(tmp_path / ".helix")
+    environment["HELIX_STORAGE_ROOT"] = environment["HELIX_HOME"]
     parameters = StdioServerParameters(
         command=sys.executable,
         args=[str(repository / "main.py"), "mcp-server"],

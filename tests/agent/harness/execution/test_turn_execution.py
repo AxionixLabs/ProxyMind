@@ -404,7 +404,7 @@ async def test_execute_turn_preserves_explicit_unfiltered_snapshot() -> None:
 
 
 @pytest.mark.anyio
-async def test_execute_turn_uses_linked_helix_tool_profile() -> None:
+async def test_execute_turn_uses_linked_tool_service_profile() -> None:
     host = _ExecutionController()
     host.tool_profile_for_turn = Mock(return_value="app")
     received = []

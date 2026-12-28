@@ -19,11 +19,11 @@ from ..core.styles import (
     MUTED_STYLE,
     text_block,
 )
-from ..features.helix import (
-    link_helix_runtime,
-    render_helix_interrupted,
-    render_helix_link_failure,
-    render_helix_link_result,
+from ..features.tool_service import (
+    link_tool_service_runtime,
+    render_tool_service_interrupted,
+    render_tool_service_link_failure,
+    render_tool_service_link_result,
 )
 from ..features.listener import (
     ListenerOperation,
@@ -121,22 +121,22 @@ class TuiForegroundTasks(object):
             return InterruptDisposition.CONSUMED
         return InterruptDisposition.IGNORED
 
-    def start_helix_link(self) -> bool:
-        """按统一生命周期启动 Helix 接入任务。"""
+    def start_tool_service_link(self) -> bool:
+        """按统一生命周期启动工具服务接入任务。"""
         return self.start(
-            "Helix MCP",
-            lambda: link_helix_runtime(self.host),
+            "Local MCP",
+            lambda: link_tool_service_runtime(self.host),
             cancel_cleanup=self.host.service_runtime.cancel_startup,
             activity_kind="inbuild",
-            on_succeeded=lambda linked: render_helix_link_result(
+            on_succeeded=lambda linked: render_tool_service_link_result(
                 self.host,
                 linked,
             ),
-            on_failed=lambda error: render_helix_link_failure(
+            on_failed=lambda error: render_tool_service_link_failure(
                 self.host,
                 error,
             ),
-            on_cancelled=lambda: render_helix_interrupted(self.host),
+            on_cancelled=lambda: render_tool_service_interrupted(self.host),
         )
 
     def start_external_mcp(self, request: McpControlRequest) -> bool:
@@ -222,7 +222,7 @@ class TuiForegroundTasks(object):
             return True
         if matches_command(command, "helix_link"):
             if self.host.execution.is_service_linked():
-                self._defer_notice("Helix MCP is already linked.")
+                self._defer_notice("Local MCP is already linked.")
                 return True
             try:
                 context = self.host.service_runtime.require_context()
@@ -231,7 +231,7 @@ class TuiForegroundTasks(object):
             if service_runtime_asset_missing(context):
                 return False
 
-            return self.start_helix_link()
+            return self.start_tool_service_link()
 
         try:
             is_mcp, mcp_action = parse_mcp_command(command)

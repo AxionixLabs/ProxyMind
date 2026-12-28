@@ -6,7 +6,7 @@ from .filesystem import (
     InMemoryFilesystemCapability,
     LocalFilesystemCapability,
 )
-from .helix import InMemoryHelixCapability
+from .tool_service import InMemoryToolServiceCapability
 from .mcp import InMemoryMcpCapability
 from .process import (
     InMemoryProcessCapability,
@@ -15,7 +15,7 @@ from .process import (
 )
 
 __all__ = (
-    "InMemoryHelixCapability",
+    "InMemoryToolServiceCapability",
     "LocalEnvironmentSnapshotCapability",
     "InMemoryFilesystemCapability",
     "InMemoryMcpCapability",

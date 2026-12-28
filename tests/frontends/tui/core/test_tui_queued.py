@@ -1014,14 +1014,14 @@ def test_background_status_waits_for_stream_boundary() -> None:
 
     sink._emit_active(ApplicationView(
         type="tui.helix.status",
-        renderable=text_block("Helix ready"),
+        renderable=text_block("Tool service ready"),
     ))
 
     assert not runtime.document.blocks
 
     runtime.set_execution_active(False)
 
-    assert "Helix ready" in _fragments_text(
+    assert "Tool service ready" in _fragments_text(
         runtime.document.fragments(width=100)
     )
 

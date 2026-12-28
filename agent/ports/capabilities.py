@@ -55,7 +55,7 @@ ReviewRequestFrozenCallback: typing.TypeAlias = Callable[
     Awaitable[None],
 ]
 
-HelixState: typing.TypeAlias = typing.Literal[
+ToolServiceState: typing.TypeAlias = typing.Literal[
     "stopped",
     "starting",
     "ready",
@@ -73,7 +73,7 @@ SandboxMode: typing.TypeAlias = typing.Literal[
 
 
 class CapabilityError(RuntimeError):
-    """表示模型、MCP、Helix、进程或文件能力已经归一化的失败。"""
+    """表示模型、MCP、工具服务、进程或文件能力已经归一化的失败。"""
 
     def __init__(
         self,
@@ -225,11 +225,11 @@ class McpCapability(typing.Protocol):
 
 
 @typing.runtime_checkable
-class HelixCapability(typing.Protocol):
-    """提供 Helix 执行面的串行启停和就绪生命周期。"""
+class ToolServiceCapability(typing.Protocol):
+    """提供工具服务执行面的串行启停和就绪生命周期。"""
 
     @property
-    def state(self) -> HelixState:
+    def state(self) -> ToolServiceState:
         """返回当前生命周期状态。"""
         ...
 

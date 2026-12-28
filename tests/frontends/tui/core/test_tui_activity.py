@@ -55,7 +55,7 @@ from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.core.status_frames import SPINNER_FRAMES
 from frontends.tui.core.styles import text_block
 from frontends.tui.core.task_state import TuiTaskState
-from frontends.tui.features.helix import TuiUpgradeProgress
+from frontends.tui.features.tool_service import TuiUpgradeProgress
 from frontends.tui.session.barriers import TuiForegroundTasks
 from frontends.tui.session.turn import emit_tui_interrupt_notice
 from frontends.tui.runtime.turn_surface import TuiTurnSurfaceCoordinator
@@ -316,7 +316,7 @@ async def test_query_during_startup_activity_hands_off_to_wait_status(
 
     if kind == "inbuild":
         await runtime.begin_inbuild_status(
-            lambda: {"state": "starting", "label": "Helix MCP"}
+            lambda: {"state": "starting", "label": "Local MCP"}
         )
     else:
         await runtime.begin_external_mcp_status(
@@ -890,7 +890,7 @@ def test_tui_output_session_exposes_one_typed_activity_channel() -> None:
 
 
 def test_infrastructure_activities_keep_rotating_spinner() -> None:
-    inbuild = {"state": "starting", "label": "Helix MCP"}
+    inbuild = {"state": "starting", "label": "Local MCP"}
     external = {
         "done": False,
         "items": [{"name": "github", "state": "linking", "tools": 0}],
@@ -943,7 +943,7 @@ def test_infrastructure_activities_keep_rotating_spinner() -> None:
 def test_activity_progress_uses_regular_weight() -> None:
     blocks = (
         _mcp_activity_block(
-            inbuild_status_view({"state": "starting", "label": "Helix MCP"}),
+            inbuild_status_view({"state": "starting", "label": "Local MCP"}),
             phase=0.1,
             width=80,
         ),
@@ -1159,7 +1159,7 @@ async def test_runtime_close_settles_active_approval_batch() -> None:
 @pytest.mark.anyio
 async def test_mcp_activities_render_together_and_finish_independently() -> None:
     rendered = []
-    inbuild = {"state": "starting", "label": "Helix MCP"}
+    inbuild = {"state": "starting", "label": "Local MCP"}
     external = {
         "done": False,
         "items": [{"name": "github", "state": "linking", "tools": 0}],
@@ -1173,7 +1173,7 @@ async def test_mcp_activities_render_together_and_finish_independently() -> None
     await activity.begin_external_mcp(lambda: dict(external))
 
     text = _block_text(rendered[-1])
-    assert "Helix MCP starting" in text
+    assert "Local MCP starting" in text
     assert "External MCP linking · 0/1 servers" in text
     assert "\n\n" in text
     assert rendered[-1].preserve_newlines
@@ -1181,7 +1181,7 @@ async def test_mcp_activities_render_together_and_finish_independently() -> None
     inbuild["state"] = "ready"
     await activity.stop("inbuild")
 
-    assert "■ Helix MCP ready" in _block_text(rendered[-1])
+    assert "■ Local MCP ready" in _block_text(rendered[-1])
     assert "External MCP linking" in _block_text(rendered[-1])
     assert activity.active
 
@@ -1519,7 +1519,7 @@ async def test_download_and_inbuild_share_runtime_slot_without_blank_frame() -> 
         "total": 10,
         "speed": 2,
     }
-    inbuild = {"state": "starting", "label": "Helix MCP"}
+    inbuild = {"state": "starting", "label": "Local MCP"}
     activity = TuiActivity(
         set_renderable=lambda block: rendered.__setitem__(slice(None), [block]),
         clear_renderable=lambda: rendered.clear(),
@@ -1532,7 +1532,7 @@ async def test_download_and_inbuild_share_runtime_slot_without_blank_frame() -> 
 
     await activity.begin_inbuild(lambda: dict(inbuild))
     text = _block_text(rendered[-1])
-    assert "Helix MCP starting" in text
+    assert "Local MCP starting" in text
     assert "Download" not in text
     assert "\n" not in text
 
@@ -1924,7 +1924,7 @@ async def test_foreground_command_keeps_footer_visible_while_running() -> None:
 
         async def operation() -> str:
             await runtime.begin_operation_status(
-                lambda: {"summary": "Helix MCP starting"},
+                lambda: {"summary": "Local MCP starting"},
             )
             started.set()
             await release.wait()
@@ -1947,11 +1947,11 @@ async def test_foreground_command_keeps_footer_visible_while_running() -> None:
                 assert await runtime.read_message(context) == "/helix-link"
 
                 foreground.start(
-                    "Helix MCP",
+                    "Local MCP",
                     operation,
                     activity_kind="operation",
                     on_succeeded=lambda result: runtime.append_block(
-                        text_block(f"Helix MCP {result}"),
+                        text_block(f"Local MCP {result}"),
                         kind="operation",
                     ),
                 )

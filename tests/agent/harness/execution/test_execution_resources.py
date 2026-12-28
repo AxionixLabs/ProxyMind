@@ -68,14 +68,14 @@ def test_execution_resources_own_dynamic_tool_registry_snapshot() -> None:
 
 def test_execution_resources_own_service_profile_and_environment_snapshot() -> None:
     resources, _owned = _resources()
-    environment = {"paths": ["helix"]}
+    environment = {"paths": ["sample-runtime"]}
 
     resources.link_service(environment)
     environment["paths"].append("mutated")
 
     assert resources.is_service_linked()
     assert resources.tool_profile_for_turn() == "app"
-    assert resources.service_exec_env_snapshot() == {"paths": ["helix"]}
+    assert resources.service_exec_env_snapshot() == {"paths": ["sample-runtime"]}
 
     resources.set_service_tool_profile("api")
     assert resources.tool_profile_for_turn() == "api"

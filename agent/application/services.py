@@ -10,7 +10,7 @@ from agent.ports import (
     ApprovalCoordinatorPort,
     EffectJournalFactory,
     EnvironmentSnapshotCapability,
-    HelixCapability,
+    ToolServiceCapability,
     HookRegistryFactory,
     InteractiveProcessCapability,
     JavaScriptExecutionPort,
@@ -126,7 +126,7 @@ class RuntimeServices:
     create_workspace_runtime: WorkspaceRuntimeFactory | None = None
     process_capability: ProcessCapability | None = None
     interactive_process_capability: InteractiveProcessCapability | None = None
-    helix_capability: HelixCapability | None = None
+    tool_service_capability: ToolServiceCapability | None = None
     create_skills_provider: SkillsProviderFactory | None = None
 
     def __post_init__(self) -> None:
@@ -199,10 +199,10 @@ class RuntimeServices:
         ):
             raise TypeError("interactive process capability is invalid")
         if (
-            self.helix_capability is not None
-            and not isinstance(self.helix_capability, HelixCapability)
+            self.tool_service_capability is not None
+            and not isinstance(self.tool_service_capability, ToolServiceCapability)
         ):
-            raise TypeError("Helix capability is invalid")
+            raise TypeError("Tool service capability is invalid")
 
 
 if __name__ == '__main__':

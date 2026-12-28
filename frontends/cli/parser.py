@@ -7,7 +7,7 @@ import typing
 
 from metadata import const
 from .arguments import (
-    HELIX_FLAGS,
+    TOOL_SERVICE_FLAGS,
     PROMPT_SHORT_VALUE_PREFIXES,
     PROMPT_VALUE_OPTIONS,
     PROMPT_VALUE_PREFIXES,
@@ -23,7 +23,7 @@ from .commands import (
     CompletionShell,
     DoctorCommand,
     ExecCommand,
-    HELIX_PROFILES,
+    TOOL_SERVICE_PROFILES,
     InteractiveCommand,
     McpServerCommand,
     OutputFormat,
@@ -142,27 +142,27 @@ def _selected_model(
     return str(model or "").strip() or None
 
 
-def _selected_helix_profile(
+def _selected_tool_service_profile(
     parser: argparse.ArgumentParser,
     values: dict[str, object]
 ) -> typing.Literal["app", "api"] | None:
-    """优先返回子命令的 Helix 配置，否则返回根命令配置。"""
-    profile = _optional_string(parser, values, "helix_profile")
+    """优先返回子命令的工具服务配置，否则返回根命令配置。"""
+    profile = _optional_string(parser, values, "tool_service_profile")
     if profile is None:
-        profile = _optional_string(parser, values, "root_helix_profile")
+        profile = _optional_string(parser, values, "root_tool_service_profile")
     if profile is None:
         return None
     if profile == "app":
         return profile
     if profile == "api":
         return profile
-    parser.error(f"invalid Helix profile: {profile}")
+    parser.error(f"invalid tool profile: {profile}")
 
 
-def _normalize_helix_arguments(
+def _normalize_tool_service_arguments(
     arguments: tuple[str, ...]
 ) -> tuple[str, ...]:
-    """消除可选 Helix 配置与位置参数之间的解析歧义。"""
+    """消除可选工具服务配置与位置参数之间的解析歧义。"""
     normalized: list[str] = []
 
     index: int = 0
@@ -171,13 +171,13 @@ def _normalize_helix_arguments(
         if token == "--":
             normalized.extend(arguments[index:])
             break
-        if token not in HELIX_FLAGS:
+        if token not in TOOL_SERVICE_FLAGS:
             normalized.append(token)
             index += 1
             continue
 
         profile = "app"
-        if index + 1 < len(arguments) and arguments[index + 1] in HELIX_PROFILES:
+        if index + 1 < len(arguments) and arguments[index + 1] in TOOL_SERVICE_PROFILES:
             profile = arguments[index + 1]
             index += 1
 
@@ -255,7 +255,7 @@ def _interactive_command(
         prompt=(prompt.strip() or None) if prompt is not None else None,
         images=_image_paths(parser, values),
         model=(model.strip() or None) if model is not None else None,
-        helix_profile=_selected_helix_profile(parser, values),
+        tool_service_profile=_selected_tool_service_profile(parser, values),
     )
 
 
@@ -294,7 +294,7 @@ def _parse_cli_command(
     input_stream: typing.TextIO | None = None
 ) -> ParsedCommand:
     """解析参数并返回强类型命令。"""
-    raw_arguments = _normalize_helix_arguments(tuple(arguments))
+    raw_arguments = _normalize_tool_service_arguments(tuple(arguments))
     interactive_command = _interactive_command(parser, raw_arguments)
 
     if interactive_command is not None:
@@ -318,7 +318,7 @@ def _parse_cli_command(
             prompt=_optional_string(parser, values, "root_prompt"),
             images=_image_paths(parser, values, "root_images"),
             model=_selected_model(parser, values),
-            helix_profile=_selected_helix_profile(parser, values),
+            tool_service_profile=_selected_tool_service_profile(parser, values),
         )
 
     if command in {"exec", "e"}:
@@ -335,7 +335,7 @@ def _parse_cli_command(
             images=_merged_image_paths(parser, values),
             model=_selected_model(parser, values),
             output_format=output_format,
-            helix_profile=_selected_helix_profile(parser, values),
+            tool_service_profile=_selected_tool_service_profile(parser, values),
             bypass_hook_trust=bool(values["bypass_hook_trust"]),
         )
 
@@ -362,7 +362,7 @@ def _parse_cli_command(
             last=last,
             all_workspaces=bool(values["all_workspaces"]),
             include_non_interactive=bool(values["include_non_interactive"]),
-            helix_profile=_selected_helix_profile(parser, values),
+            tool_service_profile=_selected_tool_service_profile(parser, values),
         )
 
     if command in {"archive", "unarchive"}:
@@ -373,7 +373,7 @@ def _parse_cli_command(
 
     if command == "agent" and values.get("agent_command") == "listen":
         return AgentListenCommand(
-            helix_profile=_selected_helix_profile(parser, values),
+            tool_service_profile=_selected_tool_service_profile(parser, values),
         )
 
     if command == "upgrade" and values.get("upgrade_component") == "helix":

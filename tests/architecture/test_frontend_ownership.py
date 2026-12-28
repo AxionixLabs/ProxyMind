@@ -1090,7 +1090,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
 
     for feature_name in (
         "agents.py",
-        "helix.py",
+        "tool_service.py",
         "listener.py",
         "mailbox.py",
         "mcp.py",
@@ -1131,10 +1131,10 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
     ).read_text(encoding="utf-8-sig")
     assert "def display_name_for_tool" in mcp_session_source
 
-    helix_runtime_source = (
-        PROJECT_ROOT / "frontends" / "helix" / "runtime.py"
+    tool_service_runtime_source = (
+        PROJECT_ROOT / "frontends" / "tool_service" / "runtime.py"
     ).read_text(encoding="utf-8-sig")
-    assert f'getattr({LEGACY_HOST}.service_runtime, "ensure_ready"' not in helix_runtime_source
+    assert f'getattr({LEGACY_HOST}.service_runtime, "ensure_ready"' not in tool_service_runtime_source
 
     loop_source = (
         PROJECT_ROOT / "frontends" / "tui" / "session" / "loop.py"

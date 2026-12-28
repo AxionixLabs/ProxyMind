@@ -81,7 +81,7 @@ def _runtime_services() -> SimpleNamespace:
         create_hook_registry=lambda **kwargs: HookRegistry(**kwargs),
         create_turn_application=Mock(),
         protocol_client=Mock(spec=ProtocolCommandClient),
-        helix_capability=None,
+        tool_service_capability=None,
     )
 
 
@@ -193,7 +193,7 @@ def test_cli_parser_returns_typed_commands() -> None:
         images=("screen.png",),
         model="exec-model",
         output_format="json",
-        helix_profile="app",
+        tool_service_profile="app",
         bypass_hook_trust=True,
     )
 
@@ -201,56 +201,56 @@ def test_cli_parser_returns_typed_commands() -> None:
 @pytest.mark.parametrize(
     ("arguments", "expected"),
     (
-        (["--helix"], InteractiveCommand(helix_profile="app")),
-        (["-H"], InteractiveCommand(helix_profile="app")),
-        (["--helix", "api"], InteractiveCommand(helix_profile="api")),
-        (["-H", "api"], InteractiveCommand(helix_profile="api")),
+        (["--helix"], InteractiveCommand(tool_service_profile="app")),
+        (["-H"], InteractiveCommand(tool_service_profile="app")),
+        (["--helix", "api"], InteractiveCommand(tool_service_profile="api")),
+        (["-H", "api"], InteractiveCommand(tool_service_profile="api")),
         (
             ["--helix", "initial task"],
-            InteractiveCommand(prompt="initial task", helix_profile="app"),
+            InteractiveCommand(prompt="initial task", tool_service_profile="app"),
         ),
         (
             ["-H", "initial task"],
-            InteractiveCommand(prompt="initial task", helix_profile="app"),
+            InteractiveCommand(prompt="initial task", tool_service_profile="app"),
         ),
         (
             ["exec", "inspect", "--helix"],
-            ExecCommand(prompt="inspect", helix_profile="app"),
+            ExecCommand(prompt="inspect", tool_service_profile="app"),
         ),
         (
             ["exec", "inspect", "--helix", "app"],
-            ExecCommand(prompt="inspect", helix_profile="app"),
+            ExecCommand(prompt="inspect", tool_service_profile="app"),
         ),
         (
             ["exec", "inspect", "--helix", "api"],
-            ExecCommand(prompt="inspect", helix_profile="api"),
+            ExecCommand(prompt="inspect", tool_service_profile="api"),
         ),
         (
             ["exec", "--helix", "inspect"],
-            ExecCommand(prompt="inspect", helix_profile="app"),
+            ExecCommand(prompt="inspect", tool_service_profile="app"),
         ),
         (
             ["exec", "--helix", "api", "inspect"],
-            ExecCommand(prompt="inspect", helix_profile="api"),
+            ExecCommand(prompt="inspect", tool_service_profile="api"),
         ),
         (
             ["resume", "--helix=api"],
-            ResumeCommand(helix_profile="api"),
+            ResumeCommand(tool_service_profile="api"),
         ),
         (
             ["agent", "listen", "--helix", "api"],
-            AgentListenCommand(helix_profile="api"),
+            AgentListenCommand(tool_service_profile="api"),
         ),
     ),
 )
-def test_helix_profile_is_parsed_across_runtime_commands(
+def test_tool_service_profile_is_parsed_across_runtime_commands(
     arguments,
     expected,
 ) -> None:
     assert parse_cli_command(arguments) == expected
 
 
-def test_helix_profile_rejects_unknown_explicit_value() -> None:
+def test_tool_service_profile_rejects_unknown_explicit_value() -> None:
     with pytest.raises(SystemExit):
         parse_cli_command(["exec", "inspect", "--helix=other"])
     with pytest.raises(SystemExit):
@@ -286,7 +286,7 @@ def test_legacy_access_option_is_removed() -> None:
     assert parse_cli_command(["mcp-server"]) == McpServerCommand()
 
 
-def test_old_helix_upgrade_path_is_removed() -> None:
+def test_old_tool_service_upgrade_path_is_removed() -> None:
     with pytest.raises(SystemExit):
         parse_cli_command(["helix", "upgrade"])
 
@@ -1275,15 +1275,15 @@ async def test_agent_listen_owns_config_service_lifecycle(
         AsyncMock(),
     )
     monkeypatch.setattr(bootstrap, "start_tui_external_mcp", AsyncMock())
-    confirm_helix = AsyncMock(return_value=False)
+    confirm_tool_service = AsyncMock(return_value=False)
     monkeypatch.setattr(
-        "frontends.tui.features.helix.confirm_tui_service_runtime_startup",
-        confirm_helix,
+        "frontends.tui.features.tool_service.confirm_tui_service_runtime_startup",
+        confirm_tool_service,
     )
     report = SimpleNamespace(close=Mock())
 
     operation = bootstrap._run_controller(
-        AgentListenCommand(helix_profile="api"),
+        AgentListenCommand(tool_service_profile="api"),
         frontend=frontend,
         design=None,
         animation=SimpleNamespace(),
@@ -1313,9 +1313,9 @@ async def test_agent_listen_owns_config_service_lifecycle(
     )
     config_service.start.assert_awaited_once_with()
     if start_error is None:
-        confirm_helix.assert_awaited_once_with(controller)
+        confirm_tool_service.assert_awaited_once_with(controller)
     else:
-        confirm_helix.assert_not_awaited()
+        confirm_tool_service.assert_not_awaited()
     assert server_calls == [
         (([],), {"env": {}, "cwd": str(tmp_path)}),
     ]

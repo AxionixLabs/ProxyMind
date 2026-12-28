@@ -60,7 +60,7 @@ def _runtime_services() -> SimpleNamespace:
         create_hook_registry=lambda **kwargs: HookRegistry(**kwargs),
         create_turn_application=Mock(),
         protocol_client=Mock(spec=ProtocolCommandClient),
-        helix_capability=None,
+        tool_service_capability=None,
     )
 
 

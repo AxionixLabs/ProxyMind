@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
+# Notes: Licensed runtime only — keep it private.
 
 from fastapi import APIRouter
 from fastapi.responses import Response
@@ -37,7 +37,7 @@ async def api_logs() -> dict:
           "ok": true,
           "data": {
             "exists": true,
-            "path": "D:/path/helix.log",
+            "path": "D:/path/service.log",
             "lines": ["..."],
             "line_count": 120,
             "truncated": false,

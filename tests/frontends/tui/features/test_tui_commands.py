@@ -37,7 +37,7 @@ from frontends.tui.core.models import (
 )
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.core.styles import BODY_STYLE, BRIGHT_STYLE, prompt_style
-from frontends.tui.features import helix
+from frontends.tui.features import tool_service
 from protocol.transport import config as transport_config
 from frontends.tui.features.model import (
     choose_provider,
@@ -431,7 +431,7 @@ async def test_preferences_browser_failure_uses_failure_status(
     assert not text.startswith("/preferences")
 
 
-def test_helix_prefix_keeps_command_order() -> None:
+def test_tool_service_prefix_keeps_command_order() -> None:
     completions = _completions("/h")
 
     assert [item.display_text for item in completions] == [
@@ -693,7 +693,7 @@ async def test_dispatcher_handles_invalid_slash_without_model(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("command", ["/helix-mode", "/helix-home"])
-async def test_linked_missing_helix_runtime_download_ends_current_command(
+async def test_linked_missing_tool_service_runtime_download_ends_current_command(
     monkeypatch,
     command,
 ) -> None:
@@ -736,10 +736,10 @@ async def test_linked_missing_helix_runtime_download_ends_current_command(
 
 
 @pytest.mark.anyio
-async def test_helix_link_remains_the_explicit_connection_command() -> None:
+async def test_tool_service_link_remains_the_explicit_connection_command() -> None:
     state = SimpleNamespace(invalidate_workspace=Mock())
     foreground = SimpleNamespace(
-        start_helix_link=Mock(),
+        start_tool_service_link=Mock(),
         wait=AsyncMock(),
     )
     host = SimpleNamespace(
@@ -757,14 +757,14 @@ async def test_helix_link_remains_the_explicit_connection_command() -> None:
     action = await dispatcher.dispatch("/helix-link")
 
     assert action is DispatchAction.HANDLED
-    foreground.start_helix_link.assert_called_once_with()
+    foreground.start_tool_service_link.assert_called_once_with()
     foreground.wait.assert_awaited_once_with()
     state.invalidate_workspace.assert_called_once_with()
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("command", ["/helix-mode", "/helix-home"])
-async def test_unlinked_helix_command_skips_runtime_lookup(
+async def test_unlinked_tool_service_command_skips_runtime_lookup(
     monkeypatch,
     command,
 ) -> None:
@@ -781,7 +781,7 @@ async def test_unlinked_helix_command_skips_runtime_lookup(
         execution=SimpleNamespace(is_service_linked=lambda: False),
     )
     choose = AsyncMock()
-    monkeypatch.setattr(dispatch_module, "choose_helix_tool_profile", choose)
+    monkeypatch.setattr(dispatch_module, "choose_tool_service_profile", choose)
     dispatcher = TuiCommandDispatcher(
         host,
         SimpleNamespace(),
@@ -798,17 +798,17 @@ async def test_unlinked_helix_command_skips_runtime_lookup(
     status = next(view for view in views if view.type == "tui.helix.status")
     assert "".join(
         text for _style, text in status.renderable.fragments
-    ) == "• Helix MCP is not connected"
+    ) == "• Local MCP is not connected"
     hint_style = next(
         style
         for style, text in status.renderable.fragments
-        if text == "Helix MCP is not connected"
+        if text == "Local MCP is not connected"
     )
     assert "bold" not in hint_style
 
 
 @pytest.mark.anyio
-async def test_unlinked_helix_stop_reports_not_connected() -> None:
+async def test_unlinked_tool_service_stop_reports_not_connected() -> None:
     views = []
     state = SimpleNamespace(invalidate_workspace=Mock())
     foreground = SimpleNamespace(start=Mock(), wait=AsyncMock())
@@ -833,11 +833,11 @@ async def test_unlinked_helix_stop_reports_not_connected() -> None:
     state.invalidate_workspace.assert_not_called()
     status = next(view for view in views if view.type == "tui.helix.status")
     assert "".join(text for _style, text in status.renderable.fragments) == (
-        "• Helix MCP is not connected"
+        "• Local MCP is not connected"
     )
 
 
-def test_unlinked_helix_unlink_reports_already_unlinked() -> None:
+def test_unlinked_tool_service_unlink_reports_already_unlinked() -> None:
     views = []
     host = SimpleNamespace(
         frontend=SimpleNamespace(
@@ -849,16 +849,16 @@ def test_unlinked_helix_unlink_reports_already_unlinked() -> None:
         ),
     )
 
-    helix.unlink_helix_runtime(host)
+    tool_service.unlink_tool_service_runtime(host)
 
     host.execution.unlink_service.assert_called_once_with()
     status = next(view for view in views if view.type == "tui.helix.status")
     assert "".join(text for _style, text in status.renderable.fragments) == (
-        "• Helix MCP already unlinked"
+        "• Local MCP already unlinked"
     )
 
 
-def test_linked_helix_unlink_reports_unlinked() -> None:
+def test_linked_tool_service_unlink_reports_unlinked() -> None:
     views = []
     host = SimpleNamespace(
         frontend=SimpleNamespace(
@@ -870,27 +870,27 @@ def test_linked_helix_unlink_reports_unlinked() -> None:
         ),
     )
 
-    helix.unlink_helix_runtime(host)
+    tool_service.unlink_tool_service_runtime(host)
 
     host.execution.unlink_service.assert_called_once_with()
     status = next(view for view in views if view.type == "tui.helix.status")
     assert "".join(text for _style, text in status.renderable.fragments) == (
-        "• Helix MCP unlinked"
+        "• Local MCP unlinked"
     )
 
 
-def test_helix_home_uses_transport_base_url_when_manager_url_is_empty() -> None:
+def test_tool_service_home_uses_transport_base_url_when_manager_url_is_empty() -> None:
     host = SimpleNamespace(
         service_runtime=SimpleNamespace(
             manager=SimpleNamespace(url=""),
         ),
     )
 
-    assert helix.helix_runtime_home_url(host) == transport_config.BASE_URL
+    assert tool_service.tool_service_runtime_home_url(host) == transport_config.BASE_URL
 
 
 @pytest.mark.anyio
-async def test_helix_mode_changes_filter_only_for_linked_runtime(
+async def test_tool_service_mode_changes_filter_only_for_linked_runtime(
     monkeypatch,
 ) -> None:
     from frontends.tui.session import dispatch as dispatch_module
@@ -915,7 +915,7 @@ async def test_helix_mode_changes_filter_only_for_linked_runtime(
         "service_runtime_asset_missing",
         lambda _context: False,
     )
-    monkeypatch.setattr(dispatch_module, "choose_helix_tool_profile", choose)
+    monkeypatch.setattr(dispatch_module, "choose_tool_service_profile", choose)
     runtime = TuiRuntime()
     dispatcher = TuiCommandDispatcher(
         host,
@@ -933,7 +933,7 @@ async def test_helix_mode_changes_filter_only_for_linked_runtime(
     result = next(view for view in views if view.type == "tui.helix.status")
     assert "".join(
         text for _style, text in result.renderable.fragments
-    ) == "• Helix tool filter set to api"
+    ) == "• Tool filter set to api"
 
 
 @pytest.mark.anyio
@@ -2019,16 +2019,16 @@ async def test_dispatcher_routes_skills_to_the_picker(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("result", "error", "expected"),
     [
-        (True, None, "■ Helix MCP ready"),
-        (None, AppError("startup timeout"), "■ Helix MCP failed\n  └ startup timeout"),
+        (True, None, "■ Local MCP ready"),
+        (None, AppError("startup timeout"), "■ Local MCP failed\n  └ startup timeout"),
         (
             None,
             RuntimeError("process exited"),
-            "■ Helix MCP failed\n  └ RuntimeError: process exited",
+            "■ Local MCP failed\n  └ RuntimeError: process exited",
         ),
     ],
 )
-async def test_helix_link_result_is_committed_to_tui(
+async def test_tool_service_link_result_is_committed_to_tui(
     monkeypatch,
     result,
     error,
@@ -2049,14 +2049,14 @@ async def test_helix_link_result_is_committed_to_tui(
         if error
         else AsyncMock(return_value=result)
     )
-    monkeypatch.setattr(helix, "prepare_tui_service_runtime", prepare)
+    monkeypatch.setattr(tool_service, "prepare_tui_service_runtime", prepare)
 
     try:
-        linked = await helix.link_helix_runtime(host)
+        linked = await tool_service.link_tool_service_runtime(host)
     except (AppError, Exception) as captured:
-        helix.render_helix_link_failure(host, captured)
+        tool_service.render_tool_service_link_failure(host, captured)
     else:
-        helix.render_helix_link_result(host, linked)
+        tool_service.render_tool_service_link_result(host, linked)
 
     prepare.assert_awaited_once_with(
         host,
@@ -2068,7 +2068,7 @@ async def test_helix_link_result_is_committed_to_tui(
 
 
 @pytest.mark.anyio
-async def test_helix_link_switches_profile_without_restarting(
+async def test_tool_service_link_switches_profile_without_restarting(
     monkeypatch,
 ) -> None:
     host = SimpleNamespace(
@@ -2078,9 +2078,9 @@ async def test_helix_link_switches_profile_without_restarting(
         ),
     )
     prepare = AsyncMock()
-    monkeypatch.setattr(helix, "prepare_tui_service_runtime", prepare)
+    monkeypatch.setattr(tool_service, "prepare_tui_service_runtime", prepare)
 
-    linked = await helix.link_helix_runtime(host, "api")
+    linked = await tool_service.link_tool_service_runtime(host, "api")
 
     assert linked is True
     host.execution.set_service_tool_profile.assert_called_once_with("api")
@@ -2088,7 +2088,7 @@ async def test_helix_link_switches_profile_without_restarting(
 
 
 @pytest.mark.anyio
-async def test_helix_home_opens_only_when_already_linked(monkeypatch) -> None:
+async def test_tool_service_home_opens_only_when_already_linked(monkeypatch) -> None:
     host = SimpleNamespace(
         execution=SimpleNamespace(is_service_linked=lambda: True),
         service_runtime=SimpleNamespace(
@@ -2096,25 +2096,25 @@ async def test_helix_home_opens_only_when_already_linked(monkeypatch) -> None:
         ),
     )
     open_url = AsyncMock()
-    monkeypatch.setattr(helix.FileAssist, "open_url", open_url)
+    monkeypatch.setattr(tool_service.FileAssist, "open_url", open_url)
 
-    url = await helix.open_helix_home(host)
+    url = await tool_service.open_tool_service_home(host)
 
     assert url == "http://127.0.0.1:9000"
     open_url.assert_awaited_once_with(url)
 
 
 @pytest.mark.anyio
-async def test_helix_home_does_not_start_an_unlinked_runtime() -> None:
+async def test_tool_service_home_does_not_start_an_unlinked_runtime() -> None:
     host = SimpleNamespace(
         execution=SimpleNamespace(is_service_linked=lambda: False),
     )
 
-    with pytest.raises(AppError, match="Helix MCP is not connected"):
-        await helix.open_helix_home(host)
+    with pytest.raises(AppError, match="Local MCP is not connected"):
+        await tool_service.open_tool_service_home(host)
 
 
-def test_helix_home_success_uses_browser_status() -> None:
+def test_tool_service_home_success_uses_browser_status() -> None:
     views = []
     host = SimpleNamespace(
         frontend=SimpleNamespace(
@@ -2122,7 +2122,7 @@ def test_helix_home_success_uses_browser_status() -> None:
         ),
     )
 
-    helix.render_helix_home_result(host, "http://127.0.0.1:9000")
+    tool_service.render_tool_service_home_result(host, "http://127.0.0.1:9000")
 
     status = next(view for view in views if view.renderable is not None)
     assert "".join(text for _style, text in status.renderable.fragments) == (
@@ -2132,7 +2132,7 @@ def test_helix_home_success_uses_browser_status() -> None:
     assert status.renderable.fragments[1][0] == prompt_style(BRIGHT_STYLE)
 
 
-def test_helix_link_skip_is_silent() -> None:
+def test_tool_service_link_skip_is_silent() -> None:
     views = []
     host = SimpleNamespace(
         frontend=SimpleNamespace(
@@ -2140,24 +2140,24 @@ def test_helix_link_skip_is_silent() -> None:
         ),
     )
 
-    helix.render_helix_link_result(host, False)
+    tool_service.render_tool_service_link_result(host, False)
 
     assert views == []
 
 
 @pytest.mark.anyio
-async def test_helix_mode_menu_uses_current_profile() -> None:
+async def test_tool_service_mode_menu_uses_current_profile() -> None:
     runtime = TuiRuntime()
     runtime.select_menu = AsyncMock(return_value="api")
 
-    selected = await helix.choose_helix_tool_profile(runtime, "app")
+    selected = await tool_service.choose_tool_service_profile(runtime, "app")
 
     assert selected == "api"
     request = runtime.select_menu.await_args.args[0]
-    assert request.title == "Update Helix Tool Mode"
+    assert request.title == "Update Local Tool Mode"
     assert request.title_accent_suffix == ""
     assert request.status == (
-        "Choose the tool filter used by the connected Helix MCP."
+        "Choose the tool filter used by the connected local MCP server."
     )
     assert [option.value for option in request.options] == ["app", "api"]
     assert request.selected == 0
@@ -2172,7 +2172,7 @@ async def test_helix_mode_menu_uses_current_profile() -> None:
 
 
 @pytest.mark.anyio
-async def test_helix_runtime_download_does_not_start_or_link(monkeypatch) -> None:
+async def test_tool_service_runtime_download_does_not_start_or_link(monkeypatch) -> None:
     runtime = TuiRuntime()
     context = object()
     ensure = AsyncMock(return_value=True)
@@ -2180,9 +2180,9 @@ async def test_helix_runtime_download_does_not_start_or_link(monkeypatch) -> Non
         frontend=SimpleNamespace(runtime=runtime),
         execution=SimpleNamespace(link_service=Mock()),
     )
-    monkeypatch.setattr(helix, "ensure_service_runtime_asset", ensure)
+    monkeypatch.setattr(tool_service, "ensure_service_runtime_asset", ensure)
 
-    downloaded = await helix.download_service_runtime(host, context)
+    downloaded = await tool_service.download_service_runtime(host, context)
 
     assert downloaded is True
     ensure.assert_awaited_once()
@@ -2190,31 +2190,31 @@ async def test_helix_runtime_download_does_not_start_or_link(monkeypatch) -> Non
     assert ensure.await_args.kwargs["explicit_upgrade"] is False
     assert isinstance(
         ensure.await_args.kwargs["progress"],
-        helix.TuiUpgradeProgress,
+        tool_service.TuiUpgradeProgress,
     )
     host.execution.link_service.assert_not_called()
 
 
 @pytest.mark.anyio
-async def test_helix_runtime_setup_menu_uses_command_description() -> None:
+async def test_tool_service_runtime_setup_menu_uses_command_description() -> None:
     runtime = TuiRuntime()
     runtime.select_menu = AsyncMock(return_value=False)
 
-    confirmed = await helix.confirm_runtime_download(
+    confirmed = await tool_service.confirm_runtime_download(
         runtime,
         SimpleNamespace(app_desc="Sample"),
     )
 
     assert confirmed is False
     request = runtime.select_menu.await_args.args[0]
-    assert request.title == "Helix Runtime Setup"
+    assert request.title == "Local Tool Setup"
     assert request.title_accent_suffix == ""
     assert request.status == (
-        "Download the Helix runtime required for MCP tools."
+        "Download the local runtime required for MCP tools."
     )
 
 
-def test_helix_home_failure_uses_browser_failure_status() -> None:
+def test_tool_service_home_failure_uses_browser_failure_status() -> None:
     views = []
     host = SimpleNamespace(
         frontend=SimpleNamespace(
@@ -2225,7 +2225,7 @@ def test_helix_home_failure_uses_browser_failure_status() -> None:
         ),
     )
 
-    helix.render_helix_home_failure(host, AppError("open failed"))
+    tool_service.render_tool_service_home_failure(host, AppError("open failed"))
 
     status = next(view for view in views if view.type == "tui.helix.status")
     text = "".join(text for _style, text in status.renderable.fragments)
@@ -2238,14 +2238,14 @@ def test_helix_home_failure_uses_browser_failure_status() -> None:
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        (None, "■ Helix MCP stopped"),
+        (None, "■ Local MCP stopped"),
         (
             AppError("port cleanup failed"),
-        "■ Helix MCP stop failed\n  └ port cleanup failed",
+        "■ Local MCP stop failed\n  └ port cleanup failed",
         ),
     ],
 )
-async def test_helix_stop_commits_one_final_status(error, expected) -> None:
+async def test_tool_service_stop_commits_one_final_status(error, expected) -> None:
     views = []
     stop_runtime = AsyncMock(side_effect=error)
     host = SimpleNamespace(
@@ -2262,19 +2262,19 @@ async def test_helix_stop_commits_one_final_status(error, expected) -> None:
     )
 
     try:
-        result = await helix.stop_helix_runtime(host)
+        result = await tool_service.stop_tool_service_runtime(host)
     except (AppError, Exception) as captured:
         await host.frontend.runtime.end_activity_status(
             "operation",
             settle=False,
         )
-        helix.render_helix_stop_failure(host, captured)
+        tool_service.render_tool_service_stop_failure(host, captured)
     else:
         await host.frontend.runtime.end_activity_status(
             "operation",
             settle=False,
         )
-        helix.render_helix_stop_result(host, result)
+        tool_service.render_tool_service_stop_result(host, result)
 
     statuses = [view for view in views if view.type == "tui.helix.status"]
     assert len(statuses) == 1

@@ -127,7 +127,7 @@ class ConfigServiceRuntime(object):
         return isinstance(payload, dict) and payload.get("ready") is True
 
     async def _find_available_port(self) -> int:
-        """查找配置服务可用端口，不占用 Helix 默认端口 3333。"""
+        """查找配置服务可用端口，不占用工具服务默认端口 3333。"""
         end_port = self.preferred_port + self.port_scan_limit
         for port in range(self.preferred_port, end_port):
             if await port_available(port, host=self.host):

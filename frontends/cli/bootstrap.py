@@ -32,7 +32,7 @@ from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
 )
-from frontends.helix.runtime import (
+from frontends.tool_service.runtime import (
     ensure_service_runtime_asset,
     prepare_and_start_service_runtime,
 )
@@ -61,7 +61,7 @@ from infrastructure.config.store import ConfigStore
 from infrastructure.errors import AppError
 from infrastructure.platform.animation import AsyncAnimManager
 from infrastructure.platform.shell_tools import route_shell_tools
-from infrastructure.services.helix_capability import ServerManageHelixCapability
+from infrastructure.services.tool_service_capability import ManagedToolServiceCapability
 from infrastructure.services.configuration_host import ConfigServiceRuntime
 from infrastructure.services.runtime_context import (
     ServiceRuntimeContext,
@@ -85,8 +85,8 @@ from .commands import (
     ResumeCommand,
     RuntimeCommand,
     RuntimeUpgradeCommand,
-    command_helix_profile,
-    command_uses_helix
+    command_tool_service_profile,
+    command_uses_tool_service
 )
 from .dispatch import (
     CliCommandHost,
@@ -143,7 +143,7 @@ class _ServiceRuntimeBinding(typing.Protocol):
         *,
         capability: object,
     ) -> None:
-        """绑定服务进程、上下文和 Helix capability。"""
+        """绑定服务进程、上下文和工具服务能力。"""
         ...
 
 
@@ -254,15 +254,15 @@ def _emit_startup_warnings(
     ))
 
 
-def _emit_helix_skipped(controller: CliApplicationHost) -> None:
-    """输出 Helix 启动被跳过的状态。"""
+def _emit_tool_service_skipped(controller: CliApplicationHost) -> None:
+    """输出工具服务启动被跳过的状态。"""
     controller.frontend.application.emit(ApplicationView(
         type="helix.skipped",
         renderable=StyledBlock(
-            plain_text="Helix · skipped",
+            plain_text="Tool service · skipped",
             spans=(
                 TextSpan(
-                    "Helix ",
+                    "Tool service ",
                     semantic_text_style(TerminalSemanticRole.ACCENT, bold=True),
                 ),
                 TextSpan(
@@ -425,10 +425,10 @@ async def _run_application(
         platform=platform,
         output_mode=output_mode,
         cpu_count=power,
-        helix_requested=(
+        tool_service_requested=(
             False
             if isinstance(command, RuntimeUpgradeCommand)
-            else command_uses_helix(command)
+            else command_uses_tool_service(command)
         ),
         upgrade=is_upgrade,
     )
@@ -667,16 +667,16 @@ async def _run_controller(
     )
 
     try:
-        configured_helix = runtime_services.helix_capability
-        helix_capability = (
-            configured_helix
-            if configured_helix is not None
-            else ServerManageHelixCapability(server)
+        configured_tool_service = runtime_services.tool_service_capability
+        tool_service_capability = (
+            configured_tool_service
+            if configured_tool_service is not None
+            else ManagedToolServiceCapability(server)
         )
         controller.service_runtime.bind(
             server,
             service_context,
-            capability=helix_capability,
+            capability=tool_service_capability,
         )
 
         if output_mode == "tui":
@@ -698,16 +698,16 @@ async def _run_controller(
         await controller.frontend.runtime.open()
         observe("frontend.opened", output_mode=output_mode)
 
-        helix_profile = command_helix_profile(command)
+        tool_service_profile = command_tool_service_profile(command)
 
-        if helix_profile is not None and output_mode != "tui":
-            helix_linked = await prepare_and_start_service_runtime(
+        if tool_service_profile is not None and output_mode != "tui":
+            tool_service_linked = await prepare_and_start_service_runtime(
                 controller,
-                tool_profile=helix_profile,
+                tool_profile=tool_service_profile,
                 progress=_terminal_upgrade_progress(animation, design),
             )
-            if not helix_linked:
-                _emit_helix_skipped(controller)
+            if not tool_service_linked:
+                _emit_tool_service_skipped(controller)
 
         if output_mode == "tui":
             if configuration_service is None:
@@ -741,7 +741,7 @@ async def _run_controller(
                     external_runtime is not None
                     and external_runtime.started
                 ),
-                helix_linked=controller.execution.is_service_linked(),
+                tool_service_linked=controller.execution.is_service_linked(),
             )
 
         finally:
@@ -752,7 +752,7 @@ async def _run_controller(
 
         if output_mode == "tui":
             from frontends.tui.core.runtime import require_tui_runtime
-            from frontends.tui.features.helix import confirm_tui_service_runtime_startup
+            from frontends.tui.features.tool_service import confirm_tui_service_runtime_startup
             from frontends.tui.features.hooks import (
                 manage_hooks,
                 review_startup_hooks
@@ -760,7 +760,7 @@ async def _run_controller(
 
             runtime = require_tui_runtime(controller.frontend.runtime)
 
-            start_helix: bool = False
+            start_tool_service: bool = False
 
             try:
                 if interactive_tui:
@@ -789,19 +789,19 @@ async def _run_controller(
                         )
                     await asyncio.sleep(0)
 
-                if helix_profile is not None:
-                    start_helix = await confirm_tui_service_runtime_startup(controller)
-                    if not start_helix:
-                        _emit_helix_skipped(controller)
+                if tool_service_profile is not None:
+                    start_tool_service = await confirm_tui_service_runtime_startup(controller)
+                    if not start_tool_service:
+                        _emit_tool_service_skipped(controller)
             finally:
                 if runtime.startup_gate_active:
                     await runtime.finish_startup_gate()
 
-            if start_helix and helix_profile is not None:
+            if start_tool_service and tool_service_profile is not None:
                 runtime.start_background_task(
                     start_tui_service_runtime(
                         controller,
-                        tool_profile=helix_profile,
+                        tool_profile=tool_service_profile,
                     ),
                     name="tui service runtime startup",
                 )
@@ -876,34 +876,34 @@ async def start_tui_service_runtime(
     *,
     tool_profile: ToolFilterMode = "app"
 ) -> None:
-    """在 TUI 后台准备 Helix 服务运行时。"""
-    from frontends.tui.features.helix import (
-        finish_helix_activity,
-        link_helix_runtime,
-        render_helix_link_failure,
-        render_helix_link_result
+    """在 TUI 后台准备工具服务运行时。"""
+    from frontends.tui.features.tool_service import (
+        finish_tool_service_activity,
+        link_tool_service_runtime,
+        render_tool_service_link_failure,
+        render_tool_service_link_result
     )
 
     try:
-        linked = await link_helix_runtime(
+        linked = await link_tool_service_runtime(
             controller,
             tool_profile,
             download_confirmed=True,
         )
     except asyncio.CancelledError:
         await controller.lifecycle.await_cleanup(
-            finish_helix_activity(controller)
+            finish_tool_service_activity(controller)
         )
         raise
     except Exception as error:
         await controller.lifecycle.await_cleanup(
-            finish_helix_activity(controller)
+            finish_tool_service_activity(controller)
         )
-        render_helix_link_failure(controller, error)
+        render_tool_service_link_failure(controller, error)
         return None
 
-    await finish_helix_activity(controller)
-    render_helix_link_result(controller, linked)
+    await finish_tool_service_activity(controller)
+    render_tool_service_link_result(controller, linked)
 
 
 async def run_application(

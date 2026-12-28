@@ -482,7 +482,7 @@ class ApplicationHost:
         )
 
     async def _close_services(self) -> None:
-        """按组合根顺序关闭内置配置宿主和 Helix 服务。"""
+        """按组合根顺序关闭内置配置宿主和工具服务。"""
         configuration_service = self.configuration_service
         try:
             if configuration_service is not None:

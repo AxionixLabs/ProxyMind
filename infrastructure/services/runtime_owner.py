@@ -5,7 +5,7 @@ import asyncio
 import contextlib
 import typing
 
-from agent.ports import HelixCapability
+from agent.ports import ToolServiceCapability
 from infrastructure.errors import AppError
 from infrastructure.platform.ports import terminate_port_process
 from infrastructure.services.runtime_context import ServiceRuntimeContext
@@ -25,7 +25,7 @@ class ServiceRuntimeOwner(object):
     def __init__(self) -> None:
         """初始化未绑定的服务运行时状态。"""
         self._manager: ServerManage | None = None
-        self._capability: HelixCapability | None = None
+        self._capability: ToolServiceCapability | None = None
         self._context: ServiceRuntimeContext | None = None
         self._startup_task: asyncio.Task[bool] | None = None
         self._startup_lock = asyncio.Lock()
@@ -43,17 +43,17 @@ class ServiceRuntimeOwner(object):
         manager: ServerManage,
         context: "ServiceRuntimeContext",
         *,
-        capability: HelixCapability | None = None,
+        capability: ToolServiceCapability | None = None,
     ) -> None:
         """绑定本地服务管理器和对应准备上下文。"""
-        if capability is not None and not isinstance(capability, HelixCapability):
-            raise TypeError("Helix capability is invalid")
+        if capability is not None and not isinstance(capability, ToolServiceCapability):
+            raise TypeError("Tool service capability is invalid")
         self._manager = manager
         self._context = context
         self._capability = capability
 
     async def ensure_ready(self, *, wait_sec: float = 10.0) -> None:
-        """通过 Helix 能力端口确保本地服务就绪。"""
+        """通过工具服务能力端口确保本地服务就绪。"""
         capability = self._capability
         if capability is not None:
             await capability.ensure_ready(wait_sec=wait_sec)
