@@ -520,9 +520,9 @@ class TextPresentationSink(PresentationSink):
             self.state.process(f"todo: {view.step_count} steps\n")
             return None
         if isinstance(view, PlanUpdateView):
-            self.state.process("todo:\n" + "\n".join(
-                f"{item.status}: {item.step}" for item in view.items
-            ) + "\n")
+            lines = [view.explanation] if view.explanation else []
+            lines.extend(f"{item.status}: {item.step}" for item in view.items)
+            self.state.process("todo:\n" + "\n".join(lines) + "\n")
             return None
         raise TypeError(f"Unsupported presentation view: {type(view).__name__}")
 

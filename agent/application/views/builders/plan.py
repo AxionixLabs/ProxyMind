@@ -23,7 +23,7 @@ def build_plan_update_view(data: typing.Any) -> PlanUpdateView | None:
         return None
 
     raw_plan = data.get("plan")
-    if not isinstance(raw_plan, list) or not raw_plan:
+    if not isinstance(raw_plan, list) or (not raw_plan and not explanation.strip()):
         return None
 
     items: list[PlanItemView] = []

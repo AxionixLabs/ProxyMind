@@ -642,6 +642,7 @@ class JsonPresentationSink(PresentationSink):
         if isinstance(view, PlanUpdateView):
             self._item_completed("", {
                 "type": "todo_list",
+                "explanation": view.explanation,
                 "items": [
                     {"step": item.step, "status": item.status}
                     for item in view.items

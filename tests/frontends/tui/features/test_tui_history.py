@@ -32,6 +32,20 @@ def _history_host(reader) -> SimpleNamespace:
     )
 
 
+def test_history_restores_kernel_plan_and_step_states():
+    entries = [
+        TranscriptEntry("t", "plan.updated", "s", "turn", "assistant", payload)
+        for payload in (
+            {"explanation": "proposed steps", "plan": []},
+            {"explanation": "", "plan": [{"step": "inspect", "status": "completed"}]},
+        )
+    ]
+    blocks = history._render_replay_blocks(TranscriptReplay(entries).build(), terminal_width=80)
+    assert [block.kind for block in blocks] == ["plan", "plan"]
+    assert "proposed steps" in fragments_text(blocks[0].display_block.fragments)
+    assert "✔ inspect" in fragments_text(blocks[1].display_renderer(40).fragments)
+
+
 def test_computer_history_groups_adjacent_calls_without_losing_payloads():
     entries = []
     for call_id, action in (("one", "observe"), ("two", "click")):

@@ -273,6 +273,7 @@ class TranscriptReplay:
 
             if entry.event not in {"tool.completed", "tool.failed"}:
                 if entry.event in {
+                    "plan.updated",
                     "context.compacted",
                     "context.compaction.failed",
                     "context.compaction.observation_stopped",

@@ -300,6 +300,50 @@ async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("status", ["completed", "failed", "interrupted"])
+async def test_kernel_plan_and_collaboration_survive_duplicate_notifications_and_replay(status):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    output = SimpleNamespace(presentation=AsyncMock())
+    transcript = Mock()
+    activity = AsyncMock()
+    sink = NativeOutput(output, transcript, Mock(), {}, {}, activity, set())
+    update = api.TurnPlanUpdatedNotification.model_validate({
+        "threadId": "root", "turnId": "turn", "plan": [{"step": "inspect", "status": "inProgress"}],
+    })
+    proposed = {"id": "p", "type": "plan", "text": "verify report"}
+    collab = {
+        "id": "child", "type": "collabAgentToolCall", "tool": "spawnAgent",
+        "senderThreadId": "root", "receiverThreadIds": ["worker"], "prompt": "check",
+        "agentsStates": {"worker": {"status": "running"}}, "status": status,
+    }
+    terminal = api.TurnCompletedNotification.model_validate({
+        "threadId": "root", "turn": {"status": "completed", "id": "turn", "items": [proposed, collab]},
+    })
+    client = AsyncMock()
+    client.next_turn_notification.side_effect = [
+        SimpleNamespace(payload=event) for event in (update, update, terminal)
+    ]
+    for item in terminal.turn.items:
+        await sink.project_item(item, completed=False)
+    result = await sink.stream(client, "turn")
+    await sink.finish(terminal.turn)
+    assert result.assistant_text == ""
+    assert [c.args[0] for c in transcript.append.call_args_list] == [
+        "tool.started", "plan.updated", "plan.updated", "tool.completed" if status == "completed" else "tool.failed",
+    ]
+    start, steps, proposal, end = [c.args[0] for c in output.presentation.emit.await_args_list]
+    assert steps.items[0].status == "in_progress"
+    assert proposal.explanation == "verify report"
+    assert start.call_id == end.call_id == "child"
+    assert end.ok is (status == "completed")
+    payload = transcript.append.call_args_list[-1].kwargs["payload"]
+    assert payload["name"] == "spawn_agent"
+    assert payload["result"]["data"]["agents"]["worker"]["status"] == "running"
+    activity.tool_started.assert_awaited_once()
+    activity.tool_completed_and_wait.assert_awaited_once()
+
+
+@pytest.mark.anyio
 async def test_native_compaction_records_only_one_confirmed_completion():
     api = pytest.importorskip("agent_runtime.generated.v2_all")
     output = SimpleNamespace(presentation=AsyncMock(), context=SimpleNamespace(cid="c", sid="s", turn_id="t"))

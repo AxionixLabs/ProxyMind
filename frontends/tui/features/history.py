@@ -11,6 +11,7 @@ from prompt_toolkit.utils import get_cwidth
 
 from agent.application.views import uses_native_tool_view
 from agent.application.turns.compact_result import compact_failure_message
+from agent.application.views.builders.plan import build_plan_update_view
 from agent.application.views.builders.tools import (
     build_generic_tool_result_view,
     build_native_tool_result_view,
@@ -41,6 +42,7 @@ from frontends.terminal.renderers.dispatch import (
     render_presentation_transcript_view,
     render_presentation_view
 )
+from frontends.terminal.renderers.plan import render_plan_update_view
 from frontends.terminal.renderers.lifecycle import (
     render_compaction_completed,
     render_compaction_failed,
@@ -372,6 +374,20 @@ def _render_replay_blocks(
             computer_entries.clear()
         if is_computer:
             computer_entries.append(entry)
+            continue
+        if entry.event == "plan.updated":
+            view = build_plan_update_view(entry.payload)
+            if view is not None:
+                block = render_plan_update_view(view, terminal_width=terminal_width, measure_width=get_cwidth)
+                fragment = styled_fragment_block(block, hyperlinks=hyperlinks)
+                blocks.append(TranscriptBlock(
+                    display_block=fragment, transcript_block=fragment, kind="plan", source=entry,
+                    raw_text=block.plain_text, display_render_width=terminal_width,
+                    display_renderer=partial(
+                        render_presentation_fragment_block, view, 0, block_count=1,
+                        hyperlinks=hyperlinks, terminal_capabilities=terminal_capabilities,
+                    ),
+                ))
             continue
         if entry.event == "message.created":
             block = _message_block(

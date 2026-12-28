@@ -43,6 +43,7 @@ from agent.application.turns.transcript import (
     record_turn_started,
 )
 from agent.application.views.builders.lifecycle import build_failure_view
+from agent.application.views.builders.plan import build_plan_update_view
 from agent.application.views.builders.run import (
     build_run_completed_view,
     build_run_started_view,
@@ -52,6 +53,7 @@ from agent.application.views.builders.tools import (
     build_native_tool_result_view,
     build_tool_start_view,
 )
+from agent.application.views.plan import PlanUpdateView
 from agent.domain.transcripts import TranscriptReplay
 from agent.harness.execution.turn_continuation import (
     MAX_STOP_CONTINUATIONS,
@@ -184,19 +186,43 @@ class NativeOutput:
     submission_result: RunResult | None = None
     tool_starts: set[str] = field(default_factory=set)
     tool_results: set[str] = field(default_factory=set)
+    last_plan: PlanUpdateView | None = None
+    proposed_plans: set[str] = field(default_factory=set)
+
+    async def project_plan(self, data: Payload, *, item_id: str | None = None) -> None:
+        """保留步骤状态变化与完整计划正文，合并重复通知和终态重放。"""
+        view = build_plan_update_view(data)
+        if view is None:
+            return
+        if item_id is not None:
+            if item_id in self.proposed_plans:
+                return
+            self.proposed_plans.add(item_id)
+        elif self.last_plan == view:
+            return
+        else:
+            self.last_plan = view
+        self.transcript.append("plan.updated", actor="assistant", payload=dict(data))
+        await self.output.presentation.emit(view)
 
     async def project_item(self, event: ThreadItem, *, completed: bool) -> None:
         """按内核条目标识向前端和转录投影压缩进度及工具结果。"""
         from agent_runtime.generated.v2_all import (
+            CollabAgentToolCallThreadItem,
             CommandExecutionThreadItem,
             ContextCompactionThreadItem,
             DynamicToolCallThreadItem,
             FileChangeThreadItem,
             InputTextDynamicToolCallOutputContentItem,
             McpToolCallThreadItem,
+            PlanThreadItem,
         )
 
         item = event.root
+        if isinstance(item, PlanThreadItem):
+            if completed and item.text.strip():
+                await self.project_plan({"explanation": item.text, "plan": [], "item_id": item.id}, item_id=item.id)
+            return
         if isinstance(item, ContextCompactionThreadItem):
             if self.compactions.get(item.id) or (not completed and item.id in self.compactions):
                 return
@@ -224,6 +250,26 @@ class NativeOutput:
             duration = item.duration_ms
             text = item.aggregated_output or ""
             data = {"output": text, "exit_code": item.exit_code}
+        elif isinstance(item, CollabAgentToolCallThreadItem):
+            name = "wait_agent" if item.tool.name == "wait" else item.tool.name
+            arguments = {"targets": list(item.receiver_thread_ids)}
+            if item.prompt:
+                arguments["message"] = item.prompt
+            if item.model:
+                arguments["model"] = item.model
+            data = {
+                "sender_thread_id": item.sender_thread_id,
+                "agents": {
+                    tid: {"status": state.status.value, "message": state.message}
+                    for tid, state in item.agents_states.items()
+                },
+            }
+            text = "\n".join(
+                f"{tid} · {state.status.value}" + (f"\n{state.message}" if state.message else "")
+                for tid, state in item.agents_states.items()
+            ) or "\n".join(item.receiver_thread_ids)
+            if item.started_at_ms is not None and item.completed_at_ms is not None:
+                duration = max(0, item.completed_at_ms - item.started_at_ms)
         elif isinstance(item, FileChangeThreadItem):
             # 内核只提供差异，不能用它构造要求完整文件原文的宿主补丁预览。
             name = "file_change"
@@ -299,13 +345,28 @@ class NativeOutput:
 
     async def finish(self, turn: Turn | None) -> RunResult:
         """只采纳已确认的终态，未知结果留待对账。"""
-        from agent_runtime.generated.v2_all import AgentMessageThreadItem
+        from agent_runtime.generated.v2_all import (
+            AgentMessageThreadItem,
+            CollabAgentToolCallThreadItem,
+            CommandExecutionThreadItem,
+            DynamicToolCallThreadItem,
+            FileChangeThreadItem,
+            McpToolCallThreadItem,
+            PlanThreadItem,
+        )
 
         if turn is None or turn.status.value == "inProgress":
             return RunResult(status="reconciliation_required", error="内核尚未确认执行结果，已阻止重复提交")
         for item in turn.items:
             if isinstance(item.root, AgentMessageThreadItem):
                 await self.finish_item(item.root.id, item.root.text)
+            elif isinstance(item.root, PlanThreadItem):
+                await self.project_item(item, completed=True)
+            elif isinstance(item.root, (
+                CollabAgentToolCallThreadItem, CommandExecutionThreadItem, DynamicToolCallThreadItem,
+                FileChangeThreadItem, McpToolCallThreadItem,
+            )) and item.root.status.value != "inProgress":
+                await self.project_item(item, completed=True)
         return RunResult(
             status="completed" if turn.status.value == "completed" else "interrupted" if turn.status.value == "interrupted" else "failed",
             assistant_text="\n".join(self.segments.values()), usage=self.usage,
@@ -321,6 +382,7 @@ class NativeOutput:
             ItemStartedNotification,
             ThreadTokenUsageUpdatedNotification,
             TurnCompletedNotification,
+            TurnPlanUpdatedNotification,
         )
 
         while True:
@@ -335,6 +397,11 @@ class NativeOutput:
                         await self.finish_item(item.id, item.text)
                     continue
                 await self.project_item(event.item, completed=isinstance(event, ItemCompletedNotification))
+            elif isinstance(event, TurnPlanUpdatedNotification):
+                await self.project_plan({
+                    "explanation": event.explanation or "",
+                    "plan": [{"step": step.step, "status": step.status.name} for step in event.plan],
+                })
             elif isinstance(event, ThreadTokenUsageUpdatedNotification):
                 usage = event.token_usage.last
                 self.usage.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, total_tokens=usage.total_tokens)
