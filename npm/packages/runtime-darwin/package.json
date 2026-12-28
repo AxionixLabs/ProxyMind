@@ -11,7 +11,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "prepublishOnly": "node ../../scripts/product.js --check && node ../../scripts/require-runtime.js applications/Client.app/Contents/MacOS/mind"
+    "prepublishOnly": "node ../../scripts/require-runtime.js darwin"
   },
   "license": "UNLICENSED",
   "private": false

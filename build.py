@@ -520,6 +520,12 @@ async def packaging() -> tuple[
     return ops, app, site_packages, target, rename, compile_cmd, launch, arch_info, support
 
 
+def prepare_workspace(ops: str, runtime: Path) -> None:
+    """在发行目录建立空工作区，运行报告由用户状态目录持有。"""
+    parent = runtime / "Contents" if ops == "darwin" else runtime.parent
+    (parent / const.STRUCTURE / const.WORKSPACE_DIRECTORY).mkdir(parents=True, exist_ok=True)
+
+
 async def post_build() -> None:
     """
     应用打包后的自动依赖检查与部署流程。
@@ -596,14 +602,7 @@ async def post_build() -> None:
 
         await sweep_cache_tree(app)
 
-        structure_parent = (
-            rename[-1] / "Contents"
-            if ops == "darwin"
-            else rename[-1].parent
-        )
-        for folder in [const.SRC_OPERA_PLACE]:
-            if not (child := structure_parent / const.STRUCTURE / folder).exists():
-                await asyncio.to_thread(child.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread(prepare_workspace, ops, rename[-1])
 
         await edit_plist_fields(ops, rename[-1], {"CFBundleExecutable": launch[1].name})
         await report_binary_info(arch_info)

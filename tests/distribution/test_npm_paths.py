@@ -18,7 +18,7 @@ def test_npm_update_state_uses_state_home(
         repository_root
         / "npm"
         / "packages"
-        / published.COMMAND
+        / "launcher"
         / "lib"
         / "paths.js"
     )

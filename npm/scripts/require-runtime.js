@@ -1,24 +1,34 @@
 #!/usr/bin/env node
 
-import { existsSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { syncProduct } from "./product.js";
 
-const candidates = process.argv.slice(2);
-
-if (candidates.length === 0) {
-  console.error("No runtime candidates were provided.");
-  process.exit(1);
-}
-
-for (const candidate of candidates) {
-  const target = path.resolve(process.cwd(), candidate);
-  if (existsSync(target)) {
-    process.exit(0);
+// 只允许构建生成的空目录，避免把本地工作文件或历史报告带入发布包。
+export function checkWorkspace(structure, workspace) {
+  const child = path.join(structure, workspace);
+  if (!lstatSync(structure).isDirectory() ||
+      readdirSync(structure).length !== 1 ||
+      !lstatSync(child, { throwIfNoEntry: false })?.isDirectory() ||
+      readdirSync(child).length !== 0) {
+    throw new Error(`Expected only an empty ${workspace} directory in ${structure}. Rebuild before publishing.`);
   }
 }
 
-console.error("Required runtime path not found. Checked:");
-for (const candidate of candidates) {
-  console.error(`- ${path.resolve(process.cwd(), candidate)}`);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const product = syncProduct(true);
+  const root = "applications";
+  const mac = path.join(root, "Client.app", "Contents");
+  const windows = process.argv[2] === "win32";
+  if (!windows && process.argv[2] !== "darwin") throw new Error("Unsupported runtime platform");
+  const files = windows
+    ? [path.join(root, product.engine, `${product.command}.exe`), path.join(root, `${product.command}.bat`)]
+    : [path.join(mac, "MacOS", product.command)];
+  for (const file of files) {
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`Required runtime file not found: ${file}`);
+    }
+  }
+  checkWorkspace(path.join(windows ? root : mac, product.structure), product.workspace);
 }
-process.exit(1);

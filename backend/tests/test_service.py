@@ -82,7 +82,7 @@ def test_service_writes_outside_host_roots(
         check=True,
     )
     root = tmp_path / expected / "storage"
-    assert "service started" in (root / "helix.log").read_text(encoding="utf-8")
+    assert "service started" in (root / "service.log").read_text(encoding="utf-8")
     result, = root.glob("outputs/engine/tool/*/result.txt")
     assert result.read_text(encoding="utf-8") == "ok"
     assert not list(tmp_path.rglob(".write_probe_*"))

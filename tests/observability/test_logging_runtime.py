@@ -30,7 +30,10 @@ async def test_run_report_separates_plain_debug_and_output_records(
     debug_text = debug_path.read_text(encoding="utf-8")
     output_text = output_path.read_text(encoding="utf-8")
 
-    assert debug_path != output_path
+    run = tmp_path / "Run_logging-test"
+    assert Path(report.total_path) == run / "Collection"
+    assert debug_path == run / "Recovery" / "debug.log"
+    assert output_path == run / "Recovery" / "output.log"
     assert "diagnostic-log-marker" in debug_text
     assert "assistant-output-marker" not in debug_text
     assert "assistant-output-marker" in output_text

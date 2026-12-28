@@ -40,6 +40,10 @@ npm run check
 
 `sync:applications` 也会同步元数据。它将当前品牌的 macOS 应用复制到包内固定的
 `applications/Client.app`。安装后的启动器无需 Python。
+Windows 的 `applications/Structure` 和 macOS 应用包的 `Contents/Structure`
+只包含空的 `Workspace`。运行报告保存在用户状态目录的 `reports/`，不随应用分发。
+工作区的三个目录为 `packages/launcher`、`packages/runtime-win32` 和
+`packages/runtime-darwin`。使用 `npm run dry:launcher` 检查启动器发布内容。
 
 ---
 
@@ -58,11 +62,11 @@ npm run sync:applications
 ```
 
 ```shell
-$target = "packages\mind-win32\applications\ClientRuntime\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop }
+$target = "packages\runtime-win32\applications\ClientRuntime\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop }
 ```
 
 ```shell
-$target = "packages\mind-win32\applications\ClientRuntime\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { throw "$target still exists" }
+$target = "packages\runtime-win32\applications\ClientRuntime\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { throw "$target still exists" }
 ```
 
 ### 🪟 Dry Run
@@ -121,11 +125,11 @@ npm run sync:applications
 ```
 
 ```bash
-target="packages/mind-darwin/applications/Client.app/Contents/MacOS/schematic/supports/macos/helix.app"; rm -rf "$target"
+target="packages/runtime-darwin/applications/Client.app/Contents/MacOS/schematic/supports/macos/helix.app"; rm -rf "$target"
 ```
 
 ```bash
-target="packages/mind-darwin/applications/Client.app/Contents/MacOS/schematic/supports/macos/helix.app"; test ! -e "$target" || { echo "$target still exists" >&2; exit 1; }
+target="packages/runtime-darwin/applications/Client.app/Contents/MacOS/schematic/supports/macos/helix.app"; test ! -e "$target" || { echo "$target still exists" >&2; exit 1; }
 ```
 
 ### 🍎 Dry Run

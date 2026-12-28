@@ -62,7 +62,7 @@ assert paths.CONFIG_HOME_ENV == published.CONFIG_HOME_ENV
 assert paths.STATE_HOME_ENV == published.STATE_HOME_ENV
 assert paths.SOURCE_ENTRY_NAME == "main.py"
 assert paths.default_state_home(environment={}, user_home=Path.cwd()) == Path.cwd() / published.DEFAULT_HOME
-assert (const.SRC_OPERA_PLACE, const.SRC_TOTAL_PLACE) == ("Workspace", "Reports")
+assert const.WORKSPACE_DIRECTORY == "Workspace"
 assert (const.R_COLLECTION, const.R_RECOVERY) == ("Collection", "Recovery")
 assert const.MACOS_BUNDLE_ID == published.MACOS_BUNDLE_ID
 with patch.object(auth.config, "service_secret", return_value="isolated-test"):
@@ -83,6 +83,11 @@ for platform in ("win32", "darwin"):
     ):
         result = asyncio.run(build.packaging())
     rename, flags = result[4:6]
+    build.prepare_workspace(platform, rename[1])
+    parent = rename[1] / "Contents" if platform == "darwin" else rename[1].parent
+    structure = parent / "Structure"
+    assert list(structure.iterdir()) == [structure / "Workspace"]
+    assert not list((structure / "Workspace").iterdir())
     if platform == "win32":
         assert rename[1].name == "ClientRuntime"
         assert "--product-name=North & South" in flags
@@ -146,10 +151,15 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         path = applications / entry
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    (applications / "Structure").mkdir()
+    for root in (applications, applications / "North & South.app/Contents"):
+        (root / "Structure/Workspace").mkdir(parents=True)
     subprocess.run(["node", "scripts/sync-applications.js"], cwd=npm, check=True, timeout=30)
     packages = npm / "packages"
-    package_dir = packages / published.COMMAND
+    manifest = json.loads((npm / "package.json").read_text(encoding="utf-8"))
+    assert set(manifest["workspaces"]) == {
+        "packages/launcher", "packages/runtime-darwin", "packages/runtime-win32",
+    }
+    package_dir = packages / "launcher"
     launcher = json.loads((package_dir / "package.json").read_text(encoding="utf-8"))
     assert launcher["name"] == published.LAUNCHER_PACKAGE
     assert launcher["bin"] == {published.COMMAND: "bin/cli.js"}
@@ -161,9 +171,29 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         ("darwin", Path("Client.app/Contents/MacOS") / published.COMMAND),
         ("win32", windows_runtime),
     ):
-        package = packages / f"{published.COMMAND}-{platform}"
+        package = packages / f"runtime-{platform}"
         record = json.loads((package / "package.json").read_text(encoding="utf-8"))
+        assert record["name"] == f"{published.LAUNCHER_PACKAGE}-{platform}"
         assert record["version"] == launcher["optionalDependencies"][record["name"]] == "9.8.7"
         system = "macOS" if platform == "darwin" else "Windows"
         assert record["description"] == f"{system} runtime for the desktop client."
         assert (package / "applications" / target).is_file()
+        verify = ["node", "../../scripts/require-runtime.js", platform]
+        subprocess.run(verify, cwd=package, check=True, timeout=30)
+        runtime = package / "applications"
+        root = runtime / "Client.app/Contents" if platform == "darwin" else runtime
+        extra = "Structure/Reports" if platform == "win32" else "Structure/Workspace/local"
+        (root / extra).mkdir()
+        result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0
+        assert "Expected only an empty Workspace" in result.stderr
+
+    private = applications / "Structure/Reports"
+    private.mkdir()
+    result = subprocess.run(
+        ["node", "scripts/sync-applications.js"], cwd=npm, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode != 0
+    assert "Expected only an empty Workspace" in result.stderr
+    assert private.is_dir()
+    assert (packages / "runtime-win32/applications" / windows_runtime).is_file()

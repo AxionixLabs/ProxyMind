@@ -4,17 +4,17 @@
   "description": "CLI distribution workspace.",
   "type": "module",
   "workspaces": [
-    "packages/mind",
-    "packages/mind-win32",
-    "packages/mind-darwin"
+    "packages/launcher",
+    "packages/runtime-win32",
+    "packages/runtime-darwin"
   ],
   "scripts": {
     "sync:applications": "node ./scripts/sync-applications.js",
     "sync:product": "node ./scripts/product.js",
-    "check": "node ./scripts/product.js --check && npm run check:mind && node ./packages/mind/lib/update-worker.js",
-    "check:mind": "node --check ./packages/mind/bin/cli.js && node --check ./packages/mind/lib/paths.js && node --check ./packages/mind/lib/update.js && node --check ./packages/mind/lib/update-worker.js && node --check ./packages/mind/lib/version.js",
-    "dry:mind": "npm run check:mind && npm publish -w @craftline/mind --dry-run --access public",
-    "dry:win32": "npm publish -w @craftline/mind-win32 --dry-run --access public",
-    "dry:darwin": "npm publish -w @craftline/mind-darwin --dry-run --access public"
+    "check": "node ./scripts/product.js --check && npm run check:launcher && node ./packages/launcher/lib/update-worker.js",
+    "check:launcher": "node --check ./packages/launcher/bin/cli.js && node --check ./packages/launcher/lib/paths.js && node --check ./packages/launcher/lib/update.js && node --check ./packages/launcher/lib/update-worker.js && node --check ./packages/launcher/lib/version.js",
+    "dry:launcher": "npm run check:launcher && npm publish -w ./packages/launcher --dry-run --access public",
+    "dry:win32": "npm publish -w ./packages/runtime-win32 --dry-run --access public",
+    "dry:darwin": "npm publish -w ./packages/runtime-darwin --dry-run --access public"
   }
 }

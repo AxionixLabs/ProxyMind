@@ -10,7 +10,7 @@ from backend.utilities.storage.roots import (
     ensure_writable_file, storage_dir
 )
 
-LOG_FILENAME = f"{const.APP_NAME}.log"
+LOG_FILENAME = "service.log"
 TAIL_CHUNK_SIZE = 8192
 
 

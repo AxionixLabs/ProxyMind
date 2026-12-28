@@ -12,5 +12,5 @@
 修改显示名时保留已发布的运行库路径、macOS 包标识和 MCP 注册名。
 
 开发时在仓库根目录运行 `python -m backend.service`，用 `python -m backend.service --help` 查看参数。
-服务默认使用 `~/.helix/storage/` 存放日志，工具默认输出写入其 `outputs/` 子目录。
+服务日志默认写入 `~/.helix/storage/service.log`，工具默认输出写入同级的 `outputs/` 子目录。
 `HELIX_STORAGE_ROOT` 优先于 `HELIX_HOME`，两者均可覆盖默认根目录。

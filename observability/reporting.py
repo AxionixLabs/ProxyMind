@@ -13,7 +13,7 @@ from observability import (
     remove_sink,
 )
 
-DEBUG_LOG_FILE = f"{const.APP_NAME}.debug.log"
+DEBUG_LOG_FILE = "debug.log"
 
 DEBUG_LOG_FORMAT = (
     f"{const.APP_DESC} :: "

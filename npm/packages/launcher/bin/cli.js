@@ -12,11 +12,13 @@ const require = createRequire(import.meta.url);
 const packageRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const packageJson = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8"));
 const packageName = packageJson.name;
+const [command] = Object.keys(packageJson.bin);
 const currentVersion = packageJson.version;
 
 function platformPackageName() {
-  if (process.platform === "win32") return "@craftline/mind-win32";
-  if (process.platform === "darwin") return "@craftline/mind-darwin";
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return `${packageName}-${process.platform}`;
+  }
   return null;
 }
 
@@ -46,8 +48,8 @@ function resolveBinary() {
   }
 
   const binary = process.platform === "win32"
-    ? path.join(runtimeRoot, "applications", "ClientRuntime", "mind.exe")
-    : path.join(runtimeRoot, "applications", "Client.app", "Contents", "MacOS", "mind");
+    ? path.join(runtimeRoot, "applications", "ClientRuntime", `${command}.exe`)
+    : path.join(runtimeRoot, "applications", "Client.app", "Contents", "MacOS", command);
 
   if (existsSync(binary)) {
     return {
