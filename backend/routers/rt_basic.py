@@ -80,7 +80,7 @@ async def api_version() -> dict:
         {
           "ok": true,
           "service": "<service> mcp",
-          "version": "1.0.0"
+          "version": "<version>"
         }
     """
     return {

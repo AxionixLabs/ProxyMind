@@ -31,7 +31,7 @@ InfoBeforeFile=build\installer\app_before.txt
 InfoAfterFile=build\installer\app_after.txt
 ; Uncomment the following line to run in non administrative install mode (install for current user only.)
 ;PrivilegesRequired=lowest
-OutputDir={#SourcePath}\dist
+OutputDir={#SourcePath}\artifacts\installers
 OutputBaseFilename={#MyAppName}-windows-setup-v{#MyAppVersion}
 UninstallDisplayIcon={app}\{#MyEngineName}\{#MyAppIcon}
 SetupIconFile={#MyAppIcon}
@@ -112,9 +112,9 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 
 
 [Files]
-Source: "applications\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "artifacts\client\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ;Source: "schematic\resources\automation\{#MyAppBatName}"; DestDir: "{app}"; Flags: ignoreversion
-;Source: "applications\{#MyEngineName}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+;Source: "artifacts\client\{#MyEngineName}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 ;Source: "schematic\*"; DestDir: "{app}\{#MyEngineName}\schematic"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 

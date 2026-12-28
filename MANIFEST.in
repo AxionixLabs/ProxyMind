@@ -1,4 +1,5 @@
 include requirements.txt
+prune artifacts
 include ARCHITECTURE.md
 include ARCHITECTURE_SYSTEM.md
 include docs/desktop-sidecar.md

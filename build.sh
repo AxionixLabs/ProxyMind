@@ -8,8 +8,8 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 APP=$(python -c 'from metadata import const; print(const.APP_DESC)')
 VERSION=$(python -c 'from metadata import const; print(const.APP_VERSION)')
-SRC="$ROOT/applications"
-DST="$ROOT/dist"
+SRC="$ROOT/artifacts/client"
+DST="$ROOT/artifacts/installers"
 DMG="$APP-macos-v$VERSION.dmg"
 VOL="$APP Installer"
 
@@ -40,15 +40,15 @@ if [ ! -f "$BGP" ]; then
   exit 1
 fi
 
-# === 删除 applications 目录下所有 .dist / .build 结尾的目录 ===
+# === 删除客户端目录下的编译中间目录 ===
 echo "🧹 清理 $SRC 下的 .dist / .build 目录..."
 find "$SRC" -type d \( -name "*.dist" -o -name "*.build" \) -exec rm -rf {} +
 
-# === 删除旧的 dist 目录（包括所有文件）===
-rm -rf "$ROOT/dist"
+# 仅替换本次目标，保留其他平台和版本的安装包。
+rm -f "$DST/$DMG"
 
-# === 重新创建空的 dist 目录 ===
-mkdir -p "$ROOT/dist"
+# 创建安装包目录
+mkdir -p "$DST"
 
 # === 执行 create-dmg（v1.2.1语法） ===
 create-dmg \

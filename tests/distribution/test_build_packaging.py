@@ -176,7 +176,7 @@ async def test_extensions_are_normalized_without_bundling_service(
         monkeypatch,
         tmp_path,
 ) -> None:
-    app = tmp_path / "applications"
+    app = tmp_path / "artifacts/client"
     source_bundle = app / f"{const.APP_NAME}.app"
     target = source_bundle / "Contents" / "MacOS"
     target.mkdir(parents=True)

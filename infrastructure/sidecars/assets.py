@@ -15,7 +15,7 @@ MACOS_DESKTOP_BUNDLE_ID = "com.axionixlabs.desktop-sidecar"
 MACOS_DESKTOP_EXECUTABLE = "DesktopSidecar.app/Contents/MacOS/desktop-sidecar"
 
 
-def _macos_runtime_files(published: Path) -> tuple[Path, ...]:
+def _macos_runtime_files(published: Path, archive_entry_mode: int | None) -> tuple[Path, ...]:
     """检查 ARM64 Mach-O、部署版本与完整 bundle，拒绝外部链接依赖。"""
     bundle = published / "DesktopSidecar.app"
     executable = published / MACOS_DESKTOP_EXECUTABLE
@@ -73,15 +73,19 @@ def _macos_runtime_files(published: Path) -> tuple[Path, ...]:
             files.append(path)
     if not (bundle / "Contents/_CodeSignature/CodeResources").is_file():
         raise ValueError("CUA bundle signature inventory is missing")
-    if executable.stat().st_mode & 0o111 != 0o111:
+    # 跨平台发布读取 ZIP 原始执行位，安装与缓存检查始终读取磁盘权限。
+    mode = executable.stat().st_mode if archive_entry_mode is None else archive_entry_mode
+    if mode & 0o111 != 0o111:
         raise ValueError("CUA macOS executable permissions are missing")
     return tuple(files)
 
 
-def desktop_runtime_files(published: Path, *, platform: str = "win32") -> tuple[Path, ...]:
-    """验证平台原生发布目录，并返回全部运行文件。"""
+def desktop_runtime_files(
+    published: Path, *, platform: str = "win32", archive_entry_mode: int | None = None,
+) -> tuple[Path, ...]:
+    """验证原生文件，只有构建端校验暂存解压目录时传入归档权限。"""
     if platform == "darwin":
-        return _macos_runtime_files(published)
+        return _macos_runtime_files(published, archive_entry_mode)
     if platform != "win32":
         raise ValueError(f"Unsupported CUA runtime platform: {platform}")
     required = (

@@ -107,8 +107,8 @@ def test_web_display_name_is_independent_of_service_identity() -> None:
 
 def test_package_display_name_preserves_entry_and_bundle_identity() -> None:
     with patch.object(const, "APP_DESC", "North & South"):
-        windows = build_command("win32")
-        macos = build_command("darwin")
+        windows = build_command("win32", Path("output"))
+        macos = build_command("darwin", Path("output"))
     assert "--product-name=North & South" in windows
     assert "--macos-app-name=North & South" in macos
     assert "--macos-signed-app-name=Helix" in macos

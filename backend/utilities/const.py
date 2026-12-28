@@ -4,7 +4,7 @@
 # ========【应用基础信息】========
 APP_DESC = "Tool Service"
 APP_CN = "本地工具服务"
-APP_VERSION = r"1.0.0"
+APP_VERSION = r"0.1.0"
 APP_YEAR = r"2026"
 APP_LICENSE = r"Proprietary License"
 CHARSET = r"UTF-8"

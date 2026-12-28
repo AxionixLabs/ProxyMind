@@ -24,6 +24,7 @@ NON_REPOSITORY_DIRECTORY_NAMES = frozenset({
     ".tox",
     ".venv",
     "__pycache__",
+    "artifacts",
     "build",
     "dist",
     "env",

@@ -8,7 +8,7 @@ from pathlib import Path
 from backend.utilities import const
 
 
-def build_command(platform: str) -> list[str]:
+def build_command(platform: str, output: Path) -> list[str]:
     """生成当前平台的编译命令，分离包显示名与稳定的程序标识。"""
     if platform == "darwin":
         target = "macos"
@@ -41,19 +41,15 @@ def build_command(platform: str) -> list[str]:
         "--include-data-dir=backend/web=web",
         f"--include-raw-dir=backend/requires/{target}=requires/{target}",
         "--show-progress",
-        f"--output-dir=schematic/supports/{target}",
+        f"--output-dir={output}",
         "backend/service.py",
     ]
 
 
 def main() -> None:
-    """构建独立服务，清理编译器在应用包旁留下的空目录。"""
+    """将原生构建入口交给统一发布流程。"""
     root = Path(__file__).resolve().parents[1]
-    subprocess.run(build_command(sys.platform), cwd=root, check=True)
-    if sys.platform == "darwin":
-        staging = root / "schematic" / "supports" / "macos" / f"{const.APP_NAME}.dist"
-        if staging.is_dir() and not any(staging.iterdir()):
-            staging.rmdir()
+    subprocess.run([sys.executable, "build.py", const.APP_NAME, *sys.argv[1:]], cwd=root, check=True)
 
 
 if __name__ == "__main__":

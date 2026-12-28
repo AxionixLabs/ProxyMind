@@ -33,11 +33,6 @@ from metadata import const
 
 nuitka_version = "2.8.9"  # 编译器版本
 
-try:
-    import nuitka
-except ImportError:
-    raise AppError(f"Use Nuitka {nuitka_version} for stable builds")
-
 CONSOLE = Console()
 
 RENAME_RETRY_ATTEMPTS = 12
@@ -428,13 +423,17 @@ async def packaging() -> tuple[
     """
     构建独立应用的打包编译命令与目录结构信息。
     """
-    if (app := Path(f"applications")).exists():
+    try:
+        import nuitka
+    except ImportError as error:
+        raise AppError(f"Use Nuitka {nuitka_version} for stable builds") from error
+    if (app := Path("artifacts/client")).exists():
         shutil.rmtree(app)
-    app.mkdir(exist_ok=True)
+    app.mkdir(parents=True, exist_ok=True)
 
     site_packages = await find_site_packages()
 
-    launcher_root = app.parent / const.SCHEMATIC / "resources" / "automation"
+    launcher_root = app.parent.parent / const.SCHEMATIC / "resources" / "automation"
 
     compile_cmd = [exe := sys.executable, "-m", "nuitka"]
 
@@ -612,7 +611,7 @@ async def post_build() -> None:
         await edit_plist_fields(ops, rename[-1], {"CFBundleExecutable": launch[1].name})
         await report_binary_info(arch_info)
         if ops == "win32":
-            write_windows_installer(app.parent)
+            write_windows_installer(app.parent.parent)
 
     build_start_time = time.time()
 
@@ -630,7 +629,7 @@ async def post_build() -> None:
 
     done_list, fail_list = [], []
 
-    schematic, kit = app.parent / const.SCHEMATIC, "supports"
+    schematic, kit = app.parent.parent / const.SCHEMATIC, "supports"
     r, s = schematic / "resources", schematic / kit / support
     skills = schematic / "skills"
     sandbox = schematic / "sandbox" / support
@@ -672,7 +671,12 @@ async def post_build() -> None:
 
 if __name__ == "__main__":
     try:
-        asyncio.run(post_build())
+        if len(sys.argv) == 1:
+            asyncio.run(post_build())
+        else:
+            from runtime_release import main
+
+            main()
     except AppError as _e:
         compile_log(_e)
         show_build_result("Fail", "#FF4444")

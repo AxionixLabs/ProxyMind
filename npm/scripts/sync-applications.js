@@ -7,7 +7,7 @@ import { syncProduct } from "./product.js";
 import { checkRuntimeLayout } from "./require-runtime.js";
 
 const workspaceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const sourceApplications = path.join(path.dirname(workspaceRoot), "applications");
+const sourceApplications = path.join(path.dirname(workspaceRoot), "artifacts", "client");
 const product = syncProduct();
 const bundle = `${product.name}.app`;
 const launcher = `${product.command}.bat`;

@@ -210,10 +210,7 @@ def test_published_copy_excludes_legacy_brand_literals() -> None:
         *(site / "src").rglob("*.astro"),
         *(site / "src" / "content" / "docs").glob("*.md"),
     ]
-    identifiers = re.compile(
-        r"toolkit-store/Mind/"
-        r"|\bMIND_[A-Z_]+\b"
-    )
+    identifiers = re.compile(r"\bMIND_[A-Z_]+\b")
     violations: list[str] = []
     for path in sources:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):

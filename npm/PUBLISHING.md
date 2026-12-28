@@ -38,7 +38,7 @@ npm run sync:product
 npm run check
 ```
 
-`sync:applications` 也会同步元数据。它将当前品牌的 macOS 应用复制到包内固定的
+`sync:applications` 从仓库的 `artifacts/client/` 读取当前平台产物并同步元数据。它将当前品牌的 macOS 应用复制到包内固定的
 `applications/Client.app`。安装后的启动器无需 Python。
 Windows 的 `applications/Structure` 和 macOS 应用包的 `Contents/Structure`
 只包含空的 `Workspace`。运行报告保存在用户状态目录的 `reports/`，不随应用分发。

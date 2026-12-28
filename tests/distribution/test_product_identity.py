@@ -143,7 +143,7 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         repository_root / "npm", npm,
         ignore=shutil.ignore_patterns("node_modules", "applications", "*.tgz"),
     )
-    applications = renamed_product / "applications"
+    applications = renamed_product / "artifacts/client"
     windows_runtime = Path("ClientRuntime") / published.WINDOWS_EXECUTABLE
     for entry in (
         Path("North & South.app/Contents/MacOS") / published.COMMAND,

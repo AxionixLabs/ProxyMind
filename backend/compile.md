@@ -4,10 +4,10 @@
 
 | 平台 | 命令 | 产物 |
 | --- | --- | --- |
-| Windows | `backend\compile.bat` | `schematic/supports/windows/helix.dist/helix.exe` |
-| macOS | `bash backend/compile.sh` | `schematic/supports/macos/helix.app` |
+| Windows | `backend\compile.bat` | `artifacts/runtimes/helix/win-x64/<版本>/runtime/helix.dist/helix.exe` |
+| macOS | `bash backend/compile.sh` | `artifacts/runtimes/helix/macos-arm64/<版本>/runtime/helix.app` |
 
-表中路径是独立发布的构建产物。客户端构建会排除这些目录，npm 平台包也不包含服务。
+两个入口均调用 `python build.py helix`，归档与发布见[维护指南](../docs/maintainer-guide.md#可选运行库发布)。客户端构建会排除这些目录，npm 平台包也不包含服务。
 发布后通过客户端确认下载或运行 `mind upgrade helix` 安装到用户状态根下的
 `runtimes/tool-service/<平台>/<版本>-<摘要前16位>/`。
 

@@ -47,7 +47,7 @@ def main() -> None:
     parser.add_argument("--version", required=True)
     parser.add_argument("--identity", default="-", help="Developer ID identity; '-' creates a development-only ad-hoc bundle")
     parser.add_argument("--notary-profile", help="Existing notarytool keychain profile; required for a release")
-    parser.add_argument("--output", type=Path, help="New version directory, defaults to publish/<version>")
+    parser.add_argument("--output", type=Path, help="New version directory, defaults to artifacts/runtimes/cua/macos-arm64/<version>")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("Build requires macOS and Xcode")
@@ -59,7 +59,7 @@ def main() -> None:
     if not release and args.notary_profile:
         parser.error("An ad-hoc bundle cannot be notarized")
     root = Path(__file__).resolve().parent
-    output = (args.output or root / "publish" / args.version).resolve()
+    output = (args.output or root.parents[1] / "artifacts/runtimes/cua/macos-arm64" / args.version).resolve()
     if output.exists():
         parser.error(f"Output already exists: {output}")
     scratch = root.parents[1] / ".cache/cua-macos-swift"
@@ -103,7 +103,7 @@ def main() -> None:
         inventory = {path.relative_to(work / "runtime").as_posix(): {"size": path.stat().st_size, "hash": digest(path)}
                      for path in sorted(bundle.rglob("*")) if path.is_file()}
         (work / "artifact.json").write_text(json.dumps({
-            "version": args.version, "station": "darwin", "arch": "arm64", "bundleIdentifier": "com.axionixlabs.desktop-sidecar",
+            "service": "cua", "version": args.version, "station": "darwin", "arch": "arm64", "bundleIdentifier": "com.axionixlabs.desktop-sidecar",
             "minimumOS": "14.2", "signature": args.identity, "notarized": release,
             "filename": name, "size": (work / name).stat().st_size, "hash": sha, "files": inventory,
             "swift": run("swift", "--version"), "xcode": run("xcodebuild", "-version"),

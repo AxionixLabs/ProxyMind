@@ -85,7 +85,7 @@ async def test_js_native_observation_and_reset(
     sessions: list[DesktopSidecarSession] = []
 
     async def create_session() -> DesktopSidecarSession:
-        session = await create_desktop_session(repository_root / "sidecars/cua_windows/publish/desktop-sidecar.exe")
+        session = await create_desktop_session(repository_root / "artifacts/runtimes/cua/win-x64/0.1.0/runtime/desktop-sidecar.exe")
         assert isinstance(session, DesktopSidecarSession)
         sessions.append(session)
         return session
