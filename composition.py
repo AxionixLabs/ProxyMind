@@ -3,11 +3,11 @@
 
 import typing
 from pathlib import Path
+
 from agent.adapters.agents.execution import StreamSubagentExecution
-from agent.adapters.protocol.context_usage import ProtocolContextUsageRecovery
-from agent.adapters.protocol.compaction import ProtocolCompactionRecovery
-from agent.adapters.protocol.subagent_stream import ProtocolSubagentStream
-from agent.adapters.protocol.session_deletion import ProtocolSessionDeletionAdapter
+from agent.adapters.protocol.native import NativeKernel
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.application import RuntimeServices
 from agent.application.services import SubscriptionRuntimeBuilder
 from agent.application.approvals.coordinator import ApprovalCoordinator
@@ -19,13 +19,9 @@ from agent.application.config.settings import (
     FeatureSettings,
 )
 from agent.application.turns.foreground import ApplicationTurnForegroundLifecycle
-from agent.application.turns.commands import RemoteTurnRecovery
-from agent.application.turns.observation import TurnObservationCallbacks
-from agent.application.turns.run_result import RunResult
 from agent.domain.policies import PermissionSettings
 from agent.harness.agents.runtime import SubagentRuntime
 from agent.harness.execution.resources import ExecutionResources
-from agent.harness.execution.observed_turn import observe_frozen_root_turn
 from agent.harness.execution.turn_runner import TurnRunner
 from agent.harness.hooks.session_lifecycle import SessionLifecycleGateway
 from agent.harness.hooks.tool_lifecycle import CommandHookSessionStore
@@ -79,6 +75,7 @@ from infrastructure.config.runtime_paths import (
     conversation_history_db_path,
     effect_journal_db_path,
     agent_runtime_db_path,
+    state_home,
 )
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.settings_session import SettingsSession
@@ -98,7 +95,6 @@ from observability import (
     observe_exception,
 )
 from observability.reporting import RunReport
-from protocol.client.reports import EventReportRuntimeOwner
 
 __all__ = ("ApplicationHost",)
 
@@ -107,7 +103,7 @@ def _unconfigured_subscription_runtime(
     _host: SubscriptionHost,
 ) -> SubscriptionRuntime:
     """返回明确配置错误，禁止入口隐式构造订阅实现。"""
-    raise RuntimeError("subscription runtime factory is required")
+    raise RuntimeError("本地执行模式未启用云端订阅")
 
 
 def _bind_subscription_runtime(
@@ -204,7 +200,6 @@ class ApplicationHost:
         self.history_workspace = normalize_workspace(workspace_root or Path.cwd())
         self.application_layout = application_layout
         self.runtime_services = runtime_services
-        self.turn_observer = runtime_services.turn_observer
         self.javascript_execution = javascript_execution
         self.javascript_lifecycle = javascript_lifecycle
         self.desktop_execution = desktop_execution
@@ -246,17 +241,6 @@ class ApplicationHost:
 
         history_store = ConversationHistoryStore(conversation_history_db_path())
         transcripts = ConversationTranscriptStore()
-        event_reporting = EventReportRuntimeOwner()
-
-        self.subagent_execution = StreamSubagentExecution(
-            ProtocolSubagentStream(
-                model_capability=runtime_services.model_capability,
-                protocol_client=runtime_services.protocol_client,
-                effect_journal_factory=runtime_services.create_effect_journal,
-                tool_execution=runtime_services.tool_execution,
-                session_factory=subagent_session_factory,
-            )
-        )
         self.session_lifecycle = SessionLifecycleGateway(
             scope_factory=self.hooks.hook_scope,
             cleanup_session=self.hooks.cleanup_session,
@@ -265,6 +249,7 @@ class ApplicationHost:
             approval_presenter,
             snapshot_error_handler=_observe_approval_snapshot_failure,
         )
+        self.elicitation = legacy_approval_coordinator if legacy_approval_coordinator.elicitation_supported else None
         self.approval_coordinator = DomainApprovalCoordinator(
             legacy_approval_coordinator,
             fact_store=SQLiteApprovalFactStore(approval_fact_db_path()),
@@ -334,7 +319,7 @@ class ApplicationHost:
             start_activity=self.activity.start_external_mcp,
             stop_activity=self.activity.stop,
             await_cleanup=self.lifecycle.await_cleanup,
-            elicitation=legacy_approval_coordinator if legacy_approval_coordinator.elicitation_supported else None,
+            elicitation=self.elicitation,
         )
         external_runtime_factory = (
             (lambda: mcp_runtime_builder(mcp_runtime_context))
@@ -342,7 +327,7 @@ class ApplicationHost:
             else None
         )
         self.execution = ExecutionResources(
-            event_reporting=event_reporting,
+            event_reporting=None,
             tool_runtime_builder=runtime_services.create_tool_runtime,
             client_registry_factory=(
                 lambda: runtime_services.create_client_tool_registry(
@@ -393,10 +378,15 @@ class ApplicationHost:
             approvals=SQLiteApprovalFactStore(approval_fact_db_path()),
             transcripts=transcripts,
         )
+        root = application_layout.root if application_layout else Path(__file__).resolve().parent
+        self.local_sessions = NativeSessions(
+            NativeRuntime.discover(root, state_home()), history, lambda: self.history_workspace,
+            transcripts.writer, transcripts.path_for_session,
+        )
         self.conversation = RootConversationSession(
             history,
-            context_usage_recovery=ProtocolContextUsageRecovery(),
-            compaction_recovery=ProtocolCompactionRecovery(),
+            context_usage_recovery=None,
+            compaction_recovery=None,
             workspace=lambda: self.history_workspace,
             permissions=lambda: self.settings.permissions,
             preference_config=self.settings.preference_config,
@@ -419,10 +409,16 @@ class ApplicationHost:
             javascript_session_cleanup=self.javascript_lifecycle.close_session,
             desktop_session_cleanup=self.desktop_lifecycle.close_session,
             command_hook_cleanup=self.command_hook_sessions.clear_root,
-            event_session_close=self.execution.event_reporting.close_session,
+            event_session_close=None,
             await_cleanup=self.lifecycle.await_cleanup,
             session_deletion_store=deletion_store,
-            session_deletion_remote=ProtocolSessionDeletionAdapter(),
+            session_deletion_remote=self.local_sessions,
+        )
+        self.subagent_execution = StreamSubagentExecution(
+            NativeKernel(
+                self.local_sessions.runtime, history, self.elicitation,
+                sessions=self.local_sessions, child_output=subagent_session_factory,
+            )
         )
         self.subagent_turn_runner = TurnRunner(self.execution)
         self.subagent_cleanup = self.conversation
@@ -489,40 +485,6 @@ class ApplicationHost:
                 await configuration_service.stop()
         finally:
             await self.service_runtime.close()
-
-    async def observe_recovered_turn(
-        self,
-        recovery: RemoteTurnRecovery,
-        *,
-        callbacks: TurnObservationCallbacks,
-    ) -> RunResult:
-        """重放进程中断前已提交的 Turn，并恢复正文与本地工具生命周期。"""
-        services = self.runtime_services
-        return await observe_frozen_root_turn(
-            self.conversation,
-            recovery.snapshot.command,
-            recovery.request,
-            source="recovery",
-            model_capability=services.model_capability,
-            turn_observer=services.turn_observer,
-            protocol_client=services.protocol_client,
-            effect_journal_factory=services.create_effect_journal,
-            tool_execution=services.tool_execution,
-            approval_coordinator=self.approval_coordinator,
-            execution_policy=self.workspace_runtime.execution_policy,
-            execution_runtime=self.execution,
-            lifecycle=self.turn_foreground_lifecycle,
-            session_factory=self.frontend.session_factory,
-            transcript_factory=self.conversation.transcript_factory,
-            cleanup=self.conversation,
-            patch_preview=self.workspace_runtime.coding.preview_patch,
-            session_context=self,
-            session_state=self.conversation,
-            callbacks=callbacks,
-            after_event_seq=0,
-            replay_target_seq=recovery.replay_target_seq,
-            records_local_start=False,
-        )
 
     def configuration_service_url(self) -> str:
         """返回已启动的内置配置服务地址。"""

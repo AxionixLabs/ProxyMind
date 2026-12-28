@@ -1,13 +1,56 @@
 # -*- coding: utf-8 -*-
 
+import hashlib
+import json
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import (
+    AsyncMock,
+    patch,
+)
 
 import pytest
 
 import build
 from metadata import const
 from tests.fixtures import public_identifiers as published
+
+
+def test_kernel_install_checks_all_files_before_replacement(tmp_path):
+    source = tmp_path / "dist"
+    target = tmp_path / "supports"
+    target.mkdir()
+    binary = target / "eidos-server"
+    binary.write_bytes(b"previous")
+    wheel = f"agent_runtime_sdk-{build.KERNEL_VERSION}-py3-none-any.whl"
+    files = {}
+    for name in ("macos-arm64/eidos-server", "LICENSE", "NOTICE", "sdk/" + wheel):
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = name.encode()
+        path.write_bytes(data)
+        files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+    manifest = json.dumps({
+        "protocolVersion": 1, "version": build.KERNEL_VERSION,
+        "revision": build.KERNEL_REVISION, "files": files,
+    }).encode()
+    (source / "manifest.json").write_bytes(manifest)
+    checksum = hashlib.sha256(manifest).hexdigest()
+    with patch.object(build.sys, "platform", "darwin"), patch.object(build.subprocess, "run") as install:
+        with pytest.raises(build.AppError, match="checksum"):
+            build.install_kernel(source, "0" * 64, target)
+        (source / "NOTICE").write_bytes(b"broken")
+        with pytest.raises(build.AppError, match="integrity"):
+            build.install_kernel(source, checksum, target)
+        assert binary.read_bytes() == b"previous"
+        install.assert_not_called()
+        (source / "NOTICE").write_bytes(b"NOTICE")
+        build.install_kernel(source, checksum, target)
+    install.assert_called_once()
+    assert "--no-index" in install.call_args.args[0]
+    assert Path(install.call_args.args[0][-1]).name == wheel
+    assert binary.read_bytes() == b"macos-arm64/eidos-server"
+    assert (target / "kernel.NOTICE").read_bytes() == b"NOTICE"
+    assert (target / "kernel.LICENSE").read_bytes() == b"LICENSE"
 
 
 async def _empty_stream():
@@ -110,6 +153,7 @@ def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
         for folder_name, command_name in build.SHELL_TOOL_LAYOUT.values()
     } <= executable_paths
     assert supports / "ast-grep" / "sg" in executable_paths
+    assert supports / "eidos-server" in executable_paths
     assert (
         supports / published.MACOS_SERVICE_BUNDLE / "Contents" / "MacOS" / published.SERVICE_COMPONENT
     ) not in executable_paths
@@ -121,6 +165,17 @@ def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
         / "bin"
         / published.SANDBOX_SERVER
     ) in executable_paths
+
+
+def test_local_runtime_requires_matching_sdk_and_binary(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(build.importlib.metadata, "version", lambda name: "0.1.0")
+    with pytest.raises(build.AppError, match="eidos-server"):
+        build.validate_kernel_assets("darwin", tmp_path)
+    (tmp_path / "eidos-server").write_bytes(b"host")
+    build.validate_kernel_assets("darwin", tmp_path)
+    monkeypatch.setattr(build.importlib.metadata, "version", lambda name: "0.2.0")
+    with pytest.raises(build.AppError, match="agent-runtime-sdk"):
+        build.validate_kernel_assets("darwin", tmp_path)
 
 
 def test_windows_sandbox_runtime_requires_all_three_binaries(tmp_path) -> None:

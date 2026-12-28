@@ -85,7 +85,8 @@ class CompositeToolSession(McpSessionPort):
             local_result = await self.service_session.list_tools()
 
             tools.extend(
-                tool for tool in local_result.tools
+                tool.model_copy(update={"meta": {**(tool.meta or {}), "service": True}})
+                for tool in local_result.tools
                 if tool.name not in client_names
             )
 

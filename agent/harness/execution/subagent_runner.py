@@ -65,7 +65,7 @@ class SubagentRunner:
             turn_execution: TurnExecution,
             session: "McpSessionPort",
             tools: list[dict[str, typing.Any]],
-            report: EventReportPort
+            report: EventReportPort | None
         ) -> RunResult:
             """执行使用固定轮次上下文的子轮次操作。"""
             return await operation(

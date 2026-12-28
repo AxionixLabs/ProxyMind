@@ -12,6 +12,7 @@ from dataclasses import (
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports import ProtocolCommandClient
 from agent.ports.session_deletion import SessionDeletionResult
 from agent.ports.presentation import (
@@ -216,7 +217,7 @@ class TuiCommandDispatcher(object):
         state: TuiSessionState,
         foreground_tasks: TuiForegroundTasks,
         *,
-        protocol_client: ProtocolCommandClient,
+        protocol_client: LocalSessionsPort | ProtocolCommandClient,
         conversation_compactor: ConversationCompactor | None = None,
         configuration_service_url: typing.Callable[[], str] | None = None,
         review_catalog: WorkspaceReviewCatalogPort | None = None,

@@ -146,8 +146,8 @@ class RootConversationSession:
         self,
         history: ConversationHistoryPort,
         *,
-        context_usage_recovery: ContextUsageRecovery,
-        compaction_recovery: CompactionRecovery,
+        context_usage_recovery: ContextUsageRecovery | None,
+        compaction_recovery: CompactionRecovery | None,
         workspace: WorkspaceProvider,
         permissions: PermissionProvider,
         preference_config: PreferenceConfigProvider,
@@ -164,7 +164,7 @@ class RootConversationSession:
         javascript_session_cleanup: SessionCleanup,
         desktop_session_cleanup: SessionCleanup,
         command_hook_cleanup: CommandHookCleanup,
-        event_session_close: EventSessionClose,
+        event_session_close: EventSessionClose | None,
         await_cleanup: CleanupWaiter,
         session_deletion_store: SessionDeletionStore | None = None,
         session_deletion_remote: SessionDeletionRemote | None = None,
@@ -580,11 +580,12 @@ class RootConversationSession:
             ),
             before_dispatch=record_session_end,
         )
-        await self._event_session_close(cid, sid)
+        if self._event_session_close is not None:
+            await self._event_session_close(cid, sid)
 
     async def _restore_manual_compactions(self, cid: str, sid: str) -> None:
         """从持久 started 证据恢复未知 Item，并只回写匹配的远端终态。"""
-        if (self.cid, self.sid) != (cid, sid):
+        if self._compaction_recovery is None or (self.cid, self.sid) != (cid, sid):
             return
         if self._compaction_scope != (cid, sid):
             self._pending_compactions.clear()
@@ -644,7 +645,10 @@ class RootConversationSession:
             return
         observed_before = self._context_usage.begin_replay(cid, sid)
         try:
-            record = await self._context_usage_recovery.load(cid, sid)
+            record = (
+                await self._context_usage_recovery.load(cid, sid)
+                if self._context_usage_recovery is not None else self._history.load_context_usage(cid, sid)
+            )
             access_denied = False
         except ContextUsageRecoveryError as error:
             observe("context_usage.recovery.failed", level="WARNING", cid=cid, sid=sid)
@@ -1084,7 +1088,8 @@ class RootConversationSession:
                     finally:
                         await self._javascript_session_cleanup(target.sid)
                     self._command_hook_cleanup(target.sid)
-                    await self._event_session_close(target.cid, target.sid)
+                    if self._event_session_close is not None:
+                        await self._event_session_close(target.cid, target.sid)
             await self._await_cleanup(asyncio.to_thread(store.delete, plan))
         except Exception as error:
             observe_exception("session.deletion.local_cleanup.failed", error, request_id=plan.request_id)

@@ -20,8 +20,20 @@ async def test_platform_asset_selection_is_lazy(tmp_path: Path) -> None:
         ensure.assert_not_called()
         start.assert_not_called()
         assert await factory() is start.return_value
-        ensure.assert_awaited_once_with()
+        ensure.assert_awaited_once_with(local=False)
         start.assert_awaited_once_with(executable, platform="win32")
+
+
+@pytest.mark.anyio
+async def test_installed_desktop_uses_local_manifest(tmp_path: Path) -> None:
+    executable = tmp_path / "desktop"
+    with (
+        patch("infrastructure.sidecars.desktop.factory.create_desktop_session", new_callable=AsyncMock),
+        patch("infrastructure.sidecars.desktop.factory.DesktopRuntimeInstaller.current_path", return_value=executable),
+        patch("infrastructure.sidecars.desktop.factory.DesktopRuntimeInstaller.ensure", new_callable=AsyncMock, return_value=executable) as ensure,
+    ):
+        await DesktopSidecarFactory(tmp_path, platform="darwin", architecture="arm64", system_version="15.0")()
+        ensure.assert_awaited_once_with(local=True)
 
 
 @pytest.mark.anyio

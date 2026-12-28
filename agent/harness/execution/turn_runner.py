@@ -89,7 +89,7 @@ async def execute_turn(
 
     report_handle: TurnEventReportHandle | None = None
 
-    if report is None:
+    if report is None and runtime.event_reporting is not None:
         lifetime = (
             "session"
             if context.agent.depth == 0
@@ -101,7 +101,6 @@ async def execute_turn(
             lifetime=lifetime,
         )
         report = report_handle.report
-    assert report is not None
 
     operation_started = asyncio.Event()
 

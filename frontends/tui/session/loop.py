@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from agent.adapters.turns.review import ReviewCommandExecutor
 from agent.application.config.session_identity import derive_local_session_id
 from agent.application.services import TurnApplicationFactory
+from agent.ports.conversation import (
+    LocalSessionHost,
+    LocalSessionsPort,
+)
 from agent.application.turns.commands import (
     RemoteTurnRecovery,
     SessionRecoveryResult,
@@ -163,7 +167,7 @@ async def _await_durable_session_recovery(
     state: TuiSessionState,
     application: ApplicationSink,
     turn_application: TurnApplication["RunResult"],
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
     *,
     session_id: str,
     dispatcher: TuiCommandDispatcher | None = None,
@@ -188,10 +192,10 @@ async def _await_durable_session_recovery(
                     return False
                 state.recovery_retryable = True
                 submit_draft = action == "submit"
-            recovery = await turn_application.reconcile_remote_session(
-                session_id,
-                protocol_client,
-            )
+            if isinstance(host, LocalSessionHost):
+                recovery = await turn_application.reconcile_local_session(session_id, host.local_sessions)
+            else:
+                recovery = await turn_application.reconcile_remote_session(session_id, protocol_client)
             _restore_recovery_commands(host, runtime, state, recovery)
             if recovery.observe_turns:
                 observations_settled = True
@@ -342,7 +346,7 @@ async def _execute_tui_recovered_turn(
     runtime: TuiRuntime,
     state: TuiSessionState,
     turn_application: TurnApplication["RunResult"],
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
     recovery: RemoteTurnRecovery,
     *,
     dispatcher: TuiCommandDispatcher | None,
@@ -447,7 +451,7 @@ def _apply_turn_exit_request(
 async def run_tui_loop(
     host: "TuiApplicationHost",
     *,
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
     turn_runner: TuiRootTurnRunner | None = None,
     conversation_compactor: ConversationCompactor | None = None,
     initial_prompt: str | None = None,
@@ -515,7 +519,7 @@ async def _run_tui_loop(
     turn_application: TurnApplication["RunResult"],
     turn_runner: TuiRootTurnRunner,
     conversation_compactor: ConversationCompactor | None,
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
     review_capability: ReviewCapability | None,
     review_turn_runner: TuiReviewTurnRunner | None,
     local_session_id: str | None,
@@ -682,7 +686,7 @@ async def _run_tui_loop(
             continue
         if action is DispatchAction.REVIEW_TURN:
             runtime.cancel_command_layout()
-            if review_capability is None:
+            if review_capability is None and not isinstance(host, LocalSessionHost):
                 dispatcher.take_prepared_review()
                 application.emit(build_review_failed_view(
                     "Review capability is unavailable.",
@@ -845,7 +849,7 @@ async def _execute_tui_review_turn(
     state: TuiSessionState,
     dispatcher: TuiCommandDispatcher,
     turn_application: TurnApplication["RunResult"],
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
     review_turn_runner: TuiReviewTurnRunner,
     *,
     local_session_id: str | None,
@@ -904,7 +908,7 @@ async def _execute_tui_review_command(
     runtime: TuiRuntime,
     state: TuiSessionState,
     turn_application: TurnApplication["RunResult"],
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
     command: SubmitReviewCommand,
     *,
     hint: str,
@@ -1035,7 +1039,7 @@ async def _handle_transcript_backtrack(
     foreground_tasks: TuiForegroundTasks,
     request: TranscriptBacktrackRequest,
     *,
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
 ) -> None:
     """通过前台屏障执行历史分支并恢复选中的输入。"""
     runtime.replace_input_text(request.prompt)

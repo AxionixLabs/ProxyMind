@@ -1,0 +1,210 @@
+# -*- coding: utf-8 -*-
+# Notes: ==== Runtime ====
+
+import asyncio
+import json
+import os
+import sqlite3
+import sys
+import threading
+from http.server import (
+    BaseHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+)
+
+import pytest
+from mcp import (
+    ClientSession,
+    StdioServerParameters,
+)
+from mcp.client.stdio import stdio_client
+
+from agent.adapters.protocol.native import (
+    NativeCompaction,
+    NativeKernel,
+    ThreadBinding,
+)
+from agent.adapters.protocol.native_callbacks import (
+    HostCallbacks,
+    host_tools,
+)
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_sessions import NativeSessions
+from agent.domain.mcp_elicitation import ElicitationResponse
+from agent.ports.session_deletion import (
+    RemoteDeletionRequest,
+    RemoteDeletionTarget,
+)
+from infrastructure.config.paths import STATE_HOME_ENV
+from metadata import const
+
+
+def test_native_thread_binding_never_replaces_or_crosses_workspaces(tmp_path):
+    first = ThreadBinding(tmp_path, "workspace", "c", "s")
+    assert first.resolve("first") == "first"
+    with pytest.raises(sqlite3.IntegrityError):
+        first.resolve("second")
+    assert first.resolve() == "first"
+    assert ThreadBinding(tmp_path, "other", "c", "s").resolve() is None
+
+
+@pytest.mark.anyio
+async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
+    tools = host_tools([
+        {"name": "exec_command", "inputSchema": {}},
+        {"name": "computer", "inputSchema": {}},
+        {"name": "lookup", "inputSchema": {}, "meta": {"service": True}},
+    ])
+    assert set(tools) == {"computer", "lookup"}
+    assert tools["lookup"]["type"] == "function"
+    session = Mock()
+    session.mcp_approval_descriptor.return_value = None
+    session.call_tool = AsyncMock(return_value=SimpleNamespace(
+        content=[SimpleNamespace(type="text", text="ok")], isError=False,
+    ))
+    coordinator = AsyncMock()
+    coordinator.request_outcome.return_value = SimpleNamespace(decision="decline")
+    context = SimpleNamespace(
+        approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
+        turn_id="t", sid="s", cwd="/work", agent=SimpleNamespace(agent_id="root"),
+    )
+    dialog = AsyncMock()
+    dialog.request_elicitation.return_value = ElicitationResponse("accept", (("q", "yes"),))
+    host = HostCallbacks(context, session, tools, {}, dialog)
+    call = {"tool": "exec_command", "arguments": {}, "callId": "call"}
+    assert not (await host.answer("item/tool/call", call))["success"]
+    session.call_tool.assert_not_awaited()
+    result = await host.answer("item/tool/call", {**call, "tool": "lookup"})
+    assert result == {"success": True, "contentItems": [{"type": "inputText", "text": "ok"}]}
+    session.call_tool.assert_awaited_once()
+    assert await host.answer("item/commandExecution/requestApproval", {"itemId": "i", "command": "ls"}) == {"decision": "decline"}
+    assert await host.answer("item/tool/requestUserInput", {
+        "itemId": "ask", "questions": [{"id": "q", "question": "Continue?"}],
+    }) == {"answers": {"q": {"answers": ["yes"]}}}
+
+
+def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
+    sdk = pytest.importorskip("agent_runtime")
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    with sdk.ReceiptStore() as store:
+        primary = {"enabled": True, "apikey": "test-key", "route": "chat_completions", "model": "local"}
+        with pytest.raises(ValueError, match="地址"):
+            runtime.configure(str(tmp_path), {"primary": primary}, store)
+        primary["base_url"] = "http://127.0.0.1:8080/v1"
+        config = runtime.configure(str(tmp_path), {"primary": primary}, store)
+        assert "test-key" not in str(config.config_overrides)
+        assert config.env["AGENT_MODEL_KEY"] == "test-key"
+        assert "AGENT_EXEC_SERVER_URL" not in config.env
+        assert 'model_providers.host.wire_api="chat"' in config.config_overrides
+        assert config.server_url is None
+
+
+@pytest.mark.anyio
+async def test_unknown_receipt_does_not_resubmit(tmp_path):
+    sdk = pytest.importorskip("agent_runtime")
+    kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
+    execution = SimpleNamespace(context=SimpleNamespace(turn_id="key"), message="hello", input_payload={})
+    client = AsyncMock()
+    client.reconcile_turn.return_value = None
+    sink = AsyncMock()
+    with sdk.ReceiptStore(str(tmp_path / "receipts.db")) as store:
+        store.claim(("turn", "tid", "key"), {"threadId": "tid", "input": [{"type": "text", "text": "hello"}]})
+        await kernel._submit(client, "tid", store, execution, sink)
+    client.turn_start.assert_not_awaited()
+    client.reconcile_turn.assert_awaited_once_with("tid", "key")
+    sink.finish.assert_awaited_once_with(None)
+
+
+@pytest.mark.anyio
+async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_root):
+    runtime = NativeRuntime.discover(repository_root, tmp_path)
+    if not runtime.binary.is_file():
+        pytest.skip("Requires the native host binary")
+    pytest.importorskip("agent_runtime")
+    requests = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            assert self.path == "/v1/responses"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+
+            def emit(kind, **payload):
+                event = json.dumps({"type": kind, **payload})
+                self.wfile.write(f"event: {kind}\ndata: {event}\n\n".encode())
+
+            index = str(len(requests))
+            text = "reply-" + index
+            response = {"id": "resp_" + index, "status": "in_progress", "output": []}
+            item = {"id": "msg_" + index, "type": "message", "role": "assistant", "content": []}
+            emit("response.created", response=response)
+            if index == "1":
+                item = {"id": "fc_1", "type": "function_call", "name": "exec_command", "call_id": "probe", "arguments": ""}
+                emit("response.output_item.added", output_index=0, item=item)
+                item["arguments"] = json.dumps({"cmd": "echo local-execution-ok"})
+                emit("response.function_call_arguments.delta", output_index=0, item_id=item["id"], delta=item["arguments"])
+                emit("response.function_call_arguments.done", output_index=0, item_id=item["id"], arguments=item["arguments"])
+            else:
+                emit("response.output_item.added", output_index=0, item=item)
+                emit("response.output_text.delta", output_index=0, item_id=item["id"], content_index=0, delta=text)
+                item["content"].append({"type": "output_text", "text": text})
+            emit("response.output_item.done", output_index=0, item=item)
+            response.update(status="completed", output=[item], usage={"input_tokens": 8, "output_tokens": 2, "total_tokens": 10})
+            emit("response.completed", response=response)
+
+    tmp_path = tmp_path.resolve()
+    runtime = NativeRuntime(runtime.binary, tmp_path / "kernel")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        thread = threading.Thread(target=model.serve_forever, daemon=True)
+        thread.start()
+        endpoint = f"http://127.0.0.1:{model.server_port}/v1"
+        (tmp_path / "config.toml").write_text(
+            'model_provider = "local"\n[model_providers.local]\nkind = "openai"\n'
+            f'model = "local-test"\nroute = "responses"\nbase_url = "{endpoint}"\n', encoding="utf-8",
+        )
+        env = {
+            **os.environ, f"{const.APP_NAME.upper()}_HOME": str(tmp_path), STATE_HOME_ENV: str(tmp_path),
+            "EIDOS_HOME": str(runtime.home), "EIDOS_SERVER_BIN": str(runtime.binary),
+        }
+        server = StdioServerParameters(
+            command=sys.executable, args=[str(repository_root / "main.py"), "mcp-server"],
+            env=env, cwd=tmp_path,
+        )
+        try:
+            async with asyncio.timeout(60):
+                async with stdio_client(server) as streams, ClientSession(*streams) as client:
+                    await client.initialize()
+                    first = (await client.call_tool("agent_execute", {"prompt": "first"})).structuredContent
+                    assert first["assistant_text"] == "reply-2"
+                    assert "exec_command" in {spec.get("name") for spec in requests[0]["tools"]}
+                    assert any(
+                        item.get("type") == "function_call_output" and "local-execution-ok" in str(item["output"])
+                        for item in requests[1]["input"]
+                    )
+                    sid = first["session_id"]
+                    second = (await client.call_tool("agent_execute", {"prompt": "second", "session_id": sid})).structuredContent
+                    assert second["assistant_text"] == "reply-3"
+                    assert second["usage"]["total_tokens"] == 10
+                    assert "reply-2" in json.dumps(requests[2])
+                with sqlite3.connect(runtime.home / "threads.sqlite3") as db:
+                    [(cwd, cid)] = db.execute("SELECT cwd,cid FROM threads WHERE sid=?", (sid,)).fetchall()
+                compact = NativeCompaction(runtime, cwd)
+                events = [event async for event in compact.stream(cid=cid, sid=sid, pref_config={
+                    "primary": {"enabled": True, "base_url": endpoint, "model": "local-test", "route": "responses"},
+                })]
+                assert [event.status for event in events] == ["started", "completed"]
+                sessions = NativeSessions(runtime, Mock(), lambda: cwd, Mock(), Mock())
+                request = RemoteDeletionRequest("test", RemoteDeletionTarget(cid, sid))
+                assert await sessions.delete(request) == await sessions.recover(request)
+                assert ThreadBinding(runtime.home, cwd, cid, sid).resolve() is None
+        finally:
+            model.shutdown()
+            thread.join()

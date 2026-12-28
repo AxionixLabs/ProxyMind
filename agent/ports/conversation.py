@@ -14,6 +14,10 @@ from agent.ports.workspace import WorkspaceChangePort
 from agent.ports.session_deletion import SessionDeletionResult
 from agent.protocol import AssistantReplySnapshot
 from agent.protocol.context_usage import ContextUsageRecord
+from agent.protocol.commands import (
+    ConversationForkReceipt,
+    SteerTurnInput,
+)
 
 if typing.TYPE_CHECKING:
     from agent.application.views.context_usage import (
@@ -28,6 +32,36 @@ __all__ = (
     "ConversationHistoryPort",
     "RootConversationPort",
 )
+
+
+@typing.runtime_checkable
+class LocalSessionsPort(typing.Protocol):
+    """按本地会话快照分支，宿主保有分支身份，执行端不向云端传输记录。"""
+
+    async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
+        """仅向匹配的活动线程补充输入，未知回执返回空值，禁止重复发送。"""
+        ...
+
+    async def status(self, cid: str, sid: str, turn_id: str) -> str | None:
+        """读取已持久化的本地终态，无证据时不得重新提交。"""
+        ...
+
+    async def fork_session(
+        self, *, cid: str, sid: str, request_id: str,
+        prompt_source: typing.Literal["none", "server", "client"], before_turn_id: str | None = None,
+    ) -> ConversationForkReceipt:
+        """复制边界之前的可见消息，并回传可选的原始提示。"""
+        ...
+
+
+@typing.runtime_checkable
+class LocalSessionHost(typing.Protocol):
+    """由本机组合根提供会话操作，随应用宿主关闭。"""
+
+    @property
+    def local_sessions(self) -> LocalSessionsPort:
+        """返回当前宿主的本地会话适配器。"""
+        ...
 
 
 class ContextUsageRecoveryError(RuntimeError):

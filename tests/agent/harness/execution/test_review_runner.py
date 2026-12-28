@@ -303,29 +303,24 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
     run_review_turn = AsyncMock(return_value=RunResult(status="completed"))
     monkeypatch.setattr(
         application_composition,
-        "run_review_turn",
+        "run_root_turn",
         run_review_turn,
     )
-    protocol_client = _ReviewProtocolClient()
-    runtime_services = SimpleNamespace(
-        model_capability=object(),
-        protocol_client=protocol_client,
-        create_effect_journal=Mock(),
-        tool_execution=object(),
-    )
-    conversation = SimpleNamespace(transcript_factory=Mock())
+    conversation = SimpleNamespace(transcript_factory=Mock(), history=Mock())
     lifecycle = _Lifecycle(_ApplicationSink())
     controller = SimpleNamespace(
+        local_sessions=Mock(),
+        elicitation=None,
         conversation=conversation,
         approval_coordinator=object(),
-        workspace_runtime=SimpleNamespace(execution_policy=object()),
+        workspace_runtime=SimpleNamespace(execution_policy=object(), coding=Mock()),
         execution=object(),
         turn_foreground_lifecycle=lifecycle,
         frontend=SimpleNamespace(session_factory=Mock()),
     )
     command = _command()
 
-    runner = application_composition.bind_root_turn_runner(runtime_services)
+    runner = application_composition.BoundRootTurnRunner()
     await runner.review(
         controller,
         {"primary": {"model": "test-model"}},
@@ -334,15 +329,18 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
         hint="current changes",
     )
 
-    assert run_review_turn.await_args.args[:4] == (
+    assert run_review_turn.await_args.args == (
         conversation,
         {"primary": {"model": "test-model"}},
-        command.request,
-        {"PATH": "D:/tools"},
     )
-    assert run_review_turn.await_args.kwargs["review_capability"] is protocol_client
-    assert run_review_turn.await_args.kwargs["review_observer"] is protocol_client
-    assert run_review_turn.await_args.kwargs["protocol_client"] is protocol_client
+    kwargs = run_review_turn.await_args.kwargs
+    assert kwargs["kernel"].review
+    assert kwargs["kernel"].runtime is controller.local_sessions.runtime
+    assert kwargs["permissions"].sandbox_mode == "read-only"
+    assert kwargs["permissions"].approval_policy == "never"
+    assert kwargs["turn_id"] == command.request.turn_id
+    assert "current changes" in kwargs["message"]
+    assert "protocol_client" not in kwargs
     assert run_review_turn.await_args.kwargs["execution_runtime"] is (
         controller.execution
     )

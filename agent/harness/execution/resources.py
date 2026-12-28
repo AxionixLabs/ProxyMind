@@ -59,7 +59,7 @@ class ExecutionResources:
     def __init__(
         self,
         *,
-        event_reporting: TurnEventReportingPort,
+        event_reporting: TurnEventReportingPort | None,
         tool_runtime_builder: ToolRuntimeBuilder,
         client_registry_factory: RegistryFactory,
         builtin_registry_factory: RegistryFactory,
@@ -217,7 +217,8 @@ class ExecutionResources:
     async def close(self) -> None:
         """关闭事件报告与外部 MCP，并清除非持久服务链接状态。"""
         self.unlink_service()
-        await self.event_reporting.close()
+        if self.event_reporting is not None:
+            await self.event_reporting.close()
         await self.external_mcp.close()
 
 

@@ -20,6 +20,10 @@ from observability import (
     observe,
     observe_exception,
 )
+from agent.ports.conversation import (
+    LocalSessionHost,
+    LocalSessionsPort,
+)
 from protocol.schema.identifiers import new_request_id
 from protocol.schema.stream_events import (
     SessionTitleUpdatedEvent,
@@ -187,7 +191,7 @@ class TuiTurnInputControl(object):
         cid: str,
         sid: str,
         turn_id: str,
-        protocol_client: ProtocolCommandClient,
+        protocol_client: LocalSessionsPort | ProtocolCommandClient,
         allow_steer: bool = True,
     ) -> None:
         """绑定当前会话坐标并初始化输入对账状态。"""
@@ -196,8 +200,8 @@ class TuiTurnInputControl(object):
         self._state = state
         self._target = (cid, sid, turn_id)
 
-        if not isinstance(protocol_client, ProtocolCommandClient):
-            raise TypeError("TUI turn input requires ProtocolCommandClient")
+        if not isinstance(protocol_client, (LocalSessionsPort, ProtocolCommandClient)):
+            raise TypeError("TUI turn input requires ProtocolCommandClient or local sessions")
 
         self._protocol_client = protocol_client
         self._allow_steer = bool(allow_steer)
@@ -257,6 +261,11 @@ class TuiTurnInputControl(object):
         self._lifecycle.activate()
         self._target = (context.cid, context.sid, context.turn_id)
         self._stream_end_reason = "cancelled"
+
+        if isinstance(self._controller, LocalSessionHost):
+            self._lifecycle.mark_started()
+            self._start_steer_worker()
+            return
 
         if self._lifecycle.interrupt_requested:
             self._start_interrupt_worker()
@@ -373,7 +382,7 @@ class TuiTurnInputControl(object):
                 self._local_interrupt_requested = True
                 cancel_local()
             return True
-        if not can_interrupt_remote:
+        if isinstance(self._controller, LocalSessionHost) or not can_interrupt_remote:
             return False
         steer_task = self._steer_task
         if steer_task is not None and not steer_task.done():
@@ -479,6 +488,7 @@ class TuiTurnInputControl(object):
             not self._lifecycle.detached
             and not self._lifecycle.settled
             and sent_ids
+            and not isinstance(self._controller, LocalSessionHost)
             and self._stream_end_reason != "settled"
         ):
             committed_ids, retry_ids = await self._reconcile(sent_ids)
@@ -647,6 +657,16 @@ class TuiTurnInputControl(object):
             attachments=tuple(turn_input.attachments),
             extras=turn_input.extras,
         )
+        if isinstance(self._controller, LocalSessionHost):
+            accepted = await self._controller.local_sessions.steer(cid, sid, turn_id, wire_input)
+            if accepted is None:
+                return False
+            self._runtime.resolve_pending_steer(turn_input.client_message_id)
+            if accepted:
+                self._runtime.append_turn_input(turn_id, submission)
+            else:
+                self._runtime.defer_rejected_steer(submission)
+            return True
         for attempt in range(2):
             try:
                 response = await self._protocol_client.steer_turn(

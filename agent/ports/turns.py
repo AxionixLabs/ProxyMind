@@ -21,8 +21,11 @@ from .permissions import PermissionGrantReader
 
 if typing.TYPE_CHECKING:
     from agent.application.turns.execution import TurnExecution
+    from agent.ports.output import OutputSessionFactory
+    from agent.protocol.json_value import ThawedJsonValue
 
 __all__ = (
+    "ExecutionKernel",
     "TurnInputEventHandler",
     "TurnCleanupPort",
     "TurnEventReportHandle",
@@ -87,6 +90,18 @@ TurnResultValue = typing.TypeVar(
 )
 
 
+class ExecutionKernel(typing.Protocol[TurnResultValue]):
+    """执行一次已冻结的任务，宿主持有工具和输出会话，内核负责进程和提交回执。"""
+
+    async def run(
+        self, execution: "TurnExecution", preferences: dict[str, "ThawedJsonValue"],
+        session: McpSessionPort, tools: list[dict[str, "ThawedJsonValue"]],
+        options: typing.Mapping[str, "ThawedJsonValue"], factory: "OutputSessionFactory | None",
+    ) -> TurnResultValue:
+        """等待终态或取消清理，不把未确认的调用交给其他执行器重试。"""
+        ...
+
+
 class TurnOperation(typing.Protocol[TurnResultValue]):
     """定义在工具会话中执行单个模型轮次的操作端口。"""
 
@@ -95,7 +110,7 @@ class TurnOperation(typing.Protocol[TurnResultValue]):
         execution: "TurnExecution",
         session: McpSessionPort,
         tools: list[dict[str, typing.Any]],
-        event_report: EventReportPort,
+        event_report: EventReportPort | None,
     ) -> TurnResultValue:
         """执行模型轮次并返回稳定结果。"""
         ...
@@ -165,7 +180,7 @@ TurnSessionCallback: typing.TypeAlias = Callable[
 class TurnExecutionRuntimePort(typing.Protocol):
     """定义执行器访问模型会话和报告生命周期的运行时端口。"""
 
-    event_reporting: TurnEventReportingPort
+    event_reporting: TurnEventReportingPort | None
 
     async def with_mcp_session(
         self,

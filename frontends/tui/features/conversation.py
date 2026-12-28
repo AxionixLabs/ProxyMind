@@ -9,6 +9,10 @@ from agent.application.turns.compact_result import (
     CompactEvent,
     CompactResult,
 )
+from agent.ports.conversation import (
+    LocalSessionHost,
+    LocalSessionsPort,
+)
 from agent.ports import (
     CompactProgress,
     CompactionActivitySnapshot,
@@ -390,7 +394,7 @@ async def compact_current_conversation(
 
 async def fork_current_conversation(
     host: "TuiApplicationHost",
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
     *,
     before_turn_id: str = "",
     bind_target: bool = True,
@@ -435,7 +439,8 @@ async def fork_current_conversation(
             observe("conversation.fork.animation.start")
             await host.frontend.runtime.begin_operation_status(status.snapshot)
 
-        receipt = await protocol_client.fork_session(
+        sessions = host.local_sessions if isinstance(host, LocalSessionHost) else protocol_client
+        receipt = await sessions.fork_session(
             cid=source["cid"],
             sid=source["sid"],
             request_id=request_id,

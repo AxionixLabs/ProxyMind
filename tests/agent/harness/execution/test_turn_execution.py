@@ -80,14 +80,10 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
         "run_root_turn",
         run_root_turn,
     )
-    runtime_services = SimpleNamespace(
-        model_capability=object(),
-        protocol_client=object(),
-        create_effect_journal=Mock(),
-        tool_execution=object(),
-    )
-    conversation = SimpleNamespace(transcript_factory=Mock())
+    conversation = SimpleNamespace(transcript_factory=Mock(), history=Mock())
     controller = SimpleNamespace(
+        local_sessions=Mock(),
+        elicitation=None,
         conversation=conversation,
         approval_coordinator=object(),
         workspace_runtime=SimpleNamespace(
@@ -102,10 +98,12 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
         ),
     )
 
-    runner = application_composition.bind_root_turn_runner(runtime_services)
+    runner = application_composition.BoundRootTurnRunner()
     await runner(controller, {}, message="inspect")
 
     assert run_root_turn.await_args.args == (conversation, {})
+    assert run_root_turn.await_args.kwargs["kernel"].runtime is controller.local_sessions.runtime
+    assert "protocol_client" not in run_root_turn.await_args.kwargs
     assert "approval_ledger" not in run_root_turn.await_args.kwargs
 
 
@@ -694,11 +692,11 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     captured = []
     resolved_scopes = []
 
-    async def stream_turn(*_args, **kwargs):
-        captured.append(kwargs)
+    async def stream_turn(execution, _prefs, _session, _tools, options, _factory):
+        captured.append({"turn_execution": execution, **options})
         return RunResult(status="completed", assistant_text="done")
 
-    monkeypatch.setattr(root_turns, "stream_turn", stream_turn)
+    kernel = SimpleNamespace(run=stream_turn)
 
     async def with_mcp_session(_pref_config, function):
         return await function("session", [])
@@ -736,6 +734,7 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
             system_message="queued system",
         )),
         with_mcp_session=with_mcp_session,
+        event_reporting=None,
         frontend=SimpleNamespace(runtime=runtime, application=Mock()),
         hook_scope_provider=SimpleNamespace(
             hook_scope=Mock(side_effect=hook_scope),
@@ -756,8 +755,7 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
         {"primary": {"model": "test-model"}},
         message="hello",
         metadata={"origin": "test"},
-        ev_report=report,
-        tool_execution=SimpleNamespace(),
+        kernel=kernel,
         execution_runtime=host,
         lifecycle=ApplicationTurnForegroundLifecycle(
             host.frontend,
@@ -797,7 +795,7 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     assert "permissions" not in captured[0]
     assert "turn_context" not in captured[0]
     assert "hook_scope" not in captured[0]
-    assert captured[0]["ev_report"] is report
+    assert "ev_report" not in captured[0]
     assert report.closed == []
     runtime.begin_terminal_progress.assert_called_once_with()
     runtime.end_terminal_progress.assert_called_once_with()

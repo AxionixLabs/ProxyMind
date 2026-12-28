@@ -4,8 +4,6 @@
 import typing
 from collections.abc import Mapping
 
-from agent.adapters.protocol.turn_stream import stream_turn
-from agent.application.tools.execution import ToolExecutionAdapter
 from agent.application.turns.context import (
     AgentContext,
     TurnContext,
@@ -21,10 +19,7 @@ from agent.ports import (
     EventReportPort,
     ApprovalCoordinatorPort,
     ApprovalLedger,
-    EffectJournalFactory,
     ExecutionPolicy,
-    ModelCapability,
-    ProtocolCommandClient,
     PatchPreviewPort,
     TurnSessionContextPort,
     TurnSessionStatePort,
@@ -35,6 +30,7 @@ from agent.ports import (
     TranscriptFactory,
 )
 from agent.ports import OutputSessionFactory
+from agent.ports.turns import ExecutionKernel
 
 if typing.TYPE_CHECKING:
     from agent.ports import McpSessionPort
@@ -120,10 +116,7 @@ async def run_root_turn(
     pref_config: dict[str, typing.Any] | None = None,
     *,
     message: str,
-    model_capability: ModelCapability | None = None,
-    protocol_client: ProtocolCommandClient | None = None,
-    effect_journal_factory: EffectJournalFactory | None = None,
-    tool_execution: ToolExecutionAdapter,
+    kernel: ExecutionKernel[RunResult],
     approval_coordinator: ApprovalCoordinatorPort | None = None,
     execution_policy: ExecutionPolicy | None = None,
     execution_runtime: TurnExecutionRuntimePort,
@@ -177,43 +170,18 @@ async def run_root_turn(
         session_context=session_context,
         session_state=session_state,
     )
-    event_report = kwargs.pop("ev_report", None)
-
     async def execute_prepared_turn(
-        prepared: TurnExecution,
-        session: "McpSessionPort",
-        tools: list[dict[str, typing.Any]],
-        report: EventReportPort,
+        prepared: TurnExecution, session: "McpSessionPort",
+        tools: list[dict[str, typing.Any]], event_report: EventReportPort | None,
     ) -> RunResult:
-        """使用主前端生命周期执行已经准备好的根轮次。"""
-        stream_kwargs: dict[str, typing.Any] = dict(kwargs)
-        if model_capability is not None:
-            stream_kwargs["model_capability"] = model_capability
-        if protocol_client is not None:
-            stream_kwargs["protocol_client"] = protocol_client
-        if effect_journal_factory is not None:
-            stream_kwargs["effect_journal_factory"] = effect_journal_factory
-        stream_kwargs["tool_execution"] = tool_execution
-        if session_factory is not None:
-            stream_kwargs["session_factory"] = session_factory
+        """只通过已注入的执行内核运行冻结输入，不创建远端模型流。"""
+        if lifecycle is None:
+            raise RuntimeError("本地执行需要前台生命周期")
         return await run_foreground_turn(
-            lifecycle,
-            stream_turn,
-            session=session,
-            pref_config=pref_config,
-            tools=tools,
-            turn_execution=prepared,
-            ev_report=report,
-            **stream_kwargs,
+            lifecycle, kernel.run, prepared, pref_config, session, tools, kwargs, session_factory,
         )
 
-    return await execute_turn(
-        execution_runtime,
-        pref_config,
-        execution,
-        execute_prepared_turn,
-        event_report=event_report,
-    )
+    return await execute_turn(execution_runtime, pref_config, execution, execute_prepared_turn)
 
 
 if __name__ == '__main__':

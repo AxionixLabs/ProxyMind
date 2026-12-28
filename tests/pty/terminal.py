@@ -399,9 +399,17 @@ class TerminalScreen:
             self._screen.resize(lines=size.rows, columns=size.columns)
             self._condition.notify_all()
 
+    def _wait_for_frame(self) -> None:
+        """在持锁读取时等待正在传输的同步帧结束，避免采到清屏与重绘之间的内容。"""
+        # pyte 将 DEC 私有模式左移 5 位。缺失结束标记时与终端一样限时解除等待。
+        synchronized = 2026 << 5
+        if synchronized in self._screen.mode:
+            self._condition.wait_for(lambda: synchronized not in self._screen.mode, timeout=1.0)
+
     def cell(self, row: int, column: int) -> TerminalCell:
         """返回指定零基坐标的稳定单元格快照。"""
         with self._condition:
+            self._wait_for_frame()
             if not 0 <= row < self._screen.lines:
                 raise IndexError("terminal cell row is outside the screen")
             if not 0 <= column < self._screen.columns:
@@ -422,6 +430,7 @@ class TerminalScreen:
     def snapshot(self) -> TerminalSnapshot:
         """截取当前可见内容、scrollback 和光标。"""
         with self._condition:
+            self._wait_for_frame()
             visible_lines = tuple(self._screen.display)
             scrollback_lines = tuple(
                 "".join(
@@ -444,6 +453,7 @@ class TerminalScreen:
     def visible_cell(self, text: str, column: int) -> TerminalCell:
         """在同一屏幕帧内定位可见文本并读取对应行的单元格。"""
         with self._condition:
+            self._wait_for_frame()
             for row, line in enumerate(self._screen.display):
                 if text in line:
                     return self.cell(row, column)
@@ -697,19 +707,20 @@ class TerminalHarness:
                     reports = self.screen.feed(chunk)
                     with self._condition:
                         batch = self._responder.feed(chunk, cursor_reports=reports)
-                    for event in batch.queries:
-                        if event.response is not None and not self._closing.is_set():
-                            try:
-                                self._write_input(
-                                    event.response,
-                                    TerminalInputSource.TERMINAL_RESPONSE,
-                                    event.query,
-                                )
-                            except (OSError, RuntimeError):
-                                if not self._closing.is_set():
-                                    raise
+                    # 同批探测一次写回，避免 PTY 后端的逐次发送延迟让第二条应答进入输入框。
+                    replies = [(event.query, event.response) for event in batch.queries if event.response is not None]
+                    if replies and not self._closing.is_set():
+                        try:
+                            with self._input_lock:
+                                self.session.write(b"".join(data for _, data in replies))
+                                for query, data in replies:
+                                    self._append_input_event(TerminalInputSource.TERMINAL_RESPONSE, data, query)
+                        except (OSError, RuntimeError):
+                            if not self._closing.is_set():
+                                raise
+                    if batch.queries:
                         with self._condition:
-                            self._query_events.append(event)
+                            self._query_events.extend(batch.queries)
                             self._condition.notify_all()
                     if batch.modes:
                         with self._condition:

@@ -2,11 +2,15 @@
 # Notes: ==== Runtime ====
 
 import functools
+import json
 import os
 import typing
 from pathlib import Path
 
-from agent.adapters.protocol.compaction import ProtocolCompactionClient
+from agent.adapters.protocol.native import (
+    NativeCompaction,
+    NativeKernel,
+)
 from agent.application import RuntimeServices
 from agent.application.approvals.presenter import ApprovalPresenterPort
 from agent.application.config.settings import (
@@ -25,7 +29,6 @@ from agent.domain.policies import (
 from agent.harness.execution.compaction import compact_conversation
 from agent.harness.sessions.desktop import DesktopRuntime
 from agent.harness.execution.root_runner import run_root_turn
-from agent.harness.execution.review_runner import run_review_turn
 from agent.harness.hooks.registry import HookRegistry
 from agent.harness.hooks.async_tasks import HookAsyncTaskOwner
 from agent.harness.process_lifecycle import ProcessLifecycle
@@ -36,14 +39,15 @@ from agent.ports import (
     HookStatusPort,
 )
 from agent.protocol import ReviewStreamRequest
-from agent.protocol.json_value import ThawedJsonValue
+from agent.protocol.json_value import (
+    ThawedJsonValue,
+    thaw_json,
+)
 from agent.ports import (
     McpRuntime,
     McpRuntimeContext,
     InteractiveProcessCapability,
     ProcessCapability,
-    SubscriptionHost,
-    SubscriptionRuntime,
     ToolRuntimePort,
     ToolRuntimeSources,
 )
@@ -60,8 +64,6 @@ from frontends.runtime import (
     FrontendActivity,
     RuntimeDownloadProgress,
 )
-from frontends.subscription.runtime import AgentRuntime
-from frontends.subscription.interaction import ApprovalControl
 from frontends.terminal.worked import emit_worked_footer
 from frontends.tui.features.conversation import ConversationCompactor
 from infrastructure.config.execution_policy_manager import ExecPolicyManager
@@ -120,22 +122,8 @@ class _ComposedFrontend(FrontendPort, typing.Protocol):
         ...
 
 
-class _ConfigurationServiceHost(SubscriptionHost, typing.Protocol):
-    """描述组合根向订阅适配器注入配置服务地址的最小能力。"""
-
-    approval_coordinator: ApprovalControl
-
-    def configuration_service_url(self) -> str:
-        """返回当前进程内配置服务地址。"""
-        ...
-
-
 class BoundRootTurnRunner:
     """绑定普通 Turn 与 Review Turn 共用的进程级执行能力。"""
-
-    def __init__(self, runtime_services: RuntimeServices) -> None:
-        """固定模型、协议、工具和效果能力的进程级所有者。"""
-        self._runtime_services = runtime_services
 
     async def __call__(
         self,
@@ -143,18 +131,19 @@ class BoundRootTurnRunner:
         pref_config: dict[str, typing.Any] | None = None,
         *,
         message: str,
+        native_review: bool = False,
         **kwargs: typing.Any,
     ) -> RunResult:
         """执行绑定进程级能力的根轮次。"""
-        runtime_services = self._runtime_services
         return await run_root_turn(
             controller.conversation,
             pref_config,
             message=message,
-            model_capability=runtime_services.model_capability,
-            protocol_client=runtime_services.protocol_client,
-            effect_journal_factory=runtime_services.create_effect_journal,
-            tool_execution=runtime_services.tool_execution,
+            kernel=NativeKernel(
+                controller.local_sessions.runtime, controller.conversation.history, controller.elicitation,
+                review=native_review,
+                sessions=controller.local_sessions,
+            ),
             approval_coordinator=controller.approval_coordinator,
             execution_policy=controller.workspace_runtime.execution_policy,
             execution_runtime=controller.execution,
@@ -180,38 +169,19 @@ class BoundRootTurnRunner:
         replay_target_seq: int | None = None,
     ) -> RunResult:
         """执行绑定进程级能力的只读 Review Turn。"""
-        runtime_services = self._runtime_services
-        protocol_client = runtime_services.protocol_client
-        return await run_review_turn(
-            controller.conversation,
-            pref_config,
-            request,
-            environment_snapshot,
-            hint=hint,
-            review_capability=protocol_client,
-            review_observer=protocol_client,
-            protocol_client=protocol_client,
-            effect_journal_factory=runtime_services.create_effect_journal,
-            tool_execution=runtime_services.tool_execution,
-            approval_coordinator=controller.approval_coordinator,
-            execution_policy=controller.workspace_runtime.execution_policy,
-            execution_runtime=controller.execution,
-            lifecycle=controller.turn_foreground_lifecycle,
-            session_factory=controller.frontend.session_factory,
-            transcript_factory=controller.conversation.transcript_factory,
-            cleanup=controller.conversation,
-            session_context=controller,
-            session_state=controller.conversation,
-            callbacks=callbacks,
-            replay_target_seq=replay_target_seq,
+        if replay_target_seq is not None:
+            return RunResult(status="reconciliation_required", error="远端审查不可在本地重放")
+        target = json.dumps(thaw_json(request.target), ensure_ascii=False)
+        return await self(
+            controller, pref_config,
+            message=f"请只读审查以下目标，报告具体文件、行号、风险和修改建议。\n{target}\n{hint}",
+            native_review=True, permissions=PermissionSettings("read-only", "never"),
+            source="review", metadata={"cid": request.cid, "sid": request.sid},
+            turn_id=request.turn_id, session_mode=request.session_mode,
+            on_turn_input_context=callbacks.input_context if callbacks else None,
+            on_turn_stream_end=callbacks.stream_end if callbacks else None,
+            on_turn_interrupted=callbacks.interrupted if callbacks else None,
         )
-
-
-def bind_root_turn_runner(
-    runtime_services: RuntimeServices,
-) -> BoundRootTurnRunner:
-    """在进程组合根绑定普通 Turn 和 Review Turn 的执行能力。"""
-    return BoundRootTurnRunner(runtime_services)
 
 
 def bind_conversation_compactor(host: object) -> ConversationCompactor:
@@ -221,7 +191,7 @@ def bind_conversation_compactor(host: object) -> ConversationCompactor:
     return functools.partial(
         compact_conversation,
         host.conversation,
-        ProtocolCompactionClient(),
+        NativeCompaction(host.local_sessions.runtime, host.conversation.workspace_root),
     )
 
 
@@ -324,22 +294,6 @@ def create_mcp_runtime(context: McpRuntimeContext) -> McpRuntime:
 def create_tool_runtime(sources: ToolRuntimeSources) -> ToolRuntimePort:
     """在进程组合根创建绑定动态工具来源的组合运行时。"""
     return CompositeToolRuntime(sources)
-
-
-def create_subscription_runtime(
-    host: _ConfigurationServiceHost,
-    runtime_services: RuntimeServices,
-) -> SubscriptionRuntime:
-    """在进程组合根创建绑定应用宿主的远端订阅运行时。"""
-    return AgentRuntime(
-        host,
-        configuration_service_url=host.configuration_service_url,
-        turn_runner=bind_root_turn_runner(runtime_services),
-        environment_snapshot_provider=capture_active_turn_environment,
-        turn_application_factory=runtime_services.create_turn_application,
-        approvals=host.approval_coordinator,
-        protocol_client=runtime_services.protocol_client,
-    )
 
 
 def create_workspace_coding(
@@ -471,12 +425,11 @@ if __name__ == "__main__":
         create_tool_runtime=create_tool_runtime,
         tool_execution=McpToolExecutionAdapter(),
         create_mcp_runtime=create_mcp_runtime,
-        create_subscription_runtime=create_subscription_runtime,
         skills_payload_builder=skills_payload,
         create_workspace_runtime=create_workspace_runtime,
         interactive_process_capability=LocalInteractiveProcessCapability(),
     )
-    root_turn_runner = bind_root_turn_runner(process_runtime_services)
+    root_turn_runner = BoundRootTurnRunner()
     raise SystemExit(run(
         entry_file=__file__,
         runtime_services=process_runtime_services,

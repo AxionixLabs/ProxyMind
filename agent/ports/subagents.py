@@ -55,7 +55,7 @@ class SubagentExecutionPort(typing.Protocol):
         execution: "TurnExecution",
         session: McpSessionPort,
         tools: list[dict[str, typing.Any]],
-        event_report: EventReportPort,
+        event_report: EventReportPort | None,
         on_turn_input_event: (
             typing.Callable[[StreamEvent], TurnInput | None] | None
         ) = None,
@@ -74,7 +74,7 @@ class SubagentStreamPort(typing.Protocol):
         tools: list[dict[str, typing.Any]],
         *,
         turn_execution: "TurnExecution",
-        event_report: EventReportPort,
+        event_report: EventReportPort | None,
         skills: list[dict[str, str]],
         on_turn_input_event: TurnInputEventHandler | None = None,
     ) -> "RunResult":
@@ -97,7 +97,7 @@ class SubagentOperation(typing.Protocol[SubagentResultValue]):
         execution: "TurnExecution",
         session: McpSessionPort,
         tools: list[dict[str, typing.Any]],
-        event_report: EventReportPort,
+        event_report: EventReportPort | None,
     ) -> SubagentResultValue:
         """执行子轮次并返回稳定结果。"""
         ...

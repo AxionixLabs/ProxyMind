@@ -1,0 +1,462 @@
+# -*- coding: utf-8 -*-
+# Notes: ==== Runtime ====
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import sqlite3
+import typing
+from dataclasses import (
+    dataclass,
+    replace,
+)
+from pathlib import Path
+
+from agent.adapters.protocol.activity_events import (
+    TurnActivityProjector,
+    normalize_turn_terminal_status,
+)
+from agent.adapters.protocol.native_callbacks import (
+    HostCallbacks,
+    Payload,
+    host_tools,
+)
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_sessions import NativeSessions
+from agent.adapters.protocol.turn_setup import prepare_stream_turn
+from agent.application.turns.compact_result import CompactEvent
+from agent.application.turns.execution import (
+    TurnExecution,
+    create_continuation_execution,
+)
+from agent.application.turns.run_result import RunResult
+from agent.application.turns.transcript import (
+    record_turn_finished,
+    record_turn_started,
+)
+from agent.application.views.builders.lifecycle import build_failure_view
+from agent.application.views.builders.run import (
+    build_run_completed_view,
+    build_run_started_view,
+)
+from agent.harness.execution.turn_continuation import (
+    MAX_STOP_CONTINUATIONS,
+    turn_continuation_count,
+)
+from agent.harness.hooks.turn_lifecycle import TurnHookEvents
+from agent.ports import (
+    EventReportPort,
+    McpSessionPort,
+    OutputSession,
+    OutputSessionFactory,
+    TurnInputEventHandler,
+)
+from agent.ports.content import (
+    AssistantSegmentCompleted,
+    AssistantTextDelta,
+    ResponseIdentity,
+)
+from agent.ports.conversation import ConversationHistoryPort
+from agent.ports.mcp_elicitation import McpElicitationHandler
+from agent.ports.transcript import TranscriptSink
+from agent.protocol.context_usage import (
+    ContextUsageRecord,
+    SessionTokenUsageRecord,
+)
+from agent.protocol.json_value import ThawedJsonValue
+
+if typing.TYPE_CHECKING:
+    from agent_runtime import (
+        AsyncAgentRuntimeClient,
+        ReceiptStore,
+    )
+    from agent_runtime.generated.v2_all import Turn
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadBinding:
+    """在同一宿主状态目录持久关联工作区、会话和内核线程。"""
+
+    home: Path
+    cwd: str
+    cid: str
+    sid: str
+
+    def resolve(self, candidate: str | None = None) -> str | None:
+        """首次绑定采用唯一约束，竞争失败的调用不能向另一线程提交。"""
+        with contextlib.closing(sqlite3.connect(self.home / "threads.sqlite3")) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS threads (cwd TEXT, cid TEXT, sid TEXT, tid TEXT NOT NULL, PRIMARY KEY(cwd,cid,sid))")
+            key = (self.cwd, self.cid, self.sid)
+            if candidate:
+                db.execute("INSERT INTO threads VALUES (?,?,?,?)", (*key, candidate))
+            row = db.execute("SELECT tid FROM threads WHERE cwd=? AND cid=? AND sid=?", key).fetchone()
+            return str(row[0]) if row else None
+
+
+def _inputs(execution: TurnExecution) -> list[Payload]:
+    """将冻结的用户内容、图片和文本文件转换为内核输入。"""
+    items: list[Payload] = [{"type": "text", "text": execution.message}]
+    for file in execution.input_payload.get("attachments", ()):
+        data = file.get("data_url")
+        if not isinstance(data, str) or ";base64," not in data:
+            raise ValueError("无效的附件")
+        if data.startswith("data:image/"):
+            items.append({"type": "image", "url": data})
+        else:
+            try:
+                text = base64.b64decode(data.split(",", 1)[1], validate=True).decode("utf-8")
+            except ValueError as exc:
+                raise ValueError("请使用图片或 UTF-8 文本附件") from exc
+            items.append({"type": "text", "text": f"{file.get('filename')}\n{text}"})
+    return items
+
+
+@dataclass(slots=True)
+class NativeOutput:
+    """把内核的消息和终态投递到当前前端与本地转录。"""
+
+    output: OutputSession
+    transcript: TranscriptSink
+    identity: ResponseIdentity
+    segments: dict[str, str]
+    usage: dict[str, int]
+    activity: TurnActivityProjector
+    buffered: set[str]
+    total: SessionTokenUsageRecord | None = None
+    window: int | None = None
+
+    async def buffer(self, item_id: str) -> None:
+        """正文上屏前先向当前终端表面登记消息身份。"""
+        if item_id not in self.buffered:
+            await self.activity.assistant_buffered(self.identity, item_id)
+            self.buffered.add(item_id)
+
+    async def finish_item(self, item_id: str, text: str) -> None:
+        """按消息标识去重，兼容只有完整正文的服务。"""
+        if item_id in self.segments:
+            return
+        await self.buffer(item_id)
+        self.segments[item_id] = text
+        await self.output.content.emit(AssistantSegmentCompleted(self.identity, final_text=text, item_id=item_id))
+        await self.activity.assistant_settled(self.identity, item_id)
+        self.transcript.append("message.created", actor="assistant", payload={"content": text, "item_id": item_id})
+
+    async def finish(self, turn: Turn | None) -> RunResult:
+        """只采纳已确认的终态，未知结果留待对账。"""
+        from agent_runtime.generated.v2_all import AgentMessageThreadItem
+
+        if turn is None or turn.status.value == "inProgress":
+            return RunResult(status="reconciliation_required", error="内核尚未确认执行结果，已阻止重复提交")
+        for item in turn.items:
+            if isinstance(item.root, AgentMessageThreadItem):
+                await self.finish_item(item.root.id, item.root.text)
+        return RunResult(
+            status="completed" if turn.status.value == "completed" else "interrupted" if turn.status.value == "interrupted" else "failed",
+            assistant_text="\n".join(self.segments.values()), usage=self.usage,
+            error=turn.error.message if turn.error else None, response_id=turn.id,
+        )
+
+    async def stream(self, client: AsyncAgentRuntimeClient, turn_id: str) -> RunResult:
+        """订阅当前轮次的增量和完成事件。"""
+        from agent_runtime.generated.v2_all import (
+            AgentMessageDeltaNotification,
+            AgentMessageThreadItem,
+            CommandExecutionThreadItem,
+            DynamicToolCallThreadItem,
+            FileChangeThreadItem,
+            ItemCompletedNotification,
+            ItemStartedNotification,
+            McpToolCallThreadItem,
+            ThreadTokenUsageUpdatedNotification,
+            TurnCompletedNotification,
+        )
+
+        while True:
+            event = (await client.next_turn_notification(turn_id)).payload
+            if isinstance(event, AgentMessageDeltaNotification):
+                await self.buffer(event.item_id)
+                await self.output.content.emit(AssistantTextDelta(event.delta, self.identity, item_id=event.item_id))
+            elif isinstance(event, (ItemStartedNotification, ItemCompletedNotification)):
+                item = event.item.root
+                if isinstance(item, AgentMessageThreadItem):
+                    if isinstance(event, ItemCompletedNotification):
+                        await self.finish_item(item.id, item.text)
+                    continue
+                if isinstance(item, (DynamicToolCallThreadItem, McpToolCallThreadItem)):
+                    name = item.tool
+                elif isinstance(item, CommandExecutionThreadItem):
+                    name = "exec_command"
+                elif isinstance(item, FileChangeThreadItem):
+                    name = "apply_patch"
+                else:
+                    continue
+                if isinstance(event, ItemStartedNotification):
+                    await self.activity.tool_started(item.id, "builtin", name=name)
+                else:
+                    await self.activity.tool_completed_and_wait(item.id, "builtin", name=name)
+                    self.transcript.append("tool.completed", actor="tool", payload={
+                        "name": name, "call_id": item.id, "status": item.status.value,
+                    })
+            elif isinstance(event, ThreadTokenUsageUpdatedNotification):
+                usage = event.token_usage.last
+                self.usage.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, total_tokens=usage.total_tokens)
+                self.window = event.token_usage.model_context_window
+                total = event.token_usage.total
+                self.total = SessionTokenUsageRecord(
+                    total.total_tokens, total.input_tokens, total.cached_input_tokens, None,
+                    total.output_tokens, total.reasoning_output_tokens, 1, 0,
+                )
+            elif isinstance(event, TurnCompletedNotification):
+                return await self.finish(event.turn)
+
+
+@dataclass(frozen=True, slots=True)
+class NativeKernel:
+    """使用本机标准输入输出进程执行单轮，线程及回执跨进程保留。"""
+
+    runtime: NativeRuntime
+    history: ConversationHistoryPort
+    elicitation: McpElicitationHandler | None = None
+    review: bool = False
+    sessions: NativeSessions | None = None
+    child_output: OutputSessionFactory | None = None
+
+    async def __call__(
+        self, session: McpSessionPort, pref_config: Payload, tools: list[Payload], *,
+        turn_execution: TurnExecution, event_report: EventReportPort | None,
+        skills: list[dict[str, str]], on_turn_input_event: TurnInputEventHandler | None = None,
+    ) -> RunResult:
+        """在子会话的独立输出表面执行同一个本地内核。"""
+        if self.child_output is None or turn_execution.context.agent.depth == 0:
+            raise ValueError("子轮次需要独立输出会话")
+        return await self.run(turn_execution, pref_config, session, tools, {}, self.child_output)
+
+    async def run(
+        self, execution: TurnExecution, preferences: Payload, session: McpSessionPort,
+        tools: list[Payload], options: typing.Mapping[str, ThawedJsonValue],
+        factory: OutputSessionFactory | None,
+    ) -> RunResult:
+        """沿用当前轮次的输出、转录和取消生命周期。"""
+        prepared = prepare_stream_turn(execution, options, session_factory=factory)
+        ctx, output = execution.context, prepared.output_session
+        if ctx.transcript_factory is None:
+            raise RuntimeError("缺少转录工厂")
+        transcript = ctx.transcript_factory(ctx.transcript_path, session_id=ctx.sid, turn_id=ctx.turn_id)
+        result = RunResult(status="interrupted")
+        hooks = TurnHookEvents(prepared.hook_scope)
+        activity = TurnActivityProjector(output.context, output.activity)
+        continuation = None
+        transcript.open()
+        try:
+            await output.open()
+            await activity.request_model_wait("initial")
+            await output.presentation.emit(build_run_started_view(
+                metadata=dict(execution.metadata), message=execution.message, pref_config=preferences,
+                workdir=ctx.cwd, permissions=ctx.permissions, turn_id=ctx.turn_id,
+            ))
+            record_turn_started(transcript, execution)
+            sink = NativeOutput(output, transcript, ResponseIdentity(ctx.turn_id, 1, 1, 1), {}, {}, activity, set())
+            try:
+                decision = await hooks.begin(execution.message)
+                if decision.message != execution.message:
+                    transcript.append("message.updated", actor="user", payload={"content": decision.message, "source": "hook"})
+                execution = replace(
+                    execution, message=decision.message,
+                    additional_context=(*execution.additional_context, *decision.additional_context),
+                )
+                callbacks = HostCallbacks(ctx, session, {} if self.review else host_tools(tools), preferences, self.elicitation)
+                result = await self._execute(execution, callbacks, sink)
+                count = turn_continuation_count(execution)
+                stop = await hooks.stop(
+                    outcome=result.status, error=result.error, usage=result.usage,
+                    last_assistant_message=result.assistant_text, continuation_count=count,
+                )
+                if result.ok and stop.should_continue and count < MAX_STOP_CONTINUATIONS:
+                    continuation = create_continuation_execution(
+                        execution, stop.continuation_prompt, additional_context=stop.additional_context,
+                    )
+            except ImportError as exc:
+                result = RunResult(status="failed", error=f"请安装匹配的本地执行 SDK (agent-runtime-sdk 0.1.0) · {exc}")
+            except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+                result = RunResult(status="failed", error=str(exc))
+            if result.ok:
+                if ctx.session_state is not None:
+                    ctx.session_state.remember_assistant_reply(result.assistant_text)
+                    if sink.total:
+                        previous = self.history.load_context_usage(ctx.cid, ctx.sid)
+                        ctx.session_state.record_context_usage(ContextUsageRecord(
+                            ctx.cid, ctx.sid, ctx.turn_id, previous.event_seq + 1 if previous else 1,
+                            1, sink.window, sink.usage.get("total_tokens"), sink.total, "provider",
+                            ctx.model or "local", "local",
+                        ))
+                await output.presentation.emit(build_run_completed_view(result.usage))
+            elif result.error:
+                await output.presentation.emit(build_failure_view("turn.failed", result.error))
+        except asyncio.CancelledError:
+            await hooks.interrupt()
+            if prepared.callbacks.interrupted:
+                prepared.callbacks.interrupted()
+            raise
+        finally:
+            try:
+                record_turn_finished(transcript, status=result.status, usage=result.usage, error=result.error)
+                if prepared.callbacks.stream_end:
+                    prepared.callbacks.stream_end("settled" if result.ok else "cancelled" if result.status == "interrupted" else "fatal")
+                await activity.turn_terminal(normalize_turn_terminal_status(result.status))
+            finally:
+                transcript.close()
+                for store in (ctx.permission_grants, ctx.approval_ledger):
+                    if store is not None:
+                        store.clear_turn(cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id)
+                await output.close(blink=result.status != "interrupted")
+        if continuation is not None:
+            return await self.run(continuation, preferences, session, tools, options, factory)
+        return result
+
+    async def _execute(
+        self, execution: TurnExecution, host: HostCallbacks, sink: NativeOutput,
+    ) -> RunResult:
+        """启动隔离进程，握手后恢复或创建线程并刷新本轮权限与工具。"""
+        from agent_runtime import (
+            AgentRuntimeError,
+            AsyncAgentRuntimeClient,
+            ReceiptStore,
+        )
+
+        ctx = execution.context
+        self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        binding = ThreadBinding(self.runtime.home, ctx.cwd, ctx.cid, ctx.sid)
+        with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as receipts:
+            config = self.runtime.configure(ctx.cwd, host.preferences, receipts)
+            params: Payload = {
+                "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
+                "approvalPolicy": ctx.permissions.approval_policy,
+            }
+            instructions = "\n".join(filter(None, (execution.system_message, *execution.additional_context)))
+            if instructions:
+                params["developerInstructions"] = instructions
+            specs = list(host.tools.values())
+            tid = binding.resolve()
+            try:
+                async with AsyncAgentRuntimeClient(config, approval_handler=host.answer) as client:
+                    await client.initialize()
+                    if tid:
+                        await client.thread_resume(tid, params)
+                        await client.replace_tools(tid, specs)
+                    else:
+                        thread = await client.thread_start({**params, "dynamicTools": specs})
+                        tid = thread.thread.id
+                        messages = [
+                            {"role": str(entry.actor), "content": str(entry.payload["content"])}
+                            for entry in self.history.read_transcript(ctx.sid)
+                            if entry.event == "message.created" and entry.actor in ("user", "assistant")
+                            and entry.turn_id != ctx.turn_id and entry.payload.get("content")
+                        ]
+                        if messages:
+                            await client.import_history(tid, messages)
+                        binding.resolve(tid)
+                    return await self._submit(client, tid, receipts, execution, sink)
+            except (AgentRuntimeError, OSError, TimeoutError) as exc:
+                if tid and receipts.turn(tid, ctx.turn_id):
+                    return RunResult(status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}")
+                return RunResult(status="failed", error=str(exc))
+
+    async def _submit(
+        self, client: AsyncAgentRuntimeClient, tid: str, receipts: ReceiptStore,
+        execution: TurnExecution, sink: NativeOutput,
+    ) -> RunResult:
+        """在发送前原子占用幂等键，重复请求只读历史，不重放副作用。"""
+        key = execution.context.turn_id
+        token = ("turn", tid, key)
+        inputs = _inputs(execution)
+        if receipts.claim(token, {"threadId": tid, "input": inputs}) is not None:
+            return await sink.finish(await client.reconcile_turn(tid, key))
+        started = await client.turn_start(tid, inputs)
+        turn_id = started.turn.id
+        receipts.record(token, "accepted", turn_id, {"turnId": turn_id})
+        from agent_runtime import AgentRuntimeError
+
+        async def steer(text: str) -> bool | None:
+            """只投递一次，无法确认时交给前端保留草稿。"""
+            try:
+                await client.turn_steer(tid, turn_id, text)
+            except (AgentRuntimeError, OSError):
+                return None
+            sink.transcript.append("message.created", actor="user", payload={"content": text})
+            return True
+
+        scope = (execution.context.cid, execution.context.sid, key)
+        if self.sessions is not None and not self.review:
+            self.sessions.controls[scope] = steer
+        try:
+            return await sink.stream(client, turn_id)
+        except asyncio.CancelledError:
+            with contextlib.suppress(AgentRuntimeError, OSError):
+                await client.turn_interrupt(tid, turn_id)
+            raise
+        finally:
+            if self.sessions is not None and self.sessions.controls.get(scope) is steer:
+                del self.sessions.controls[scope]
+
+
+@dataclass(frozen=True, slots=True)
+class NativeCompaction:
+    """手动压缩当前工作区已绑定的本地线程。"""
+
+    runtime: NativeRuntime
+    cwd: str
+
+    async def stream(self, *, cid: str, sid: str, pref_config: Payload) -> typing.AsyncIterator[CompactEvent]:
+        """等待压缩完成事件，未绑定的会话不创建远程历史。"""
+        if not self.runtime.home.is_dir():
+            yield CompactEvent("failed", error_type="empty_history")
+            return
+        binding = ThreadBinding(self.runtime.home, self.cwd, cid, sid)
+        tid = binding.resolve()
+        if not tid:
+            yield CompactEvent("failed", error_type="empty_history")
+            return
+        from agent_runtime import (
+            AgentRuntimeError,
+            AsyncAgentRuntimeClient,
+            ReceiptStore,
+        )
+        from agent_runtime.generated.v2_all import ThreadStatusChangedNotification
+
+        yield CompactEvent("started", cid=cid, sid=sid)
+        try:
+            with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
+                async with AsyncAgentRuntimeClient(self.runtime.configure(self.cwd, pref_config, store, management=True)) as client:
+                    await client.initialize()
+                    resumed = await client.thread_resume(tid, {"sandbox": "read-only", "approvalPolicy": "never"})
+                    known = {turn.id for turn in resumed.thread.turns}
+                    await client.thread_compact(tid)
+                    # SDK 将轮次事件隔离在专用队列，压缩接口只返回空回执。
+                    active = False
+                    async with asyncio.timeout(180):
+                        while True:
+                            event = (await client.next_notification()).payload
+                            if not isinstance(event, ThreadStatusChangedNotification) or event.thread_id != tid:
+                                continue
+                            active = active or event.status.root.type == "active"
+                            if active and event.status.root.type == "idle":
+                                break
+                    history = await client.thread_read(tid, include_turns=True)
+                    for turn in reversed(history.thread.turns):
+                        if turn.id not in known and any(item.root.type == "contextCompaction" for item in turn.items):
+                            yield CompactEvent(
+                                "completed" if turn.status.value == "completed" else "failed",
+                                cid=cid, sid=sid, item_id=turn.id, message=turn.error.message if turn.error else "",
+                            )
+                            return
+                    yield CompactEvent("unknown", cid=cid, sid=sid, message="未找到压缩完成记录")
+        except TimeoutError:
+            yield CompactEvent("unknown", cid=cid, sid=sid, message="压缩结果待确认")
+        except (AgentRuntimeError, OSError, ValueError) as exc:
+            yield CompactEvent("failed", cid=cid, sid=sid, message=str(exc))
+
+
+if __name__ == '__main__':
+    pass

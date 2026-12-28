@@ -538,6 +538,7 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
         SimpleNamespace(hooks=()),
     )[1])
     controller = SimpleNamespace(
+        local_sessions=Mock(),
         frontend=frontend,
         history_workspace=str(tmp_path),
         hooks=SimpleNamespace(inspect=inspect_hooks),
@@ -563,14 +564,6 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
     )
     monkeypatch.setattr(bootstrap, "ServerManage", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(bootstrap, "process_env", lambda: {})
-    monkeypatch.setattr(
-        bootstrap,
-        "ServiceConfig",
-        lambda _session: SimpleNamespace(
-            load_domain=AsyncMock(return_value=""),
-        ),
-    )
-    monkeypatch.setattr(bootstrap.service_endpoints, "configure", Mock())
     monkeypatch.setattr(bootstrap, "run_selected_command", AsyncMock())
     monkeypatch.setattr(bootstrap, "finalize_application", AsyncMock())
 
@@ -638,6 +631,7 @@ async def test_tui_review_reveals_main_canvas_before_mcp_startup(
         runtime=runtime,
     )
     controller = SimpleNamespace(
+        local_sessions=Mock(),
         frontend=frontend,
         history_workspace=str(tmp_path),
         service_runtime=SimpleNamespace(bind=Mock()),
@@ -656,12 +650,6 @@ async def test_tui_review_reveals_main_canvas_before_mcp_startup(
     )
     monkeypatch.setattr(bootstrap, "ServerManage", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(bootstrap, "process_env", lambda: {})
-    monkeypatch.setattr(
-        bootstrap,
-        "ServiceConfig",
-        lambda _session: SimpleNamespace(load_domain=AsyncMock(return_value="")),
-    )
-    monkeypatch.setattr(bootstrap.service_endpoints, "configure", Mock())
     monkeypatch.setattr(bootstrap, "run_selected_command", AsyncMock())
     monkeypatch.setattr(bootstrap, "finalize_application", AsyncMock())
     monkeypatch.setattr(

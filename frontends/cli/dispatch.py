@@ -11,6 +11,10 @@ from agent.application.config.session_identity import derive_local_session_id
 from agent.application.services import TurnApplicationFactory
 from agent.application.turns.commands import TurnApplication
 from agent.application.turns.run_result import RunResult
+from agent.ports.conversation import (
+    LocalSessionHost,
+    LocalSessionsPort,
+)
 from agent.ports import (
     ProcessLifecyclePort,
     ProtocolCommandClient,
@@ -130,7 +134,7 @@ async def run_selected_command(
     host: CliCommandHost,
     command: RuntimeCommand,
     *,
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
     turn_runner: RootTurnRunner | None = None,
     environment_snapshot_provider: EnvironmentSnapshotProvider | None = None,
     turn_application_factory: TurnApplicationFactory | None = None,
@@ -160,6 +164,8 @@ async def run_selected_command(
 
     try:
         if isinstance(command, AgentListenCommand):
+            if isinstance(host, LocalSessionHost):
+                raise AppError("本地执行模式未启用云端订阅")
             await _run_agent_listener_session(
                 host,
                 turn_runner=turn_runner,
@@ -313,7 +319,7 @@ async def _run_agent_listener_session(
     turn_runner: RootTurnRunner | None,
     turn_application_factory: TurnApplicationFactory | None,
     conversation_compactor: ConversationCompactor | None,
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
 ) -> None:
     """在普通 TUI 生命周期内运行临时远端请求监听器。"""
     host.subscription.start()
@@ -338,7 +344,7 @@ async def _run_tui_session(
     turn_runner: RootTurnRunner | None,
     turn_application_factory: TurnApplicationFactory | None,
     conversation_compactor: ConversationCompactor | None,
-    protocol_client: ProtocolCommandClient,
+    protocol_client: LocalSessionsPort | ProtocolCommandClient,
 ) -> None:
     """使用现有 TUI 生命周期运行一个交互会话。"""
     from frontends.tui.session.loop import run_tui_loop

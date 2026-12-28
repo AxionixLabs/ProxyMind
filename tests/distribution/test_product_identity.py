@@ -75,6 +75,7 @@ for platform in ("win32", "darwin"):
     system = SimpleNamespace(platform=platform, executable=sys.executable)
     with (
         patch.object(build, "sys", system),
+        patch.object(build, "validate_kernel_assets"),
         patch.object(build, "find_site_packages", return_value=Path.cwd()),
         patch.object(build, "check_architecture"),
         patch.object(build, "find_vcvars64", return_value="vcvars64.bat"),

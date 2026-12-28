@@ -48,7 +48,7 @@ class DesktopSidecarFactory:
         if self._installer is None:
             self._installer = DesktopRuntimeInstaller(self._cache_root, platform=self._platform, progress=self._progress)
         try:
-            executable = await self._installer.ensure()
+            executable = await self._installer.ensure(local=self._installer.current_path() is not None)
         except (OSError, ValueError, AppError, zipfile.BadZipFile, TimeoutError) as error:
             raise DesktopError("unavailable", f"CUA runtime installation failed: {error}") from error
         return await create_desktop_session(executable, platform=self._platform)

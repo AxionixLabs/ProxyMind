@@ -29,7 +29,7 @@ class StreamSubagentExecution:
         execution: TurnExecution,
         session: McpSessionPort,
         tools: list[dict[str, typing.Any]],
-        event_report: EventReportPort,
+        event_report: EventReportPort | None,
         on_turn_input_event: TurnInputEventHandler | None = None,
     ) -> RunResult:
         """使用独立静默输出会话执行固定子轮次。"""

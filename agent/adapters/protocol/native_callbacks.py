@@ -1,0 +1,136 @@
+# -*- coding: utf-8 -*-
+# Notes: ==== Runtime ====
+
+import typing
+from dataclasses import dataclass
+
+from agent.application.approvals.mcp import authorize_mcp_tool_call
+from agent.application.turns.context import TurnContext
+from agent.domain.mcp_elicitation import (
+    ElicitationField,
+    ElicitationRequest,
+    McpInvocation,
+)
+from agent.ports import McpSessionPort
+from agent.ports.approval_core import ApprovalActionCoordinatorPort
+from agent.ports.mcp_elicitation import McpElicitationHandler
+from agent.protocol.json_value import ThawedJsonValue
+
+Payload = dict[str, ThawedJsonValue]
+
+
+def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
+    """仅导出宿主提供的桌面、可选服务和外部工具，命令与文件操作由内核执行。"""
+    result: dict[str, Payload] = {}
+    for tool in tools:
+        name, schema, meta = tool.get("name"), tool.get("inputSchema"), tool.get("meta")
+        if not isinstance(name, str) or not name or not isinstance(schema, dict):
+            continue
+        if name != "computer" and not (isinstance(meta, dict) and (meta.get("external") or meta.get("service"))):
+            continue
+        if name in result:
+            raise ValueError(f"重复的宿主工具 {name}")
+        result[name] = {"type": "function", "name": name, "description": str(tool.get("description") or name), "inputSchema": schema}
+    return result
+
+
+@dataclass(slots=True)
+class HostCallbacks:
+    """绑定单轮工具快照和交互端口，拒绝未声明的请求。"""
+
+    context: TurnContext
+    session: McpSessionPort
+    tools: dict[str, Payload]
+    preferences: Payload
+    elicitation: McpElicitationHandler | None
+
+    async def answer(self, method: str, params: Payload) -> Payload:
+        """在当前事件循环等待工具、用户输入和最小范围的一次性审批。"""
+        if method == "item/tool/call":
+            return await self._call(params)
+        if method == "item/tool/requestUserInput":
+            return await self._ask(params)
+        if method == "item/permissions/requestApproval":
+            return {"permissions": {}, "scope": "turn"}
+        coordinator = self.context.approval_coordinator
+        item = params.get("itemId")
+        if (
+            coordinator is None or self.context.permissions.approval_policy == "never"
+            or not isinstance(item, str) or not item
+            or method not in {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
+        ):
+            return {"decision": "decline"}
+        patch = method == "item/fileChange/requestApproval"
+        key = f"{self.context.turn_id}-{item}"
+        outcome = await coordinator.request_outcome({
+            "id": key, "request_id": key, "call_id": item,
+            "tool": "apply_patch" if patch else "exec_command",
+            "arguments": dict(params), "category": "patch" if patch else "exec",
+            "command": str(params.get("command") or params.get("grantRoot") or ""),
+            "reason": str(params.get("reason") or "本地执行请求额外权限"),
+            "cwd": str(params.get("cwd") or self.context.cwd),
+            "risk": "local_policy", "environment": "host",
+        })
+        decision = outcome.decision
+        return {"decision": decision if decision in ("accept", "acceptForSession", "cancel") else "decline"}
+
+    async def _ask(self, params: Payload) -> Payload:
+        """将内核问题投递到宿主交互队列，取消或非交互执行时不代答。"""
+        questions = params.get("questions")
+        if self.elicitation is None or not isinstance(questions, list) or not questions:
+            return {"answers": {}}
+        fields: list[ElicitationField] = []
+        for question in questions:
+            if not isinstance(question, dict) or question.get("isSecret"):
+                return {"answers": {}}
+            name, prompt = question.get("id"), question.get("question")
+            if not isinstance(name, str) or not name or not isinstance(prompt, str):
+                return {"answers": {}}
+            options = question.get("options")
+            labels = [
+                str(option["label"]) for option in options
+                if isinstance(option, dict) and option.get("label")
+            ] if isinstance(options, list) else []
+            fields.append(ElicitationField(
+                name, prompt, str(question.get("header") or ""), "string", True,
+                choices=tuple((label, label) for label in labels) if not question.get("isOther") else (),
+            ))
+        ctx = self.context
+        item = str(params.get("itemId") or params.get("turnId") or ctx.turn_id)
+        response = await self.elicitation.request_elicitation(ElicitationRequest(
+            f"{ctx.turn_id}-{item}", "local", McpInvocation(ctx.sid, ctx.turn_id, item, ctx.agent.agent_id),
+            "请补充任务信息", tuple(fields),
+        ))
+        if response.action != "accept":
+            return {"answers": {}}
+        return {"answers": {key: {"answers": [str(value)]} for key, value in response.content}}
+
+    async def _call(self, params: Payload) -> Payload:
+        """按本轮清单和现有审批策略执行一次动态工具调用。"""
+        name, args, call = params.get("tool"), params.get("arguments"), params.get("callId")
+        denied: Payload = {"success": False, "contentItems": [{"type": "inputText", "text": "Tool call denied"}]}
+        if not isinstance(name, str) or name not in self.tools or not isinstance(args, dict) or not isinstance(call, str) or not call:
+            return denied
+        descriptor = self.session.mcp_approval_descriptor(name, args)
+        if descriptor is not None:
+            coordinator = self.context.approval_coordinator
+            authorization = await authorize_mcp_tool_call(
+                self.context, coordinator=coordinator if isinstance(coordinator, ApprovalActionCoordinatorPort) else None,
+                call_id=call, descriptor=descriptor, arguments=args,
+            )
+            if not authorization.allowed:
+                return denied
+        result = await self.session.call_tool(
+            name, args, call_id=call, turn_context=self.context, pref_config=self.preferences,
+        )
+        items: list[ThawedJsonValue] = []
+        for block in result.content:
+            if block.type == "text":
+                items.append({"type": "inputText", "text": block.text})
+            elif block.type == "image":
+                items.append({"type": "inputImage", "imageUrl": f"data:{block.mimeType};base64,{block.data}"})
+        return {"success": not result.isError, "contentItems": items}
+
+
+if __name__ == '__main__':
+    pass

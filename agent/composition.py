@@ -5,7 +5,6 @@ import functools
 import typing
 from pathlib import Path
 
-from agent.adapters import RuntimeProtocolClient
 from agent.application.services import (
     BuiltinToolRegistryBuilder,
     ClientToolRegistryBuilder,
@@ -23,13 +22,10 @@ from agent.capabilities import (
 from agent.harness.sessions.owner import SessionRuntimeOwner
 from agent.ports import (
     InteractiveProcessCapability,
-    ProtocolCommandClient,
-    ReviewCapability,
     SkillsProvider,
-    TurnObservationCapability,
     TurnExecutorResult,
 )
-from agent.ports import EnvironmentSnapshotCapability, ModelCapability
+from agent.ports import EnvironmentSnapshotCapability
 from agent.ports.persistence import ExecutionJournal
 from agent.ports import (
     HookRegistryFactory,
@@ -63,11 +59,6 @@ def open_turn_application(
 def open_effect_journal(db_path: str | Path, *, cid: str, sid: str) -> ExecutionJournal:
     """使用同一 SQLite 文件组合本地效果和工具结果的持久端口。"""
     return LocalEffectJournal(db_path, cid=cid, sid=sid)
-
-
-def open_model_capability() -> ModelCapability:
-    """组合拥有 Session 水位的 runtime.v1 Protocol Client。"""
-    return RuntimeProtocolClient()
 
 
 def open_environment_capability() -> EnvironmentSnapshotCapability:
@@ -124,22 +115,7 @@ def create_runtime_services(
     """创建供单个进程入口共享的 Agent Harness 依赖。"""
     if not callable(skills_payload_builder):
         raise TypeError("skills payload builder must be callable")
-    model_capability = open_model_capability()
-    if not isinstance(model_capability, ProtocolCommandClient):
-        raise TypeError("model capability does not implement ProtocolCommandClient")
-    if not isinstance(model_capability, TurnObservationCapability):
-        raise TypeError(
-            "model capability does not implement TurnObservationCapability"
-        )
-    if not isinstance(model_capability, ReviewCapability):
-        raise TypeError(
-            "model capability does not implement ReviewCapability"
-        )
     return RuntimeServices(
-        model_capability=model_capability,
-        review_capability=model_capability,
-        turn_observer=model_capability,
-        protocol_client=model_capability,
         environment_capability=open_environment_capability(),
         create_turn_application=open_turn_application,
         create_effect_journal=functools.partial(

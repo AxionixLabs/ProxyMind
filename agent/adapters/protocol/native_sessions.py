@@ -1,0 +1,163 @@
+# -*- coding: utf-8 -*-
+# Notes: ==== Runtime ====
+
+import contextlib
+import sqlite3
+import typing
+from dataclasses import (
+    dataclass,
+    field,
+)
+
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.ports.conversation import ConversationHistoryPort
+from agent.ports.session_deletion import (
+    RemoteDeletionReceipt,
+    RemoteDeletionRequest,
+    SessionDeletionRemoteError,
+)
+from agent.ports.transcript import TranscriptFactory
+from agent.protocol.commands import (
+    ConversationForkReceipt,
+    ForkPrompt,
+    SteerTurnInput,
+)
+from protocol.schema.identifiers import (
+    new_cid,
+    new_sid,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class NativeSessions:
+    """持有本地会话的分支和删除操作，内核线程仅按已保存的关联定位。"""
+
+    runtime: NativeRuntime
+    history: ConversationHistoryPort
+    workspace: typing.Callable[[], str]
+    writer: TranscriptFactory
+    path: typing.Callable[[str], str]
+    controls: dict[tuple[str, str, str], typing.Callable[[str], typing.Awaitable[bool | None]]] = field(default_factory=dict)
+
+    async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
+        """将文本引导送至活动轮次，含附件的输入留给下一轮。"""
+        submit = self.controls.get((cid, sid, turn_id))
+        if submit is None or value.attachments or not value.text:
+            return False
+        return await submit(value.text)
+
+    async def status(self, cid: str, sid: str, turn_id: str) -> str | None:
+        """优先核对本地终态，未正常收尾时按 SDK 回执读取历史。"""
+        for entry in reversed(self.history.read_transcript(sid)):
+            if entry.turn_id == turn_id and entry.event in {"turn.completed", "turn.failed", "turn.interrupted"}:
+                return entry.event.split(".")[1]
+        if not (self.runtime.home / "threads.sqlite3").is_file():
+            return None
+        from agent_runtime import (
+            AgentRuntimeError,
+            AsyncAgentRuntimeClient,
+            ReceiptStore,
+        )
+        with contextlib.closing(sqlite3.connect(self.runtime.home / "threads.sqlite3")) as db:
+            row = db.execute(
+                "SELECT tid FROM threads WHERE cid=? AND sid=? AND cwd=?", (cid, sid, self.workspace()),
+            ).fetchone()
+        if row is None:
+            return None
+        with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
+            if store.turn(row[0], turn_id) is None:
+                return None
+            config = self.runtime.configure(self.workspace(), {}, store, management=True)
+            try:
+                async with AsyncAgentRuntimeClient(config) as client:
+                    await client.initialize()
+                    turn = await client.reconcile_turn(row[0], turn_id)
+                    return turn.status.value if turn is not None else None
+            except AgentRuntimeError:
+                return None
+
+    async def fork_session(
+        self, *, cid: str, sid: str, request_id: str,
+        prompt_source: typing.Literal["none", "server", "client"], before_turn_id: str | None = None,
+    ) -> ConversationForkReceipt:
+        """复制边界前的消息，分支首次运行时按标准历史格式导入独立线程。"""
+        entries = self.history.read_transcript(sid)
+        prompt = None
+        copied = []
+        for entry in entries:
+            if entry.event != "message.created" or entry.actor not in ("user", "assistant"):
+                continue
+            if before_turn_id and entry.turn_id == before_turn_id:
+                if entry.actor == "user":
+                    prompt = ForkPrompt(
+                        str(entry.payload.get("content") or ""),
+                        tuple(entry.payload.get("attachments") or ()), entry.payload.get("extras") or {},
+                    )
+                break
+            copied.append(entry)
+        if before_turn_id and prompt is None:
+            raise ValueError("无法在本地历史中定位分支边界")
+        target = new_cid()
+        session = new_sid(target)
+        path = self.path(session)
+        for entry in copied:
+            sink = self.writer(path, session_id=session, turn_id=entry.turn_id)
+            sink.open()
+            try:
+                sink.append(entry.event, actor=entry.actor, payload=dict(entry.payload))
+            finally:
+                sink.close()
+        return ConversationForkReceipt(
+            request_id, cid, sid, prompt_source, target, session, len(copied),
+            len({entry.turn_id for entry in copied}), before_turn_id, prompt if prompt_source == "server" else None,
+        )
+
+    async def delete(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
+        """先请求内核删除对应线程，确认后再允许清理本地索引。"""
+        path = self.runtime.home / "threads.sqlite3"
+        if path.exists():
+            try:
+                with contextlib.closing(sqlite3.connect(path)) as db:
+                    for target in request.targets:
+                        rows = db.execute(
+                            "SELECT tid FROM threads WHERE cid=? AND sid=?", (target.cid, target.sid),
+                        ).fetchall()
+                        for (tid,) in rows:
+                            await self._delete_thread(tid)
+                            with db:
+                                db.execute("DELETE FROM threads WHERE tid=?", (tid,))
+            except (ImportError, sqlite3.Error, OSError, ValueError) as exc:
+                raise SessionDeletionRemoteError(outcome="unknown", code="local_delete_failed") from exc
+        return RemoteDeletionReceipt(request.request_id, request.root, request.targets)
+
+    async def _delete_thread(self, tid: str) -> None:
+        """向本地进程提交已知线程标识，无需配置模型。"""
+        from agent_runtime import (
+            AgentRuntimeError,
+            AsyncAgentRuntimeClient,
+            ReceiptStore,
+        )
+        from agent_runtime.generated.v2_all import ThreadDeleteResponse
+
+        with ReceiptStore() as store:
+            config = self.runtime.configure(self.workspace(), {}, store, management=True)
+            try:
+                async with AsyncAgentRuntimeClient(config) as client:
+                    await client.initialize()
+                    await client.request("thread/delete", {"threadId": tid}, response_model=ThreadDeleteResponse)
+            except AgentRuntimeError as exc:
+                raise SessionDeletionRemoteError(outcome="unknown", code="thread_delete_failed") from exc
+
+    async def recover(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
+        """仅当原计划的全部线程关联均已清除时确认删除。"""
+        path = self.runtime.home / "threads.sqlite3"
+        if path.exists():
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                for target in request.targets:
+                    if db.execute("SELECT 1 FROM threads WHERE cid=? AND sid=?", (target.cid, target.sid)).fetchone():
+                        raise SessionDeletionRemoteError(outcome="unknown", code="local_delete_pending")
+        return RemoteDeletionReceipt(request.request_id, request.root, request.targets)
+
+
+if __name__ == '__main__':
+    pass

@@ -67,6 +67,7 @@ sse-starlette==3.0.3
 # Notes: Data Models
 # ====================================================
 pydantic==2.12.5
+packaging>=26.2
 tomlkit==0.15.0
 
 

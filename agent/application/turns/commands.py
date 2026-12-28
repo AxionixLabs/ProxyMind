@@ -6,6 +6,7 @@ import typing
 from dataclasses import dataclass
 
 from agent.domain import RecoveryAction
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports import (
     ProtocolCommandClient,
     ProtocolCommandError,
@@ -151,6 +152,39 @@ class TurnApplication(typing.Generic[ResultValue]):
         if self._persistence is None:
             raise RuntimeError("run persistence is unavailable")
         await self._persistence.save_remote_request(command, request)
+
+    async def reconcile_local_session(
+        self, session_id: str, sessions: LocalSessionsPort,
+    ) -> SessionRecoveryResult:
+        """按本地转录和回执核验异常退出的轮次，未确认的操作不重发。"""
+        snapshots = await self.recover_session(session_id)
+        if not snapshots or self._persistence is None:
+            return SessionRecoveryResult(snapshots, (), ())
+        restored: list[RunCommand] = []
+        resolved: list[str] = []
+        for snapshot in snapshots:
+            command = snapshot.command
+            if snapshot.recovery_action is RecoveryAction.REDISPATCH:
+                await self.resolve_recovery(
+                    command.run_id, request_id=f"local_queued_{command.run_id}",
+                    resolution="not_executed", error="未提交到本地执行内核",
+                )
+                restored.append(command)
+            else:
+                binding = remote_turn_binding(command)
+                if binding is None:
+                    continue
+                status = await sessions.status(binding.cid, binding.sid, binding.turn_id)
+                if status not in ("completed", "failed", "interrupted", "cancelled"):
+                    continue
+                await self.resolve_recovery(
+                    command.run_id, request_id=f"local_resolved_{command.run_id}",
+                    resolution="committed" if status == "completed" else "failed",
+                    result_payload={"status": status, "turn_id": binding.turn_id},
+                    error="" if status == "completed" else status,
+                )
+            resolved.append(command.run_id)
+        return SessionRecoveryResult(await self.recover_session(session_id), tuple(restored), tuple(resolved))
 
     async def reconcile_remote_session(
         self,

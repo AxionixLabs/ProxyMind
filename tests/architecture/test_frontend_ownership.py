@@ -966,7 +966,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
     protocol_argument = initializer.args.kwonlyargs[protocol_index]
     assert initializer.args.kw_defaults[protocol_index] is None
     assert protocol_argument.annotation is not None
-    assert ast.unparse(protocol_argument.annotation) == "ProtocolCommandClient"
+    assert ast.unparse(protocol_argument.annotation) == "LocalSessionsPort | ProtocolCommandClient"
 
     forbidden_command_seams = {
         "steer_turn",
@@ -1053,7 +1053,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
         protocol_argument = function.args.kwonlyargs[protocol_index]
         assert function.args.kw_defaults[protocol_index] is None
         assert protocol_argument.annotation is not None
-        assert ast.unparse(protocol_argument.annotation) == "ProtocolCommandClient"
+        assert ast.unparse(protocol_argument.annotation) == "LocalSessionsPort | ProtocolCommandClient"
 
     dispatcher_path = (
         PROJECT_ROOT / "frontends" / "tui" / "session" / "dispatch.py"
@@ -1086,7 +1086,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
         dispatcher_protocol_index
     ] is None
     assert dispatcher_protocol.annotation is not None
-    assert ast.unparse(dispatcher_protocol.annotation) == "ProtocolCommandClient"
+    assert ast.unparse(dispatcher_protocol.annotation) == "LocalSessionsPort | ProtocolCommandClient"
 
     for feature_name in (
         "agents.py",
@@ -1273,7 +1273,7 @@ def test_frontends_use_injected_application_hosts() -> None:
     ).read_text(encoding="utf-8-sig")
     composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
 
-    assert "class CliApplicationHost(CliCommandHost, typing.Protocol)" in (
+    assert "class CliApplicationHost(CliCommandHost, LocalSessionHost, typing.Protocol)" in (
         cli_bootstrap
     )
     assert "class CliCommandHost(ResumeApplicationHost, typing.Protocol)" in cli_dispatch

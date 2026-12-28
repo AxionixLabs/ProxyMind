@@ -1233,6 +1233,7 @@ async def test_agent_listen_owns_config_service_lifecycle(
         runtime=tui_runtime,
     )
     controller = SimpleNamespace(
+        local_sessions=Mock(),
         frontend=frontend,
         service_runtime=SimpleNamespace(bind=Mock()),
         execution=SimpleNamespace(
@@ -1261,14 +1262,6 @@ async def test_agent_listen_owns_config_service_lifecycle(
         lambda *args, **kwargs: server_calls.append((args, kwargs)) or object(),
     )
     monkeypatch.setattr(bootstrap, "process_env", lambda: {})
-    monkeypatch.setattr(
-        bootstrap,
-        "ServiceConfig",
-        lambda _session: SimpleNamespace(
-            load_domain=AsyncMock(return_value="https://example.test"),
-        ),
-    )
-    monkeypatch.setattr(bootstrap.service_endpoints, "configure", Mock())
     monkeypatch.setattr(bootstrap, "run_selected_command", AsyncMock())
     monkeypatch.setattr(bootstrap, "finalize_application", AsyncMock())
     monkeypatch.setattr(

@@ -15,18 +15,14 @@ from agent.ports import (
     InteractiveProcessCapability,
     JavaScriptExecutionPort,
     McpRuntimeBuilder,
-    ModelCapability,
     ProcessCapability,
     PermissionGrantPort,
-    ProtocolCommandClient,
-    ReviewCapability,
     SkillsProvider,
     SubagentControlPort,
     SubscriptionHost,
     SubscriptionRuntime,
     ToolRegistryPort,
     ToolRuntimeBuilder,
-    TurnObservationCapability,
 )
 from agent.ports.media import ImageReaderPort
 from agent.ports.desktop import DesktopExecutionPort
@@ -109,10 +105,6 @@ class RuntimeServices:
     路径的新 application 或 journal，不得在 application 层读取环境或选择实现。
     """
 
-    model_capability: ModelCapability
-    review_capability: ReviewCapability
-    turn_observer: TurnObservationCapability
-    protocol_client: ProtocolCommandClient
     environment_capability: EnvironmentSnapshotCapability
     create_turn_application: TurnApplicationFactory
     create_effect_journal: EffectJournalFactory
@@ -131,18 +123,6 @@ class RuntimeServices:
 
     def __post_init__(self) -> None:
         """拒绝缺失能力，确保组合错误在启动边界暴露。"""
-        if not isinstance(self.model_capability, ModelCapability):
-            raise TypeError("model capability does not implement ModelCapability")
-        if not isinstance(self.review_capability, ReviewCapability):
-            raise TypeError(
-                "review capability does not implement ReviewCapability"
-            )
-        if not isinstance(self.turn_observer, TurnObservationCapability):
-            raise TypeError(
-                "turn observer does not implement TurnObservationCapability"
-            )
-        if not isinstance(self.protocol_client, ProtocolCommandClient):
-            raise TypeError("protocol client does not implement ProtocolCommandClient")
         if not isinstance(
             self.environment_capability,
             EnvironmentSnapshotCapability,

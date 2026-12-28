@@ -310,12 +310,7 @@ async def test_mcp_server_runtime_injects_model_capability(
     )
     monkeypatch.setattr(mcp_server, "Preferences", lambda _session: pref)
     monkeypatch.setattr(mcp_server, "route_shell_tools", Mock())
-    monkeypatch.setattr(
-        mcp_server,
-        "ServiceConfig",
-        lambda _session: SimpleNamespace(load_domain=AsyncMock(return_value="")),
-    )
-    monkeypatch.setattr(mcp_server.service_endpoints, "configure", Mock())
+    assert not hasattr(mcp_server, "service_endpoints")
 
     runtime = await McpServerRuntime.open(
         _source_layout(tmp_path),

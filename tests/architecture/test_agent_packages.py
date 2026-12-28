@@ -351,8 +351,11 @@ def test_runtime_services_keep_model_control_and_subscription_wiring_explicit(
         if isinstance(node, ast.AnnAssign)
         and isinstance(node.target, ast.Name)
     }
-    assert service_fields["model_capability"] == "ModelCapability"
-    assert service_fields["protocol_client"] == "ProtocolCommandClient"
+    assert not {"model_capability", "review_capability", "turn_observer", "protocol_client"} & service_fields.keys()
+    factory = (PROJECT_ROOT / "agent" / "composition.py").read_text(encoding="utf-8-sig")
+    factory_body = factory.split("def create_runtime_services(", 1)[1]
+    assert "RuntimeProtocolClient" not in factory_body
+    assert "open_model_capability(" not in factory_body
     assert "class SubscriptionRuntimeBuilder(typing.Protocol)" in services_source
 
     subscription_port_source = (
@@ -366,7 +369,8 @@ def test_runtime_services_keep_model_control_and_subscription_wiring_explicit(
     assert "runtime_services: RuntimeServices | None" not in cli_source
     assert "getattr(runtime_services" not in cli_source
     assert "runtime_services.model_capability" not in cli_source
-    assert "runtime_services.protocol_client" in cli_source
+    assert "runtime_services.protocol_client" not in cli_source
+    assert "protocol_client=controller.local_sessions" in cli_source
 
     composition_source = (PROJECT_ROOT / "main.py").read_text(
         encoding="utf-8-sig"

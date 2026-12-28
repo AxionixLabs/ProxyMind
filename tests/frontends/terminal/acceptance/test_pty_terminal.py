@@ -1,5 +1,6 @@
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,22 @@ from tests.pty import spawn_terminal
 
 
 pytestmark = pytest.mark.pty_acceptance
+
+
+def test_screen_waits_for_split_synchronized_redraw():
+    screen = TerminalScreen(TerminalSize(rows=4, columns=40))
+    screen.feed(b"old\r\x1b[?2026h\x1b[K")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        snapshot = pool.submit(screen.snapshot)
+        cell = pool.submit(screen.cell, 0, 0)
+        try:
+            with pytest.raises(TimeoutError):
+                snapshot.result(timeout=0.05)
+            assert not cell.done()
+        finally:
+            screen.feed(b"new\x1b[?2026l")
+        assert snapshot.result().visible_lines[0].strip() == "new"
+        assert cell.result().data == "n"
 
 
 @pytest.mark.parametrize("chunk_size", [1, 2, 3, 4, 5, 128])

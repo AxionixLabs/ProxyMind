@@ -51,7 +51,6 @@ from infrastructure.config.schema import ConfigOverride
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
 from infrastructure.platform.shell_tools import route_shell_tools
-from infrastructure.services.service_config import ServiceConfig
 from metadata import const
 from observability.reporting import RunReport
 from protocol.schema.permissions import (
@@ -61,7 +60,6 @@ from protocol.schema.permissions import (
     normalize_network_access,
 )
 from protocol.schema.identifiers import short_uid
-from protocol.transport.endpoints import service_endpoints
 
 DEFAULT_MCP_EXEC_TIMEOUT_SEC = 900.0
 
@@ -295,9 +293,6 @@ class McpServerRuntime(object):
 
         try:
             await pref.load_pref()
-            service_endpoints.configure(
-                await ServiceConfig(config_session).load_domain()
-            )
             await host.execution.external_mcp.start()
             turn_application = runtime_services.create_turn_application(
                 agent_runtime_db_path()

@@ -1,13 +1,19 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
+import argparse
 import asyncio
 import errno
+import hashlib
+import importlib.metadata
+import json
 import os
 import plistlib
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 import typing
@@ -358,8 +364,77 @@ def macos_bundle_executables(
         target / launcher.name,
         *shell_tools,
         supports / "ast-grep" / "sg",
+        supports / "eidos-server",
         sandbox / SANDBOX_RUNTIME_ASSETS["darwin"][0],
     )
+
+
+KERNEL_REVISION = "ed9c6c36fbed187ccf344ad522c3e355fa4e6b10"
+KERNEL_VERSION = "0.1.0"
+
+
+def install_kernel(source: Path, checksum: str, target: Path) -> None:
+    """仅从用户指定的本地交付包安装固定版本的内核及 SDK。"""
+    manifest = (source / "manifest.json").read_bytes()
+    if hashlib.sha256(manifest).hexdigest() != checksum.lower():
+        raise AppError("Runtime manifest checksum mismatch")
+    index = json.loads(manifest)
+    if (
+        not isinstance(index, dict) or index.get("version") != KERNEL_VERSION
+        or index.get("revision") != KERNEL_REVISION or index.get("protocolVersion") != 1
+        or not isinstance(index.get("files"), dict)
+    ):
+        raise AppError("Unexpected local runtime version, revision or protocol")
+    platform = {"darwin": "macos-arm64", "win32": "win-x64"}.get(sys.platform)
+    if platform is None:
+        raise AppError("Unsupported distribution platform")
+    wheel = f"agent_runtime_sdk-{KERNEL_VERSION}-py3-none-any.whl"
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
+        stage = Path(temporary)
+        assets = {f"{platform}/{name}": name for name in kernel_programs(sys.platform)}
+        assets.update({"LICENSE": "kernel.LICENSE", "NOTICE": "kernel.NOTICE", "sdk/" + wheel: wheel})
+        for name, destination in assets.items():
+            spec = index["files"].get(name)
+            entry = source / name
+            if not isinstance(spec, dict) or not entry.is_file() or entry.is_symlink() or entry.parent.is_symlink():
+                raise AppError(f"Invalid local runtime asset {name}")
+            copy = stage / destination
+            shutil.copyfile(entry, copy)
+            with copy.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if digest != spec.get("sha256") or copy.stat().st_size != spec.get("bytes") or not copy.stat().st_size:
+                raise AppError(f"Runtime integrity check failed for {name}")
+        subprocess.run([
+            sys.executable, "-m", "pip", "install", "--no-index", "--no-deps",
+            "--force-reinstall", str(stage / wheel),
+        ], check=True)
+        for name in assets.values():
+            if name != wheel:
+                if name in kernel_programs(sys.platform):
+                    (stage / name).chmod(0o755)
+                (stage / name).replace(target / name)
+
+
+def kernel_programs(ops: str) -> tuple[str, ...]:
+    """返回目标平台所需的原生程序。"""
+    if ops == "win32":
+        return "eidos-server.exe", "agent-command-runner.exe", "agent-windows-sandbox-setup.exe"
+    return ("eidos-server",)
+
+
+def validate_kernel_assets(ops: str, supports: Path) -> None:
+    """验证私有内核与 Python 宿主 SDK，缺失时禁止生成不可用的客户端。"""
+    for name in kernel_programs(ops):
+        executable = supports / name
+        if not executable.is_file() or executable.is_symlink() or not executable.stat().st_size:
+            raise AppError(f"Missing local runtime asset: {executable}")
+    try:
+        version = importlib.metadata.version("agent-runtime-sdk")
+    except importlib.metadata.PackageNotFoundError as exc:
+        raise AppError("Install the local agent-runtime-sdk wheel before building") from exc
+    if version != KERNEL_VERSION:
+        raise AppError("Expected agent-runtime-sdk 0.1.0")
 
 
 def validate_sidecar_assets(ops: str, sandbox: Path) -> tuple[Path, ...]:
@@ -427,6 +502,7 @@ async def packaging() -> tuple[
         import nuitka
     except ImportError as error:
         raise AppError(f"Use Nuitka {nuitka_version} for stable builds") from error
+    validate_kernel_assets(sys.platform, Path(const.SCHEMATIC) / const.SUPPORTS / ("windows" if sys.platform == "win32" else "macos"))
     if (app := Path("artifacts/client")).exists():
         shutil.rmtree(app)
     app.mkdir(parents=True, exist_ok=True)
@@ -486,6 +562,7 @@ async def packaging() -> tuple[
     compile_cmd += [
         f"--assume-yes-for-downloads", f"--show-progress", f"--show-memory",
         f"--include-package=pygments",
+        "--include-package=agent_runtime",
         f"--include-data-dir=infrastructure/services/configuration_host/assets=web",
         f"--include-data-dir=sidecars/js_repl=sidecars/js_repl",
         f"--output-folder-name={const.APP_NAME}",
@@ -673,6 +750,13 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 1:
             asyncio.run(post_build())
+        elif sys.argv[1] == "kernel":
+            parser = argparse.ArgumentParser(prog="build.py kernel")
+            parser.add_argument("source", type=Path)
+            parser.add_argument("--sha256", required=True)
+            args = parser.parse_args(sys.argv[2:])
+            folder = "windows" if sys.platform == "win32" else "macos"
+            install_kernel(args.source, args.sha256, Path(const.SCHEMATIC) / const.SUPPORTS / folder)
         else:
             from runtime_release import main
 

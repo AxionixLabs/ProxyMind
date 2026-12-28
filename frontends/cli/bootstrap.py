@@ -70,7 +70,7 @@ from infrastructure.services.runtime_context import (
 )
 from infrastructure.services.runtime_setup import resolve_service_runtime
 from infrastructure.services.server_manager import ServerManage
-from infrastructure.services.service_config import ServiceConfig
+from agent.ports.conversation import LocalSessionHost
 from infrastructure.update.runtime import UpgradeProgress
 from metadata import const
 from observability import (
@@ -78,7 +78,6 @@ from observability import (
     observe_exception,
 )
 from observability.reporting import RunReport
-from protocol.transport.endpoints import service_endpoints
 from .commands import (
     ApplicationCommand,
     ExecCommand,
@@ -148,7 +147,7 @@ class _ServiceRuntimeBinding(typing.Protocol):
         ...
 
 
-class CliApplicationHost(CliCommandHost, typing.Protocol):
+class CliApplicationHost(CliCommandHost, LocalSessionHost, typing.Protocol):
     """描述 CLI 启动、运行和关闭应用所需的宿主生命周期。"""
 
     activity: FrontendActivityPort
@@ -720,11 +719,7 @@ async def _run_controller(
             preference.load_pref(),
             name="startup preference",
         )
-        domain_task = asyncio.create_task(
-            ServiceConfig(config_session).load_domain(),
-            name="startup service domain",
-        )
-        startup_tasks = (preference_task, domain_task)
+        startup_tasks = (preference_task,)
 
         try:
             if output_mode == "tui" and not interactive_tui:
@@ -733,7 +728,6 @@ async def _run_controller(
                 await controller.execution.external_mcp.start()
 
             await preference_task
-            service_endpoints.configure(await domain_task)
             external_runtime = controller.execution.external_mcp.current
 
             observe(
@@ -819,7 +813,7 @@ async def _run_controller(
             environment_snapshot_provider=environment_snapshot_provider,
             turn_application_factory=runtime_services.create_turn_application,
             conversation_compactor=conversation_compactor,
-            protocol_client=runtime_services.protocol_client,
+            protocol_client=controller.local_sessions,
         )
         completed = True
         observe("app.complete", exit_code=controller.lifecycle.exit_code)

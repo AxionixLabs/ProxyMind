@@ -18,7 +18,6 @@ from agent.protocol import (
     TurnObservationRequest,
 )
 from agent.adapters.protocol import client as model_adapter
-from agent.composition import open_model_capability
 from protocol.schema.tool_approval import (
     ToolApprovalSnapshot,
     ToolApprovalSnapshotItem,
@@ -198,7 +197,7 @@ def test_protocol_client_translates_frozen_request(monkeypatch) -> None:
     approval = Mock()
     monkeypatch.setattr(model_adapter, "stream_chat", stream_chat)
 
-    capability = open_model_capability()
+    capability = model_adapter.RuntimeProtocolClient()
     result = capability.stream(
         _request(),
         on_recovery_status=reconnect,
@@ -243,7 +242,7 @@ def test_protocol_client_observes_existing_turn_without_stream_submission(
     approval = Mock()
     monkeypatch.setattr(model_adapter, "_observe_turn", observe_turn)
     monkeypatch.setattr(model_adapter, "stream_chat", stream_chat)
-    capability = open_model_capability()
+    capability = model_adapter.RuntimeProtocolClient()
 
     assert isinstance(capability, TurnObservationCapability)
     result = capability.observe(
