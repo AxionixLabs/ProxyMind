@@ -366,7 +366,7 @@ def macos_bundle_executables(
     )
 
 
-KERNEL_REVISION = "8c0bbe4a6b84d8df73403b8b501f10d0569fe164"
+KERNEL_REVISION = "38456ad014ff0b6790fc1fc964b9d8130e9ee397"
 KERNEL_VERSION = "0.1.0"
 
 
