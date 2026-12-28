@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
-import mind as application_composition
+import main as application_composition
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import (

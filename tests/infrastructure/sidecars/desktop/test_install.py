@@ -40,7 +40,7 @@ def archive_bytes() -> bytes:
 @pytest.fixture
 def manifest(archive_bytes: bytes) -> RuntimeManifest:
     return RuntimeManifest.model_validate({
-        "host": "Mind", "service": "cua", "station": "win32", "arch": "x64", "channel": "stable",
+        "host": "sample-client", "service": "cua", "station": "win32", "arch": "x64", "channel": "stable",
         "version": "1.0.0", "build": "fixture", "published_at": "2026-11-06", "notes": "fixture",
         "package": {"filename": "cua-win-x64.zip", "size": len(archive_bytes),
                     "hash": hashlib.sha256(archive_bytes).hexdigest(), "updated_at": "2026-11-06",

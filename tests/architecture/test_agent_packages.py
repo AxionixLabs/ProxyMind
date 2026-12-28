@@ -365,7 +365,7 @@ def test_runtime_services_keep_model_control_and_subscription_wiring_explicit(
     assert "runtime_services.model_capability" not in cli_source
     assert "runtime_services.protocol_client" in cli_source
 
-    composition_source = (PROJECT_ROOT / "mind.py").read_text(
+    composition_source = (PROJECT_ROOT / "main.py").read_text(
         encoding="utf-8-sig"
     )
     assert 'getattr(host, "runtime_services"' not in composition_source

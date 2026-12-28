@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from ..rendering.fragments import (
     ZERO_WIDTH_ESCAPE_STYLE,

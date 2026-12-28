@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from frontends.terminal.styles import (
     ACTION_EDIT_STYLE,

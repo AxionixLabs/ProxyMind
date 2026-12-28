@@ -86,7 +86,7 @@ def _patch_application_bootstrap(
     app_layout = ApplicationLayout(
         mode="source",
         platform="darwin",
-        executable=tmp_path / "mind.py",
+        executable=tmp_path / "main.py",
         root=tmp_path,
         supports=tmp_path / "supports",
     )
@@ -389,7 +389,7 @@ async def test_tui_bootstrap_builds_controller_only_from_post_trust_snapshot(
 
     result = await bootstrap._run_application(
         InteractiveCommand(),
-        str(tmp_path / "mind.py"),
+        str(tmp_path / "main.py"),
         SimpleNamespace(),
         (),
         None,
@@ -439,7 +439,7 @@ async def test_bootstrap_forwards_hook_warnings_outside_config_resolution(
 
     result = await bootstrap._run_application(
         ExecCommand("check hooks"),
-        str(tmp_path / "mind.py"),
+        str(tmp_path / "main.py"),
         SimpleNamespace(),
         (),
         None,
@@ -480,7 +480,7 @@ async def test_exec_hook_trust_bypass_is_invocation_scoped(
 
     result = await bootstrap._run_application(
         ExecCommand("check hooks", bypass_hook_trust=True),
-        str(tmp_path / "mind.py"),
+        str(tmp_path / "main.py"),
         SimpleNamespace(),
         (),
         None,
@@ -760,7 +760,7 @@ async def test_tui_bootstrap_quit_stops_before_controller_and_config_service(
 
     result = await bootstrap._run_application(
         InteractiveCommand(),
-        str(tmp_path / "mind.py"),
+        str(tmp_path / "main.py"),
         SimpleNamespace(),
         (),
         None,
@@ -807,7 +807,7 @@ async def test_noninteractive_exec_never_requests_directory_trust(
 
     result = await bootstrap._run_application(
         ExecCommand(prompt="inspect"),
-        str(tmp_path / "mind.py"),
+        str(tmp_path / "main.py"),
         SimpleNamespace(),
         (),
         None,
@@ -864,7 +864,7 @@ async def test_agent_listen_uses_tui_directory_trust(
 
     result = await bootstrap._run_application(
         AgentListenCommand(),
-        str(tmp_path / "mind.py"),
+        str(tmp_path / "main.py"),
         SimpleNamespace(),
         (),
         None,

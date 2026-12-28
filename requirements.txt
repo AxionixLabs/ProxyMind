@@ -1,5 +1,5 @@
 # ====================================================
-# Notes: ProxyMind Core Dependencies
+# Notes: Core Dependencies
 # ====================================================
 mcp==1.24.0
 keyring==25.7.0

@@ -8,7 +8,7 @@ let credential = "", reading = null, updatedAt = 0, lastState = "unknown", copyT
 const states = {
   idle:["未连接","运行 /listen start"],
   connecting:["连接中","正在建立订阅连接"],
-  online:["设备在线","复制密钥，连接 Mind Web"],
+  online:["设备在线",`复制密钥，连接 ${document.title} Web`],
   reconnecting:["正在重连","等待连接恢复"],
   stopped:["监听已停止","运行 /listen start"],
   error:["连接未完成","运行 /listen status"],
@@ -168,7 +168,7 @@ $("reveal").onclick=()=>{
   $("reveal").setAttribute("aria-label","隐藏 API Key");$("reveal").setAttribute("aria-pressed","true");
 };
 $("copy-key").onclick=()=>{if(visible()&&credential&&!$("key-panel").hidden)copy(credential,"",$("copy-key"),true);};
-for(const button of document.querySelectorAll("[data-copy]"))button.onclick=()=>copy(button.dataset.copy,"Run it in Mind.",button);
+for(const button of document.querySelectorAll("[data-copy]"))button.onclick=()=>copy(button.dataset.copy,`Run it in ${document.title}.`,button);
 $("refresh").onclick=()=>{if(visible()&&!$("refresh").disabled)refresh(true);};
 $("auto-refresh").onchange=()=>{if($("auto-refresh").checked)refresh();};
 function poll(){

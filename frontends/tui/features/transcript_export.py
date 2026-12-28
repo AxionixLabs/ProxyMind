@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import os
@@ -135,11 +135,7 @@ def _destination_menu() -> MenuRequest:
 def _filename_prompt(session_id: str | None) -> MenuRequest:
     """返回带预填文件名的单行导出路径输入表面。"""
     normalized_id = str(session_id or "").strip()
-    filename = (
-        f"{const.APP_NAME}-session-{normalized_id}.md"
-        if normalized_id
-        else f"{const.APP_NAME}-session.md"
-    )
+    filename = f"session-{normalized_id}.md" if normalized_id else "session.md"
     return MenuRequest(
         title="Save conversation",
         view_id="conversation:export-filename",

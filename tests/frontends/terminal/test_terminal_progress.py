@@ -86,15 +86,15 @@ def test_osc_terminal_progress_restores_workspace_title_when_idle() -> None:
     stream = TerminalStream()
     progress = OscTerminalProgress(stream)
 
-    progress.set_workspace_title("ProxyMind")
+    progress.set_workspace_title("SampleApp")
     progress.begin()
     progress.clear()
     progress.close()
 
     assert stream.getvalue() == (
-        "\x1b]0;ProxyMind\x07"
-        f"\x1b]0;{TERMINAL_TITLE_SPINNER_FRAMES[0]} ProxyMind\x07"
-        "\x1b]0;ProxyMind\x07"
+        "\x1b]0;SampleApp\x07"
+        f"\x1b]0;{TERMINAL_TITLE_SPINNER_FRAMES[0]} SampleApp\x07"
+        "\x1b]0;SampleApp\x07"
         "\x1b]0;\x07"
     )
 
@@ -111,7 +111,7 @@ def test_osc_terminal_progress_sanitizes_workspace_title() -> None:
 @pytest.mark.parametrize(
     ("workspace_label", "expected_title"),
     (
-        (r"D:\Projects\ProxyMind", "ProxyMind"),
+        (r"D:\Projects\SampleApp", "SampleApp"),
         ("~/Projects/Craft", "Craft"),
         ("?", ""),
     ),

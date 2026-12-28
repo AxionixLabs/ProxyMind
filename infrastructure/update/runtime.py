@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import hashlib
@@ -486,7 +486,7 @@ class Upgrade(object):
         try:
             target_dir.mkdir(parents=True, exist_ok=True)
 
-            tmp_path = Path(tempfile.mkdtemp(prefix="mind_runtime_")).resolve()
+            tmp_path = Path(tempfile.mkdtemp(prefix="client_runtime_")).resolve()
             archive_path = (tmp_path / filename).resolve()
 
             done, sha256_actual = await self.download_archive(

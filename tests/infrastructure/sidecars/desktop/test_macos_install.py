@@ -67,7 +67,7 @@ def macos_archive(*, cpu: int = 0x0100000C, minimum: int = 0x000E0200, identifie
 
 def manifest_for(body: bytes) -> RuntimeManifest:
     return RuntimeManifest.model_validate({
-        "host": "Mind", "service": "cua", "station": "darwin", "arch": "arm64", "channel": "stable",
+        "host": "sample-client", "service": "cua", "station": "darwin", "arch": "arm64", "channel": "stable",
         "version": "0.1.0", "build": "fixture", "published_at": "2026-11-06", "notes": "fixture",
         "package": {"filename": "cua-macos-arm64.zip", "size": len(body), "hash": hashlib.sha256(body).hexdigest(),
                     "updated_at": "2026-11-06", "url": "https://downloads.test/mac.zip"},

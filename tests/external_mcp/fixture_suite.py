@@ -16,8 +16,8 @@ from tests.external_mcp.fixtures import (
 
 async def serve(directory: Path, *, repository: Path, launch_client: bool = False) -> None:
     """在新验收目录中持有真实远端服务，stdio 服务由被验收客户端启动。"""
-    if not (repository / "mind.py").is_file():
-        raise ValueError("fixture repository must contain the mind.py entrypoint")
+    if not (repository / "main.py").is_file():
+        raise ValueError("fixture repository must contain the main.py entrypoint")
     if directory.exists():
         raise FileExistsError("choose a new fixture directory to preserve previous evidence")
     directory.mkdir(parents=True)

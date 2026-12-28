@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import contextlib
@@ -108,7 +108,7 @@ class ServerManage(object):
                 "protocolVersion": protocol_version,
                 "capabilities": {},
                 "clientInfo": {
-                    "name": const.APP_DESC.lower(),
+                    "name": const.APP_NAME,
                     "version": const.APP_VERSION
                 }
             }

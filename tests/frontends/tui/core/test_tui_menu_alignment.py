@@ -1234,8 +1234,8 @@ async def test_clipped_menu_description_remains_single_line() -> None:
 @pytest.mark.parametrize("width", [40, 80, 120])
 async def test_default_menu_wraps_descriptions_in_aligned_columns(width: int) -> None:
     details = (
-        "Mind can read files in the current workspace. Approval is required to edit files or access the internet.",
-        "Mind can edit files outside this workspace. 中文宽度 é 👩‍💻 " + "x" * 60,
+        "Agent can read files in the current workspace. Approval is required to edit files or access the internet.",
+        "Agent can edit files outside this workspace. 中文宽度 é 👩‍💻 " + "x" * 60,
     )
     menu = TuiMenu(
         invalidate=lambda: None,
@@ -1256,8 +1256,8 @@ async def test_default_menu_wraps_descriptions_in_aligned_columns(width: int) ->
         lines = _fragments_text(fragments).splitlines()
         starts = [i for i, line in enumerate(lines) if ". " in line[:5]]
         assert len(starts) == 2
-        column = lines[starts[0]].index("Mind")
-        assert lines[starts[1]].index("Mind") == column
+        column = lines[starts[0]].index("Agent")
+        assert lines[starts[1]].index("Agent") == column
         for index, start in enumerate(starts):
             end = starts[index + 1] if index + 1 < len(starts) else len(lines)
             rows = lines[start:end]
@@ -1871,7 +1871,7 @@ async def test_text_input_menu_prefills_edits_and_submits_filename() -> None:
     task = asyncio.create_task(menu.request(MenuRequest(
         title="Save conversation",
         text_input_mode=MenuTextInputMode.SINGLE_LINE,
-        initial_query="mind-session.md",
+        initial_query="demo-session.md",
         text_input_gutter="▌",
         search_placeholder="",
         empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY,
@@ -1883,8 +1883,8 @@ async def test_text_input_menu_prefills_edits_and_submits_filename() -> None:
     await asyncio.sleep(0)
 
     assert menu.state is not None
-    assert menu.state.query == "mind-session.md"
-    assert menu.state.query_cursor == len("mind-session.md")
+    assert menu.state.query == "demo-session.md"
+    assert menu.state.query_cursor == len("demo-session.md")
     fragments = menu.fragments()
     gutter_fragments = [
         (style, text)
@@ -1911,4 +1911,4 @@ async def test_text_input_menu_prefills_edits_and_submits_filename() -> None:
     assert menu.handle_key_event(event(Keys.BracketedPaste, "-copy.md"))
     assert menu.handle_key_event(event(Keys.Enter))
 
-    assert await task == "Xmind-session.m-copy.md"
+    assert await task == "Xdemo-session.m-copy.md"

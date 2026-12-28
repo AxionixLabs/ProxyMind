@@ -266,7 +266,7 @@ def test_workspace_write_honors_tmp_and_protected_metadata(
         for name in (".git", ".agents", ".codex"):
             (workspace / name).mkdir()
 
-        with tempfile.TemporaryDirectory(prefix="mind-sidecar-tmp-") as temp_name:
+        with tempfile.TemporaryDirectory(prefix="test-sidecar-tmp-") as temp_name:
             temp_target = Path(temp_name) / "created.txt"
             client = _new_client(sidecar_path, workspace, repository_root)
             try:
@@ -302,7 +302,7 @@ def test_workspace_write_rejects_symlink_escape(
 ) -> None:
     """验证工作区内的 symlink 不能把写入导向工作区外。"""
     with tempfile.TemporaryDirectory(
-        prefix="mind-sidecar-symlink-",
+        prefix="test-sidecar-symlink-",
         dir=Path.cwd().parent,
     ) as name:
         root = Path(name)

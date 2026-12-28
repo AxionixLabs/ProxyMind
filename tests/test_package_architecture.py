@@ -4,6 +4,7 @@
 
 
 import ast
+
 from tests.architecture.source_inventory import (
     NON_REPOSITORY_DIRECTORY_NAMES,
     PROJECT_ROOT,
@@ -113,8 +114,7 @@ def test_movable_tests_do_not_derive_root_from_file_depth() -> None:
 
 
 def test_python_sources_start_with_canonical_header() -> None:
-    """独立协议 SDK 使用中性标记，宿主源码保留产品商标。"""
-    legacy_notes = "# Notes: ==== Mind(TM) ===="
+    """宿主与协议 SDK 均使用中性文件头，协议源码不含宿主品牌。"""
     violations: list[str] = []
 
     for path in _production_python_sources():
@@ -124,19 +124,55 @@ def test_python_sources_start_with_canonical_header() -> None:
         sdk = relative.parts[0] == "protocol"
         canonical_header = (
             "# -*- coding: utf-8 -*-",
-            "# Notes: ==== Runtime ====" if sdk else "# Notes: ==== Mind™ ====",
+            "# Notes: ==== Runtime ====",
         )
         if tuple(lines[header_index:header_index + 2]) != canonical_header:
             violations.append(str(relative))
             continue
-        if legacy_notes in lines:
-            violations.append(f"{relative} retains legacy Mind notes")
         if sdk and any("mind" in line.casefold() for line in lines):
             violations.append(f"{relative} contains a host brand in the protocol SDK")
 
     assert not violations, "production modules lack the canonical header:\n" + "\n".join(
         violations
     )
+
+
+def test_source_names_and_docstrings_are_brand_neutral() -> None:
+    """检查源码文件名、定义和说明文字，允许保留旧协议断言及真实启动命令。"""
+    violations: list[str] = []
+    for path in _all_python_sources():
+        relative = path.relative_to(PROJECT_ROOT)
+        if "mind" in path.stem.casefold():
+            violations.append(str(relative))
+        for node in ast.walk(_parsed_source(path)):
+            if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            name = "" if isinstance(node, ast.Module) else node.name
+            doc = ast.get_docstring(node, clean=False) or ""
+            if "mind" in name.casefold() or "mind" in doc.casefold() or "代理思维" in doc:
+                violations.append(f"{relative} {name}")
+    assert not violations, violations
+
+
+def test_client_display_text_excludes_legacy_brand_literals() -> None:
+    """拦截旧品牌字面量。新显示名可与领域术语重名，改名效果由隔离构建测试验证。"""
+    names = {"Mind", "代理思维"}
+    violations: list[str] = []
+    for path in _production_python_sources():
+        relative = path.relative_to(PROJECT_ROOT)
+        if relative.parts[0] not in {"agent", "frontends", "infrastructure", "observability"}:
+            continue
+        source = path.read_text(encoding="utf-8")
+        if any(word in source for word in names):
+            violations.append(str(relative))
+    assets = PROJECT_ROOT / "infrastructure/services/configuration_host/assets"
+    for path in assets.rglob("*"):
+        if path.suffix not in {".html", ".js", ".webmanifest"}:
+            continue
+        source = path.read_text(encoding="utf-8")
+        if any(word in source for word in names | {"MIND"}):
+            violations.append(str(path.relative_to(PROJECT_ROOT)))
+    assert not violations, violations
 
 
 def test_production_exports_follow_complete_import_block() -> None:

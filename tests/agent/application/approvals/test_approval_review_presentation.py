@@ -10,6 +10,7 @@ from agent.ports.presentation import TextStyle
 from frontends.terminal.renderers.dispatch import render_presentation_view
 from frontends.terminal.semantic_styles import TerminalSemanticRole
 from frontends.terminal.semantic_styles import semantic_text_style
+from metadata import const
 
 
 @pytest.mark.parametrize(
@@ -89,7 +90,7 @@ def test_denied_review_renders_warning_and_action_record() -> None:
     assert tuple(block.plain_text for block in blocks) == (
         "⚠ Automatic approval review denied (risk: high): "
         "The request could send data outside the workspace.",
-        "✗ Request denied for mind to access https://example.com:443",
+        f"✗ Request denied for {const.APP_DESC} to access https://example.com:443",
     )
     assert blocks[0].spans == (
         TextSpan(
@@ -106,7 +107,7 @@ def test_denied_review_renders_warning_and_action_record() -> None:
         TextSpan("denied", TextStyle(bold=True)),
         TextSpan(" for "),
         TextSpan(
-            "mind to access https://example.com:443",
+            f"{const.APP_DESC} to access https://example.com:443",
             TextStyle(dim=True),
         ),
     )
@@ -118,7 +119,7 @@ def test_timed_out_review_uses_distinct_fail_closed_wording() -> None:
     assert tuple(block.plain_text for block in blocks) == (
         "⚠ Automatic approval review timed out while evaluating the requested "
         "approval.",
-        "✗ Review timed out before mind could access https://example.com:443",
+        f"✗ Review timed out before {const.APP_DESC} could access https://example.com:443",
     )
     assert blocks[0].spans == (
         TextSpan(
@@ -135,7 +136,7 @@ def test_timed_out_review_uses_distinct_fail_closed_wording() -> None:
         TextSpan("timed out", TextStyle(bold=True)),
         TextSpan(" before "),
         TextSpan(
-            "mind could access https://example.com:443",
+            f"{const.APP_DESC} could access https://example.com:443",
             TextStyle(dim=True),
         ),
     )

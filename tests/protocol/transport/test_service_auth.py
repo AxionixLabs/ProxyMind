@@ -45,7 +45,7 @@ def test_service_headers_preserve_signed_wire_contract(monkeypatch) -> None:
     header_part, payload_part, signature_part = headers["X-App-Token"].split(".")
     assert _decode_token_part(header_part) == {"alg": "HS256", "typ": "JWT"}
     assert _decode_token_part(payload_part) == {
-        "app": const.APP_DESC,
+        "app": const.SERVICE_NAME,
         "iat": 1_000,
         "exp": 1_300,
         "jti": "a" * 16,
@@ -59,7 +59,7 @@ def test_service_headers_preserve_signed_wire_contract(monkeypatch) -> None:
         expected_signature
     )
     assert headers == {
-        "User-Agent": f"{const.APP_DESC}@{const.APP_VERSION}",
+        "User-Agent": f"{const.SERVICE_NAME}@{const.APP_VERSION}",
         "Content-Type": "application/json",
         "X-App-ID": const.PUBLISHER,
         "X-App-Token": headers["X-App-Token"],
@@ -77,7 +77,7 @@ def test_service_query_preserves_common_parameters(monkeypatch) -> None:
     )
 
     assert service_auth.build_service_query() == {
-        "a": const.APP_DESC,
+        "a": const.SERVICE_NAME,
         "t": 1_000,
         "n": "b" * 16,
     }

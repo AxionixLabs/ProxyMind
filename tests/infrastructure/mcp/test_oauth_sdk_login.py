@@ -55,7 +55,7 @@ async def test_sdk_authorization_reaches_authenticated_mcp_discovery(registratio
     assert [tool.name for tool in tools.tools] == ["read_fixture"]
     assert len(service.registrations) == (1 if registration == "dynamic" else 0)
     if registration == "dynamic":
-        assert service.registrations[0].client_name == const.APP_DESC
+        assert service.registrations[0].client_name == const.SERVICE_NAME
     authorization, = service.authorizations
     assert authorization.scope == "project:read"
     assert authorization.redirect_uri == CALLBACK_URL

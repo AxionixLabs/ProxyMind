@@ -536,7 +536,7 @@ def test_process_entry_parses_command_once(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(entry, "main", route)
 
     result = entry.run(
-        entry_file=str(tmp_path / "mind.py"),
+        entry_file=str(tmp_path / "main.py"),
         arguments=["exec", "inspect"],
     )
 
@@ -544,7 +544,7 @@ def test_process_entry_parses_command_once(monkeypatch, tmp_path) -> None:
     parse.assert_called_once_with(["exec", "inspect"])
     route.assert_awaited_once_with(
         command,
-        entry_file=str(tmp_path / "mind.py"),
+        entry_file=str(tmp_path / "main.py"),
         config_overrides=(),
         config_profile=None,
         working_directory=None,
@@ -1429,7 +1429,7 @@ async def test_upgrade_entry_downloads_and_exits_without_opening_runtime(
     app_layout = ApplicationLayout(
         mode="source",
         platform="win32",
-        executable=tmp_path / "mind.py",
+        executable=tmp_path / "main.py",
         root=tmp_path,
         supports=tmp_path / "schematic" / "supports" / "windows",
     )
@@ -1456,7 +1456,7 @@ async def test_upgrade_entry_downloads_and_exits_without_opening_runtime(
     monkeypatch.setattr(bootstrap, "ensure_service_runtime_asset", ensure_upgrade)
     result = await bootstrap._run_application(
         command,
-        str(tmp_path / "mind.py"),
+        str(tmp_path / "main.py"),
         SimpleNamespace(),
         (),
         None,

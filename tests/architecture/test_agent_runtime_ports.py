@@ -370,7 +370,7 @@ def test_subagent_runner_is_owned_by_harness_without_package_cycle() -> None:
 
 
 def test_subagent_submission_execution_is_owned_by_harness() -> None:
-    """确保已分配提交的执行协调不回流到 mind_app runtime。"""
+    """确保已分配提交的执行协调不回流到旧运行时层。"""
     target_path = PROJECT_ROOT / "agent" / "harness" / "execution" / "subagent_submission.py"
     runtime_path = PROJECT_ROOT / "agent" / "harness" / "agents" / "runtime.py"
     legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "subagents" / "runtime.py"

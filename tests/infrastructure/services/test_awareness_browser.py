@@ -317,8 +317,8 @@ def test_awareness_entry_stays_asleep_until_explicit_selection(awareness_url, pa
                 playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
                 playwright.expect(root).to_have_attribute("data-phase", "sleep")
                 playwright.expect(core).to_have_attribute("aria-expanded", "false")
-                assert page.locator(".mind-branch:not([hidden])").count() == 0
-                assert page.locator(".mind-branch:not([inert])").count() == 0
+                assert page.locator(".domain-branch:not([hidden])").count() == 0
+                assert page.locator(".domain-branch:not([inert])").count() == 0
                 assert page.locator(".thought:not([inert])").count() == 0
                 assert page.locator(".branch-heading:focus").count() == 0
                 mark = core.locator(".core-mark").bounding_box()
@@ -327,7 +327,7 @@ def test_awareness_entry_stays_asleep_until_explicit_selection(awareness_url, pa
                 assert abs(mark["y"] + mark["height"]/2 - (area["y"] + area["height"]/2)) <= 3
                 core.click()
                 playwright.expect(root).to_have_attribute("data-phase", "awake")
-                assert page.locator(".mind-branch:not([hidden])").count() == 0
+                assert page.locator(".domain-branch:not([hidden])").count() == 0
                 domain = "agent" if path == "/agent" else "models"
                 page.locator(f".thought-{domain}").click()
                 playwright.expect(page.locator(f"#{domain}")).to_be_visible()
@@ -436,8 +436,8 @@ def test_awareness_awakening_and_perimeter_dismissal(awareness_url,width,height)
             root=page.locator("#awareness")
             core=page.locator(".core")
             field=page.locator(".thought-field")
-            stage=page.locator(".mind-space")
-            branches=page.locator(".mind-branch:not([hidden])")
+            stage=page.locator(".domain-space")
+            branches=page.locator(".domain-branch:not([hidden])")
             nodes=page.locator(".thought")
 
             def assert_sleep():
@@ -703,13 +703,13 @@ def test_rapid_domain_switch_never_retains_outgoing_controls(awareness_url):
             page.locator(".thought-models").click()
             for domain in ("tools","service","agent","models","tools"):
                 page.locator(f".thought-{domain}").click()
-                assert page.locator(".mind-branch:not([hidden])").count()==1
-                assert page.locator(".mind-branch:not([inert])").count()==1
+                assert page.locator(".domain-branch:not([hidden])").count()==1
+                assert page.locator(".domain-branch:not([inert])").count()==1
                 playwright.expect(page.locator(f"#{domain}")).to_be_visible()
                 assert page.locator("#credential").input_value()==""
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-phase","awake")
-            assert page.locator(".mind-branch:not([hidden])").count()==0
+            assert page.locator(".domain-branch:not([hidden])").count()==0
             page.set_viewport_size({"width":320,"height":640})
             page.locator(".thought-service").click()
             open_property(page, "service-domain")
@@ -1025,15 +1025,15 @@ def test_morphogenesis_rapid_retarget_and_resize_preserve_native_domains(awarene
             for i,domain in enumerate(("models","service","tools","agent","tools","models","agent")):
                 page.locator(f".thought-{domain}").click()
                 playwright.expect(page.locator(f"#{domain}")).to_be_visible()
-                assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
+                assert page.locator(".domain-branch:not([hidden]):not([inert])").count()==1
                 if i==2:
                     page.set_viewport_size({"width":390,"height":844})
                 if i==4:
                     page.emulate_media(reduced_motion="reduce")
                 assert page.locator(f"#{domain} .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
             page.keyboard.press("Escape")
-            assert page.locator(".mind-branch:not([hidden])").count()==0
-            assert page.locator(".mind-branch:not([inert])").count()==0
+            assert page.locator(".domain-branch:not([hidden])").count()==0
+            assert page.locator(".domain-branch:not([inert])").count()==0
             assert not errors
         finally:
             browser.close()
@@ -1059,7 +1059,7 @@ def test_morphogenesis_fold_reawakens_without_retired_domains(awareness_url):
                 core.click();await Promise.resolve();await Promise.resolve();
                 if(document.getElementById('awareness').dataset.phase!=='sleep')
                     throw new Error('fold did not complete');
-                if(document.querySelector('.mind-branch:not([hidden]),.mind-branch:not([inert])'))
+                if(document.querySelector('.domain-branch:not([hidden]),.domain-branch:not([inert])'))
                     throw new Error('outgoing domain remains interactive');
                 core.click();await Promise.resolve();await Promise.resolve();
             }""")
@@ -1076,7 +1076,7 @@ def test_morphogenesis_fold_reawakens_without_retired_domains(awareness_url):
             assert page.locator(".thought[data-arriving]").count()==0
             page.evaluate("window.dispatchEvent(new Event('pagehide'));window.dispatchEvent(new Event('pageshow'))")
             playwright.expect(root).to_have_attribute("data-phase","sleep")
-            assert page.locator(".mind-branch:not([hidden])").count()==0
+            assert page.locator(".domain-branch:not([hidden])").count()==0
             assert not errors
         finally:
             browser.close()
@@ -1268,7 +1268,7 @@ def test_instrument_projection_retires_with_domain(awareness_url,width,height):
                 page.locator(f".thought-{domain}").click()
                 active=page.locator(f"#{domain}")
                 playwright.expect(active).to_be_visible()
-                assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
+                assert page.locator(".domain-branch:not([hidden]):not([inert])").count()==1
                 assert active.evaluate("(n)=>{const v=n.style.getPropertyValue('--instrument-growth');return v!==''&&+v>=0&&+v<=1}")
                 if previous:
                     assert page.locator(f"#{previous}").evaluate("(n)=>n.hidden&&n.inert&&!n.style.getPropertyValue('--instrument-growth')")
@@ -1282,8 +1282,8 @@ def test_instrument_projection_retires_with_domain(awareness_url,width,height):
             page.locator(".capability").first.click()
             assert page.locator("#hosted-tools-perf-engine").is_checked()!=before
             page.keyboard.press("Escape")
-            assert page.locator(".mind-branch:not([hidden])").count()==0
-            assert page.locator(".mind-branch").evaluate_all("(nodes)=>nodes.every(n=>n.inert&&!n.style.getPropertyValue('--instrument-growth'))")
+            assert page.locator(".domain-branch:not([hidden])").count()==0
+            assert page.locator(".domain-branch").evaluate_all("(nodes)=>nodes.every(n=>n.inert&&!n.style.getPropertyValue('--instrument-growth'))")
             assert not errors
         finally:
             browser.close()
@@ -1367,7 +1367,7 @@ def test_definitive_optical_control_ownership(awareness_url,width,height):
             playwright.expect(page.locator("#service-domain-trigger")).to_be_focused()
             page.locator(".thought-tools").click()
             assert page.locator(".property-editor:not([hidden])").count()==0
-            assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
+            assert page.locator(".domain-branch:not([hidden]):not([inert])").count()==1
             assert not errors
         finally:
             browser.close()
@@ -1401,7 +1401,7 @@ def test_definitive_visual_evidence(awareness_url,width,height):
                 return !root.hasAttribute('data-layout-moving') &&
                     section.style.getPropertyValue('--instrument-growth')==='1';
             }""",arg=name)
-            assert page.locator(".mind-branch:not([hidden]):not([inert])").count()==1
+            assert page.locator(".domain-branch:not([hidden]):not([inert])").count()==1
         try:
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")

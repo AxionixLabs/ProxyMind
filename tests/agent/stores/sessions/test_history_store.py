@@ -13,16 +13,16 @@ from agent.stores.sessions.history import workspace_identity
 
 
 @pytest.mark.parametrize("variant", [
-    r"\\?\D:\Projects\ProxyMind",
-    r"d:\projects\proxymind",
-    r"D:\Projects\Other\..\ProxyMind",
+    r"\\?\D:\Projects\SampleApp",
+    r"d:\projects\sampleapp",
+    r"D:\Projects\Other\..\SampleApp",
 ])
 def test_history_workspace_identity_matches_path_variants(tmp_path, variant) -> None:
     store = ConversationHistoryStore(tmp_path / "history.db")
     saved = store.touch_session(
         cid="cid_alpha_12345678",
         sid="sid_alpha_1_abcdef",
-        workspace=r"D:\Projects\ProxyMind",
+        workspace=r"D:\Projects\SampleApp",
         source="tui",
     )
     assert store.list_sessions(workspace=variant) == [saved]

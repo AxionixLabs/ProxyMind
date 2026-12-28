@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from agent.adapters.protocol.activity_events import TurnActivityProjector
 from agent.application.approvals.fingerprints import approval_action_fingerprint

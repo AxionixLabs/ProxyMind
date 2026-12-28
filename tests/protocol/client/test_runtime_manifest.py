@@ -4,13 +4,14 @@ from unittest.mock import patch
 import httpx
 import pytest
 
+from metadata import const
 from protocol.client.manifest import fetch_manifest
 
 
 @pytest.fixture
 def wire_manifest():
     return {"ok": True, "data": {
-        "host": "Mind", "service": "cua", "station": "win32", "arch": "x64", "channel": "stable",
+        "host": const.SERVICE_NAME, "service": "cua", "station": "win32", "arch": "x64", "channel": "stable",
         "version": "1.0.0", "build": "test", "published_at": "now", "notes": "test",
         "package": {"filename": "cua-win-x64.zip", "size": 123, "hash": "a" * 64,
                     "updated_at": "now", "url": "https://downloads.test/cua.zip"},

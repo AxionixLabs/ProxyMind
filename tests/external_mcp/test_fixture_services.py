@@ -237,7 +237,7 @@ def test_real_client_arguments_replace_daily_mcp_table_without_environment_chang
     path = write_config(tmp_path, (), repository=repository_root)
     arguments = client_arguments(path, repository=repository_root)
     assert arguments[:3] == (
-        sys.executable, str(repository_root / "mind.py"), "-c",
+        sys.executable, str(repository_root / "main.py"), "-c",
     )
     base = {"mcp_servers": {"daily": {"command": "daily-service"}}, "model": "existing"}
     effective = apply_config_overrides(base, (parse_config_override(arguments[3]),))

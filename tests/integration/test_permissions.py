@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from mind import create_workspace_coding
+from main import create_workspace_coding
 from agent.application.tools.context import ToolHandlerContext
 from agent.application.approvals.policy import (
     approval_decisions,

@@ -249,7 +249,7 @@ def test_doctor_entry_skips_runtime_bootstrap(monkeypatch, tmp_path) -> None:
     app_layout = ApplicationLayout(
         mode="source",
         platform="win32",
-        executable=tmp_path / "mind.py",
+        executable=tmp_path / "main.py",
         root=tmp_path,
         supports=tmp_path / "schematic" / "supports" / "windows",
     )
@@ -266,7 +266,7 @@ def test_doctor_entry_skips_runtime_bootstrap(monkeypatch, tmp_path) -> None:
     )
     result = doctor.run_doctor_command(
         DoctorCommand(),
-        entry_file=str(tmp_path / "mind.py"),
+        entry_file=str(tmp_path / "main.py"),
     )
 
     assert result == 0

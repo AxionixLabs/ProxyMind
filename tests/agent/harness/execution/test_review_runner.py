@@ -8,7 +8,7 @@ from unittest.mock import (
 
 import pytest
 
-import mind as application_composition
+import main as application_composition
 from agent.adapters.protocol.review_events import ReviewEventProjector
 from agent.adapters.protocol.turn_source import ObservingReviewTurnStreamSource
 from agent.adapters.protocol.turn_source import SubmittingReviewTurnStreamSource

@@ -1,6 +1,6 @@
 ---
 name: webapp-testing
-description: 用于本地 Web 应用 web app 的交互与测试 testing，优先使用当前会话中的 Playwright MCP 或 browser tools，支持验证前端功能、调试 UI 行为、截取 screenshot，以及查看 console log 和 network request。Mind 需要测试或排查本地网页应用时使用；仅在 MCP 不可用且明确需要原生回退时编写 Python Playwright 脚本。
+description: 用于本地 Web 应用 web app 的交互与测试 testing，优先使用当前会话中的 Playwright MCP 或 browser tools，支持验证前端功能、调试 UI 行为、截取 screenshot，以及查看 console log 和 network request。代理 需要测试或排查本地网页应用时使用；仅在 MCP 不可用且明确需要原生回退时编写 Python Playwright 脚本。
 ---
 
 # Web 应用测试

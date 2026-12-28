@@ -7,7 +7,7 @@ from metadata import const
 
 CHARSET            = const.CHARSET
 CLIENT_NAME        = const.APP_NAME
-CLIENT_DESCRIPTION = const.APP_DESC
+CLIENT_DESCRIPTION = const.SERVICE_NAME
 CLIENT_VERSION     = const.APP_VERSION
 CLIENT_PUBLISHER   = const.PUBLISHER
 

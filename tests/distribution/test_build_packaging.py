@@ -28,7 +28,7 @@ async def test_macos_bundle_assets_remove_quarantine_and_limit_chmod(
     monkeypatch,
     tmp_path,
 ) -> None:
-    bundle = tmp_path / "Mind.app"
+    bundle = tmp_path / "Sample.app"
     executable = bundle / "Contents" / "MacOS" / "mind"
     document = bundle / "Contents" / "Resources" / "README.md"
     executable.parent.mkdir(parents=True)
@@ -64,7 +64,7 @@ async def test_macos_bundle_assets_remove_quarantine_and_limit_chmod(
 
 @pytest.mark.anyio
 async def test_macos_bundle_assets_reject_missing_executable(tmp_path) -> None:
-    bundle = tmp_path / "Mind.app"
+    bundle = tmp_path / "Sample.app"
     bundle.mkdir()
     missing = bundle / "Contents" / "MacOS" / "mind"
 
@@ -98,7 +98,7 @@ async def test_macos_bundle_assets_skip_other_platforms(
 
 
 def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
-    target = tmp_path / "Mind.app" / "Contents" / "MacOS"
+    target = tmp_path / "Sample.app" / "Contents" / "MacOS"
     launcher = tmp_path / "mind.sh"
 
     executable_paths = set(build.macos_bundle_executables(target, launcher))
@@ -188,7 +188,7 @@ async def test_extensions_are_normalized_before_provider_bundle_is_copied(
     supports = schematic / "supports" / "macos"
     skills = schematic / "skills"
     sidecar = schematic / "sandbox" / "macos" / "bin" / "mind_sandbox_server"
-    launcher = resources / "automation" / f"{const.APP_NAME}.sh"
+    launcher = resources / "automation" / "launch.sh"
     provider_root = supports / "helix.app" / "Contents" / "MacOS"
 
     launcher.parent.mkdir(parents=True)
@@ -212,7 +212,7 @@ async def test_extensions_are_normalized_before_provider_bundle_is_copied(
         target,
         (source_bundle, renamed_bundle),
         ["python", "-m", "nuitka"],
-        (launcher, target),
+        (launcher, target / f"{const.APP_NAME}.sh"),
         ["file", str(renamed_bundle / "Contents" / "MacOS" / const.APP_NAME)],
         "macos",
     )
@@ -237,6 +237,7 @@ async def test_extensions_are_normalized_before_provider_bundle_is_copied(
 
     copied_provider_root = provider_copy / "Contents" / "MacOS"
     assert observations == [False]
+    assert (target / f"{const.APP_NAME}.sh").is_file()
     assert not compiled_extension.exists()
     assert (target / "module.so").read_bytes() == b"application"
     assert (copied_provider_root / provider_extension.name).read_bytes() == b"provider-versioned"

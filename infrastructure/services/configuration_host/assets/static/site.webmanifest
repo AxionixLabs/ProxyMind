@@ -1,6 +1,4 @@
 {
-  "name": "Mind",
-  "short_name": "Mind",
   "icons": [
     {
       "src": "/static/web-app-manifest-192x192.png",

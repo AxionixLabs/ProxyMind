@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from metadata import const
 from frontends.runtime import PassiveFrontendRuntime
 from frontends.output.text import (
     ANSI_BOLD,
@@ -95,7 +96,7 @@ def _run_view(*, hook_warnings=()):
                 "reasoning_effort": "high",
             },
         },
-        workdir=r"D:\PycharmProjects\Craft",
+        workdir=r"D:\Projects\Craft",
         permissions=preset_permissions("full-access"),
         turn_id="turn-test",
         hook_warnings=hook_warnings,
@@ -107,16 +108,16 @@ def test_run_view_uppercases_windows_drive_letter_for_display() -> None:
         metadata={},
         message="inspect",
         pref_config={},
-        workdir="d:/PycharmProjects/ProxyMind",
+        workdir="d:/Projects/SampleApp",
         permissions=preset_permissions("read-only"),
         turn_id="",
     )
 
-    assert view.workdir == "D:/PycharmProjects/ProxyMind"
+    assert view.workdir == "D:/Projects/SampleApp"
 
 
 @pytest.mark.anyio
-async def test_text_output_uses_static_mind_header_and_role_colors() -> None:
+async def test_text_output_uses_static_product_header_and_role_colors() -> None:
     stdout = io.StringIO()
     stderr = io.StringIO()
     record = _RecordWriter()
@@ -128,13 +129,13 @@ async def test_text_output_uses_static_mind_header_and_role_colors() -> None:
     )
 
     await TextPresentationSink(state).emit(_run_view())
-    state.assistant("Mind project.\n")
+    state.assistant("Sample project.\n")
 
     visible = stderr.getvalue()
     recorded = "".join(record.parts)
     assert f"{ANSI_BOLD}workdir:{ANSI_RESET}" in visible
     assert f"{ANSI_CYAN}user{ANSI_RESET}\n" in visible
-    assert f"{ANSI_MAGENTA}mind{ANSI_RESET}\n" in visible
+    assert f"{ANSI_MAGENTA}{const.APP_DESC.lower()}{ANSI_RESET}\n" in visible
     assert "provider: OpenAI Main" in recorded
     assert "approval: never" in recorded
     assert "sandbox: danger-full-access" in recorded
@@ -143,7 +144,7 @@ async def test_text_output_uses_static_mind_header_and_role_colors() -> None:
     assert "session id: sid-test" in recorded
     assert "codex" not in visible.lower()
     assert "\x1b[" not in recorded
-    assert stdout.getvalue() == "Mind project.\n"
+    assert stdout.getvalue() == "Sample project.\n"
 
 
 @pytest.mark.anyio

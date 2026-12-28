@@ -522,7 +522,7 @@ def test_multiline_follow_up_matches_codex_preview_shape() -> None:
         "cli链路的hooks呢？ codex是什么形态，是否有对齐？\n"
         "OpenAI Codex v0.147.0\n"
         "--------\n"
-        "Working directory: ProxyMind\n"
+        "Working directory: SampleApp\n"
         "more output"
     ))
 
@@ -564,7 +564,7 @@ def test_running_input_replaces_information_footer_with_queue_hint() -> None:
     runtime.context = PromptContext(
         model="gpt-test high",
         permissions_label="Full Access",
-        workspace_label="ProxyMind",
+        workspace_label="SampleApp",
     )
     runtime.execution_active = True
     runtime.submissions.queued_messages.append(_submission("already queued"))
@@ -609,7 +609,7 @@ def test_queued_submission_restores_information_footer() -> None:
     runtime.context = PromptContext(
         model="gpt-test high",
         permissions_label="Full Access",
-        workspace_label="ProxyMind",
+        workspace_label="SampleApp",
     )
     runtime.execution_active = True
     runtime.screen.input.buffer.text = "queued task"
@@ -622,7 +622,7 @@ def test_queued_submission_restores_information_footer() -> None:
     assert "tab to queue message" not in text
     assert "gpt-test high" in text
     assert "Full Access" in text
-    assert "ProxyMind" in text
+    assert "SampleApp" in text
 
     runtime.screen.input.buffer.text = "another task"
 

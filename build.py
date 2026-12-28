@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import errno
@@ -23,6 +23,7 @@ from rich.progress import (
 )
 from rich.text import Text
 
+from infrastructure.config.paths import SOURCE_ENTRY_NAME
 from infrastructure.errors import AppError
 from infrastructure.platform.macos_security import remove_macos_quarantine_tree
 from infrastructure.platform.shell_tools import SHELL_TOOL_LAYOUT
@@ -394,6 +395,35 @@ def validate_sidecar_assets(ops: str, sandbox: Path) -> tuple[Path, ...]:
     return assets
 
 
+def write_windows_installer(root: Path) -> None:
+    """生成与当前可执行文件一致的安装包定义和向导正文。"""
+    target = root / "build" / "installer"
+    target.mkdir(parents=True, exist_ok=True)
+    fields = {
+        "MyAppName": const.APP_DESC,
+        "MyAppVersion": const.APP_VERSION,
+        "MyAppPublisher": const.PUBLISHER,
+        "MyAppCopyright": const.COPYRIGHT,
+        "MyAppURL": const.APP_URL,
+        "MyEngineName": const.WINDOWS_ENGINE,
+        "MyAppExeName": f"{const.APP_NAME}.exe",
+        "MyAppBatName": f"{const.APP_NAME}.bat",
+        "MyAppIcon": const.WINDOWS_ICON.replace("/", "\\"),
+    }
+    definitions = "".join(
+        f'#define {key} "{value}"\n' for key, value in fields.items()
+    )
+    (target / "product.iss").write_text(definitions, encoding="utf-8-sig")
+    documents = root / const.SCHEMATIC / "resources" / "documents"
+    for stage in ("before", "after"):
+        filename = f"app_{stage}.txt"
+        source = (documents / filename).read_text(encoding="utf-8-sig")
+        (target / filename).write_text(
+            source.format(name=const.APP_DESC, name_zh=const.APP_CN, url=const.APP_URL),
+            encoding="utf-8-sig",
+        )
+
+
 async def packaging() -> tuple[
     str,
     Path,
@@ -423,16 +453,16 @@ async def packaging() -> tuple[
         _, dumpbin = await asyncio.gather(find_vcvars64(), find_dumpbin())
 
         target = app / f"{const.APP_NAME}.dist"
-        rename = target, app / f"{const.APP_DESC}Engine"
+        rename = target, app / const.WINDOWS_ENGINE
 
         compile_cmd += [
             f"--mode=standalone",
             f"--product-name={const.APP_DESC}",
             f"--product-version={const.APP_VERSION}",
-            f"--windows-icon-from-ico=schematic/resources/icons/mind_windows_icn.ico",
+            f"--windows-icon-from-ico={const.WINDOWS_ICON}",
         ]
 
-        launch = launcher_root / f"{const.APP_NAME}.bat", target.parent
+        launch = launcher_root / "launch.bat", target.parent / f"{const.APP_NAME}.bat"
         binary_file = rename[1] / f"{const.APP_NAME}.exe"
         arch_info = [dumpbin, "/headers", f"{str(Path(__file__).parent / binary_file)}"]
 
@@ -445,11 +475,12 @@ async def packaging() -> tuple[
         compile_cmd += [
             f"--macos-create-app-bundle",
             f"--macos-app-name={const.APP_DESC}",
+            f"--macos-signed-app-name={const.MACOS_BUNDLE_ID}",
             f"--macos-app-version={const.APP_VERSION}",
-            f"--macos-app-icon=schematic/resources/images/macos/mind_macos_icn.png",
+            f"--macos-app-icon={const.MACOS_ICON}",
         ]
 
-        launch = launcher_root / f"{const.APP_NAME}.sh", target
+        launch = launcher_root / "launch.sh", target / f"{const.APP_NAME}.sh"
         binary_file = rename[1] / "Contents" / "MacOS" / const.APP_NAME
         arch_info = ["file", f"{str(Path(__file__).parent / binary_file)}"]
 
@@ -468,7 +499,9 @@ async def packaging() -> tuple[
         f"--include-package=pygments",
         f"--include-data-dir=infrastructure/services/configuration_host/assets=web",
         f"--include-data-dir=sidecars/js_repl=sidecars/js_repl",
-        f"--output-dir={app}", f"{const.APP_NAME}.py"
+        f"--output-folder-name={const.APP_NAME}",
+        f"--output-filename={const.APP_NAME}",
+        f"--output-dir={app}", SOURCE_ENTRY_NAME,
     ]
 
     compile_log(f"system={ops}")
@@ -550,7 +583,7 @@ async def post_build() -> None:
         await prepare_macos_bundle_assets(
             ops,
             target.parent.parent,
-            macos_bundle_executables(target, launch[0]),
+            macos_bundle_executables(target, launch[1]),
         )
 
         await rename_sensitive(*rename)
@@ -572,8 +605,10 @@ async def post_build() -> None:
             if not (child := structure_parent / const.STRUCTURE / folder).exists():
                 await asyncio.to_thread(child.mkdir, parents=True, exist_ok=True)
 
-        await edit_plist_fields(ops, rename[-1], {"CFBundleExecutable": launch[0].name})
+        await edit_plist_fields(ops, rename[-1], {"CFBundleExecutable": launch[1].name})
         await report_binary_info(arch_info)
+        if ops == "win32":
+            write_windows_installer(app.parent)
 
     build_start_time = time.time()
 

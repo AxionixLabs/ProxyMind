@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 """隔离 prompt-toolkit 终端交接的取消语义及私有状态访问。
 

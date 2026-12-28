@@ -14,7 +14,7 @@ import pytest
 from prompt_toolkit.utils import get_cwidth
 
 from infrastructure.workspace.runtime import WorkspaceCoding
-from mind import create_workspace_coding
+from main import create_workspace_coding
 from infrastructure.platform.process_sessions import ProcessSessionManager
 from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
 from frontends.tui.core.models import FragmentBlock

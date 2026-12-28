@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from agent.application.views import ApprovalReviewView
 from agent.ports.presentation import (
@@ -32,7 +32,7 @@ def render_approval_review_view(
             subject="Request ",
             outcome="denied",
             relation=" for ",
-            target=f"{const.APP_NAME} to {view.action_summary}",
+            target=f"{const.APP_DESC} to {view.action_summary}",
         )
     else:
         warning = (
@@ -43,7 +43,7 @@ def render_approval_review_view(
             subject="Review ",
             outcome="timed out",
             relation=" before ",
-            target=f"{const.APP_NAME} could {view.action_summary}",
+            target=f"{const.APP_DESC} could {view.action_summary}",
         )
     return (
         _review_block(warning, style=_WARNING_STYLE),

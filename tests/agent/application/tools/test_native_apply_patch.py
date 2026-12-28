@@ -3,7 +3,7 @@
 import pytest
 
 from agent.application.tools.coding import coding_tools
-from mind import create_workspace_coding
+from main import create_workspace_coding
 from agent.domain.patches.parsing import PatchParser
 
 

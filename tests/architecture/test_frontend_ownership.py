@@ -184,7 +184,7 @@ def test_frontend_host_names_are_not_brand_bound() -> None:
 
 
 def test_application_presentation_ports_are_owned_by_agent() -> None:
-    """确保跨入口展示端口不再由 mind_app presentation 持有。"""
+    """确保跨入口展示端口不再由旧展示层持有。"""
     target_path = PROJECT_ROOT / "agent" / "ports" / "presentation.py"
     legacy_path = PROJECT_ROOT / "mind_app" / "presentation" / "application.py"
     assert target_path.is_file(), "application presentation port is missing"
@@ -276,7 +276,7 @@ def test_application_presentation_ports_are_owned_by_agent() -> None:
 
 
 def test_frontend_runtime_and_terminal_are_owned_by_frontends() -> None:
-    """确保前端组合、应用 sink 和终端实现不再由 mind_app 持有。"""
+    """确保前端组合、应用 sink 和终端实现不再由旧应用层持有。"""
     target_paths = (
         PROJECT_ROOT / "frontends" / "runtime.py",
         PROJECT_ROOT / "frontends" / "output" / "application.py",
@@ -483,7 +483,7 @@ def test_tool_execution_orchestration_is_harness_owned() -> None:
     service_source = (
         PROJECT_ROOT / "agent" / "application" / "services.py"
     ).read_text(encoding="utf-8-sig")
-    root_source = (PROJECT_ROOT / "mind.py").read_text(encoding="utf-8-sig")
+    root_source = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
     assert "tool_execution: ToolExecutionAdapter" in service_source
     assert "tool_execution=McpToolExecutionAdapter()" in root_source
 
@@ -808,7 +808,7 @@ def test_tui_adapter_is_owned_by_frontends() -> None:
 
 
 def test_subscription_adapter_is_owned_by_frontends() -> None:
-    """确保 Subscription 适配器和远端 wire client 不再挂在 mind_app runtime。"""
+    """确保 Subscription 适配器和远端 wire client 不再挂在旧运行时层。"""
     legacy_paths = (
         PROJECT_ROOT / "mind_app" / "subscription",
         PROJECT_ROOT / "mind_app" / "runtime" / "agent",
@@ -1267,7 +1267,7 @@ def test_frontends_use_injected_application_hosts() -> None:
     mcp_server = (
         frontend_root / "mcp" / "server.py"
     ).read_text(encoding="utf-8-sig")
-    composition = (PROJECT_ROOT / "mind.py").read_text(encoding="utf-8-sig")
+    composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
 
     assert "class CliApplicationHost(CliCommandHost, typing.Protocol)" in (
         cli_bootstrap
@@ -1286,7 +1286,7 @@ def test_frontends_use_injected_application_hosts() -> None:
 
 
 def test_presentation_output_has_no_legacy_package_or_imports() -> None:
-    """确保跨前端输出端口和实现不再由 mind_app presentation 持有。"""
+    """确保跨前端输出端口和实现不再由旧展示层持有。"""
     legacy_root = PROJECT_ROOT / "mind_app" / "output"
     legacy_presentation_root = PROJECT_ROOT / "mind_app" / "presentation" / "output"
     frontend_output_root = PROJECT_ROOT / "frontends" / "output"

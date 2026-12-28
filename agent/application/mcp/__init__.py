@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 """外接 MCP 的应用用例，不拥有网络或平台资源。"""
 

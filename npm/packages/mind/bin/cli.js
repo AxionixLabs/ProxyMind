@@ -28,12 +28,12 @@ function resolvePackageRoot(name) {
   }
 }
 
-function resolveMindBinary() {
+function resolveBinary() {
   const packageForPlatform = platformPackageName();
 
   if (!packageForPlatform) {
     return {
-      error: `Mind is not supported on this platform: ${process.platform}`
+      error: `${packageJson.displayName} is not supported on this platform: ${process.platform}`
     };
   }
 
@@ -57,7 +57,7 @@ function resolveMindBinary() {
   }
 
   return {
-    error: `Mind binary not found in ${packageForPlatform}. Please reinstall ${packageName}.`
+    error: `${packageJson.displayName} binary not found in ${packageForPlatform}. Please reinstall ${packageName}.`
   };
 }
 
@@ -66,7 +66,7 @@ await maybeCheckPackageUpdate(process.argv.slice(2), {
   currentVersion
 });
 
-const resolved = resolveMindBinary();
+const resolved = resolveBinary();
 
 if (resolved.error) {
   console.error(resolved.error);

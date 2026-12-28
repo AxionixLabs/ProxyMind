@@ -46,7 +46,7 @@ def test_configuration_assets_prefer_packaged_web_directory(
     tmp_path,
     monkeypatch,
 ) -> None:
-    executable = tmp_path / "Mind.exe"
+    executable = tmp_path / "sample.exe"
     executable.write_bytes(b"binary")
     packaged_web = tmp_path / "web"
     packaged_web.mkdir()
@@ -86,6 +86,24 @@ def test_anthropic_provider_is_available_in_config_and_page() -> None:
     assert "if (!confirm(" not in script
     assert not (asset_root() / "pref.html").exists()
     assert not (asset_root() / "agent.html").exists()
+
+
+@pytest.mark.anyio
+async def test_display_name_is_escaped_and_shared_by_manifest(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(const, "APP_DESC", "North & South")
+    app = create_app(ConfigSession(ConfigStore(tmp_path / "config.toml")))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as client:
+        page = (await client.get("/")).text
+        manifest = await client.get("/static/site.webmanifest")
+    assert "<title>North &amp; South</title>" in page
+    assert 'aria-label="Awaken North &amp; South"' in page
+    assert "Connect in North &amp; South Web" in page
+    assert "__APP_" not in page
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    assert manifest.json()["name"] == manifest.json()["short_name"] == "North & South"
+    assert len(manifest.json()["icons"]) == 2
 
 
 @pytest.mark.anyio

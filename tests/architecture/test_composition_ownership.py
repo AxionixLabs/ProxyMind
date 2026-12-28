@@ -237,7 +237,7 @@ def test_product_logging_enters_observability_boundary() -> None:
 
 
 def test_run_report_has_observability_ownership() -> None:
-    """确保报告文件 sink 不再由 mind_app 持有。"""
+    """确保报告文件 sink 不再由旧应用层持有。"""
     legacy_path = PROJECT_ROOT / "mind_app" / "reporting.py"
     assert not legacy_path.is_file(), "legacy RunReport module still exists"
 
@@ -382,7 +382,7 @@ def test_application_host_uses_owned_resources_without_legacy_facades() -> None:
 
 def test_process_lifecycle_and_frontend_activity_are_composed_once() -> None:
     """确保进程生命周期和前端活动由组合根持有且旧 facade 不会回流。"""
-    composition_path = PROJECT_ROOT / "mind.py"
+    composition_path = PROJECT_ROOT / "main.py"
     host_path = PROJECT_ROOT / "composition.py"
     composition_source = composition_path.read_text(encoding="utf-8-sig")
     host_source = host_path.read_text(encoding="utf-8-sig")

@@ -189,9 +189,9 @@ def prepare(directory, proxy, source, *, route=None):
 
 
 def launch(directory, workspace, *arguments, columns=100, no_color=False):
-    """从稳定 mind.py 入口启动完整客户端，隔离配置与所有本地状态。"""
+    """从稳定 main.py 入口启动完整客户端，隔离配置与所有本地状态。"""
     return spawn_terminal(
-        [sys.executable, str(REPOSITORY / "mind.py"), *arguments], cwd=workspace,
+        [sys.executable, str(REPOSITORY / "main.py"), *arguments], cwd=workspace,
         env={**os.environ, "PYTHONUTF8": "1", "MIND_HOME": str(directory / "config"), "MIND_STATE_HOME": str(directory / "state")},
         size=TerminalSize(rows=32, columns=columns), terminal=TerminalEnvironment(no_color=no_color),
         failure_artifact_directory=directory / "failure-terminal",
@@ -472,7 +472,7 @@ def main():
     parser.add_argument("--route", choices=("responses", "chat_completions", "messages"))
     parser.add_argument("--pause-before-delete", action="store_true")
     args = parser.parse_args()
-    if not (REPOSITORY / "mind.py").is_file():
+    if not (REPOSITORY / "main.py").is_file():
         parser.error("Run this command from the repository root")
     directory = args.directory.resolve()
     if args.cleanup:

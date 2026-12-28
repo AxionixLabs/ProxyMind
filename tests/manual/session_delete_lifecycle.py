@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 """使用真实本地 HTTP 服务和独立解释器验收阶段三删除生命周期。"""
 

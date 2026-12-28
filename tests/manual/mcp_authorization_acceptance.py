@@ -57,7 +57,7 @@ def main() -> None:
         setup(directory, args.source_config, args.server)
         return
     repository = args.repository.resolve()
-    if not (repository / "mind.py").is_file():
+    if not (repository / "main.py").is_file():
         parser.error("--repository must be the source repository root")
     environment = {
         **os.environ, "MIND_HOME": str(directory / "config"),
@@ -75,7 +75,7 @@ def main() -> None:
             arguments.append("--manual")
     captured = args.action == "get"
     result = subprocess.run(
-        [sys.executable, str(repository / "mind.py"), *arguments],
+        [sys.executable, str(repository / "main.py"), *arguments],
         cwd=directory / "workspace", env=environment,
         capture_output=captured, text=True, encoding=const.CHARSET,
     )

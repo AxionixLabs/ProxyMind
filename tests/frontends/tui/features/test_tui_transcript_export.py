@@ -23,6 +23,7 @@ from frontends.tui.features.transcript_export import (
 )
 from frontends.tui.core.models import MenuTextInputMode
 from frontends.tui.rendering.fragments import fragments_text
+from metadata import const
 
 
 def _cell(
@@ -69,7 +70,7 @@ def test_transcript_exporter_writes_codex_semantic_markdown(tmp_path: Path) -> N
 
     assert result.path == tmp_path / "conversation.md"
     assert result.cell_count == 4
-    assert markdown.startswith("# Mind conversation\n\n## User\n\n**question**")
+    assert markdown.startswith(f"# {const.APP_DESC} conversation\n\n## User\n\n**question**")
     assert (
         "## Assistant\n\n"
         "answer [docs](https://example.com)\ncontinued"
@@ -92,7 +93,7 @@ def test_transcript_exporter_strips_terminal_hyperlink_metadata(tmp_path: Path) 
 
     markdown = TranscriptExporter(tmp_path).render((cell,))
 
-    assert markdown == "# Mind conversation\n\n## Assistant\n\ndocs\n"
+    assert markdown == f"# {const.APP_DESC} conversation\n\n## Assistant\n\ndocs\n"
 
 
 def test_transcript_exporter_preserves_continuation_blank_lines() -> None:
@@ -113,7 +114,7 @@ def test_transcript_exporter_preserves_continuation_blank_lines() -> None:
 
 def test_transcript_exporter_excludes_session_and_prior_export_feedback() -> None:
     cells = (
-        _cell(">_ Mind (v1.2.8)", kind="system"),
+        _cell(f">_ {const.APP_DESC} (v1.2.8)", kind="system"),
         _cell("question", kind="user"),
         _cell("• Saved conversation to old.md", kind="system"),
         _cell("■ Export failed: disk full", kind="system"),
@@ -122,7 +123,7 @@ def test_transcript_exporter_excludes_session_and_prior_export_feedback() -> Non
 
     markdown = TranscriptExporter().render(cells)
 
-    assert ">_ Mind" not in markdown
+    assert f">_ {const.APP_DESC}" not in markdown
     assert "Saved conversation" not in markdown
     assert "Export failed" not in markdown
     assert "## User\n\nquestion" in markdown
@@ -198,7 +199,7 @@ def test_transcript_exporter_writes_large_markdown_content(tmp_path: Path) -> No
     )
 
     markdown = target.read_text(encoding="utf-8")
-    assert markdown.startswith("# Mind conversation\n\n## Activity\n\n    ")
+    assert markdown.startswith(f"# {const.APP_DESC} conversation\n\n## Activity\n\n    ")
     assert content in markdown
 
 
@@ -244,10 +245,10 @@ async def test_export_conversation_matches_codex_file_menu_and_workspace(
     assert filename.title == "Save conversation"
     assert filename.text_input_gutter == "▌"
     assert filename.surface_horizontal_inset == 0
-    assert filename.initial_query == "mind-session-sid_export_123.md"
+    assert filename.initial_query == "session-sid_export_123.md"
     assert filename.text_input_mode is MenuTextInputMode.SINGLE_LINE
     assert (tmp_path / "custom.md").read_text(encoding="utf-8") == (
-        "# Mind conversation\n\n"
+        f"# {const.APP_DESC} conversation\n\n"
         "## User\n\n**question**\n\n"
         "## Assistant\n\nanswer\n"
     )
@@ -279,7 +280,7 @@ async def test_export_conversation_copy_uses_same_markdown_in_raw_mode(
         await export_conversation(runtime, _host(tmp_path, views))
 
     copy.assert_awaited_once_with(
-        "# Mind conversation\n\n## Assistant\n\n**source**\n"
+        f"# {const.APP_DESC} conversation\n\n## Assistant\n\n**source**\n"
     )
     assert runtime.select_menu.await_count == 1
     assert any(
@@ -328,6 +329,7 @@ async def test_export_menu_surfaces_match_codex_layout() -> None:
     menu.cancel()
     assert await destination_result is None
 
+    assert _filename_prompt(None).initial_query == "session.md"
     filename_result = menu.push(_filename_prompt("sid_export_123"))
     fragments = menu.fragments()
     rendered_lines = tuple(
@@ -337,7 +339,7 @@ async def test_export_menu_surfaces_match_codex_layout() -> None:
     assert "\n".join(rendered_lines) == (
         "▌ Save conversation\n"
         "▌\n"
-        "▌ mind-session-sid_export_123.md\n\n"
+        "▌ session-sid_export_123.md\n\n"
         "Press enter to confirm or esc to go back"
     )
     assert [

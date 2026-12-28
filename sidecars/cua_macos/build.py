@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 """构建独立 ARM64 bundle；开发包与已公证发布包使用同一文件布局。"""
 

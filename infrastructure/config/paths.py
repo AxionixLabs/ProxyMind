@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import os
 import sys
@@ -11,7 +11,7 @@ from metadata import const
 
 ApplicationMode = typing.Literal["source", "packaged"]
 PACKAGED_ENTRY_NAMES = {const.APP_NAME, f"{const.APP_NAME}.exe"}
-SOURCE_ENTRY_NAME = f"{const.APP_NAME}.py"
+SOURCE_ENTRY_NAME = "main.py"
 CONFIG_HOME_ENV = f"{const.APP_NAME.upper()}_HOME"
 STATE_HOME_ENV = f"{const.APP_NAME.upper()}_STATE_HOME"
 

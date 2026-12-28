@@ -4,6 +4,7 @@ from agent.ports.presentation import TextStyle
 from frontends.terminal.renderers.approval import render_approval_view
 from frontends.terminal.semantic_styles import TerminalSemanticRole
 from frontends.terminal.semantic_styles import semantic_text_style
+from metadata import const
 
 
 def test_approved_command_styles_match_codex_history_cell() -> None:
@@ -17,7 +18,7 @@ def test_approved_command_styles_match_codex_history_cell() -> None:
     ))
 
     assert block.plain_text == (
-        "✔ You approved mind to run git push origin main this time"
+        f"✔ You approved {const.APP_DESC} to run git push origin main this time"
     )
     assert block.spans == (
         TextSpan(
@@ -26,7 +27,7 @@ def test_approved_command_styles_match_codex_history_cell() -> None:
         ),
         TextSpan("You "),
         TextSpan("approved", TextStyle(bold=True)),
-        TextSpan(" mind to run "),
+        TextSpan(f" {const.APP_DESC} to run "),
         TextSpan("git push origin main", TextStyle(dim=True)),
         TextSpan(" this time", TextStyle(bold=True)),
     )
@@ -43,7 +44,7 @@ def test_denied_command_styles_match_codex_history_cell() -> None:
     ))
 
     assert block.plain_text == (
-        "✗ You did not approve mind to run git push origin main"
+        f"✗ You did not approve {const.APP_DESC} to run git push origin main"
     )
     assert block.spans == (
         TextSpan(
@@ -52,6 +53,6 @@ def test_denied_command_styles_match_codex_history_cell() -> None:
         ),
         TextSpan("You "),
         TextSpan("did not approve", TextStyle(bold=True)),
-        TextSpan(" mind to run "),
+        TextSpan(f" {const.APP_DESC} to run "),
         TextSpan("git push origin main", TextStyle(dim=True)),
     )

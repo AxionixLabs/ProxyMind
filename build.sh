@@ -1,22 +1,20 @@
 #!/bin/bash
+set -e
 
 # === 定位当前脚本所在目录 ===
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 
 # === 配置区域 ===
-APP="Mind"
+cd "$ROOT"
+APP=$(python -c 'from metadata import const; print(const.APP_DESC)')
+VERSION=$(python -c 'from metadata import const; print(const.APP_VERSION)')
 SRC="$ROOT/applications"
 DST="$ROOT/dist"
-DMG="$APP-macos-v1.0.0.dmg"
+DMG="$APP-macos-v$VERSION.dmg"
 VOL="$APP Installer"
 
-# === 自动匹配背景图 ===
-BGP=$(find "$ROOT/schematic/resources/images/macos" -type f -name '*macos_bg.png' | head -n 1)
-
-if [ -z "$BGP" ]; then
-  echo "❌ 未找到匹配的 macos_bg.png 背景图"
-  exit 1
-fi
+# === 安装背景 ===
+BGP="$ROOT/schematic/resources/images/macos/app_macos_bg.png"
 
 # === 检查依赖 ===
 if ! command -v brew &>/dev/null; then
@@ -32,8 +30,8 @@ if ! command -v create-dmg &>/dev/null; then
 fi
 
 # === 校验路径 ===
-if [ ! -d "$SRC" ]; then
-  echo "❌ 应用目录不存在：$SRC"
+if [ ! -d "$SRC/$APP.app" ]; then
+  echo "❌ 应用目录不存在：$SRC/$APP.app"
   exit 1
 fi
 

@@ -1160,7 +1160,7 @@ def test_export_filename_has_real_cursor_and_submits_edited_value(
     with _spawn_tui(scenario, facts_path) as terminal:
         _wait_for_tui_ready(terminal, scenario)
         _wait_for_stage(facts_path, "export_filename_open")
-        filename = "mind-session-sid-pty-export.md"
+        filename = "session-sid-pty-export.md"
         terminal.wait_for_screen_text(filename)
         deadline = time.monotonic() + 2.0
         while True:

@@ -13,6 +13,7 @@ from agent.application.approvals.presentation import (
 from agent.application.approvals.factory import build_approval_request
 from agent.application.views.builders.approval import build_approval_view
 from frontends.terminal.renderers.approval import render_approval_view
+from metadata import const
 
 
 def test_command_payload_is_normalized_to_exec_presentation() -> None:
@@ -393,7 +394,7 @@ def test_approval_trace_uses_codex_execpolicy_amendment_wording() -> None:
     ))
 
     assert block.plain_text == (
-        "✔ You approved mind to always run commands that start with "
+        f"✔ You approved {const.APP_DESC} to always run commands that start with "
         "env 'GIT_CONFIG_GLOBAL=/dev/null' 'GIT_CONFIG_SYSTEM=/dev/null' "
         "'GIT_TERMINAL..."
     )
@@ -411,7 +412,7 @@ def test_approval_trace_uses_codex_session_wording() -> None:
     ))
 
     assert block.plain_text == (
-        "✔ You approved mind to run git status every time this session"
+        f"✔ You approved {const.APP_DESC} to run git status every time this session"
     )
 
 
@@ -427,7 +428,7 @@ def test_local_mcp_persistent_approval_trace_uses_tool_scope() -> None:
     ))
 
     assert block.plain_text == (
-        "✔ You approved mind to call github: create_issue without asking again"
+        f"✔ You approved {const.APP_DESC} to call github: create_issue without asking again"
     )
 
 
@@ -444,7 +445,7 @@ def test_approval_trace_uses_shared_codex_snippet_limit() -> None:
     ))
 
     assert block.plain_text == (
-        "✔ You approved mind to run "
+        f"✔ You approved {const.APP_DESC} to run "
         + command[:77]
         + "... this time"
     )
@@ -463,7 +464,7 @@ def test_approval_trace_does_not_split_combining_graphemes() -> None:
     ))
 
     assert block.plain_text == (
-        "✔ You approved mind to run "
+        f"✔ You approved {const.APP_DESC} to run "
         + command[:77 * 2]
         + "... this time"
     )

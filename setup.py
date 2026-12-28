@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import sys
 from pathlib import Path
@@ -34,7 +34,7 @@ setup(
                                    "infrastructure", "infrastructure.*", "observability", "observability.*",
                                    "metadata", "metadata.*", "sidecars")),
     include_package_data=False,
-    py_modules=["mind", "composition"],
+    py_modules=["main", "composition"],
     package_data={"sidecars": [path.relative_to(asset_root).as_posix() for path in assets]},
     long_description=Path('README.md').read_text(encoding='utf-8'),
     long_description_content_type='text/markdown',

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import typing
@@ -170,7 +170,8 @@ class ExternalMcpRuntime:
             server["cwd"] = str(cwd)
             command_path = Path(server.get("command", "")).expanduser()
             if command_path.parent != Path(".") or server.get("command", "").startswith(("./", ".\\")):
-                server["command"] = str((cwd / command_path).resolve())
+                # 保留命令本身的符号链接，虚拟环境解释器依靠入口路径选择依赖。
+                server["command"] = str(cwd / command_path)
         self._configured = {server["config_key"]: server for server in servers}
         bindings = {server.get("oauth_binding") for server in servers}
         self._credential_views = {binding: view for binding, view in self._credential_views.items() if binding in bindings}

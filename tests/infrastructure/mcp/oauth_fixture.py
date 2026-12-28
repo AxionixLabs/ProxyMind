@@ -131,7 +131,7 @@ class OAuthService:
             server_url=RESOURCE_URL,
             client_metadata=OAuthClientMetadata(
                 redirect_uris=[AnyUrl(CALLBACK_URL)],
-                client_name=const.APP_DESC,
+                client_name=const.SERVICE_NAME,
                 token_endpoint_auth_method="none",
                 scope=explicit_scope,
             ),

@@ -2202,7 +2202,7 @@ async def test_helix_runtime_setup_menu_uses_command_description() -> None:
 
     confirmed = await helix.confirm_runtime_download(
         runtime,
-        SimpleNamespace(app_desc="Mind"),
+        SimpleNamespace(app_desc="Sample"),
     )
 
     assert confirmed is False

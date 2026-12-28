@@ -35,7 +35,7 @@ from infrastructure.mcp.local_tool_registry import ToolRegistry
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.mcp.composite_session import CompositeToolSession
 from infrastructure.mcp.nested_tool_results import _nested_tool_response
-from mind import (
+from main import (
     create_javascript_provider,
     create_workspace_coding,
 )

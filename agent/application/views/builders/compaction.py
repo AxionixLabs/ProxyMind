@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from agent.application.views import ContextCompactionView
 from protocol.schema.stream_events import ContextCompactionEvent

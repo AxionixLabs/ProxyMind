@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from infrastructure.platform.pty.capability import LocalInteractiveProcessCapability
 from infrastructure.platform.pty.contract import NativePtyBackend

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from frontends.tui.contracts.menu import (
     CLOSE_MENU_FOOTER_HINT,

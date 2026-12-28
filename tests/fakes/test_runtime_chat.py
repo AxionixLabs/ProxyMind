@@ -1,4 +1,4 @@
-"""验证 Fake Mind Chat 的端口、故障计划与事实记录契约。"""
+"""验证 Fake Chat 的端口、故障计划与事实记录契约。"""
 
 import pytest
 

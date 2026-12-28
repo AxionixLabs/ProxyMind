@@ -31,7 +31,7 @@ def _source_layout(tmp_path: Path) -> ApplicationLayout:
     return ApplicationLayout(
         mode="source",
         platform="win32",
-        executable=tmp_path / "mind.py",
+        executable=tmp_path / "main.py",
         root=tmp_path,
         supports=tmp_path / "schematic" / "supports" / "windows",
     )
@@ -689,7 +689,7 @@ async def test_mcp_stdio_handshake(
     environment["HELIX_HOME"] = str(tmp_path / ".mind" / "helix")
     parameters = StdioServerParameters(
         command=sys.executable,
-        args=[str(repository / "mind.py"), "mcp-server"],
+        args=[str(repository / "main.py"), "mcp-server"],
         cwd=repository,
         env=environment,
     )
@@ -705,7 +705,7 @@ async def test_mcp_stdio_handshake(
                 tools = await session.list_tools()
                 result = await session.call_tool("agent_execute", {"prompt": ""})
 
-    assert initialized.serverInfo.name == const.APP_DESC
+    assert initialized.serverInfo.name == const.SERVICE_NAME
     assert [tool.name for tool in tools.tools] == ["agent_execute"]
     assert result.isError is False
     assert result.structuredContent is not None

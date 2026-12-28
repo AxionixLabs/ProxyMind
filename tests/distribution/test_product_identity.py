@@ -1,0 +1,150 @@
+# -*- coding: utf-8 -*-
+
+import ast
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from metadata import const
+from website.mind.scripts.sync_docs import render_site_metadata
+
+
+@pytest.fixture
+def renamed_product(repository_root: Path, tmp_path: Path) -> Path:
+    """在隔离目录更改展示字面量，重新求值全部派生常量。"""
+    metadata = tmp_path / "metadata"
+    metadata.mkdir()
+    (metadata / "__init__.py").touch()
+    source = repository_root / "metadata" / "const.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    replacements = {"APP_DESC": "North & South", "APP_CN": "南北", "APP_VERSION": "9.8.7"}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            field = node.targets[0].id
+            if field in replacements:
+                node.value = ast.Constant(replacements.pop(field))
+    assert not replacements
+    (metadata / "const.py").write_text(ast.unparse(tree), encoding="utf-8")
+    return tmp_path
+
+
+def test_rebrand_preserves_runtime_and_wire_identities(
+    renamed_product: Path, repository_root: Path,
+) -> None:
+    script = """
+import asyncio
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(1, sys.argv[1])
+import build
+from metadata import const
+from frontends.cli.arguments import create_cli_parser
+from frontends.tui.prompting.commands import command_spec
+from infrastructure.config import paths
+from protocol.transport import auth
+
+assert const.APP_DESC == "North & South"
+assert const.APP_CN == "南北"
+parser = create_cli_parser()
+assert parser.prog == "mind"
+assert "North & South CLI" in parser.format_help()
+assert "North & South Web" in command_spec("web").completion_meta
+assert paths.CONFIG_HOME_ENV == "MIND_HOME"
+assert paths.STATE_HOME_ENV == "MIND_STATE_HOME"
+assert paths.SOURCE_ENTRY_NAME == "main.py"
+assert paths.default_state_home(environment={}, user_home=Path.cwd()) == Path.cwd() / ".mind"
+assert (const.SRC_OPERA_PLACE, const.SRC_TOTAL_PLACE) == ("Mind_Mix", "Mind_Report")
+assert (const.R_COLLECTION, const.R_RECOVERY) == ("Mind_Collection", "Mind_Recovery")
+assert const.MACOS_BUNDLE_ID == "Mind"
+with patch.object(auth.config, "service_secret", return_value="isolated-test"):
+    headers = auth.build_service_headers()
+assert headers["User-Agent"] == "Mind@9.8.7"
+assert headers["X-App-ID"] == "Mind Technologies Inc."
+assert auth.build_service_query()["a"] == "Mind"
+build.write_windows_installer(Path.cwd())
+for platform in ("win32", "darwin"):
+    system = SimpleNamespace(platform=platform, executable=sys.executable)
+    with (
+        patch.object(build, "sys", system),
+        patch.object(build, "find_site_packages", return_value=Path.cwd()),
+        patch.object(build, "check_architecture"),
+        patch.object(build, "find_vcvars64", return_value="vcvars64.bat"),
+        patch.object(build, "find_dumpbin", return_value="dumpbin"),
+        patch.object(build.Terminal, "cmd_line", return_value=""),
+    ):
+        result = asyncio.run(build.packaging())
+    rename, flags = result[4:6]
+    if platform == "win32":
+        assert rename[1].name == "MindEngine"
+        assert "--product-name=North & South" in flags
+        assert "--product-version=9.8.7" in flags
+    else:
+        assert rename[1].name == "North & South.app"
+        assert "--macos-app-name=North & South" in flags
+        assert "--macos-signed-app-name=Mind" in flags
+        assert "--macos-app-version=9.8.7" in flags
+    assert flags[-1] == "main.py"
+    assert "--output-folder-name=mind" in flags
+    assert "--output-filename=mind" in flags
+    assert result[6][0].stem == "launch"
+    assert result[6][1].stem == "mind"
+"""
+    resources = Path("schematic/resources/documents")
+    shutil.copytree(repository_root / resources, renamed_product / resources)
+    subprocess.run(
+        [sys.executable, "-c", script, str(repository_root)],
+        cwd=renamed_product, check=True, timeout=30,
+    )
+    output = renamed_product / "build" / "installer"
+    definitions = (output / "product.iss").read_text(encoding="utf-8-sig")
+    assert '#define MyAppName "North & South"' in definitions
+    assert '#define MyAppVersion "9.8.7"' in definitions
+    assert '#define MyEngineName "MindEngine"' in definitions
+    for stage in ("before", "after"):
+        text = (output / f"app_{stage}.txt").read_text(encoding="utf-8-sig")
+        assert "North & South :: 南北" in text
+    render_site_metadata(renamed_product, renamed_product / "website")
+    data = renamed_product / "website/src/generated/product.json"
+    assert json.loads(data.read_text(encoding="utf-8")) == {
+        "name": "North & South", "nameZh": "南北", "year": const.APP_YEAR,
+    }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_renamed_platform_packages_preserve_launcher_layout(
+    renamed_product: Path, repository_root: Path,
+) -> None:
+    npm = renamed_product / "npm"
+    shutil.copytree(
+        repository_root / "npm", npm,
+        ignore=shutil.ignore_patterns("node_modules", "applications", "*.tgz"),
+    )
+    applications = renamed_product / "applications"
+    for entry in ("North & South.app/Contents/MacOS/mind", "MindEngine/mind.exe", "mind.bat"):
+        path = applications / entry
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    (applications / "Structure").mkdir()
+    subprocess.run(["node", "scripts/sync-applications.js"], cwd=npm, check=True, timeout=30)
+    packages = npm / "packages"
+    launcher = json.loads((packages / "mind/package.json").read_text(encoding="utf-8"))
+    assert launcher["name"] == "@craftline/mind"
+    assert launcher["bin"] == {"mind": "bin/cli.js"}
+    assert (packages / "mind" / launcher["bin"]["mind"]).is_file()
+    assert launcher["displayName"] == "North & South"
+    assert launcher["version"] == "9.8.7"
+    for platform, target in (
+        ("darwin", "Mind.app/Contents/MacOS/mind"), ("win32", "MindEngine/mind.exe"),
+    ):
+        package = packages / f"mind-{platform}"
+        record = json.loads((package / "package.json").read_text(encoding="utf-8"))
+        assert record["version"] == launcher["optionalDependencies"][record["name"]] == "9.8.7"
+        assert record["description"].startswith("North & South ")
+        assert (package / "applications" / target).is_file()

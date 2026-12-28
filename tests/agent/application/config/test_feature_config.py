@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import Mock
 
-from mind import (
+from main import (
     create_javascript_provider,
     create_workspace_coding,
 )

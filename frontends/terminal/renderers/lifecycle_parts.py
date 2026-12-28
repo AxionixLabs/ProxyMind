@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from agent.ports.presentation import TextSpan
 from frontends.terminal.semantic_styles import (

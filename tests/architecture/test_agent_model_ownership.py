@@ -628,7 +628,7 @@ def test_compaction_result_and_runtime_orchestration_have_separate_owners() -> N
 
 
 def test_execution_context_contracts_are_owned_by_agent_application() -> None:
-    """确保 Agent、Turn 和工具调用上下文不再由 mind_app runtime 持有。"""
+    """确保 Agent、Turn 和工具调用上下文不再由旧运行时层持有。"""
     legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "execution.py"
     target_path = PROJECT_ROOT / "agent" / "application" / "turns" / "context.py"
     assert not legacy_path.is_file(), "legacy runtime execution module still exists"

@@ -102,7 +102,7 @@ def _exec_env_snapshot() -> dict:
         "source": "client",
         "captured_at": "2026-08-29T12:00:00Z",
         "environment_id": "local",
-        "cwd": "D:\\PycharmProjects\\ProxyMind",
+        "cwd": "D:\\Projects\\SampleApp",
         "status": "available",
         "status_detail": None,
         "shell": {
@@ -113,7 +113,7 @@ def _exec_env_snapshot() -> dict:
             "source": None,
         },
         "workspace": {
-            "root": "D:\\PycharmProjects\\ProxyMind",
+            "root": "D:\\Projects\\SampleApp",
             "allowed_roots": [],
             "source": "client",
         },

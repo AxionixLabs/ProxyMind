@@ -3,10 +3,12 @@
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { syncProduct } from "./product.js";
 
 const workspaceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.dirname(workspaceRoot);
 const sourceApplications = path.join(repoRoot, "applications");
+const product = syncProduct();
 
 const syncTargets = [
   {
@@ -31,7 +33,7 @@ const syncTargets = [
     name: "darwin",
     required: [
       {
-        source: path.join(sourceApplications, "Mind.app"),
+        source: path.join(sourceApplications, `${product}.app`),
         target: path.join(workspaceRoot, "packages", "mind-darwin", "applications", "Mind.app")
       }
     ],

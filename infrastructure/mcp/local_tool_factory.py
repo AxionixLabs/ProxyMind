@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from agent.application.config.settings import FeatureSettings
 from agent.application.tools.coding import coding_tools

@@ -31,14 +31,15 @@ npm view @craftline/mind-darwin version
 
 ### 升级版本
 
-需要同步的文件：
+修改 `metadata/const.py` 后，在激活仓库虚拟环境的 npm 工作目录执行以下命令。提交同步后的三个包清单，保持包名、命令和包内二进制路径不变。
 
-```text
-packages/mind/package.json
-packages/mind-win32/package.json
-packages/mind-darwin/package.json
-packages/mind/package.json optionalDependencies
+```shell
+npm run sync:product
+npm run check
 ```
+
+`sync:applications` 也会同步元数据。它将当前品牌的 macOS 应用复制到包内固定的
+`applications/Mind.app`。安装后的启动器无需 Python。
 
 ---
 

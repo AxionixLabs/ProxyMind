@@ -54,6 +54,7 @@ Structure/
 website/mind/site/
 website/mind/src/content/docs/generated/
 website/mind/src/generated/
+website/mind/public/favicon.svg
 website/mind/.astro/
 website/mind/node_modules/
 website/mind/test-results/

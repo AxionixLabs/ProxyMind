@@ -7,8 +7,8 @@ import { recoverControlFocus } from "./control-policy.js";
 const root = document.getElementById("awareness");
 const core = root.querySelector(".core");
 const nodes = new Map([...root.querySelectorAll(".thought[data-domain]")].map(node=>[node.dataset.domain,node]));
-const branches = new Map([...root.querySelectorAll(".mind-branch")].map(branch=>[branch.id,branch]));
-const isBlank=target=>!target.closest(".mind-branch,button,input,select,textarea,a,summary,label,dialog");
+const branches = new Map([...root.querySelectorAll(".domain-branch")].map(branch=>[branch.id,branch]));
+const isBlank=target=>!target.closest(".domain-branch,button,input,select,textarea,a,summary,label,dialog");
 const scene = createScene(root,[...nodes.values(),core],isBlank);
 const confirmation = document.getElementById("confirm-dialog");
 
@@ -18,8 +18,8 @@ function render(next,previous=null) {
   if(next.domain)root.dataset.domain=next.domain;
   else delete root.dataset.domain;
   core.setAttribute("aria-expanded",String(next.awake));
-  core.setAttribute("aria-label",next.awake?"Fold Mind":"Awaken Mind");
-  core.title=next.awake?"Fold Mind":"Awaken Mind";
+  core.title=`${next.awake?"Fold":"Awaken"} ${document.title}`;
+  core.setAttribute("aria-label",core.title);
   for(const [id,node] of nodes){
     node.inert=!next.awake;
     node.setAttribute("aria-expanded",String(id===next.domain));

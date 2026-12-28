@@ -1,4 +1,4 @@
-"""通过真实 Mind TUI 和模型操作专用窗口，保存输入结果与原生覆盖层采样。"""
+"""通过真实 TUI 和模型操作专用窗口，保存输入结果与原生覆盖层采样。"""
 
 import argparse
 import asyncio
@@ -15,6 +15,7 @@ from pydantic import (
     TypeAdapter,
 )
 
+from metadata import const
 from tests.infrastructure.sidecars.desktop.test_native_reliability import ControlledWindow
 from tests.pty import (
     PtyKey,
@@ -99,17 +100,17 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
             f"输入完整文本『{text}』，观察并展示最终截图确认。只能使用 computer 或 js_repl 嵌套 computer。"
             "如果用户按 Esc 退出则停止，禁止自动 reset 或重试失败输入。最后报告实际完成的移动次数、计数和文字。"
         )
-        argv = [sys.executable, str(repository / "mind.py"), "-a", "never", "-s", "danger-full-access",
+        argv = [sys.executable, str(repository / "main.py"), "-a", "never", "-s", "danger-full-access",
                 "-c", "features.computer=true", "-c", "features.js_repl=true"]
         with spawn_terminal(
             argv, cwd=repository,
             env={**os.environ, "PYTHONUTF8": "1", "MIND_STATE_HOME": str(state_directory)},
             size=TerminalSize(rows=38, columns=140), failure_artifact_directory=directory / "terminal",
         ) as terminal:
-            await asyncio.to_thread(terminal.wait_for_screen_text, "Mind", 30)
+            await asyncio.to_thread(terminal.wait_for_screen_text, const.APP_DESC, 30)
             terminal.write_user_text(prompt)
             terminal.send_key(PtyKey.ENTER)
-            print(json.dumps({"stage": "submitted", "fixture_pid": process.pid, "mind_pid": terminal.session.pid}), flush=True)
+            print(json.dumps({"stage": "submitted", "fixture_pid": process.pid, "client_pid": terminal.session.pid}), flush=True)
             started = time.monotonic()
             next_report = started
             result = None
@@ -173,7 +174,7 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
                        "completed_moves": moves, "tool_failures": failures,
                        "maximum_visible_overlays": maximum_visible, "interrupted_overlay": interrupted,
                        "hidden_before_exit": all_hidden, "passed": passed,
-                       "scope": "Real model + Mind TUI; overlay sampling does not measure presented frame rate"}
+                       "scope": "Real model + TUI; overlay sampling does not measure presented frame rate"}
             (directory / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
             print(json.dumps(summary, ensure_ascii=True), flush=True)
             assert passed, summary

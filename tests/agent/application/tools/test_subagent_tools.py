@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mind import (
+from main import (
     create_javascript_provider,
     create_workspace_coding,
 )

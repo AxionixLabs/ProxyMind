@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
+import html
 import sys
 from pathlib import Path
 
@@ -24,9 +25,8 @@ def render_page(name: str) -> Response:
 
     content = (
         content
-        .replace("__APP_VERSION__", const.APP_VERSION)
-        .replace("__APP_NAME__", const.APP_NAME)
-        .replace("__APP_DESC__", const.APP_DESC)
+        .replace("__APP_VERSION__", html.escape(const.APP_VERSION))
+        .replace("__APP_DESC__", html.escape(const.APP_DESC))
     )
 
     return Response(content, media_type="text/html; charset=utf-8")

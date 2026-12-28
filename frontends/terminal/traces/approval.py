@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 
@@ -127,7 +127,7 @@ def _approval_approved_parts(
     if decision == "acceptWithExecpolicyAmendment" and amendment:
         parts.extend([
             TextSpan(
-                f" {const.APP_NAME} to always run commands that start with "
+                f" {const.APP_DESC} to always run commands that start with "
             ),
             TextSpan(amendment, APPROVAL_TARGET_STYLE),
         ])
@@ -143,7 +143,7 @@ def _approval_approved_parts(
         scope = "this time"
     verb = "call" if _is_mcp_approval(approval) else "run"
     parts.extend([
-        TextSpan(f" {const.APP_NAME} to {verb} "),
+        TextSpan(f" {const.APP_DESC} to {verb} "),
         TextSpan(summary, APPROVAL_TARGET_STYLE),
         TextSpan(f" {scope}", APPROVAL_EMPHASIS_STYLE),
     ])
@@ -170,7 +170,7 @@ def _approval_denied_parts(
     return render_approval_failure_parts(
         subject="You ",
         outcome="did not approve",
-        relation=f" {const.APP_NAME} to {verb} ",
+        relation=f" {const.APP_DESC} to {verb} ",
         target=summary,
     )
 

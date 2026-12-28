@@ -26,7 +26,7 @@ from agent.domain.policies import preset_permissions
 async def test_permissions_menu_uses_primary_selection_contract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(permissions_feature.sys, "platform", "win32")
+    monkeypatch.setattr(permissions_feature, "sys", SimpleNamespace(platform="win32"))
     runtime = SimpleNamespace(
         select_menu=AsyncMock(return_value="ask-for-approval"),
     )
@@ -68,7 +68,7 @@ async def test_permissions_menu_uses_primary_selection_contract(
 async def test_permissions_menu_hides_read_only_on_non_windows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(permissions_feature.sys, "platform", "linux")
+    monkeypatch.setattr(permissions_feature, "sys", SimpleNamespace(platform="linux"))
     runtime = SimpleNamespace(
         select_menu=AsyncMock(return_value="ask-for-approval"),
     )
@@ -96,7 +96,7 @@ async def test_permissions_menu_hides_read_only_on_non_windows(
 async def test_permissions_menu_applies_non_full_modes_without_confirmation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(permissions_feature.sys, "platform", "win32")
+    monkeypatch.setattr(permissions_feature, "sys", SimpleNamespace(platform="win32"))
     runtime = TuiRuntime()
     task = asyncio.create_task(
         choose_permissions_mode(runtime, preset_permissions("read-only")),
@@ -115,7 +115,7 @@ async def test_permissions_menu_applies_non_full_modes_without_confirmation(
 async def test_full_access_opens_confirmation_child_and_applies_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(permissions_feature.sys, "platform", "win32")
+    monkeypatch.setattr(permissions_feature, "sys", SimpleNamespace(platform="win32"))
     runtime = TuiRuntime()
     task = asyncio.create_task(
         choose_permissions_mode(runtime, preset_permissions("read-only")),
@@ -155,7 +155,7 @@ async def test_full_access_opens_confirmation_child_and_applies_mode(
 async def test_permissions_confirmation_escape_returns_to_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(permissions_feature.sys, "platform", "win32")
+    monkeypatch.setattr(permissions_feature, "sys", SimpleNamespace(platform="win32"))
     runtime = TuiRuntime()
     task = asyncio.create_task(
         choose_permissions_mode(runtime, preset_permissions("read-only")),

@@ -1,7 +1,7 @@
 {
   "name": "@craftline/workspace",
   "private": true,
-  "description": "Craftline Mind npm workspace.",
+  "description": "CLI distribution workspace.",
   "type": "module",
   "workspaces": [
     "packages/mind",
@@ -10,8 +10,9 @@
   ],
   "scripts": {
     "sync:applications": "node ./scripts/sync-applications.js",
-    "check": "npm run check:mind",
-    "check:mind": "node --check ./packages/mind/bin/mind.js && node --check ./packages/mind/lib/paths.js && node --check ./packages/mind/lib/update.js && node --check ./packages/mind/lib/update-worker.js && node --check ./packages/mind/lib/version.js",
+    "sync:product": "node ./scripts/product.js",
+    "check": "node ./scripts/product.js --check && npm run check:mind && node ./packages/mind/lib/update-worker.js",
+    "check:mind": "node --check ./packages/mind/bin/cli.js && node --check ./packages/mind/lib/paths.js && node --check ./packages/mind/lib/update.js && node --check ./packages/mind/lib/update-worker.js && node --check ./packages/mind/lib/version.js",
     "dry:mind": "npm run check:mind && npm publish -w @craftline/mind --dry-run --access public",
     "dry:win32": "npm publish -w @craftline/mind-win32 --dry-run --access public",
     "dry:darwin": "npm publish -w @craftline/mind-darwin --dry-run --access public"

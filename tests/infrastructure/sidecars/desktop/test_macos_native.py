@@ -236,7 +236,7 @@ async def test_macos_real_bundle_download_install_and_launch(macos_executable: P
     body = (release / metadata["filename"]).read_bytes()
     assert hashlib.sha256(body).hexdigest() == metadata["hash"]
     manifest = RuntimeManifest.model_validate({
-        "host": "Mind", "service": "cua", "station": "darwin", "arch": "arm64", "channel": "stable",
+        "host": "sample-client", "service": "cua", "station": "darwin", "arch": "arm64", "channel": "stable",
         "version": metadata["version"], "build": "native", "published_at": "2026-11-06", "notes": "native",
         "package": {"filename": metadata["filename"], "size": len(body), "hash": metadata["hash"],
                     "updated_at": "2026-11-06", "url": "https://downloads.test/native.zip"},

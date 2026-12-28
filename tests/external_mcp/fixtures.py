@@ -228,6 +228,6 @@ def client_arguments(path: Path, *, repository: Path) -> tuple[str, ...]:
     inline = tomlkit.inline_table()
     inline.update(servers)
     return (
-        sys.executable, str(repository / "mind.py"),
+        sys.executable, str(repository / "main.py"),
         "-c", "mcp_servers=" + inline.as_string(),
     )

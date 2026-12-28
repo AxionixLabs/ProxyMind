@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import typing
 from dataclasses import dataclass
@@ -11,6 +11,7 @@ from prompt_toolkit.completion import (
 )
 
 from infrastructure.skills import SkillSpec
+from metadata import const
 from .files import (
     FileSearchManager,
     file_completions
@@ -185,7 +186,7 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
         stream_policy="interactive_panel",
     ),
     TuiCommandSpec(
-        "web", "/web", "Open Mind Web; /web connect shows connection details",
+        "web", "/web", f"Open {const.APP_DESC} Web; /web connect shows connection details",
         subcommands=("connect",),
         stream_policy="local_snapshot",
     ),

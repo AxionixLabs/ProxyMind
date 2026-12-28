@@ -10,6 +10,7 @@ from infrastructure.config.paths import (
     is_packaged_executable,
     resolve_application_layout,
 )
+from metadata import const
 
 
 def test_config_and_state_home_share_default_directory(tmp_path) -> None:
@@ -60,8 +61,8 @@ def test_packaged_executable_is_judged_by_path_name(tmp_path) -> None:
     assert is_packaged_executable(tmp_path / "python") is False
 
 
-def test_source_layout_uses_mind_py_directory(tmp_path) -> None:
-    entry = tmp_path / "mind.py"
+def test_source_layout_uses_entry_directory(tmp_path) -> None:
+    entry = tmp_path / "main.py"
 
     layout = resolve_application_layout(
         entry_file=entry,
@@ -100,14 +101,14 @@ def test_macos_packaged_layout_uses_bundle_macos_directory(tmp_path) -> None:
     executable = (
         tmp_path
         / "applications"
-        / "Mind.app"
+        / "Sample.app"
         / "Contents"
         / "MacOS"
         / "mind"
     )
 
     layout = resolve_application_layout(
-        argv0="Mind",
+        argv0=const.APP_NAME.title(),
         executable=executable,
         platform="darwin",
     )

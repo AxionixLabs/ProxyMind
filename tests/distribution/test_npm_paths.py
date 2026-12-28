@@ -30,7 +30,7 @@ def test_npm_update_state_uses_state_home(
     }
     script = """
 const paths = await import(process.argv[1]);
-console.log(JSON.stringify([paths.mindStateHome(), paths.versionPath()]));
+console.log(JSON.stringify([paths.stateHome(), paths.versionPath()]));
 """
 
     result = subprocess.run(

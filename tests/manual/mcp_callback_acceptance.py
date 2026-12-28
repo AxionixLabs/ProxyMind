@@ -45,7 +45,7 @@ def terminal_state() -> str:
 def child(timeout: float) -> None:
     """运行生产 CLI 路由和组合工厂，记录退出码后验证普通回显输入仍可使用。"""
     from frontends.cli.entry import run
-    from mind import create_mcp_oauth_service
+    from main import create_mcp_oauth_service
 
     before = terminal_state()
     code = run(arguments=["mcp", "login", "acceptance", "--manual", "--timeout-sec", str(timeout)], mcp_oauth_factory=create_mcp_oauth_service)
@@ -80,7 +80,7 @@ def run_case(directory: Path, scenario: str, repository: Path) -> dict[str, str 
     def cli(action: str) -> subprocess.CompletedProcess[str]:
         """调用独立源码进程，输出只在内存中供状态校验。"""
         return subprocess.run(
-            [sys.executable, str(repository / "mind.py"), "mcp", action, "acceptance", *( ["--json"] if action == "get" else [])],
+            [sys.executable, str(repository / "main.py"), "mcp", action, "acceptance", *( ["--json"] if action == "get" else [])],
             cwd=root, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=20,
         )
 
@@ -172,7 +172,7 @@ def main() -> None:
     if args.directory is None:
         parser.error("--directory is required")
     repository = args.repository.resolve()
-    if not (repository / "mind.py").is_file():
+    if not (repository / "main.py").is_file():
         parser.error("--repository must be the source repository root")
     directory = args.directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)

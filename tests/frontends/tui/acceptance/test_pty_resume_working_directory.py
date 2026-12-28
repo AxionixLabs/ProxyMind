@@ -120,7 +120,7 @@ def resume_fixture(tmp_path, repository_root):
         writer.open()
         writer.append("message.created", actor="assistant", payload={"content": f"HISTORY_{directory.name}"})
         writer.close()
-    return ResumeFixture(tmp_path, launch, history, repository_root / "mind.py", config, store, sessions[1], sessions[0])
+    return ResumeFixture(tmp_path, launch, history, repository_root / "main.py", config, store, sessions[1], sessions[0])
 
 
 def _verify_execution_directory(terminal: TerminalHarness, expected: Path, marker: str) -> None:

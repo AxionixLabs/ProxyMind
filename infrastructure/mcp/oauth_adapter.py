@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import secrets
 import time
@@ -268,7 +268,7 @@ class McpOAuthAdapter:
         if endpoint is None:
             raise McpOAuthError("registration_failed")
         metadata = OAuthClientMetadata(
-            redirect_uris=[AnyUrl(redirect_uri)], client_name=const.APP_DESC,
+            redirect_uris=[AnyUrl(redirect_uri)], client_name=const.SERVICE_NAME,
             token_endpoint_auth_method="none",
             scope=" ".join(discovery.scopes) if discovery.scopes else None,
         )

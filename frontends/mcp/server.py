@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import contextlib
@@ -553,7 +553,7 @@ def create_mcp_server(
             await runtime.close()
 
     server: FastMCP[McpServerRuntime] = FastMCP(
-        name=const.APP_DESC,
+        name=const.SERVICE_NAME,
         instructions=(
             f"Use agent_execute to run {const.APP_DESC} agent tasks in the configured "
             "workspace. Calls are serialized; pass a returned session_id to "

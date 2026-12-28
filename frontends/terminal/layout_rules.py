@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 COMPACT_RULE_PADDING = 3
 COMPACT_RULE_MIN_INNER_WIDTH = 36

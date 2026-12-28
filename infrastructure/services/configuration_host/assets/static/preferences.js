@@ -338,7 +338,7 @@ function applyPref(data, preserveTools = false) {
   const active = (data.providers || []).find(provider => provider.active);
   surface.dataset.modelState = active?.ready ? "ready" : active ? "incomplete" : "empty";
   if (surface.dataset.activeProvider !== (active?.id || "")) surface.dataset.activeProvider = active?.id || "";
-  byId("active-model").textContent = active?.model || active?.name || "Mind";
+  byId("active-model").textContent = active?.model || active?.name || document.title;
   const hostedTools = hostedToolsConfig(data);
 
   if (!preserveDraft) {

@@ -1,6 +1,6 @@
-# Mind
+# `mind`
 
-Mind npm command launcher.
+Command line launcher for the desktop client.
 
 Install with:
 

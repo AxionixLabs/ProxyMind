@@ -1,4 +1,4 @@
-"""使用本机 Mind 配置验证真实审批故障和后续 Turn 执行门。"""
+"""使用本机配置验证真实审批故障和后续 Turn 执行门。"""
 
 import argparse
 import asyncio
@@ -359,7 +359,7 @@ async def _load_config(args: argparse.Namespace) -> LiveApprovalConfig:
     await preferences.load_pref()
     domain = await ServiceConfig(session).load_domain()
     if not domain:
-        raise ValueError("service.domain is missing from the active Mind config")
+        raise ValueError("service.domain is missing from the active config")
 
     raw_config = preferences.to_config()
     primary = raw_config.get("primary")
@@ -378,7 +378,7 @@ async def _load_config(args: argparse.Namespace) -> LiveApprovalConfig:
 
     frozen_config = freeze_json(raw_config, field_name="preferences")
     if not isinstance(frozen_config, Mapping):
-        raise TypeError("active Mind preferences must be an object")
+        raise TypeError("active preferences must be an object")
     pref_config = thaw_object(frozen_config, field_name="preferences")
     service_endpoints.configure(domain)
     return LiveApprovalConfig(

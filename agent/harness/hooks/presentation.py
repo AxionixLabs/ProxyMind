@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from agent.application.hooks.models import HookRunSummary
 from agent.application.views.builders.hooks import build_hook_run_view

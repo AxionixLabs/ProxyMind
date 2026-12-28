@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 
-function mindStateHome() {
+function stateHome() {
   return path.resolve(
     process.env.MIND_STATE_HOME ||
     process.env.MIND_HOME ||
@@ -10,10 +10,10 @@ function mindStateHome() {
 }
 
 function versionPath() {
-  return path.join(mindStateHome(), "version.json");
+  return path.join(stateHome(), "version.json");
 }
 
 export {
-  mindStateHome,
+  stateHome,
   versionPath
 };

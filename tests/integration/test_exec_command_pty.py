@@ -29,7 +29,7 @@ from infrastructure.platform.process_sessions import ProcessSessionManager
 from infrastructure.platform.process_sessions import ProcessSessionSpec
 from infrastructure.platform.pty import LocalInteractiveProcessCapability
 from infrastructure.workspace.commands.process import ProcessCommandExecutor
-from mind import create_workspace_coding
+from main import create_workspace_coding
 pytestmark = pytest.mark.pty_acceptance
 
 
@@ -99,8 +99,8 @@ def _python_command(script: Path) -> tuple[str, str]:
 def _sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
     """返回当前平台的真实 sandbox 布局，产物缺失时跳过。"""
     layout = resolve_application_layout(
-        entry_file=repository_root / "mind.py",
-        argv0="mind.py",
+        entry_file=repository_root / "main.py",
+        argv0="main.py",
         platform=sys.platform,
     )
     platform_directory = "windows" if os.name == "nt" else "macos"

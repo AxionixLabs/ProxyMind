@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 from agent.domain.execution_policy.decision import Decision
 from agent.domain.execution_policy.policy import (

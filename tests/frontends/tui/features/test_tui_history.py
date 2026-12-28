@@ -63,7 +63,7 @@ async def test_history_session_builds_resume_request_and_maps_row() -> None:
         "cid": "cid_test_12345678",
         "sid": "sid_test_1_abcdef",
         "title": "explain the current architecture",
-        "workspace": r"D:\PycharmProjects\ProxyMind",
+        "workspace": r"D:\Projects\SampleApp",
         "source": "tui",
         "branch": "feature/resume",
         "status": "archived",
@@ -80,7 +80,7 @@ async def test_history_session_builds_resume_request_and_maps_row() -> None:
     selected = await history.choose_history_session(
         Runtime(),
         [record],
-        filter_workspace=r"D:\PycharmProjects\ProxyMind",
+        filter_workspace=r"D:\Projects\SampleApp",
     )
 
     assert selected is record
@@ -88,13 +88,13 @@ async def test_history_session_builds_resume_request_and_maps_row() -> None:
     assert request.rows[0].cid == record["cid"]
     assert request.rows[0].sid == record["sid"]
     assert request.rows[0].title == record["title"]
-    assert request.rows[0].workspace == "d:/PycharmProjects/ProxyMind"
+    assert request.rows[0].workspace == "d:/Projects/SampleApp"
     assert request.rows[0].source == "tui"
     assert request.rows[0].created_at_ms == 1
     assert request.rows[0].updated_at_ms == 1
     assert request.rows[0].branch == "feature/resume"
     assert request.rows[0].status is ResumeSessionStatus.ARCHIVED
-    assert request.filter_workspace == "d:/PycharmProjects/ProxyMind"
+    assert request.filter_workspace == "d:/Projects/SampleApp"
     assert request.initial_filter is ResumeFilterMode.CWD
     assert request.initial_sort is ResumeSortKey.UPDATED
     assert request.initial_density is ResumeDensity.DENSE
@@ -135,7 +135,7 @@ async def test_history_all_workspaces_starts_with_all_filter() -> None:
             return None
 
     await history.choose_history_session(
-        Runtime(), [], filter_workspace=r"D:\Projects\ProxyMind", show_workspace=True,
+        Runtime(), [], filter_workspace=r"D:\Projects\SampleApp", show_workspace=True,
     )
     assert requests[0].initial_filter is ResumeFilterMode.ALL
     assert requests[0].filter_workspace is not None

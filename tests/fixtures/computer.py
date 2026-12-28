@@ -36,7 +36,7 @@ from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
 from infrastructure.platform.images import FileImageReader
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
-from mind import (
+from main import (
     create_javascript_provider,
     create_workspace_coding,
 )

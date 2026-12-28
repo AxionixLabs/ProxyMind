@@ -10,6 +10,7 @@ import pytest
 from agent.protocol.json_value import ThawedJsonValue
 from agent.protocol.json_value import freeze_json
 from agent.protocol.json_value import thaw_object
+from metadata import const
 from tests.pty import PtyKey
 from tests.pty import TerminalEnvironment
 from tests.pty import TerminalHarness
@@ -406,7 +407,7 @@ def test_real_tui_color_matrix_preserves_screen_and_business_facts(
             footer = terminal.wait_for_screen_text("color-workspace")
             row = next(index for index, line in enumerate(footer.visible_lines) if "color-model" in line)
             cells = [terminal.screen.cell(row, footer.visible_lines[row].index(label))
-                     for label in ("Mind", "color-model", "full access", "color-workspace", "·")]
+                     for label in (const.APP_DESC, "color-model", "full access", "color-workspace", "·")]
             assert cells[0].bold
             assert all(cell.background == "default" for cell in cells)
             if expected_level in {"truecolor", "ansi256"}:

@@ -10,7 +10,7 @@ from infrastructure.platform.sandbox import SandboxClient
 from infrastructure.platform.sandbox import SandboxProtocolError
 from infrastructure.platform.sandbox import sandbox_executable_path
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
-from mind import create_workspace_coding
+from main import create_workspace_coding
 
 
 pytestmark = pytest.mark.runtime_p0
@@ -21,8 +21,8 @@ def _windows_sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
     if os.name != "nt":
         pytest.skip("Windows Sidecar integration requires Windows")
     layout = resolve_application_layout(
-        entry_file=repository_root / "mind.py",
-        argv0="mind.py",
+        entry_file=repository_root / "main.py",
+        argv0="main.py",
         platform="win32",
     )
     sidecar = (

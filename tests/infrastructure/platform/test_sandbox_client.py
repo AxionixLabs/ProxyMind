@@ -36,8 +36,8 @@ from infrastructure.platform.process_sessions import (
     ProcessSessionManager,
     ProcessSessionSpec,
 )
-from mind import create_workspace_coding
-from mind import create_workspace_runtime
+from main import create_workspace_coding
+from main import create_workspace_runtime
 
 
 class _FakeSidecarReader:
@@ -380,7 +380,7 @@ def test_source_windows_sidecar_path_is_platform_specific(tmp_path) -> None:
     layout = ApplicationLayout(
         mode="source",
         platform="win32",
-        executable=tmp_path / "mind.py",
+        executable=tmp_path / "main.py",
         root=tmp_path,
         supports=tmp_path / "schematic" / "supports" / "windows",
     )
@@ -491,11 +491,11 @@ def test_native_coding_reuses_application_layout_for_sandbox_paths(tmp_path) -> 
     layout = ApplicationLayout(
         mode="packaged",
         platform="darwin",
-        executable=tmp_path / "Mind.app" / "Contents" / "MacOS" / "mind",
-        root=tmp_path / "Mind.app" / "Contents" / "MacOS",
+        executable=tmp_path / "Sample.app" / "Contents" / "MacOS" / "mind",
+        root=tmp_path / "Sample.app" / "Contents" / "MacOS",
         supports=(
             tmp_path
-            / "Mind.app"
+            / "Sample.app"
             / "Contents"
             / "MacOS"
             / "schematic"
@@ -562,8 +562,8 @@ def test_composition_resolves_source_sandbox_layout_when_omitted(
         network_access="enabled",
     )
     layout = resolve_application_layout(
-        entry_file=repository_root / "mind.py",
-        argv0="mind.py",
+        entry_file=repository_root / "main.py",
+        argv0="main.py",
     )
     expected = sandbox_executable_path(layout)
     try:
@@ -883,7 +883,7 @@ async def test_sandbox_spawn_failure_uses_shared_tool_mapping(
     layout = ApplicationLayout(
         mode="source",
         platform="win32",
-        executable=tmp_path / "mind.py",
+        executable=tmp_path / "main.py",
         root=tmp_path,
         supports=tmp_path / "schematic" / "supports" / "windows",
     )
@@ -932,7 +932,7 @@ async def test_unknown_execution_error_is_not_sandbox_unavailable(
     layout = ApplicationLayout(
         mode="source",
         platform="win32",
-        executable=tmp_path / "mind.py",
+        executable=tmp_path / "main.py",
         root=tmp_path,
         supports=tmp_path / "schematic" / "supports" / "windows",
     )
@@ -1396,7 +1396,7 @@ async def test_unknown_outcome_is_fail_closed_for_both_command_entries(
     layout = ApplicationLayout(
         mode="source",
         platform="win32",
-        executable=tmp_path / "mind.py",
+        executable=tmp_path / "main.py",
         root=tmp_path,
         supports=tmp_path / "schematic" / "supports" / "windows",
     )

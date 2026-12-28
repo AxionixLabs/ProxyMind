@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import base64
@@ -1152,11 +1152,11 @@ class SandboxClient(object):
             self._ready.add_done_callback(self._consume_future_exception)
             self._stderr_task = asyncio.create_task(
                 self._read_sidecar_stderr(process, self._stderr_tail),
-                name=f"mind sandbox sidecar stderr g{generation}",
+                name=f"sandbox sidecar stderr g{generation}",
             )
             self._reader_task = asyncio.create_task(
                 self._read_events(process, generation, self._stderr_tail),
-                name=f"mind sandbox sidecar events g{generation}",
+                name=f"sandbox sidecar events g{generation}",
             )
             try:
                 await asyncio.wait_for(

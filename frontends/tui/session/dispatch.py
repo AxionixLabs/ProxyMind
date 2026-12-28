@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Mind™ ====
+# Notes: ==== Runtime ====
 
 import asyncio
 import enum
@@ -28,6 +28,7 @@ from infrastructure.config.store import ConfigStoreError
 from infrastructure.platform.file_assist import FileAssist
 from infrastructure.platform.git_review import WorkspaceReviewGitService
 from infrastructure.services.runtime_setup import service_runtime_asset_missing
+from metadata import const
 from protocol.schema.identifiers import (
     new_request_id,
     normalize_request_id,
@@ -937,7 +938,7 @@ class TuiCommandDispatcher(object):
                 raise ValueError("invalid web address")
             await FileAssist.open_url(url)
         except Exception as failure:
-            self._present(failure_text_block(f"Failed to open Mind Web: {failure}"))
+            self._present(failure_text_block(f"Failed to open {const.APP_DESC} Web: {failure}"))
         else:
             self._present(info_text_block(
                 f"Opened {url} in your browser.",

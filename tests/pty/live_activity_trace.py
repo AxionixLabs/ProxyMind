@@ -1,4 +1,4 @@
-"""在真实 mind.py 会话中记录 renderer 提交，不替换模型、审批或工具。"""
+"""在真实 main.py 会话中记录 renderer 提交，不替换模型、审批或工具。"""
 
 import argparse
 import asyncio
@@ -55,7 +55,7 @@ def main() -> None:
                     and not delayed
                     and response.request.url.path == "/v1/turns/attach"
                 ):
-                    delayed.add("mind-attach")
+                    delayed.add("attach")
                     await asyncio.sleep(options.replay_delay)
                 yield line
                 if (
@@ -71,7 +71,7 @@ def main() -> None:
                     or event.get("type") != options.disconnect_event
                 ):
                     continue
-                disconnected.add("mind-chat")
+                disconnected.add("turn")
                 await asyncio.sleep(options.disconnect_delay)
                 await response.aclose()
                 trace.write(json.dumps({

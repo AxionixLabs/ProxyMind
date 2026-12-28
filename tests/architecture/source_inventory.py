@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 NON_REPOSITORY_DIRECTORY_NAMES = frozenset({
+    ".cache",
     ".git",
     ".mypy_cache",
     ".nox",
@@ -21,6 +22,7 @@ NON_REPOSITORY_DIRECTORY_NAMES = frozenset({
     "dist",
     "env",
     "htmlcov",
+    "node_modules",
     "pip-wheel-metadata",
     "venv",
 })

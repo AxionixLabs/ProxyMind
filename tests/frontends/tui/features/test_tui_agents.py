@@ -321,7 +321,7 @@ def test_agent_snapshot_block_shows_recent_shell_activity(tmp_path) -> None:
         payload={
             "call_id": "call_1",
             "name": "shell_command",
-            "arguments": {"command": "rg -n auth mind_app"},
+            "arguments": {"command": "rg -n auth src"},
         },
     )
     writer.append(
@@ -349,7 +349,7 @@ def test_agent_snapshot_block_shows_recent_shell_activity(tmp_path) -> None:
         "/agent\n\n"
         "Sub-agents\n\n"
         "  • /root/review · running · turns=1 queued=0\n"
-        "    ↳ $ rg -n auth mind_app"
+        "    ↳ $ rg -n auth src"
     )
     assert "      $ rg --files -g '!venv/**' -g '!.git/**' | Select-Object -First 200" in text
     assert ("bold", "Sub-agents") in block.fragments
@@ -357,7 +357,7 @@ def test_agent_snapshot_block_shows_recent_shell_activity(tmp_path) -> None:
     assert ("class:terminal.accent", "/root/review") in block.fragments
     assert ("dim", "    ↳ ") in block.fragments
     assert ("dim", "      ") in block.fragments
-    assert ("dim", "$ rg -n auth mind_app") in block.fragments
+    assert ("dim", "$ rg -n auth src") in block.fragments
 
 
 def test_agent_snapshot_block_is_visible_while_assistant_is_streaming() -> None:

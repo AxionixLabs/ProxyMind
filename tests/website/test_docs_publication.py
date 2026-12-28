@@ -21,7 +21,7 @@ def publication(tmp_path: Path) -> tuple[Path, Path, list[sync_docs.DocEntry]]:
     (source_root / "docs").mkdir(parents=True)
     (source_root / "metadata").mkdir()
     (source_root / "metadata" / "const.py").write_text(
-        'APP_DESC = "Mind"\nAPP_CN = "代理思维"\nAPP_YEAR = "2026"\n', encoding="utf-8",
+        'APP_DESC = "Sample"\nAPP_CN = "示例客户端"\nAPP_YEAR = "2026"\n', encoding="utf-8",
     )
     site_root.mkdir()
     (source_root / "docs" / "README.md").write_text("# Index\n", encoding="utf-8")

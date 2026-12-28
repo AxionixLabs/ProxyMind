@@ -1,4 +1,8 @@
-# ProxyMind 测试
+# 客户端测试
+
+从仓库根目录运行 `python -m pytest`。仓库使用 importlib 导入测试，避免 `tests/pty`
+覆盖 Python 标准库的同名模块。验证品牌变更时，`tests/distribution/test_product_identity.py`
+在隔离目录使用临时名称，检查源码入口、CLI、协议身份、安装器和平台包。
 
 测试集使用 pytest 作为执行内核，目录按 `ARCHITECTURE.md` 中的稳定责任所有者组织，marker
 只表达跨目录的风险门禁或环境要求。本文是测试归属、测试设施和执行方式的唯一长期说明。
@@ -112,7 +116,7 @@ python -m pytest tests/test_package_architecture.py tests/architecture -q
 此项只验收本地存储，不连接真实 OAuth 账户，也不代替浏览器登录和工具调用验收。
 
 源码使用 `python -m tests.manual.mcp_oauth_entry --report <STATE_ROOT>/reports/<NAME>.json
---command <ABSOLUTE_PYTHON> <ABSOLUTE_MIND_PY>` 检查。该脚本从隔离目录调用指定入口，
+--command <ABSOLUTE_PYTHON> <ABSOLUTE_MAIN_PY>` 检查。该脚本从隔离目录调用指定入口，
 验证真实凭据库恢复、过期状态和 logout，并清理合成凭据；报告不保存原始终端输出。
 未来验证安装入口时显式选择 `--entry-kind installed`；完整步骤与真实账户记录模板见
 `docs/mcp-oauth-acceptance.md`。

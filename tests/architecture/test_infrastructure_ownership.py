@@ -56,7 +56,7 @@ def test_retired_packages_have_no_production_imports() -> None:
 
 
 def test_migrated_configuration_modules_have_no_legacy_sources_or_imports() -> None:
-    """确保已迁移的配置职责不会回到 mind_core 旧路径。"""
+    """确保已迁移的配置职责不会回到旧基础包。"""
     legacy_paths = (
         PROJECT_ROOT / "mind_core" / "agent_config.py",
         PROJECT_ROOT / "mind_core" / "feature_config.py",
@@ -97,7 +97,7 @@ def test_migrated_configuration_modules_have_no_legacy_sources_or_imports() -> N
 
 
 def test_skills_resources_have_no_legacy_package_or_imports() -> None:
-    """确保技能资源发现不回到 mind_core。"""
+    """确保技能资源发现不回到旧基础包。"""
     legacy_root = PROJECT_ROOT / "mind_core" / "skills"
     assert not legacy_root.exists(), "legacy skills package still exists"
 
@@ -166,7 +166,7 @@ def test_permission_policy_has_no_legacy_source_or_imports() -> None:
 
 
 def test_hook_modules_have_no_legacy_sources_or_imports() -> None:
-    """确保 Hook domain 和发现基础设施不回到 mind_core。"""
+    """确保 Hook domain 和发现基础设施不回到旧基础包。"""
     legacy_paths = (
         PROJECT_ROOT / "mind_core" / "hooks.py",
         PROJECT_ROOT / "mind_core" / "hook_trust.py",
@@ -205,7 +205,7 @@ def test_hook_modules_have_no_legacy_sources_or_imports() -> None:
 
 
 def test_service_config_has_no_legacy_source_or_imports() -> None:
-    """确保服务域名配置不反向依赖 mind_core。"""
+    """确保服务域名配置不反向依赖旧基础包。"""
     legacy_path = PROJECT_ROOT / "mind_core" / "service_config.py"
     assert not legacy_path.exists(), "legacy service config source still exists"
 
@@ -228,7 +228,7 @@ def test_service_config_has_no_legacy_source_or_imports() -> None:
 
 
 def test_preference_projection_has_no_legacy_source_or_imports() -> None:
-    """确保偏好投影和状态不回到 mind_core。"""
+    """确保偏好投影和状态不回到旧基础包。"""
     legacy_path = PROJECT_ROOT / "mind_core" / "preference.py"
     assert not legacy_path.exists(), "legacy preference source still exists"
 
@@ -812,7 +812,7 @@ def test_tool_runtime_is_composed_at_process_root() -> None:
         "\n".join(reverse_imports)
     )
 
-    composition = (PROJECT_ROOT / "mind.py").read_text(encoding="utf-8-sig")
+    composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
     host = (PROJECT_ROOT / "composition.py").read_text(encoding="utf-8-sig")
     resources = (
         PROJECT_ROOT / "agent" / "harness" / "execution" / "resources.py"
@@ -972,7 +972,7 @@ def test_workspace_coding_has_infrastructure_ownership() -> None:
     assert "class WorkspaceCoding(" in source
     assert "class NativeCoding(" not in source
 
-    composition = (PROJECT_ROOT / "mind.py").read_text(encoding="utf-8-sig")
+    composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
     assert "from infrastructure.workspace.runtime import WorkspaceCoding" in composition
     assert "from mind_app.native_coding" not in composition
 
@@ -1082,7 +1082,7 @@ def test_process_execution_substrate_has_platform_ownership() -> None:
         for node in ast.walk(workspace_runtime_tree)
     )
 
-    composition_path = PROJECT_ROOT / "mind.py"
+    composition_path = PROJECT_ROOT / "main.py"
     composition_source = composition_path.read_text(encoding="utf-8-sig")
     assert "SandboxClient(" in composition_source
     assert "ProcessSessionManager(" in composition_source
@@ -1155,7 +1155,7 @@ def test_javascript_sidecar_has_explicit_adapter_ownership() -> None:
     workspace_port = (
         PROJECT_ROOT / "agent" / "ports" / "workspace.py"
     ).read_text(encoding="utf-8-sig")
-    composition = (PROJECT_ROOT / "mind.py").read_text(encoding="utf-8-sig")
+    composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
     host = (PROJECT_ROOT / "composition.py").read_text(encoding="utf-8-sig")
 
     assert "JavaScriptSidecarProvider" not in workspace
