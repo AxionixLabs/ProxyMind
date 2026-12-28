@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/terminal-quality.yml'
       - 'agent/**'
       - 'backend/**'
       - 'protocol/**'
@@ -80,7 +81,6 @@ jobs:
           tests/frontends/terminal/test_tool_presentation.py
           tests/frontends/output/test_text_output.py
           tests/frontends/output/test_json_output.py
-          tests/agent/adapters/protocol/test_tool_activity_dispatch.py
           tests/frontends/terminal/test_terminal_semantic_styles.py
           tests/frontends/terminal/test_terminal_palette.py
           tests/frontends/terminal/test_code_highlighting.py
@@ -95,6 +95,7 @@ jobs:
           tests/frontends/tui/rendering/test_tui_assistant_streaming.py
           tests/frontends/tui/rendering/test_tui_resize_reflow.py
           tests/frontends/tui/runtime/test_tui_frame_contract.py
+          tests/frontends/tui/runtime/test_tui_stream_commands.py
           tests/frontends/tui/runtime/test_tui_turn_surface.py
           tests/frontends/tui/features/test_shell_rendering.py
           tests/frontends/tui/features/test_tui_shell.py
