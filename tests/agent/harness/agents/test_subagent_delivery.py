@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
 from agent.application.turns.context import AgentContext, TurnContext
-from agent.adapters.agents import messages as delivery_module
 from agent.harness.agents.delivery import (
     AgentActiveTurn,
 )
@@ -16,10 +16,6 @@ from agent.ports.agent_messages import (
 )
 from agent.stores.agents.mailbox import AgentMailboxStore
 from agent.domain.policies import preset_permissions
-from protocol.client.turn_control import (
-    TurnControlRequestError,
-    TurnControlResponse,
-)
 from protocol.schema.stream_events import (
     MarkerEvent,
     TurnCompletedEvent,
@@ -211,121 +207,18 @@ async def test_active_turn_refuses_unready_settled_and_closed_delivery() -> None
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("status", "receipt_status"),
-    [
-        ("accepted", "accepted"),
-        ("duplicate", "duplicate"),
-        ("turn_not_active", None),
-        ("turn_not_steerable", None),
-        ("turn_mismatch", None),
-    ],
-)
-async def test_steering_delivery_maps_remote_status(
-    monkeypatch,
-    status,
-    receipt_status,
-) -> None:
-    async def request(**kwargs):
-        return TurnControlResponse(
-            status=status,
-            request_id=kwargs["request_id"],
-            turn_id=kwargs["turn_id"],
-            client_message_id=kwargs["turn_input"].client_message_id,
-        )
-
-    monkeypatch.setattr(delivery_module, "steer_turn", request)
-    event = _message()
-    context = _context()
-    turn_input = _turn_input(event)
-
-    receipt = await SteeringMessageDelivery().deliver(
-        context,
-        turn_input,
-    )
-
-    assert (receipt.status if receipt is not None else None) == receipt_status
-    if receipt is not None:
-        assert receipt.turn_id == context.turn_id
-        assert receipt.client_message_id == event.event_id
-
-
-@pytest.mark.anyio
-async def test_steering_delivery_retries_request_errors(monkeypatch) -> None:
-    calls = []
-
-    async def fail(**_kwargs):
-        calls.append(True)
-        raise TurnControlRequestError("offline", retryable=True)
-
-    monkeypatch.setattr(delivery_module, "steer_turn", fail)
-    event = _message()
-
-    assert await SteeringMessageDelivery().deliver(
-        _context(),
-        _turn_input(event),
-    ) is None
-    assert len(calls) == 2
-
-
-@pytest.mark.anyio
-async def test_steering_delivery_does_not_retry_deterministic_errors(
-    monkeypatch,
-) -> None:
-    calls = []
-
-    async def fail(**_kwargs):
-        calls.append(True)
-        raise TurnControlRequestError(
-            "turn is no longer active",
-            status_code=409,
-            code="turn_not_active",
-        )
-
-    monkeypatch.setattr(delivery_module, "steer_turn", fail)
-    event = _message()
-
-    assert await SteeringMessageDelivery().deliver(
-        _context(),
-        _turn_input(event),
-    ) is None
-    assert len(calls) == 1
-
-
-@pytest.mark.anyio
-async def test_steering_delivery_recovers_ambiguous_acceptance_as_duplicate(
-    monkeypatch,
-) -> None:
-    calls = []
-
-    async def request(**kwargs):
-        calls.append((
-            kwargs["turn_input"].client_message_id,
-            kwargs["request_id"],
-        ))
-        if len(calls) == 1:
-            raise TurnControlRequestError(
-                "response lost after acceptance",
-                retryable=True,
-            )
-        return TurnControlResponse(
-            status="duplicate",
-            request_id=kwargs["request_id"],
-            turn_id=kwargs["turn_id"],
-            client_message_id=kwargs["turn_input"].client_message_id,
-        )
-
-    monkeypatch.setattr(delivery_module, "steer_turn", request)
-    event = _message()
-    receipt = await SteeringMessageDelivery().deliver(
-        _context(),
-        _turn_input(event),
-    )
-
-    assert receipt is not None
-    assert receipt.status == "duplicate"
-    assert [message_id for message_id, _ in calls] == [
-        event.event_id,
-        event.event_id,
-    ]
-    assert calls[0][1] == calls[1][1]
+@pytest.mark.parametrize("accepted", [True, False, None])
+async def test_steering_delivery_only_confirms_local_acceptance(accepted):
+    sessions = AsyncMock()
+    sessions.steer.return_value = accepted
+    context, event = _context(), _message()
+    receipt = await SteeringMessageDelivery(sessions).deliver(context, _turn_input(event))
+    sessions.steer.assert_awaited_once()
+    cid, sid, turn_id, value = sessions.steer.await_args.args
+    assert (cid, sid, turn_id) == (context.cid, context.sid, context.turn_id)
+    assert value.client_message_id == event.event_id
+    assert value.text == event.message
+    if accepted:
+        assert receipt == AgentMessageReceipt("accepted", context.turn_id, event.event_id)
+    else:
+        assert receipt is None

@@ -179,6 +179,7 @@ class BoundRootTurnRunner:
             source="review", metadata={"cid": request.cid, "sid": request.sid},
             turn_id=request.turn_id, session_mode=request.session_mode,
             on_turn_input_context=callbacks.input_context if callbacks else None,
+            on_turn_input_event=callbacks.input_event if callbacks else None,
             on_turn_stream_end=callbacks.stream_end if callbacks else None,
             on_turn_interrupted=callbacks.interrupted if callbacks else None,
         )

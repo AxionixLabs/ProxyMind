@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import sqlite3
 import typing
 from dataclasses import (
@@ -65,7 +66,12 @@ from agent.protocol.context_usage import (
     ContextUsageRecord,
     SessionTokenUsageRecord,
 )
+from agent.protocol.commands import SteerTurnInput
 from agent.protocol.json_value import ThawedJsonValue
+from protocol.schema.stream_events import (
+    MarkerEvent,
+    TurnInputAcceptedEvent,
+)
 
 if typing.TYPE_CHECKING:
     from agent_runtime import (
@@ -93,6 +99,23 @@ class ThreadBinding:
                 db.execute("INSERT INTO threads VALUES (?,?,?,?)", (*key, candidate))
             row = db.execute("SELECT tid FROM threads WHERE cwd=? AND cid=? AND sid=?", key).fetchone()
             return str(row[0]) if row else None
+
+
+def _skill_context(skills: ThawedJsonValue) -> tuple[str, ...]:
+    """只传递本轮允许使用的技能清单，正文按需在工作区读取。"""
+    if not isinstance(skills, list):
+        return ()
+    catalog = []
+    for item in skills:
+        if not isinstance(item, dict):
+            continue
+        if not all(isinstance(item.get(key), str) and item[key].strip() for key in ("name", "path")):
+            continue
+        catalog.append({key: item[key] for key in ("name", "path", "description", "scope") if isinstance(item.get(key), str)})
+    if not catalog:
+        return ()
+    return ("以下为宿主提供的技能索引。按任务需要读取对应的技能文件，描述仅作检索使用。\n"
+            + json.dumps(catalog, ensure_ascii=False),)
 
 
 def _inputs(execution: TurnExecution) -> list[Payload]:
@@ -126,6 +149,7 @@ class NativeOutput:
     buffered: set[str]
     total: SessionTokenUsageRecord | None = None
     window: int | None = None
+    input_event: TurnInputEventHandler | None = None
 
     async def buffer(self, item_id: str) -> None:
         """正文上屏前先向当前终端表面登记消息身份。"""
@@ -231,12 +255,16 @@ class NativeKernel:
         """在子会话的独立输出表面执行同一个本地内核。"""
         if self.child_output is None or turn_execution.context.agent.depth == 0:
             raise ValueError("子轮次需要独立输出会话")
-        return await self.run(turn_execution, pref_config, session, tools, {}, self.child_output)
+        return await self.run(
+            turn_execution, pref_config, session, tools, {"skills": [dict(skill) for skill in skills]},
+            self.child_output, child_input=on_turn_input_event,
+        )
 
     async def run(
         self, execution: TurnExecution, preferences: Payload, session: McpSessionPort,
         tools: list[Payload], options: typing.Mapping[str, ThawedJsonValue],
         factory: OutputSessionFactory | None,
+        *, child_input: TurnInputEventHandler | None = None,
     ) -> RunResult:
         """沿用当前轮次的输出、转录和取消生命周期。"""
         prepared = prepare_stream_turn(execution, options, session_factory=factory)
@@ -258,6 +286,7 @@ class NativeKernel:
             ))
             record_turn_started(transcript, execution)
             sink = NativeOutput(output, transcript, ResponseIdentity(ctx.turn_id, 1, 1, 1), {}, {}, activity, set())
+            sink.input_event = child_input or prepared.callbacks.input_event
             try:
                 decision = await hooks.begin(execution.message)
                 if decision.message != execution.message:
@@ -267,7 +296,10 @@ class NativeKernel:
                     additional_context=(*execution.additional_context, *decision.additional_context),
                 )
                 callbacks = HostCallbacks(ctx, session, {} if self.review else host_tools(tools), preferences, self.elicitation)
-                result = await self._execute(execution, callbacks, sink)
+                skills = _skill_context(prepared.request_kwargs.get("skills"))
+                result = await self._execute(
+                    replace(execution, additional_context=(*execution.additional_context, *skills)), callbacks, sink,
+                )
                 count = turn_continuation_count(execution)
                 stop = await hooks.stop(
                     outcome=result.status, error=result.error, usage=result.usage,
@@ -378,19 +410,34 @@ class NativeKernel:
         receipts.record(token, "accepted", turn_id, {"turnId": turn_id})
         from agent_runtime import AgentRuntimeError
 
-        async def steer(text: str) -> bool | None:
+        accepted: dict[str, bool | None] = {}
+
+        async def steer(value: SteerTurnInput) -> bool | None:
             """只投递一次，无法确认时交给前端保留草稿。"""
+            message_id = value.client_message_id
+            if message_id in accepted:
+                return accepted[message_id]
+            accepted[message_id] = None
             try:
-                await client.turn_steer(tid, turn_id, text)
+                await client.turn_steer(tid, turn_id, value.text)
             except (AgentRuntimeError, OSError):
                 return None
-            sink.transcript.append("message.created", actor="user", payload={"content": text})
+            accepted[message_id] = True
+            sink.transcript.append("message.created", actor="user", payload={
+                "content": value.text, "client_message_id": message_id,
+            })
+            if sink.input_event is not None:
+                sink.input_event(TurnInputAcceptedEvent(
+                    type="turn.input.accepted", turn_id=key, client_message_id=message_id,
+                ))
             return True
 
         scope = (execution.context.cid, execution.context.sid, key)
         if self.sessions is not None and not self.review:
             self.sessions.controls[scope] = steer
         try:
+            if sink.input_event is not None:
+                sink.input_event(MarkerEvent(type="turn.started", cid=scope[0], sid=scope[1], turn_id=key))
             return await sink.stream(client, turn_id)
         except asyncio.CancelledError:
             with contextlib.suppress(AgentRuntimeError, OSError):

@@ -37,14 +37,14 @@ class NativeSessions:
     workspace: typing.Callable[[], str]
     writer: TranscriptFactory
     path: typing.Callable[[str], str]
-    controls: dict[tuple[str, str, str], typing.Callable[[str], typing.Awaitable[bool | None]]] = field(default_factory=dict)
+    controls: dict[tuple[str, str, str], typing.Callable[[SteerTurnInput], typing.Awaitable[bool | None]]] = field(default_factory=dict)
 
     async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
         """将文本引导送至活动轮次，含附件的输入留给下一轮。"""
         submit = self.controls.get((cid, sid, turn_id))
         if submit is None or value.attachments or not value.text:
             return False
-        return await submit(value.text)
+        return await submit(value)
 
     async def status(self, cid: str, sid: str, turn_id: str) -> str | None:
         """优先核对本地终态，未正常收尾时按 SDK 回执读取历史。"""

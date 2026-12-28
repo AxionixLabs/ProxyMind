@@ -262,12 +262,7 @@ class TuiTurnInputControl(object):
         self._target = (context.cid, context.sid, context.turn_id)
         self._stream_end_reason = "cancelled"
 
-        if isinstance(self._controller, LocalSessionHost):
-            self._lifecycle.mark_started()
-            self._start_steer_worker()
-            return
-
-        if self._lifecycle.interrupt_requested:
+        if self._lifecycle.interrupt_requested and not isinstance(self._controller, LocalSessionHost):
             self._start_interrupt_worker()
 
         for client_message_id in resolution.resolved_ids:
@@ -327,10 +322,10 @@ class TuiTurnInputControl(object):
         if event.type == "turn.started":
             if not self._lifecycle.mark_started():
                 return None
-            self._remote_submission_started = True
+            self._remote_submission_started = not isinstance(self._controller, LocalSessionHost)
             if self._lifecycle.interrupt_requested:
                 self._interrupt_waiting_for_start = False
-                self._start_interrupt_worker()
+                self.request_interrupt()
                 return None
             if self._allow_steer:
                 self._start_steer_worker()
@@ -661,10 +656,10 @@ class TuiTurnInputControl(object):
             accepted = await self._controller.local_sessions.steer(cid, sid, turn_id, wire_input)
             if accepted is None:
                 return False
-            self._runtime.resolve_pending_steer(turn_input.client_message_id)
-            if accepted:
+            pending = self._runtime.resolve_pending_steer(turn_input.client_message_id)
+            if accepted and pending is not None:
                 self._runtime.append_turn_input(turn_id, submission)
-            else:
+            elif not accepted:
                 self._runtime.defer_rejected_steer(submission)
             return True
         for attempt in range(2):

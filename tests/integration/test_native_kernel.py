@@ -30,6 +30,7 @@ from agent.adapters.protocol.native import (
     NativeCompaction,
     NativeKernel,
     ThreadBinding,
+    _skill_context,
 )
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
@@ -42,8 +43,60 @@ from agent.ports.session_deletion import (
     RemoteDeletionRequest,
     RemoteDeletionTarget,
 )
+from agent.protocol.commands import SteerTurnInput
 from infrastructure.config.paths import STATE_HOME_ENV
 from metadata import const
+
+
+def test_skill_catalog_only_contains_resolved_metadata():
+    items = [{"name": "audit", "path": "/project/SKILL.md", "scope": "repo", "extra": "private"}, {}]
+    (context,) = _skill_context(items)
+    assert json.loads(context.split("\n", 1)[1]) == [
+        {"name": "audit", "path": "/project/SKILL.md", "scope": "repo"},
+    ]
+    assert not _skill_context(None)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_path, cancel):
+    sdk = pytest.importorskip("agent_runtime")
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    sessions = NativeSessions(runtime, Mock(), lambda: str(tmp_path), Mock(), Mock())
+    kernel = NativeKernel(runtime, Mock(), sessions=sessions)
+    ctx = SimpleNamespace(cid="c", sid="s", turn_id="t")
+    execution = SimpleNamespace(context=ctx, message="start", input_payload={})
+    client = AsyncMock()
+    client.turn_start.return_value = SimpleNamespace(turn=SimpleNamespace(id="native-turn"))
+    sink = Mock()
+    events = []
+    sink.input_event = events.append
+    value = SteerTurnInput(client_message_id="message", text="more")
+
+    async def stream(_client, turn_id):
+        assert turn_id == "native-turn"
+        assert [e.type for e in events] == ["turn.started"]
+        assert not await sessions.steer("c", "s", "other", value)
+        for _ in range(2):
+            assert await sessions.steer("c", "s", "t", value)
+        assert [e.type for e in events] == ["turn.started", "turn.input.accepted"]
+        assert events[-1].client_message_id == "message"
+        if cancel:
+            raise asyncio.CancelledError
+        return "done"
+
+    sink.stream = stream
+    with sdk.ReceiptStore() as store:
+        if cancel:
+            with pytest.raises(asyncio.CancelledError):
+                await kernel._submit(client, "thread", store, execution, sink)
+            client.turn_interrupt.assert_awaited_once_with("thread", "native-turn")
+        else:
+            assert await kernel._submit(client, "thread", store, execution, sink) == "done"
+            client.turn_interrupt.assert_not_awaited()
+    client.turn_steer.assert_awaited_once_with("thread", "native-turn", "more")
+    sink.transcript.append.assert_called_once()
+    assert not sessions.controls
 
 
 def test_native_thread_binding_never_replaces_or_crosses_workspaces(tmp_path):

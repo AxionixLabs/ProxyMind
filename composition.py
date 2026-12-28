@@ -5,6 +5,7 @@ import typing
 from pathlib import Path
 
 from agent.adapters.agents.execution import StreamSubagentExecution
+from agent.adapters.agents.messages import SteeringMessageDelivery
 from agent.adapters.protocol.native import NativeKernel
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
@@ -426,6 +427,7 @@ class ApplicationHost:
             self,
             workspace_root=self.history_workspace,
             enabled=self.features.subagents,
+            message_delivery=SteeringMessageDelivery(self.local_sessions),
             settings=agent_settings or AgentSettings(),
             execution_policy=self.workspace_runtime.execution_policy,
             approval_coordinator=self.approval_coordinator,
