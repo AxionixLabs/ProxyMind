@@ -22,14 +22,13 @@ from agent.ports import (
     RunPersistenceConflict,
     RunRecoveryResolutionRecord,
     RunSnapshot,
-    remote_turn_binding,
 )
 from agent.protocol import (
     RunCommand,
     RunEvent,
 )
 from agent.protocol.commands import (
-    SubmitReviewCommand,
+    parse_run_command,
     command_fingerprint,
 )
 from agent.protocol.json_value import (
@@ -180,7 +179,7 @@ class SQLiteRunStore:
                 bindings: dict[str, set[tuple[str, str]]] = {}
                 for row in connection.execute("SELECT * FROM run_snapshots"):
                     command = snapshot_from_row(row).command
-                    binding = remote_turn_binding(command)
+                    binding = command.coordinates
                     if binding is not None:
                         bindings.setdefault(command.session_id, set()).add((binding.cid, binding.sid))
                 identities.update(identity for identity, owners in bindings.items() if owners & coordinates)
@@ -231,34 +230,46 @@ class SQLiteRunStore:
 
     @staticmethod
     def _upgrade_commands(connection: sqlite3.Connection) -> None:
-        """在升级事务中移除旧审查请求的执行参数，保留投递身份和回执。"""
+        """在升级事务中统一命令坐标并剥离审查执行参数，保留投递身份。"""
         rows = connection.execute(
             "SELECT run_id, command_json, fingerprint FROM run_snapshots "
-            "WHERE json_extract(command_json, '$.kind') = 'submit_review'"
+            "WHERE json_type(command_json, '$.trace_context') IS NOT NULL"
         ).fetchall()
         for row in rows:
             value = json.loads(row["command_json"])
             if not isinstance(value, dict) or command_fingerprint(value) != row["fingerprint"]:
-                raise RunPersistenceConflict("review command fingerprint mismatch")
+                raise RunPersistenceConflict("command fingerprint mismatch")
+            trace = value["trace_context"]
             payload = value.get("payload")
-            if not isinstance(payload, dict):
-                raise RunPersistenceConflict("invalid stored review payload")
-            request = payload.get("request")
-            if not isinstance(request, dict):
-                raise RunPersistenceConflict("invalid stored review command")
-            payload["request"] = {
-                name: request[name] for name in ("cid", "sid", "turn_id", "session_mode", "target")
-            }
-            command = SubmitReviewCommand.from_dict(value)
+            if not isinstance(payload, dict) or not isinstance(trace, dict):
+                raise RunPersistenceConflict("invalid stored command")
+            del value["trace_context"]
+            if value.get("kind") == "submit_review":
+                request = payload.get("request")
+                if not isinstance(request, dict):
+                    raise RunPersistenceConflict("invalid stored review command")
+                payload["request"] = {
+                    name: request[name] for name in ("cid", "sid", "turn_id", "session_mode", "target")
+                }
+            else:
+                value["coordinates"] = trace.get("remote_turn")
+                extras = payload.get("extras")
+                if isinstance(extras, dict) and "turn_id" in extras:
+                    if not isinstance(value["coordinates"], dict) or value["coordinates"].get("turn_id") != extras["turn_id"]:
+                        raise RunPersistenceConflict("conflicting stored turn coordinates")
+                    del extras["turn_id"]
+                    if not extras:
+                        del payload["extras"]
+            command = parse_run_command(value)
             if command.run_id != row["run_id"]:
-                raise RunPersistenceConflict("review run identity mismatch")
+                raise RunPersistenceConflict("run identity mismatch")
             fingerprint = command.fingerprint()
             updated = connection.execute(
                 "UPDATE run_outbox SET fingerprint = ? WHERE run_id = ? AND fingerprint = ?",
                 (fingerprint, command.run_id, row["fingerprint"]),
             )
             if updated.rowcount != 1:
-                raise RunPersistenceConflict("review outbox mismatch")
+                raise RunPersistenceConflict("run outbox mismatch")
             connection.execute(
                 "UPDATE run_snapshots SET command_json = ?, fingerprint = ? WHERE run_id = ?",
                 (encode_json(command.to_dict()), fingerprint, command.run_id),
@@ -284,7 +295,7 @@ class SQLiteRunStore:
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
-            binding = remote_turn_binding(command)
+            binding = command.coordinates
             if binding is not None and connection.execute(
                 "SELECT 1 FROM retired_session_coordinates WHERE cid = ? AND sid = ?",
                 (binding.cid, binding.sid),

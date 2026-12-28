@@ -12,7 +12,10 @@ import pytest
 from agent.application.turns.run_result import RunResult
 from agent.composition import open_turn_application
 from agent.ports import RunRecoveryRequired
-from agent.protocol import SubmitTurnCommand
+from agent.protocol import (
+    SubmitTurnCommand,
+    TurnCoordinates,
+)
 from frontends.tui.core.queued import TuiSubmission
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.session.turn_input import TuiTurnInputControl
@@ -65,20 +68,14 @@ def _durable_command(
     run_id: str,
     turn_id: str,
 ) -> SubmitTurnCommand:
-    """构造带远端 Turn 绑定的持久化测试命令。"""
+    """构造带本地轮次坐标的持久化测试命令。"""
     return SubmitTurnCommand.create(
         session_id=session_id,
         run_id=run_id,
         command_id=f"command-{run_id}",
         idempotency_key=f"intent-{run_id}",
         message=run_id,
-        trace_context={
-            "remote_turn": {
-                "cid": "cid-test",
-                "sid": "sid-test",
-                "turn_id": turn_id,
-            },
-        },
+        coordinates=TurnCoordinates("cid-test", "sid-test", turn_id),
     )
 
 

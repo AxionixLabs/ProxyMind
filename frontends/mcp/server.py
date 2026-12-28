@@ -31,7 +31,10 @@ from agent.ports import (
     RootConversationPort,
     RunRecoveryRequired,
 )
-from agent.protocol import SubmitTurnCommand
+from agent.protocol import (
+    SubmitTurnCommand,
+    TurnCoordinates,
+)
 from frontends.interaction import NonInteractiveInteraction
 from frontends.output.application import NullApplicationSink
 from frontends.output.silent import create_silent_output_session
@@ -449,20 +452,13 @@ class McpServerRuntime(object):
             message=message,
             environment_snapshot=environment_snapshot,
             extras={
-                "turn_id": turn_id,
                 "working_directory": str(workspace),
                 "sandbox_mode": permissions.sandbox_mode,
                 "approval_policy": permissions.approval_policy,
                 "approvals_reviewer": permissions.approvals_reviewer,
                 "network_access": permissions.network_access,
             },
-            trace_context={
-                "remote_turn": {
-                    "cid": metadata["cid"],
-                    "sid": metadata["sid"],
-                    "turn_id": turn_id,
-                },
-            },
+            coordinates=TurnCoordinates(metadata["cid"], metadata["sid"], turn_id),
         )
 
         execute_root_turn = RootTurnCommandExecutor(

@@ -17,7 +17,6 @@ from agent.ports import (
     ModelCapabilityError,
     TurnExecutor,
     TurnExecutorResult,
-    remote_turn_binding,
 )
 from agent.protocol import (
     RunCommand,
@@ -80,8 +79,7 @@ class RunActor(typing.Generic[ResultValue]):
             result = await self.executor(self.command)
             state, event_kind, payload = self._terminal_result(result)
         except asyncio.CancelledError:
-            remote_binding = remote_turn_binding(self.command)
-            if remote_binding is not None:
+            if self.command.coordinates is not None:
                 await self._transition(
                     RunStatus.RECONCILIATION_REQUIRED,
                     "run_reconciliation_required",
@@ -90,8 +88,7 @@ class RunActor(typing.Generic[ResultValue]):
                         "error": {
                             "type": "CancelledError",
                             "message": (
-                                "remote turn observation ended before authoritative "
-                                "terminal settlement"
+                                "kernel turn ended without a confirmed receipt"
                             ),
                         },
                     },

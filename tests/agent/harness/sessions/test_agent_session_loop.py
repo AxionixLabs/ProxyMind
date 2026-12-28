@@ -89,7 +89,7 @@ def test_submit_turn_command_freezes_and_serializes_payload() -> None:
         },
         "idempotency_key": "command-local",
         "causation_id": None,
-        "trace_context": {},
+        "coordinates": None,
     }
     assert command.extras_value() == {"selection": {"line": 8}}
     assert command.environment_snapshot_value() == {

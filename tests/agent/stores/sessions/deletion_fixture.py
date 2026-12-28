@@ -21,6 +21,7 @@ from agent.ports.session_deletion import (
 )
 from agent.protocol import (
     SubmitTurnCommand,
+    TurnCoordinates,
 )
 from agent.protocol.context_usage import (
     ContextUsageRecord,
@@ -67,12 +68,12 @@ def store(directory: Path, owner: LocalDeletionTarget) -> SQLiteSessionDeletionS
 def command(
     owner: LocalDeletionTarget, *, suffix: str = "", local_session_id: str | None = None,
 ) -> SubmitTurnCommand:
-    """冻结能够证明远端归属的本地运行命令。"""
+    """冻结能够证明线程归属的本地运行命令。"""
     return SubmitTurnCommand.create(
         session_id=local_session_id or derive_local_session_id("tui", {"cid": owner.cid, "sid": owner.sid}),
         run_id="run_" + owner.sid + suffix, command_id="command_" + owner.sid + suffix,
         idempotency_key="intent_" + owner.sid + suffix, message="isolated acceptance",
-        trace_context={"remote_turn": {"cid": owner.cid, "sid": owner.sid, "turn_id": "turn_" + owner.sid}},
+        coordinates=TurnCoordinates(owner.cid, owner.sid, "turn_" + owner.sid),
     )
 
 

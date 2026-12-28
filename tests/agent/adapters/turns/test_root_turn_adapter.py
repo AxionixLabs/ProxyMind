@@ -3,7 +3,10 @@ import pytest
 from agent.adapters.turns.root import RootTurnCommandExecutor
 from agent.application.turns.run_result import RunResult
 from agent.domain.policies import preset_permissions
-from agent.protocol import SubmitTurnCommand
+from agent.protocol import (
+    SubmitTurnCommand,
+    TurnCoordinates,
+)
 
 
 @pytest.mark.anyio
@@ -23,8 +26,8 @@ async def test_root_turn_executor_maps_complete_command() -> None:
         extras={
             "metadata": {"cid": "cid_test", "sid": "sid_test"},
             "request_extras": {"priority": "normal"},
-            "turn_id": "turn_test",
         },
+        coordinates=TurnCoordinates("cid_test", "sid_test", "turn_test"),
     )
     executor = RootTurnCommandExecutor(
         operation,

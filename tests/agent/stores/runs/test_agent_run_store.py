@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sqlite3
 import typing
 from dataclasses import dataclass
@@ -19,7 +20,9 @@ from agent.harness.sessions.loop import SessionLoop
 from agent.protocol import (
     RunEvent,
     SubmitTurnCommand,
+    TurnCoordinates,
 )
+from agent.protocol.commands import command_fingerprint
 from agent.stores import SQLiteRunStore
 from infrastructure.config.runtime_paths import (
     agent_graph_db_path,
@@ -53,7 +56,7 @@ def _command(
     run_id: str = "run-durable",
     command_id: str = "command-durable",
     environment_snapshot: dict[str, object] | None = None,
-    trace_context: dict[str, object] | None = None,
+    coordinates: TurnCoordinates | None = None,
 ) -> SubmitTurnCommand:
     return SubmitTurnCommand.create(
         session_id=session_id,
@@ -62,7 +65,7 @@ def _command(
         idempotency_key=f"intent-{run_id}",
         message="inspect",
         environment_snapshot=environment_snapshot,
-        trace_context=trace_context,
+        coordinates=coordinates,
     )
 
 
@@ -134,19 +137,26 @@ async def test_run_store_commits_event_snapshot_outbox_and_final_facts(
     assert outbox[0:2] == ("committed", 1)
     assert len(outbox[2]) == 64
     assert outbox[3] == "manual"
-    assert schema_version == 7
+    assert schema_version == 8
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("version", [1, 2, 5])
+@pytest.mark.parametrize("version", [1, 2, 5, 7])
 async def test_upgrade_discards_request_cache_and_preserves_running_turn(tmp_path, version):
     path = tmp_path / "runtime.db"
     store = SQLiteRunStore(path)
-    command = _command()
+    command = _command(coordinates=TurnCoordinates("cid", "sid", "turn"))
     await _append_started(store, command)
     before = await store.load_events(command.run_id)
     with sqlite3.connect(path) as connection:
-        if version > 1:
+        legacy = command.to_dict()
+        legacy["trace_context"] = {"remote_turn": legacy["coordinates"]}
+        del legacy["coordinates"]
+        legacy["payload"]["extras"] = {"turn_id": "turn"}
+        fingerprint = command_fingerprint(legacy)
+        connection.execute("UPDATE run_snapshots SET command_json=?, fingerprint=?", (json.dumps(legacy), fingerprint))
+        connection.execute("UPDATE run_outbox SET fingerprint=?", (fingerprint,))
+        if 1 < version <= 5:
             connection.execute("CREATE TABLE run_remote_requests(request_json TEXT)")
             connection.execute("INSERT INTO run_remote_requests VALUES ('obsolete')")
         connection.execute(f"PRAGMA user_version={version}")
@@ -156,7 +166,7 @@ async def test_upgrade_discards_request_cache_and_preserves_running_turn(tmp_pat
     (snapshot,) = await reopened.recover_session(command.session_id)
     assert snapshot.command == command
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (7,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (8,)
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name='run_remote_requests'"
         ).fetchone() is None
@@ -244,13 +254,7 @@ async def test_closing_remote_run_preserves_recovery_gate(tmp_path: Path) -> Non
     db_path = tmp_path / "runtime.db"
     application = open_turn_application(db_path)
     started = asyncio.Event()
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_test",
-        },
-    })
+    command = _command(coordinates=TurnCoordinates("cid_test", "sid_test", "turn_test"))
 
     async def execute(_request: SubmitTurnCommand) -> _Result:
         started.set()
@@ -351,7 +355,7 @@ async def test_queued_run_waits_when_previous_run_requires_reconciliation(
             first.run_id,
             request_id="resolve-first",
             resolution="failed",
-            error="remote turn failed",
+            error="kernel turn failed",
         )
         recoveries = await application.recover_session(first.session_id)
         assert [item.command.run_id for item in recoveries] == [
@@ -452,13 +456,7 @@ async def test_local_terminal_clears_persisted_and_cached_recovery_gate(
 ) -> None:
     db_path = tmp_path / "runtime.db"
     store = SQLiteRunStore(db_path)
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_remote",
-        },
-    })
+    command = _command(coordinates=TurnCoordinates("cid_test", "sid_test", "turn_local"))
     await _append_started(store, command)
     application = open_turn_application(db_path)
     blocked = _command(run_id="run-blocked", command_id="command-blocked")
@@ -485,7 +483,7 @@ async def test_local_terminal_clears_persisted_and_cached_recovery_gate(
     facts = await store.load_facts(command.run_id, kind="recovery_resolution")
     assert len(facts) == 1
     assert facts[0].payload["result_payload"]["status"] == status
-    sessions.status.assert_awaited_once_with("cid_test", "sid_test", "turn_remote")
+    sessions.status.assert_awaited_once_with("cid_test", "sid_test", "turn_local")
 
 @pytest.mark.anyio
 async def test_queued_recovery_is_returned_for_editor_restore(
@@ -520,7 +518,7 @@ async def test_unbound_running_recovery_fails_without_persistent_gate(
     """确保无法定位远端 Turn 的历史残留不会永久阻塞新输入。"""
     db_path = tmp_path / "runtime.db"
     store = SQLiteRunStore(db_path)
-    command = _command(trace_context={})
+    command = _command()
     await _append_started(store, command)
     application = open_turn_application(db_path)
     protocol_client = AsyncMock()

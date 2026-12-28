@@ -12,8 +12,6 @@ from agent.domain import (
 from agent.protocol import (
     RunCommand,
     RunEvent,
-    SubmitReviewCommand,
-    SubmitTurnCommand,
 )
 from agent.protocol.json_value import ThawedJsonValue
 
@@ -63,47 +61,6 @@ class RunRecoveryResolutionRecord:
     result_payload: Mapping[str, ThawedJsonValue] | None
     error: str
     resolved_at: str
-
-
-@dataclass(frozen=True, slots=True)
-class RemoteTurnBinding:
-    """描述本地 Run 对应的会话和轮次 坐标。"""
-
-    cid: str
-    sid: str
-    turn_id: str
-
-
-def remote_turn_binding(
-    command: RunCommand,
-) -> RemoteTurnBinding | None:
-    """从已持久化命令中读取轮次坐标。"""
-    if isinstance(command, SubmitReviewCommand):
-        return RemoteTurnBinding(
-            cid=command.request.cid,
-            sid=command.request.sid,
-            turn_id=command.request.turn_id,
-        )
-    if not isinstance(command, SubmitTurnCommand):
-        raise RunPersistenceConflict("remote turn command is invalid")
-    raw_binding = command.trace_context.get("remote_turn")
-    if raw_binding is None:
-        return None
-    if not isinstance(raw_binding, Mapping):
-        raise RunPersistenceConflict("remote turn binding must be an object")
-    values: dict[str, str] = {}
-    for field_name in ("cid", "sid", "turn_id"):
-        value = raw_binding.get(field_name)
-        if not isinstance(value, str) or not value.strip():
-            raise RunPersistenceConflict(
-                f"remote turn binding requires {field_name}"
-            )
-        values[field_name] = value.strip()
-    return RemoteTurnBinding(
-        cid=values["cid"],
-        sid=values["sid"],
-        turn_id=values["turn_id"],
-    )
 
 
 @dataclass(frozen=True, slots=True)

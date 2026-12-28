@@ -183,7 +183,6 @@ from .persistence import (
     EffectJournalPersistenceError,
     LocalEffectReconciliationRequired,
     RecoveryResolution,
-    RemoteTurnBinding,
     RunFact,
     RunPersistence,
     RunPersistenceConflict,
@@ -191,7 +190,6 @@ from .persistence import (
     RunRecoveryRequired,
     RunRecoveryResolutionRecord,
     RunSnapshot,
-    remote_turn_binding,
 )
 from .presentation import TurnForegroundLifecyclePort
 from .process_lifecycle import ProcessLifecyclePort
@@ -310,7 +308,6 @@ __all__ = (
     "EXEC_COMMAND_WINDOWS_MIN_YIELD_MS",
     "LocalEffectReconciliationRequired",
     "RecoveryResolution",
-    "RemoteTurnBinding",
     "ConversationHistoryPort",
     "CapabilityError",
     "EnvironmentSnapshotCapability",
@@ -333,7 +330,6 @@ __all__ = (
     "RunRecoveryRequired",
     "RunRecoveryResolutionRecord",
     "RunSnapshot",
-    "remote_turn_binding",
     "RootConversationPort",
     "PermissionGrantReader",
     "PermissionGrantPort",

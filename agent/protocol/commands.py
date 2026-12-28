@@ -179,6 +179,39 @@ def persistent_preferences(
 
 
 @dataclass(frozen=True, slots=True)
+class TurnCoordinates:
+    """标识会话内的一次宿主提交，供内核回执、恢复和删除共享。"""
+
+    cid: str
+    sid: str
+    turn_id: str
+
+    def __post_init__(self) -> None:
+        """拒绝空白坐标，保证执行与持久化使用相同身份。"""
+        for name in ("cid", "sid", "turn_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"turn coordinates require {name}")
+            object.__setattr__(self, name, value.strip())
+
+    def to_dict(self) -> dict[str, str]:
+        """返回可写入运行账本的坐标副本。"""
+        return {"cid": self.cid, "sid": self.sid, "turn_id": self.turn_id}
+
+    @classmethod
+    def parse(cls, value: ThawedJsonValue) -> "TurnCoordinates | None":
+        """校验持久化坐标，临时命令允许不绑定会话。"""
+        if value is None:
+            return None
+        if not isinstance(value, dict) or set(value) != {"cid", "sid", "turn_id"}:
+            raise ValueError("invalid turn coordinates")
+        cid, sid, turn_id = value["cid"], value["sid"], value["turn_id"]
+        if not isinstance(cid, str) or not isinstance(sid, str) or not isinstance(turn_id, str):
+            raise TypeError("turn coordinates must be strings")
+        return cls(cid, sid, turn_id)
+
+
+@dataclass(frozen=True, slots=True)
 class SubmitTurnCommand:
     """描述一次本地主动 Turn 提交及其稳定幂等身份。"""
 
@@ -192,7 +225,7 @@ class SubmitTurnCommand:
     extras: Mapping[str, JsonValue] | None = None
     idempotency_key: str = ""
     causation_id: str | None = None
-    trace_context: Mapping[str, JsonValue] = field(default_factory=dict)
+    coordinates: TurnCoordinates | None = None
     kind: typing.Literal["submit_turn"] = field(
         default="submit_turn",
         init=False,
@@ -256,14 +289,8 @@ class SubmitTurnCommand:
                 raise TypeError("extras must be an object")
             frozen_extras = extras_value
 
-        if not isinstance(self.trace_context, Mapping):
-            raise TypeError("trace_context must be an object")
-        trace_value = freeze_json(
-            dict(self.trace_context),
-            field_name="trace_context",
-        )
-        if not isinstance(trace_value, Mapping):
-            raise TypeError("trace_context must be an object")
+        if self.coordinates is not None and not isinstance(self.coordinates, TurnCoordinates):
+            raise TypeError("invalid turn coordinates")
 
         idempotency_key = str(self.idempotency_key or "").strip()
         causation_id = str(self.causation_id or "").strip() or None
@@ -276,7 +303,6 @@ class SubmitTurnCommand:
         )
         object.__setattr__(self, "pref_config", frozen_pref)
         object.__setattr__(self, "extras", frozen_extras)
-        object.__setattr__(self, "trace_context", trace_value)
         object.__setattr__(
             self,
             "idempotency_key",
@@ -298,7 +324,7 @@ class SubmitTurnCommand:
         command_id: str | None = None,
         idempotency_key: str | None = None,
         causation_id: str | None = None,
-        trace_context: Mapping[str, typing.Any] | None = None,
+        coordinates: TurnCoordinates | None = None,
     ) -> "SubmitTurnCommand":
         """创建具有本地稳定身份的主动 Turn 命令。"""
         resolved_command_id = command_id or _new_id("cmd")
@@ -313,7 +339,7 @@ class SubmitTurnCommand:
             extras=extras,
             idempotency_key=idempotency_key or resolved_command_id,
             causation_id=causation_id,
-            trace_context=trace_context or {},
+            coordinates=coordinates,
         )
 
     @classmethod
@@ -343,7 +369,7 @@ class SubmitTurnCommand:
             extras=payload.get("extras"),
             idempotency_key=value.get("idempotency_key"),
             causation_id=value.get("causation_id"),
-            trace_context=value.get("trace_context") or {},
+            coordinates=TurnCoordinates.parse(value.get("coordinates")),
         )
 
     def to_dict(self) -> dict[str, typing.Any]:
@@ -369,7 +395,7 @@ class SubmitTurnCommand:
             "payload": payload,
             "idempotency_key": self.idempotency_key,
             "causation_id": self.causation_id,
-            "trace_context": thaw_json(self.trace_context),
+            "coordinates": self.coordinates.to_dict() if self.coordinates else None,
         }
 
     def fingerprint(self) -> str:
@@ -418,14 +444,13 @@ class SubmitReviewCommand:
     environment_snapshot: Mapping[str, JsonValue] | None = None
     idempotency_key: str = ""
     causation_id: str | None = None
-    trace_context: Mapping[str, JsonValue] = field(default_factory=dict)
     kind: typing.Literal["submit_review"] = field(
         default="submit_review",
         init=False,
     )
 
     def __post_init__(self) -> None:
-        """校验本地身份并冻结 Review 执行环境和追踪上下文。"""
+        """校验本地身份并冻结 Review 执行环境。"""
         for field_name in ("command_id", "session_id", "run_id"):
             value = getattr(self, field_name)
             if not isinstance(value, str) or not value.strip():
@@ -438,14 +463,9 @@ class SubmitReviewCommand:
             self.environment_snapshot,
             field_name="review environment_snapshot",
         )
-        trace_context = _required_frozen_object(
-            self.trace_context,
-            field_name="review trace_context",
-        )
         idempotency_key = str(self.idempotency_key or "").strip()
         causation_id = str(self.causation_id or "").strip() or None
         object.__setattr__(self, "environment_snapshot", environment)
-        object.__setattr__(self, "trace_context", trace_context)
         object.__setattr__(
             self,
             "idempotency_key",
@@ -464,7 +484,6 @@ class SubmitReviewCommand:
         command_id: str | None = None,
         idempotency_key: str | None = None,
         causation_id: str | None = None,
-        trace_context: Mapping[str, JsonValue] | None = None,
     ) -> "SubmitReviewCommand":
         """创建具有本地稳定身份的 Review 命令。"""
         resolved_command_id = command_id or _new_id("cmd")
@@ -476,7 +495,6 @@ class SubmitReviewCommand:
             environment_snapshot=environment_snapshot,
             idempotency_key=idempotency_key or resolved_command_id,
             causation_id=causation_id,
-            trace_context=trace_context or {},
         )
 
     @classmethod
@@ -493,7 +511,6 @@ class SubmitReviewCommand:
             "payload",
             "idempotency_key",
             "causation_id",
-            "trace_context",
         }
         if set(value) != expected or value.get("kind") != "submit_review":
             raise ValueError("persisted review command fields are invalid")
@@ -505,13 +522,10 @@ class SubmitReviewCommand:
             raise ValueError("persisted review command payload is invalid")
         request = payload.get("request")
         environment = payload.get("environment_snapshot")
-        trace_context = value.get("trace_context")
         if not isinstance(request, dict):
             raise TypeError("persisted review request must be an object")
         if environment is not None and not isinstance(environment, dict):
             raise TypeError("persisted review environment must be an object")
-        if not isinstance(trace_context, dict):
-            raise TypeError("persisted review trace_context must be an object")
         command_id = value.get("command_id")
         session_id = value.get("session_id")
         run_id = value.get("run_id")
@@ -535,7 +549,6 @@ class SubmitReviewCommand:
             environment_snapshot=environment,
             idempotency_key=idempotency_key,
             causation_id=causation_id,
-            trace_context=trace_context,
         )
 
     def to_dict(self) -> dict[str, ThawedJsonValue]:
@@ -555,8 +568,12 @@ class SubmitReviewCommand:
             },
             "idempotency_key": self.idempotency_key,
             "causation_id": self.causation_id,
-            "trace_context": thaw_json(self.trace_context),
         }
+
+    @property
+    def coordinates(self) -> TurnCoordinates:
+        """审查直接使用目标携带的坐标。"""
+        return TurnCoordinates(self.request.cid, self.request.sid, self.request.turn_id)
 
     def fingerprint(self) -> str:
         """返回忽略 command_id 的 SHA-256 Review 意图指纹。"""

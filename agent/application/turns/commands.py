@@ -16,7 +16,6 @@ from agent.ports import (
     SessionRuntimeFactory,
     TurnExecutor,
     TurnExecutorResult,
-    remote_turn_binding,
 )
 from agent.protocol import (
     RunCommand,
@@ -151,7 +150,7 @@ class TurnApplication(typing.Generic[ResultValue]):
                 )
                 restored.append(command)
             else:
-                binding = remote_turn_binding(command)
+                binding = command.coordinates
                 if binding is None:
                     await self.resolve_recovery(
                         command.run_id, request_id=f"local_unbound_{command.run_id}",

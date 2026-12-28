@@ -444,7 +444,7 @@ async def test_mcp_server_runtime_submits_typed_command_to_application(
     }
     extras = application.command.extras_value()
     assert extras is not None
-    turn_id = extras.pop("turn_id")
+    turn_id = application.command.coordinates.turn_id
     assert isinstance(turn_id, str) and len(turn_id) == 12
     assert extras == {
         "working_directory": str(tmp_path.resolve()),
@@ -453,12 +453,8 @@ async def test_mcp_server_runtime_submits_typed_command_to_application(
         "approvals_reviewer": "user",
         "network_access": "restricted",
     }
-    assert application.command.to_dict()["trace_context"] == {
-        "remote_turn": {
-            "cid": metadata["cid"],
-            "sid": metadata["sid"],
-            "turn_id": turn_id,
-        },
+    assert application.command.to_dict()["coordinates"] == {
+        "cid": metadata["cid"], "sid": metadata["sid"], "turn_id": turn_id,
     }
     assert actual.run.assistant_text == "done"
     assert actual.to_dict()["assistant_text"] == "projected"

@@ -19,7 +19,10 @@ from agent.ports import (
     ProcessLifecyclePort,
     RootConversationPort,
 )
-from agent.protocol import SubmitTurnCommand
+from agent.protocol import (
+    SubmitTurnCommand,
+    TurnCoordinates,
+)
 from agent.stores.sessions import (
     HISTORY_LIMIT,
     INTERACTIVE_HISTORY_SOURCES,
@@ -208,25 +211,17 @@ async def run_selected_command(
                 if environment_snapshot_provider is None
                 else environment_snapshot_provider
             )(host)
-            command_extras: dict[str, typing.Any] = {}
-            trace_context: dict[str, typing.Any] = {}
+            coordinates = None
             if durable_runtime:
-                remote_session = host.conversation.snapshot()
-                turn_id = short_uid(12)
-                command_extras["turn_id"] = turn_id
-                trace_context["remote_turn"] = {
-                    "cid": remote_session["cid"],
-                    "sid": remote_session["sid"],
-                    "turn_id": turn_id,
-                }
+                session = host.conversation.snapshot()
+                coordinates = TurnCoordinates(session["cid"], session["sid"], short_uid(12))
             submit_command = SubmitTurnCommand.create(
                 session_id=local_session_id,
                 message=command.prompt,
                 attachments=attachments,
                 environment_snapshot=environment_snapshot,
                 pref_config=calling_kwargs.get("pref_config"),
-                extras=command_extras,
-                trace_context=trace_context,
+                coordinates=coordinates,
             )
 
             execute_root_turn = RootTurnCommandExecutor(

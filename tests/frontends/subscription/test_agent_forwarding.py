@@ -316,8 +316,8 @@ async def test_agent_executor_submits_frozen_forward_command() -> None:
             "cid": "cid-1",
             "sid": "sid-1",
         },
-        "turn_id": "turn_remote",
     }
+    assert application.command.coordinates.turn_id == "turn_remote"
     await executor.close()
 
 

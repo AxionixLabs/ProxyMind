@@ -83,9 +83,8 @@ class RootTurnCommandExecutor:
         if isinstance(request_extras, Mapping) and request_extras:
             root_kwargs["extras"] = dict(request_extras)
 
-        turn_id = values.get("turn_id")
-        if isinstance(turn_id, str) and turn_id.strip():
-            root_kwargs["turn_id"] = turn_id
+        if command.coordinates is not None:
+            root_kwargs["turn_id"] = command.coordinates.turn_id
 
         return await self._operation(
             message=command.message,

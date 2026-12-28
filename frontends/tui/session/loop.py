@@ -36,6 +36,7 @@ from agent.protocol import (
     ReviewIntent,
     SubmitReviewCommand,
     SubmitTurnCommand,
+    TurnCoordinates,
 )
 from agent.protocol.commands import ForkPrompt
 from agent.protocol.json_value import ThawedJsonValue
@@ -587,12 +588,12 @@ async def _run_tui_loop(
             )
 
         resolved_local_session_id = local_session_id
-        remote_session: dict[str, str] | None = None
+        session: dict[str, str] | None = None
         if resolved_local_session_id is None:
-            remote_session = host.conversation.snapshot()
+            session = host.conversation.snapshot()
             resolved_local_session_id = derive_local_session_id(
                 "tui",
-                remote_session,
+                session,
             )
         environment_snapshot = capture_active_turn_environment(host)
         submit_command = SubmitTurnCommand.create(
@@ -602,16 +603,9 @@ async def _run_tui_loop(
             environment_snapshot=environment_snapshot,
             pref_config=state.pref_config,
             extras=prompt_extras,
-            trace_context=(
-                {
-                    "remote_turn": {
-                        "cid": remote_session["cid"],
-                        "sid": remote_session["sid"],
-                        "turn_id": turn_id,
-                    },
-                }
-                if remote_session is not None
-                else {}
+            coordinates=(
+                TurnCoordinates(session["cid"], session["sid"], turn_id)
+                if session is not None else None
             ),
         )
 
@@ -668,16 +662,16 @@ async def _execute_tui_review_turn(
     prepared = dispatcher.take_prepared_review()
     try:
         await state.refresh_preferences(host, ttl_sec=0.0)
-        remote_session = host.conversation.snapshot()
+        session = host.conversation.snapshot()
         turn_id = short_uid(12)
         resolved_local_session_id = local_session_id or derive_local_session_id(
             "tui",
-            remote_session,
+            session,
         )
         command = create_review_command(
             local_session_id=resolved_local_session_id,
-            cid=remote_session["cid"],
-            sid=remote_session["sid"],
+            cid=session["cid"],
+            sid=session["sid"],
             turn_id=turn_id,
             target=prepared,
             session_mode=(

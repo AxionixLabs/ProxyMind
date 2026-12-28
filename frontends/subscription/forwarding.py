@@ -17,7 +17,10 @@ from agent.application.turns.commands import (
 )
 from agent.application.turns.run_result import RunResult
 from agent.ports import SubscriptionHost
-from agent.protocol import SubmitTurnCommand
+from agent.protocol import (
+    SubmitTurnCommand,
+    TurnCoordinates,
+)
 from infrastructure.errors import AppError
 from observability import observe
 from protocol.schema.json_value import JsonValue
@@ -321,17 +324,6 @@ class AgentExecutor(object):
         }
         if timeout_sec is not None:
             command_extras["timeout_sec"] = timeout_sec
-        if turn_id:
-            command_extras["turn_id"] = turn_id
-
-        trace_context: dict[str, typing.Any] = {}
-        if turn_id:
-            trace_context["remote_turn"] = {
-                "cid": request.cid,
-                "sid": request.sid,
-                "turn_id": turn_id,
-            }
-
         return SubmitTurnCommand.create(
             command_id=f"agent-forward:{request.message_id}",
             idempotency_key=f"agent-forward:{request.message_id}",
@@ -341,7 +333,7 @@ class AgentExecutor(object):
             attachments=request.payload.get("attachments", []),
             environment_snapshot=environment_snapshot,
             extras=command_extras,
-            trace_context=trace_context,
+            coordinates=TurnCoordinates(request.cid, request.sid, turn_id) if turn_id else None,
         )
 
     @staticmethod
