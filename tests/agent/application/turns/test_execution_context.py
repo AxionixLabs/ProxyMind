@@ -147,7 +147,6 @@ def test_child_turn_can_use_an_independent_session() -> None:
         cwd=".",
         permissions=preset_permissions("auto"),
         transcript_path="D:/logs/subagent.log",
-        parent_transcript_path="D:/logs/root.log",
     )
 
     assert turn.sid == "sid_child"
@@ -199,7 +198,6 @@ def test_child_hook_context_distinguishes_current_and_root_sessions() -> None:
         cwd=".",
         permissions=preset_permissions("auto"),
         transcript_path="D:/logs/subagent.log",
-        parent_transcript_path="D:/logs/root.log",
     )
 
     context = HookExecutionContext.from_turn(turn)
@@ -216,14 +214,6 @@ def test_child_hook_context_distinguishes_current_and_root_sessions() -> None:
     assert payload["agent_type"] == "explore"
     assert payload["transcript_path"] == "D:/logs/subagent.log"
     assert "root_session_id" not in payload
-
-    stop_payload = context.payload("SubagentStop", {
-        "agent_transcript_path": "D:/logs/subagent.log",
-        "stop_hook_active": False,
-        "last_assistant_message": None,
-    })
-    assert stop_payload["transcript_path"] == "D:/logs/root.log"
-    assert stop_payload["agent_transcript_path"] == "D:/logs/subagent.log"
 
 
 def test_never_approval_uses_bypass_permission_mode_in_sandbox() -> None:

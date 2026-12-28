@@ -964,7 +964,7 @@ def _normalize_additional_context_limit(
 
     if (
         not HOOK_EVENT_CONFIG_SPECS[event].supports_additional_context
-        and event not in {"Stop", "SubagentStop"}
+        and event != "Stop"
     ):
         if explicitly_configured:
             _append_warning(

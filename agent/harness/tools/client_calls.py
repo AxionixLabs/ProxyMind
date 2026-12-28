@@ -646,11 +646,22 @@ class ClientToolCallRunner:
         operation_handler: ClientToolOperation | None = None,
     ) -> ClientToolCallOutcome:
         """执行经过 Hook 协调的客户端工具调用。"""
+        if invocation.meta and invocation.meta.get("external") is True and invocation.call_id.strip():
+            decision = await self.tool_call_coordinator.prepare(invocation)
+            if not decision.allowed:
+                self.tool_call_coordinator.record_rejected(invocation, decision.reason)
+                return ClientToolCallOutcome(
+                    result=self._denied_result(invocation, decision.reason),
+                    additional_context=decision.additional_context,
+                )
+            invocation = self.tool_call_coordinator.effective_invocation(invocation, decision)
         try:
             mcp_authorization = await self._authorize_external_mcp(invocation)
         except (TypeError, ValueError) as error:
+            self.tool_call_coordinator.record_rejected(invocation, str(error))
             return self._mcp_denied_outcome(invocation, str(error))
         if mcp_authorization is not None and not mcp_authorization.allowed:
+            self.tool_call_coordinator.record_rejected(invocation, mcp_authorization.reason)
             return self._mcp_denied_outcome(
                 invocation,
                 mcp_authorization.reason,

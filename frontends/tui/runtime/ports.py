@@ -15,7 +15,7 @@ from frontends.tui.contracts.resume import (
     ResumePickerResult
 )
 from frontends.tui.contracts.text import FragmentBlock
-from infrastructure.skills import SkillSpec
+from agent.application.config.skills import SkillSpec
 from ..core.document import (
     TuiBlockKind,
     WidthBlockRenderer,

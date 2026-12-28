@@ -38,8 +38,8 @@ from agent.adapters.protocol.native import (
 from agent.adapters.protocol.native_agents import NativeAgents
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
+    host_catalog,
     host_tools,
-    javascript_catalog,
 )
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import (
@@ -239,10 +239,9 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     ])
     assert set(tools) == {"computer", "lookup"}
     assert tools["lookup"]["type"] == "function"
-    session = Mock()
-    session.mcp_approval_descriptor.return_value = None
-    session.call_tool = AsyncMock(return_value=SimpleNamespace(
-        content=[SimpleNamespace(type="text", text="ok")], isError=False,
+    runner = Mock(tools=[{"name": "lookup", "meta": {"service": True}}])
+    runner.execute = AsyncMock(return_value=SimpleNamespace(
+        result=SimpleNamespace(text="ok", fields={}, ok=True), additional_context=("hook",),
     ))
     coordinator = AsyncMock()
     coordinator.request_outcome.return_value = SimpleNamespace(decision="decline")
@@ -252,17 +251,43 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     )
     dialog = AsyncMock()
     dialog.request_elicitation.return_value = ElicitationResponse("accept", (("q", "yes"),))
-    host = HostCallbacks(context, session, tools, {}, dialog)
+    host = HostCallbacks(context, tools, {}, dialog, runner)
     call = {"tool": "exec_command", "arguments": {}, "callId": "call"}
     assert not (await host.answer("item/tool/call", call))["success"]
-    session.call_tool.assert_not_awaited()
+    runner.execute.assert_not_awaited()
     result = await host.answer("item/tool/call", {**call, "tool": "lookup"})
-    assert result == {"success": True, "contentItems": [{"type": "inputText", "text": "ok"}]}
-    session.call_tool.assert_awaited_once()
+    assert result == {"success": True, "contentItems": [{"type": "inputText", "text": "ok\nhook"}]}
+    runner.execute.assert_awaited_once()
+    assert runner.execute.await_args.args[0].meta == {"service": True}
     assert await host.answer("item/commandExecution/requestApproval", {"itemId": "i", "command": "ls"}) == {"decision": "decline"}
     assert await host.answer("item/tool/requestUserInput", {
         "itemId": "ask", "questions": [{"id": "q", "question": "Continue?"}],
     }) == {"answers": {"q": {"answers": ["yes"]}}}
+
+
+@pytest.mark.anyio
+async def test_external_functions_validate_the_wire_name_and_preserve_original_identity():
+    name = "mcp__sample__" + "查询" * 60
+    tool = {"name": name, "meta": {"external": True, "server": "sample"}, "inputSchema": {}}
+    catalog = host_tools([tool])
+    function = catalog[name]["name"]
+    assert function.isascii() and len(function) <= 64 and function.startswith("ext__sample__")
+    runner = Mock(tools=[tool])
+    runner.execute = AsyncMock(return_value=SimpleNamespace(
+        result=SimpleNamespace(text="result", fields={"attachments": [{"data_url": "data:image/png;base64,AA=="}]}, ok=True),
+        additional_context=(),
+    ))
+    host = HostCallbacks(Mock(), catalog, {}, None, runner)
+    params = {"tool": name, "arguments": {}, "callId": "call"}
+    assert not (await host.answer("item/tool/call", params))["success"]
+    result = await host.answer("item/tool/call", {**params, "tool": function})
+    assert result["contentItems"][-1] == {"type": "inputImage", "imageUrl": "data:image/png;base64,AA=="}
+    assert host.display_name(function) == name
+    runner.execute.assert_awaited_once()
+    invocation = runner.execute.await_args.args[0]
+    assert invocation.name == name and invocation.meta == tool["meta"]
+    with pytest.raises(ValueError, match="冲突"):
+        HostCallbacks(Mock(), host_tools([tool, {**tool, "name": function}]), {}, None)
 
 
 def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path):
@@ -297,7 +322,7 @@ async def test_native_permission_request_only_returns_displayed_entries(tmp_path
         approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
         turn_id="turn", cwd=str(tmp_path),
     )
-    host = HostCallbacks(context, None, {}, {}, None)
+    host = HostCallbacks(context, {}, {}, None)
     method = "item/permissions/requestApproval"
     entry = {"path": {"type": "path", "path": str(tmp_path)}, "access": "read"}
     params = {"itemId": "p", "permissions": {
@@ -473,6 +498,35 @@ async def test_v2_activity_is_distinct_from_tool_completion_and_not_replayed_twi
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("case", ["verified", "unrelated", "superseded", "unavailable"])
+async def test_completed_child_reads_only_verified_reply_once(case):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    client = AsyncMock()
+    transcript = Mock()
+    sink = NativeOutput(SimpleNamespace(presentation=AsyncMock()), transcript, Mock(), {}, {}, AsyncMock(), set())
+    sink.source_thread = ("root", client)
+    activity = api.ThreadItem.model_validate({
+        "id": "activity", "type": "subAgentActivity", "agentThreadId": "child",
+        "agentPath": "/root/verify", "kind": "completed", "completedAtMs": 5000,
+    })
+    turn = api.Turn.model_validate({
+        "status": "completed", "id": "t", "completedAt": 6 if case == "superseded" else 5,
+        "items": [{"type": "agentMessage", "id": "m", "text": "child-only"}],
+    })
+    client.thread_read.return_value.thread = SimpleNamespace(
+        id="child", parent_thread_id="other" if case == "unrelated" else "root", turns=[turn],
+    )
+    if case == "unavailable":
+        client.thread_read.side_effect = TimeoutError
+    await sink.project_item(activity, completed=True)
+    await sink.project_item(activity, completed=True)
+    client.thread_read.assert_awaited_once_with("child", include_turns=True)
+    result = transcript.append.call_args.kwargs["payload"]["result"]
+    assert result["data"]["agents"]["child"].get("message") == ("child-only" if case == "verified" else None)
+    assert ("child-only" in result["text"]) == (case == "verified")
+
+
+@pytest.mark.anyio
 async def test_native_compaction_records_only_one_confirmed_completion():
     api = pytest.importorskip("agent_runtime.generated.v2_all")
     output = SimpleNamespace(presentation=AsyncMock(), context=SimpleNamespace(cid="c", sid="s", turn_id="t"))
@@ -577,9 +631,10 @@ def test_javascript_nested_tools_respect_turn_catalog():
     ]
     exported = host_tools(catalog)
     assert set(exported) == {"js_repl", "js_repl_reset", "computer"}
-    assert {tool["name"] for tool in javascript_catalog(catalog, exported)} == {
+    assert {tool["name"] for tool in host_catalog(catalog, exported)} == {
         "js_repl", "js_repl_reset", "computer", "shell_command",
     }
+    assert [tool["name"] for tool in host_catalog(catalog, {"computer": {}})] == ["computer"]
 
 
 requires_desktop_cli = pytest.mark.skipif(
@@ -588,8 +643,16 @@ requires_desktop_cli = pytest.mark.skipif(
 
 
 @requires_desktop_cli
-@pytest.mark.parametrize("javascript", [False, True])
-def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, javascript):
+@pytest.mark.parametrize("scenario", ["chat", "javascript", "collaboration", "approve", "prompt"])
+def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, scenario):
+    import tomlkit
+
+    from tests.external_mcp.fixtures import (
+        FixtureSpec,
+        read_facts,
+    )
+
+    tmp_path = tmp_path.resolve()
     runtime = NativeRuntime.discover(repository_root, tmp_path)
     if not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
@@ -597,6 +660,41 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
     observed = []
     catalogs = []
     outputs = []
+    peer_events = []
+    javascript = scenario == "javascript"
+    collaboration = scenario == "collaboration"
+    external = scenario in ("approve", "prompt")
+    fixture = FixtureSpec(tmp_path, "sample", repository=repository_root)
+
+    def peer_reply(messages):
+        incoming = [str(m["content"]) for m in messages if m["role"] == "user"]
+        if len(observed) > 9 or any("Agent errored:" in text for text in incoming):
+            return {"role": "assistant", "content": "missing-peer-result"}
+        if any("Sender: /root/verify" in text and "followup-proof-85" in text for text in incoming):
+            peer_events.append("second-delivered")
+            return {"role": "assistant", "content": "local-chat-ok"}
+        if any("Task name: /root/verify" in text and "next-request" in text for text in incoming):
+            peer_events.append("second-received")
+            return {"role": "assistant", "content": "followup-proof-85"}
+        if any("Task name: /root/verify" in text and "child-request" in text for text in incoming):
+            peer_events.append("received")
+            return {"role": "assistant", "content": "child-proof-42"}
+        if len(observed) == 1:
+            name = "spawn_agent"
+            arguments = {"task_name": "verify", "message": "child-request", "fork_turns": "none"}
+        elif "delivered" not in peer_events and any(
+            "Sender: /root/verify" in text and "child-proof-42" in text for text in incoming
+        ):
+            peer_events.append("delivered")
+            name = "followup_task"
+            arguments = {"target": "verify", "message": "next-request"}
+        else:
+            name = "wait_agent"
+            arguments = {"timeout_ms": 10000}
+        return {"role": "assistant", "tool_calls": [{
+            "index": 0, "id": f"peer_{len(observed)}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments)},
+        }]}
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -610,7 +708,16 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             outputs.extend(str(message.get("content")) for message in body["messages"] if message["role"] == "tool")
             response = {"role": "assistant", "content": "local-chat-ok"}
             stop = "stop"
-            if javascript and len(observed) == 1 and "js_repl" in names:
+            if collaboration:
+                response = peer_reply(body["messages"])
+                stop = "tool_calls" if "tool_calls" in response else "stop"
+            elif external and len(observed) == 1:
+                response = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "call_mcp", "type": "function",
+                    "function": {"name": "ext__sample__ping", "arguments": json.dumps({"value": "proof-82"})},
+                }]}
+                stop = "tool_calls"
+            elif javascript and len(observed) == 1 and "js_repl" in names:
                 code = (
                     'const nested = await host.tool("shell_command", {command: "echo nested-ok"});'
                     'console.log(123 * 456, nested.data.stdout, nested.data.execution_backend);'
@@ -632,13 +739,18 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
         endpoint = f"http://127.0.0.1:{model.server_port}/v1"
+        extensions = tomlkit.dumps({"mcp_servers": {"sample": {
+            "command": sys.executable, "args": list(fixture.arguments()), "cwd": str(repository_root),
+            "enabled": True, "default_tools_approval_mode": scenario,
+        }}}) if external else ""
         (tmp_path / "config.toml").write_text(
             'sandbox_mode = "read-only"\napproval_policy = "never"\n'
             f'model_provider = "profile"\n[features]\njs_repl = {str(javascript).lower()}\n'
-            f'subagents = {str(javascript).lower()}\nrequest_permissions_tool = {str(javascript).lower()}\n'
+            f'subagents = {str(javascript or collaboration).lower()}\n'
+            f'request_permissions_tool = {str(javascript).lower()}\n'
             '[model_providers.profile]\nkind = "openai_compatible"\n'
             'model = "original"\nroute = "chat_completions"\napi_key = "credential-sentinel"\n'
-            f'base_url = "{endpoint}"\n', encoding="utf-8",
+            f'base_url = "{endpoint}"\n{extensions}', encoding="utf-8",
         )
         env = {k: v for k, v in os.environ.items() if k.upper() in {
             "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
@@ -660,8 +772,22 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             thread.join()
     assert result.returncode == 0, (result.stdout[-400:], result.stderr[-400:])
     assert catalogs
+    if collaboration:
+        assert peer_events == ["received", "delivered", "second-received", "second-delivered"]
+        assert "spawn_agent" in catalogs[0]
+        transcript, = (tmp_path / "sessions").rglob("session-*.jsonl")
+        entries = [json.loads(line) for line in transcript.read_text(encoding="utf-8").splitlines()]
+        results = [
+            entry["payload"]["result"]["data"]["agents"] for entry in entries
+            if entry["event"] == "tool.completed" and entry["payload"]["name"] == "agent_completed"
+        ]
+        assert len({target for agents in results for target in agents}) == 1
+        assert [state.get("message") for agents in results for state in agents.values()] == [
+            "child-proof-42", "followup-proof-85",
+        ]
     for names in catalogs:
-        assert ("spawn_agent" in names) == javascript, ", ".join(sorted(names))
+        if not collaboration:
+            assert ("spawn_agent" in names) == javascript, ", ".join(sorted(names))
         assert {"apply_patch", "update_plan"} <= names
         assert "request_permissions" not in names
         assert names.intersection({"js_repl", "js_repl_reset"}) == ({"js_repl", "js_repl_reset"} if javascript else set())
@@ -671,7 +797,16 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         assert not (tmp_path / "forbidden.txt").exists()
         if sys.platform == "darwin":
             assert "macos" in outputs[0]
-    assert observed == [("/v1/chat/completions", "Bearer credential-sentinel", "override")] * (2 if javascript else 1)
+    if external:
+        assert "ext__sample__ping" in catalogs[0]
+        assert b"mcp__sample__ping" in result.stdout
+        facts = read_facts(fixture.facts_path)
+        assert sum(fact.event == "tool.started" for fact in facts) == int(scenario == "approve")
+        assert len(outputs) == 1
+        assert ("proof-82" in outputs[0]) == (scenario == "approve")
+    if not collaboration:
+        assert len(observed) == (2 if javascript or external else 1)
+    assert set(observed) == {("/v1/chat/completions", "Bearer credential-sentinel", "override")}
     assert b"local-chat-ok" in result.stdout
     assert b"credential-sentinel" not in result.stdout + result.stderr
     databases = list(tmp_path.rglob("runtime.db"))
@@ -680,6 +815,39 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         with sqlite3.connect(path) as db:
             commands = db.execute("SELECT command_json FROM run_snapshots").fetchall()
         assert commands and "credential-sentinel" not in repr(commands)
+
+
+@requires_desktop_cli
+@pytest.mark.anyio
+async def test_kernel_skill_catalog_is_scoped_to_workspace(tmp_path, repository_root):
+    runtime = NativeRuntime.discover(repository_root, tmp_path)
+    if not runtime.binary.is_file():
+        pytest.skip("Requires the native host binary")
+    pytest.importorskip("agent_runtime")
+    workspace = tmp_path.resolve() / "workspace"
+    bundled = tmp_path.resolve() / "bundled"
+    other = tmp_path.resolve() / "other"
+    other.mkdir()
+    for root, name in (
+        (workspace / ".agents" / "skills", "local-example"),
+        (bundled, "common-example"),
+        (bundled, "LOCAL-EXAMPLE"),
+    ):
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Testing.\n---\nBody.\n", encoding="utf-8",
+        )
+    runtime = NativeRuntime(runtime.binary, tmp_path / "kernel", bundled_skills=bundled)
+    skills = await runtime.list_skills(str(workspace))
+    assert sum(item.name.casefold() == "local-example" for item in skills) == 1
+    catalog = {item.name: item for item in skills}
+    assert catalog["local-example"].source == "project"
+    assert catalog["local-example"].description == "Testing."
+    assert catalog["common-example"].source == "bundled"
+    names = {item.name for item in await runtime.list_skills(str(other))}
+    assert "common-example" in names
+    assert "local-example" not in names
 
 
 @requires_desktop_cli

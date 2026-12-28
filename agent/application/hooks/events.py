@@ -56,8 +56,6 @@ HOOK_EVENT_SPECS: dict[HookEventName, HookEventSpec] = {
     "SessionStart": _event_spec("SessionStart"),
     "SessionEnd": _event_spec("SessionEnd"),
     "UserPromptSubmit": _event_spec("UserPromptSubmit"),
-    "SubagentStart": _event_spec("SubagentStart"),
-    "SubagentStop": _event_spec("SubagentStop"),
     "Stop": _event_spec("Stop"),
     "Interrupt": _event_spec("Interrupt"),
 }

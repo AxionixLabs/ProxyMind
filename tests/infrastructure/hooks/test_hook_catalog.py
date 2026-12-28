@@ -103,8 +103,6 @@ def test_catalog_summarizes_registered_events_and_hook_details(tmp_path) -> None
         ("SessionStart", 0, 0, "When a new session starts"),
         ("SessionEnd", 0, 0, "Right before a session ends"),
         ("UserPromptSubmit", 0, 0, "When the user submits a prompt"),
-        ("SubagentStart", 0, 0, "When a subagent is created"),
-        ("SubagentStop", 0, 0, "Right before a subagent ends its turn"),
         ("Stop", 0, 0, f"Right before {const.APP_DESC} ends its turn"),
         ("Interrupt", 0, 0, "When an active root turn is interrupted"),
     ]
@@ -131,8 +129,6 @@ def test_hook_event_names_use_the_stable_codex_order() -> None:
         "SessionStart",
         "SessionEnd",
         "UserPromptSubmit",
-        "SubagentStart",
-        "SubagentStop",
         "Stop",
         "Interrupt",
     )

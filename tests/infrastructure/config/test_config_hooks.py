@@ -589,6 +589,17 @@ def test_session_start_hook_accepts_reason_matcher() -> None:
     assert config["hooks"]["SessionStart"][0]["matcher"] == "initial|reset"
 
 
+@pytest.mark.parametrize("event", ["SubagentStart", "SubagentStop"])
+def test_kernel_child_hooks_are_not_silently_registered_by_host(tmp_path, event):
+    store = ConfigStore(tmp_path / "config.toml")
+    store.path.write_text(
+        f'[[hooks.{event}]]\nhooks = [{{type = "command", command = "unused"}}]\n', encoding="utf-8",
+    )
+    resolution = ConfigSession(store).resolve()
+    assert not resolution.hooks
+    assert any(event in warning for warning in resolution.hook_warnings)
+
+
 def test_hook_event_contracts_are_explicit() -> None:
     expected = {
         "PreToolUse": ("tool_name", "gate", True),
@@ -598,8 +609,6 @@ def test_hook_event_contracts_are_explicit() -> None:
         "PostCompact": ("compact_trigger", "notify", False),
         "SessionStart": ("session_reason", "notify", True),
         "UserPromptSubmit": (None, "gate", True),
-        "SubagentStart": ("agent_type", "notify", True),
-        "SubagentStop": ("agent_type", "notify", False),
         "Stop": (None, "notify", False),
         "SessionEnd": ("session_reason", "notify", False),
         "Interrupt": (None, "notify", False),

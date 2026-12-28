@@ -253,6 +253,8 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     decision = config.resolve(workspace=target).project_trust
     config.set_project_trust(decision, "trusted", workspace=target)
     host = ApplicationHost.__new__(ApplicationHost)
+    catalog = AsyncMock(return_value=())
+    host.local_sessions = SimpleNamespace(runtime=SimpleNamespace(list_skills=catalog))
     host.history_workspace = normalize_workspace(launch)
     host.settings = SettingsSession(config, Preferences(config), preset_permissions("auto"))
     host.command_hook_sessions = SimpleNamespace(clear=Mock())
@@ -301,6 +303,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
             with pytest.raises(ValueError, match="bad registry"):
                 await resume_history_session(host, record)
             assert host.history_workspace == normalize_workspace(launch)
+            catalog.assert_not_awaited()
             assert config.workspace == launch
             assert conversation.sid == "sid_test_1_abcdef"
             root_resources.lifecycle.end.assert_not_awaited()
@@ -310,6 +313,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
         else:
             assert await resume_history_session(host, record)
             assert host.history_workspace == normalize_workspace(target)
+            catalog.assert_awaited_once_with(str(host.history_workspace))
             assert config.workspace == target
             assert config.launch_directory == launch
             assert host.settings.permissions.approval_policy == "never"

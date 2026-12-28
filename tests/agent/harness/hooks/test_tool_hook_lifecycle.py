@@ -105,7 +105,6 @@ def _wire_output(event, output):
     if event in {
         "SessionStart",
         "UserPromptSubmit",
-        "SubagentStart",
         "PreToolUse",
         "PostToolUse",
     }:
@@ -122,7 +121,7 @@ def _wire_output(event, output):
     data.pop("hookSpecificOutput", None)
     if specific:
         data["hookSpecificOutput"] = specific
-    if event in {"Stop", "SubagentStop"}:
+    if event == "Stop":
         continuation = data.pop("continuationPrompt", None)
         if continuation is not None:
             data["decision"] = "block"

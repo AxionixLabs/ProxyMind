@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
 import typing
 from dataclasses import (
     dataclass,
@@ -11,7 +13,6 @@ from dataclasses import (
 )
 from pathlib import Path
 
-from agent.application.approvals.mcp import authorize_mcp_tool_call
 from agent.application.tools.catalog import meta_for_tool
 from agent.application.tools.javascript import (
     JS_REPL_TOOL_NAMES,
@@ -28,8 +29,6 @@ from agent.domain.mcp_elicitation import (
     McpInvocation,
 )
 from agent.harness.tools.client_calls import ClientToolCallRunner
-from agent.ports import McpSessionPort
-from agent.ports.approval_core import ApprovalActionCoordinatorPort
 from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.protocol.json_value import ThawedJsonValue
 
@@ -37,6 +36,15 @@ if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
+
+
+def _function_name(name: str) -> str:
+    """避开内核 MCP 保留名，并满足兼容模型的函数名字符及长度限制。"""
+    value = "ext__" + name[5:] if name.startswith("mcp__") else name
+    if value != "mcp" and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value):
+        return value
+    prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", value)[:47]
+    return f"{prefix}_{hashlib.sha256(name.encode('utf-8')).hexdigest()[:16]}"
 
 
 def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
@@ -56,19 +64,23 @@ def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
             continue
         if name in result:
             raise ValueError(f"重复的宿主工具 {name}")
-        result[name] = {"type": "function", "name": name, "description": str(tool.get("description") or name), "inputSchema": schema}
+        result[name] = {
+            "type": "function", "name": _function_name(name),
+            "description": str(tool.get("description") or name), "inputSchema": schema,
+        }
     return result
 
 
-def javascript_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Payload]:
-    """脚本可调用本轮宿主扩展及受本地策略保护的进程和图片读取工具。"""
+def host_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Payload]:
+    """保留扩展的审批元数据，脚本启用时额外开放受限嵌套工具。"""
     allowed: list[Payload] = []
+    nested = "js_repl" in exported
     for tool in tools:
         name, meta = tool.get("name"), tool.get("meta")
         if not isinstance(name, str):
             continue
         if name in exported or (
-            (name in NESTED_PROCESS_TOOLS or name == VIEW_IMAGE_TOOL)
+            nested and (name in NESTED_PROCESS_TOOLS or name == VIEW_IMAGE_TOOL)
             and isinstance(meta, dict) and meta.get("client_builtin") is True and not meta.get("external")
         ):
             allowed.append(tool)
@@ -133,13 +145,25 @@ class HostCallbacks:
     """绑定单轮工具快照和交互端口，拒绝未声明的请求。"""
 
     context: TurnContext
-    session: McpSessionPort | None
     tools: dict[str, Payload]
     preferences: Payload
     elicitation: McpElicitationHandler | None
-    javascript: ClientToolCallRunner | None = None
+    runner: ClientToolCallRunner | None = None
+    _names: dict[str, str] = field(default_factory=dict, init=False)
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
+
+    def __post_init__(self) -> None:
+        """冻结本轮唯一映射，拒绝别名冲突和未实际登记的名称。"""
+        for name, spec in self.tools.items():
+            function = spec.get("name")
+            if not isinstance(function, str) or not function or function in self._names:
+                raise ValueError(f"宿主工具函数名无效或冲突 {name}")
+            self._names[function] = name
+
+    def display_name(self, function: str) -> str:
+        """仅将当前轮次已发布的动态函数还原为宿主工具名。"""
+        return self._names.get(function, function)
 
     async def file_change(
         self, thread_id: str, turn_id: str, item: FileChangeThreadItem, *, completed: bool,
@@ -282,48 +306,27 @@ class HostCallbacks:
 
     async def _call(self, params: Payload) -> Payload:
         """按本轮清单和现有审批策略执行一次动态工具调用。"""
-        name, args, call = params.get("tool"), params.get("arguments"), params.get("callId")
+        function, args, call = params.get("tool"), params.get("arguments"), params.get("callId")
         denied: Payload = {"success": False, "contentItems": [{"type": "inputText", "text": "Tool call denied"}]}
-        if self.session is None:
+        if self.runner is None or not isinstance(function, str):
             return denied
-        if not isinstance(name, str) or name not in self.tools or not isinstance(args, dict) or not isinstance(call, str) or not call:
+        name = self._names.get(function)
+        if name is None or not isinstance(args, dict) or not isinstance(call, str) or not call:
             return denied
-        if name in JS_REPL_TOOL_NAMES:
-            if self.javascript is None:
-                return denied
-            invocation = ToolInvocation(
-                turn=self.context, call_id=call, name=name, arguments=args,
-                meta=meta_for_tool(self.javascript.tools, name),
-            )
-            outcome = await self.javascript.execute(invocation, use_coding_trace=True, display=False)
-            result_text = "\n".join((outcome.result.text, *outcome.additional_context))
-            content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
-            attachments = outcome.result.fields.get("attachments")
-            if isinstance(attachments, list):
-                for attachment in attachments:
-                    url = attachment.get("data_url") if isinstance(attachment, dict) else None
-                    if isinstance(url, str) and url.lower().startswith("data:image/") and ";base64," in url:
-                        content.append({"type": "inputImage", "imageUrl": url})
-            return {"success": outcome.result.ok, "contentItems": content}
-        descriptor = self.session.mcp_approval_descriptor(name, args)
-        if descriptor is not None:
-            coordinator = self.context.approval_coordinator
-            authorization = await authorize_mcp_tool_call(
-                self.context, coordinator=coordinator if isinstance(coordinator, ApprovalActionCoordinatorPort) else None,
-                call_id=call, descriptor=descriptor, arguments=args,
-            )
-            if not authorization.allowed:
-                return denied
-        result = await self.session.call_tool(
-            name, args, call_id=call, turn_context=self.context, pref_config=self.preferences,
+        invocation = ToolInvocation(
+            turn=self.context, call_id=call, name=name, arguments=args,
+            meta=meta_for_tool(self.runner.tools, name),
         )
-        items: list[ThawedJsonValue] = []
-        for block in result.content:
-            if block.type == "text":
-                items.append({"type": "inputText", "text": block.text})
-            elif block.type == "image":
-                items.append({"type": "inputImage", "imageUrl": f"data:{block.mimeType};base64,{block.data}"})
-        return {"success": not result.isError, "contentItems": items}
+        outcome = await self.runner.execute(invocation, use_coding_trace=True, display=False)
+        result_text = "\n".join((outcome.result.text, *outcome.additional_context))
+        content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
+        attachments = outcome.result.fields.get("attachments")
+        if isinstance(attachments, list):
+            for attachment in attachments:
+                url = attachment.get("data_url") if isinstance(attachment, dict) else None
+                if isinstance(url, str) and url.lower().startswith("data:image/") and ";base64," in url:
+                    content.append({"type": "inputImage", "imageUrl": url})
+        return {"success": outcome.result.ok, "contentItems": content}
 
 
 if __name__ == '__main__':

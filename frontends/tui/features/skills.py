@@ -3,12 +3,11 @@
 
 import typing
 
-from infrastructure.config.session import ConfigSession
-from infrastructure.skills import (
+from agent.application.config.skills import (
+    SkillSelection,
     SkillSpec,
-    available_skills,
-    configured_skills
 )
+from infrastructure.config.session import ConfigSession
 from ..core.models import (
     MenuColumnWidthMode,
     MenuDescriptionLayout,
@@ -44,10 +43,12 @@ _SKILL_MANAGE_FOOTER: typing.Final[MenuFooterHint] = MenuFooterHint(
 
 async def choose_skill(
     runtime: SkillRuntimePort,
-    config_session: ConfigSession
+    config_session: ConfigSession,
+    catalog: tuple[SkillSpec, ...],
 ) -> None:
     """打开 skills 动作菜单并进入原生输入或管理菜单。"""
-    all_skills = _sorted_skills(available_skills(config_session.workspace))
+    all_skills = _sorted_skills(catalog)
+    runtime.input_model.set_skills(SkillSelection.parse(config_session.load().get("skills")).selected(all_skills))
 
     selected_action = await runtime.select_menu(_root_request())
     if selected_action == _LIST_ACTION:
@@ -90,14 +91,10 @@ async def _manage_skills(
     """打开可搜索的启用状态菜单并自动保存每次切换。"""
     config = config_session.load()
 
-    enabled_names = _configured_names(config, "enabled")
-    disabled_names = _configured_names(config, "disabled")
+    selection = SkillSelection.parse(config.get("skills"))
 
     enabled_state = {
-        skill.name.casefold(): (
-            skill.name.casefold() not in disabled_names
-            and (not enabled_names or skill.name.casefold() in enabled_names)
-        )
+        skill.name.casefold(): selection.allows(skill.name)
         for skill in all_skills
     }
 
@@ -112,7 +109,7 @@ async def _manage_skills(
             enabled=enabled,
         )
 
-        runtime.input_model.set_skills(configured_skills(saved, config_session.workspace))
+        runtime.input_model.set_skills(SkillSelection.parse(saved.get("skills")).selected(all_skills))
         runtime.update_menu(_manage_request(all_skills, enabled_state, toggle))
 
     await runtime.select_menu(
@@ -162,18 +159,6 @@ def _manage_request(
     )
 
 
-def _configured_names(config: dict[str, typing.Any], field: str) -> set[str]:
-    """读取配置中的 skill 名称并统一大小写。"""
-    skills = config.get("skills") if isinstance(config, dict) else {}
-    values = skills.get(field) if isinstance(skills, dict) else ()
-
-    return {
-        str(value).strip().casefold()
-        for value in values or ()
-        if str(value).strip()
-    }
-
-
 def _sorted_skills(skills: typing.Iterable[SkillSpec]) -> tuple[SkillSpec, ...]:
     """按用户可见名称排序菜单技能。"""
     return tuple(sorted(
@@ -216,9 +201,9 @@ def _save_skill_enabled(
     disabled_values = [
         value for value in disabled_values
         if value.strip().casefold() != key
-    ] if enabled else disabled_values
+    ]
 
-    if enabled and enabled_values:
+    if enabled and skills.get("enabled"):
         enabled_values.append(skill.name)
     if not enabled:
         disabled_values.append(skill.name)

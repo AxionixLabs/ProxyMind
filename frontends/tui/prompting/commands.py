@@ -10,7 +10,7 @@ from prompt_toolkit.completion import (
     Completion
 )
 
-from infrastructure.skills import SkillSpec
+from agent.application.config.skills import SkillSpec
 from metadata import const
 from .files import (
     FileSearchManager,

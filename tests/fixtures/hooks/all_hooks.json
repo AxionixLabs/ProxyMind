@@ -9,8 +9,6 @@
     "SessionStart": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
-    "SubagentStart": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
-    "SubagentStop": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "Interrupt": [{"hooks": [{"type": "command", "command": "hook-test"}]}]
   }

@@ -256,59 +256,6 @@ class HookPermissionDecision:
 
 
 @dataclass(frozen=True, slots=True)
-class SubagentStartResult:
-    """保存子执行主体开始 Hook 注入的上下文。"""
-    additional_context: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        """规范化注入文本。"""
-        object.__setattr__(
-            self,
-            "additional_context",
-            tuple(
-                text
-                for value in self.additional_context
-                for text in [str(value or "").strip()]
-                if text
-            ),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class SubagentStopDecision:
-    """表示停止 Hook 聚合后的子执行主体继续决定。"""
-    should_continue: bool
-    continuation_prompt: str = ""
-    reason: str = ""
-    hook_keys: tuple[str, ...] = ()
-    additional_context: tuple[str, ...] = ()
-
-    @classmethod
-    def stop(cls) -> "SubagentStopDecision":
-        """返回结束当前子执行主体轮次的决定。"""
-        return cls(should_continue=False)
-
-    def __post_init__(self) -> None:
-        """规范化子执行主体停止 Hook 返回的文本。"""
-        object.__setattr__(
-            self,
-            "continuation_prompt",
-            str(self.continuation_prompt or "").strip(),
-        )
-        object.__setattr__(self, "reason", str(self.reason or "").strip())
-        object.__setattr__(
-            self,
-            "additional_context",
-            tuple(
-                text
-                for value in self.additional_context
-                for text in [str(value or "").strip()]
-                if text
-            ),
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class TurnStartResult:
     """保存轮次开始 Hook 处理后的请求输入。"""
     message: str

@@ -11,10 +11,7 @@ import pytest
 from mcp import types as mcp_types
 
 from agent.application.approvals.models import ApprovalOutcome
-from agent.application.hooks.models import (
-    HookVisibleToolResult,
-    ToolCallRunResult,
-)
+from agent.application.hooks.models import HookDecision
 from agent.application.turns.context import (
     AgentContext,
     ToolInvocation,
@@ -26,6 +23,7 @@ from agent.domain.policies import (
     PermissionSettings,
     preset_permissions,
 )
+from agent.harness.hooks.tool_lifecycle import ToolCallCoordinator
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports.persistence import EffectJournalDecision
 from infrastructure.mcp.composite_session import CompositeToolSession
@@ -53,19 +51,6 @@ class _Approval:
             source="user",
             reason="user",
         )
-
-
-async def _allow_hook(invocation, operation):
-    operation_result = await operation(invocation)
-    return ToolCallRunResult(
-        allowed=True,
-        value=operation_result.value,
-        visible_result=HookVisibleToolResult(
-            ok=operation_result.snapshot.ok,
-            text=operation_result.snapshot.text,
-            fields=operation_result.snapshot.fields,
-        ),
-    )
 
 
 def _tool(
@@ -140,9 +125,7 @@ def _runtime(
             "meta": dict(invocation.meta or {}),
         }],
         pref_config={},
-        tool_call_coordinator=SimpleNamespace(
-            run_invocation=AsyncMock(side_effect=_allow_hook),
-        ),
+        tool_call_coordinator=ToolCallCoordinator(Mock(has_matching=Mock(return_value=False))),
         tool_execution=McpToolExecutionAdapter(),
         activity=SimpleNamespace(
             tool_started=AsyncMock(),
@@ -151,6 +134,30 @@ def _runtime(
         effect_journal=SimpleNamespace(),
     )
     return runner, invocation, approval, external, presentation
+
+
+@pytest.mark.anyio
+async def test_mcp_approval_uses_the_actual_hook_adjusted_arguments_once():
+    runner, invocation, approval, external, _ = _runtime("prompt")
+    updated = {"query": "changed"}
+    pre = AsyncMock(return_value=HookDecision(allowed=True, updated_input=updated))
+    runner.tool_call_coordinator.events.pre_tool_use = pre
+    outcome = await runner.execute(invocation, use_coding_trace=False, display=False)
+    assert outcome.result.ok
+    pre.assert_awaited_once()
+    assert approval.presentations[0]["arguments"] == updated
+    external.call_tool.assert_awaited_once()
+    assert updated in external.call_tool.await_args.args
+
+
+@pytest.mark.anyio
+async def test_mcp_hook_rejection_stops_before_approval():
+    runner, invocation, approval, external, _ = _runtime("prompt")
+    runner.tool_call_coordinator.events.pre_tool_use = AsyncMock(return_value=HookDecision(False, "blocked"))
+    outcome = await runner.execute(invocation, use_coding_trace=False, display=False)
+    assert not outcome.result.ok
+    assert approval.actions == []
+    external.call_tool.assert_not_awaited()
 
 
 @pytest.mark.anyio

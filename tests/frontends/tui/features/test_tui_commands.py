@@ -23,7 +23,7 @@ from infrastructure.errors import AppError
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
 from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
-from infrastructure.skills import SkillSpec
+from agent.application.config.skills import SkillSpec
 from metadata import const
 from agent.domain.transcripts import TranscriptEntry
 from agent.domain.policies import preset_permissions
@@ -191,7 +191,7 @@ async def test_skills_command_opens_native_skill_input(
     runtime.select_menu = AsyncMock(return_value="list")
     session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
 
-    selected = await choose_skill(runtime, session)
+    selected = await choose_skill(runtime, session, (skill,))
 
     assert selected is None
     assert runtime.screen.input.buffer.text == "@"
@@ -211,7 +211,7 @@ async def test_cancelled_skills_menu_keeps_input_empty(tmp_path: Path) -> None:
     runtime.select_menu = AsyncMock(return_value=None)
     session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
 
-    assert await choose_skill(runtime, session) is None
+    assert await choose_skill(runtime, session, ()) is None
     assert runtime.screen.input.buffer.text == ""
 
 
@@ -1996,6 +1996,7 @@ async def test_dispatcher_routes_skills_to_the_picker(monkeypatch) -> None:
     runtime = SimpleNamespace()
     config_session = SimpleNamespace()
     host = SimpleNamespace(
+        skill_catalog=AsyncMock(return_value=()),
         frontend=SimpleNamespace(
             application=SimpleNamespace(emit=lambda _view: None),
         ),
@@ -2013,7 +2014,7 @@ async def test_dispatcher_routes_skills_to_the_picker(monkeypatch) -> None:
     action = await dispatcher.dispatch("/skills")
 
     assert action is DispatchAction.HANDLED
-    choose.assert_awaited_once_with(runtime, config_session)
+    choose.assert_awaited_once_with(runtime, config_session, ())
 
 
 @pytest.mark.anyio

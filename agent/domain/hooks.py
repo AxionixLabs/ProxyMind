@@ -16,8 +16,6 @@ HookEventName = typing.Literal[
     "SessionStart",
     "SessionEnd",
     "UserPromptSubmit",
-    "SubagentStart",
-    "SubagentStop",
     "Stop",
     "Interrupt",
 ]
@@ -26,7 +24,6 @@ HookMatcherSubject = typing.Literal[
     "tool_name",
     "compact_trigger",
     "session_reason",
-    "agent_type",
 ]
 
 HookControlPolicy = typing.Literal[
@@ -194,20 +191,6 @@ HOOK_EVENT_CONFIG_SPECS: dict[HookEventName, HookEventConfigSpec] = {
         control_policy="gate",
         supports_additional_context=True,
     ),
-    "SubagentStart": HookEventConfigSpec(
-        name="SubagentStart",
-        description="When a subagent is created",
-        matcher_subject="agent_type",
-        control_policy="notify",
-        supports_additional_context=True,
-    ),
-    "SubagentStop": HookEventConfigSpec(
-        name="SubagentStop",
-        description="Right before a subagent ends its turn",
-        matcher_subject="agent_type",
-        control_policy="notify",
-        supports_additional_context=False,
-    ),
     "Stop": HookEventConfigSpec(
         name="Stop",
         description=f"Right before {const.APP_DESC} ends its turn",
@@ -233,8 +216,6 @@ HOOK_EVENT_NAMES: tuple[HookEventName, ...] = (
     "SessionStart",
     "SessionEnd",
     "UserPromptSubmit",
-    "SubagentStart",
-    "SubagentStop",
     "Stop",
     "Interrupt",
 )

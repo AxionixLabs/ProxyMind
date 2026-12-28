@@ -31,7 +31,6 @@ from frontends.tui.features.history import load_history_transcript
 from frontends.tui.session.state import preload_tui_prompt_context
 from infrastructure.config.layers import ConfigResolution
 from infrastructure.config.session import ConfigSession
-from infrastructure.skills import configured_skills
 from protocol.schema.identifiers import valid_session_ids
 
 
@@ -176,7 +175,6 @@ async def resume_history_session(
         if resolution is None:
             host.lifecycle.request_stop()
             return False
-        configured_skills(resolution.config, target)
         change = await host.prepare_workspace(target, resolution)
     try:
         if change is None:

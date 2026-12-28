@@ -1,9 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import (
-    AsyncMock,
-    Mock,
-)
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -18,7 +15,7 @@ async def test_file_approval_joins_only_the_matching_live_change():
     host = HostCallbacks(SimpleNamespace(
         approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
         turn_id="key", cwd="/work",
-    ), Mock(), {}, {}, None)
+    ), {}, {}, None)
     item = sdk.FileChangeThreadItem.model_validate({
         "type": "fileChange", "id": "op", "status": "inProgress", "changes": [
             {"path": "new.txt", "kind": {"type": "add"}, "diff": "new text\n"},

@@ -55,7 +55,7 @@ from frontends.tui.features.model import next_model_reasoning_effort
 from frontends.tui.features.transcript_export import _filename_prompt
 from frontends.tui.session.turn import execute_tui_model_turn
 from frontends.tui.session.turn_input import TuiTurnInputControl
-from infrastructure.skills import SkillSpec
+from agent.application.config.skills import SkillSpec
 from observability import reset_sinks
 from protocol.schema.stream_events import (
     MarkerEvent,

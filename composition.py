@@ -17,6 +17,7 @@ from agent.application.config.settings import (
     AgentSettings,
     FeatureSettings,
 )
+from agent.application.config.skills import SkillSpec
 from agent.application.turns.foreground import ApplicationTurnForegroundLifecycle
 from agent.domain.policies import PermissionSettings
 from agent.harness.execution.resources import ExecutionResources
@@ -476,6 +477,14 @@ class ApplicationHost:
             self.execution.rebuild_client_registry()
             observe("workspace.changed", workspace=self.history_workspace)
         return self.history_workspace
+
+    async def skill_catalog(self) -> tuple[SkillSpec, ...]:
+        """为当前工作区加载内核技能，目录不可用时仍允许用户进入输入界面。"""
+        try:
+            return await self.local_sessions.runtime.list_skills(str(self.history_workspace))
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            observe_exception("skills.discovery.failed", error, level="WARNING")
+            return ()
 
     async def prepare_workspace(
         self, workspace: Path, resolution: ConfigResolution,

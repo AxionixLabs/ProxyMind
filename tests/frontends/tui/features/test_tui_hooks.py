@@ -649,8 +649,6 @@ async def test_hook_event_menu_renders_all_codex_events_without_gutter(tmp_path)
         "SessionStart",
         "SessionEnd",
         "UserPromptSubmit",
-        "SubagentStart",
-        "SubagentStop",
         "Stop",
         "Interrupt",
     ]

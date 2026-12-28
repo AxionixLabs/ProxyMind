@@ -19,7 +19,7 @@ from prompt_toolkit.output import DummyOutput
 
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
-from infrastructure.skills import SkillSpec
+from agent.application.config.skills import SkillSpec
 from frontends.tui.core.input import TuiInputModel
 from frontends.tui.core.menu import TUI_MENU_STYLE, TuiMenu
 from frontends.tui.core.models import (
@@ -68,17 +68,15 @@ async def _wait_for_file_completions(
 @pytest.mark.anyio
 async def test_skills_root_opens_list_in_main_input(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
     skill = _skill(tmp_path)
-    monkeypatch.setattr(skills_feature, "available_skills", lambda workspace: (skill,))
 
     runtime = TuiRuntime()
     runtime.input_model.set_skills((skill,))
     runtime.select_menu = AsyncMock(return_value="list")
     session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
 
-    assert await skills_feature.choose_skill(runtime, session) is None
+    assert await skills_feature.choose_skill(runtime, session, (skill,)) is None
 
     root_request = runtime.select_menu.await_args.args[0]
     assert root_request.title_accent_suffix == ""
@@ -98,15 +96,8 @@ async def test_skills_root_opens_list_in_main_input(
 @pytest.mark.anyio
 async def test_manage_skills_toggles_persist_and_refresh_input_snapshot(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
     skill = _skill(tmp_path)
-    monkeypatch.setattr(skills_feature, "available_skills", lambda workspace: (skill,))
-    monkeypatch.setattr(
-        skills_feature,
-        "configured_skills",
-        lambda config, workspace: () if config["skills"]["disabled"] else (skill,),
-    )
 
     store = ConfigStore(tmp_path / "config.toml")
     session = ConfigSession(store)
@@ -119,7 +110,7 @@ async def test_manage_skills_toggles_persist_and_refresh_input_snapshot(
         return "manage" if len(requests) == 1 else None
 
     runtime.select_menu = select_menu
-    await skills_feature.choose_skill(runtime, session)
+    await skills_feature.choose_skill(runtime, session, (skill,))
 
     manage_request = requests[1]
     assert manage_request.title == "Enable/Disable Skills"
@@ -150,6 +141,22 @@ async def test_manage_skills_toggles_persist_and_refresh_input_snapshot(
 
     assert store.read_raw()["skills"]["disabled"] == []
     assert runtime.input_model.skills == (skill,)
+
+
+@pytest.mark.anyio
+async def test_reenable_only_selected_skill_preserves_allowlist(tmp_path):
+    session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
+    session.update_user({("skills", "enabled"): ["first"]})
+    runtime = TuiRuntime()
+    runtime.select_menu = AsyncMock(side_effect=["manage", None])
+    first = _skill(tmp_path, "first")
+    await skills_feature.choose_skill(runtime, session, (first, _skill(tmp_path, "second")))
+    option = runtime.select_menu.await_args.args[0].options[0]
+    option.on_select()
+    assert runtime.input_model.skills == ()
+    option.on_select()
+    assert runtime.input_model.skills == (first,)
+    assert session.load()["skills"]["enabled"] == ["first"]
 
 
 @pytest.mark.anyio

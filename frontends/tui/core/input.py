@@ -30,7 +30,7 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.styles import Style
 
 from frontends.terminal.text import sanitize_terminal_text
-from infrastructure.skills import SkillSpec
+from agent.application.config.skills import SkillSpec
 from .interrupt import InterruptDisposition
 from .keymap import (
     TuiRuntimeKeymap,

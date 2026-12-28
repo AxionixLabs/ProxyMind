@@ -13,7 +13,7 @@ from agent.domain.policies import (
 )
 from frontends.interaction import PromptContext
 from infrastructure.config.preferences import apply_primary_model_override
-from infrastructure.skills import configured_skills
+from agent.application.config.skills import SkillSelection
 from ..core.runtime import (
     TuiRuntime,
     require_tui_runtime
@@ -224,9 +224,8 @@ async def preload_tui_prompt_context(host: "ResumeApplicationHost", *, resuming:
     runtime = require_tui_runtime(host.frontend.runtime)
     runtime.bind_context_usage(host.conversation.context_usage, pending=resuming)
 
-    runtime.input_model.set_skills(configured_skills(
-        host.settings.config.load(), Path(host.history_workspace),
-    ))
+    selection = SkillSelection.parse(host.settings.config.load().get("skills"))
+    runtime.input_model.set_skills(selection.selected(await host.skill_catalog()))
     runtime.input_model.set_workspace_root(host.history_workspace)
 
     pref_result, exec_result = await asyncio.gather(

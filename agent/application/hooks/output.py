@@ -38,7 +38,7 @@ def normalize_business_block(
     elif event in {"PostToolUse", "UserPromptSubmit"}:
         output["decision"] = "block"
         output["reason"] = blocked_reason
-    elif event in {"Stop", "SubagentStop"}:
+    elif event == "Stop":
         output["decision"] = "block"
         output["reason"] = blocked_reason
     else:
@@ -89,12 +89,12 @@ def normalize_hook_output(
         not continuation_prompt
         and continuation
         and decision == "block"
-        and event in {"Stop", "SubagentStop"}
+        and event == "Stop"
     ):
         continuation_prompt = reason
 
     if (
-        event in {"Stop", "SubagentStop"}
+        event == "Stop"
         and decision == "block"
         and continuation
         and not continuation_prompt
@@ -212,7 +212,7 @@ def _normalize_decision(
             raise ValueError("hook decision must be allow, deny, or block")
         if event == "PermissionRequest":
             raise ValueError("hook decision must be allow, deny, or abstain")
-        if event in {"Stop", "SubagentStop"}:
+        if event == "Stop":
             raise ValueError(f"{event} decision must be block")
         raise ValueError("hook decision is not supported for this event")
 
@@ -229,7 +229,7 @@ def _allowed_decisions(event: HookEventName) -> set[str]:
         return {"", "block"}
     if event == "PostToolUse":
         return {"", "block"}
-    if event in {"Stop", "SubagentStop"}:
+    if event == "Stop":
         return {"", "block"}
 
     return {"", "allow"}
@@ -303,7 +303,7 @@ def _validate_output_semantics(
                 "UserPromptSubmit block decision requires a non-empty reason"
             )
 
-    if event in {"Stop", "SubagentStop"} and data.get("decision") == "block":
+    if event == "Stop" and data.get("decision") == "block":
         if not str(data.get("reason") or "").strip():
             raise ValueError(
                 f"{event} block decision requires a non-empty reason"
@@ -417,7 +417,7 @@ def _normalize_additional_context(
     )
     if (
         not found
-        and event in {"SessionStart", "UserPromptSubmit", "SubagentStart"}
+        and event in {"SessionStart", "UserPromptSubmit"}
         and isinstance(data.get("stdout"), str)
     ):
         value = data.get("stdout")
@@ -458,7 +458,7 @@ def _continue_execution(
         return False
     if decision == "deny":
         return False
-    if decision == "block" and event not in {"Stop", "SubagentStop"}:
+    if decision == "block" and event != "Stop":
         return False
 
     return True

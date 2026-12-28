@@ -22,7 +22,7 @@ from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
     Payload,
     host_tools,
-    javascript_catalog,
+    host_catalog,
 )
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import (
@@ -35,7 +35,6 @@ from agent.application.config.settings import (
     FeatureSettings,
 )
 from agent.application.tools.execution import ToolExecutionAdapter
-from agent.application.tools.javascript import JS_REPL_TOOL_NAMES
 from agent.application.turns.compact_result import CompactEvent
 from agent.application.turns.execution import (
     TurnExecution,
@@ -174,6 +173,34 @@ class NativeOutput:
     last_plan: PlanUpdateView | None = None
     proposed_plans: set[str] = field(default_factory=set)
     review_summary: tuple[str, str] | None = None
+    source_thread: tuple[str, AsyncAgentRuntimeClient] | None = None
+
+    async def _child_reply(self, target: str, completed_at_ms: int | None) -> str:
+        """内核完成通知只携带线程身份，按父子关系核对末轮可展示的回复。"""
+        from agent_runtime import AgentRuntimeError
+        from agent_runtime.generated.v2_all import AgentMessageThreadItem
+
+        if self.source_thread is None:
+            return ""
+        parent, client = self.source_thread
+        if not target or parent == target:
+            return ""
+        try:
+            async with asyncio.timeout(2):
+                thread = (await client.thread_read(target, include_turns=True)).thread
+        except (AgentRuntimeError, OSError, TimeoutError):
+            return ""
+        if thread.id != target or thread.parent_thread_id != parent or not thread.turns:
+            return ""
+        turn = thread.turns[-1]
+        if turn.status.value != "completed":
+            return ""
+        if completed_at_ms is not None and turn.completed_at is not None and turn.completed_at > completed_at_ms // 1000:
+            return ""
+        for item in reversed(turn.items):
+            if isinstance(item.root, AgentMessageThreadItem):
+                return item.root.text
+        return ""
 
     async def project_plan(self, data: Payload, *, item_id: str | None = None) -> None:
         """保留步骤状态变化与完整计划正文，合并重复通知和终态重放。"""
@@ -252,8 +279,14 @@ class NativeOutput:
             arguments = {"targets": [item.agent_thread_id], "task_name": item.agent_path}
             if item.model:
                 arguments["model"] = item.model
-            data = {"agents": {item.agent_thread_id: {"status": agent_status, "path": item.agent_path}}}
+            state: Payload = {"status": agent_status, "path": item.agent_path}
+            data = {"agents": {item.agent_thread_id: state}}
             text = f"{item.agent_path} · {agent_status}"
+            if completed and agent_status == "completed" and item.id not in self.tool_results:
+                reply = await self._child_reply(item.agent_thread_id, item.completed_at_ms)
+                if reply:
+                    state["message"] = reply
+                    text += f"\n{reply}"
         elif isinstance(item, CollabAgentToolCallThreadItem):
             name = "wait_agent" if item.tool.name == "wait" else item.tool.name
             arguments = {"targets": list(item.receiver_thread_ids)}
@@ -285,6 +318,8 @@ class NativeOutput:
             if isinstance(item.arguments, dict):
                 arguments = thaw_object(freeze_json(item.arguments, field_name="arguments"), field_name="arguments")
             if isinstance(item, DynamicToolCallThreadItem):
+                if self.host is not None:
+                    name = self.host.display_name(name)
                 text = "\n".join(
                     part.root.text for part in item.content_items or ()
                     if isinstance(part.root, InputTextDynamicToolCallOutputContentItem)
@@ -484,19 +519,19 @@ class NativeKernel:
                     additional_context=(*execution.additional_context, *decision.additional_context),
                 )
                 exported = {} if self.review else host_tools(tools)
-                callbacks = HostCallbacks(ctx, session, exported, preferences, self.elicitation)
+                callbacks = HostCallbacks(ctx, exported, preferences, self.elicitation)
                 sink.host = callbacks
-                if JS_REPL_TOOL_NAMES.intersection(exported):
+                if exported:
                     if session is None or self.tool_execution is None or self.effect_journal is None:
-                        raise RuntimeError("缺少本轮脚本工具执行端口")
+                        raise RuntimeError("缺少本轮宿主工具执行端口")
                     # 顶层工具转录由内核事件统一生成，避免 Hook 再记一次。
                     coordinator = ToolCallCoordinator(
                         prepared.hook_scope,
                         command_sessions=ctx.session_context.command_hook_sessions if ctx.session_context else None,
                     )
-                    callbacks.javascript = ClientToolCallRunner(
+                    callbacks.runner = ClientToolCallRunner(
                         session=session, output_control=output.control, presentation=output.presentation,
-                        tools=javascript_catalog(tools, exported), pref_config=preferences,
+                        tools=host_catalog(tools, exported), pref_config=preferences,
                         tool_call_coordinator=coordinator, tool_execution=self.tool_execution,
                         activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),
                     )
@@ -609,6 +644,7 @@ class NativeKernel:
         key = execution.context.turn_id
         ctx = execution.context
         state = ctx.session_state
+        sink.source_thread = (tid, client)
         sink.submission_result = RunResult(status="reconciliation_required", error="内核执行结果待确认")
         if state is not None:
             state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=False)

@@ -28,12 +28,10 @@ MAX_STRUCTURED_OUTPUT_BYTES = 4 * 1024 * 1024
 _PLAIN_STDOUT_CONTEXT_EVENTS = frozenset({
     "SessionStart",
     "UserPromptSubmit",
-    "SubagentStart",
 })
 
 _JSON_STDOUT_EVENTS = frozenset({
     "Stop",
-    "SubagentStop",
     "Interrupt",
 })
 
@@ -42,7 +40,6 @@ _BUSINESS_BLOCK_EVENTS = frozenset({
     "PermissionRequest",
     "PostToolUse",
     "UserPromptSubmit",
-    "SubagentStop",
     "Stop",
 })
 
@@ -180,7 +177,7 @@ class HookCommandExecutor:
                 business_block=True,
                 block_reason=(
                     stderr_text
-                    if definition.event in {"Stop", "SubagentStop"}
+                    if definition.event == "Stop"
                     else self._bounded_diagnostic(stderr_text)
                 ),
             )

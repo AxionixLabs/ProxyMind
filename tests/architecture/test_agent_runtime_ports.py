@@ -253,33 +253,10 @@ def test_turn_execution_ports_are_owned_by_agent_ports() -> None:
     assert not legacy_violations, "runtime execution contracts remain:\n" + "\n".join(legacy_violations)
 
 
-def test_subagent_hook_events_are_owned_by_application() -> None:
-    """确保子 Agent Hook 生命周期聚合不依赖 runtime scope 实现。"""
-    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "subagent.py"
-    target_path = PROJECT_ROOT / "agent" / "application" / "hooks" / "subagent.py"
-    assert not legacy_path.is_file(), "legacy subagent hook module still exists"
-    assert target_path.is_file(), "application subagent hook module is missing"
-
-    target_tree = ast.parse(target_path.read_text(encoding="utf-8-sig"), filename=str(target_path))
-    target_classes = {
-        node.name
-        for node in target_tree.body
-        if isinstance(node, ast.ClassDef)
-    }
-    assert target_classes == {"SubagentHookEvents"}
-    violations: list[str] = []
-    for node in ast.walk(target_tree):
-        modules: tuple[str, ...] = ()
-        if isinstance(node, ast.Import):
-            modules = tuple(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            modules = (node.module or "",)
-        for module in modules:
-            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
-                violations.append(
-                    f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                )
-    assert not violations, "application subagent hooks cross their boundary:\n" + "\n".join(violations)
+def test_subagent_lifecycle_is_owned_by_kernel() -> None:
+    """子线程生命周期只由内核驱动，宿主只投影事件。"""
+    for root in (PROJECT_ROOT / LEGACY_APP / "runtime", PROJECT_ROOT / "agent" / "application"):
+        assert not (root / "hooks" / "subagent.py").exists()
 
     import_violations: list[str] = []
     for path in _all_python_sources():
@@ -290,7 +267,7 @@ def test_subagent_hook_events_are_owned_by_application() -> None:
                 modules = tuple(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
-            if f"{LEGACY_APP}.runtime.hooks.subagent" in modules:
+            if {f"{LEGACY_APP}.runtime.hooks.subagent", "agent.application.hooks.subagent"}.intersection(modules):
                 import_violations.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}")
     assert not import_violations, "legacy subagent hook imports remain:\n" + "\n".join(import_violations)
 

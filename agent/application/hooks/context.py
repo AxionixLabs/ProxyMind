@@ -29,7 +29,6 @@ class HookExecutionContext:
     root_session_id: str = ""
     turn_id: str = ""
     transcript_path: str | None = None
-    parent_transcript_path: str | None = None
     session_started: bool = False
     session_start_reason: str = ""
 
@@ -51,7 +50,6 @@ class HookExecutionContext:
             agent_depth=turn.agent.depth,
             parent_agent_id=turn.agent.parent_agent_id,
             transcript_path=turn.transcript_path or None,
-            parent_transcript_path=turn.parent_transcript_path or None,
             session_started=turn.session_started,
             session_start_reason=turn.session_start_reason,
         )
@@ -62,15 +60,10 @@ class HookExecutionContext:
         event_payload: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any]:
         """返回符合事件输入协议的 stdin 对象。"""
-        transcript_path = (
-            self.parent_transcript_path
-            if event == "SubagentStop" and self.agent_depth > 0
-            else self.transcript_path
-        )
         return build_hook_input(
             event,
             session_id=self.session_id,
-            transcript_path=transcript_path,
+            transcript_path=self.transcript_path,
             cwd=self.cwd,
             model=self.model,
             permission_mode=_permission_mode(self.permission_mode),

@@ -473,6 +473,7 @@ class ToolCallCoordinator:
         result: typing.Any = None,
     ) -> None:
         """记录未执行的工具调用及其拒绝原因。"""
+        self._prepared.pop(invocation.call_id, None)
         if invocation.name != "apply_patch":
             self._record_start(invocation)
 

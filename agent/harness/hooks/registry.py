@@ -114,7 +114,6 @@ class HookRegistry(HookMcpRunnerBinder):
                 if definition.event in {
                     "SessionStart",
                     "SessionEnd",
-                    "SubagentStart",
                 }
                 else "turn"
             ),

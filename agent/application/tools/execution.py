@@ -83,17 +83,6 @@ class ToolExecutionAdapter(typing.Protocol):
         """执行带结构化进度和结果增强的普通工具调用。"""
         ...
 
-    async def execute_direct(
-        self,
-        session: McpSessionPort,
-        *,
-        tools: list[dict[str, typing.Any]],
-        invocation: ToolInvocation,
-        pref_config: Mapping[str, typing.Any],
-    ) -> ToolExecutionResult:
-        """执行由上层批次生命周期统一展示的内部步骤。"""
-        ...
-
 
 def build_client_tool_result(
     *,

@@ -17,6 +17,10 @@ from agent.application.config.settings import (
     AgentSettings,
     FeatureSettings,
 )
+from agent.application.config.skills import (
+    SkillSelection,
+    SkillSpec,
+)
 from metadata import const
 from protocol.schema.model_config import parse_model_context_config
 
@@ -58,40 +62,69 @@ class NativeRuntime:
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
         return cls(binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled", skill_settings)
 
-    async def skills_config(self, client: AsyncAgentRuntimeClient, cwd: str) -> dict[str, ThawedJsonValue]:
-        """注册产品内置目录，按内核实际发现的技能应用用户选择，正文及索引由内核加载。"""
-        from agent_runtime.generated.v2_all import (
-            SkillsExtraRootsSetResponse,
-            SkillsListResponse,
-        )
+    async def _register_skills(self, client: AsyncAgentRuntimeClient) -> None:
+        """为当前内核进程登记产品随附的技能目录。"""
+        from agent_runtime.generated.v2_all import SkillsExtraRootsSetResponse
 
         if self.bundled_skills and self.bundled_skills.is_dir():
             await client.request(
                 "skills/extraRoots/set", {"extraRoots": [str(self.bundled_skills.resolve())]},
                 response_model=SkillsExtraRootsSetResponse,
             )
-        settings = self.skill_settings() if self.skill_settings else None
-        if not isinstance(settings, dict):
-            return {}
 
-        def names(key: str) -> set[str]:
-            """采用与选择界面相同的名称匹配方式。"""
-            values = settings.get(key)
-            if not isinstance(values, list):
-                return set()
-            return {item.strip().lower() for item in values if isinstance(item, str) and item.strip()}
+    async def _catalog(self, client: AsyncAgentRuntimeClient, cwd: str) -> tuple[SkillSpec, ...]:
+        """从指定工作区的内核目录读取本地技能，保留内核禁用状态。"""
+        from agent_runtime.generated.v2_all import SkillsListResponse
 
-        enabled, disabled = names("enabled"), names("disabled")
-        if not enabled and not disabled:
-            return {}
         catalog = await client.request("skills/list", {"cwds": [cwd]}, response_model=SkillsListResponse)
-        if len(catalog.data) != 1:
+        if len(catalog.data) != 1 or Path(catalog.data[0].cwd).resolve() != Path(cwd).resolve():
             raise ValueError("无法核对当前工作区的技能目录")
-        rules: list[ThawedJsonValue] = []
+        result = []
         for skill in catalog.data[0].skills:
-            name = skill.name.strip().lower()
-            if name in disabled or (enabled and name not in enabled):
-                rules.append({"path": skill.path.root, "enabled": False})
+            entry = Path(skill.path.root)
+            if not entry.is_absolute() or not skill.enabled:
+                continue
+            source = "project" if skill.scope.value == "repo" else "user"
+            if self.bundled_skills and entry.is_relative_to(self.bundled_skills):
+                source = "bundled"
+            result.append(SkillSpec(skill.name, skill.description, source, entry.parent, entry))
+        return tuple(result)
+
+    async def list_skills(self, cwd: str) -> tuple[SkillSpec, ...]:
+        """为选择界面读取内核技能，无需发起模型请求或携带供应商凭据。"""
+        if not self.binary.is_file():
+            return ()
+        from agent_runtime import (
+            AgentRuntimeError,
+            AsyncAgentRuntimeClient,
+            ReceiptStore,
+        )
+
+        with ReceiptStore() as store:
+            config = self.configure(cwd, {}, store, operation="management")
+            try:
+                async with AsyncAgentRuntimeClient(config) as client:
+                    await client.initialize()
+                    await self._register_skills(client)
+                    catalog = await self._catalog(client, cwd)
+            except AgentRuntimeError as error:
+                raise RuntimeError("无法读取内核技能目录") from error
+        priority = {"project": 0, "user": 1, "bundled": 2}
+        unique: dict[str, SkillSpec] = {}
+        for skill in sorted(catalog, key=lambda item: priority[item.source]):
+            unique.setdefault(skill.name.strip().casefold(), skill)
+        return tuple(unique.values())
+
+    async def skills_config(self, client: AsyncAgentRuntimeClient, cwd: str) -> dict[str, ThawedJsonValue]:
+        """按内核实际发现的路径应用用户选择，正文及索引由内核加载。"""
+        await self._register_skills(client)
+        selection = SkillSelection.parse(self.skill_settings() if self.skill_settings else None)
+        if not selection.enabled and not selection.disabled:
+            return {}
+        rules: list[ThawedJsonValue] = [
+            {"path": str(skill.entry), "enabled": False}
+            for skill in await self._catalog(client, cwd) if not selection.allows(skill.name)
+        ]
         return {"skills.config": rules} if rules else {}
 
     def _windows_sandbox_configured(self) -> bool:

@@ -206,36 +206,6 @@ HOOK_INPUT_SCHEMAS: dict[HookEventName, JsonSchema] = {
             "prompt",
         ),
     ),
-    "SubagentStart": _input_schema(
-        "SubagentStart",
-        _TURN_INPUT_PROPERTIES,
-        _PERMISSION_INPUT_PROPERTIES,
-        _AGENT_INPUT_PROPERTIES,
-        required=(
-            *_TURN_INPUT_PROPERTIES,
-            *_PERMISSION_INPUT_PROPERTIES,
-            *_AGENT_INPUT_PROPERTIES,
-        ),
-    ),
-    "SubagentStop": _input_schema(
-        "SubagentStop",
-        _TURN_INPUT_PROPERTIES,
-        _PERMISSION_INPUT_PROPERTIES,
-        _AGENT_INPUT_PROPERTIES,
-        {
-            "agent_transcript_path": _NULLABLE_STRING,
-            "stop_hook_active": _BOOLEAN,
-            "last_assistant_message": _NULLABLE_STRING,
-        },
-        required=(
-            *_TURN_INPUT_PROPERTIES,
-            *_PERMISSION_INPUT_PROPERTIES,
-            *_AGENT_INPUT_PROPERTIES,
-            "agent_transcript_path",
-            "stop_hook_active",
-            "last_assistant_message",
-        ),
-    ),
     "Stop": _input_schema(
         "Stop",
         _TURN_INPUT_PROPERTIES,
@@ -382,19 +352,6 @@ HOOK_OUTPUT_SCHEMAS: dict[HookEventName, JsonSchema] = {
             "reason": _STRING,
         },
         specific=_CONTEXT_OUTPUT_PROPERTIES,
-    ),
-    "SubagentStart": _output_schema(
-        "SubagentStart",
-        _COMMON_OUTPUT_PROPERTIES,
-        specific=_CONTEXT_OUTPUT_PROPERTIES,
-    ),
-    "SubagentStop": _output_schema(
-        "SubagentStop",
-        _COMMON_OUTPUT_PROPERTIES,
-        {
-            "decision": _decision_schema("block"),
-            "reason": _STRING,
-        },
     ),
     "Stop": _output_schema(
         "Stop",

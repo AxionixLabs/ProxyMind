@@ -944,7 +944,7 @@ class TuiCommandDispatcher(object):
 
     async def _choose_skill(self) -> None:
         """打开当前运行时可用的 skill 选择面板。"""
-        await choose_skill(self.runtime, self.host.settings.config)
+        await choose_skill(self.runtime, self.host.settings.config, await self.host.skill_catalog())
 
     async def _choose_stream_listener_action(self) -> None:
         """选择并启动不会中断当前模型轮次的监听器操作。"""

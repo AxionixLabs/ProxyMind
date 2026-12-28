@@ -55,7 +55,7 @@ class _RegisteredHook:
 
 def _hook_scope(event: HookEventName) -> typing.Literal["thread", "turn"]:
     """返回 Hook 所属的生命周期范围。"""
-    if event in {"SessionStart", "SessionEnd", "SubagentStart"}:
+    if event in {"SessionStart", "SessionEnd"}:
         return "thread"
     return "turn"
 
@@ -577,7 +577,7 @@ class HookRuntime:
         spiller = self.context_spiller
 
         if (
-            definition.event not in {"Stop", "SubagentStop"}
+            definition.event != "Stop"
             or not prompt
             or limit == 0
             or spiller is None

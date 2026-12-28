@@ -9,6 +9,7 @@ from collections.abc import (
 from pathlib import Path
 
 from agent.application.agents.views import AgentSnapshot
+from agent.application.config.skills import SkillSpec
 from agent.application.turns.run_result import RunResult
 from agent.domain.policies import PermissionSettings
 from agent.domain.tool_policy import ToolFilterMode
@@ -245,6 +246,10 @@ class ResumeApplicationHost(typing.Protocol):
     lifecycle: ProcessLifecyclePort
     settings: TuiSettingsPort
     workspace_runtime: WorkspaceRuntime
+
+    async def skill_catalog(self) -> tuple[SkillSpec, ...]:
+        """由组合根在当前工作区读取内核技能，供启动、恢复和菜单刷新使用。"""
+        ...
 
     async def prepare_workspace(
         self, workspace: Path, resolution: ConfigResolution,

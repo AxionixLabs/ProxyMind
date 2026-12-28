@@ -27,7 +27,7 @@ from frontends.terminal.identity import (
     TerminalIdentity,
     TerminalKind,
 )
-from infrastructure.skills import SkillSpec
+from agent.application.config.skills import SkillSpec
 from frontends.interaction.contracts import PromptContext
 from frontends.tui.adapters.output import TuiOutputControl
 from frontends.tui.core.models import (

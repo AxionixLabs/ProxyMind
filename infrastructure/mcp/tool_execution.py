@@ -170,45 +170,6 @@ async def run_tool_step(
     )
 
 
-async def run_direct_tool_step(
-    session: McpSessionPort,
-    *,
-    tools: list[dict[str, typing.Any]],
-    invocation: ToolInvocation,
-    pref_config: Mapping[str, typing.Any],
-) -> ToolExecutionResult:
-    """执行由 Harness 统一管理展示和 Hook 的内部工具步骤。"""
-    started_at = time.perf_counter()
-    result = await execute_tool(
-        session,
-        tools=tools,
-        invocation=invocation,
-        pref_config=pref_config,
-    )
-    normalized = normalize_call_tool_result(result)
-    return ToolExecutionResult(
-        ok=normalized.ok,
-        fields=normalized.fields,
-        text=normalized.display_text,
-        data=normalized.data,
-        hook_response=hook_tool_response(
-            invocation.name,
-            result,
-            fields=normalized.fields,
-            text=normalized.display_text,
-            tools=tools,
-        ),
-        cost_ms=int((time.perf_counter() - started_at) * 1000),
-        status="completed" if normalized.ok else "failed",
-        nested_output=_optional_nested_output(
-            session,
-            tool_name=invocation.name,
-            result=result,
-            call_id=invocation.call_id,
-        ),
-    )
-
-
 class McpToolExecutionAdapter(ToolExecutionAdapter):
     """通过 MCP 会话执行工具并向 Harness 返回稳定结果。"""
 
@@ -230,22 +191,6 @@ class McpToolExecutionAdapter(ToolExecutionAdapter):
             invocation=invocation,
             pref_config=dict(pref_config),
             enable_progress_notify=enable_progress_notify,
-        )
-
-    async def execute_direct(
-        self,
-        session: McpSessionPort,
-        *,
-        tools: list[dict[str, typing.Any]],
-        invocation: ToolInvocation,
-        pref_config: Mapping[str, typing.Any],
-    ) -> ToolExecutionResult:
-        """执行不重复管理展示状态的内部计划步骤。"""
-        return await run_direct_tool_step(
-            session,
-            tools=tools,
-            invocation=invocation,
-            pref_config=pref_config,
         )
 
 

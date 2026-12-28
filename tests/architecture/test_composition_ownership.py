@@ -51,7 +51,6 @@ def test_legacy_application_uses_application_or_owned_state_entry() -> None:
         "agent.application.hooks.models",
         "agent.application.hooks.output",
         "agent.application.hooks.result",
-        "agent.application.hooks.subagent",
         "agent.application.agents.views",
         "agent.adapters.protocol.native_agents",
         "agent.application.approvals.amendments",

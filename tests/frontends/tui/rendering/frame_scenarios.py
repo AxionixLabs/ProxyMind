@@ -12,7 +12,7 @@ from prompt_toolkit.output import DummyOutput
 from frontends.tui.core.document import TuiDocument
 from frontends.tui.core.models import FragmentBlock
 from frontends.tui.core.runtime import TuiRuntime
-from infrastructure.skills import SkillSpec
+from agent.application.config.skills import SkillSpec
 
 
 class AlternateScreenOutput(DummyOutput):
