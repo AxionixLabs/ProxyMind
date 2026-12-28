@@ -6,11 +6,9 @@ import typing
 from collections.abc import Mapping
 
 from agent.domain.policies import PermissionSettings
-from agent.ports import ModelRequestFrozenCallback
 from agent.ports import RunRecoveryRequired
 from agent.application.turns.observation import TurnObservationCallbacks
 from agent.application.turns.run_result import RunResult
-from agent.protocol import ModelStreamRequest
 from agent.protocol import ReviewStreamRequest
 from agent.protocol.json_value import ThawedJsonValue
 from agent.ports.presentation import (
@@ -193,7 +191,7 @@ async def execute_tui_model_turn(
             task.cancel()
 
     def cancel_turn() -> InterruptDisposition:
-        """同步提交本地中断展示，再继续观察远端权威终态。"""
+        """同步提交本地中断展示，再继续观察本地执行收尾。"""
         if interrupt_state.requested:
             return InterruptDisposition.CONSUMED
         interrupt_state.request()
@@ -214,11 +212,13 @@ async def execute_tui_model_turn(
             cancel_local_stream()
         else:
             interrupt_dispatched = turn_input_control.request_interrupt()
+            if not interrupt_dispatched:
+                cancel_local_stream()
 
         observe(
             "tui.turn.interrupt.local",
             task_name=task.get_name(),
-            remote_control=turn_input_control is not None,
+            input_control=turn_input_control is not None,
             interrupt_dispatched=interrupt_dispatched,
             local_cancelled=turn_input_control is None,
         )
@@ -338,7 +338,6 @@ async def run_tui_model_turn(
                             None,
                         ] | None = None,
     turn_input_control: TuiTurnInputControl | None = None,
-    on_model_request_frozen: ModelRequestFrozenCallback | None = None,
 ) -> "RunResult":
     """冻结 TUI 输入并提交给组合根绑定的根轮次用例。"""
     attachment_values = [dict(item) for item in attachments]
@@ -374,20 +373,11 @@ async def run_tui_model_turn(
     if extras:
         prompt_kwargs["extras"] = extras
     if turn_input_control is None:
-        if on_model_request_frozen is not None:
-            prompt_kwargs["on_model_request_frozen"] = on_model_request_frozen
         return await turn_runner(pref_config, message=message_text, **prompt_kwargs)
-
-    async def freeze_model_request(request: ModelStreamRequest) -> None:
-        """关闭本地取消窗口并持久化即将提交的冻结请求。"""
-        turn_input_control.begin_remote_submission()
-        if on_model_request_frozen is not None:
-            await on_model_request_frozen(request)
 
     prompt_kwargs["on_turn_input_context"] = turn_input_control.activate
     prompt_kwargs["on_turn_input_event"] = turn_input_control.handle_event
     prompt_kwargs["on_turn_stream_end"] = turn_input_control.handle_stream_end
-    prompt_kwargs["on_model_request_frozen"] = freeze_model_request
     task = asyncio.create_task(turn_runner(
         pref_config,
         message=message_text,

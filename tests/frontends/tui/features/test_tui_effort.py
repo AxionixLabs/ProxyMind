@@ -19,8 +19,8 @@ from agent.domain import (
 from agent.domain.policies import preset_permissions
 from agent.harness.process_lifecycle import ProcessLifecycle
 from agent.harness.sessions.owner import SessionRuntimeOwner
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports import (
-    ProtocolCommandClient,
     RunSnapshot,
 )
 from agent.protocol import SubmitTurnCommand
@@ -86,7 +86,7 @@ async def test_tui_uses_durable_runtime_composition_for_real_layout(
 
     await loop.run_tui_loop(
         SimpleNamespace(application_layout=object()),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_application_factory=open_application,
         turn_runner=AsyncMock(),
     )
@@ -105,7 +105,7 @@ async def test_tui_requires_explicit_turn_application_factory_for_real_layout() 
     ):
         await loop.run_tui_loop(
             SimpleNamespace(application_layout=object()),
-            protocol_client=Mock(spec=ProtocolCommandClient),
+            protocol_client=Mock(spec=LocalSessionsPort),
         )
 
 
@@ -117,7 +117,7 @@ async def test_tui_requires_explicit_root_turn_runner() -> None:
     ):
         await loop.run_tui_loop(
             SimpleNamespace(),
-            protocol_client=Mock(spec=ProtocolCommandClient),
+            protocol_client=Mock(spec=LocalSessionsPort),
         )
 
 
@@ -161,7 +161,7 @@ async def test_durable_queued_recovery_returns_input_to_composer() -> None:
         state,
         SimpleNamespace(emit=Mock()),
         turn_application,
-        Mock(spec=ProtocolCommandClient),
+        Mock(spec=LocalSessionsPort),
         session_id="session_test",
     )
 
@@ -218,7 +218,7 @@ async def test_durable_recovery_stops_automatic_polling_and_observes_exit(
         state,
         SimpleNamespace(emit=Mock()),
         turn_application,
-        Mock(spec=ProtocolCommandClient),
+        Mock(spec=LocalSessionsPort),
         session_id="session_test",
     ))
     await asyncio.wait_for(probes_complete.wait(), timeout=0.2)
@@ -269,7 +269,7 @@ async def test_durable_recovery_keeps_submit_draft_until_gate_opens(
         state,
         SimpleNamespace(emit=Mock()),
         turn_application,
-        Mock(spec=ProtocolCommandClient),
+        Mock(spec=LocalSessionsPort),
         session_id="session_test",
     ))
     while turn_application.reconcile_local_session.await_count < 1:
@@ -332,7 +332,7 @@ async def test_durable_recovery_keeps_draft_when_manual_probe_is_pending(
         state,
         SimpleNamespace(emit=Mock()),
         turn_application,
-        Mock(spec=ProtocolCommandClient),
+        Mock(spec=LocalSessionsPort),
         session_id="session_test",
     ))
     while turn_application.reconcile_local_session.await_count < 1:
@@ -404,7 +404,7 @@ async def test_durable_recovery_preserves_submit_during_terminal_probe(
         state,
         SimpleNamespace(emit=Mock()),
         turn_application,
-        Mock(spec=ProtocolCommandClient),
+        Mock(spec=LocalSessionsPort),
         session_id="session_test",
     ))
     await asyncio.wait_for(terminal_probe_started.wait(), timeout=0.1)
@@ -512,7 +512,7 @@ async def test_effort_command_updates_footer_context_immediately(
     runtime.submissions.message_queue.put_nowait("/effort")
     await loop.run_tui_loop(
         host,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     )
 
@@ -568,7 +568,7 @@ async def test_tui_loop_wires_non_persistent_effort_shortcuts(
 
     await loop.run_tui_loop(
         host,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     )
 
@@ -681,7 +681,7 @@ def test_reasoning_effort_shortcut_updates_next_turn_without_persisting() -> Non
         runtime,
         state,
         TuiForegroundTasks(runtime, host),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
     )
 
     dispatcher.increase_reasoning_effort()

@@ -953,7 +953,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
     protocol_argument = initializer.args.kwonlyargs[protocol_index]
     assert initializer.args.kw_defaults[protocol_index] is None
     assert protocol_argument.annotation is not None
-    assert ast.unparse(protocol_argument.annotation) == "LocalSessionsPort | ProtocolCommandClient"
+    assert ast.unparse(protocol_argument.annotation) == "LocalSessionsPort"
 
     forbidden_command_seams = {
         "steer_turn",
@@ -1073,7 +1073,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
         dispatcher_protocol_index
     ] is None
     assert dispatcher_protocol.annotation is not None
-    assert ast.unparse(dispatcher_protocol.annotation) == "LocalSessionsPort | ProtocolCommandClient"
+    assert ast.unparse(dispatcher_protocol.annotation) == "LocalSessionsPort"
 
     for feature_name in (
         "agents.py",

@@ -41,9 +41,9 @@ class NativeSessions:
     controls: dict[tuple[str, str, str], typing.Callable[[SteerTurnInput], typing.Awaitable[bool | None]]] = field(default_factory=dict)
 
     async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
-        """将文本引导送至活动轮次，含附件的输入留给下一轮。"""
+        """将文本引导送至活动轮次，含附件或额外上下文的输入留给下一轮。"""
         submit = self.controls.get((cid, sid, turn_id))
-        if submit is None or value.attachments or not value.text:
+        if submit is None or value.attachments or value.extras or not value.text:
             return False
         return await submit(value)
 

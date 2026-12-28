@@ -12,7 +12,7 @@ from agent.application.turns.reviews import create_review_command
 from agent.application.turns.run_result import RunResult
 from agent.domain import RecoveryAction
 from agent.domain import RunStatus
-from agent.ports import ProtocolCommandClient
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports import RunSnapshot
 from agent.protocol import (
     ModelStreamRequest,
@@ -58,7 +58,7 @@ async def test_permanent_delivery_failure_does_not_start_automatic_attach(monkey
     assert await session_loop._await_durable_session_recovery(
         SimpleNamespace(lifecycle=SimpleNamespace(stop_event=asyncio.Event())), runtime,
         SimpleNamespace(recovery_retryable=False), SimpleNamespace(emit=Mock()), application,
-        AsyncMock(spec=ProtocolCommandClient), session_id="session-failed-delivery",
+        AsyncMock(spec=LocalSessionsPort), session_id="session-failed-delivery",
     ) is False
     application.reconcile_local_session.assert_not_awaited()
     assert wait.await_args.kwargs["timeout"] is None

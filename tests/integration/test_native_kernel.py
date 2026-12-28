@@ -78,6 +78,9 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
         assert turn_id == "native-turn"
         assert [e.type for e in events] == ["turn.started"]
         assert not await sessions.steer("c", "s", "other", value)
+        assert not await sessions.steer("c", "s", "t", SteerTurnInput(
+            client_message_id="selection", text="inspect", extras={"selection": {"x": 1}},
+        ))
         for _ in range(2):
             assert await sessions.steer("c", "s", "t", value)
         assert [e.type for e in events] == ["turn.started", "turn.input.accepted"]

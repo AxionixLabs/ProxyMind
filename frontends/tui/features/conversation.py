@@ -9,13 +9,10 @@ from agent.application.turns.compact_result import (
     CompactEvent,
     CompactResult,
 )
-from agent.ports.conversation import (
-    LocalSessionsPort,
-)
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports import (
     CompactProgress,
     CompactionActivitySnapshot,
-    ProtocolCommandError,
 )
 from agent.ports.presentation import ApplicationView
 from agent.ports.presentation import (
@@ -550,39 +547,6 @@ async def fork_current_conversation(
             request_id=request_id,
         )
         raise
-
-    except ProtocolCommandError as error:
-        error_code = error.code
-        if bind_target and not boundary and error_code == "source_missing":
-            host.conversation.history.clear_fork(
-                source["cid"],
-                source["sid"],
-                request_id,
-                boundary,
-            )
-            return await _replace_empty_fork_source(
-                host,
-                status,
-                source,
-                event="conversation.fork.recovered",
-                request_id=request_id,
-            )
-
-        if not error.retryable:
-            host.conversation.history.clear_fork(
-                source["cid"],
-                source["sid"],
-                request_id,
-                boundary,
-            )
-        status.failed(error.message)
-
-        observe(
-            "conversation.fork.failed",
-            level="WARNING" if error.retryable else "ERROR",
-            reason=error_code or error.details.get("status_code") or "request_failed",
-            request_id=request_id,
-        )
 
     except Exception as error:
         message = str(error).strip()

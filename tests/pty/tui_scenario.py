@@ -17,7 +17,6 @@ from dataclasses import (
     field,
 )
 from pathlib import Path
-from unittest.mock import patch
 
 from prompt_toolkit.application import Application
 
@@ -32,7 +31,6 @@ from agent.ports import (
     OutputSurfaceContext,
     ResponseIdentity,
 )
-from agent.protocol import TurnControlReceipt
 from agent.protocol.json_value import (
     ThawedJsonValue,
     freeze_json,
@@ -64,11 +62,32 @@ from protocol.schema.stream_events import (
     TurnCompletedEvent,
     TurnInputAcceptedEvent,
 )
-from tests.fakes.runtime_chat import (
-    CommandFault,
-    FakeRuntimeFaultPlan,
-    FakeRuntimeServer,
-)
+from agent.protocol.commands import SteerTurnInput
+
+
+class LocalTurn:
+    """记录终端输入和取消，输入接收由场景独立驱动。"""
+
+    def __init__(self):
+        self.steer_requests = []
+        self.interrupt_requests = []
+        self.cancelled = asyncio.Event()
+        self.terminal = None
+
+    def cancel(self):
+        self.interrupt_requests.append(_TURN_ID)
+        self.cancelled.set()
+
+    async def steer(self, cid, sid, turn_id, value: SteerTurnInput):
+        assert (cid, sid, turn_id) == (_CID, _SID, _TURN_ID)
+        self.steer_requests.append(value)
+        return None
+
+    async def status(self, cid, sid, turn_id):
+        return self.terminal
+
+    async def fork_session(self, **kwargs):
+        raise AssertionError("unexpected fork")
 
 
 _CID = "cid-pty"
@@ -281,13 +300,9 @@ def _active_turn(
     attachments: tuple[dict[str, str], ...] = (),
     extras: dict[str, str] | None = None,
     started: bool = True,
-) -> tuple[TuiTurnInputControl, FakeRuntimeServer]:
-    """创建使用真实输入控制器和有状态协议端口的活动 Turn。"""
-    server = FakeRuntimeServer()
-    server.cid = _CID
-    server.sid = _SID
-    server.turn_id = _TURN_ID
-    server.status = "running"
+) -> tuple[TuiTurnInputControl, LocalTurn]:
+    """创建使用真实输入控制器和本地取消入口的活动 Turn。"""
+    server = LocalTurn()
     control = TuiTurnInputControl(
         _Controller(_Attachments(attachments)),
         runtime,
@@ -297,6 +312,7 @@ def _active_turn(
         turn_id=_TURN_ID,
         protocol_client=server,
     )
+    control.bind_local_execution(server.cancel)
     if started:
         control.handle_event(MarkerEvent(
             type="turn.started",
@@ -307,13 +323,14 @@ def _active_turn(
 
 def _complete_turn(
     control: TuiTurnInputControl,
-    server: FakeRuntimeServer,
+    server: LocalTurn,
     *,
     status: str = "completed",
 ) -> None:
     """把测试 Turn 推进到权威终态。"""
     completed_status = "interrupted" if status == "interrupted" else "completed"
-    server.settle(completed_status, last_event_seq=2)
+    server.terminal = completed_status
+    control.bind_local_execution(None)
     control.handle_event(TurnCompletedEvent(
         type="turn.completed",
         turn_id=_TURN_ID,
@@ -762,16 +779,13 @@ async def _run_interrupt_feedback(
 ) -> None:
     """经产品轮次执行器验收按键反馈，远端回执和终态由父进程放行。"""
     control, server = _active_turn(runtime, started=phase != "early")
-    if phase in {"response_lost", "timeout"}:
-        server.fault_plan = FakeRuntimeFaultPlan(interrupt=CommandFault(phase))
     context = OutputSurfaceContext(
         surface_id="surface-interrupt-feedback", cid=_CID, sid=_SID,
         turn_id=_TURN_ID, agent_id="root",
     )
     session = create_tui_output_session("", context=context, animate=True, runtime=runtime)
     activity = TurnActivityProjector(context, session.activity)
-    request_started = asyncio.Event()
-    original_interrupt = server.interrupt_turn
+    request_started = server.cancelled
     release_terminal = facts.path.with_suffix(".terminal")
     suppressed_frames = _ActionCounter()
     stale_frames: list[str] = []
@@ -791,21 +805,6 @@ async def _run_interrupt_feedback(
                 stale_frames.append(line)
 
     runtime.screen.application.after_render += capture_interrupted_frame
-
-    async def interrupt_remote(
-        *,
-        cid: str,
-        sid: str,
-        turn_id: str,
-        request_id: str | None = None,
-    ) -> TurnControlReceipt:
-        """保留真实幂等控制行为，允许验收阻塞中的 HTTP 回执。"""
-        request_started.set()
-        if phase == "slow_ack":
-            await _wait_until(release_terminal.exists, "remote interrupt receipt")
-        return await original_interrupt(
-            cid=cid, sid=sid, turn_id=turn_id, request_id=request_id,
-        )
 
     async def turn() -> None:
         """在中断前后持续投递旧轮事件，检查重连和迟到输出不会复活动画。"""
@@ -874,16 +873,15 @@ async def _run_interrupt_feedback(
         await activity.turn_terminal("interrupted")
 
     try:
-        with patch.object(server, "interrupt_turn", new=interrupt_remote):
-            await execute_tui_model_turn(
-                TuiApplicationSink(runtime), runtime, turn(), turn_input_control=control,
-            )
+        await execute_tui_model_turn(
+            TuiApplicationSink(runtime), runtime, turn(), turn_input_control=control,
+        )
         if phase == "exit_pending":
             if server.terminal is not None:
-                raise AssertionError("local exit unexpectedly waited for remote terminal")
+                raise AssertionError("local exit unexpectedly waited for completion")
             return
         facts.set_detail("interrupt_requests", len(server.interrupt_requests))
-        facts.set_detail("accepted_interrupts", server.accepted_interrupt_count)
+        facts.set_detail("accepted_interrupts", len(server.interrupt_requests))
         facts.set_detail("restored_draft", runtime.screen.input.buffer.text)
         await session.close()
         facts.stage = "feedback_restored"
@@ -1028,7 +1026,7 @@ async def _run_ctrl_c_exit(
     if phase != "late":
         await _wait_until(
             lambda: len(server.interrupt_requests) == 1,
-            "single remote interrupt request",
+            "single local cancellation",
         )
     facts.stage = "interrupted_once"
     facts.write()

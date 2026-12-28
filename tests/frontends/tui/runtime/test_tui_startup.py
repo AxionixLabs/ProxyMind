@@ -17,9 +17,9 @@ from infrastructure.mcp.external_runtime import ExternalMcpRuntime
 from agent.harness.mcp.owner import McpRuntimeOwner
 from agent.harness.process_lifecycle import ProcessLifecycle
 from infrastructure.mcp.tool_runtime import CompositeToolRuntime
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports import (
     McpRuntimeContext,
-    ProtocolCommandClient,
     ToolRuntimeSources,
 )
 from agent.ports.mcp_runtime import McpServiceSnapshot
@@ -199,7 +199,7 @@ async def test_tui_loop_reads_query_while_preference_refresh_is_pending(
 
     run_task = asyncio.create_task(loop.run_tui_loop(
         ApplicationHostStub(),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     ))
     try:

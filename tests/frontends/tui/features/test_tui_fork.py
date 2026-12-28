@@ -6,18 +6,16 @@ from unittest.mock import (
     Mock,
 )
 
-import httpx
 import pytest
 
 from agent.ports.conversation import LocalSessionsPort
-from agent.ports import (
-    ProtocolCommandError,
-)
 from agent.protocol import (
     ConversationForkReceipt,
     ForkPrompt,
 )
 from frontends.tui.features import conversation
+
+
 class ForkHostStub(object):
     """提供会话分支功能测试所需的最小控制接口。"""
 
@@ -133,7 +131,7 @@ def _fork_receipt(
 
 
 @pytest.mark.anyio
-async def test_fork_switches_only_after_remote_copy_succeeds() -> None:
+async def test_fork_switches_only_after_local_copy_succeeds() -> None:
     host = ForkHostStub()
 
     async def request_fork(**kwargs):
@@ -191,7 +189,7 @@ async def test_fork_uses_explicit_protocol_client() -> None:
 
 
 @pytest.mark.anyio
-async def test_empty_conversation_starts_new_session_without_remote_fork(
+async def test_empty_conversation_starts_new_session_without_fork(
 ) -> None:
     host = ForkHostStub()
     host.activity.enabled = False
@@ -222,47 +220,12 @@ async def test_empty_conversation_starts_new_session_without_remote_fork(
 
 
 @pytest.mark.anyio
-async def test_source_missing_response_recovers_as_new_empty_session(
-) -> None:
-    host = ForkHostStub()
-    host.activity.enabled = False
-
-    protocol_client = _protocol_client(
-        error=ProtocolCommandError(
-            "source_missing",
-            "conversation history is empty",
-            details={"status_code": 404},
-        ),
-    )
-
-    status = await conversation.fork_current_conversation(
-        host,
-        protocol_client,
-    )
-
-    assert status.succeeded
-    assert status.snapshot()["summary"] == "New conversation started."
-    assert host.cleared == [(
-        "cid_source_12345678",
-        "sid_source_1_abcdef",
-        "fork_request_0001",
-        "",
-    )]
-    assert host.resets == [("command:/fork-empty", "tui:fork-empty")]
-
-
-@pytest.mark.anyio
 async def test_retryable_fork_failure_keeps_pending_request() -> None:
     host = ForkHostStub()
     host.activity.enabled = False
 
     protocol_client = _protocol_client(
-        error=ProtocolCommandError(
-            "source_busy",
-            "Conversation is busy. Try /fork again after the current turn finishes.",
-            retryable=True,
-            details={"status_code": 409},
-        ),
+        error=OSError("Unable to write local history"),
     )
 
     status = await conversation.fork_current_conversation(
@@ -274,10 +237,7 @@ async def test_retryable_fork_failure_keeps_pending_request() -> None:
     assert host.bound == []
     assert host.cleared == []
     result = next(view for view in host.views if view.type == "tui.fork.status")
-    assert result.renderable.plain_text == (
-        "■ Conversation is busy. "
-        "Try /fork again after the current turn finishes."
-    )
+    assert "Unable to write local history" in result.renderable.plain_text
 
 
 @pytest.mark.anyio
@@ -357,7 +317,7 @@ async def test_bounded_fork_can_defer_target_binding() -> None:
 
 
 @pytest.mark.anyio
-async def test_bounded_fork_uses_fallback_prompt_when_remote_prompt_missing(
+async def test_bounded_fork_uses_fallback_prompt_when_history_prompt_missing(
 ) -> None:
     host = ForkHostStub()
     host.activity.enabled = False

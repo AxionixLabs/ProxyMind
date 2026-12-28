@@ -28,7 +28,7 @@ from metadata import const
 from agent.domain.transcripts import TranscriptEntry
 from agent.domain.policies import preset_permissions
 from agent.harness.process_lifecycle import ProcessLifecycle
-from agent.ports import ProtocolCommandClient
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports.session_deletion import SessionDeletionResult
 from agent.protocol import AssistantReplySnapshot
 from frontends.tui.core.models import (
@@ -70,7 +70,7 @@ from frontends.tui.session.dispatch import (
 
 def TuiCommandDispatcher(*args, **kwargs) -> _TuiCommandDispatcher:
     """构造显式绑定协议命令端口的 TUI 命令分派器。"""
-    kwargs["protocol_client"] = Mock(spec=ProtocolCommandClient)
+    kwargs["protocol_client"] = Mock(spec=LocalSessionsPort)
     return _TuiCommandDispatcher(*args, **kwargs)
 
 

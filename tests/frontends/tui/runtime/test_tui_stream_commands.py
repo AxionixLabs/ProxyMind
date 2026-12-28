@@ -8,9 +8,9 @@ import pytest
 
 from agent.adapters.protocol.activity_events import TurnActivityProjector
 from agent.application.turns.run_result import RunResult
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports import (
     OutputSurfaceContext,
-    ProtocolCommandClient,
 )
 from agent.ports.mcp_runtime import (
     McpControlResult,
@@ -390,7 +390,7 @@ async def test_long_tool_keeps_ps_and_stop_available_during_turn() -> None:
         runtime,
         SimpleNamespace(),
         foreground,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
     )
     runtime.set_process_status_label(
         "1 background terminal running · /ps to view · /stop to close"
@@ -538,7 +538,7 @@ async def test_tool_service_link_stream_command_blocks_only_the_next_model_turn(
     runtime.submissions.message_queue.put_nowait("first")
     run_task = asyncio.create_task(loop.run_tui_loop(
         host,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     ))
     await first_turn_started.wait()
@@ -639,7 +639,7 @@ async def test_stream_settings_settle_before_queued_model_turn(
     runtime.submissions.message_queue.put_nowait("first")
     run_task = asyncio.create_task(loop.run_tui_loop(
         host,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     ))
     await first_turn_started.wait()
@@ -733,7 +733,7 @@ async def test_stream_interactive_panel_closes_before_queued_model_turn(
     runtime.submissions.message_queue.put_nowait("first")
     run_task = asyncio.create_task(loop.run_tui_loop(
         host,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     ))
     await first_turn_started.wait()
@@ -831,7 +831,7 @@ async def test_quit_during_stream_barrier_cancels_background_startup(
     runtime.submissions.message_queue.put_nowait("first")
     run_task = asyncio.create_task(loop.run_tui_loop(
         host,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     ))
     await turn_started.wait()
@@ -921,7 +921,7 @@ async def test_idle_mcp_start_commits_result_before_next_query(
     runtime.submissions.message_queue.put_nowait(command)
     run_task = asyncio.create_task(loop.run_tui_loop(
         host,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     ))
     await mcp_started.wait()
@@ -1005,7 +1005,7 @@ async def test_ctrl_c_cancels_tool_service_foreground_task_without_exiting(
     runtime.submissions.message_queue.put_nowait(published.LINK)
     run_task = asyncio.create_task(loop.run_tui_loop(
         host,
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_runner=AsyncMock(),
     ))
     await link_started.wait()

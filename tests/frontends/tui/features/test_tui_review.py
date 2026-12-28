@@ -14,7 +14,7 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.utils import get_cwidth
 
 from agent.application.turns.reviews import review_target_hint
-from agent.ports import ProtocolCommandClient
+from agent.ports.conversation import LocalSessionsPort
 from frontends.tui.core.menu import TuiMenu
 from frontends.tui.core.models import (
     MenuFooterTone,
@@ -456,7 +456,7 @@ async def test_inline_review_dispatch_freezes_typed_input_without_menu() -> None
         SimpleNamespace(),
         SimpleNamespace(),
         SimpleNamespace(),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         review_catalog=_Catalog(),
         review_preparation=SimpleNamespace(freeze=snapshot),
     )
@@ -492,7 +492,7 @@ async def test_review_target_resolution_failure_is_visible_before_turn_creation(
         SimpleNamespace(),
         SimpleNamespace(),
         SimpleNamespace(),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         review_catalog=_Catalog(),
         review_preparation=SimpleNamespace(freeze=snapshot),
     )

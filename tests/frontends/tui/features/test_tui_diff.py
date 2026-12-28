@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from agent.ports import ProtocolCommandClient
+from agent.ports.conversation import LocalSessionsPort
 
 from infrastructure.platform.git_diff import (
     WorkspaceDiffError,
@@ -28,7 +28,7 @@ from frontends.tui.session.dispatch import (
 
 def TuiCommandDispatcher(*args, **kwargs) -> _TuiCommandDispatcher:
     """构造显式绑定协议命令端口的 TUI 命令分派器。"""
-    kwargs["protocol_client"] = Mock(spec=ProtocolCommandClient)
+    kwargs["protocol_client"] = Mock(spec=LocalSessionsPort)
     return _TuiCommandDispatcher(*args, **kwargs)
 
 

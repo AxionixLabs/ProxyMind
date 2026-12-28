@@ -43,7 +43,7 @@
 
 - `scenarios/turns.py`：Turn 场景、确定性组合选择和 Runtime 稳定不变量；
 - `scenarios/frames.py`：逻辑 frame 事实与跨帧原子性断言；
-- `fakes/runtime_chat.py`：不可变故障计划、正式命令端口和请求/事件事实记录；
+- `integration/test_turn_fault_injection.py` 覆盖本地中断、未确认输入和持久化恢复。
 - `pty/`：跨平台 PTY、终端输入和渲染验收设施；
 - `fixtures/`：无行为的正式协议、配置和展示输入；
 - `frontends/tui/rendering/frame_scenarios.py`：TUI frame 输入构造、同步等待与可见事实读取；
@@ -167,9 +167,9 @@ python -m pytest tests/integration/test_sandbox_console.py --import-mode=importl
 
 | 风险                        | 快速证据                                                                                                              | 扩展证据                                                                                                                      |
 |-----------------------------|-----------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
-| Session、Run、Turn 身份隔离 | `tests/agent/application/turns/test_execution_context.py::test_root_agent_and_turn_context_share_session_identity`    | `tests/integration/test_turn_fault_injection.py::test_fake_sse_duplicate_gap_and_late_event_feed_same_oracle`                 |
-| 幂等键和请求身份            | `tests/agent/adapters/protocol/test_stream_effects.py::test_delivery_retries_unknown_ack_with_same_request_id`        | `tests/integration/test_turn_fault_injection.py::test_committed_steer_response_loss_reconciles_without_resubmit`              |
-| 权威终态和输入门            | `tests/agent/application/turns/test_stream_turn_outcome.py::test_outcome_marks_stream_without_terminal_as_incomplete` | `tests/integration/test_turn_fault_injection.py::test_production_interrupt_matrix_preserves_gate_and_input_ownership`         |
+| Session、Run、Turn 身份隔离 | `tests/agent/application/turns/test_execution_context.py::test_root_agent_and_turn_context_share_session_identity`    | `tests/integration/test_native_kernel.py::test_native_thread_binding_never_replaces_or_crosses_workspaces`                 |
+| 幂等键和请求身份            | `tests/integration/test_native_kernel.py::test_unknown_receipt_does_not_resubmit`        | `tests/integration/test_native_kernel.py::test_fork_replays_edits_once_and_restores_selected_input`              |
+| 权威终态和输入门            | `tests/integration/test_turn_fault_injection.py::test_durable_gate_waits_for_terminal_then_dispatches_fifo` | `tests/integration/test_turn_fault_injection.py::test_production_interrupt_matrix_preserves_gate_and_input_ownership`         |
 | 工具副作用恰好一次          | `tests/agent/stores/effects/test_durable_local_effects.py::test_effect_journal_never_replays_uncertain_manual_effect` | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_tool_approval_effect_and_shell_states_converge_in_place`      |
 | 审批裁决归属和过期          | `tests/agent/domain/approvals/test_approval_domain_contract.py::test_amendment_must_match_the_action_fingerprint`     | `tests/frontends/tui/acceptance/test_pty_tui_interaction.py::test_approval_key_matrix_is_modal_and_exactly_once`              |
 | 旧事件与终端展示 | `tests/integration/test_turn_fault_injection.py` | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py` |

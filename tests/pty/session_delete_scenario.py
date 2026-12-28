@@ -35,13 +35,13 @@ from infrastructure.persistence.transcripts import ConversationTranscriptStore
 from observability import reset_sinks
 from protocol.transport.endpoints import service_endpoints
 from tests.agent.stores.sessions.deletion_fixture import store
-from tests.fakes.runtime_chat import FakeRuntimeServer
 from tests.manual.session_delete_storage import load_fixture
 from tests.pty.tui_scenario import (
     ScenarioFacts,
     _active_turn,
     _close_turn,
     _run_ctrl_c_exit,
+    LocalTurn,
 )
 
 
@@ -139,7 +139,7 @@ async def run(directory: Path, url: str, mode: str) -> int:
         service_runtime=SimpleNamespace(request_termination_on_close=request_termination),
     )
     foreground = TuiForegroundTasks(runtime, host)
-    dispatcher = TuiCommandDispatcher(host, runtime, SimpleNamespace(), foreground, protocol_client=FakeRuntimeServer())
+    dispatcher = TuiCommandDispatcher(host, runtime, SimpleNamespace(), foreground, protocol_client=LocalTurn())
     await runtime.open()
     try:
         runtime.append_block(text_block("DELETE ACCEPTANCE READY"), kind="notice")
