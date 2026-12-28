@@ -7,7 +7,11 @@
 
 
 import ast
+
 from tests.architecture.source_inventory import (
+    LEGACY_APP,
+    LEGACY_CORE,
+    LEGACY_HOST,
     PROJECT_ROOT,
     all_python_sources as _all_python_sources,
     forbidden_imports as _forbidden_imports,
@@ -18,10 +22,10 @@ from tests.architecture.source_inventory import (
 
 def test_terminal_presentation_has_no_legacy_design_sources_or_imports() -> None:
     """确保终端展示能力只由 presentation/terminal 持有。"""
-    legacy_design_root = PROJECT_ROOT / "mind_core" / "design"
+    legacy_design_root = PROJECT_ROOT / LEGACY_CORE / "design"
     legacy_paths = (
         *legacy_design_root.rglob("*.py"),
-        PROJECT_ROOT / "mind_app" / "runtime" / "design.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "design.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy terminal design sources still exist: "
@@ -33,8 +37,8 @@ def test_terminal_presentation_has_no_legacy_design_sources_or_imports() -> None
     )
 
     legacy_modules = {
-        "mind_core.design",
-        "mind_app.runtime.design",
+        f"{LEGACY_CORE}.design",
+        f"{LEGACY_APP}.runtime.design",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -59,7 +63,7 @@ def test_terminal_presentation_has_no_legacy_design_sources_or_imports() -> None
 
 def test_frontend_contracts_have_no_legacy_package_or_imports() -> None:
     """确保通用前端契约和 sink 已归入 presentation 边界。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "frontend"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "frontend"
     legacy_sources = tuple(legacy_root.rglob("*.py"))
     assert not legacy_sources, (
         "legacy frontend sources still exist: "
@@ -79,7 +83,7 @@ def test_frontend_contracts_have_no_legacy_package_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_app.frontend" or module.startswith("mind_app.frontend."):
+                if module == f"{LEGACY_APP}.frontend" or module.startswith(f"{LEGACY_APP}.frontend."):
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -89,7 +93,7 @@ def test_frontend_contracts_have_no_legacy_package_or_imports() -> None:
 
 def test_interaction_state_has_responsibility_owned_modules() -> None:
     """确保交互状态按 Session、前端输入和环境适配职责拆分。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "interaction"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "interaction"
     assert not tuple(legacy_root.rglob("*.py")), (
         "legacy interaction sources remain"
     )
@@ -105,7 +109,7 @@ def test_interaction_state_has_responsibility_owned_modules() -> None:
 
     legacy_imports = _forbidden_module_imports(
         ".",
-        {"mind_app.interaction"},
+        {f"{LEGACY_APP}.interaction"},
     )
     assert not legacy_imports, "legacy interaction imports remain:\n" + (
         "\n".join(legacy_imports)
@@ -113,7 +117,7 @@ def test_interaction_state_has_responsibility_owned_modules() -> None:
 
     frontend_violations = _forbidden_imports(
         "frontends/interaction",
-        {"backend", "engine", "mind_app", "mind_core", "server"},
+        {"backend", "engine", LEGACY_APP, LEGACY_CORE, "server"},
     )
     assert not frontend_violations, (
         "frontend interaction crosses its boundary:\n"
@@ -122,7 +126,7 @@ def test_interaction_state_has_responsibility_owned_modules() -> None:
 
     environment_violations = _forbidden_module_imports(
         "infrastructure/services",
-        {"mind_app", "mind_core", "engine"},
+        {LEGACY_APP, LEGACY_CORE, "engine"},
     )
     assert not environment_violations, (
         "turn environment adapter imports legacy code:\n"
@@ -171,11 +175,11 @@ def test_frontend_host_names_are_not_brand_bound() -> None:
             filename=str(module_path),
         )
         for node in ast.walk(tree):
-            if isinstance(node, ast.arg) and node.arg == "mind":
+            if isinstance(node, ast.arg) and node.arg == LEGACY_HOST:
                 violations.append(f"{module_path.relative_to(PROJECT_ROOT)}: argument")
-            elif isinstance(node, ast.Name) and node.id == "mind":
+            elif isinstance(node, ast.Name) and node.id == LEGACY_HOST:
                 violations.append(f"{module_path.relative_to(PROJECT_ROOT)}: name")
-            elif isinstance(node, ast.Attribute) and node.attr == "mind":
+            elif isinstance(node, ast.Attribute) and node.attr == LEGACY_HOST:
                 violations.append(f"{module_path.relative_to(PROJECT_ROOT)}: attribute")
 
     assert not violations, "brand-bound frontend host names remain:\n" + "\n".join(
@@ -186,7 +190,7 @@ def test_frontend_host_names_are_not_brand_bound() -> None:
 def test_application_presentation_ports_are_owned_by_agent() -> None:
     """确保跨入口展示端口不再由旧展示层持有。"""
     target_path = PROJECT_ROOT / "agent" / "ports" / "presentation.py"
-    legacy_path = PROJECT_ROOT / "mind_app" / "presentation" / "application.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "presentation" / "application.py"
     assert target_path.is_file(), "application presentation port is missing"
     assert not legacy_path.is_file(), "legacy application module remains"
 
@@ -228,7 +232,7 @@ def test_application_presentation_ports_are_owned_by_agent() -> None:
         "TurnCompletionPresenterPort",
     }
 
-    model_path = PROJECT_ROOT / "mind_app" / "presentation" / "models.py"
+    model_path = PROJECT_ROOT / LEGACY_APP / "presentation" / "models.py"
     assert not model_path.exists(), "legacy presentation models module still exists"
 
     violations: list[str] = []
@@ -237,11 +241,11 @@ def test_application_presentation_ports_are_owned_by_agent() -> None:
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom) or node.level != 0:
                 continue
-            if node.module == "mind_app.presentation.application":
+            if node.module == f"{LEGACY_APP}.presentation.application":
                 moved_names = {"ApplicationView", "Viewport", "ApplicationSink"}
-            elif node.module == "mind_app.presentation.models":
+            elif node.module == f"{LEGACY_APP}.presentation.models":
                 moved_names = set(alias.name for alias in node.names)
-            elif node.module == "mind_app.presentation.contracts":
+            elif node.module == f"{LEGACY_APP}.presentation.contracts":
                 moved_names = set(alias.name for alias in node.names)
             else:
                 continue
@@ -294,17 +298,17 @@ def test_frontend_runtime_and_terminal_are_owned_by_frontends() -> None:
     ).exists()
 
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "presentation" / "application.py",
-        PROJECT_ROOT / "mind_app" / "presentation" / "application_sinks.py",
+        PROJECT_ROOT / LEGACY_APP / "presentation" / "application.py",
+        PROJECT_ROOT / LEGACY_APP / "presentation" / "application_sinks.py",
     )
-    legacy_presentation = PROJECT_ROOT / "mind_app" / "presentation"
+    legacy_presentation = PROJECT_ROOT / LEGACY_APP / "presentation"
     assert not any(path.is_file() for path in legacy_paths)
     assert not tuple(legacy_presentation.rglob("*.py")), (
         "legacy presentation sources remain"
     )
 
     violations: list[str] = []
-    legacy_modules = ("mind_app.presentation",)
+    legacy_modules = (f"{LEGACY_APP}.presentation",)
     for path in _all_python_sources():
         tree = _parsed_source(path)
         for node in ast.walk(tree):
@@ -339,7 +343,7 @@ def test_application_view_builders_are_pure_and_owned_by_application() -> None:
         "run_views.py",
     )
     assert not any(
-        (PROJECT_ROOT / "mind_app" / "presentation" / name).is_file()
+        (PROJECT_ROOT / LEGACY_APP / "presentation" / name).is_file()
         for name in legacy_names
     ), "legacy application view builders remain"
 
@@ -354,8 +358,8 @@ def test_application_view_builders_are_pure_and_owned_by_application() -> None:
                 modules = (node.module or "")
             for module in modules:
                 if module.partition(".")[0] in {
-                    "mind_app",
-                    "mind_core",
+                    LEGACY_APP,
+                    LEGACY_CORE,
                     "engine",
                     "server",
                     "infrastructure",
@@ -371,15 +375,15 @@ def test_application_view_builders_are_pure_and_owned_by_application() -> None:
 def test_tool_execution_projection_has_application_ownership() -> None:
     """确保工具展示投影归 application，SDK 执行与增强归基础设施。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "runtime" / "tools" / "display.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "tools" / "progress.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "tools" / "enhance_reporter.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "tools" / "run.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "tools" / "router.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "display.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "progress.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "enhance_reporter.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "run.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "router.py",
     )
     assert not any(path.exists() for path in legacy_paths)
     legacy_enhancement = (
-        PROJECT_ROOT / "mind_app" / "runtime" / "tools" / "enhancement"
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "enhancement"
     )
     assert not any(legacy_enhancement.rglob("*.py"))
 
@@ -397,8 +401,8 @@ def test_tool_execution_projection_has_application_ownership() -> None:
         "frontends",
         "infrastructure",
         "mcp",
-        "mind_app",
-        "mind_core",
+        LEGACY_APP,
+        LEGACY_CORE,
         "protocol",
         "server",
     }
@@ -428,12 +432,12 @@ def test_tool_execution_projection_has_application_ownership() -> None:
     infrastructure_violations = _forbidden_module_imports(
         "infrastructure",
         {
-            "mind_app.runtime.tools.display",
-            "mind_app.runtime.tools.enhance_reporter",
-            "mind_app.runtime.tools.enhancement",
-            "mind_app.runtime.tools.progress",
-            "mind_app.runtime.tools.router",
-            "mind_app.runtime.tools.run",
+            f"{LEGACY_APP}.runtime.tools.display",
+            f"{LEGACY_APP}.runtime.tools.enhance_reporter",
+            f"{LEGACY_APP}.runtime.tools.enhancement",
+            f"{LEGACY_APP}.runtime.tools.progress",
+            f"{LEGACY_APP}.runtime.tools.router",
+            f"{LEGACY_APP}.runtime.tools.run",
         },
     )
     assert not infrastructure_violations, (
@@ -444,8 +448,8 @@ def test_tool_execution_projection_has_application_ownership() -> None:
 
 def test_tool_execution_orchestration_is_harness_owned() -> None:
     """确保工具、计划和 Hook 生命周期通过稳定适配器归入 Harness。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "runtime" / "tools"
-    legacy_hook = PROJECT_ROOT / "mind_app" / "runtime" / "hooks" / "tool.py"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "runtime" / "tools"
+    legacy_hook = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "tool.py"
     assert not any(legacy_root.rglob("*.py"))
     assert not legacy_hook.exists()
 
@@ -466,8 +470,8 @@ def test_tool_execution_orchestration_is_harness_owned() -> None:
             "frontends",
             "infrastructure",
             "mcp",
-            "mind_app",
-            "mind_core",
+            LEGACY_APP,
+            LEGACY_CORE,
             "protocol",
             "server",
         },
@@ -490,7 +494,7 @@ def test_tool_execution_orchestration_is_harness_owned() -> None:
 
 def test_hook_lifecycle_orchestration_is_harness_owned() -> None:
     """确保 Hook 领域生命周期归 Harness，纯展示映射归 application。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "runtime" / "hooks"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks"
     assert not any(legacy_root.rglob("*.py"))
 
     harness_paths = (
@@ -510,8 +514,8 @@ def test_hook_lifecycle_orchestration_is_harness_owned() -> None:
             "frontends",
             "infrastructure",
             "mcp",
-            "mind_app",
-            "mind_core",
+            LEGACY_APP,
+            LEGACY_CORE,
             "protocol",
             "server",
         },
@@ -537,8 +541,8 @@ def test_hook_lifecycle_orchestration_is_harness_owned() -> None:
 def test_turn_stream_projection_is_owned_by_application() -> None:
     """确保协议事件判定和生命周期投影不再属于终端展示实现。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "presentation" / "stream" / "assistant_boundary.py",
-        PROJECT_ROOT / "mind_app" / "presentation" / "stream" / "lifecycle.py",
+        PROJECT_ROOT / LEGACY_APP / "presentation" / "stream" / "assistant_boundary.py",
+        PROJECT_ROOT / LEGACY_APP / "presentation" / "stream" / "lifecycle.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy turn stream projection remains"
@@ -560,8 +564,8 @@ def test_turn_stream_projection_is_owned_by_application() -> None:
                 modules = (node.module or "")
             for module in modules:
                 if module.partition(".")[0] in {
-                    "mind_app",
-                    "mind_core",
+                    LEGACY_APP,
+                    LEGACY_CORE,
                     "engine",
                     "server",
                     "infrastructure",
@@ -576,7 +580,7 @@ def test_turn_stream_projection_is_owned_by_application() -> None:
 
 def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
     """确保模型事件、工具结果和终态展示不再混居旧 Turn 运行时。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "runtime" / "turns"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "runtime" / "turns"
     legacy_names = {
         "stream.py",
         "stream_approval.py",
@@ -610,8 +614,8 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
             "engine",
             "frontends",
             "infrastructure",
-            "mind_app",
-            "mind_core",
+            LEGACY_APP,
+            LEGACY_CORE,
             "server",
         },
     )
@@ -654,7 +658,7 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
     assert "IdleStatusPort" not in finalizer_source
     assert "protocol." not in finalizer_source
     assert "infrastructure" not in finalizer_source
-    assert "mind_app" not in finalizer_source
+    assert LEGACY_APP not in finalizer_source
 
     report_port_consumers = (
         PROJECT_ROOT / "agent" / "ports" / "turns.py",
@@ -674,7 +678,7 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
 
 def test_tui_contracts_are_owned_by_frontends() -> None:
     """确保 TUI 展示契约独立于旧应用运行时。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "tui" / "contracts"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "tui" / "contracts"
     target_root = PROJECT_ROOT / "frontends" / "tui" / "contracts"
     assert not legacy_root.exists(), "legacy TUI contract package still exists"
 
@@ -695,7 +699,7 @@ def test_tui_contracts_are_owned_by_frontends() -> None:
     } == expected_files
 
     forbidden_prefixes = (
-        "mind_app",
+        LEGACY_APP,
         "agent",
         "infrastructure",
         "engine",
@@ -721,7 +725,7 @@ def test_tui_contracts_are_owned_by_frontends() -> None:
     )
 
     old_imports: list[str] = []
-    old_tui_root = PROJECT_ROOT / "mind_app" / "tui"
+    old_tui_root = PROJECT_ROOT / LEGACY_APP / "tui"
     for path in _all_python_sources():
         tree = _parsed_source(path)
         relative_to_tui = path.is_relative_to(old_tui_root)
@@ -729,8 +733,8 @@ def test_tui_contracts_are_owned_by_frontends() -> None:
             if isinstance(node, ast.Import):
                 modules = tuple(alias.name for alias in node.names)
                 if any(
-                    module == "mind_app.tui.contracts"
-                    or module.startswith("mind_app.tui.contracts.")
+                    module == f"{LEGACY_APP}.tui.contracts"
+                    or module.startswith(f"{LEGACY_APP}.tui.contracts.")
                     for module in modules
                 ):
                     old_imports.append(
@@ -751,20 +755,20 @@ def test_tui_contracts_are_owned_by_frontends() -> None:
 
 def test_tui_adapter_is_owned_by_frontends() -> None:
     """确保 TUI 整体归属 frontends，避免旧包与前端互相导入。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "tui"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "tui"
     target_root = PROJECT_ROOT / "frontends" / "tui"
     assert not legacy_root.exists(), "legacy TUI package still exists"
     assert (
         PROJECT_ROOT / "agent" / "application" / "approvals" / "presentation.py"
     ).is_file(), "approval application model is missing"
     assert not (
-        PROJECT_ROOT / "mind_app" / "approval" / "presentation.py"
+        PROJECT_ROOT / LEGACY_APP / "approval" / "presentation.py"
     ).is_file(), "legacy approval presentation remains"
     assert not (
         target_root / "core" / "approval_presentation.py"
     ).is_file(), "approval application model remains in the TUI"
     assert not tuple(
-        (PROJECT_ROOT / "mind_app" / "approval").glob("*.py")
+        (PROJECT_ROOT / LEGACY_APP / "approval").glob("*.py")
     ), "legacy approval application sources remain"
 
     expected_children = {
@@ -786,7 +790,7 @@ def test_tui_adapter_is_owned_by_frontends() -> None:
     } == expected_children
 
     legacy_imports: list[str] = []
-    for path in (PROJECT_ROOT / "mind_app").rglob("*.py"):
+    for path in (PROJECT_ROOT / LEGACY_APP).rglob("*.py"):
         tree = _parsed_source(path)
         for node in ast.walk(tree):
             modules: tuple[str, ...] = ()
@@ -802,7 +806,7 @@ def test_tui_adapter_is_owned_by_frontends() -> None:
                     f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}"
                 )
 
-    assert not legacy_imports, "mind_app imports the TUI frontend:\n" + "\n".join(
+    assert not legacy_imports, "Retired application package imports the TUI frontend:\n" + "\n".join(
         legacy_imports
     )
 
@@ -810,8 +814,8 @@ def test_tui_adapter_is_owned_by_frontends() -> None:
 def test_subscription_adapter_is_owned_by_frontends() -> None:
     """确保 Subscription 适配器和远端 wire client 不再挂在旧运行时层。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "subscription",
-        PROJECT_ROOT / "mind_app" / "runtime" / "agent",
+        PROJECT_ROOT / LEGACY_APP / "subscription",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "agent",
     )
     legacy_sources = tuple(
         path
@@ -857,7 +861,7 @@ def test_subscription_adapter_is_owned_by_frontends() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_app" or module.startswith("mind_app."):
+                if module == LEGACY_APP or module.startswith(f"{LEGACY_APP}."):
                     legacy_imports.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -905,8 +909,8 @@ def test_subscription_adapter_is_owned_by_frontends() -> None:
         if isinstance(node, ast.ImportFrom)
         and node.level == 0
         and (
-            (node.module or "") == "mind_app"
-            or (node.module or "").startswith("mind_app.")
+            (node.module or "") == LEGACY_APP
+            or (node.module or "").startswith(f"{LEGACY_APP}.")
         )
     ]
     assert not tui_turn_legacy_imports, (
@@ -920,7 +924,7 @@ def test_subscription_adapter_is_owned_by_frontends() -> None:
     assert "class ConversationCompactor(typing.Protocol)" in (
         tui_conversation_source
     )
-    assert "mind_app.runtime.compaction" not in tui_conversation_source
+    assert f"{LEGACY_APP}.runtime.compaction" not in tui_conversation_source
     assert "protocol_client" in tui_conversation_source
     assert "runtime_services" not in tui_conversation_source, (
         "TUI conversation features must not discover runtime services dynamically"
@@ -1096,7 +1100,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
         feature_source = (
             PROJECT_ROOT / "frontends" / "tui" / "features" / feature_name
         ).read_text(encoding="utf-8-sig")
-        assert "mind: typing.Any" not in feature_source
+        assert f"{LEGACY_HOST}: typing.Any" not in feature_source
         assert 'getattr(controller, "conversation"' not in feature_source
         assert 'getattr(host, "animate"' not in feature_source
         assert 'getattr(host.workspace_runtime, "coding"' not in feature_source
@@ -1130,12 +1134,12 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
     helix_runtime_source = (
         PROJECT_ROOT / "frontends" / "helix" / "runtime.py"
     ).read_text(encoding="utf-8-sig")
-    assert 'getattr(mind.service_runtime, "ensure_ready"' not in helix_runtime_source
+    assert f'getattr({LEGACY_HOST}.service_runtime, "ensure_ready"' not in helix_runtime_source
 
     loop_source = (
         PROJECT_ROOT / "frontends" / "tui" / "session" / "loop.py"
     ).read_text(encoding="utf-8-sig")
-    assert 'getattr(mind, "attach"' not in loop_source
+    assert f'getattr({LEGACY_HOST}, "attach"' not in loop_source
 
     barrier_source = (
         PROJECT_ROOT / "frontends" / "tui" / "session" / "barriers.py"
@@ -1170,7 +1174,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
 
 def test_cli_adapter_is_owned_by_frontends() -> None:
     """确保 CLI 命令解析、路由和入口生命周期归入前端边界。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "cli"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "cli"
     target_root = PROJECT_ROOT / "frontends" / "cli"
     assert not legacy_root.exists(), "legacy CLI package still exists"
     expected_files = {
@@ -1198,7 +1202,7 @@ def test_cli_adapter_is_owned_by_frontends() -> None:
 
     violations: list[str] = []
     reverse_dependencies: list[str] = []
-    legacy_module = "mind_app.cli"
+    legacy_module = f"{LEGACY_APP}.cli"
     for path in _all_python_sources():
         tree = _parsed_source(path)
         for node in ast.walk(tree):
@@ -1222,8 +1226,8 @@ def test_cli_adapter_is_owned_by_frontends() -> None:
                 modules = (node.module or "",)
             if any(
                 module in {
-                    "mind_app.runtime.turns.root",
-                    "mind_app.interaction.environment",
+                    f"{LEGACY_APP}.runtime.turns.root",
+                    f"{LEGACY_APP}.interaction.environment",
                 }
                 for module in modules
             ):
@@ -1250,7 +1254,7 @@ def test_frontends_use_injected_application_hosts() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_app" or module.startswith("mind_app."):
+                if module == LEGACY_APP or module.startswith(f"{LEGACY_APP}."):
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -1278,7 +1282,7 @@ def test_frontends_use_injected_application_hosts() -> None:
     assert "async def prepare_workspace(" in tui_host
     assert "class McpApplicationHost(typing.Protocol)" in mcp_server
     assert "application_host_factory=create_application_host" in composition
-    reverse_violations = _forbidden_imports("mind_app", {"frontends"})
+    reverse_violations = _forbidden_imports(LEGACY_APP, {"frontends"})
     assert not reverse_violations, (
         "legacy application imports frontend implementations:\n"
         + "\n".join(reverse_violations)
@@ -1287,14 +1291,14 @@ def test_frontends_use_injected_application_hosts() -> None:
 
 def test_presentation_output_has_no_legacy_package_or_imports() -> None:
     """确保跨前端输出端口和实现不再由旧展示层持有。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "output"
-    legacy_presentation_root = PROJECT_ROOT / "mind_app" / "presentation" / "output"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "output"
+    legacy_presentation_root = PROJECT_ROOT / LEGACY_APP / "presentation" / "output"
     frontend_output_root = PROJECT_ROOT / "frontends" / "output"
-    contracts_path = PROJECT_ROOT / "mind_app" / "presentation" / "output" / "contracts.py"
+    contracts_path = PROJECT_ROOT / LEGACY_APP / "presentation" / "output" / "contracts.py"
     content_path = PROJECT_ROOT / "agent" / "ports" / "content.py"
     output_path = PROJECT_ROOT / "agent" / "ports" / "output.py"
-    legacy_content_path = PROJECT_ROOT / "mind_app" / "presentation" / "output" / "content.py"
-    legacy_session_path = PROJECT_ROOT / "mind_app" / "presentation" / "output" / "session.py"
+    legacy_content_path = PROJECT_ROOT / LEGACY_APP / "presentation" / "output" / "content.py"
+    legacy_session_path = PROJECT_ROOT / LEGACY_APP / "presentation" / "output" / "session.py"
     legacy_presentation_sources = tuple(legacy_presentation_root.glob("*.py"))
     assert not legacy_presentation_sources, "legacy presentation output sources remain"
     assert {
@@ -1394,7 +1398,7 @@ def test_presentation_output_has_no_legacy_package_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "")
             for module in modules:
-                if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server", "infrastructure"}:
+                if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
                     port_violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -1419,7 +1423,7 @@ def test_presentation_output_has_no_legacy_package_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_app.output" or module.startswith("mind_app.output."):
+                if module == f"{LEGACY_APP}.output" or module.startswith(f"{LEGACY_APP}.output."):
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -1430,9 +1434,9 @@ def test_presentation_output_has_no_legacy_package_or_imports() -> None:
 def test_presentation_stream_has_no_legacy_packages_or_facades() -> None:
     """确保流事件展示、输出记录和边界状态只存在于 presentation。"""
     legacy_roots = (
-        PROJECT_ROOT / "mind_app" / "stream_events",
-        PROJECT_ROOT / "mind_app" / "stream_io",
-        PROJECT_ROOT / "mind_app" / "stream_state",
+        PROJECT_ROOT / LEGACY_APP / "stream_events",
+        PROJECT_ROOT / LEGACY_APP / "stream_io",
+        PROJECT_ROOT / LEGACY_APP / "stream_state",
     )
     legacy_sources = tuple(
         path
@@ -1448,10 +1452,10 @@ def test_presentation_stream_has_no_legacy_packages_or_facades() -> None:
     )
 
     legacy_modules = (
-        "mind_app.stream_events",
-        "mind_app.stream_io",
-        "mind_app.stream_state",
-        "mind_app.presentation.stream.tool_trace",
+        f"{LEGACY_APP}.stream_events",
+        f"{LEGACY_APP}.stream_io",
+        f"{LEGACY_APP}.stream_state",
+        f"{LEGACY_APP}.presentation.stream.tool_trace",
     )
     violations: list[str] = []
     for path in _all_python_sources():
@@ -1479,8 +1483,8 @@ def test_presentation_stream_has_no_legacy_packages_or_facades() -> None:
 def test_approval_state_stores_have_no_legacy_package_or_imports() -> None:
     """确保审批调用账本和权限授权存储由 agent/stores 持有。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "approval" / "ledger.py",
-        PROJECT_ROOT / "mind_app" / "approval" / "permission_grants.py",
+        PROJECT_ROOT / LEGACY_APP / "approval" / "ledger.py",
+        PROJECT_ROOT / LEGACY_APP / "approval" / "permission_grants.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy approval state sources still exist: "
@@ -1492,8 +1496,8 @@ def test_approval_state_stores_have_no_legacy_package_or_imports() -> None:
     )
 
     legacy_modules = {
-        "mind_app.approval.ledger",
-        "mind_app.approval.permission_grants",
+        f"{LEGACY_APP}.approval.ledger",
+        f"{LEGACY_APP}.approval.permission_grants",
     }
     violations: list[str] = []
     for path in _all_python_sources():

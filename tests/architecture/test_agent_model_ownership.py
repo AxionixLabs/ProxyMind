@@ -5,7 +5,10 @@
 
 import ast
 from pathlib import Path
+
 from tests.architecture.source_inventory import (
+    LEGACY_APP,
+    LEGACY_CORE,
     PROJECT_ROOT,
     all_python_sources as _all_python_sources,
     forbidden_imports as _forbidden_imports,
@@ -15,10 +18,10 @@ from tests.architecture.source_inventory import (
 
 def test_hook_models_have_application_ownership() -> None:
     """确保 Hook 运行值对象不再由 runtime 目录持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "hooks" / "models.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "models.py"
     assert not legacy_path.is_file(), "legacy hook model source still exists"
 
-    legacy_modules = {"mind_app.runtime.hooks.models"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.models"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -43,7 +46,7 @@ def test_hook_models_have_application_ownership() -> None:
         application_path.read_text(encoding="utf-8-sig"),
         filename=str(application_path),
     )
-    forbidden = {"infrastructure", "mind_app", "mind_core", "observability"}
+    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
     application_violations: list[str] = []
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()
@@ -65,10 +68,10 @@ def test_hook_models_have_application_ownership() -> None:
 
 def test_hook_protocol_has_application_ownership() -> None:
     """确保 Hook stdin/stdout schema 不再由 runtime 目录持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "hooks" / "protocol.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "protocol.py"
     assert not legacy_path.is_file(), "legacy hook protocol source still exists"
 
-    legacy_modules = {"mind_app.runtime.hooks.protocol"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.protocol"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -93,7 +96,7 @@ def test_hook_protocol_has_application_ownership() -> None:
         application_path.read_text(encoding="utf-8-sig"),
         filename=str(application_path),
     )
-    forbidden = {"infrastructure", "mind_app", "mind_core", "observability"}
+    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
     application_violations: list[str] = []
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()
@@ -115,10 +118,10 @@ def test_hook_protocol_has_application_ownership() -> None:
 
 def test_hook_catalog_has_application_ownership() -> None:
     """确保 Hook 管理目录值对象不再由 runtime 目录持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "hooks" / "catalog.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "catalog.py"
     assert not legacy_path.is_file(), "legacy hook catalog source still exists"
 
-    legacy_modules = {"mind_app.runtime.hooks.catalog"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.catalog"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -143,7 +146,7 @@ def test_hook_catalog_has_application_ownership() -> None:
         application_path.read_text(encoding="utf-8-sig"),
         filename=str(application_path),
     )
-    forbidden = {"infrastructure", "mind_app", "mind_core", "observability"}
+    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
     application_violations: list[str] = []
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()
@@ -166,10 +169,10 @@ def test_hook_catalog_has_application_ownership() -> None:
 
 def test_hook_matching_belongs_to_domain() -> None:
     """确保 Hook 匹配规则归入 domain 且不反向依赖 application。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "hooks" / "matching.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "matching.py"
     assert not legacy_path.is_file(), "legacy hook matching source still exists"
 
-    legacy_modules = {"mind_app.runtime.hooks.matching"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.matching"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -194,7 +197,7 @@ def test_hook_matching_belongs_to_domain() -> None:
         domain_path.read_text(encoding="utf-8-sig"),
         filename=str(domain_path),
     )
-    forbidden = {"agent.application", "infrastructure", "mind_app", "mind_core"}
+    forbidden = {"agent.application", "infrastructure", LEGACY_APP, LEGACY_CORE}
     domain_violations: list[str] = []
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()
@@ -207,7 +210,7 @@ def test_hook_matching_belongs_to_domain() -> None:
                 domain_violations.append(
                     f"{domain_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
-            elif module.partition(".")[0] in {"infrastructure", "mind_app", "mind_core"}:
+            elif module.partition(".")[0] in {"infrastructure", LEGACY_APP, LEGACY_CORE}:
                 domain_violations.append(
                     f"{domain_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -222,8 +225,8 @@ def test_hook_matching_belongs_to_domain() -> None:
 def test_hook_output_and_events_have_application_ownership() -> None:
     """确保 Hook 输出归一化和事件目录不再由 runtime 持有。"""
     legacy_modules = {
-        "mind_app.runtime.hooks.effects",
-        "mind_app.runtime.hooks.events",
+        f"{LEGACY_APP}.runtime.hooks.effects",
+        f"{LEGACY_APP}.runtime.hooks.events",
     }
     for legacy_name in legacy_modules:
         legacy_path = PROJECT_ROOT / Path(*legacy_name.split("."))
@@ -250,7 +253,7 @@ def test_hook_output_and_events_have_application_ownership() -> None:
         "legacy Hook output/event imports remain:\n" + "\n".join(violations)
     )
 
-    forbidden = {"infrastructure", "mind_app", "mind_core", "observability"}
+    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
     for relative_path in ("hooks/output.py", "hooks/events.py"):
         application_path = PROJECT_ROOT / "agent" / "application" / relative_path
         tree = ast.parse(
@@ -278,10 +281,10 @@ def test_hook_output_and_events_have_application_ownership() -> None:
 
 def test_hook_result_projection_has_application_ownership() -> None:
     """确保后置 Hook 工具结果投影不再由 runtime 持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "hooks" / "results.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "results.py"
     assert not legacy_path.is_file(), "legacy Hook result projection still exists"
 
-    legacy_modules = {"mind_app.runtime.hooks.results"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.results"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -307,7 +310,7 @@ def test_hook_result_projection_has_application_ownership() -> None:
         application_path.read_text(encoding="utf-8-sig"),
         filename=str(application_path),
     )
-    forbidden = {"infrastructure", "mind_app", "mind_core", "observability"}
+    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
     application_violations: list[str] = []
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()
@@ -329,18 +332,18 @@ def test_hook_result_projection_has_application_ownership() -> None:
 
 def test_tool_mode_policy_belongs_to_domain() -> None:
     """确保工具可见性策略归入 domain 且不反向依赖 runtime。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "tools" / "mode_policy.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "mode_policy.py"
     assert not legacy_path.is_file(), "legacy tool mode policy source still exists"
     presentation_policy_path = (
-        PROJECT_ROOT / "mind_app" / "presentation" / "tool_policy.py"
+        PROJECT_ROOT / LEGACY_APP / "presentation" / "tool_policy.py"
     )
     assert not presentation_policy_path.is_file(), (
         "legacy presentation tool policy source still exists"
     )
 
     legacy_modules = {
-        "mind_app.runtime.tools.mode_policy",
-        "mind_app.presentation.tool_policy",
+        f"{LEGACY_APP}.runtime.tools.mode_policy",
+        f"{LEGACY_APP}.presentation.tool_policy",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -367,7 +370,7 @@ def test_tool_mode_policy_belongs_to_domain() -> None:
         filename=str(domain_path),
     )
     domain_violations: list[str] = []
-    forbidden_roots = {"infrastructure", "mind_app", "mind_core", "observability"}
+    forbidden_roots = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()
         if isinstance(node, ast.Import):
@@ -393,11 +396,11 @@ def test_tool_mode_policy_belongs_to_domain() -> None:
 def test_turn_result_and_session_identity_boundaries_are_explicit() -> None:
     """确保运行结果、会话身份和空闲计时器不再由 runtime support 持有。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "runtime" / "turns" / "result.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "turns" / "stream_outcome.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "support" / "session_identity.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "support" / "idle_status.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "support" / "rwlock.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "turns" / "result.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "turns" / "stream_outcome.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "support" / "session_identity.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "support" / "idle_status.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "support" / "rwlock.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy turn/support sources still exist: "
@@ -409,11 +412,11 @@ def test_turn_result_and_session_identity_boundaries_are_explicit() -> None:
     )
 
     legacy_modules = {
-        "mind_app.runtime.turns.result",
-        "mind_app.runtime.turns.stream_outcome",
-        "mind_app.runtime.support.session_identity",
-        "mind_app.runtime.support.idle_status",
-        "mind_app.runtime.support.rwlock",
+        f"{LEGACY_APP}.runtime.turns.result",
+        f"{LEGACY_APP}.runtime.turns.stream_outcome",
+        f"{LEGACY_APP}.runtime.support.session_identity",
+        f"{LEGACY_APP}.runtime.support.idle_status",
+        f"{LEGACY_APP}.runtime.support.rwlock",
         "agent.harness.execution.idle_status",
     }
     violations: list[str] = []
@@ -448,8 +451,8 @@ def test_turn_result_and_session_identity_boundaries_are_explicit() -> None:
         )
         forbidden = {
             "infrastructure",
-            "mind_app",
-            "mind_core",
+            LEGACY_APP,
+            LEGACY_CORE,
             "observability",
             "protocol",
         }
@@ -480,7 +483,7 @@ def test_turn_result_and_session_identity_boundaries_are_explicit() -> None:
     assert not idle_status_path.is_file(), "obsolete Harness idle status remains"
     execution_violations = _forbidden_imports(
         "agent/harness/execution",
-        {"backend", "engine", "frontends", "infrastructure", "mind_app", "mind_core", "server"},
+        {"backend", "engine", "frontends", "infrastructure", LEGACY_APP, LEGACY_CORE, "server"},
     )
     assert not execution_violations, (
         "Harness execution crosses its boundary:\n"
@@ -491,9 +494,9 @@ def test_turn_result_and_session_identity_boundaries_are_explicit() -> None:
 def test_runtime_support_responsibilities_have_explicit_owners() -> None:
     """确保会话、TUI 剪贴板和错误展示不再由 runtime support 混合持有。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "runtime" / "support" / "conversation.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "support" / "clipboard.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "support" / "session_policy.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "support" / "conversation.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "support" / "clipboard.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "support" / "session_policy.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy runtime support sources still exist: "
@@ -519,9 +522,9 @@ def test_runtime_support_responsibilities_have_explicit_owners() -> None:
     )
 
     legacy_modules = {
-        "mind_app.runtime.support.conversation",
-        "mind_app.runtime.support.clipboard",
-        "mind_app.runtime.support.session_policy",
+        f"{LEGACY_APP}.runtime.support.conversation",
+        f"{LEGACY_APP}.runtime.support.clipboard",
+        f"{LEGACY_APP}.runtime.support.session_policy",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -551,7 +554,7 @@ def test_runtime_support_responsibilities_have_explicit_owners() -> None:
 
     session_violations = _forbidden_imports(
         "agent/harness/sessions",
-        {"engine", "frontends", "infrastructure", "mind_app", "mind_core", "server"},
+        {"engine", "frontends", "infrastructure", LEGACY_APP, LEGACY_CORE, "server"},
     )
     assert not session_violations, (
         "Harness session state crosses its boundary:\n"
@@ -560,7 +563,7 @@ def test_runtime_support_responsibilities_have_explicit_owners() -> None:
 
     exception_violations = _forbidden_imports(
         "agent/application/turns",
-        {"engine", "frontends", "infrastructure", "mind_app", "mind_core", "server"},
+        {"engine", "frontends", "infrastructure", LEGACY_APP, LEGACY_CORE, "server"},
     )
     assert not exception_violations, (
         "application Turn support crosses its boundary:\n"
@@ -570,8 +573,8 @@ def test_runtime_support_responsibilities_have_explicit_owners() -> None:
 
 def test_compaction_result_and_runtime_orchestration_have_separate_owners() -> None:
     """确保压缩结果契约与运行时编排不再混在旧 conversation 模块。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "conversation.py"
-    legacy_runtime_path = PROJECT_ROOT / "mind_app" / "runtime" / "compaction.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "conversation.py"
+    legacy_runtime_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "compaction.py"
     assert not legacy_path.is_file(), "legacy runtime conversation module still exists"
     assert not legacy_runtime_path.is_file(), "legacy runtime compaction module still exists"
 
@@ -584,7 +587,7 @@ def test_compaction_result_and_runtime_orchestration_have_separate_owners() -> N
     assert ports_path.is_file(), "compaction ports are missing"
     assert result_path.is_file(), "application compact result contract is missing"
 
-    legacy_modules = {"mind_app.runtime.conversation"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.conversation"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -619,22 +622,22 @@ def test_compaction_result_and_runtime_orchestration_have_separate_owners() -> N
     assert "CompactResult" not in runtime_classes
     runtime_source = runtime_path.read_text(encoding="utf-8-sig")
     assert "protocol." not in runtime_source
-    assert "mind_app" not in runtime_source
+    assert LEGACY_APP not in runtime_source
     assert "infrastructure" not in runtime_source
 
     adapter_source = adapter_path.read_text(encoding="utf-8-sig")
-    assert "mind_app" not in adapter_source
+    assert LEGACY_APP not in adapter_source
     assert "infrastructure" not in adapter_source
 
 
 def test_execution_context_contracts_are_owned_by_agent_application() -> None:
     """确保 Agent、Turn 和工具调用上下文不再由旧运行时层持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "execution.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "execution.py"
     target_path = PROJECT_ROOT / "agent" / "application" / "turns" / "context.py"
     assert not legacy_path.is_file(), "legacy runtime execution module still exists"
     assert target_path.is_file(), "application execution contract is missing"
 
-    legacy_modules = {"mind_app.runtime.execution"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.execution"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -660,7 +663,7 @@ def test_execution_context_contracts_are_owned_by_agent_application() -> None:
     }
     assert classes == {"AgentContext", "TurnContext", "ToolInvocation"}
     violations = []
-    forbidden_roots = {"infrastructure", "mind_app", "mind_core", "observability", "server"}
+    forbidden_roots = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability", "server"}
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()
         if isinstance(node, ast.Import):
@@ -675,12 +678,12 @@ def test_execution_context_contracts_are_owned_by_agent_application() -> None:
 
 def test_agent_mailbox_is_owned_by_stores() -> None:
     """确保子 Agent mailbox 的事件、快照和消费游标归入 stores。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "subagents" / "mailbox.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "subagents" / "mailbox.py"
     target_path = PROJECT_ROOT / "agent" / "stores" / "agents" / "mailbox.py"
     assert not legacy_path.is_file(), "legacy runtime mailbox module still exists"
     assert target_path.is_file(), "agent mailbox store is missing"
 
-    legacy_modules = {"mind_app.runtime.subagents.mailbox"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.subagents.mailbox"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -707,7 +710,7 @@ def test_agent_mailbox_is_owned_by_stores() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server"}:
                 target_violations.append(
                     f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -716,7 +719,7 @@ def test_agent_mailbox_is_owned_by_stores() -> None:
 
 def test_agent_thread_context_is_owned_by_application() -> None:
     """确保子 Agent 线程上下文不依赖 runtime 或历史存储实现。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "subagents" / "thread.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "subagents" / "thread.py"
     target_paths = (
         PROJECT_ROOT / "agent" / "application" / "agents" / "thread.py",
         PROJECT_ROOT / "agent" / "application" / "agents" / "fork_context.py",
@@ -724,7 +727,7 @@ def test_agent_thread_context_is_owned_by_application() -> None:
     assert not legacy_path.is_file(), "legacy runtime thread module still exists"
     assert all(path.is_file() for path in target_paths), "application thread sources are missing"
 
-    legacy_modules = {"mind_app.runtime.subagents.thread"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.subagents.thread"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -767,7 +770,7 @@ def test_agent_thread_context_is_owned_by_application() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server", "infrastructure"}:
+                if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
                     target_violations.append(
                         f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -801,12 +804,12 @@ def test_agent_thread_context_is_owned_by_application() -> None:
 
 def test_session_identity_validation_is_owned_by_protocol_schema() -> None:
     """确保 cid/sid 格式校验由协议 schema 统一拥有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "history" / "ids.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "history" / "ids.py"
     target_path = PROJECT_ROOT / "protocol" / "schema" / "identifiers.py"
     assert not legacy_path.is_file(), "legacy history identity module still exists"
     assert target_path.is_file(), "protocol identity schema is missing"
 
-    legacy_modules = {"mind_app.history.ids"}
+    legacy_modules = {f"{LEGACY_APP}.history.ids"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -841,7 +844,7 @@ def test_session_identity_validation_is_owned_by_protocol_schema() -> None:
 
 def test_transcript_sink_port_is_owned_by_agent_ports() -> None:
     """确保 Transcript 写入端口不再由历史文件实现包拥有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "history" / "contracts.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "history" / "contracts.py"
     target_path = PROJECT_ROOT / "agent" / "ports" / "transcript.py"
     assert not legacy_path.is_file(), "legacy history contract module still exists"
     assert target_path.is_file(), "agent transcript port is missing"
@@ -868,8 +871,8 @@ def test_transcript_sink_port_is_owned_by_agent_ports() -> None:
             f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
             for module in modules
             if module.partition(".")[0] in {
-                "mind_app",
-                "mind_core",
+                LEGACY_APP,
+                LEGACY_CORE,
                 "engine",
                 "infrastructure",
                 "server",
@@ -889,8 +892,8 @@ def test_transcript_sink_port_is_owned_by_agent_ports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             if any(
-                module == "mind_app.history.contracts"
-                or module.startswith("mind_app.history.contracts.")
+                module == f"{LEGACY_APP}.history.contracts"
+                or module.startswith(f"{LEGACY_APP}.history.contracts.")
                 for module in modules
             ):
                 legacy_imports.append(
@@ -903,10 +906,10 @@ def test_transcript_sink_port_is_owned_by_agent_ports() -> None:
 
 def test_agent_graph_persistence_is_owned_by_stores() -> None:
     """确保 Agent 图快照和 SQLite 持久化不再由 runtime 持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "subagents" / "graph.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "subagents" / "graph.py"
     target_path = PROJECT_ROOT / "agent" / "stores" / "agents" / "graph.py"
     domain_path = PROJECT_ROOT / "agent" / "domain" / "agents.py"
-    legacy_control_path = PROJECT_ROOT / "mind_app" / "runtime" / "subagents" / "control.py"
+    legacy_control_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "subagents" / "control.py"
     control_path = PROJECT_ROOT / "agent" / "harness" / "agents" / "control.py"
     assert not legacy_path.is_file(), "legacy runtime graph module still exists"
     assert not legacy_control_path.is_file(), "legacy runtime agent control module still exists"
@@ -914,7 +917,7 @@ def test_agent_graph_persistence_is_owned_by_stores() -> None:
     assert domain_path.is_file(), "agent domain status module is missing"
     assert control_path.is_file(), "agent harness control module is missing"
 
-    legacy_modules = {"mind_app.runtime.subagents.graph"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.subagents.graph"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -940,7 +943,7 @@ def test_agent_graph_persistence_is_owned_by_stores() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server"}:
                 store_violations.append(
                     f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -962,7 +965,7 @@ def test_agent_graph_persistence_is_owned_by_stores() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server", "infrastructure"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
                 control_violations.append(
                     f"{control_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -978,8 +981,8 @@ def test_agent_graph_persistence_is_owned_by_stores() -> None:
             modules = (node.module or "",)
         for module in modules:
             if (
-                module == "mind_app"
-                or module.startswith("mind_app.")
+                module == LEGACY_APP
+                or module.startswith(f"{LEGACY_APP}.")
                 or module == "agent.application"
                 or module.startswith("agent.application.")
                 or module == "agent.stores"
@@ -1017,7 +1020,7 @@ def test_agent_views_are_owned_by_application() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server", "infrastructure"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
                 target_violations.append(
                     f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -1063,7 +1066,7 @@ def test_agent_message_dispatch_is_owned_by_application() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server", "infrastructure"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
                 violations.append(
                     f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -1093,7 +1096,7 @@ def test_agent_control_registry_owns_root_lifecycle() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server", "infrastructure"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
                 registry_violations.append(
                     f"{registry_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -1111,7 +1114,7 @@ def test_agent_control_registry_owns_root_lifecycle() -> None:
 
 def test_subagent_message_delivery_has_port_and_adapter_owners() -> None:
     """确保子 Agent 消息投递的端口、适配和 Harness 状态各自归属。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "subagents" / "delivery.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "subagents" / "delivery.py"
     runtime_path = PROJECT_ROOT / "agent" / "harness" / "agents" / "delivery.py"
     port_path = PROJECT_ROOT / "agent" / "ports" / "agent_messages.py"
     adapter_path = PROJECT_ROOT / "agent" / "adapters" / "agents" / "messages.py"
@@ -1145,7 +1148,7 @@ def test_subagent_message_delivery_has_port_and_adapter_owners() -> None:
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom) or node.level != 0:
                 continue
-            if node.module == "mind_app.runtime.subagents.delivery":
+            if node.module == f"{LEGACY_APP}.runtime.subagents.delivery":
                 old_imports.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}")
     assert not old_imports, "legacy message delivery imports remain:\n" + "\n".join(old_imports)
 
@@ -1158,7 +1161,7 @@ def test_subagent_message_delivery_has_port_and_adapter_owners() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server", "infrastructure"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
                 runtime_violations.append(
                     f"{runtime_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -1173,7 +1176,7 @@ def test_subagent_message_delivery_has_port_and_adapter_owners() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server"}:
                 adapter_violations.append(
                     f"{adapter_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )
@@ -1182,7 +1185,7 @@ def test_subagent_message_delivery_has_port_and_adapter_owners() -> None:
 
 def test_hook_execution_context_is_owned_by_application() -> None:
     """确保 Hook 输入上下文和执行作用域分别归 application 与 Harness。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "hooks" / "scope.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "scope.py"
     scope_path = PROJECT_ROOT / "agent" / "harness" / "hooks" / "scope.py"
     target_path = PROJECT_ROOT / "agent" / "application" / "hooks" / "context.py"
     assert not legacy_path.is_file(), "legacy runtime hook scope still exists"
@@ -1204,7 +1207,7 @@ def test_hook_execution_context_is_owned_by_application() -> None:
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom) or node.level != 0:
                 continue
-            if node.module != "mind_app.runtime.hooks.scope":
+            if node.module != f"{LEGACY_APP}.runtime.hooks.scope":
                 continue
             if node.names:
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}")
@@ -1226,7 +1229,7 @@ def test_hook_execution_context_is_owned_by_application() -> None:
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             modules = (node.module or "",)
         for module in modules:
-            if module.partition(".")[0] in {"mind_app", "mind_core", "engine", "server", "infrastructure"}:
+            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
                 target_violations.append(
                     f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                 )

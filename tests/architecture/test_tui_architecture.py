@@ -3,6 +3,8 @@
 import ast
 from pathlib import Path
 
+from tests.architecture.source_inventory import LEGACY_APP
+
 
 def _tui_package(repository_root: Path) -> Path:
     """返回 TUI 生产包根目录。"""
@@ -285,7 +287,7 @@ def _resolved_import(
     """把 frontends.tui 内的相对导入解析为包内路径。"""
     imported = tuple((module or "").split(".")) if module else ()
     if level <= 0:
-        prefix = ("mind_app", "tui")
+        prefix = (LEGACY_APP, "tui")
         full = imported
         return full[len(prefix):] if full[:len(prefix)] == prefix else full
     package = module_parts[:-1]

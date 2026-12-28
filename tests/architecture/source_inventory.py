@@ -8,6 +8,12 @@ import os
 from pathlib import Path
 
 
+# 退役包和宿主变量必须按历史名称审计，不随当前产品显示名变化。
+LEGACY_APP = "mind_app"
+LEGACY_CORE = "mind_core"
+LEGACY_NOVA = "mind_nova"
+LEGACY_HOST = "mind"
+
 NON_REPOSITORY_DIRECTORY_NAMES = frozenset({
     ".cache",
     ".git",

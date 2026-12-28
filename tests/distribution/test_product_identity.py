@@ -138,7 +138,8 @@ def test_renamed_platform_packages_preserve_launcher_layout(
     assert launcher["name"] == "@craftline/mind"
     assert launcher["bin"] == {"mind": "bin/cli.js"}
     assert (packages / "mind" / launcher["bin"]["mind"]).is_file()
-    assert launcher["displayName"] == "North & South"
+    assert "displayName" not in launcher
+    assert launcher["description"] == "Command-line launcher for the desktop client."
     assert launcher["version"] == "9.8.7"
     for platform, target in (
         ("darwin", "Mind.app/Contents/MacOS/mind"), ("win32", "MindEngine/mind.exe"),
@@ -146,5 +147,6 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         package = packages / f"mind-{platform}"
         record = json.loads((package / "package.json").read_text(encoding="utf-8"))
         assert record["version"] == launcher["optionalDependencies"][record["name"]] == "9.8.7"
-        assert record["description"].startswith("North & South ")
+        system = "macOS" if platform == "darwin" else "Windows"
+        assert record["description"] == f"{system} runtime for the desktop client."
         assert (package / "applications" / target).is_file()

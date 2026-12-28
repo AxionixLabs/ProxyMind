@@ -1,7 +1,7 @@
 {
   "name": "@craftline/mind-darwin",
   "version": "1.3.2",
-  "description": "Mind macOS runtime package.",
+  "description": "macOS runtime for the desktop client.",
   "os": [
     "darwin"
   ],

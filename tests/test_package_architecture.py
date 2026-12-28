@@ -4,8 +4,12 @@
 
 
 import ast
+import re
 
 from tests.architecture.source_inventory import (
+    LEGACY_APP,
+    LEGACY_CORE,
+    LEGACY_NOVA,
     NON_REPOSITORY_DIRECTORY_NAMES,
     PROJECT_ROOT,
     TESTS_ROOT,
@@ -167,11 +171,43 @@ def test_client_display_text_excludes_legacy_brand_literals() -> None:
             violations.append(str(relative))
     assets = PROJECT_ROOT / "infrastructure/services/configuration_host/assets"
     for path in assets.rglob("*"):
-        if path.suffix not in {".html", ".js", ".webmanifest"}:
+        if path.suffix not in {".html", ".js", ".css", ".webmanifest"}:
             continue
         source = path.read_text(encoding="utf-8")
         if any(word in source for word in names | {"MIND"}):
             violations.append(str(path.relative_to(PROJECT_ROOT)))
+    assert not violations, violations
+
+
+def test_published_copy_excludes_legacy_brand_literals() -> None:
+    """文档和发布文案只保留可执行命令、环境变量、安装路径及外部地址。"""
+    site = PROJECT_ROOT / "website" / "mind"
+    npm = PROJECT_ROOT / "npm"
+    sources = [
+        *PROJECT_ROOT.glob("ARCHITECTURE*.md"),
+        PROJECT_ROOT / "README.md",
+        *(PROJECT_ROOT / "docs").rglob("*.md"),
+        *(PROJECT_ROOT / ".github" / "workflows").glob("*.yml"),
+        *npm.glob("*.md"),
+        *(npm / "packages").glob("*/README.md"),
+        *(npm / "packages").glob("*/package.json"),
+        *(npm / "packages").glob("*/bin/*.js"),
+        *site.glob("*.md"),
+        site / "docs_manifest.json",
+        *(site / "src").rglob("*.astro"),
+        *(site / "src" / "content" / "docs").glob("*.md"),
+    ]
+    identifiers = re.compile(
+        r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+"
+        r"|Assets/Mind(?:Source)?\b|toolkit-store/Mind/"
+        r"|\bMindEngine\b|\bMind\.app\b|\bMIND_[A-Z_]+\b"
+    )
+    violations: list[str] = []
+    for path in sources:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            text = identifiers.sub("", line)
+            if any(name in text for name in ("Mind", "MIND", "代理思维")) or "proxymind" in text.casefold():
+                violations.append(f"{path.relative_to(PROJECT_ROOT)}:{number}")
     assert not violations, violations
 
 
@@ -254,7 +290,7 @@ def test_production_modules_end_with_one_main_guard() -> None:
 def test_transport_protocol_package_is_independent() -> None:
     violations = _forbidden_imports(
         "protocol",
-        {"backend", "engine", "mind_app", "mind_core", "server"},
+        {"backend", "engine", LEGACY_APP, LEGACY_CORE, "server"},
     )
 
     assert not violations, "protocol crosses its package boundary:\n" + "\n".join(
@@ -266,11 +302,11 @@ def test_protocol_layers_remain_one_directional() -> None:
     """约束 wire SDK 的 schema、transport、client 依赖方向。"""
     schema_violations = _forbidden_module_imports(
         "protocol/schema",
-        {"protocol.client", "protocol.transport", "agent", "mind_app", "mind_core", "engine"},
+        {"protocol.client", "protocol.transport", "agent", LEGACY_APP, LEGACY_CORE, "engine"},
     )
     transport_violations = _forbidden_module_imports(
         "protocol/transport",
-        {"protocol.client", "agent", "mind_app", "mind_core", "engine"},
+        {"protocol.client", "agent", LEGACY_APP, LEGACY_CORE, "engine"},
     )
 
     violations = [*schema_violations, *transport_violations]
@@ -283,9 +319,9 @@ def test_historical_source_packages_are_retired() -> None:
     """确保阶段 5 已退役包不能重新承载生产源码。"""
     retired_packages = (
         "engine",
-        "mind_app",
-        "mind_core",
-        "mind_nova",
+        LEGACY_APP,
+        LEGACY_CORE,
+        LEGACY_NOVA,
     )
     remaining = tuple(
         path.relative_to(PROJECT_ROOT).as_posix()
@@ -304,8 +340,8 @@ def test_agent_harness_core_does_not_import_legacy_packages() -> None:
         "backend",
         "engine",
         "frontends",
-        "mind_app",
-        "mind_core",
+        LEGACY_APP,
+        LEGACY_CORE,
         "server",
     }
     protocol_forbidden = {*legacy_forbidden, "protocol"}

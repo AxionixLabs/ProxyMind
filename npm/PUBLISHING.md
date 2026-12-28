@@ -31,7 +31,7 @@ npm view @craftline/mind-darwin version
 
 ### 升级版本
 
-修改 `metadata/const.py` 后，在激活仓库虚拟环境的 npm 工作目录执行以下命令。提交同步后的三个包清单，保持包名、命令和包内二进制路径不变。
+修改 `metadata/const.py` 中的版本后，在激活仓库虚拟环境的 npm 工作目录执行以下命令。提交同步后的三个包清单，保持包名、命令和包内二进制路径不变。仅修改显示名时，包描述和启动器提示保持中性。
 
 ```shell
 npm run sync:product

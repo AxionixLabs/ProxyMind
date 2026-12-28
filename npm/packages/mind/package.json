@@ -1,7 +1,7 @@
 {
   "name": "@craftline/mind",
   "version": "1.3.2",
-  "description": "Mind command line launcher.",
+  "description": "Command-line launcher for the desktop client.",
   "type": "module",
   "bin": {
     "mind": "bin/cli.js"
@@ -23,6 +23,5 @@
   "scripts": {
     "prepublishOnly": "node ../../scripts/product.js --check"
   },
-  "private": false,
-  "displayName": "Mind"
+  "private": false
 }

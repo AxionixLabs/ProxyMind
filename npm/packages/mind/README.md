@@ -1,6 +1,4 @@
-# `mind`
-
-Command line launcher for the desktop client.
+# Desktop client CLI
 
 Install with:
 

@@ -4,7 +4,10 @@
 
 
 import ast
+
 from tests.architecture.source_inventory import (
+    LEGACY_APP,
+    LEGACY_CORE,
     PROJECT_ROOT,
     forbidden_imports as _forbidden_imports,
     parsed_source as _parsed_source,
@@ -182,7 +185,7 @@ def test_transcript_shared_values_are_owned_by_domain() -> None:
 
     violations = _forbidden_imports(
         "agent/domain/transcripts.py",
-        {"mind_app", "mind_core", "engine", "server", "infrastructure"},
+        {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"},
     )
     assert not violations, "transcript domain crosses its boundary:\n" + (
         "\n".join(violations)
@@ -193,7 +196,7 @@ def test_transcript_shared_values_are_owned_by_domain() -> None:
     assert "class TranscriptReplay" in target_source
 
     adapter_path = PROJECT_ROOT / "infrastructure" / "persistence" / "transcripts.py"
-    legacy_path = PROJECT_ROOT / "mind_app" / "history" / "transcript.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "history" / "transcript.py"
     assert adapter_path.is_file(), "transcript file adapter is missing"
     assert not legacy_path.exists(), "legacy transcript adapter remains"
 
@@ -215,13 +218,13 @@ def test_transcript_shared_values_are_owned_by_domain() -> None:
 def test_subagent_fork_context_adapter_uses_explicit_transcript_reader() -> None:
     """确保 fork 上下文 adapter 不实例化具体文件存储。"""
     target_path = PROJECT_ROOT / "agent" / "adapters" / "agents" / "fork_context.py"
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "subagents" / "context.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "subagents" / "context.py"
     assert target_path.is_file(), "fork context adapter is missing"
     assert not legacy_path.exists(), "legacy fork context adapter remains"
 
     violations = _forbidden_imports(
         "agent/adapters/agents",
-        {"infrastructure", "mind_app", "mind_core", "engine", "server"},
+        {"infrastructure", LEGACY_APP, LEGACY_CORE, "engine", "server"},
     )
     assert not violations, "fork adapter owns a concrete transcript store:\n" + (
         "\n".join(violations)
@@ -234,13 +237,13 @@ def test_subagent_fork_context_adapter_uses_explicit_transcript_reader() -> None
 def test_session_history_store_is_owned_by_stores() -> None:
     """确保 Session 游标存储不读取 legacy history 或基础设施路径。"""
     target_path = PROJECT_ROOT / "agent" / "stores" / "sessions" / "history.py"
-    legacy_path = PROJECT_ROOT / "mind_app" / "history" / "store.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "history" / "store.py"
     assert target_path.is_file(), "session history store is missing"
     assert not legacy_path.exists(), "legacy session history store remains"
 
     violations = _forbidden_imports(
         "agent/stores/sessions",
-        {"mind_app", "mind_core", "engine", "server", "infrastructure"},
+        {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"},
     )
     assert not violations, "session stores cross their boundary:\n" + (
         "\n".join(violations)
@@ -404,8 +407,8 @@ def test_agent_capabilities_depend_only_on_protocol_transport() -> None:
             "backend",
             "engine",
             "frontends",
-            "mind_app",
-            "mind_core",
+            LEGACY_APP,
+            LEGACY_CORE,
             "server",
         },
     )
@@ -418,7 +421,7 @@ def test_agent_capabilities_depend_only_on_protocol_transport() -> None:
 def test_root_turn_command_adapter_is_controller_independent() -> None:
     """确保主动 Turn 命令映射由 agent adapter 持有且不依赖旧控制器。"""
     adapter_path = PROJECT_ROOT / "agent" / "adapters" / "turns" / "root.py"
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "turns" / "root.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "turns" / "root.py"
 
     assert adapter_path.is_file(), "root turn command adapter is missing"
     assert not legacy_path.exists(), "legacy root Turn runtime remains"
@@ -429,8 +432,8 @@ def test_root_turn_command_adapter_is_controller_independent() -> None:
             "backend",
             "engine",
             "infrastructure",
-            "mind_app",
-            "mind_core",
+            LEGACY_APP,
+            LEGACY_CORE,
             "observability",
             "server",
         },
@@ -486,7 +489,7 @@ def test_foreground_turn_orchestration_uses_injected_presentation_port() -> None
     assert application_functions == {"run_foreground_turn"}
     application_violations = _forbidden_imports(
         "agent/application/turns",
-        {"frontends", "infrastructure", "mind_app", "mind_core", "server"},
+        {"frontends", "infrastructure", LEGACY_APP, LEGACY_CORE, "server"},
     )
     assert not application_violations, (
         "foreground Turn use case crosses application boundary:\n"

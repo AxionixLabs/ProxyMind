@@ -494,7 +494,7 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
             turn_id="turn-1",
             initial_event_seq=server.client_cursor,
         )
-        raise TimeoutError("mind-chat response was lost after acceptance")
+        raise TimeoutError("Turn response was lost after acceptance")
 
     with pytest.raises(TimeoutError):
         await application.submit(first, response_lost)

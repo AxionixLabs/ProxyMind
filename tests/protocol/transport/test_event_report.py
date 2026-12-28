@@ -45,7 +45,7 @@ def test_report_binds_typed_stream_metadata() -> None:
 @pytest.mark.anyio
 async def test_wrong_protocol_is_rejected_before_signing_or_queueing() -> None:
     report = EventReport("cid", "sid")
-    invalid = {"type": "ping", "proto": "mind.chat"}
+    invalid = {"type": "ping", "proto": "unsupported.v1"}
     with pytest.raises(ValueError, match="runtime.v1"):
         parse_stream_event(invalid)
     with pytest.raises(ValueError, match="protocol mismatch"):
@@ -54,7 +54,7 @@ async def test_wrong_protocol_is_rejected_before_signing_or_queueing() -> None:
     with pytest.raises(ValueError, match="runtime.v1"):
         await post_stream_event("cid", "sid", invalid)
     with pytest.raises(ValueError, match="session view protocol"):
-        await open_session_view_access("cid", "sid", proto="mind.chat")
+        await open_session_view_access("cid", "sid", proto="unsupported.v1")
 
 
 def test_report_resets_turn_round_and_keeps_default_proto() -> None:

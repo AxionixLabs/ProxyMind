@@ -4,7 +4,11 @@
 
 
 import ast
+
 from tests.architecture.source_inventory import (
+    LEGACY_APP,
+    LEGACY_CORE,
+    LEGACY_NOVA,
     PROJECT_ROOT,
     all_python_sources as _all_python_sources,
     forbidden_imports as _forbidden_imports,
@@ -17,7 +21,7 @@ def test_infrastructure_does_not_depend_on_legacy_runtime() -> None:
     """基础设施实现不能重新依赖已进入退役流程的业务包。"""
     violations = _forbidden_imports(
         "infrastructure",
-        {"engine", "mind_app", "mind_core", "server"},
+        {"engine", LEGACY_APP, LEGACY_CORE, "server"},
     )
 
     assert not violations, "infrastructure imports legacy runtime:\n" + (
@@ -47,7 +51,7 @@ def test_retired_packages_have_no_production_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module.partition(".")[0] in {"engine", "mind_nova"}:
+                if module.partition(".")[0] in {"engine", LEGACY_NOVA}:
                     violations.append(f"{relative}:{node.lineno} -> {module}")
 
     assert not violations, "production imports retired package:\n" + "\n".join(
@@ -58,9 +62,9 @@ def test_retired_packages_have_no_production_imports() -> None:
 def test_migrated_configuration_modules_have_no_legacy_sources_or_imports() -> None:
     """确保已迁移的配置职责不会回到旧基础包。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_core" / "agent_config.py",
-        PROJECT_ROOT / "mind_core" / "feature_config.py",
-        PROJECT_ROOT / "mind_core" / "provider_config.py",
+        PROJECT_ROOT / LEGACY_CORE / "agent_config.py",
+        PROJECT_ROOT / LEGACY_CORE / "feature_config.py",
+        PROJECT_ROOT / LEGACY_CORE / "provider_config.py",
     )
     assert not any(path.exists() for path in legacy_paths), (
         "migrated configuration source still exists: "
@@ -72,9 +76,9 @@ def test_migrated_configuration_modules_have_no_legacy_sources_or_imports() -> N
     )
 
     legacy_modules = {
-        "mind_core.agent_config",
-        "mind_core.feature_config",
-        "mind_core.provider_config",
+        f"{LEGACY_CORE}.agent_config",
+        f"{LEGACY_CORE}.feature_config",
+        f"{LEGACY_CORE}.provider_config",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -98,7 +102,7 @@ def test_migrated_configuration_modules_have_no_legacy_sources_or_imports() -> N
 
 def test_skills_resources_have_no_legacy_package_or_imports() -> None:
     """确保技能资源发现不回到旧基础包。"""
-    legacy_root = PROJECT_ROOT / "mind_core" / "skills"
+    legacy_root = PROJECT_ROOT / LEGACY_CORE / "skills"
     assert not legacy_root.exists(), "legacy skills package still exists"
 
     violations: list[str] = []
@@ -111,7 +115,7 @@ def test_skills_resources_have_no_legacy_package_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_core.skills" or module.startswith("mind_core.skills."):
+                if module == f"{LEGACY_CORE}.skills" or module.startswith(f"{LEGACY_CORE}.skills."):
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -121,7 +125,7 @@ def test_skills_resources_have_no_legacy_package_or_imports() -> None:
 
 def test_project_trust_has_no_legacy_source_or_imports() -> None:
     """确保项目边界信任事实只由配置基础设施解析。"""
-    legacy_path = PROJECT_ROOT / "mind_core" / "project_trust.py"
+    legacy_path = PROJECT_ROOT / LEGACY_CORE / "project_trust.py"
     assert not legacy_path.exists(), "legacy project trust source still exists"
 
     violations: list[str] = []
@@ -134,7 +138,7 @@ def test_project_trust_has_no_legacy_source_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_core.project_trust":
+                if module == f"{LEGACY_CORE}.project_trust":
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -144,7 +148,7 @@ def test_project_trust_has_no_legacy_source_or_imports() -> None:
 
 def test_permission_policy_has_no_legacy_source_or_imports() -> None:
     """确保权限策略只由 Harness domain 持有。"""
-    legacy_path = PROJECT_ROOT / "mind_core" / "permissions.py"
+    legacy_path = PROJECT_ROOT / LEGACY_CORE / "permissions.py"
     assert not legacy_path.exists(), "legacy permission policy source still exists"
 
     violations: list[str] = []
@@ -157,7 +161,7 @@ def test_permission_policy_has_no_legacy_source_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_core.permissions":
+                if module == f"{LEGACY_CORE}.permissions":
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -168,9 +172,9 @@ def test_permission_policy_has_no_legacy_source_or_imports() -> None:
 def test_hook_modules_have_no_legacy_sources_or_imports() -> None:
     """确保 Hook domain 和发现基础设施不回到旧基础包。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_core" / "hooks.py",
-        PROJECT_ROOT / "mind_core" / "hook_trust.py",
-        PROJECT_ROOT / "mind_core" / "hook_discovery.py",
+        PROJECT_ROOT / LEGACY_CORE / "hooks.py",
+        PROJECT_ROOT / LEGACY_CORE / "hook_trust.py",
+        PROJECT_ROOT / LEGACY_CORE / "hook_discovery.py",
     )
     assert not any(path.exists() for path in legacy_paths), (
         "legacy hook source still exists: "
@@ -182,9 +186,9 @@ def test_hook_modules_have_no_legacy_sources_or_imports() -> None:
     )
 
     legacy_modules = {
-        "mind_core.hooks",
-        "mind_core.hook_trust",
-        "mind_core.hook_discovery",
+        f"{LEGACY_CORE}.hooks",
+        f"{LEGACY_CORE}.hook_trust",
+        f"{LEGACY_CORE}.hook_discovery",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -206,7 +210,7 @@ def test_hook_modules_have_no_legacy_sources_or_imports() -> None:
 
 def test_service_config_has_no_legacy_source_or_imports() -> None:
     """确保服务域名配置不反向依赖旧基础包。"""
-    legacy_path = PROJECT_ROOT / "mind_core" / "service_config.py"
+    legacy_path = PROJECT_ROOT / LEGACY_CORE / "service_config.py"
     assert not legacy_path.exists(), "legacy service config source still exists"
 
     violations: list[str] = []
@@ -219,7 +223,7 @@ def test_service_config_has_no_legacy_source_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_core.service_config":
+                if module == f"{LEGACY_CORE}.service_config":
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -229,7 +233,7 @@ def test_service_config_has_no_legacy_source_or_imports() -> None:
 
 def test_preference_projection_has_no_legacy_source_or_imports() -> None:
     """确保偏好投影和状态不回到旧基础包。"""
-    legacy_path = PROJECT_ROOT / "mind_core" / "preference.py"
+    legacy_path = PROJECT_ROOT / LEGACY_CORE / "preference.py"
     assert not legacy_path.exists(), "legacy preference source still exists"
 
     violations: list[str] = []
@@ -242,7 +246,7 @@ def test_preference_projection_has_no_legacy_source_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_core.preference":
+                if module == f"{LEGACY_CORE}.preference":
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -252,7 +256,7 @@ def test_preference_projection_has_no_legacy_source_or_imports() -> None:
 
 def test_config_store_has_no_legacy_source_or_imports() -> None:
     """确保 TOML 存储只由配置基础设施持有。"""
-    legacy_path = PROJECT_ROOT / "mind_core" / "config_store.py"
+    legacy_path = PROJECT_ROOT / LEGACY_CORE / "config_store.py"
     assert not legacy_path.exists(), "legacy config store source still exists"
 
     violations: list[str] = []
@@ -265,7 +269,7 @@ def test_config_store_has_no_legacy_source_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_core.config_store":
+                if module == f"{LEGACY_CORE}.config_store":
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -276,9 +280,9 @@ def test_config_store_has_no_legacy_source_or_imports() -> None:
 def test_configuration_layers_have_no_legacy_sources_or_imports() -> None:
     """确保配置 schema、分层和会话只由基础设施配置包持有。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_core" / "config.py",
-        PROJECT_ROOT / "mind_core" / "config_layers.py",
-        PROJECT_ROOT / "mind_core" / "config_session.py",
+        PROJECT_ROOT / LEGACY_CORE / "config.py",
+        PROJECT_ROOT / LEGACY_CORE / "config_layers.py",
+        PROJECT_ROOT / LEGACY_CORE / "config_session.py",
     )
     assert not any(path.exists() for path in legacy_paths), (
         "legacy configuration sources still exist: "
@@ -290,9 +294,9 @@ def test_configuration_layers_have_no_legacy_sources_or_imports() -> None:
     )
 
     legacy_modules = {
-        "mind_core.config",
-        "mind_core.config_layers",
-        "mind_core.config_session",
+        f"{LEGACY_CORE}.config",
+        f"{LEGACY_CORE}.config_layers",
+        f"{LEGACY_CORE}.config_session",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -316,7 +320,7 @@ def test_configuration_layers_have_no_legacy_sources_or_imports() -> None:
 
 def test_runtime_paths_have_no_legacy_application_module() -> None:
     """确保用户数据目录和运行时数据库路径由配置基础设施持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "paths.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "paths.py"
     assert not legacy_path.is_file(), "legacy application paths module still exists"
 
     violations: list[str] = []
@@ -329,7 +333,7 @@ def test_runtime_paths_have_no_legacy_application_module() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_app.paths" or module.startswith("mind_app.paths."):
+                if module == f"{LEGACY_APP}.paths" or module.startswith(f"{LEGACY_APP}.paths."):
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -340,8 +344,8 @@ def test_runtime_paths_have_no_legacy_application_module() -> None:
 def test_runtime_asset_and_attachment_boundaries_have_no_legacy_sources() -> None:
     """确保升级资产和附件输入状态不再挂在应用根目录。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "assets.py",
-        PROJECT_ROOT / "mind_app" / "attach.py",
+        PROJECT_ROOT / LEGACY_APP / "assets.py",
+        PROJECT_ROOT / LEGACY_APP / "attach.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy asset/attachment sources still exist: "
@@ -353,8 +357,8 @@ def test_runtime_asset_and_attachment_boundaries_have_no_legacy_sources() -> Non
     )
 
     legacy_modules = {
-        "mind_app.assets",
-        "mind_app.attach",
+        f"{LEGACY_APP}.assets",
+        f"{LEGACY_APP}.attach",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -380,7 +384,7 @@ def test_runtime_asset_and_attachment_boundaries_have_no_legacy_sources() -> Non
 
 def test_mcp_runtime_has_no_legacy_root_package_or_imports() -> None:
     """确保 MCP 配置、连接、会话和结果工具统一归入 runtime/mcp。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "mcp"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "mcp"
     legacy_sources = tuple(legacy_root.rglob("*.py"))
     assert not legacy_sources, (
         "legacy MCP sources still exist: "
@@ -400,7 +404,7 @@ def test_mcp_runtime_has_no_legacy_root_package_or_imports() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_app.mcp" or module.startswith("mind_app.mcp."):
+                if module == f"{LEGACY_APP}.mcp" or module.startswith(f"{LEGACY_APP}.mcp."):
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -410,7 +414,7 @@ def test_mcp_runtime_has_no_legacy_root_package_or_imports() -> None:
 
 def test_mcp_stdio_adapter_is_owned_by_frontends() -> None:
     """确保 stdio MCP 入站适配器已迁入前端边界。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "server.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "server.py"
     target_path = PROJECT_ROOT / "frontends" / "mcp" / "server.py"
     assert not legacy_path.is_file(), "legacy MCP stdio adapter still exists"
     assert target_path.is_file(), "frontend MCP stdio adapter is missing"
@@ -436,11 +440,11 @@ def test_mcp_stdio_adapter_is_owned_by_frontends() -> None:
             target_modules.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             target_modules.append(node.module or "")
-    assert "mind_app.runtime.turns.root" not in target_modules
-    assert "mind_app.interaction.environment" not in target_modules
+    assert f"{LEGACY_APP}.runtime.turns.root" not in target_modules
+    assert f"{LEGACY_APP}.interaction.environment" not in target_modules
 
     violations: list[str] = []
-    legacy_module = "mind_app.runtime.mcp.server"
+    legacy_module = f"{LEGACY_APP}.runtime.mcp.server"
     for path in _all_python_sources():
         source_tree = _parsed_source(path)
         for node in ast.walk(source_tree):
@@ -456,7 +460,7 @@ def test_mcp_stdio_adapter_is_owned_by_frontends() -> None:
 
 def test_mcp_lifecycle_owner_is_harness_owned() -> None:
     """确保 MCP 生命周期所有者只依赖 Harness 端口和注入工厂。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "lifecycle.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "lifecycle.py"
     owner_path = PROJECT_ROOT / "agent" / "harness" / "mcp" / "owner.py"
 
     assert not legacy_path.is_file(), "legacy MCP lifecycle owner still exists"
@@ -472,7 +476,7 @@ def test_mcp_lifecycle_owner_is_harness_owned() -> None:
     assert "McpRuntime" not in classes
 
     violations: list[str] = []
-    legacy_module = "mind_app.runtime.mcp." + "lifecycle"
+    legacy_module = f"{LEGACY_APP}.runtime.mcp." + "lifecycle"
     for path in _all_python_sources():
         source_tree = _parsed_source(path)
         for node in ast.walk(source_tree):
@@ -498,12 +502,12 @@ def test_mcp_lifecycle_owner_is_harness_owned() -> None:
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import) and any(
-            alias.name.startswith("mind_app") for alias in node.names
+            alias.name.startswith(LEGACY_APP) for alias in node.names
         ):
             violations.append(f"{owner_path.relative_to(PROJECT_ROOT)}:{node.lineno}")
         if isinstance(node, ast.ImportFrom) and node.level == 0:
             module = node.module or ""
-            if module.startswith("mind_app"):
+            if module.startswith(LEGACY_APP):
                 violations.append(f"{owner_path.relative_to(PROJECT_ROOT)}:{node.lineno}")
     assert not violations, "Harness MCP owner crosses legacy boundary:\n" + "\n".join(
         violations
@@ -525,14 +529,14 @@ def test_helix_lifecycle_adapter_is_owned_by_infrastructure() -> None:
     """确保服务生命周期和具体 Helix capability 均由 infrastructure 持有。"""
     adapter_path = PROJECT_ROOT / "infrastructure" / "services" / "helix_capability.py"
     owner_path = PROJECT_ROOT / "infrastructure" / "services" / "runtime_owner.py"
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "service_lifecycle.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "service_lifecycle.py"
 
     assert adapter_path.is_file(), "Helix lifecycle adapter is missing"
     assert owner_path.is_file(), "service runtime owner is missing"
     assert not legacy_path.is_file(), "legacy service runtime owner still exists"
     owner_source = owner_path.read_text(encoding="utf-8-sig")
     assert "class ServiceRuntimeOwner" in owner_source
-    assert "mind_app" not in owner_source
+    assert LEGACY_APP not in owner_source
 
     violations: list[str] = []
     for path in _all_python_sources():
@@ -540,7 +544,7 @@ def test_helix_lifecycle_adapter_is_owned_by_infrastructure() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.level == 0:
                 module = node.module or ""
-                if module == "mind_app.runtime.mcp.service_lifecycle":
+                if module == f"{LEGACY_APP}.runtime.mcp.service_lifecycle":
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}"
                     )
@@ -561,8 +565,8 @@ def test_service_runtime_setup_is_infrastructure_owned() -> None:
     )
     runtime_path = PROJECT_ROOT / "frontends" / "helix" / "runtime.py"
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "service_runtime.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "service_exec_env.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "service_runtime.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "service_exec_env.py",
     )
     assert setup_path.is_file(), "service runtime setup module is missing"
     assert environment_path.is_file(), "Helix environment adapter is missing"
@@ -572,9 +576,9 @@ def test_service_runtime_setup_is_infrastructure_owned() -> None:
     setup_source = setup_path.read_text(encoding="utf-8-sig")
     environment_source = environment_path.read_text(encoding="utf-8-sig")
     runtime_source = runtime_path.read_text(encoding="utf-8-sig")
-    assert "mind_app" not in setup_source
-    assert "mind_app" not in environment_source
-    assert "mind_app" not in runtime_source
+    assert LEGACY_APP not in setup_source
+    assert LEGACY_APP not in environment_source
+    assert LEGACY_APP not in runtime_source
 
     moved_names = {
         "runtime_status",
@@ -603,8 +607,8 @@ def test_service_runtime_setup_is_infrastructure_owned() -> None:
             if not isinstance(node, ast.ImportFrom) or node.level != 0:
                 continue
             if node.module not in {
-                "mind_app.runtime.mcp.service_runtime",
-                "mind_app.runtime.mcp.service_exec_env",
+                f"{LEGACY_APP}.runtime.mcp.service_runtime",
+                f"{LEGACY_APP}.runtime.mcp.service_exec_env",
             }:
                 continue
             violations.append(
@@ -657,25 +661,25 @@ def test_external_mcp_infrastructure_has_responsibility_modules() -> None:
     }
 
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "config.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "errors.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "external.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "group.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "local.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "registry.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "session_adapter.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "status.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "tool_progress.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "tool_result.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "tool_runtime.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "tool_store.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "mcp" / "tools.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "config.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "errors.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "external.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "group.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "local.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "registry.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "session_adapter.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "status.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "tool_progress.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "tool_result.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "tool_runtime.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "tool_store.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "tools.py",
     )
     assert not any(path.is_file() for path in legacy_paths)
 
     violations = _forbidden_imports(
         "infrastructure/mcp",
-        {"backend", "engine", "frontends", "mind_app", "mind_core", "server"},
+        {"backend", "engine", "frontends", LEGACY_APP, LEGACY_CORE, "server"},
     )
     assert not violations, "MCP infrastructure crosses its boundary:\n" + (
         "\n".join(violations)
@@ -684,19 +688,19 @@ def test_external_mcp_infrastructure_has_responsibility_modules() -> None:
     legacy_imports = _forbidden_module_imports(
         ".",
         {
-            "mind_app.runtime.mcp.config",
-            "mind_app.runtime.mcp.errors",
-            "mind_app.runtime.mcp.external",
-            "mind_app.runtime.mcp.group",
-            "mind_app.runtime.mcp.local",
-            "mind_app.runtime.mcp.registry",
-            "mind_app.runtime.mcp.session_adapter",
-            "mind_app.runtime.mcp.status",
-            "mind_app.runtime.mcp.tool_progress",
-            "mind_app.runtime.mcp.tool_result",
-            "mind_app.runtime.mcp.tool_runtime",
-            "mind_app.runtime.mcp.tool_store",
-            "mind_app.runtime.mcp.tools",
+            f"{LEGACY_APP}.runtime.mcp.config",
+            f"{LEGACY_APP}.runtime.mcp.errors",
+            f"{LEGACY_APP}.runtime.mcp.external",
+            f"{LEGACY_APP}.runtime.mcp.group",
+            f"{LEGACY_APP}.runtime.mcp.local",
+            f"{LEGACY_APP}.runtime.mcp.registry",
+            f"{LEGACY_APP}.runtime.mcp.session_adapter",
+            f"{LEGACY_APP}.runtime.mcp.status",
+            f"{LEGACY_APP}.runtime.mcp.tool_progress",
+            f"{LEGACY_APP}.runtime.mcp.tool_result",
+            f"{LEGACY_APP}.runtime.mcp.tool_runtime",
+            f"{LEGACY_APP}.runtime.mcp.tool_store",
+            f"{LEGACY_APP}.runtime.mcp.tools",
         },
     )
     assert not legacy_imports, "legacy MCP infrastructure imports remain:\n" + (
@@ -731,43 +735,43 @@ def test_mcp_oauth_contracts_do_not_depend_on_storage_or_sdk() -> None:
 def test_local_tool_contracts_have_single_ownership_boundary() -> None:
     """确保本地工具契约与 MCP 注册表不在旧能力包中重复实现。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "builtin_tools" / "registry.py",
-        PROJECT_ROOT / "mind_app" / "builtin_tools" / "permissions.py",
-        PROJECT_ROOT / "mind_app" / "builtin_tools" / "types.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "registry.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "result.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "planning.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "subagents.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "types.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "update_plan.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "view_image.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "coding" / "schemas.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "coding" / "native.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "coding" / "__init__.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "factory.py",
-        PROJECT_ROOT / "mind_app" / "client_tools" / "__init__.py",
-        PROJECT_ROOT / "mind_app" / "native_coding" / "execution_authorization.py",
+        PROJECT_ROOT / LEGACY_APP / "builtin_tools" / "registry.py",
+        PROJECT_ROOT / LEGACY_APP / "builtin_tools" / "permissions.py",
+        PROJECT_ROOT / LEGACY_APP / "builtin_tools" / "types.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "registry.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "result.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "planning.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "subagents.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "types.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "update_plan.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "view_image.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "coding" / "schemas.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "coding" / "native.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "coding" / "__init__.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "factory.py",
+        PROJECT_ROOT / LEGACY_APP / "client_tools" / "__init__.py",
+        PROJECT_ROOT / LEGACY_APP / "native_coding" / "execution_authorization.py",
     )
     assert not any(path.is_file() for path in legacy_paths)
     assert not any(
-        (PROJECT_ROOT / "mind_app" / "builtin_tools").glob("*.py")
+        (PROJECT_ROOT / LEGACY_APP / "builtin_tools").glob("*.py")
     )
 
     legacy_modules = {
-        "mind_app.builtin_tools.registry",
-        "mind_app.builtin_tools.permissions",
-        "mind_app.builtin_tools.types",
-        "mind_app.client_tools.registry",
-        "mind_app.client_tools.result",
-        "mind_app.client_tools.planning",
-        "mind_app.client_tools.subagents",
-        "mind_app.client_tools.types",
-        "mind_app.client_tools.update_plan",
-        "mind_app.client_tools.view_image",
-        "mind_app.client_tools.coding.schemas",
-        "mind_app.client_tools.coding.native",
-        "mind_app.client_tools.factory",
-        "mind_app.native_coding.execution_authorization",
+        f"{LEGACY_APP}.builtin_tools.registry",
+        f"{LEGACY_APP}.builtin_tools.permissions",
+        f"{LEGACY_APP}.builtin_tools.types",
+        f"{LEGACY_APP}.client_tools.registry",
+        f"{LEGACY_APP}.client_tools.result",
+        f"{LEGACY_APP}.client_tools.planning",
+        f"{LEGACY_APP}.client_tools.subagents",
+        f"{LEGACY_APP}.client_tools.types",
+        f"{LEGACY_APP}.client_tools.update_plan",
+        f"{LEGACY_APP}.client_tools.view_image",
+        f"{LEGACY_APP}.client_tools.coding.schemas",
+        f"{LEGACY_APP}.client_tools.coding.native",
+        f"{LEGACY_APP}.client_tools.factory",
+        f"{LEGACY_APP}.native_coding.execution_authorization",
     }
     violations = _forbidden_module_imports(".", legacy_modules)
     assert not violations, "legacy local tool imports remain:\n" + "\n".join(
@@ -776,7 +780,7 @@ def test_local_tool_contracts_have_single_ownership_boundary() -> None:
 
     tool_boundary_violations = _forbidden_imports(
         "agent/application/tools",
-        {"agent.harness", "agent.stores", "infrastructure", "mind_app"},
+        {"agent.harness", "agent.stores", "infrastructure", LEGACY_APP},
     )
     assert not tool_boundary_violations, (
         "application tools cross their execution boundary:\n"
@@ -784,7 +788,7 @@ def test_local_tool_contracts_have_single_ownership_boundary() -> None:
     )
 
     assert not any(
-        (PROJECT_ROOT / "mind_app" / "client_tools").glob("**/*.py")
+        (PROJECT_ROOT / LEGACY_APP / "client_tools").glob("**/*.py")
     )
 
     factory_path = (
@@ -805,7 +809,7 @@ def test_local_tool_contracts_have_single_ownership_boundary() -> None:
 def test_tool_runtime_is_composed_at_process_root() -> None:
     """确保组合根注入工具实现且执行资源拥有动态会话状态。"""
     reverse_imports = _forbidden_module_imports(
-        "mind_app",
+        LEGACY_APP,
         {"infrastructure.mcp.tool_runtime"},
     )
     assert not reverse_imports, "legacy application constructs tool runtime:\n" + (
@@ -847,13 +851,13 @@ def test_tool_runtime_is_composed_at_process_root() -> None:
 def test_frontend_output_sanitizer_has_no_legacy_source() -> None:
     """确保前端输出脱敏不再由旧应用平铺模块持有。"""
     target_path = PROJECT_ROOT / "frontends" / "output" / "sanitize.py"
-    legacy_path = PROJECT_ROOT / "mind_app" / "stream_sanitize.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "stream_sanitize.py"
     assert target_path.is_file()
     assert not legacy_path.is_file()
 
     legacy_imports = _forbidden_module_imports(
         ".",
-        {"mind_app.stream_sanitize"},
+        {f"{LEGACY_APP}.stream_sanitize"},
     )
     assert not legacy_imports, "legacy sanitizer imports remain:\n" + (
         "\n".join(legacy_imports)
@@ -862,7 +866,7 @@ def test_frontend_output_sanitizer_has_no_legacy_source() -> None:
 
 def test_process_encoding_has_one_platform_owner() -> None:
     """确保进程输出解码只由平台基础设施实现。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "native_coding" / "encoding.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "native_coding" / "encoding.py"
     assert not legacy_path.is_file(), "legacy native coding encoding still exists"
 
     violations: list[str] = []
@@ -875,7 +879,7 @@ def test_process_encoding_has_one_platform_owner() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_app.native_coding.encoding":
+                if module == f"{LEGACY_APP}.native_coding.encoding":
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -888,9 +892,9 @@ def test_process_encoding_has_one_platform_owner() -> None:
 def test_workspace_process_boundaries_have_no_legacy_sources() -> None:
     """确保进程树、工作区命令和 Git 差异由平台基础设施持有。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "runtime" / "processes.py",
-        PROJECT_ROOT / "mind_app" / "native_coding" / "workspace_command.py",
-        PROJECT_ROOT / "mind_app" / "native_coding" / "git_diff.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "processes.py",
+        PROJECT_ROOT / LEGACY_APP / "native_coding" / "workspace_command.py",
+        PROJECT_ROOT / LEGACY_APP / "native_coding" / "git_diff.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy workspace/process sources still exist: "
@@ -902,9 +906,9 @@ def test_workspace_process_boundaries_have_no_legacy_sources() -> None:
     )
 
     legacy_modules = {
-        "mind_app.runtime.processes",
-        "mind_app.native_coding.workspace_command",
-        "mind_app.native_coding.git_diff",
+        f"{LEGACY_APP}.runtime.processes",
+        f"{LEGACY_APP}.native_coding.workspace_command",
+        f"{LEGACY_APP}.native_coding.git_diff",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -928,12 +932,12 @@ def test_workspace_process_boundaries_have_no_legacy_sources() -> None:
 
 def test_workspace_coding_has_infrastructure_ownership() -> None:
     """确保工作区编码实现按领域与基础设施边界归位。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "native_coding"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "native_coding"
     assert not any(legacy_root.rglob("*.py"))
 
     legacy_imports = _forbidden_module_imports(
         ".",
-        {"mind_app.native_coding"},
+        {f"{LEGACY_APP}.native_coding"},
     )
     assert not legacy_imports, "legacy workspace imports remain:\n" + (
         "\n".join(legacy_imports)
@@ -947,8 +951,8 @@ def test_workspace_coding_has_infrastructure_ownership() -> None:
             "frontends",
             "infrastructure",
             "metadata",
-            "mind_app",
-            "mind_core",
+            LEGACY_APP,
+            LEGACY_CORE,
             "observability",
             "protocol",
             "server",
@@ -960,7 +964,7 @@ def test_workspace_coding_has_infrastructure_ownership() -> None:
 
     infrastructure_violations = _forbidden_imports(
         "infrastructure/workspace",
-        {"backend", "engine", "frontends", "mind_app", "mind_core", "server"},
+        {"backend", "engine", "frontends", LEGACY_APP, LEGACY_CORE, "server"},
     )
     assert not infrastructure_violations, (
         "workspace infrastructure crosses boundaries:\n"
@@ -974,12 +978,12 @@ def test_workspace_coding_has_infrastructure_ownership() -> None:
 
     composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
     assert "from infrastructure.workspace.runtime import WorkspaceCoding" in composition
-    assert "from mind_app.native_coding" not in composition
+    assert f"from {LEGACY_APP}.native_coding" not in composition
 
 
 def test_command_safety_has_platform_ownership() -> None:
     """确保跨平台危险命令识别不再由 native coding 包持有。"""
-    legacy_root = PROJECT_ROOT / "mind_app" / "native_coding" / "exec" / "command_safety"
+    legacy_root = PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "command_safety"
     legacy_sources = tuple(legacy_root.rglob("*.py"))
     assert not legacy_sources, (
         "legacy command safety sources still exist: "
@@ -1000,8 +1004,8 @@ def test_command_safety_has_platform_ownership() -> None:
                 modules = (node.module or "",)
             for module in modules:
                 if (
-                    module == "mind_app.native_coding.exec.command_safety"
-                    or module.startswith("mind_app.native_coding.exec.command_safety.")
+                    module == f"{LEGACY_APP}.native_coding.exec.command_safety"
+                    or module.startswith(f"{LEGACY_APP}.native_coding.exec.command_safety.")
                 ):
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
@@ -1020,11 +1024,11 @@ def test_process_execution_substrate_has_platform_ownership() -> None:
     assert process_sessions.is_file(), "platform process session manager is missing"
 
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "native_coding" / "exec" / "process_capture.py",
-        PROJECT_ROOT / "mind_app" / "native_coding" / "exec" / "process_session.py",
-        PROJECT_ROOT / "mind_app" / "native_coding" / "exec" / "output_decoder.py",
-        PROJECT_ROOT / "mind_app" / "native_coding" / "exec" / "sandbox_client.py",
-        PROJECT_ROOT / "mind_app" / "native_coding" / "exec" / "shell_runtime.py",
+        PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "process_capture.py",
+        PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "process_session.py",
+        PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "output_decoder.py",
+        PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "sandbox_client.py",
+        PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "shell_runtime.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy process execution sources still exist: "
@@ -1035,7 +1039,7 @@ def test_process_execution_substrate_has_platform_ownership() -> None:
         )
     )
 
-    legacy_prefix = "mind_app.native_coding.exec."
+    legacy_prefix = f"{LEGACY_APP}.native_coding.exec."
     legacy_modules = {
         f"{legacy_prefix}process_capture",
         f"{legacy_prefix}process_session",
@@ -1090,10 +1094,10 @@ def test_process_execution_substrate_has_platform_ownership() -> None:
 
 def test_hook_output_spill_has_platform_ownership() -> None:
     """确保 Hook 大输出的临时文件生命周期由平台基础设施持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "runtime" / "hooks" / "output_spill.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "output_spill.py"
     assert not legacy_path.is_file(), "legacy Hook output spill source still exists"
 
-    legacy_modules = {"mind_app.runtime.hooks.output_spill"}
+    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.output_spill"}
     violations: list[str] = []
     for path in _all_python_sources():
         tree = _parsed_source(path)
@@ -1118,7 +1122,7 @@ def test_hook_output_spill_has_platform_ownership() -> None:
         platform_path.read_text(encoding="utf-8-sig"),
         filename=str(platform_path),
     )
-    forbidden = {"agent", "mind_app", "mind_core", "observability"}
+    forbidden = {"agent", LEGACY_APP, LEGACY_CORE, "observability"}
     platform_violations: list[str] = []
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()
@@ -1170,8 +1174,8 @@ def test_javascript_sidecar_has_explicit_adapter_ownership() -> None:
 def test_runtime_environment_helpers_have_platform_ownership() -> None:
     """确保 shell 工具路由和工作区探测不再由 runtime 持有。"""
     legacy_paths = (
-        PROJECT_ROOT / "mind_app" / "runtime" / "environment" / "shell_tools.py",
-        PROJECT_ROOT / "mind_app" / "runtime" / "environment" / "workspace.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "environment" / "shell_tools.py",
+        PROJECT_ROOT / LEGACY_APP / "runtime" / "environment" / "workspace.py",
     )
     assert not any(path.is_file() for path in legacy_paths), (
         "legacy runtime environment sources still exist: "
@@ -1183,8 +1187,8 @@ def test_runtime_environment_helpers_have_platform_ownership() -> None:
     )
 
     legacy_modules = {
-        "mind_app.runtime.environment.shell_tools",
-        "mind_app.runtime.environment.workspace",
+        f"{LEGACY_APP}.runtime.environment.shell_tools",
+        f"{LEGACY_APP}.runtime.environment.workspace",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -1210,7 +1214,7 @@ def test_workspace_runtime_owner_belongs_to_harness() -> None:
     """确保工作区资源生命周期不再由 legacy runtime 或 Controller 隐式装配。"""
     legacy_path = (
         PROJECT_ROOT
-        / "mind_app"
+        / LEGACY_APP
         / "runtime"
         / "environment"
         / "coding_lifecycle.py"
@@ -1218,7 +1222,7 @@ def test_workspace_runtime_owner_belongs_to_harness() -> None:
     assert not legacy_path.is_file(), "legacy workspace runtime owner still exists"
 
     legacy_modules = {
-        "mind_app.runtime.environment.coding_lifecycle",
+        f"{LEGACY_APP}.runtime.environment.coding_lifecycle",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -1244,7 +1248,7 @@ def test_environment_snapshot_capture_has_application_ownership() -> None:
     """确保环境快照采集核心脱离 runtime 目录和 Controller 实现。"""
     legacy_path = (
         PROJECT_ROOT
-        / "mind_app"
+        / LEGACY_APP
         / "runtime"
         / "environment"
         / "snapshot.py"
@@ -1252,7 +1256,7 @@ def test_environment_snapshot_capture_has_application_ownership() -> None:
     assert not legacy_path.is_file(), "legacy environment snapshot source still exists"
 
     legacy_modules = {
-        "mind_app.runtime.environment.snapshot",
+        f"{LEGACY_APP}.runtime.environment.snapshot",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -1278,7 +1282,7 @@ def test_environment_snapshot_capture_has_application_ownership() -> None:
         application_path.read_text(encoding="utf-8-sig"),
         filename=str(application_path),
     )
-    forbidden = {"infrastructure", "mind_app", "mind_core", "observability"}
+    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
     application_violations: list[str] = []
     for node in ast.walk(tree):
         modules: tuple[str, ...] = ()

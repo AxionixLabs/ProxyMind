@@ -4,7 +4,9 @@
 
 
 import ast
+
 from tests.architecture.source_inventory import (
+    LEGACY_APP,
     PROJECT_ROOT,
     all_python_sources as _all_python_sources,
     forbidden_module_imports as _forbidden_module_imports,
@@ -30,7 +32,7 @@ def test_agent_application_does_not_load_concrete_composition() -> None:
 
 def test_legacy_application_does_not_import_model_transport() -> None:
     violations = _forbidden_module_imports(
-        "mind_app",
+        LEGACY_APP,
         {"protocol.client.chat"},
     )
 
@@ -170,7 +172,7 @@ def test_legacy_application_uses_application_or_owned_state_entry() -> None:
         "agent.stores",
     }
     violations: list[str] = []
-    package_root = PROJECT_ROOT / "mind_app"
+    package_root = PROJECT_ROOT / LEGACY_APP
 
     for path in package_root.rglob("*.py"):
         tree = _parsed_source(path)
@@ -238,7 +240,7 @@ def test_product_logging_enters_observability_boundary() -> None:
 
 def test_run_report_has_observability_ownership() -> None:
     """确保报告文件 sink 不再由旧应用层持有。"""
-    legacy_path = PROJECT_ROOT / "mind_app" / "reporting.py"
+    legacy_path = PROJECT_ROOT / LEGACY_APP / "reporting.py"
     assert not legacy_path.is_file(), "legacy RunReport module still exists"
 
     violations: list[str] = []
@@ -251,7 +253,7 @@ def test_run_report_has_observability_ownership() -> None:
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
             for module in modules:
-                if module == "mind_app.reporting" or module.startswith("mind_app.reporting."):
+                if module == f"{LEGACY_APP}.reporting" or module.startswith(f"{LEGACY_APP}.reporting."):
                     violations.append(
                         f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
                     )
@@ -263,7 +265,7 @@ def test_event_report_lifecycle_has_protocol_client_ownership() -> None:
     """确保事件报告生命周期不再由 runtime turns 持有。"""
     legacy_path = (
         PROJECT_ROOT
-        / "mind_app"
+        / LEGACY_APP
         / "runtime"
         / "turns"
         / "event_reporting.py"
@@ -274,7 +276,7 @@ def test_event_report_lifecycle_has_protocol_client_ownership() -> None:
     assert client_path.is_file(), "protocol client report lifecycle is missing"
 
     legacy_modules = {
-        "mind_app.runtime.turns.event_reporting",
+        f"{LEGACY_APP}.runtime.turns.event_reporting",
     }
     violations: list[str] = []
     for path in _all_python_sources():
@@ -310,7 +312,7 @@ def test_hook_registry_is_composed_at_the_process_root() -> None:
             if isinstance(node, ast.ImportFrom):
                 module = node.module or ""
                 if module in {
-                    "mind_app.runtime.hooks.registry",
+                    f"{LEGACY_APP}.runtime.hooks.registry",
                     "agent.harness.hooks.registry",
                 }:
                     violations.append(
@@ -340,7 +342,7 @@ def test_application_host_uses_owned_resources_without_legacy_facades() -> None:
     assert host_path.is_file()
     assert resource_path.is_file()
     assert port_path.is_file()
-    assert not tuple((PROJECT_ROOT / "mind_app").rglob("*.py"))
+    assert not tuple((PROJECT_ROOT / LEGACY_APP).rglob("*.py"))
 
     host_tree = ast.parse(
         host_path.read_text(encoding="utf-8-sig"),

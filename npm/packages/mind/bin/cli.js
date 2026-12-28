@@ -33,7 +33,7 @@ function resolveBinary() {
 
   if (!packageForPlatform) {
     return {
-      error: `${packageJson.displayName} is not supported on this platform: ${process.platform}`
+      error: `Unsupported platform: ${process.platform}. The CLI requires Windows or macOS.`
     };
   }
 
@@ -57,7 +57,7 @@ function resolveBinary() {
   }
 
   return {
-    error: `${packageJson.displayName} binary not found in ${packageForPlatform}. Please reinstall ${packageName}.`
+    error: `Client executable not found in ${packageForPlatform}. Please reinstall ${packageName}.`
   };
 }
 

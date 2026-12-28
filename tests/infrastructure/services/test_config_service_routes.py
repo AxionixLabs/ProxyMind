@@ -99,6 +99,7 @@ async def test_display_name_is_escaped_and_shared_by_manifest(tmp_path, monkeypa
         manifest = await client.get("/static/site.webmanifest")
     assert "<title>North &amp; South</title>" in page
     assert 'aria-label="Awaken North &amp; South"' in page
+    assert '<span class="resonance-local">Local client</span>' in page
     assert "Connect in North &amp; South Web" in page
     assert "__APP_" not in page
     assert manifest.headers["content-type"].startswith("application/manifest+json")

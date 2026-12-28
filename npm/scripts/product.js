@@ -4,11 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const descriptions = {
-  mind: "command line launcher.",
-  "mind-win32": "Windows runtime package.",
-  "mind-darwin": "macOS runtime package."
-};
+const packages = ["mind", "mind-win32", "mind-darwin"];
 
 // 仅发布工作区读取 Python 元数据，已安装的启动器只依赖自己的 package.json。
 export function syncProduct(checkOnly = false) {
@@ -16,14 +12,12 @@ export function syncProduct(checkOnly = false) {
     "-c",
     "import json; from metadata import const; print(json.dumps(dict(name=const.APP_DESC, version=const.APP_VERSION)))"
   ], { cwd: path.dirname(root), encoding: "utf8" }));
-  for (const [directory, description] of Object.entries(descriptions)) {
+  for (const directory of packages) {
     const file = path.join(root, "packages", directory, "package.json");
     const source = readFileSync(file, "utf8");
     const pkg = JSON.parse(source);
     pkg.version = version;
-    pkg.description = `${name} ${description}`;
     if (directory === "mind") {
-      pkg.displayName = name;
       for (const platform of ["win32", "darwin"]) {
         pkg.optionalDependencies[`@craftline/mind-${platform}`] = version;
       }
