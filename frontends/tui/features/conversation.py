@@ -331,7 +331,7 @@ async def _replace_empty_fork_source(
     event: str,
     request_id: str = "",
 ) -> ForkLiveStatus:
-    """把没有远端历史的分支请求转换为新会话。"""
+    """把没有可复制历史的分支请求转换为新会话。"""
     target = await host.conversation.reset(
         reason="command:/fork-empty",
         source="tui:fork-empty",
@@ -371,7 +371,7 @@ async def compact_current_conversation(
         await host.activity.start_compact(status.snapshot)
 
     def present_progress(event: CompactEvent) -> None:
-        """在远端终态确认后立即交接压缩记录，后续 Hook 继续占有操作屏障。"""
+        """在内核终态确认后立即交接压缩记录，后续 Hook 继续占有操作屏障。"""
         status.running(event)
         if event.status != "started":
             render_compact_result(host, status)

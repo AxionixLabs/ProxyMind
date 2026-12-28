@@ -327,7 +327,7 @@ class TuiSubmissionFlow(object):
         self,
         client_message_ids: tuple[str, ...],
     ) -> TuiSubmission | None:
-        """返回指定远端轮次最早一条尚未发送的输入。"""
+        """返回指定内核轮次最早一条尚未发送的输入。"""
         return self.pending_steers.next_local(client_message_ids)
 
     def mark_pending_steer_sent(self, client_message_id: str) -> None:
@@ -339,7 +339,7 @@ class TuiSubmissionFlow(object):
         self,
         client_message_ids: tuple[str, ...],
     ) -> tuple[str, ...]:
-        """返回指定远端轮次需要对账的已发送输入标识。"""
+        """返回指定内核轮次需要对账的已发送输入标识。"""
         return self.pending_steers.sent_ids(client_message_ids)
 
     def advance_pending_steers(
@@ -348,7 +348,7 @@ class TuiSubmissionFlow(object):
         *,
         settled: bool,
     ) -> SteerResolution:
-        """进入 continuation 并裁决上一远端 Turn 的输入。"""
+        """进入 continuation 并裁决上一轮的输入。"""
         resolution = self.pending_steers.advance(
             client_message_ids,
             settled=settled,
@@ -364,7 +364,7 @@ class TuiSubmissionFlow(object):
         committed_ids: tuple[str, ...] = (),
         retry_ids: tuple[str, ...] = (),
     ) -> SteerResolution:
-        """关闭指定远端轮次的输入账本并返回恢复决议。"""
+        """关闭指定内核轮次的输入账本并返回恢复决议。"""
         resolution = self.pending_steers.close(
             client_message_ids,
             settled=settled,
@@ -648,7 +648,7 @@ class TuiSubmissionFlow(object):
         return True
 
     def _request_interrupt_exit(self) -> InterruptDisposition:
-        """提交不等待远端结算的中断退出请求。"""
+        """提交不等待轮次收尾的中断退出请求。"""
         self.interrupt_state.request_exit()
         self._exit_event.set()
         self._invalidate()
@@ -688,7 +688,7 @@ class TuiSubmissionFlow(object):
         await self._exit_event.wait()
 
     def begin_recovery_gate(self) -> None:
-        """阻止草稿在远端恢复门解除前进入执行队列。"""
+        """阻止草稿在恢复检查完成前进入执行队列。"""
         self._recovery_gate_active = True
         self._recovery_submit_event.clear()
 

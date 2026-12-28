@@ -124,7 +124,7 @@ class TurnRuntimePort(typing.Protocol):
         ...
 
     def prepare_interrupted_presentation(self) -> None:
-        """立即停止旧轮动态正文继续上屏，并保留远端终态观察。"""
+        """立即停止旧轮动态正文继续上屏，并保留内核终态观察。"""
         ...
 
     def finish_interrupted_presentation(self) -> None:
@@ -176,7 +176,7 @@ class TurnRuntimePort(typing.Protocol):
         ...
 
     async def wait_for_exit_request(self) -> None:
-        """等待会话的显式退出；实现方不得把它视为远端 Turn 终态。"""
+        """等待会话的显式退出；实现方不得把它视为内核轮次终态。"""
         ...
 
 
@@ -189,7 +189,7 @@ class TurnInputRuntimePort(typing.Protocol):
         *,
         name: str
     ) -> asyncio.Task[None]:
-        """托管不阻塞当前轮次关闭的远端控制请求。"""
+        """托管不阻塞当前轮次关闭的内核控制请求。"""
         ...
 
     def resolve_pending_steer(
@@ -215,7 +215,7 @@ class TurnInputRuntimePort(typing.Protocol):
         self,
         client_message_ids: tuple[str, ...],
     ) -> TuiSubmission | None:
-        """返回指定远端轮次最早一条尚未发送的输入。"""
+        """返回指定内核轮次最早一条尚未发送的输入。"""
         ...
 
     def mark_pending_steer_sent(self, client_message_id: str) -> None:
@@ -226,7 +226,7 @@ class TurnInputRuntimePort(typing.Protocol):
         self,
         client_message_ids: tuple[str, ...],
     ) -> tuple[str, ...]:
-        """返回指定远端轮次需要对账的已发送输入标识。"""
+        """返回指定内核轮次需要对账的已发送输入标识。"""
         ...
 
     def advance_pending_steers(
@@ -235,7 +235,7 @@ class TurnInputRuntimePort(typing.Protocol):
         *,
         settled: bool,
     ) -> SteerResolution:
-        """进入 continuation 并裁决上一远端 Turn 的输入。"""
+        """进入 continuation 并裁决上一轮的输入。"""
         ...
 
     def close_pending_steers(
@@ -246,7 +246,7 @@ class TurnInputRuntimePort(typing.Protocol):
         committed_ids: tuple[str, ...] = (),
         retry_ids: tuple[str, ...] = (),
     ) -> SteerResolution:
-        """关闭指定远端轮次的输入账本并返回恢复决议。"""
+        """关闭指定内核轮次的输入账本并返回恢复决议。"""
         ...
 
     def discard_rejected_steer(self, client_message_id: str) -> TuiSubmission | None:

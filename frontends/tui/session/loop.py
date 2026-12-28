@@ -876,7 +876,7 @@ async def _finish_transcript_backtrack(
     request: TranscriptBacktrackRequest,
     status: ForkLiveStatus
 ) -> None:
-    """在远端分支结束后提交本地正文或展示失败。"""
+    """创建分支后恢复选中的输入，失败时保留原会话并提示。"""
     if status.succeeded:
         prompt = status.prompt
 

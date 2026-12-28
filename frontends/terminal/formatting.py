@@ -47,7 +47,7 @@ def format_elapsed(elapsed_sec: float) -> str:
 
 
 def format_compaction_duration(latency_ms: int | None) -> str:
-    """按服务端毫秒值生成整秒压缩耗时，缺失值不伪造计时。"""
+    """按压缩事件中的毫秒值生成整秒压缩耗时，缺失值不伪造计时。"""
     if latency_ms is None:
         return ""
     minutes, seconds = divmod(latency_ms // 1000, 60)

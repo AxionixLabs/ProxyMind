@@ -92,14 +92,14 @@ class FailureView:
 
 @dataclass(frozen=True, slots=True)
 class LifecycleView:
-    """描述服务端生命周期事件的展示数据。"""
+    """描述内核生命周期事件的展示数据。"""
 
     text: str
 
 
 @dataclass(frozen=True, slots=True)
 class ContextCompactionView:
-    """描述一项服务端上下文压缩事实及其展示边界坐标。"""
+    """描述一项内核确认的上下文压缩结果及其展示边界坐标。"""
 
     turn_id: str
     item_id: str

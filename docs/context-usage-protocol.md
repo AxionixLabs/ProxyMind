@@ -18,7 +18,8 @@ Eidos 通过 SDK 发送线程用量通知。`NativeOutput.stream` 从同一通�
 切换工作区、恢复会话或创建分支时，只读取目标会话的记录。缓存缺失时显示未知。
 恢复不会写回相同记录，也不会重新发起模型请求。
 
-手动压缩以当前内核线程的压缩记录为依据。未确认的结果保持待核对。自动压缩从内核条目投影，
+手动压缩以当前内核线程新增的压缩记录为依据。完成和失败记录均可携带轮次标识，
+客户端按会话、触发方式和压缩阶段确认手动压缩是否结束。未确认的结果保持待核对。自动压缩从内核条目投影，
 按条目标识去重。压缩活动本身不能作为 token 用量。
 
 ## 显示口径
@@ -53,6 +54,8 @@ W > B:
   `Work may still be running.`。已确认停止后使用 `Token usage:`。
 - 归档、删除完成和待恢复删除分别显示对应状态。未决删除保留原请求 ID，避免重复提交。
 
-验证入口见 [本地内核集成测试](../tests/integration/test_native_kernel.py)、
-[会话退出测试](../tests/agent/harness/sessions/test_exit_usage_snapshot.py) 和
-[终端摘要测试](../tests/frontends/tui/core/test_exit_summary.py)。
+按[维护指南](maintainer-guide.md#安装执行内核)安装内核后，在仓库根目录验证回执、会话退出和终端摘要。
+
+```shell
+python -m pytest tests/integration/test_native_kernel.py tests/agent/harness/sessions/test_exit_usage_snapshot.py tests/frontends/tui/core/test_exit_summary.py tests/composition/test_controller_runtime_cleanup.py -q -rs
+```

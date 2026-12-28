@@ -475,7 +475,7 @@ class TuiCommandDispatcher(object):
         return parts[1].strip() if len(parts) == 2 else ""
 
     async def _prepare_review(self, value: str) -> bool:
-        """选择 Review 目标并在创建远端身份前冻结工作区。"""
+        """选择 Review 目标并在登记审查请求前冻结工作区。"""
         controller = ReviewMenuController(
             self.runtime,
             self.review_catalog,

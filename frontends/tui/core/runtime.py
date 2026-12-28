@@ -2272,7 +2272,7 @@ class TuiRuntime(object):
         self.submissions.clear_pending_steer_interrupt_intent()
 
     def begin_recovery_gate(self) -> None:
-        """阻止草稿在远端恢复门解除前进入执行队列。"""
+        """阻止草稿在恢复检查完成前进入执行队列。"""
         self.submissions.begin_recovery_gate()
 
     def finish_recovery_gate(self, *, submit_draft: bool) -> None:
@@ -2309,7 +2309,7 @@ class TuiRuntime(object):
         self,
         client_message_ids: tuple[str, ...],
     ) -> TuiSubmission | None:
-        """返回指定远端轮次最早一条尚未发送的输入。"""
+        """返回指定内核轮次最早一条尚未发送的输入。"""
         return self.submissions.next_local_steer(client_message_ids)
 
     def mark_pending_steer_sent(self, client_message_id: str) -> None:
@@ -2320,7 +2320,7 @@ class TuiRuntime(object):
         self,
         client_message_ids: tuple[str, ...],
     ) -> tuple[str, ...]:
-        """返回指定远端轮次需要对账的已发送输入标识。"""
+        """返回指定内核轮次需要对账的已发送输入标识。"""
         return self.submissions.pending_steer_sent_ids(client_message_ids)
 
     def advance_pending_steers(
@@ -2329,7 +2329,7 @@ class TuiRuntime(object):
         *,
         settled: bool,
     ) -> SteerResolution:
-        """进入 continuation 并裁决上一远端 Turn 的输入。"""
+        """进入 continuation 并裁决上一轮的输入。"""
         return self.submissions.advance_pending_steers(
             client_message_ids,
             settled=settled,
@@ -2343,7 +2343,7 @@ class TuiRuntime(object):
         committed_ids: tuple[str, ...] = (),
         retry_ids: tuple[str, ...] = (),
     ) -> SteerResolution:
-        """关闭指定远端轮次的输入账本并返回恢复决议。"""
+        """关闭指定内核轮次的输入账本并返回恢复决议。"""
         return self.submissions.close_pending_steers(
             client_message_ids,
             settled=settled,

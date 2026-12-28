@@ -33,7 +33,7 @@ class SteerDeliveryState(enum.Enum):
 
 @dataclass(frozen=True, slots=True)
 class SteerResolution(object):
-    """描述远端轮次边界对本地输入产生的恢复决议。"""
+    """描述内核轮次边界对本地输入产生的恢复决议。"""
 
     retry: tuple["TuiSubmission", ...]
     uncertain: tuple["TuiSubmission", ...]
@@ -344,7 +344,7 @@ class TuiPendingSteers(object):
         self,
         client_message_ids: tuple[str, ...],
     ) -> tuple[str, ...]:
-        """返回指定轮次需要远端对账的已发送输入标识。"""
+        """返回指定轮次需要核对回执的已发送输入标识。"""
         return tuple(
             client_message_id
             for client_message_id in client_message_ids
@@ -387,7 +387,7 @@ class TuiPendingSteers(object):
         *,
         settled: bool,
     ) -> SteerResolution:
-        """进入 continuation，并裁决上一远端 Turn 的已发送输入。"""
+        """进入 continuation，并裁决上一轮的已发送输入。"""
         uncertain: list[TuiSubmission] = []
         resolved_ids: list[str] = []
         for client_message_id in client_message_ids:

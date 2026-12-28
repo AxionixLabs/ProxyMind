@@ -23,7 +23,7 @@ def project_session_title_update(
     host: "TuiApplicationHost",
     event: SessionTitleUpdatedEvent,
 ) -> bool:
-    """持久化并展示属于当前根会话的服务端标题更新。"""
+    """持久化并展示属于当前根会话的标题更新。"""
     if not host.conversation.update_title(
         event.cid,
         event.sid,
