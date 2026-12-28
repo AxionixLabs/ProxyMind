@@ -1017,7 +1017,7 @@ def test_command_safety_has_platform_ownership() -> None:
 
 
 def test_process_execution_substrate_has_platform_ownership() -> None:
-    """确保进程捕获、解码、沙箱 sidecar 和 shell 解析由平台基础设施持有。"""
+    """确保进程捕获、解码、内核沙箱适配和 shell 解析由平台基础设施持有。"""
     process_sessions = (
         PROJECT_ROOT / "infrastructure" / "platform" / "process_sessions.py"
     )

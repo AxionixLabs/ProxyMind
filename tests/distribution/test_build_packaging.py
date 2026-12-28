@@ -157,14 +157,7 @@ def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
     assert (
         supports / published.MACOS_SERVICE_BUNDLE / "Contents" / "MacOS" / published.SERVICE_COMPONENT
     ) not in executable_paths
-    assert (
-        target
-        / const.SCHEMATIC
-        / "sandbox"
-        / "macos"
-        / "bin"
-        / published.SANDBOX_SERVER
-    ) in executable_paths
+    assert all("sandbox" not in path.relative_to(target).parts for path in executable_paths)
 
 
 def test_local_runtime_requires_matching_sdk_and_binary(tmp_path, monkeypatch) -> None:
@@ -178,52 +171,10 @@ def test_local_runtime_requires_matching_sdk_and_binary(tmp_path, monkeypatch) -
         build.validate_kernel_assets("darwin", tmp_path)
 
 
-def test_windows_sandbox_runtime_requires_all_three_binaries(tmp_path) -> None:
-    sandbox = tmp_path / "sandbox" / "windows"
-    binary_dir = sandbox / "bin"
-    binary_dir.mkdir(parents=True)
-    expected = tuple(
-        binary_dir / name
-        for name in build.SANDBOX_RUNTIME_ASSETS["win32"]
+def test_windows_uses_only_kernel_sandbox_helpers() -> None:
+    assert build.kernel_programs("win32") == (
+        "eidos-server.exe", "agent-command-runner.exe", "agent-windows-sandbox-setup.exe",
     )
-    for binary in expected:
-        binary.write_bytes(b"binary")
-
-    assert build.validate_sidecar_assets("win32", sandbox) == expected
-
-
-@pytest.mark.parametrize(
-    "missing_name",
-    [
-        published.WINDOWS_SANDBOX_SERVER,
-        published.WINDOWS_COMMAND_RUNNER,
-        published.WINDOWS_SANDBOX_SETUP,
-    ],
-)
-def test_windows_sandbox_runtime_rejects_missing_helper(
-    tmp_path,
-    missing_name,
-) -> None:
-    sandbox = tmp_path / "sandbox" / "windows"
-    binary_dir = sandbox / "bin"
-    binary_dir.mkdir(parents=True)
-    for name in build.SANDBOX_RUNTIME_ASSETS["win32"]:
-        if name != missing_name:
-            (binary_dir / name).write_bytes(b"binary")
-
-    with pytest.raises(build.AppError, match=missing_name):
-        build.validate_sidecar_assets("win32", sandbox)
-
-
-def test_macos_sandbox_runtime_rejects_missing_sidecar(tmp_path) -> None:
-    sandbox = tmp_path / "sandbox" / "macos"
-    sandbox.mkdir(parents=True)
-
-    with pytest.raises(
-        build.AppError,
-        match=published.SANDBOX_SERVER,
-    ):
-        build.validate_sidecar_assets("darwin", sandbox)
 
 
 @pytest.mark.anyio
@@ -243,17 +194,13 @@ async def test_extensions_are_normalized_without_bundling_service(
     resources = schematic / "resources"
     supports = schematic / "supports" / "macos"
     skills = schematic / "skills"
-    sidecar = schematic / "sandbox" / "macos" / "bin" / published.SANDBOX_SERVER
     launcher = resources / "automation" / "launch.sh"
     provider_root = supports / published.MACOS_SERVICE_BUNDLE / "Contents" / "MacOS"
 
     launcher.parent.mkdir(parents=True)
     skills.mkdir(parents=True)
-    sidecar.parent.mkdir(parents=True)
     provider_root.mkdir(parents=True)
     launcher.write_text("#!/bin/sh\n", encoding="utf-8")
-    sidecar.write_bytes(b"sidecar")
-    sidecar.chmod(0o755)
 
     provider_extension = provider_root / "module.cpython-311-darwin.so"
     provider_destination = provider_root / "module.so"
@@ -292,6 +239,7 @@ async def test_extensions_are_normalized_without_bundling_service(
     await build.post_build()
 
     assert observations == [False]
+    assert not (target / const.SCHEMATIC / "sandbox").exists()
     assert (target / f"{const.APP_NAME}.sh").is_file()
     assert not compiled_extension.exists()
     assert (target / "module.so").read_bytes() == b"application"

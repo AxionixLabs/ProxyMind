@@ -32,7 +32,6 @@ from rich.text import Text
 from infrastructure.config.paths import SOURCE_ENTRY_NAME
 from infrastructure.errors import AppError
 from infrastructure.platform.macos_security import remove_macos_quarantine_tree
-from infrastructure.platform.sandbox import SANDBOX_RUNTIME_ASSETS
 from infrastructure.platform.shell_tools import SHELL_TOOL_LAYOUT
 from infrastructure.platform.terminal import Terminal
 from metadata import const
@@ -353,7 +352,6 @@ def macos_bundle_executables(
 ) -> tuple[Path, ...]:
     """返回 macOS 应用中必须具备执行权限的固定入口。"""
     supports = target / const.SCHEMATIC / const.SUPPORTS / "macos"
-    sandbox = target / const.SCHEMATIC / "sandbox" / "macos" / "bin"
     shell_tools = tuple(
         supports / folder_name / command_name
         for folder_name, command_name in SHELL_TOOL_LAYOUT.values()
@@ -365,7 +363,6 @@ def macos_bundle_executables(
         *shell_tools,
         supports / "ast-grep" / "sg",
         supports / "eidos-server",
-        sandbox / SANDBOX_RUNTIME_ASSETS["darwin"][0],
     )
 
 
@@ -435,24 +432,6 @@ def validate_kernel_assets(ops: str, supports: Path) -> None:
         raise AppError("Install the local agent-runtime-sdk wheel before building") from exc
     if version != KERNEL_VERSION:
         raise AppError("Expected agent-runtime-sdk 0.1.0")
-
-
-def validate_sidecar_assets(ops: str, sandbox: Path) -> tuple[Path, ...]:
-    """校验当前平台打包所需的全部沙箱运行时文件。"""
-    try:
-        asset_names = SANDBOX_RUNTIME_ASSETS[ops]
-    except KeyError as error:
-        raise AppError(f"不支持的沙箱运行时平台: {ops}") from error
-
-    assets = tuple(sandbox / "bin" / name for name in asset_names)
-    missing = tuple(asset for asset in assets if not asset.is_file())
-    if missing:
-        paths = ", ".join(str(asset) for asset in missing)
-        raise AppError(f"缺少 {ops} 沙箱运行时文件: {paths}")
-
-    if ops == "darwin" and not os.access(assets[0], os.X_OK):
-        raise AppError(f"macOS sidecar 不具备执行权限: {assets[0]}")
-    return assets
 
 
 def write_windows_installer(root: Path) -> None:
@@ -709,8 +688,6 @@ async def post_build() -> None:
     schematic, kit = app.parent.parent / const.SCHEMATIC, "supports"
     r, s = schematic / "resources", schematic / kit / support
     skills = schematic / "skills"
-    sandbox = schematic / "sandbox" / support
-    validate_sidecar_assets(ops, sandbox)
 
     local_pack, local_file = [
         (r, target / schematic.name / r.name),
@@ -719,12 +696,6 @@ async def post_build() -> None:
     ], [
         launch
     ]
-
-    if sandbox.is_dir():
-        local_pack.append((
-            sandbox,
-            target / schematic.name / "sandbox" / support,
-        ))
 
     dependencies = {
         "本地模块": local_pack,

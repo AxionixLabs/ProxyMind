@@ -11,6 +11,7 @@ from agent.adapters.protocol.native import (
     NativeCompaction,
     NativeKernel,
 )
+from agent.adapters.protocol.native_config import NativeRuntime
 from agent.application import RuntimeServices
 from agent.application.approvals.presenter import ApprovalPresenterPort
 from agent.application.config.settings import (
@@ -93,7 +94,6 @@ from infrastructure.platform.images import FileImageReader
 from infrastructure.platform.process_sessions import ProcessSessionManager
 from infrastructure.platform.pty import LocalInteractiveProcessCapability
 from infrastructure.platform.sandbox import SandboxClient
-from infrastructure.platform.sandbox import sandbox_executable_path
 from infrastructure.platform.network import (
     ManagedNetworkProxy,
     ManagedNetworkRule,
@@ -320,7 +320,7 @@ def create_workspace_coding(
         )
         return SandboxClient(
             workspace_root=root,
-            executable=sandbox_executable_path(layout),
+            executable=NativeRuntime.discover(layout.root, state_home()).binary,
             platform=layout.platform,
         )
 

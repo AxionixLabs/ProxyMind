@@ -37,7 +37,7 @@ from infrastructure.platform.processes import (
 from infrastructure.platform.sandbox import (
     SandboxClient,
     SandboxUnavailable,
-    SidecarProcess,
+    SandboxProcess,
     sandbox_backend_name,
 )
 from infrastructure.platform.sandbox_denials import (
@@ -205,7 +205,7 @@ class ProcessSession(object):
         spec: ProcessSessionSpec,
         process: (
             asyncio.subprocess.Process
-            | SidecarProcess
+            | SandboxProcess
             | _CapabilityProcess
             | _InteractiveCapabilityProcess
         ),
@@ -422,15 +422,6 @@ class ProcessSessionManager(object):
             "workspace-write",
         }:
             raise ValueError(f"sandbox_mode_invalid: {spec.sandbox_mode}")
-        if (
-            spec.tty
-            and spec.sandbox_mode in {"read-only", "workspace-read", "workspace-write"}
-            and spec.terminal_size != TerminalSize()
-        ):
-            raise CapabilityError(
-                "interactive_process_size_unavailable",
-                "sandboxed PTY supports only the default 24x80 terminal size",
-            )
         session_id = f"exec_{secrets.token_hex(8)}"
         execution_id = str(spec.execution_id or "").strip() or session_id
         process_env = dict(spec.env) if spec.env is not None else None
@@ -493,19 +484,16 @@ class ProcessSessionManager(object):
                 process = _CapabilityProcess(handle)
             elif spec.sandbox_mode in {"read-only", "workspace-read", "workspace-write"}:
                 sandbox = self._require_sandbox()
-                spawn_kwargs: dict[str, typing.Any] = {
-                    "argv": spec.args,
-                    "cwd": spec.cwd,
-                    "env": process_env or {},
-                    "sandbox_mode": spec.sandbox_mode,
-                    "stdin_open": spec.stdin_enabled,
-                    "tty": spec.tty,
-                    "timeout_ms": max(1, int(spec.timeout_sec)) * 1000,
-                }
-                if spec.additional_permissions is not None:
-                    spawn_kwargs["additional_permissions"] = spec.additional_permissions
                 process = await sandbox.spawn(
-                    **spawn_kwargs,
+                    argv=spec.args,
+                    cwd=spec.cwd,
+                    env=process_env or {},
+                    sandbox_mode=spec.sandbox_mode,
+                    stdin_open=spec.stdin_enabled,
+                    tty=spec.tty,
+                    terminal_size=spec.terminal_size,
+                    timeout_ms=max(1, int(spec.timeout_sec)) * 1000,
+                    additional_permissions=spec.additional_permissions,
                 )
             else:
                 stdin = asyncio.subprocess.PIPE if spec.stdin_enabled else asyncio.subprocess.DEVNULL
@@ -787,9 +775,9 @@ class ProcessSessionManager(object):
         timed_out: bool,
         execution_outcome_unknown: bool,
     ) -> SandboxDenialEvidence | None:
-        """从 Sidecar 会话的有界持久输出中投影策略拒绝证据。"""
+        """从受限命令的有界持久输出中投影策略拒绝证据。"""
         process = session.process
-        if not isinstance(process, SidecarProcess):
+        if not isinstance(process, SandboxProcess):
             return None
         records = await session.display_output_buffer.snapshot_records()
         stderr = "\n".join(
@@ -936,38 +924,19 @@ class ProcessSessionManager(object):
                 bytes=len(input_text.encode(errors="replace")),
             )
 
-        if isinstance(process, SidecarProcess):
-            if control == "resize":
-                return "exec_resize_unavailable"
-            if control in {"terminate", "kill"}:
-                await process.client.terminate(
-                    process.process_id,
-                    signal="terminate",
-                    generation=process.generation,
-                )
-                return None
-            if control == "interrupt":
-                await process.client.interrupt(
-                    process.process_id,
-                    tty=session.tty,
-                    generation=process.generation,
-                )
-                return None
-            if control == "eof":
-                await process.client.close_input(
-                    process.process_id,
-                    tty=session.tty,
-                    generation=process.generation,
-                )
-                return None
-            if not input_text:
+        if isinstance(process, SandboxProcess):
+            if control == "none" and not input_text:
                 return None
             if process.returncode is not None:
                 return "exec_session_exited"
-            await process.client.write(
-                process.process_id,
-                data=input_text.encode(),
+            if control == "resize" and terminal_size is None:
+                return "exec_terminal_size_required"
+            await process.client.control(
+                process.pid, "write" if control == "none" else control, tty=session.tty,
+                data=input_text.encode(), size=terminal_size,
             )
+            if control == "resize" and terminal_size is not None:
+                session.terminal_size = terminal_size
             return None
 
         if isinstance(process, _InteractiveCapabilityProcess):
@@ -1202,12 +1171,8 @@ class ProcessSessionManager(object):
     ) -> None:
         """终止任一后端并有界等待统一退出状态。"""
         process = session.process
-        if isinstance(process, SidecarProcess):
-            await process.client.terminate(
-                process.process_id,
-                signal="kill" if force else "terminate",
-                generation=process.generation,
-            )
+        if isinstance(process, SandboxProcess):
+            await process.client.control(process.pid, "kill" if force else "terminate", tty=session.tty)
         elif isinstance(
             process,
             (_CapabilityProcess, _InteractiveCapabilityProcess),
@@ -1218,12 +1183,8 @@ class ProcessSessionManager(object):
         await wait_for_process(process, 1000)
         if process.returncode is not None or force:
             return
-        if isinstance(process, SidecarProcess):
-            await process.client.terminate(
-                process.process_id,
-                signal="kill",
-                generation=process.generation,
-            )
+        if isinstance(process, SandboxProcess):
+            await process.client.control(process.pid, "kill", tty=session.tty)
         elif isinstance(
             process,
             (_CapabilityProcess, _InteractiveCapabilityProcess),
@@ -1248,7 +1209,7 @@ class ProcessSessionManager(object):
                 await session.process.handle.write("", eof=True)
             except (OSError, RuntimeError, ValueError):
                 pass
-        elif not isinstance(session.process, _InteractiveCapabilityProcess):
+        elif not isinstance(session.process, (_InteractiveCapabilityProcess, SandboxProcess)):
             await close_process_stdin(session.process)
 
         tasks = [
@@ -1273,7 +1234,7 @@ class ProcessSessionManager(object):
             (_CapabilityProcess, _InteractiveCapabilityProcess),
         ):
             await session.process.close()
-        elif not isinstance(session.process, SidecarProcess):
+        elif not isinstance(session.process, SandboxProcess):
             ProcessCapture.close_process_transport(session.process)
 
         if session.network_proxy is not None:

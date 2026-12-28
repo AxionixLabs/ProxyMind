@@ -7,35 +7,26 @@ import pytest
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.config.paths import resolve_application_layout
 from infrastructure.platform.sandbox import SandboxClient
-from infrastructure.platform.sandbox import SandboxProtocolError
-from infrastructure.platform.sandbox import sandbox_executable_path
+from agent.adapters.protocol.native_config import NativeRuntime
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
 from main import create_workspace_coding
-from tests.fixtures import public_identifiers as published
 
 
 pytestmark = pytest.mark.runtime_p0
 
 
 def _windows_sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
-    """返回绑定真实 Windows Sidecar 产物的应用布局。"""
+    """返回绑定真实 Windows Eidos 产物的应用布局。"""
     if os.name != "nt":
-        pytest.skip("Windows Sidecar integration requires Windows")
+        pytest.skip("Windows Eidos integration requires Windows")
     layout = resolve_application_layout(
         entry_file=repository_root / "main.py",
         argv0="main.py",
         platform="win32",
     )
-    sidecar = (
-        layout.root
-        / "schematic"
-        / "sandbox"
-        / "windows"
-        / "bin"
-        / published.WINDOWS_SANDBOX_SERVER
-    )
-    if not sidecar.is_file():
-        pytest.skip(f"Windows Sidecar is unavailable: {sidecar}")
+    kernel = NativeRuntime.discover(layout.root, repository_root).binary
+    if not kernel.is_file():
+        pytest.skip(f"Windows Eidos is unavailable: {kernel}")
     return layout
 
 
@@ -43,11 +34,11 @@ def _new_windows_client(
     workspace: Path,
     repository_root: Path,
 ) -> SandboxClient:
-    """创建显式绑定应用布局的真实 Windows Sidecar 客户端。"""
+    """创建显式绑定应用布局的真实 Windows Eidos 客户端。"""
     layout = _windows_sandbox_layout_or_skip(repository_root)
     return SandboxClient(
         workspace_root=workspace,
-        executable=sandbox_executable_path(layout),
+        executable=NativeRuntime.discover(layout.root, workspace).binary,
         platform=layout.platform,
     )
 
@@ -59,7 +50,7 @@ async def _run_process(
     cwd: Path,
     timeout_ms: int = 10000,
 ) -> tuple[bytes, bytes, int]:
-    """通过真实 Sidecar 执行 PowerShell 并完整收束双流。"""
+    """通过真实 Eidos 执行 PowerShell 并完整收束双流。"""
     env = os.environ.copy()
     runtime = ShellRuntimeResolver.resolve(env=env)
     process = await client.spawn(
@@ -78,11 +69,11 @@ async def _run_process(
 
 
 @pytest.mark.anyio
-async def test_windows_sidecar_v1_non_tty_process_baselines(
+async def test_windows_kernel_non_tty_process_baselines(
     tmp_path: Path,
     repository_root: Path,
 ) -> None:
-    """固定真实 Sidecar 的读取、失败、解析和大输出事实。"""
+    """固定真实 Eidos 的读取、失败、解析和大输出事实。"""
     target = tmp_path / "baseline.txt"
     target.write_text("sandbox baseline", encoding="utf-8")
     escaped_target = str(target).replace("'", "''")
@@ -129,110 +120,6 @@ async def test_windows_sidecar_v1_non_tty_process_baselines(
 
 
 @pytest.mark.anyio
-async def test_windows_sidecar_v1_invalid_request_codes(
-    tmp_path: Path,
-    repository_root: Path,
-) -> None:
-    """固定 v1 Sidecar 已声明的请求和启动错误码。"""
-    client = _new_windows_client(tmp_path, repository_root)
-    common = {
-        "env": os.environ.copy(),
-        "stdin_open": False,
-        "timeout_ms": 5000,
-    }
-
-    try:
-        with pytest.raises(SandboxProtocolError, match="^sandbox_spawn_failed$"):
-            await client.spawn(
-                argv=(str(tmp_path / "missing-command.exe"),),
-                cwd=tmp_path,
-                sandbox_mode="workspace-read",
-                **common,
-            )
-
-        with pytest.raises(
-            SandboxProtocolError,
-            match="^cwd_outside_workspace_roots$",
-        ):
-            await client.spawn(
-                argv=("cmd.exe", "/d", "/c", "exit 0"),
-                cwd=tmp_path.parent,
-                sandbox_mode="workspace-read",
-                **common,
-            )
-
-        with pytest.raises(
-            SandboxProtocolError,
-            match="^sandbox_mode_disabled$",
-        ):
-            await client.spawn(
-                argv=("cmd.exe", "/d", "/c", "exit 0"),
-                cwd=tmp_path,
-                sandbox_mode="danger-full-access",
-                **common,
-            )
-
-        with pytest.raises(SandboxProtocolError, match="^argv_empty$"):
-            await client.spawn(
-                argv=(),
-                cwd=tmp_path,
-                sandbox_mode="workspace-read",
-                **common,
-            )
-    finally:
-        await client.close()
-
-
-@pytest.mark.parametrize(
-    (
-        "backend_code",
-        "reason",
-        "stage",
-        "retryable",
-    ),
-    (
-        (
-            "sandbox_spawn_failed",
-            "sandbox_process_start_failed",
-            "spawn",
-            False,
-        ),
-        (
-            "cwd_outside_workspace_roots",
-            "sandbox_request_invalid",
-            "request",
-            False,
-        ),
-        (
-            "sandbox_mode_disabled",
-            "sandbox_request_invalid",
-            "request",
-            False,
-        ),
-        (
-            "argv_empty",
-            "sandbox_request_invalid",
-            "request",
-            False,
-        ),
-    ),
-)
-def test_v1_protocol_failure_exposes_stable_mapping_facts(
-    backend_code: str,
-    reason: str,
-    stage: str,
-    retryable: bool,
-) -> None:
-    """冻结阶段 1 必须实现的 v1 错误保真契约。"""
-    failure = SandboxProtocolError(backend_code)
-
-    assert failure.code == reason
-    assert failure.backend_code == backend_code
-    assert failure.stage == stage
-    assert failure.retryable is retryable
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     "scenario",
     (
@@ -275,7 +162,7 @@ async def test_windows_sandboxed_shell_command_non_tty_contract(
         await coding.close()
 
     data = result["data"]
-    assert data["execution_backend"] == "windows-sidecar"
+    assert data["execution_backend"] == "windows"
     if scenario == "success":
         assert result["ok"] is True
         assert data["stdout"].strip() == "shell command baseline"
@@ -299,7 +186,7 @@ async def test_windows_sandboxed_shell_command_non_tty_contract(
 
 
 @pytest.mark.anyio
-async def test_windows_sidecar_file_read_denial_is_not_startup_failure(
+async def test_windows_kernel_file_read_denial_is_not_startup_failure(
     tmp_path: Path,
     repository_root: Path,
 ) -> None:

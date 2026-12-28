@@ -99,12 +99,12 @@ def classify_sandbox_denial(
     lines = tuple(line.strip() for line in str(stderr or "").splitlines())
 
     if (
-        normalized_backend == "windows-sidecar"
+        normalized_backend == "windows"
         and normalized_runtime in _WINDOWS_POWERSHELL_RUNTIMES
     ):
         return _classify_windows_powershell(normalized_command, lines)
     if (
-        normalized_backend == "macos-sidecar"
+        normalized_backend == "macos"
         and normalized_runtime in _MACOS_SHELL_RUNTIMES
     ):
         return _classify_macos_shell(normalized_command, lines)

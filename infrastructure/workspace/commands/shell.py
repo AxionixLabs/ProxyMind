@@ -25,7 +25,7 @@ from infrastructure.platform.process_sessions import (
 from infrastructure.platform.processes import wait_for_process
 from infrastructure.platform.sandbox import (
     SandboxError,
-    SidecarProcess,
+    SandboxProcess,
     sandbox_backend_name,
 )
 from infrastructure.platform.sandbox_denials import classify_sandbox_denial
@@ -567,7 +567,7 @@ class ShellCommandExecutor(WorkspaceComponent):
         run_id: str,
         environment_id: str,
     ) -> CapturedProcessResult:
-        """通过当前平台 sidecar 执行一次命令并转换为统一捕获结果。"""
+        """通过 Eidos 沙箱执行一次命令并转换为统一捕获结果。"""
         started = time.perf_counter()
         session = await self._sessions.start(ProcessSessionSpec(
             command=command,
@@ -615,7 +615,7 @@ class ShellCommandExecutor(WorkspaceComponent):
                 timed_out=timed_out,
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
                 execution_outcome_unknown=(
-                    isinstance(session.process, SidecarProcess)
+                    isinstance(session.process, SandboxProcess)
                     and session.process.execution_outcome_unknown
                 ),
             )

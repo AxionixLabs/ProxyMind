@@ -31,7 +31,7 @@ from infrastructure.platform.processes import (
 )
 from infrastructure.platform.sandbox import (
     SandboxError,
-    SidecarProcess,
+    SandboxProcess,
     sandbox_backend_name,
 )
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
@@ -589,7 +589,7 @@ class ProcessCommandExecutor(WorkspaceComponent):
             status = "exited" if exit_code is not None else "running"
 
         execution_outcome_unknown = (
-            isinstance(session.process, SidecarProcess)
+            isinstance(session.process, SandboxProcess)
             and session.process.execution_outcome_unknown
         )
         denial_evidence = await self._session_manager.sandbox_denial_evidence(
@@ -621,7 +621,7 @@ class ProcessCommandExecutor(WorkspaceComponent):
             "terminal_columns": session.terminal_size.columns,
             "execution_backend": (
                 sandbox_backend_name()
-                if isinstance(session.process, SidecarProcess)
+                if isinstance(session.process, SandboxProcess)
                 else ("native-pty" if session.tty else "local")
             ),
             "output": clipped_output,

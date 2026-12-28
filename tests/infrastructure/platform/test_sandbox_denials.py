@@ -10,28 +10,28 @@ pytestmark = pytest.mark.runtime_p0
     ("backend", "runtime_name", "command", "stderr", "evidence_code"),
     (
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "Get-Content -LiteralPath 'C:\\protected.txt'",
             "Get-Content: Access to the path 'C:\\protected.txt' is denied.",
             "windows_powershell_path_access_denied",
         ),
         (
-            "windows-sidecar",
+            "windows",
             "powershell",
             "Remove-Item -LiteralPath 'C:\\protected.txt'",
             "Remove-Item: Access to the path 'C:\\protected.txt' is denied.",
             "windows_powershell_path_access_denied",
         ),
         (
-            "macos-sidecar",
+            "macos",
             "sh",
             "touch .git/blocked.txt",
             "touch: .git/blocked.txt: Operation not permitted",
             "macos_shell_operation_not_permitted",
         ),
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "$ErrorActionPreference='Stop'; [IO.File]::WriteAllText('C:\\中文 空格.txt', 'value')",
             'ParentContainsErrorRecordException: Exception calling "WriteAllText" '
@@ -39,7 +39,7 @@ pytestmark = pytest.mark.runtime_p0
             "windows_powershell_path_access_denied",
         ),
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "[System.IO.File]::WriteAllText('C:\\中文 空格.txt', 'value')",
             "ParentContainsErrorRecordException: 调用“WriteAllText”并传入“2”个参数时发生异常："
@@ -47,7 +47,7 @@ pytestmark = pytest.mark.runtime_p0
             "windows_powershell_path_access_denied",
         ),
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "$value = [System.IO.File] :: ReadAllText ('C:\\protected.txt')",
             'MethodInvocationException: Exception calling "ReadAllText" '
@@ -55,7 +55,7 @@ pytestmark = pytest.mark.runtime_p0
             "windows_powershell_path_access_denied",
         ),
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "# create output\n[system.io.directory]::createdirectory('C:\\protected')",
             'MethodInvocationException: Exception calling "CreateDirectory" '
@@ -63,7 +63,7 @@ pytestmark = pytest.mark.runtime_p0
             "windows_powershell_path_access_denied",
         ),
         (
-            "macos-sidecar",
+            "macos",
             "zsh",
             "printf blocked > .git/blocked.txt",
             "zsh: .git/blocked.txt: operation not permitted",
@@ -96,7 +96,7 @@ def test_post_spawn_policy_denial_requires_controlled_platform_evidence(
     ("backend", "runtime_name", "command", "exit_code", "stderr", "flags"),
     (
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "python - <<'PY'",
             1,
@@ -104,7 +104,7 @@ def test_post_spawn_policy_denial_requires_controlled_platform_evidence(
             {},
         ),
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "missing-command",
             1,
@@ -112,7 +112,7 @@ def test_post_spawn_policy_denial_requires_controlled_platform_evidence(
             {},
         ),
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "Write-Error 'sandbox access denied'",
             1,
@@ -120,7 +120,7 @@ def test_post_spawn_policy_denial_requires_controlled_platform_evidence(
             {},
         ),
         (
-            "windows-sidecar",
+            "windows",
             "pwsh",
             "Write-Output ordinary",
             1,
@@ -136,7 +136,7 @@ def test_post_spawn_policy_denial_requires_controlled_platform_evidence(
             {},
         ),
         (
-            "macos-sidecar",
+            "macos",
             "sh",
             "missing-command",
             127,
@@ -144,7 +144,7 @@ def test_post_spawn_policy_denial_requires_controlled_platform_evidence(
             {},
         ),
         (
-            "macos-sidecar",
+            "macos",
             "sh",
             "printf ok",
             0,
@@ -152,7 +152,7 @@ def test_post_spawn_policy_denial_requires_controlled_platform_evidence(
             {},
         ),
         (
-            "macos-sidecar",
+            "macos",
             "sh",
             "touch protected",
             1,
@@ -160,7 +160,7 @@ def test_post_spawn_policy_denial_requires_controlled_platform_evidence(
             {"timed_out": True},
         ),
         (
-            "macos-sidecar",
+            "macos",
             "sh",
             "touch protected",
             1,
@@ -206,7 +206,7 @@ def test_post_spawn_policy_denial_rejects_false_positive_matrix(
 )
 def test_dotnet_denial_requires_a_matching_file_call(command: str) -> None:
     evidence = classify_sandbox_denial(
-        backend="windows-sidecar",
+        backend="windows",
         runtime_name="pwsh",
         command=command,
         exit_code=1,
@@ -234,7 +234,7 @@ def test_dotnet_denial_requires_a_matching_file_call(command: str) -> None:
 )
 def test_dotnet_file_call_does_not_classify_unrelated_failures(stderr: str) -> None:
     assert classify_sandbox_denial(
-        backend="windows-sidecar",
+        backend="windows",
         runtime_name="pwsh",
         command="[IO.File]::WriteAllText('C:\\protected.txt', 'value')",
         exit_code=1,
@@ -246,10 +246,10 @@ def test_dotnet_file_call_does_not_classify_unrelated_failures(stderr: str) -> N
     ("backend", "runtime_name", "exit_code", "timed_out", "outcome_unknown"),
     (
         ("local", "pwsh", 1, False, False),
-        ("windows-sidecar", "cmd", 1, False, False),
-        ("windows-sidecar", "pwsh", 0, False, False),
-        ("windows-sidecar", "pwsh", 1, True, False),
-        ("windows-sidecar", "pwsh", 1, False, True),
+        ("windows", "cmd", 1, False, False),
+        ("windows", "pwsh", 0, False, False),
+        ("windows", "pwsh", 1, True, False),
+        ("windows", "pwsh", 1, False, True),
     ),
 )
 def test_dotnet_denial_preserves_execution_gates(

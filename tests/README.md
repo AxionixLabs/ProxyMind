@@ -125,7 +125,7 @@ Sandbox 父终端隔离验收使用以下命令；`importlib` 模式避免 `test
 `/dev/tty` 的外层沙箱内作为通过证据。
 
 ```shell
-python -m pytest tests/integration/test_sandbox_console.py --import-mode=importlib -q
+python -m pytest tests/infrastructure/platform/test_kernel_sandbox.py --import-mode=importlib -q
 ```
 
 ## 本地分层验证
@@ -153,8 +153,8 @@ python -m pytest tests/integration/test_sandbox_console.py --import-mode=importl
 | 静态收口   | 架构审计、compileall、差异检查                           | 测试架构阶段和发布收口   | 验证目录、依赖和源码完整性 |
 
 `runtime_p0` 与快速全量有意重叠，因为前者是可单独要求的风险集合。平台验收必须在对应系统上
-手动执行并记录结果，其他平台的 skip 不能替代该结论。源码仓不包含 macOS sandbox 可执行产物；
-对应的 sidecar 集成测试只在本地提供 `MIND_SANDBOX_SERVER` 时成立。当前不启用 pytest-xdist：
+手动执行并记录结果，其他平台的 skip 不能替代该结论。沙箱集成测试使用本地 Eidos 内核，
+可通过 `EIDOS_SERVER_BIN` 指定其绝对路径。当前不启用 pytest-xdist：
 进程环境、固定端口和跨进程资产尚未完成并行隔离证明。
 
 ## 核心风险证据

@@ -30,7 +30,7 @@ from infrastructure.platform.process_sessions import ProcessSessionSpec
 from infrastructure.platform.pty import LocalInteractiveProcessCapability
 from infrastructure.workspace.commands.process import ProcessCommandExecutor
 from main import create_workspace_coding
-from tests.fixtures import public_identifiers as published
+from agent.adapters.protocol.native_config import NativeRuntime
 pytestmark = pytest.mark.pty_acceptance
 
 
@@ -104,22 +104,11 @@ def _sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
         argv0="main.py",
         platform=sys.platform,
     )
-    platform_directory = "windows" if os.name == "nt" else "macos"
-    executable_name = (
-        published.WINDOWS_SANDBOX_SERVER
-        if os.name == "nt"
-        else published.SANDBOX_SERVER
-    )
-    sidecar = (
-        repository_root
-        / "schematic"
-        / "sandbox"
-        / platform_directory
-        / "bin"
-        / executable_name
-    )
-    if not sidecar.is_file():
-        pytest.skip(f"sandbox sidecar is unavailable: {sidecar}")
+    if os.name == "nt":
+        pytest.skip("Eidos Windows restricted tokens do not support streaming PTY")
+    binary = NativeRuntime.discover(layout.root, repository_root).binary
+    if not binary.is_file():
+        pytest.skip(f"Eidos unavailable: {binary}")
     return layout
 
 
@@ -568,7 +557,7 @@ async def test_exec_command_pty_reports_resize_capability_failure(tmp_path) -> N
 
 
 @pytest.mark.anyio
-async def test_sandboxed_exec_command_uses_sidecar_pty(
+async def test_sandboxed_exec_command_uses_kernel_pty(
     tmp_path: Path,
     repository_root: Path,
 ) -> None:
@@ -615,8 +604,9 @@ async def test_sandboxed_exec_command_uses_sidecar_pty(
             cid="cid_test",
             sid="sid_test",
         )
-        assert resized["ok"] is False
-        assert resized["data"]["reason"] == "exec_resize_unavailable"
+        assert resized["ok"] is True
+        assert resized["data"]["terminal_rows"] == 31
+        assert resized["data"]["terminal_columns"] == 101
 
         completed = await coding.write_stdin(
             session_id=session_id,
