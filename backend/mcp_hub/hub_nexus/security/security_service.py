@@ -1,23 +1,25 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import jwt
-import hmac
 import base64
-import typing
 import hashlib
+import hmac
+import typing
 from urllib.parse import quote
+
+import jwt
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import (
     hashes, serialization
 )
+from cryptography.hazmat.primitives import padding as sym_padding
 from cryptography.hazmat.primitives.asymmetric import (
     ec, padding, rsa
 )
 from cryptography.hazmat.primitives.ciphers import (
     Cipher, algorithms, modes
 )
-from cryptography.hazmat.primitives import padding as sym_padding
+
 from backend.utilities.tool_result import ToolOutput
 
 
@@ -51,8 +53,8 @@ class SecurityService(object):
         out_mode: str = "hex"
     ) -> ToolOutput:
         """执行摘要或 HMAC 计算，并返回统一结果结构。"""
-        tp   = str(kind or "").strip().lower()
-        out  = str(output or "").strip()
+        tp = str(kind or "").strip().lower()
+        out = str(output or "").strip()
         mode = str(out_mode or "hex").strip().lower()
 
         if not out:
@@ -90,8 +92,8 @@ class SecurityService(object):
             if secret is None:
                 raise ValueError("secret is required")
 
-            algo  = tp.replace("hmac_", "")
-            key   = _to_bytes(secret)
+            algo = tp.replace("hmac_", "")
+            key = _to_bytes(secret)
             value = _format_digest(hmac.new(key, data_in, getattr(hashlib, algo)).digest())
 
         else:
@@ -113,7 +115,7 @@ class SecurityService(object):
         complete: bool = False
     ) -> ToolOutput:
         """处理 HS256 JWT 的生成、无验签解析与验签。"""
-        tp  = str(kind or "").strip().lower()
+        tp = str(kind or "").strip().lower()
 
         out = str(output or "").strip()
         if not out:
@@ -142,7 +144,7 @@ class SecurityService(object):
                 raise ValueError("secret is required")
 
             decoded = jwt.decode(token, secret, algorithms=["HS256"], options=options or {})
-            value   = decoded if return_payload else True
+            value = decoded if return_payload else True
 
         else:
             raise ValueError(f"unsupported kind: {kind}")
@@ -163,7 +165,7 @@ class SecurityService(object):
         return_payload: bool = True
     ) -> ToolOutput:
         """处理 RS256 / ES256 JWT 的生成与验签。"""
-        tp  = str(kind or "").strip().lower()
+        tp = str(kind or "").strip().lower()
 
         out = str(output or "").strip()
         if not out:
@@ -183,7 +185,7 @@ class SecurityService(object):
                 raise ValueError("key is empty")
 
             head_type = pem_types[0]
-            chunks    = [body_only[i:i + 64] for i in range(0, len(body_only), 64)]
+            chunks = [body_only[i:i + 64] for i in range(0, len(body_only), 64)]
 
             return f"-----BEGIN {head_type}-----\n" + "\n".join(chunks) + f"\n-----END {head_type}-----\n"
 
@@ -191,8 +193,8 @@ class SecurityService(object):
             """规范化 RSA 私钥文本。"""
             last_error: Exception | None = None
             for pem_text in (
-                _normalize_pem_key(key_value, ["PRIVATE KEY"]),
-                _normalize_pem_key(key_value, ["RSA PRIVATE KEY"]),
+                    _normalize_pem_key(key_value, ["PRIVATE KEY"]),
+                    _normalize_pem_key(key_value, ["RSA PRIVATE KEY"]),
             ):
                 try:
                     serialization.load_pem_private_key(pem_text.encode("utf-8"), password=None)
@@ -205,8 +207,8 @@ class SecurityService(object):
             """规范化 RSA 公钥文本。"""
             last_error: Exception | None = None
             for pem_text in (
-                _normalize_pem_key(key_value, ["PUBLIC KEY"]),
-                _normalize_pem_key(key_value, ["RSA PUBLIC KEY"]),
+                    _normalize_pem_key(key_value, ["PUBLIC KEY"]),
+                    _normalize_pem_key(key_value, ["RSA PUBLIC KEY"]),
             ):
                 try:
                     serialization.load_pem_public_key(pem_text.encode("utf-8"))
@@ -325,7 +327,7 @@ class SecurityService(object):
         salt_length: str = "max"
     ) -> ToolOutput:
         """执行 RSA 签名、验签、公钥加密和私钥解密。"""
-        tp  = str(kind or "").strip().lower()
+        tp = str(kind or "").strip().lower()
 
         out = str(output or "").strip()
         if not out:
@@ -359,11 +361,11 @@ class SecurityService(object):
 
             encrypt_padding = alias.get("encrypt_padding", encrypt_padding)
             decrypt_padding = alias.get("decrypt_padding", decrypt_padding)
-            sign_padding    = alias.get("sign_padding", sign_padding)
-            verify_padding  = alias.get("verify_padding", verify_padding)
-            algorithm       = alias.get("algorithm", algorithm)
-            mgf_algorithm   = alias.get("mgf_algorithm", mgf_algorithm)
-            salt_length     = alias.get("salt_length", salt_length)
+            sign_padding = alias.get("sign_padding", sign_padding)
+            verify_padding = alias.get("verify_padding", verify_padding)
+            algorithm = alias.get("algorithm", algorithm)
+            mgf_algorithm = alias.get("mgf_algorithm", mgf_algorithm)
+            salt_length = alias.get("salt_length", salt_length)
 
         def _as_text(value_in: typing.Any) -> str:
             """按指定编码把输入转换为文本。"""
@@ -403,14 +405,15 @@ class SecurityService(object):
                 raise ValueError("key is empty")
 
             head_type = pem_types[0]
-            chunks    = [body_only[i:i + 64] for i in range(0, len(body_only), 64)]
+            chunks = [body_only[i:i + 64] for i in range(0, len(body_only), 64)]
 
             return f"-----BEGIN {head_type}-----\n" + "\n".join(chunks) + f"\n-----END {head_type}-----\n"
 
         def _load_rsa_private_key(key_value: str) -> rsa.RSAPrivateKey:
             """加载 RSA 私钥对象。"""
             last_error: Exception | None = None
-            for pem_text in (_normalize_pem_key(key_value, ["PRIVATE KEY"]), _normalize_pem_key(key_value, ["RSA PRIVATE KEY"])):
+            for pem_text in (_normalize_pem_key(key_value, ["PRIVATE KEY"]),
+                             _normalize_pem_key(key_value, ["RSA PRIVATE KEY"])):
                 try:
                     loaded_key = serialization.load_pem_private_key(_as_bytes(pem_text), password=None)
                     if not isinstance(loaded_key, rsa.RSAPrivateKey):
@@ -423,7 +426,8 @@ class SecurityService(object):
         def _load_rsa_public_key(key_value: str) -> rsa.RSAPublicKey:
             """加载 RSA 公钥对象。"""
             last_error: Exception | None = None
-            for pem_text in (_normalize_pem_key(key_value, ["PUBLIC KEY"]), _normalize_pem_key(key_value, ["RSA PUBLIC KEY"])):
+            for pem_text in (_normalize_pem_key(key_value, ["PUBLIC KEY"]),
+                             _normalize_pem_key(key_value, ["RSA PUBLIC KEY"])):
                 try:
                     loaded_key = serialization.load_pem_public_key(_as_bytes(pem_text))
                     if not isinstance(loaded_key, rsa.RSAPublicKey):
@@ -458,11 +462,11 @@ class SecurityService(object):
         def _resolve_hash(hash_name: str | None) -> hashes.HashAlgorithm:
             """解析摘要算法名称。"""
             mapping: dict[str, type[hashes.HashAlgorithm]] = {
-                "sha1"   : hashes.SHA1,
-                "sha224" :  hashes.SHA224,
-                "sha256" : hashes.SHA256,
-                "sha384" : hashes.SHA384,
-                "sha512" : hashes.SHA512
+                "sha1": hashes.SHA1,
+                "sha224": hashes.SHA224,
+                "sha256": hashes.SHA256,
+                "sha384": hashes.SHA384,
+                "sha512": hashes.SHA512
             }
             hash_cls = mapping.get(str(hash_name or "sha256").strip().lower())
             if hash_cls is None:
@@ -499,8 +503,8 @@ class SecurityService(object):
 
         def _build_encrypt_pad() -> padding.AsymmetricPadding:
             """构造 RSA 加密填充配置。"""
-            pad_norm     = str(encrypt_padding or "oaep").strip().lower()
-            algo_obj     = _resolve_hash(algorithm)
+            pad_norm = str(encrypt_padding or "oaep").strip().lower()
+            algo_obj = _resolve_hash(algorithm)
             mgf_algo_obj = _resolve_hash(mgf_algorithm or algorithm)
 
             if pad_norm == "oaep":
@@ -516,8 +520,8 @@ class SecurityService(object):
 
         def _build_decrypt_pad() -> padding.AsymmetricPadding:
             """构造 RSA 解密填充配置。"""
-            pad_norm     = str(decrypt_padding or "oaep").strip().lower()
-            algo_obj     = _resolve_hash(algorithm)
+            pad_norm = str(decrypt_padding or "oaep").strip().lower()
+            algo_obj = _resolve_hash(algorithm)
             mgf_algo_obj = _resolve_hash(mgf_algorithm or algorithm)
 
             if pad_norm == "oaep":
@@ -533,8 +537,8 @@ class SecurityService(object):
 
         def _build_sign_pad() -> padding.AsymmetricPadding:
             """构造 RSA 签名填充配置。"""
-            pad_norm     = str(sign_padding or "pkcs1v15").strip().lower()
-            algo_obj     = _resolve_hash(algorithm)
+            pad_norm = str(sign_padding or "pkcs1v15").strip().lower()
+            algo_obj = _resolve_hash(algorithm)
             mgf_algo_obj = _resolve_hash(mgf_algorithm or algorithm)
 
             if pad_norm == "pkcs1v15":
@@ -549,8 +553,8 @@ class SecurityService(object):
 
         def _build_verify_pad() -> padding.AsymmetricPadding:
             """构造 RSA 验签填充配置。"""
-            pad_norm     = str(verify_padding or "pkcs1v15").strip().lower()
-            algo_obj     = _resolve_hash(algorithm)
+            pad_norm = str(verify_padding or "pkcs1v15").strip().lower()
+            algo_obj = _resolve_hash(algorithm)
             mgf_algo_obj = _resolve_hash(mgf_algorithm or algorithm)
 
             if pad_norm == "pkcs1v15":
@@ -635,10 +639,10 @@ class SecurityService(object):
         padding_mode: str = "pkcs7"
     ) -> ToolOutput:
         """执行 AES 加密或解密，支持 CBC / ECB / GCM。"""
-        tp     = str(kind or "").strip().lower()
-        out    = str(output or "").strip()
+        tp = str(kind or "").strip().lower()
+        out = str(output or "").strip()
         mode_v = str(mode or "cbc").strip().lower()
-        pad_v  = str(padding_mode or "pkcs7").strip().lower()
+        pad_v = str(padding_mode or "pkcs7").strip().lower()
 
         if not out:
             raise ValueError("output is required")
@@ -742,7 +746,7 @@ class SecurityService(object):
 
         if tp == "aes_encrypt":
             plain_bytes = _decode(input_value, input_format)
-            encryptor   = _build_cipher(key_bytes).encryptor()
+            encryptor = _build_cipher(key_bytes).encryptor()
 
             if mode_v == "gcm":
                 aad_bytes = _decode(aad, aad_format) if aad is not None else b""
@@ -797,7 +801,7 @@ class SecurityService(object):
         ignore_keys: typing.Optional[list[str]] = None
     ) -> ToolOutput:
         """按稳定规则拼装签名文本，供后续摘要或签名处理使用。"""
-        tp  = str(kind or "").strip().lower()
+        tp = str(kind or "").strip().lower()
 
         out = str(output or "").strip()
         if not out:
@@ -871,7 +875,7 @@ class SecurityService(object):
         include_content_type: bool = False
     ) -> ToolOutput:
         """为 multipart 上传场景构造稳定可签名的文本表示。"""
-        tp  = str(kind or "").strip().lower()
+        tp = str(kind or "").strip().lower()
 
         out = str(output or "").strip()
         if not out:
@@ -912,10 +916,10 @@ class SecurityService(object):
                 if field_name in ignore_key_set:
                     continue
 
-                filename     = "" if one.get("filename") is None else str(one.get("filename"))
+                filename = "" if one.get("filename") is None else str(one.get("filename"))
                 content_type = "" if one.get("content_type") is None else str(one.get("content_type"))
-                _value       = one.get("value")
-                file_text    = filename if use_filename_only else ("" if _value is None else str(_value))
+                _value = one.get("value")
+                file_text = filename if use_filename_only else ("" if _value is None else str(_value))
 
                 if include_content_type:
                     file_text = f"{file_text}:{content_type}"
@@ -928,7 +932,7 @@ class SecurityService(object):
             return pairs
 
         field_pairs = _normalize_field_pairs(fields or {})
-        file_pairs  = _normalize_file_pairs(files or [])
+        file_pairs = _normalize_file_pairs(files or [])
 
         if tp == "multipart_field_text":
             value: typing.Any = pair_sep.join(f"{k}{kv_sep}{v}" for k, v in field_pairs)

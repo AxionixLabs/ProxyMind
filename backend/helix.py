@@ -1,27 +1,28 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import typing
-import uvicorn
 import contextlib
-from loguru import logger
-from pydantic import AnyHttpUrl
+import typing
+
+import uvicorn
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from mcp.server.fastmcp import FastMCP
+from loguru import logger
 from mcp.server.auth.settings import AuthSettings
+from mcp.server.fastmcp import FastMCP
+from pydantic import AnyHttpUrl
+
 from backend.mcp_core.core_cli import Cli
 from backend.mcp_hub.hub_manage import DeviceManage
-from backend.middlewares.mid_auth import HelixTokenVerifier
 from backend.middlewares import register_middlewares
+from backend.middlewares.mid_auth import HelixTokenVerifier
+from backend.register import register_all_tools
 from backend.routers import register_routers
+from backend.utilities import const
 from backend.utilities.paths import resource_path
 from backend.utilities.runtime import (
     app_ctx, Active, Idle
 )
-from backend.utilities import const
-from backend.register import register_all_tools
-
 
 cli = Cli()
 cmd_lines = cli.parse_cmd
@@ -59,7 +60,7 @@ async def lifespan(web_app: FastAPI) -> typing.AsyncGenerator[None, None]:
     )
 
     web_app.state.idle = idle
-    web_app.state.ctx  = app_ctx
+    web_app.state.ctx = app_ctx
 
     logger.debug("session manager and idle loop starting")
     async with mcp.session_manager.run():

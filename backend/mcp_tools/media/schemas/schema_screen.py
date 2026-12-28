@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 RecordDirectoryArg = typing.Annotated[
@@ -20,7 +21,6 @@ SilenceArg = typing.Annotated[
     bool,
     Field(description="是否以静默方式启动录制。")
 ]
-
 
 if __name__ == '__main__':
     pass

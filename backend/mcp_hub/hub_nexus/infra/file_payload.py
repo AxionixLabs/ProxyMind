@@ -3,7 +3,9 @@
 
 import typing
 from pathlib import Path
+
 from loguru import logger
+
 from backend.utilities import const
 
 
@@ -21,8 +23,8 @@ class FilePayloadService(object):
             if not isinstance(item, dict):
                 continue
 
-            field        = str(item.get("field") or "file")
-            filename     = str(item.get("filename") or "upload.bin")
+            field = str(item.get("field") or "file")
+            filename = str(item.get("filename") or "upload.bin")
             content_type = str(item.get("content_type") or "application/octet-stream")
 
             if item.get("path"):

@@ -1,25 +1,27 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import asyncio
+import contextlib
 import re
 import time
 import typing
-import asyncio
-import contextlib
 from collections import deque
 from pathlib import Path
+
 from loguru import logger
+
 from backend.mcp_hub.hub_device import Device
 from backend.models.model_base import Attachment
-from backend.utilities.storage.output import mk_out_dir
-from backend.utilities.process import Flux
-from backend.utilities.tool_result import ToolOutput
 from backend.utilities import const
+from backend.utilities.process import Flux
+from backend.utilities.storage.output import mk_out_dir
+from backend.utilities.tool_result import ToolOutput
 
 if typing.TYPE_CHECKING:
     from backend.utilities.runtime import Idle
 
-_PROGRESS_RE   = re.compile(r"Events injected:\s*(\d+)")
+_PROGRESS_RE = re.compile(r"Events injected:\s*(\d+)")
 _EVENT_LINE_RE = re.compile(r"^:(Sending|Switch)\b")
 
 _PATTERNS: dict[str, list[str]] = {
@@ -48,11 +50,11 @@ class Monkey(object):
     def __init__(self, device: Device, idle: "Idle"):
         """初始化 monkey 会话状态。"""
         self.device: Device = device
-        self.idle: "Idle"   = idle
-        self.agent_id: str  = "monkey"
+        self.idle: "Idle" = idle
+        self.agent_id: str = "monkey"
 
         self.release_lock: asyncio.Lock = asyncio.Lock()
-        self.done_event: asyncio.Event  = asyncio.Event()
+        self.done_event: asyncio.Event = asyncio.Event()
 
         self.proc_logcat: typing.Optional[asyncio.subprocess.Process] = None
         self.proc_monkey: typing.Optional[asyncio.subprocess.Process] = None
@@ -60,36 +62,36 @@ class Monkey(object):
         self.task_logcat: typing.Optional[asyncio.Task[None]] = None
         self.task_monkey: typing.Optional[asyncio.Task[None]] = None
         self.task_runner: typing.Optional[asyncio.Task[None]] = None
-        self.task_guard: typing.Optional[asyncio.Task[None]]  = None
+        self.task_guard: typing.Optional[asyncio.Task[None]] = None
 
         self.session_id: typing.Optional[str] = None
-        self.status_text: str                 = "idle"
-        self.stop_requested: bool             = False
-        self.finalized: bool                  = False
+        self.status_text: str = "idle"
+        self.stop_requested: bool = False
+        self.finalized: bool = False
 
-        self.start_ms: typing.Optional[int]    = None
-        self.end_ms: typing.Optional[int]      = None
+        self.start_ms: typing.Optional[int] = None
+        self.end_ms: typing.Optional[int] = None
         self.return_code: typing.Optional[int] = None
-        self.error: typing.Optional[str]       = None
+        self.error: typing.Optional[str] = None
 
         self.remote_stop: typing.Optional[dict[str, typing.Any]] = None
 
         self.logcat_saved: typing.Optional[str] = None
-        self.logcat_summary: int                = 0
-        self.logcat_count: int                  = 0
+        self.logcat_summary: int = 0
+        self.logcat_count: int = 0
 
         self.result_reason: typing.Optional[str] = None
 
-        self.config: dict[str, typing.Any]            = {}
-        self.cmd_monkey: list[str]                    = []
+        self.config: dict[str, typing.Any] = {}
+        self.cmd_monkey: list[str] = []
         self.attachments: list[dict[str, typing.Any]] = []
 
         self.guard_miss_count: int = 0
-        self.guard_hit_count: int  = 0
+        self.guard_hit_count: int = 0
 
         self.guard_last_focus: dict[str, typing.Any] = {"package": None, "activity": None, "raw": ""}
 
-        self.guard_last_ok_ms: typing.Optional[int]   = None
+        self.guard_last_ok_ms: typing.Optional[int] = None
         self.guard_last_miss_ms: typing.Optional[int] = None
 
         self.guard_armed: bool = False
@@ -99,13 +101,13 @@ class Monkey(object):
 
         self.foreground_lost_count: int = 0
 
-        self.events_done: int             = 0
-        self.events_remaining: int        = 0
-        self.segment_index: int           = 0
-        self.segment_target_events: int   = 0
+        self.events_done: int = 0
+        self.events_remaining: int = 0
+        self.segment_index: int = 0
+        self.segment_target_events: int = 0
         self.segment_observed_events: int = 0
         self.segment_reported_events: int = 0
-        self.segment_start_done: int      = 0
+        self.segment_start_done: int = 0
 
         self.segment_stop_requested: bool = False
 
@@ -133,15 +135,15 @@ class Monkey(object):
     ) -> dict[str, typing.Any]:
         """构造 monkey 基础配置。"""
         return {
-            "package"     : package,
-            "activity"    : activity,
-            "seed"        : seed,
-            "throttle_ms" : throttle_ms,
-            "touch"       : touch,
-            "motion"      : motion,
-            "nav"         : nav,
-            "events"      : max(1, int(events)),
-            "saved"       : saved
+            "package": package,
+            "activity": activity,
+            "seed": seed,
+            "throttle_ms": throttle_ms,
+            "touch": touch,
+            "motion": motion,
+            "nav": nav,
+            "events": max(1, int(events)),
+            "saved": saved
         }
 
     @staticmethod
@@ -159,11 +161,11 @@ class Monkey(object):
             guard_action = "observe"
 
         return {
-            "guard_foreground"      : guard_foreground,
-            "guard_interval_s"      : max(0.2, float(guard_interval_s)),
-            "guard_startup_grace_s" : max(0.0, float(guard_startup_grace_s)),
-            "guard_miss_threshold"  : max(1, int(guard_miss_threshold)),
-            "guard_action"          : guard_action,
+            "guard_foreground": guard_foreground,
+            "guard_interval_s": max(0.2, float(guard_interval_s)),
+            "guard_startup_grace_s": max(0.0, float(guard_startup_grace_s)),
+            "guard_miss_threshold": max(1, int(guard_miss_threshold)),
+            "guard_action": guard_action,
         }
 
     @staticmethod
@@ -205,22 +207,22 @@ class Monkey(object):
             if query_reason:
                 data["query_reason"] = query_reason
             return {
-                "ok"          : bool(item.get("ok")),
-                "text"        : item.get("text") or "Most recent Monkey result returned.",
-                "attachments" : list(item.get("attachments") or []),
-                "data"        : data,
-                "logs"        : list(item.get("logs") or [])
+                "ok": bool(item.get("ok")),
+                "text": item.get("text") or "Most recent Monkey result returned.",
+                "attachments": list(item.get("attachments") or []),
+                "data": data,
+                "logs": list(item.get("logs") or [])
             }
 
         return {
-            "ok"          : True,
-            "text"        : "No active or recent Monkey session found.",
-            "attachments" : [],
+            "ok": True,
+            "text": "No active or recent Monkey session found.",
+            "attachments": [],
             "data": {
-                "serial"       : serial,
-                "status"       : "idle",
-                "reason"       : None,
-                "query_reason" : query_reason or "no_session"
+                "serial": serial,
+                "status": "idle",
+                "reason": None,
+                "query_reason": query_reason or "no_session"
             },
             "logs": []
         }
@@ -245,9 +247,9 @@ class Monkey(object):
             ok=True,
             text="Most recent Monkey result cleared." if cleared else "No recent Monkey result to clear.",
             data={
-                "serial"  : serial,
-                "cleared" : bool(cleared),
-                "reason"  : "cleared" if cleared else "no_recent_result"
+                "serial": serial,
+                "cleared": bool(cleared),
+                "reason": "cleared" if cleared else "no_recent_result"
             }
         )
 
@@ -257,7 +259,7 @@ class Monkey(object):
         end_ms = self.end_ms or now_ms
 
         duration_ms = max(0, end_ms - self.start_ms) if self.start_ms else 0
-        running     = self.status_text in {"starting", "running", "stopping"}
+        running = self.status_text in {"starting", "running", "stopping"}
 
         ok = self.status_text != "failed" and self.status_text in {
             "finished", "stopped", "starting", "running", "stopping"
@@ -269,55 +271,55 @@ class Monkey(object):
         ok, running, duration_ms = self._snapshot_timing()
 
         data = {
-            "active"             : running,
-            "done"               : bool(self.finalized),
-            "status"             : self.status_text,
-            "reason"             : self.result_reason,
-            "serial"             : self.device.serial,
-            "job_id"             : self.session_id,
-            "session_key"        : self.session_key,
-            "monkey_cmd"         : self.cmd_monkey,
-            "monkey_return_code" : self.return_code,
-            "stop_requested"     : self.stop_requested,
-            "start_ms"           : self.start_ms,
-            "end_ms"             : self.end_ms,
-            "duration_ms"        : duration_ms,
-            "package"            : self.config.get("package"),
-            "activity"           : self.config.get("activity"),
-            "seed"               : self.config.get("seed"),
-            "throttle_ms"        : self.config.get("throttle_ms"),
+            "active": running,
+            "done": bool(self.finalized),
+            "status": self.status_text,
+            "reason": self.result_reason,
+            "serial": self.device.serial,
+            "job_id": self.session_id,
+            "session_key": self.session_key,
+            "monkey_cmd": self.cmd_monkey,
+            "monkey_return_code": self.return_code,
+            "stop_requested": self.stop_requested,
+            "start_ms": self.start_ms,
+            "end_ms": self.end_ms,
+            "duration_ms": duration_ms,
+            "package": self.config.get("package"),
+            "activity": self.config.get("activity"),
+            "seed": self.config.get("seed"),
+            "throttle_ms": self.config.get("throttle_ms"),
             "pct": {
-                "touch"  : self.config.get("touch"),
-                "motion" : self.config.get("motion"),
-                "nav"    : self.config.get("nav")
+                "touch": self.config.get("touch"),
+                "motion": self.config.get("motion"),
+                "nav": self.config.get("nav")
             },
-            "guard_foreground"        : bool(self.config.get("guard_foreground")),
-            "guard_interval_s"        : self.config.get("guard_interval_s"),
-            "guard_startup_grace_s"   : self.config.get("guard_startup_grace_s"),
-            "guard_miss_threshold"    : self.config.get("guard_miss_threshold"),
-            "guard_action"            : self.config.get("guard_action"),
-            "events"                  : self.config.get("events"),
-            "events_done"             : self.events_done,
-            "events_remaining"        : self.events_remaining,
-            "segment_index"           : self.segment_index,
-            "segment_target_events"   : self.segment_target_events,
-            "segment_observed_events" : self.segment_observed_events,
-            "segment_reported_events" : self.segment_reported_events,
-            "tail"                    : list(self.tail),
-            "stats"                   : dict(self.stats),
-            "evidence"                : {key: list(values) for key, values in self.evidence.items()},
+            "guard_foreground": bool(self.config.get("guard_foreground")),
+            "guard_interval_s": self.config.get("guard_interval_s"),
+            "guard_startup_grace_s": self.config.get("guard_startup_grace_s"),
+            "guard_miss_threshold": self.config.get("guard_miss_threshold"),
+            "guard_action": self.config.get("guard_action"),
+            "events": self.config.get("events"),
+            "events_done": self.events_done,
+            "events_remaining": self.events_remaining,
+            "segment_index": self.segment_index,
+            "segment_target_events": self.segment_target_events,
+            "segment_observed_events": self.segment_observed_events,
+            "segment_reported_events": self.segment_reported_events,
+            "tail": list(self.tail),
+            "stats": dict(self.stats),
+            "evidence": {key: list(values) for key, values in self.evidence.items()},
             "guard": {
-                "enabled"               : bool(self.config.get("guard_foreground")),
-                "miss_count"            : self.guard_miss_count,
-                "hit_count"             : self.guard_hit_count,
-                "last_focus"            : dict(self.guard_last_focus),
-                "last_ok_ms"            : self.guard_last_ok_ms,
-                "last_miss_ms"          : self.guard_last_miss_ms,
-                "armed"                 : self.guard_armed,
-                "grace_until_ms"        : self.guard_grace_until_ms,
-                "triggered"             : bool(self.guard_trigger_reason),
-                "trigger_reason"        : self.guard_trigger_reason,
-                "foreground_lost_count" : self.foreground_lost_count
+                "enabled": bool(self.config.get("guard_foreground")),
+                "miss_count": self.guard_miss_count,
+                "hit_count": self.guard_hit_count,
+                "last_focus": dict(self.guard_last_focus),
+                "last_ok_ms": self.guard_last_ok_ms,
+                "last_miss_ms": self.guard_last_miss_ms,
+                "armed": self.guard_armed,
+                "grace_until_ms": self.guard_grace_until_ms,
+                "triggered": bool(self.guard_trigger_reason),
+                "trigger_reason": self.guard_trigger_reason,
+                "foreground_lost_count": self.foreground_lost_count
             }
         }
         if self.error:
@@ -338,46 +340,46 @@ class Monkey(object):
         self.task_logcat = None
         self.task_monkey = None
         self.task_runner = None
-        self.task_guard  = None
+        self.task_guard = None
 
-        self.session_id     = None
-        self.status_text    = "starting"
+        self.session_id = None
+        self.status_text = "starting"
         self.stop_requested = False
-        self.finalized      = False
+        self.finalized = False
 
-        self.start_ms       = int(time.time() * 1000)
-        self.end_ms         = None
-        self.return_code    = None
-        self.error          = None
-        self.remote_stop    = None
-        self.logcat_saved   = None
+        self.start_ms = int(time.time() * 1000)
+        self.end_ms = None
+        self.return_code = None
+        self.error = None
+        self.remote_stop = None
+        self.logcat_saved = None
         self.logcat_summary = 0
-        self.logcat_count   = 0
-        self.result_reason  = None
+        self.logcat_count = 0
+        self.result_reason = None
 
-        self.config      = {}
-        self.cmd_monkey  = []
+        self.config = {}
+        self.cmd_monkey = []
         self.attachments = []
 
-        self.guard_miss_count      = 0
-        self.guard_hit_count       = 0
-        self.guard_last_focus      = {"package": None, "activity": None, "raw": ""}
-        self.guard_last_ok_ms      = None
-        self.guard_last_miss_ms    = None
-        self.guard_armed           = False
-        self.guard_grace_until_ms  = None
-        self.guard_trigger_reason  = None
+        self.guard_miss_count = 0
+        self.guard_hit_count = 0
+        self.guard_last_focus = {"package": None, "activity": None, "raw": ""}
+        self.guard_last_ok_ms = None
+        self.guard_last_miss_ms = None
+        self.guard_armed = False
+        self.guard_grace_until_ms = None
+        self.guard_trigger_reason = None
         self.foreground_lost_count = 0
 
-        self.events_done      = 0
+        self.events_done = 0
         self.events_remaining = 0
 
-        self.segment_index           = 0
-        self.segment_target_events   = 0
+        self.segment_index = 0
+        self.segment_target_events = 0
         self.segment_observed_events = 0
         self.segment_reported_events = 0
-        self.segment_start_done      = 0
-        self.segment_stop_requested  = False
+        self.segment_start_done = 0
+        self.segment_stop_requested = False
 
         self.tail.clear()
         self.stats = {key: 0 for key in _PATTERNS}
@@ -399,8 +401,8 @@ class Monkey(object):
     ) -> dict[str, typing.Any]:
         """构造会话参数。"""
         return {
-            "serial" : self.device.serial,
-            "brand"  : self.device.device_props.get("brand"),
+            "serial": self.device.serial,
+            "brand": self.device.device_props.get("brand"),
             **dict(extra or {})
         }
 
@@ -419,11 +421,11 @@ class Monkey(object):
             data["query_reason"] = query_reason
 
         return {
-            "ok"          : ok,
-            "text"        : text,
-            "attachments" : list(self.attachments),
-            "data"        : data,
-            "logs"        : []
+            "ok": ok,
+            "text": text,
+            "attachments": list(self.attachments),
+            "data": data,
+            "logs": []
         }
 
     def remember_recent(self, text: str) -> None:
@@ -452,11 +454,11 @@ class Monkey(object):
 
     def reset_guard_window(self) -> None:
         """重置前台守护宽限窗口。"""
-        now_ms   = int(time.time() * 1000)
+        now_ms = int(time.time() * 1000)
         grace_ms = int(float(self.config.get("guard_startup_grace_s") or 0.0) * 1000)
 
-        self.guard_miss_count     = 0
-        self.guard_last_miss_ms   = None
+        self.guard_miss_count = 0
+        self.guard_last_miss_ms = None
         self.guard_grace_until_ms = now_ms + grace_ms
 
     def handle_monkey_output(self, text: str) -> None:
@@ -500,14 +502,14 @@ class Monkey(object):
         focus: typing.Optional[dict[str, typing.Any]] = None
     ) -> None:
         """标记前台检查通过。"""
-        now_ms  = int(time.time() * 1000)
+        now_ms = int(time.time() * 1000)
         package = str(self.config.get("package") or "").strip()
 
         if focus:
             self.guard_last_focus = {
-                "package"  : focus.get("package"),
-                "activity" : focus.get("activity"),
-                "raw"      : focus.get("raw", ""),
+                "package": focus.get("package"),
+                "activity": focus.get("activity"),
+                "raw": focus.get("raw", ""),
             }
         elif not self.guard_last_focus.get("package"):
             self.guard_last_focus = {"package": package, "activity": None, "raw": ""}
@@ -515,7 +517,7 @@ class Monkey(object):
 
         self.guard_miss_count = 0
         self.guard_last_ok_ms = now_ms
-        self.guard_armed      = True
+        self.guard_armed = True
 
         self.reset_guard_window()
 
@@ -696,10 +698,10 @@ class Monkey(object):
 
     async def guard_foreground(self) -> None:
         """按配置检查目标应用是否保持前台。"""
-        package   = str(self.config.get("package") or "").strip()
-        interval  = max(0.2, float(self.config.get("guard_interval_s") or 1.0))
+        package = str(self.config.get("package") or "").strip()
+        interval = max(0.2, float(self.config.get("guard_interval_s") or 1.0))
         threshold = max(1, int(self.config.get("guard_miss_threshold") or 1))
-        action    = str(self.config.get("guard_action") or "observe").strip() or "observe"
+        action = str(self.config.get("guard_action") or "observe").strip() or "observe"
 
         while not self.finalized:
             await asyncio.sleep(interval)
@@ -713,12 +715,12 @@ class Monkey(object):
                 continue
 
             self.guard_last_focus = {
-                "package"  : focus.get("package"),
-                "activity" : focus.get("activity"),
-                "raw"      : focus.get("raw", "")
+                "package": focus.get("package"),
+                "activity": focus.get("activity"),
+                "raw": focus.get("raw", "")
             }
 
-            now_ms          = int(time.time() * 1000)
+            now_ms = int(time.time() * 1000)
             current_package = self.guard_last_focus.get("package")
 
             if current_package == package:
@@ -825,8 +827,8 @@ class Monkey(object):
         result_data = dict(result_pack.get("data") or {})
 
         result = {
-            "ok"     : bool(result_pack.get("ok")),
-            "reason" : result_data.get("reason") or "unknown"
+            "ok": bool(result_pack.get("ok")),
+            "reason": result_data.get("reason") or "unknown"
         }
         self.tail.append(
             f"[remote.stop] ok={bool(result.get('ok'))} reason={result.get('reason') or 'unknown'}"
@@ -841,16 +843,16 @@ class Monkey(object):
             return None
         try:
             out_dir = mk_out_dir(saved_root, engine="perf", tool="monkey_logcat")
-            result  = await self.device.file_logcat_dump(level="W", saved=str(out_dir))
-            data    = dict(result.get("data") or {})
+            result = await self.device.file_logcat_dump(level="W", saved=str(out_dir))
+            data = dict(result.get("data") or {})
 
             saved_path = str(data.get("saved") or "").strip()
             if not saved_path:
                 return None
 
-            self.logcat_saved   = saved_path
+            self.logcat_saved = saved_path
             self.logcat_summary = int(data.get("summary") or 0)
-            self.logcat_count   = int(data.get("count") or 0)
+            self.logcat_count = int(data.get("count") or 0)
 
             self.attachments.append(
                 Attachment(
@@ -891,15 +893,15 @@ class Monkey(object):
         """启动一个 monkey 事件分段。"""
         self.segment_index += 1
 
-        self.segment_target_events   = events
+        self.segment_target_events = events
         self.segment_observed_events = 0
         self.segment_reported_events = 0
-        self.segment_start_done      = self.events_done
-        self.segment_stop_requested  = False
+        self.segment_start_done = self.events_done
+        self.segment_stop_requested = False
 
         self.reset_guard_window()
 
-        self.cmd_monkey  = self.build_monkey_cmd(events)
+        self.cmd_monkey = self.build_monkey_cmd(events)
         self.proc_monkey = await Flux.cmd_link(self.cmd_monkey)
         self.task_monkey = asyncio.create_task(self.reader(self.proc_monkey, "monkey"))
 
@@ -934,7 +936,7 @@ class Monkey(object):
 
                 consumed = self.segment_consumed_events(rc)
 
-                self.events_done      = min(total_events, self.events_done + consumed)
+                self.events_done = min(total_events, self.events_done + consumed)
                 self.events_remaining = max(0, total_events - self.events_done)
 
                 tail = (
@@ -1031,8 +1033,8 @@ class Monkey(object):
             return await self.status(query_reason="already_finished")
 
         self.stop_requested = True
-        self.result_reason  = self.result_reason or "stop_requested"
-        self.status_text    = "stopping"
+        self.result_reason = self.result_reason or "stop_requested"
+        self.status_text = "stopping"
 
         await self.patch_session()
         await self.shutdown_proc(self.proc_monkey, term_timeout=2.0, kill_timeout=3.0)

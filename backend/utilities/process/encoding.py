@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import locale
 import os
 import sys
-import locale
 import typing
+
 from backend.utilities import const
 
 
@@ -36,7 +37,7 @@ def process_output_encodings() -> list[str]:
         candidates.extend(["mbcs", "oem", "cp936", "gbk"])
 
     encodings: list[str] = []
-    seen: set[str]       = set()
+    seen: set[str] = set()
 
     for item in candidates:
         encoding = str(item or "").strip()

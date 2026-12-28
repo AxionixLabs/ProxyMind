@@ -1,20 +1,22 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import time
-import email
-import base64
-import typing
 import asyncio
-import imaplib
+import base64
 import contextlib
-from loguru import logger
+import email
+import imaplib
+import time
+import typing
 from email import policy
+
+from loguru import logger
+
 from backend.mcp_hub.hub_nexus.infra.core import ClockService
-from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
-from backend.utilities.trace import summarize_args
+from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.utilities import const
+from backend.utilities.trace import summarize_args
 
 
 class ImapExecutor(object):
@@ -173,18 +175,18 @@ class ImapExecutor(object):
                     payload = part.get_payload(decode=True)
                     _attachments.append(
                         {
-                            "filename"            : filename,
-                            "content_type"        : content_type,
-                            "content_disposition" : disposition or None,
-                            "size"                : _part_size(part),
-                            "base64"              : (
+                            "filename": filename,
+                            "content_type": content_type,
+                            "content_disposition": disposition or None,
+                            "size": _part_size(part),
+                            "base64": (
                                 base64.b64encode(payload).decode("ascii")
                                 if isinstance(payload, bytes)
-                                and payload
-                                and (
-                                    content_type.startswith("image/")
-                                    or content_type.startswith("video/")
-                                )
+                                   and payload
+                                   and (
+                                       content_type.startswith("image/")
+                                       or content_type.startswith("video/")
+                                   )
                                 else None
                             )
                         }
@@ -205,17 +207,17 @@ class ImapExecutor(object):
                         text_parts.append(content)
 
             return {
-                "subject"      : msg.get("Subject"),
-                "from"         : msg.get("From"),
-                "to"           : msg.get("To"),
-                "cc"           : msg.get("Cc"),
-                "bcc"          : msg.get("Bcc"),
-                "date"         : msg.get("Date"),
-                "message_id"   : msg.get("Message-ID"),
-                "content_type" : msg.get_content_type() if hasattr(msg, "get_content_type") else None,
-                "text"         : "\n\n".join(item for item in text_parts if item).strip() or None,
-                "html"         : "\n\n".join(item for item in html_parts if item).strip() or None,
-                "attachments"  : _attachments
+                "subject": msg.get("Subject"),
+                "from": msg.get("From"),
+                "to": msg.get("To"),
+                "cc": msg.get("Cc"),
+                "bcc": msg.get("Bcc"),
+                "date": msg.get("Date"),
+                "message_id": msg.get("Message-ID"),
+                "content_type": msg.get_content_type() if hasattr(msg, "get_content_type") else None,
+                "text": "\n\n".join(item for item in text_parts if item).strip() or None,
+                "html": "\n\n".join(item for item in html_parts if item).strip() or None,
+                "attachments": _attachments
             }
 
         def _normalize_fetch_items(fetch_data: typing.Any) -> list[typing.Any]:

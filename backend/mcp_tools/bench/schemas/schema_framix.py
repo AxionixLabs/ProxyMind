@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 VideoListArg = typing.Annotated[
@@ -31,7 +32,6 @@ TitleArg = typing.Annotated[
     str,
     Field(description="本次分析任务标题，用于报告展示。"),
 ]
-
 
 if __name__ == '__main__':
     pass

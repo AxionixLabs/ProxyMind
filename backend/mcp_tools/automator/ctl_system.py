@@ -3,8 +3,8 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import DeviceManage
-from backend.utilities.tool_result import build_tool_result
 from backend.mcp_tools.automator.schemas.schema_system import (
     RebootModeArg,
     ToggleArg,
@@ -14,10 +14,10 @@ from backend.mcp_tools.automator.schemas.schema_system import (
 from backend.mcp_tools.shared import SerialArg
 from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import AppContext
+from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "展开系统通知栏。"
@@ -30,7 +30,6 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
     async def open_notification(
         serial: SerialArg = None
     ) -> CallToolResult:
-
         device = await manage.resolve_fresh(serial)
         raw = await device.open_notification()
 
@@ -48,7 +47,6 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
     async def open_quick_settings(
         serial: SerialArg = None
     ) -> CallToolResult:
-
         device = await manage.resolve_fresh(serial)
         raw = await device.open_quick_settings()
 
@@ -69,11 +67,10 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         wait_timeout: WaitTimeoutArg = 120.0,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "mode"         : mode,
-            "wait"         : wait,
-            "wait_timeout" : wait_timeout
+            "mode": mode,
+            "wait": wait,
+            "wait_timeout": wait_timeout
         }
 
         device = await manage.resolve_fresh(serial)
@@ -93,7 +90,6 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
     async def swipe_unlock(
         serial: SerialArg = None
     ) -> CallToolResult:
-
         device = await manage.resolve_fresh(serial)
         raw = await device.swipe_unlock()
 
@@ -112,9 +108,8 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         on: ToggleArg,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "on" : on
+            "on": on
         }
 
         device = await manage.resolve_fresh(serial)

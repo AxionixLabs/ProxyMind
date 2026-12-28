@@ -3,16 +3,16 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import DeviceManage
-from backend.utilities.tool_result import build_tool_result
 from backend.mcp_tools.automator.schemas.schema_keyevent import LongPressArg
 from backend.mcp_tools.shared import SerialArg
 from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import AppContext
+from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "发送 HOME 键事件（keycode=3）。"
@@ -26,9 +26,8 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         longpress: LongPressArg = False,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "longpress" : longpress
+            "longpress": longpress
         }
 
         device = await manage.resolve_fresh(serial)
@@ -49,9 +48,8 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         longpress: LongPressArg = False,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "longpress" : longpress
+            "longpress": longpress
         }
 
         device = await manage.resolve_fresh(serial)

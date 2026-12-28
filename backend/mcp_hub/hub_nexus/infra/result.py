@@ -2,7 +2,9 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from loguru import logger
+
 from backend.mcp_hub.hub_nexus.check import CheckService
 from backend.mcp_hub.hub_nexus.infra.media import MediaService
 from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
@@ -64,11 +66,11 @@ class ExecutorResultService(object):
             extra_data=extra_data
         )
 
-        checked        = CheckService.finalize_pack(pack, extract=extract, asserts=asserts)
-        data           = checked.get("data") or {}
+        checked = CheckService.finalize_pack(pack, extract=extract, asserts=asserts)
+        data = checked.get("data") or {}
         request_target = summarize_request_target(data.get("request"))
-        failure        = summarize_result_failure(data)
-        level          = logger.debug if bool(checked.get("ok")) else logger.warning
+        failure = summarize_result_failure(data)
+        level = logger.debug if bool(checked.get("ok")) else logger.warning
 
         level(
             f"result finalize ok={checked.get('ok')} target={request_target} "

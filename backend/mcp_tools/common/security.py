@@ -3,6 +3,7 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_nexus import SecurityService
 from backend.mcp_tools.common.schemas.schema_security import (
     OutputKeyArg,
@@ -63,7 +64,6 @@ from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, ctx: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "计算摘要或 HMAC。"
@@ -81,12 +81,12 @@ def bind(mcp: FastMCP, ctx: AppContext) -> None:
         out_mode: DigestOutModeArg = "hex"
     ) -> CallToolResult:
         args = {
-            "kind"        : kind,
-            "output"      : output,
-            "input_value" : input_value,
-            "secret"      : secret,
-            "encoding"    : encoding,
-            "out_mode"    : out_mode
+            "kind": kind,
+            "output": output,
+            "input_value": input_value,
+            "secret": secret,
+            "encoding": encoding,
+            "out_mode": out_mode
         }
         raw = SecurityService.digest(**args)
         return build_tool_result(tool="security_digest", args=args, raw=raw, target="security")
@@ -111,15 +111,15 @@ def bind(mcp: FastMCP, ctx: AppContext) -> None:
         complete: JwtCompleteArg = False
     ) -> CallToolResult:
         args = {
-            "kind"           : kind,
-            "output"         : output,
-            "payload"        : payload,
-            "secret"         : secret,
-            "token"          : token,
-            "headers"        : headers,
-            "options"        : options,
-            "return_payload" : return_payload,
-            "complete"       : complete
+            "kind": kind,
+            "output": output,
+            "payload": payload,
+            "secret": secret,
+            "token": token,
+            "headers": headers,
+            "options": options,
+            "return_payload": return_payload,
+            "complete": complete
         }
         raw = SecurityService.jwt_hs(**args)
         return build_tool_result(tool="security_jwt", args=args, raw=raw, target="security")
@@ -144,15 +144,15 @@ def bind(mcp: FastMCP, ctx: AppContext) -> None:
         return_payload: ReturnPayloadArg = True
     ) -> CallToolResult:
         args = {
-            "kind"           : kind,
-            "output"         : output,
-            "payload"        : payload,
-            "token"          : token,
-            "private_key"    : private_key,
-            "public_key"     : public_key,
-            "headers"        : headers,
-            "options"        : options,
-            "return_payload" : return_payload
+            "kind": kind,
+            "output": output,
+            "payload": payload,
+            "token": token,
+            "private_key": private_key,
+            "public_key": public_key,
+            "headers": headers,
+            "options": options,
+            "return_payload": return_payload
         }
         raw = SecurityService.jwt_asymmetric(**args)
         return build_tool_result(tool="security_jwt_rs", args=args, raw=raw, target="security")
@@ -187,25 +187,25 @@ def bind(mcp: FastMCP, ctx: AppContext) -> None:
         salt_length: SaltLengthArg = "max"
     ) -> CallToolResult:
         args = {
-            "kind"              : kind,
-            "output"            : output,
-            "input_value"       : input_value,
-            "private_key"       : private_key,
-            "public_key"        : public_key,
-            "signature"         : signature,
-            "ciphertext"        : ciphertext,
-            "encoding"          : encoding,
-            "out_mode"          : out_mode,
-            "signature_format"  : signature_format,
-            "ciphertext_format" : ciphertext_format,
-            "encrypt_padding"   : encrypt_padding,
-            "decrypt_padding"   : decrypt_padding,
-            "sign_padding"      : sign_padding,
-            "verify_padding"    : verify_padding,
-            "algorithm"         : algorithm,
-            "mgf_algorithm"     : mgf_algorithm,
-            "label"             : label,
-            "salt_length"       : salt_length
+            "kind": kind,
+            "output": output,
+            "input_value": input_value,
+            "private_key": private_key,
+            "public_key": public_key,
+            "signature": signature,
+            "ciphertext": ciphertext,
+            "encoding": encoding,
+            "out_mode": out_mode,
+            "signature_format": signature_format,
+            "ciphertext_format": ciphertext_format,
+            "encrypt_padding": encrypt_padding,
+            "decrypt_padding": decrypt_padding,
+            "sign_padding": sign_padding,
+            "verify_padding": verify_padding,
+            "algorithm": algorithm,
+            "mgf_algorithm": mgf_algorithm,
+            "label": label,
+            "salt_length": salt_length
         }
         raw = SecurityService.crypto(**args)
         return build_tool_result(tool="security_crypto", args=args, raw=raw, target="security")
@@ -239,24 +239,24 @@ def bind(mcp: FastMCP, ctx: AppContext) -> None:
         padding_mode: PaddingModeArg = "pkcs7"
     ) -> CallToolResult:
         args = {
-            "kind"          : kind,
-            "output"        : output,
-            "input_value"   : input_value,
-            "key"           : key,
-            "iv"            : iv,
-            "nonce"         : nonce,
-            "aad"           : aad,
-            "tag"           : tag,
-            "mode"          : mode,
-            "key_format"    : key_format,
-            "input_format"  : input_format,
-            "iv_format"     : iv_format,
-            "nonce_format"  : nonce_format,
-            "aad_format"    : aad_format,
-            "tag_format"    : tag_format,
-            "out_mode"      : out_mode,
-            "encoding"      : encoding,
-            "padding_mode"  : padding_mode
+            "kind": kind,
+            "output": output,
+            "input_value": input_value,
+            "key": key,
+            "iv": iv,
+            "nonce": nonce,
+            "aad": aad,
+            "tag": tag,
+            "mode": mode,
+            "key_format": key_format,
+            "input_format": input_format,
+            "iv_format": iv_format,
+            "nonce_format": nonce_format,
+            "aad_format": aad_format,
+            "tag_format": tag_format,
+            "out_mode": out_mode,
+            "encoding": encoding,
+            "padding_mode": padding_mode
         }
         raw = SecurityService.aes(**args)
         return build_tool_result(tool="security_aes", args=args, raw=raw, target="security")
@@ -284,18 +284,18 @@ def bind(mcp: FastMCP, ctx: AppContext) -> None:
         ignore_keys: IgnoreKeysArg = None
     ) -> CallToolResult:
         args = {
-            "kind"         : kind,
-            "output"       : output,
-            "data"         : data,
-            "items"        : items,
-            "secret"       : secret,
-            "prefix"       : prefix,
-            "suffix"       : suffix,
-            "pair_sep"     : pair_sep,
-            "kv_sep"       : kv_sep,
-            "sort_keys"    : sort_keys,
-            "ignore_empty" : ignore_empty,
-            "ignore_keys"  : ignore_keys
+            "kind": kind,
+            "output": output,
+            "data": data,
+            "items": items,
+            "secret": secret,
+            "prefix": prefix,
+            "suffix": suffix,
+            "pair_sep": pair_sep,
+            "kv_sep": kv_sep,
+            "sort_keys": sort_keys,
+            "ignore_empty": ignore_empty,
+            "ignore_keys": ignore_keys
         }
         raw = SecurityService.sign_text(**args)
         return build_tool_result(tool="security_sign_text", args=args, raw=raw, target="security")
@@ -322,17 +322,17 @@ def bind(mcp: FastMCP, ctx: AppContext) -> None:
         include_content_type: IncludeContentTypeArg = False
     ) -> CallToolResult:
         args = {
-            "kind"                 : kind,
-            "output"               : output,
-            "fields"               : fields,
-            "files"                : files,
-            "pair_sep"             : pair_sep,
-            "kv_sep"               : kv_sep,
-            "sort_keys"            : sort_keys,
-            "ignore_empty"         : ignore_empty,
-            "ignore_keys"          : ignore_keys,
-            "use_filename_only"    : use_filename_only,
-            "include_content_type" : include_content_type
+            "kind": kind,
+            "output": output,
+            "fields": fields,
+            "files": files,
+            "pair_sep": pair_sep,
+            "kv_sep": kv_sep,
+            "sort_keys": sort_keys,
+            "ignore_empty": ignore_empty,
+            "ignore_keys": ignore_keys,
+            "use_filename_only": use_filename_only,
+            "include_content_type": include_content_type
         }
         raw = SecurityService.multipart_sign(**args)
         return build_tool_result(tool="security_multipart_sign", args=args, raw=raw, target="security")

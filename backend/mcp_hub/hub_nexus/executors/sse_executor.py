@@ -2,15 +2,17 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import time
-import httpx
 import typing
+
+import httpx
 from loguru import logger
-from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
-from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
+
 from backend.mcp_hub.hub_nexus.infra.core import (
     ClockService, UrlService
 )
 from backend.mcp_hub.hub_nexus.infra.file_payload import FilePayloadService
+from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
+from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.mcp_hub.hub_nexus.infra.sse_parser import SseParser
 from backend.utilities.trace import summarize_args
 
@@ -40,8 +42,8 @@ class SseExecutor(object):
         step_artifact_dir: typing.Optional[str] = None
     ) -> dict[str, typing.Any]:
         """执行单次 SSE 请求，并把事件流整理成统一结果。"""
-        method  = (method or "GET").upper()
-        url     = UrlService.join(base_url, url)
+        method = (method or "GET").upper()
+        url = UrlService.join(base_url, url)
         headers = dict(headers or {})
 
         t0 = time.perf_counter()
@@ -98,10 +100,10 @@ class SseExecutor(object):
                         data=form,
                         files=files_payload
                     ) as resp:
-                        status       = resp.status_code
+                        status = resp.status_code
                         resp_headers = dict(resp.headers)
-                        resp_ct      = str(resp.headers.get("content-type") or "")
-                        elapsed_ms   = ClockService.ms_since(t0)
+                        resp_ct = str(resp.headers.get("content-type") or "")
+                        elapsed_ms = ClockService.ms_since(t0)
 
                         if status != 200:
                             logger.warning(

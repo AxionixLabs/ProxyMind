@@ -3,16 +3,18 @@
 
 import json
 import time
-import httpx
 import typing
+
+import httpx
 from loguru import logger
-from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
-from backend.mcp_hub.hub_nexus.infra.media import MediaService
-from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
+
 from backend.mcp_hub.hub_nexus.infra.core import (
     ClockService, UrlService
 )
 from backend.mcp_hub.hub_nexus.infra.file_payload import FilePayloadService
+from backend.mcp_hub.hub_nexus.infra.media import MediaService
+from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
+from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.utilities.trace import summarize_args
 
 
@@ -38,8 +40,8 @@ class HttpExecutor(object):
         step_artifact_dir: typing.Optional[str] = None
     ) -> dict[str, typing.Any]:
         """执行单次 HTTP 请求，并返回统一格式的执行结果。"""
-        method  = (method or "GET").upper()
-        url     = UrlService.join(base_url, url)
+        method = (method or "GET").upper()
+        url = UrlService.join(base_url, url)
         headers = dict(headers or {})
 
         t0 = time.perf_counter()

@@ -3,8 +3,8 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import Requires
-from backend.middlewares.mid_task import task_middleware
 from backend.mcp_tools.bench.schemas.schema_memrix import (
     FocusArg,
     ImplyArg,
@@ -14,6 +14,7 @@ from backend.mcp_tools.bench.schemas.schema_memrix import (
     ReportSceneArg,
     LayerArg
 )
+from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import (
     AppContext, Idle
 )
@@ -21,7 +22,6 @@ from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "启动一次 Memrix 内存采样任务。"
@@ -43,10 +43,10 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
         await Requires.connect_memrix()
 
         args = {
-            "focus" : focus,
-            "scene" : scene,
-            "imply" : imply,
-            "title" : title
+            "focus": focus,
+            "scene": scene,
+            "imply": imply,
+            "title": title
         }
 
         await idle.session_begin(
@@ -104,10 +104,10 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
         await Requires.connect_memrix()
 
         args = {
-            "focus" : focus,
-            "scene" : scene,
-            "imply" : imply,
-            "title" : title
+            "focus": focus,
+            "scene": scene,
+            "imply": imply,
+            "title": title
         }
 
         await idle.session_begin(
@@ -183,8 +183,8 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
         await Requires.connect_memrix()
 
         args = {
-            "scene" : scene,
-            "layer" : layer
+            "scene": scene,
+            "layer": layer
         }
 
         job_id = await idle.job_begin(f"{ctx.memrix.agent_id}.mx_mem_reporter", args=args)
@@ -211,7 +211,7 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
         await Requires.connect_memrix()
 
         args = {
-            "scene" : scene
+            "scene": scene
         }
 
         job_id = await idle.job_begin(f"{ctx.memrix.agent_id}.mx_gfx_reporter", args=args)

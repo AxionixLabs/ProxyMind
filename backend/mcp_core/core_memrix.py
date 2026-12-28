@@ -1,24 +1,26 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import asyncio
 import re
 import socket
 import typing
-import asyncio
 from collections import deque
+
 from loguru import logger
+
 from backend.mcp_core.core_buffer import (
     LineBuffer,
     GateMachine,
     MX_SPEC
 )
+from backend.utilities import const
 from backend.utilities.process import (
     Flux,
     port_listen,
     spawn_env
 )
 from backend.utilities.validation import marked
-from backend.utilities import const
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -51,7 +53,7 @@ class Memrix(object):
 
             self.is_start: typing.Optional[asyncio.Event] = None
             self.out_fail: typing.Optional[asyncio.Event] = None
-            self.out_ring: typing.Optional[deque[str]]    = None
+            self.out_ring: typing.Optional[deque[str]] = None
 
             self.lb_stdout: LineBuffer = LineBuffer()
             self.lb_stderr: LineBuffer = LineBuffer()
@@ -177,12 +179,12 @@ class Memrix(object):
             if self.is_start.is_set():
                 logger.info(f"[{self.prefix}] engine startup ok pid={self.__transports.pid}")
                 return {
-                    "ok"          : True,
-                    "text"        : f"{self.agent_id.capitalize()} started.",
-                    "attachments" : [],
+                    "ok": True,
+                    "text": f"{self.agent_id.capitalize()} started.",
+                    "attachments": [],
                     "data": {
-                        "events" : self.tool_events.get(self.agent_id, {}),
-                        "token"  : self.token
+                        "events": self.tool_events.get(self.agent_id, {}),
+                        "token": self.token
                     },
                     "logs": []
                 }
@@ -198,13 +200,13 @@ class Memrix(object):
                     f"rc={self.__transports.returncode} recent_logs={list(self.out_ring)}"
                 )
                 return {
-                    "ok"          : False,
-                    "text"        : f"{self.agent_id.capitalize()} failed to start: process exited early.",
-                    "attachments" : [],
+                    "ok": False,
+                    "text": f"{self.agent_id.capitalize()} failed to start: process exited early.",
+                    "attachments": [],
                     "data": {
-                        "result"     : "\n".join(map(str, list(self.out_ring))),
-                        "events"     : self.tool_events.get(self.agent_id, {}),
-                        "returncode" : self.__transports.returncode
+                        "result": "\n".join(map(str, list(self.out_ring))),
+                        "events": self.tool_events.get(self.agent_id, {}),
+                        "returncode": self.__transports.returncode
                     },
                     "logs": []
                 }
@@ -216,12 +218,12 @@ class Memrix(object):
         )
 
         return {
-            "ok"          : False,
-            "text"        : f"{self.agent_id.capitalize()} startup timed out.",
-            "attachments" : [],
+            "ok": False,
+            "text": f"{self.agent_id.capitalize()} startup timed out.",
+            "attachments": [],
             "data": {
-                "result" : "\n".join(map(str, list(self.out_ring))),
-                "events" : self.tool_events.get(self.agent_id, {})
+                "result": "\n".join(map(str, list(self.out_ring))),
+                "events": self.tool_events.get(self.agent_id, {})
             },
             "logs": []
         }
@@ -270,8 +272,8 @@ class Memrix(object):
             logger.error(f"Port {self.port} is liveness.")
             raise marked.port_busy(self.port, "liveness", host=self.host)
 
-        scene        = scene.strip()
-        style_name   = style.removeprefix("--")
+        scene = scene.strip()
+        style_name = style.removeprefix("--")
         report_scene = f"{scene}_{style_name.capitalize()}"
 
         cmd = [style, "--scene", scene, "--focus", focus]
@@ -290,11 +292,11 @@ class Memrix(object):
         cur_token = token or self.token
         if not cur_token:
             return {
-                "ok"          : False,
-                "text"        : f"{self.agent_id.capitalize()} cannot stop: token is empty.",
-                "attachments" : [],
+                "ok": False,
+                "text": f"{self.agent_id.capitalize()} cannot stop: token is empty.",
+                "attachments": [],
                 "data": {
-                    "events" : self.tool_events.get(self.agent_id, {})
+                    "events": self.tool_events.get(self.agent_id, {})
                 },
                 "logs": []
             }
@@ -308,11 +310,11 @@ class Memrix(object):
         await self.__transports.wait()
 
         return {
-            "ok"          : True,
-            "text"        : f"{self.agent_id.capitalize()} stopped.",
-            "attachments" : [],
+            "ok": True,
+            "text": f"{self.agent_id.capitalize()} stopped.",
+            "attachments": [],
             "data": {
-                "events" : self.tool_events.get(self.agent_id, {})
+                "events": self.tool_events.get(self.agent_id, {})
             },
             "logs": []
         }
@@ -330,13 +332,13 @@ class Memrix(object):
         await self.__transports.wait()
 
         return {
-            "ok"          : True,
-            "text"        : f"{self.agent_id.capitalize()} report completed.",
-            "attachments" : [],
+            "ok": True,
+            "text": f"{self.agent_id.capitalize()} report completed.",
+            "attachments": [],
             "data": {
-                "begin"  : begin.get("data", {}),
-                "events" : self.tool_events.get(self.agent_id, {}),
-                "scene"  : scene
+                "begin": begin.get("data", {}),
+                "events": self.tool_events.get(self.agent_id, {}),
+                "scene": scene
             },
             "logs": []
         }
@@ -352,13 +354,13 @@ class Memrix(object):
         await self.__transports.wait()
 
         return {
-            "ok"          : True,
-            "text"        : f"{self.agent_id.capitalize()} report completed.",
-            "attachments" : [],
+            "ok": True,
+            "text": f"{self.agent_id.capitalize()} report completed.",
+            "attachments": [],
             "data": {
-                "begin"  : begin.get("data", {}),
-                "events" : self.tool_events.get(self.agent_id, {}),
-                "scene"  : scene
+                "begin": begin.get("data", {}),
+                "events": self.tool_events.get(self.agent_id, {}),
+                "scene": scene
             },
             "logs": []
         }

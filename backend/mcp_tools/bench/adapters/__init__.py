@@ -17,6 +17,5 @@ __all__ = [
     "generic_batch_args_payload"
 ]
 
-
 if __name__ == '__main__':
     pass

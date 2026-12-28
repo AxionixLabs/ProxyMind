@@ -2,8 +2,9 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 from fastapi.responses import Response
-from backend.utilities.paths import resource_path
+
 from backend.utilities import const
+from backend.utilities.paths import resource_path
 
 
 def render_page(name: str) -> Response:

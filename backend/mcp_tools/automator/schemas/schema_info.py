@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 ScreenshotLocalArg = typing.Annotated[
@@ -20,7 +21,6 @@ PackageScopeArg = typing.Annotated[
     typing.Literal["user", "system", "all"],
     Field(description="包名查询范围，可选用户应用、系统应用或全部应用。")
 ]
-
 
 if __name__ == '__main__':
     pass

@@ -5,6 +5,7 @@ import typing
 from dataclasses import (
     dataclass, field
 )
+
 from mcp.types import (
     CallToolResult, TextContent
 )
@@ -22,11 +23,11 @@ class ToolOutput(object):
     def to_dict(self) -> dict[str, typing.Any]:
         """转换为可序列化字典。"""
         return {
-            "ok"          : self.ok,
-            "text"        : self.text,
-            "attachments" : self.attachments,
-            "data"        : self.data,
-            "logs"        : self.logs
+            "ok": self.ok,
+            "text": self.text,
+            "attachments": self.attachments,
+            "data": self.data,
+            "logs": self.logs
         }
 
 
@@ -65,12 +66,12 @@ def build_tool_result(
     text = output.text or str(data or "")
     result_text = f"{prefix} ok={output.ok} {text}"
     structured: dict[str, typing.Any] | None = {
-        "ok"          : output.ok,
-        "tool"        : tool,
-        "args"        : args or {},
-        "text"        : result_text,
-        "attachments" : output.attachments,
-        "data"        : data
+        "ok": output.ok,
+        "tool": tool,
+        "args": args or {},
+        "text": result_text,
+        "attachments": output.attachments,
+        "data": data
     }
     if target is not None:
         structured["target"] = target

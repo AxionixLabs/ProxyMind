@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -9,6 +10,7 @@ from pydantic import (
     StrictBool,
     StrictInt
 )
+
 from backend.models.model_nexus import NexusKind
 
 
@@ -493,7 +495,6 @@ NexusFailFastArg = typing.Annotated[
         description="批量执行时遇到首个失败是否立即停止剩余请求。"
     )
 ]
-
 
 if __name__ == '__main__':
     pass

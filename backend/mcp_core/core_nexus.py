@@ -2,14 +2,16 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from loguru import logger
+
+from backend.mcp_hub.hub_nexus import InspectionService
+from backend.mcp_hub.hub_nexus import MemoryRunRepository
+from backend.mcp_hub.hub_nexus import MissionService
+from backend.mcp_hub.hub_nexus import NexusExecutorRegistry
 from backend.models.model_nexus import (
     NexusKind, NexusRequest, NexusBatchRequest
 )
-from backend.mcp_hub.hub_nexus import InspectionService
-from backend.mcp_hub.hub_nexus import MissionService
-from backend.mcp_hub.hub_nexus import NexusExecutorRegistry
-from backend.mcp_hub.hub_nexus import MemoryRunRepository
 from backend.utilities.trace import summarize_args
 
 

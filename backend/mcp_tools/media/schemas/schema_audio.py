@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 AudioFileArg = typing.Annotated[
@@ -12,7 +13,6 @@ VolumeArg = typing.Annotated[
     float,
     Field(description="播放音量倍率，`1.0` 表示原始音量。")
 ]
-
 
 if __name__ == '__main__':
     pass

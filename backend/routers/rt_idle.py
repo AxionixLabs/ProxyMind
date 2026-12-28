@@ -2,10 +2,12 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import json
+
 from fastapi import (
     APIRouter, Request
 )
 from fastapi.responses import Response
+
 from backend.utilities import const
 from .page import render_page
 
@@ -28,9 +30,9 @@ async def api_idle_page() -> Response:
         page.body,
         media_type="text/html; charset=utf-8",
         headers={
-            "Cache-Control" : "no-store, no-cache, must-revalidate, max-age=0",
-            "Pragma"        : "no-cache",
-            "Expires"       : "0"
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0"
         }
     )
 
@@ -84,12 +86,12 @@ async def api_keepalive(request: Request) -> dict:
     data = await request.app.state.idle.snapshot()
 
     return {
-        "ok"            : True,
-        "service"       : f"{const.APP_NAME} keepalive",
-        "ttl_sec"       : data.get("ttl_sec"),
-        "idle_sec"      : data.get("idle_sec"),
-        "keepalive_sec" : const.KEEPALIVE_SEC,
-        "active_total"  : data.get("active_total")
+        "ok": True,
+        "service": f"{const.APP_NAME} keepalive",
+        "ttl_sec": data.get("ttl_sec"),
+        "idle_sec": data.get("idle_sec"),
+        "keepalive_sec": const.KEEPALIVE_SEC,
+        "active_total": data.get("active_total")
     }
 
 

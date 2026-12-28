@@ -3,11 +3,12 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
-from backend.middlewares.mid_task import task_middleware
+
 from backend.mcp_tools.media.schemas.schema_audio import (
     AudioFileArg,
     VolumeArg
 )
+from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import (
     AppContext, Idle
 )
@@ -15,7 +16,6 @@ from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "在当前运行环境本机播放一个音频文件。"
@@ -31,8 +31,8 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "audio_file" : audio_file,
-            "volume"     : volume
+            "audio_file": audio_file,
+            "volume": volume
         }
 
         job_id = await idle.job_begin(f"{ctx.player.agent_id}.audio_play", args=args)

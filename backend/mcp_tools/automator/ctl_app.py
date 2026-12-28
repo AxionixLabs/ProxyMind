@@ -3,22 +3,22 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import DeviceManage
 from backend.mcp_tools.automator.schemas.schema_app import (
     ActivityArg,
     UrlArg
 )
-from backend.utilities.tool_result import build_tool_result
 from backend.mcp_tools.shared import (
     PackageArg,
     SerialArg
 )
 from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import AppContext
+from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "向目标设备发送一次 deep link 启动请求。"
@@ -32,9 +32,8 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         url: UrlArg,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "url" : url
+            "url": url
         }
 
         device = await manage.resolve_fresh(serial)
@@ -57,10 +56,9 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         activity: ActivityArg = None,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "package"  : package,
-            "activity" : activity
+            "package": package,
+            "activity": activity
         }
 
         device = await manage.resolve_fresh(serial)
@@ -81,9 +79,8 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         package: PackageArg,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "package" : package
+            "package": package
         }
 
         device = await manage.resolve_fresh(serial)
@@ -104,9 +101,8 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         package: PackageArg,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "package" : package
+            "package": package
         }
 
         device = await manage.resolve_fresh(serial)

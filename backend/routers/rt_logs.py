@@ -3,6 +3,7 @@
 
 from fastapi import APIRouter
 from fastapi.responses import Response
+
 from backend.utilities.storage.logs import read_log_lines
 from .page import render_page
 
@@ -45,8 +46,8 @@ async def api_logs() -> dict:
         }
     """
     return {
-        "ok"   : True,
-        "data" : read_log_lines(max_lines=500)
+        "ok": True,
+        "data": read_log_lines(max_lines=500)
     }
 
 

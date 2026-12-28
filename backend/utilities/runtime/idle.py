@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import os
-import time
-import uuid
-import signal
-import typing
 import asyncio
-import inspect
 import contextlib
+import inspect
+import os
+import signal
+import time
+import typing
+import uuid
+
 from loguru import logger
+
 from backend.utilities.trace import summarize_args
 
 
@@ -21,9 +23,9 @@ class Idle(object):
         *,
         ttl_sec: float = 300.0,
         snapshot_provider: typing.Callable[
-            [],
-            typing.Awaitable[dict[str, typing.Any]] | dict[str, typing.Any]
-        ] | None = None
+                               [],
+                               typing.Awaitable[dict[str, typing.Any]] | dict[str, typing.Any]
+                           ] | None = None
     ):
         """初始化空闲管理器及统一运行态注册表。"""
         self.agent_id = "idle"
@@ -54,12 +56,12 @@ class Idle(object):
     ) -> dict[str, typing.Any]:
         """构造统一的运行态元数据结构。"""
         return {
-            "kind"   : run_kind,
-            "id"     : str(run_id),
-            "name"   : str(name),
-            "args"   : dict(args or {}),
-            "ts"     : time.monotonic(),
-            "handle" : handle
+            "kind": run_kind,
+            "id": str(run_id),
+            "name": str(name),
+            "args": dict(args or {}),
+            "ts": time.monotonic(),
+            "handle": handle
         }
 
     async def session_begin(
@@ -205,20 +207,20 @@ class Idle(object):
                 if meta.get("kind") == "job":
                     jobs.append(
                         {
-                            "id"      : meta.get("id", run_key),
-                            "name"    : meta.get("name"),
-                            "args"    : meta.get("args"),
-                            "age_sec" : age_sec
+                            "id": meta.get("id", run_key),
+                            "name": meta.get("name"),
+                            "args": meta.get("args"),
+                            "age_sec": age_sec
                         }
                     )
                     continue
 
                 if meta.get("kind") == "session":
                     sessions[run_key] = {
-                        "job_id"  : meta.get("id", run_key),
-                        "name"    : meta.get("name"),
-                        "args"    : meta.get("args"),
-                        "age_sec" : age_sec
+                        "job_id": meta.get("id", run_key),
+                        "name": meta.get("name"),
+                        "args": meta.get("args"),
+                        "age_sec": age_sec
                     }
 
             active_total = len(self.runs)
@@ -227,13 +229,13 @@ class Idle(object):
                 provider_data = await provider_data
 
             return {
-                "ttl_sec"            : self.ttl_sec,
+                "ttl_sec": self.ttl_sec,
                 "active_runtime_jobs": len(jobs),
-                "active_sessions"    : len(sessions),
-                "active_total"       : active_total,
-                "idle_sec"           : max(0.0, now - self.last_touch),
-                "jobs"               : jobs,
-                "sessions"           : sessions,
+                "active_sessions": len(sessions),
+                "active_total": active_total,
+                "idle_sec": max(0.0, now - self.last_touch),
+                "jobs": jobs,
+                "sessions": sessions,
                 **provider_data
             }
 
@@ -247,7 +249,7 @@ class Idle(object):
                 await asyncio.sleep(1.0)
 
                 async with self.lock:
-                    idle   = time.monotonic() - self.last_touch
+                    idle = time.monotonic() - self.last_touch
                     active = len(self.runs)
 
                     runs_copy = [

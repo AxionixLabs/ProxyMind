@@ -3,7 +3,7 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
-from backend.middlewares.mid_task import task_middleware
+
 from backend.mcp_tools.bench.adapters.nexus_adapter import (
     request_model,
     dump_model,
@@ -50,6 +50,7 @@ from backend.mcp_tools.bench.schemas.schema_nexus import (
     NexusConcurrencyArg,
     NexusFailFastArg
 )
+from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import (
     AppContext, Idle
 )
@@ -57,7 +58,6 @@ from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "渲染单个标准化请求的模板变量和共享默认值。"
@@ -78,13 +78,13 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "kind"          : kind,
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name,
-            "env"           : env
+            "kind": kind,
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name,
+            "env": env
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.render_request", args=args)
@@ -125,13 +125,13 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "kind"          : kind,
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name,
-            "env"           : env
+            "kind": kind,
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name,
+            "env": env
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.validate_request", args=args)
@@ -258,11 +258,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)
@@ -343,11 +343,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)
@@ -430,11 +430,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)
@@ -515,11 +515,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)
@@ -600,11 +600,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)
@@ -685,11 +685,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)
@@ -770,11 +770,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)
@@ -855,11 +855,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)
@@ -940,11 +940,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "request"       : request,
-            "template_vars" : template_vars,
-            "extract"       : extract,
-            "asserts"       : asserts,
-            "name"          : name
+            "request": request,
+            "template_vars": template_vars,
+            "extract": extract,
+            "asserts": asserts,
+            "name": name
         }
 
         job_id = await idle.job_begin(f"{ctx.nexus.agent_id}.execute_request", args=args)

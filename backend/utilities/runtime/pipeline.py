@@ -3,14 +3,16 @@
 
 import random
 import typing
+
 from loguru import logger
-from rich.text import Text
 from rich.console import Console
 from rich.logging import (
     LogRecord, RichHandler
 )
-from backend.utilities.storage.logs import ensure_log_path
+from rich.text import Text
+
 from backend.utilities import const
+from backend.utilities.storage.logs import ensure_log_path
 
 
 class _HelixBaseError(BaseException):
@@ -38,7 +40,6 @@ class Active(object):
     console: Console = Console()
 
     class _RichSink(RichHandler):
-
         # 电青，霓虹绿，霓虹粉
         debug_color = [
             "#00E5FF", "#39FF14", "#FF2D95"
@@ -48,11 +49,11 @@ class Active(object):
             "#FFD300", "#7CFF6B", "#64748B"
         ]
         level_style = {
-            "DEBUG"    : f"bold {random.choice(debug_color)}",
-            "INFO"     : f"bold {random.choice(info_color)}",
-            "WARNING"  : "bold #FFD700",
-            "ERROR"    : "bold #FF4500",
-            "CRITICAL" : "bold #FF1493"
+            "DEBUG": f"bold {random.choice(debug_color)}",
+            "INFO": f"bold {random.choice(info_color)}",
+            "WARNING": "bold #FFD700",
+            "ERROR": "bold #FF4500",
+            "CRITICAL": "bold #FF1493"
         }
 
         def __init__(self, console: "Console"):

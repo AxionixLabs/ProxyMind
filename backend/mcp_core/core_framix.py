@@ -1,25 +1,27 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import re
-import json
-import typing
 import asyncio
-from datetime import datetime
+import json
+import re
+import typing
 from collections import deque
+from datetime import datetime
+
 from loguru import logger
+
 from backend.mcp_core.core_buffer import (
     LineBuffer,
     GateMachine,
     FX_SPEC
 )
+from backend.utilities import const
 from backend.utilities.process import (
     Flux,
     spawn_env
 )
-from backend.utilities.validation import marked
 from backend.utilities.storage.roots import output_base_dir
-from backend.utilities import const
+from backend.utilities.validation import marked
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -171,11 +173,11 @@ class Framix(object):
                 )
 
             return {
-                "ok"          : True,
-                "text"        : f"{self.agent_id.capitalize()} results exported.",
-                "attachments" : [],
+                "ok": True,
+                "text": f"{self.agent_id.capitalize()} results exported.",
+                "attachments": [],
                 "data": {
-                    "events" : self.tool_events.get(self.agent_id, {})
+                    "events": self.tool_events.get(self.agent_id, {})
                 },
                 "logs": []
             }
@@ -264,9 +266,9 @@ class Framix(object):
         for path in video:
             marked.ensure_f(path, "video_file")
 
-        label       = validate_label()
+        label = validate_label()
         output_root = output_base_dir(total)
-        report_dir  = output_root / f"FX_{label}"
+        report_dir = output_root / f"FX_{label}"
 
         payload = {
             "label": label, "title": title, "video": video
@@ -284,9 +286,9 @@ class Framix(object):
         resp = await self.__engine(*cmd)
 
         resp["data"].update({
-            "label"      : label,
-            "total"      : str(output_root),
-            "report_dir" : str(report_dir),
+            "label": label,
+            "total": str(output_root),
+            "report_dir": str(report_dir),
         })
 
         return resp

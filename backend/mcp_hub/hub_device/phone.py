@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import re
-import typing
 import asyncio
 import contextlib
+import re
+import typing
 import xml.etree.ElementTree as Et
+
 from backend.mcp_hub.hub_device.widget import Widget
 from backend.utilities import const
 from backend.utilities.process import Flux
@@ -18,17 +19,17 @@ class Phone(object):
         self.serial = serial
 
         self._device_props_cache: dict[str, typing.Any] = {
-            "serial"     : self.serial,
-            "brand"      : None,
-            "model"      : None,
-            "version"    : None,
-            "hardware"   : None,
-            "sdk"        : None,
-            "abi"        : None,
-            "locale"     : None,
-            "timezone"   : None,
-            "debuggable" : None,
-            "secure"     : None
+            "serial": self.serial,
+            "brand": None,
+            "model": None,
+            "version": None,
+            "hardware": None,
+            "sdk": None,
+            "abi": None,
+            "locale": None,
+            "timezone": None,
+            "debuggable": None,
+            "secure": None
         }
 
     @property
@@ -59,17 +60,17 @@ class Phone(object):
     def _parse_device_props(cls, resp: str, serial: str) -> dict[str, typing.Any]:
         """解析设备属性文本。"""
         return {
-            "serial"     : serial,
-            "brand"      : cls._pick_prop(resp, "ro.product.brand"),
-            "model"      : cls._pick_prop(resp, "ro.product.model"),
-            "version"    : cls._pick_prop(resp, "ro.build.version.release"),
-            "hardware"   : cls._pick_prop(resp, "ro.hardware"),
-            "sdk"        : cls._pick_prop(resp, "ro.build.version.sdk"),
-            "abi"        : cls._pick_prop(resp, "ro.product.cpu.abi"),
-            "locale"     : cls._pick_prop(resp, "persist.sys.locale"),
-            "timezone"   : cls._pick_prop(resp, "persist.sys.timezone"),
-            "debuggable" : cls._pick_prop(resp, "ro.debuggable") == "1",
-            "secure"     : cls._pick_prop(resp, "ro.secure") == "1"
+            "serial": serial,
+            "brand": cls._pick_prop(resp, "ro.product.brand"),
+            "model": cls._pick_prop(resp, "ro.product.model"),
+            "version": cls._pick_prop(resp, "ro.build.version.release"),
+            "hardware": cls._pick_prop(resp, "ro.hardware"),
+            "sdk": cls._pick_prop(resp, "ro.build.version.sdk"),
+            "abi": cls._pick_prop(resp, "ro.product.cpu.abi"),
+            "locale": cls._pick_prop(resp, "persist.sys.locale"),
+            "timezone": cls._pick_prop(resp, "persist.sys.timezone"),
+            "debuggable": cls._pick_prop(resp, "ro.debuggable") == "1",
+            "secure": cls._pick_prop(resp, "ro.secure") == "1"
         }
 
     @staticmethod
@@ -86,9 +87,9 @@ class Phone(object):
             package = m.group(1)
 
         return {
-            "package"  : package,
-            "activity" : activity,
-            "raw"      : raw
+            "package": package,
+            "activity": activity,
+            "raw": raw
         }
 
     @staticmethod

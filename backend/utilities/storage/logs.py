@@ -4,12 +4,13 @@
 import os
 import typing
 from pathlib import Path
+
 from backend.utilities import const
 from backend.utilities.storage.roots import (
     ensure_writable_file, storage_dir
 )
 
-LOG_FILENAME    = f"{const.APP_NAME}.log"
+LOG_FILENAME = f"{const.APP_NAME}.log"
 TAIL_CHUNK_SIZE = 8192
 
 
@@ -28,24 +29,24 @@ def read_log_lines(max_lines: int = 400) -> dict[str, typing.Any]:
     target = ensure_log_path()
     if not target.exists():
         return {
-            "exists"     : False,
-            "path"       : str(target),
-            "lines"      : [],
-            "line_count" : 0,
-            "truncated"  : False,
-            "size"       : 0
+            "exists": False,
+            "path": str(target),
+            "lines": [],
+            "line_count": 0,
+            "truncated": False,
+            "size": 0
         }
 
-    total  = _count_lines(target)
+    total = _count_lines(target)
     sliced = _tail_lines(target, max_lines)
 
     return {
-        "exists"     : True,
-        "path"       : str(target),
-        "lines"      : sliced,
-        "line_count" : total,
-        "truncated"  : total > len(sliced),
-        "size"       : target.stat().st_size
+        "exists": True,
+        "path": str(target),
+        "lines": sliced,
+        "line_count": total,
+        "truncated": total > len(sliced),
+        "size": target.stat().st_size
     }
 
 
@@ -53,7 +54,7 @@ def _count_lines(target: Path) -> int:
     """统计目标日志文件中的总行数。"""
     total = 0
     with target.open("rb") as file:
-        while chunk:=file.read(TAIL_CHUNK_SIZE):
+        while chunk := file.read(TAIL_CHUNK_SIZE):
             total += chunk.count(b"\n")
 
     if target.stat().st_size > 0:
@@ -67,9 +68,9 @@ def _count_lines(target: Path) -> int:
 
 def _tail_lines(target: Path, max_lines: int) -> list[str]:
     """从日志文件尾部读取指定数量的行。"""
-    wanted    = max(1, int(max_lines))
+    wanted = max(1, int(max_lines))
     collected = bytearray()
-    newlines  = 0
+    newlines = 0
 
     with target.open("rb") as file:
         file.seek(0, os.SEEK_END)

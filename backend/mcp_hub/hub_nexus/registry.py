@@ -2,18 +2,20 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from loguru import logger
-from backend.models.model_nexus import NexusKind
+
 from backend.mcp_hub.hub_nexus.domain.merge import MergeService
 from backend.mcp_hub.hub_nexus.executors.ftp_executor import FtpExecutor
 from backend.mcp_hub.hub_nexus.executors.graphql_executor import GraphqlExecutor
 from backend.mcp_hub.hub_nexus.executors.http_executor import HttpExecutor
 from backend.mcp_hub.hub_nexus.executors.imap_executor import ImapExecutor
-from backend.mcp_hub.hub_nexus.executors.sse_executor import SseExecutor
 from backend.mcp_hub.hub_nexus.executors.smtp_executor import SmtpExecutor
+from backend.mcp_hub.hub_nexus.executors.sse_executor import SseExecutor
 from backend.mcp_hub.hub_nexus.executors.tcp_executor import TcpExecutor
 from backend.mcp_hub.hub_nexus.executors.udp_executor import UdpExecutor
 from backend.mcp_hub.hub_nexus.executors.ws_executor import WsExecutor
+from backend.models.model_nexus import NexusKind
 from backend.utilities.trace import summarize_args
 
 
@@ -153,7 +155,7 @@ class NexusExecutorRegistry(object):
             f"registry dispatch kind={kind} request={summarize_args(request)} "
             f"extract={summarize_args(extract or {})} asserts_count={len(asserts or [])}"
         )
-        env     = {}
+        env = {}
 
         base_headers = NexusExecutorRegistry._as_dict(env.get("headers"))
         base_timeout = NexusExecutorRegistry._as_float(env.get("timeout"), 30.0)
@@ -167,15 +169,15 @@ class NexusExecutorRegistry(object):
             **base_headers,
             **NexusExecutorRegistry._as_dict(request.get("headers"))
         }
-        req_params        = NexusExecutorRegistry._pick(request, env, "params")
-        req_json_body     = NexusExecutorRegistry._pick(request, env, "json")
-        req_body_text     = NexusExecutorRegistry._pick(request, env, "body_text")
-        req_form_raw      = NexusExecutorRegistry._pick(request, env, "form")
-        req_form          = req_form_raw if isinstance(req_form_raw, dict) else None
-        req_files_raw     = NexusExecutorRegistry._pick(request, env, "files")
-        req_files         = req_files_raw if isinstance(req_files_raw, list) else None
+        req_params = NexusExecutorRegistry._pick(request, env, "params")
+        req_json_body = NexusExecutorRegistry._pick(request, env, "json")
+        req_body_text = NexusExecutorRegistry._pick(request, env, "body_text")
+        req_form_raw = NexusExecutorRegistry._pick(request, env, "form")
+        req_form = req_form_raw if isinstance(req_form_raw, dict) else None
+        req_files_raw = NexusExecutorRegistry._pick(request, env, "files")
+        req_files = req_files_raw if isinstance(req_files_raw, list) else None
         req_variables_raw = NexusExecutorRegistry._pick(request, env, "variables")
-        req_variables     = req_variables_raw if isinstance(req_variables_raw, dict) else {}
+        req_variables = req_variables_raw if isinstance(req_variables_raw, dict) else {}
 
         if kind == "http":
             return await HttpExecutor.execute(
@@ -258,7 +260,7 @@ class NexusExecutorRegistry(object):
 
         if kind == "tcp":
             raw_sends = request.get("sends", env.get("sends"))
-            sends     = NexusExecutorRegistry._as_str_list(raw_sends, none_as=None)
+            sends = NexusExecutorRegistry._as_str_list(raw_sends, none_as=None)
 
             return await TcpExecutor.execute(
                 host=NexusExecutorRegistry._as_str(request.get("host") or env.get("host")),
@@ -296,10 +298,10 @@ class NexusExecutorRegistry(object):
             )
 
         if kind == "smtp":
-            raw_to_addrs    = request.get("to_addrs", env.get("to_addrs"))
-            to_addrs        = NexusExecutorRegistry._as_str_list(raw_to_addrs, none_as=None)
+            raw_to_addrs = request.get("to_addrs", env.get("to_addrs"))
+            to_addrs = NexusExecutorRegistry._as_str_list(raw_to_addrs, none_as=None)
             raw_attachments = NexusExecutorRegistry._pick(request, env, "attachments")
-            attachments     = raw_attachments if isinstance(raw_attachments, list) else None
+            attachments = raw_attachments if isinstance(raw_attachments, list) else None
 
             return await SmtpExecutor.execute(
                 host=NexusExecutorRegistry._as_str(request.get("host") or env.get("host")),
@@ -384,7 +386,7 @@ class NexusExecutorRegistry(object):
 
         if kind == "ws":
             raw_sends = NexusExecutorRegistry._pick(request, env, "sends")
-            sends     = NexusExecutorRegistry._as_str_list(raw_sends, none_as=[])
+            sends = NexusExecutorRegistry._as_str_list(raw_sends, none_as=[])
 
             return await WsExecutor.execute(
                 url=req_url,

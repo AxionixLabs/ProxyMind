@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import re
 import json
+import re
 import typing
-from pathlib import Path
 from dataclasses import asdict
-from backend.models.model_nexus import ArtifactRecord
+from pathlib import Path
+
 from backend.mcp_hub.hub_nexus.infra.core import ClockService
+from backend.models.model_nexus import ArtifactRecord
 from backend.utilities import const
 
 
@@ -41,7 +42,7 @@ class ArtifactService(object):
         """创建 mission 级 artifact 根目录及其 manifest 路径。"""
         base_dir = ArtifactService.normalize_base_dir(artifact_dir)
 
-        artifact_id  = f"{mission_id}_mission"
+        artifact_id = f"{mission_id}_mission"
         artifact_dir = base_dir / "nexus" / "artifacts" / mission_id
 
         steps_dir = artifact_dir / "steps"
@@ -68,7 +69,7 @@ class ArtifactService(object):
         mission_artifact: typing.Optional[ArtifactRecord] = None
     ) -> ArtifactRecord:
         """创建 step 级 artifact 目录；如果已有 mission artifact 则挂在其下。"""
-        step_slug   = ArtifactService._slug(step_name, f"step_{step_index + 1:03d}")
+        step_slug = ArtifactService._slug(step_name, f"step_{step_index + 1:03d}")
         artifact_id = f"{mission_id}_step_{step_index + 1:03d}"
 
         if mission_artifact is not None:
@@ -128,22 +129,22 @@ class ArtifactService(object):
             "ok": step_ok,
             "artifact": ArtifactService.to_dict(artifact),
             "step": {
-                "name"       : step_name,
-                "type"       : artifact.protocol,
-                "ok"         : step_ok,
-                "elapsed_ms" : elapsed_ms
+                "name": step_name,
+                "type": artifact.protocol,
+                "ok": step_ok,
+                "elapsed_ms": elapsed_ms
             },
-            "text"           : pack.get("text"),
-            "logs"           : list(pack.get("logs") or []),
-            "data"           : data,
-            "request"        : data.get("request") or {},
-            "response"       : data.get("response") or {},
-            "extract"        : data.get("extract"),
-            "asserts"        : data.get("asserts"),
-            "assert_summary" : data.get("assert_summary"),
-            "assert_ok"      : data.get("assert_ok"),
-            "error"          : data.get("error"),
-            "attachments"    : list(pack.get("attachments") or [])
+            "text": pack.get("text"),
+            "logs": list(pack.get("logs") or []),
+            "data": data,
+            "request": data.get("request") or {},
+            "response": data.get("response") or {},
+            "extract": data.get("extract"),
+            "asserts": data.get("asserts"),
+            "assert_summary": data.get("assert_summary"),
+            "assert_ok": data.get("assert_ok"),
+            "error": data.get("error"),
+            "attachments": list(pack.get("attachments") or [])
         }
         ArtifactService.write_json(artifact.manifest_path, payload)
 
@@ -162,16 +163,16 @@ class ArtifactService(object):
         payload = {
             "artifact": ArtifactService.to_dict(artifact),
             "mission": {
-                "mission_id"  : artifact.mission_id,
-                "kind"        : artifact.protocol,
-                "ok"          : mission_ok,
-                "started_ms"  : started_ms,
-                "finished_ms" : finished_ms,
-                "cost_ms"     : finished_ms - started_ms
+                "mission_id": artifact.mission_id,
+                "kind": artifact.protocol,
+                "ok": mission_ok,
+                "started_ms": started_ms,
+                "finished_ms": finished_ms,
+                "cost_ms": finished_ms - started_ms
             },
-            "request"   : request_payload,
-            "final_ctx" : final_ctx,
-            "steps"     : steps
+            "request": request_payload,
+            "final_ctx": final_ctx,
+            "steps": steps
         }
         ArtifactService.write_json(artifact.manifest_path, payload)
 

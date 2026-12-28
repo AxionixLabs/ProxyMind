@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import ipaddress
 import time
 import typing
-import ipaddress
 from urllib.parse import urlparse
 
 
@@ -60,9 +60,9 @@ class UrlService(object):
     ) -> dict[str, typing.Any]:
         """为回环地址关闭环境代理，其余请求保持默认行为。"""
         return {
-            "timeout"          : timeout,
-            "follow_redirects" : follow_redirects,
-            "trust_env"        : not UrlService.is_loopback(url)
+            "timeout": timeout,
+            "follow_redirects": follow_redirects,
+            "trust_env": not UrlService.is_loopback(url)
         }
 
 

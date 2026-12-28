@@ -1,19 +1,21 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import asyncio
 import json
 import time
 import typing
-import asyncio
+
 import websockets
 from loguru import logger
-from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
-from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
+
 from backend.mcp_hub.hub_nexus.infra.core import (
     ClockService, UrlService
 )
-from backend.utilities.trace import summarize_args
+from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
+from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.utilities import const
+from backend.utilities.trace import summarize_args
 
 
 class WsExecutor(object):
@@ -64,10 +66,10 @@ class WsExecutor(object):
                         break
                     recv.append(msg if isinstance(msg, str) else msg.decode(const.CHARSET, const.IGNORE))
         except (
-            websockets.exceptions.ConnectionClosedError,
-            websockets.exceptions.WebSocketException,
-            OSError,
-            asyncio.TimeoutError
+                websockets.exceptions.ConnectionClosedError,
+                websockets.exceptions.WebSocketException,
+                OSError,
+                asyncio.TimeoutError
         ) as e:
             last_err = f"{type(e).__name__}: {e}"
 

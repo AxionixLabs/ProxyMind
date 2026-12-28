@@ -1,12 +1,20 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import asyncio
 import time
 import typing
-import asyncio
+
 from loguru import logger
+
 from backend.mcp_hub.hub_nexus.domain.context import ContextMergeService
 from backend.mcp_hub.hub_nexus.domain.merge import MergeService
+from backend.mcp_hub.hub_nexus.domain.template import TemplateService
+from backend.mcp_hub.hub_nexus.infra.artifact import ArtifactService
+from backend.mcp_hub.hub_nexus.infra.core import ClockService
+from backend.mcp_hub.hub_nexus.infra.serialize import StepSerializer
+from backend.mcp_hub.hub_nexus.registry import NexusExecutorRegistry
+from backend.mcp_hub.hub_nexus.repository import MemoryRunRepository
 from backend.models.model_nexus import (
     ArtifactRecord,
     NexusBatchItem,
@@ -16,12 +24,6 @@ from backend.models.model_nexus import (
     RunRecord,
     StepResult
 )
-from backend.mcp_hub.hub_nexus.domain.template import TemplateService
-from backend.mcp_hub.hub_nexus.registry import NexusExecutorRegistry
-from backend.mcp_hub.hub_nexus.infra.artifact import ArtifactService
-from backend.mcp_hub.hub_nexus.infra.core import ClockService
-from backend.mcp_hub.hub_nexus.infra.serialize import StepSerializer
-from backend.mcp_hub.hub_nexus.repository import MemoryRunRepository
 from backend.utilities.trace import (
     summarize_args, summarize_request_target, summarize_result_failure
 )
@@ -70,28 +72,28 @@ class MissionService(object):
         """执行批量请求，负责模板渲染、并发控制、结果汇总与运行记录落库。"""
         if not batch.items:
             return {
-                "ok"          : False,
-                "text"        : f"kind={kind} invalid batch: items is empty",
-                "attachments" : [],
+                "ok": False,
+                "text": f"kind={kind} invalid batch: items is empty",
+                "attachments": [],
                 "data": {
-                    "kind" : kind,
+                    "kind": kind,
                     "summary": {
-                        "total"   : 0,
-                        "pass"    : 0,
-                        "fail"    : 0,
-                        "cost_ms" : 0
+                        "total": 0,
+                        "pass": 0,
+                        "fail": 0,
+                        "cost_ms": 0
                     },
-                    "steps"     : [],
-                    "final_ctx" : dict(batch.template_vars or {}),
+                    "steps": [],
+                    "final_ctx": dict(batch.template_vars or {}),
                     "request": {
-                        "env"           : dict(batch.env or {}),
-                        "template_vars" : dict(batch.template_vars or {}),
-                        "fail_fast"     : bool(batch.fail_fast),
-                        "concurrency"   : max(1, int(batch.concurrency or 1)),
-                        "items"         : []
+                        "env": dict(batch.env or {}),
+                        "template_vars": dict(batch.template_vars or {}),
+                        "fail_fast": bool(batch.fail_fast),
+                        "concurrency": max(1, int(batch.concurrency or 1)),
+                        "items": []
                     },
-                    "error"    : "items is empty",
-                    "evidence" : {"steps": []}
+                    "error": "items is empty",
+                    "evidence": {"steps": []}
                 },
                 "logs": []
             }
@@ -99,11 +101,11 @@ class MissionService(object):
         started_ms = ClockService.ms_now()
         mission_id = f"nexus_{started_ms}"
 
-        ctx   = dict(batch.template_vars or {})
+        ctx = dict(batch.template_vars or {})
         env_r = TemplateService.render(dict(batch.env or {}), ctx, path="mission.env") if batch.env else {}
 
-        concurrency     = max(1, int(batch.concurrency or 1))
-        fail_fast       = bool(batch.fail_fast)
+        concurrency = max(1, int(batch.concurrency or 1))
+        fail_fast = bool(batch.fail_fast)
         allow_ctx_merge = concurrency == 1
         logger.debug(
             f"mission begin mission_id={mission_id} kind={kind} items={len(batch.items)} "
@@ -204,19 +206,19 @@ class MissionService(object):
         finished_ms = ClockService.ms_now()
 
         record_payload = {
-            "kind" : kind,
-            "env"  : dict(batch.env or {}),
-            "vars" : dict(batch.template_vars or {}),
+            "kind": kind,
+            "env": dict(batch.env or {}),
+            "vars": dict(batch.template_vars or {}),
             "options": {
-                "fail_fast"   : fail_fast,
-                "concurrency" : concurrency
+                "fail_fast": fail_fast,
+                "concurrency": concurrency
             },
             "items": [
                 {
-                    "name"    : item.name,
-                    "request" : (step_results[index].detail or {}).get("request") or {},
-                    "extract" : item.extract,
-                    "asserts" : item.asserts
+                    "name": item.name,
+                    "request": (step_results[index].detail or {}).get("request") or {},
+                    "extract": item.extract,
+                    "asserts": item.asserts
                 }
                 for index, item in enumerate(batch.items)
             ]
@@ -252,16 +254,16 @@ class MissionService(object):
                 started_ms=started_ms,
                 finished_ms=finished_ms,
                 request_payload={
-                    "env"           : dict(batch.env or {}),
-                    "template_vars" : dict(batch.template_vars or {}),
-                    "fail_fast"     : fail_fast,
-                    "concurrency"   : concurrency,
+                    "env": dict(batch.env or {}),
+                    "template_vars": dict(batch.template_vars or {}),
+                    "fail_fast": fail_fast,
+                    "concurrency": concurrency,
                     "items": [
                         {
-                            "name"    : item.name,
-                            "request" : (step_results[index].detail or {}).get("request") or {},
-                            "extract" : item.extract,
-                            "asserts" : item.asserts
+                            "name": item.name,
+                            "request": (step_results[index].detail or {}).get("request") or {},
+                            "extract": item.extract,
+                            "asserts": item.asserts
                         }
                         for index, item in enumerate(batch.items)
                     ]
@@ -271,39 +273,39 @@ class MissionService(object):
             )
 
         return {
-            "ok"          : ok_run,
-            "text"        : f"kind={kind} total={len(step_results)} mission_id={mission_id}",
-            "attachments" : attachments,
+            "ok": ok_run,
+            "text": f"kind={kind} total={len(step_results)} mission_id={mission_id}",
+            "attachments": attachments,
             "data": {
-                "mission_id" : mission_id,
-                "kind"       : kind,
-                "artifact"   : ArtifactService.to_dict(mission_artifact),
+                "mission_id": mission_id,
+                "kind": kind,
+                "artifact": ArtifactService.to_dict(mission_artifact),
                 "summary": {
-                    "total"   : len(step_results),
-                    "pass"    : sum(1 for step in step_results if step.ok),
-                    "fail"    : sum(1 for step in step_results if not step.ok),
-                    "cost_ms" : finished_ms - started_ms
+                    "total": len(step_results),
+                    "pass": sum(1 for step in step_results if step.ok),
+                    "fail": sum(1 for step in step_results if not step.ok),
+                    "cost_ms": finished_ms - started_ms
                 },
-                "steps"     : mission_steps,
-                "final_ctx" : ctx,
+                "steps": mission_steps,
+                "final_ctx": ctx,
                 "request": {
-                    "env"           : dict(batch.env or {}),
-                    "template_vars" : dict(batch.template_vars or {}),
-                    "fail_fast"     : fail_fast,
-                    "concurrency"   : concurrency,
+                    "env": dict(batch.env or {}),
+                    "template_vars": dict(batch.template_vars or {}),
+                    "fail_fast": fail_fast,
+                    "concurrency": concurrency,
                     "items": [
                         {
-                            "name"    : item.name,
-                            "request" : (step_results[index].detail or {}).get("request") or {},
-                            "extract" : item.extract,
-                            "asserts" : item.asserts
+                            "name": item.name,
+                            "request": (step_results[index].detail or {}).get("request") or {},
+                            "extract": item.extract,
+                            "asserts": item.asserts
                         }
                         for index, item in enumerate(batch.items)
                     ]
                 },
                 "evidence": {
-                    "artifact" : ArtifactService.to_dict(mission_artifact),
-                    "steps"    : mission_steps
+                    "artifact": ArtifactService.to_dict(mission_artifact),
+                    "steps": mission_steps
                 }
             },
             "logs": []
@@ -399,14 +401,14 @@ class MissionService(object):
             ok=bool(pack.get("ok")),
             elapsed_ms=elapsed_ms,
             detail={
-                "request"        : dict(executed_request or {}),
-                "response"       : data.get("response") or {},
-                "extract"        : data.get("extract"),
-                "asserts"        : data.get("asserts"),
-                "assert_summary" : data.get("assert_summary"),
-                "assert_ok"      : data.get("assert_ok"),
-                "attachments"    : pack.get("attachments"),
-                "artifact"       : ArtifactService.to_dict(artifact)
+                "request": dict(executed_request or {}),
+                "response": data.get("response") or {},
+                "extract": data.get("extract"),
+                "asserts": data.get("asserts"),
+                "assert_summary": data.get("assert_summary"),
+                "assert_ok": data.get("assert_ok"),
+                "attachments": pack.get("attachments"),
+                "artifact": ArtifactService.to_dict(artifact)
             },
             artifact=ArtifactService.to_dict(artifact)
         )

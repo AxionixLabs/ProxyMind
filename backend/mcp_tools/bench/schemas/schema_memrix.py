@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 FocusArg = typing.Annotated[
@@ -38,7 +39,6 @@ LayerArg = typing.Annotated[
     bool,
     Field(description="是否输出更细的分层视图。"),
 ]
-
 
 if __name__ == '__main__':
     pass

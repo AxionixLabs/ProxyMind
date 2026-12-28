@@ -1,1003 +1,1145 @@
 <!doctype html>
 <html lang="zh-Hans">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Helix Idle</title>
-  <meta name="color-scheme" content="dark" />
-  <link rel="icon" type="image/png" href="/static/favicon-96x96.png" sizes="96x96" />
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="shortcut icon" href="/static/favicon.ico" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
-  <meta name="apple-mobile-web-app-title" content="Helix" />
-  <link rel="manifest" href="/static/site.webmanifest" />
-  <style>
-    :root{
-      --bg:#05060a;
-      --fg:#d7f7ff;
-      --muted:#89a3ad;
-      --line:rgba(255,255,255,.08);
-      --accent:#5cffd6;
-      --accent2:#7aa7ff;
-      --ok:#5cff7a;
-      --warn:#ffd27a;
-      --danger:#ff5c9a;
-      --shadow:0 30px 90px rgba(0,0,0,.65);
-      --surface-top:rgba(255,255,255,.06);
-      --surface-bottom:rgba(255,255,255,.03);
-      --surface-hero-top:rgba(255,255,255,.05);
-      --surface-hero-bottom:rgba(255,255,255,.02);
-      --surface-inset:rgba(92,255,214,.06);
-      --surface-inset-soft:rgba(92,255,214,.04);
-      --surface-border-soft:rgba(255,255,255,.10);
-      --surface-border-faint:rgba(255,255,255,.08);
-      --surface-fill:rgba(0,0,0,.16);
-      --surface-fill-soft:rgba(0,0,0,.14);
-      --surface-fill-strong:rgba(0,0,0,.18);
-      --surface-hover:rgba(255,255,255,.04);
-      --accent-fill:rgba(92,255,214,.08);
-      --accent-fill-strong:rgba(92,255,214,.10);
-      --accent-fill-solid:rgba(92,255,214,.9);
-      --accent-border:rgba(92,255,214,.32);
-      --accent-border-soft:rgba(92,255,214,.18);
-      --accent-ink:rgba(0,0,0,.85);
-      --accent-shadow:rgba(92,255,214,.25);
-      --accent2-fill:rgba(122,167,255,.10);
-      --accent2-fill-strong:rgba(122,167,255,.14);
-      --danger-fill:rgba(255,92,154,.10);
-      --danger-fill-strong:rgba(255,92,154,.16);
-      --title-text:rgba(215,247,255,.96);
-      --title-sheen:rgba(255,255,255,.92);
-      --title-glow:rgba(92,255,214,.22);
-      --title-beam-soft:rgba(122,167,255,.18);
-      --title-beam-strong:rgba(92,255,214,.88);
-      --grid-line:rgba(255,255,255,.04);
-      --dot-danger:#ff6f98;
-      --dot-warn:#ffc86f;
-      --dot-ok:#6fffd1;
-      --footer-fg:rgba(137,163,173,.85);
-    }
-    *{box-sizing:border-box}
-    html{
-      min-height:100%;
-      overflow-y:scroll;
-      scrollbar-gutter:stable;
-      scrollbar-width:thin;
-      scrollbar-color:rgba(255,255,255,.14) transparent;
-    }
-    html::-webkit-scrollbar{
-      width:8px;
-      height:8px;
-    }
-    html::-webkit-scrollbar-thumb{
-      background:rgba(255,255,255,.14);
-      border-radius:999px;
-    }
-    html::-webkit-scrollbar-track{
-      background:transparent;
-    }
-    body{min-height:100%}
-    body{
-      margin:0;
-      color:var(--fg);
-      background:
-        radial-gradient(900px 540px at 18% 8%, var(--accent2-fill), transparent 58%),
-        radial-gradient(760px 480px at 82% 14%, var(--accent-fill), transparent 60%),
-        #05060a;
-      font:14px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-    }
-    .grid{
-      position:fixed;
-      inset:0;
-      pointer-events:none;
-      opacity:.22;
-      background-image:
-        linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-        linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-      background-size:44px 44px;
-      mask-image:radial-gradient(800px 520px at 50% 15%, #000 42%, transparent 82%);
-    }
-    .wrap{
-      width:90%;
-      margin:28px auto 40px;
-      display:grid;
-      gap:16px;
-    }
-    .card{
-      border:1px solid var(--line);
-      border-radius:18px;
-      background:linear-gradient(180deg, var(--surface-top), var(--surface-bottom));
-      box-shadow:
-        var(--shadow),
-        0 0 0 1px var(--surface-inset) inset;
-      overflow:hidden;
-      position:relative;
-      backdrop-filter:blur(10px);
-    }
-    .main-panel-card{
-      min-height:320px;
-      display:flex;
-      flex-direction:column;
-    }
-    .main-panel-card > .pad,
-    .main-panel-card > .section{
-      flex:1 1 auto;
-    }
-    .card::before{
-      content:"";
-      position:absolute;
-      inset:0;
-      pointer-events:none;
-      background:
-        radial-gradient(700px 260px at 20% 0%, var(--accent-fill), transparent 56%),
-        radial-gradient(700px 240px at 100% 0%, var(--accent2-fill), transparent 58%);
-    }
-    .bar{
-      position:relative;
-      z-index:1;
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      gap:12px;
-      padding:14px 18px;
-      min-height:52px;
-      border-bottom:1px solid var(--surface-border-faint);
-      background:var(--surface-fill);
-      box-sizing:border-box;
-    }
-    .bar-start,
-    .bar-end{
-      display:flex;
-      align-items:center;
-      gap:12px;
-      min-width:0;
-    }
-    .bar-start{flex-wrap:nowrap}
-    .bar-end{
-      flex:0 0 auto;
-      justify-content:flex-end;
-      flex-wrap:wrap;
-    }
-    .dots{display:flex; gap:8px}
-    .dots i{display:block; width:10px; height:10px; border-radius:999px}
-    .dots i:nth-child(1){background:var(--dot-danger)}
-    .dots i:nth-child(2){background:var(--dot-warn)}
-    .dots i:nth-child(3){background:var(--dot-ok)}
-    .chip{
-      display:inline-flex;
-      align-items:center;
-      gap:8px;
-      padding:6px 10px;
-      border-radius:999px;
-      font-size:12px;
-      color:var(--muted);
-      border:1px solid var(--surface-border-soft);
-      background:var(--surface-fill);
-      white-space:nowrap;
-    }
-    .status-chip{
-      flex:0 0 18ch;
-      width:18ch;
-      min-width:18ch;
-      max-width:18ch;
-      justify-content:center;
-      text-align:center;
-      font-variant-numeric:tabular-nums;
-      overflow:hidden;
-    }
-    .count-chip{
-      flex:0 0 auto;
-      width:auto;
-      min-width:8ch;
-      justify-content:center;
-      text-align:center;
-      font-variant-numeric:tabular-nums;
-      overflow:hidden;
-    }
-    .pad,
-    .section{
-      position:relative;
-      z-index:1;
-      padding:22px 18px;
-    }
-    .eyebrow{
-      color:var(--accent);
-      letter-spacing:.16em;
-      text-transform:uppercase;
-      font-size:12px;
-    }
-    h1{
-      margin:8px 0 0;
-      font-size:34px;
-      letter-spacing:.10em;
-      text-transform:uppercase;
-      text-shadow:0 0 18px var(--title-glow);
-    }
-    .hero-title{
-      position:relative;
-      display:inline-block;
-    }
-    .signal-title{
-      position:relative;
-      display:inline-block;
-      padding:0 0 10px;
-      color:var(--title-text);
-      overflow:hidden;
-    }
-    .signal-title::before{
-      content:attr(data-text);
-      position:absolute;
-      inset:0;
-      pointer-events:none;
-      color:transparent;
-      background:linear-gradient(
-        115deg,
-        transparent 0%,
-        transparent 36%,
-        var(--title-sheen) 48%,
-        var(--title-beam-strong) 52%,
-        transparent 64%,
-        transparent 100%
-      );
-      background-size:220% 100%;
-      -webkit-background-clip:text;
-      background-clip:text;
-      animation:titleSweep 4.8s ease-in-out infinite;
-      opacity:.95;
-    }
-    .signal-title::after{
-      content:"";
-      position:absolute;
-      left:0;
-      right:0;
-      bottom:0;
-      height:2px;
-      border-radius:999px;
-      background:
-        linear-gradient(90deg, var(--title-beam-soft), var(--title-beam-strong) 50%, var(--title-beam-soft));
-      box-shadow:
-        0 0 0 1px var(--surface-inset),
-        0 0 16px var(--title-glow);
-      transform-origin:left center;
-      animation:titleBeam 3.8s ease-in-out infinite;
-    }
-    @keyframes titleSweep{
-      0%, 16%{
-        background-position:160% 0;
-        opacity:0;
-      }
-      28%{
-        opacity:.98;
-      }
-      52%{
-        background-position:30% 0;
-        opacity:.9;
-      }
-      72%, 100%{
-        background-position:-80% 0;
-        opacity:0;
-      }
-    }
-    @keyframes titleBeam{
-      0%, 100%{
-        transform:scaleX(.22);
-        opacity:.45;
-      }
-      45%{
-        transform:scaleX(1);
-        opacity:1;
-      }
-      70%{
-        transform:scaleX(.72);
-        opacity:.7;
-      }
-    }
-    .sub{
-      margin:12px 0 0;
-      max-width:80ch;
-      color:var(--muted);
-      line-height:1.55;
-    }
-    .shell-nav{
-      display:flex;
-      flex-wrap:wrap;
-      gap:10px;
-      margin-top:18px;
-      align-items:flex-start;
-    }
-    .shell-nav-link{
-      display:inline-flex;
-      align-items:center;
-      justify-content:center;
-      gap:8px;
-      width:148px;
-      padding:10px 14px;
-      border-radius:999px;
-      border:1px solid var(--surface-border-faint);
-      background:var(--surface-fill);
-      color:var(--fg);
-      text-decoration:none;
-      font-size:12px;
-      white-space:nowrap;
-      text-align:center;
-      transition:border-color .12s ease, background .12s ease;
-    }
-    .shell-nav-link:hover{
-      border-color:var(--accent-border);
-      background:var(--surface-hover);
-    }
-    .shell-nav-link.active{
-      border-color:var(--accent-border-soft);
-      background:var(--accent-fill);
-      color:var(--accent);
-    }
-    .hero-tools-section{
-      position:relative;
-      display:flex;
-      align-items:center;
-      min-height:60px;
-      padding:10px 18px;
-      border:1px solid var(--surface-border-faint);
-      border-radius:18px;
-      background:linear-gradient(180deg, var(--surface-hero-top), var(--surface-hero-bottom));
-      box-shadow:
-        0 24px 60px rgba(0,0,0,.28),
-        0 0 0 1px var(--surface-inset-soft) inset;
-    }
-    .tool-strip{
-      display:flex;
-      align-items:center;
-      justify-content:flex-start;
-      gap:8px;
-      flex-wrap:wrap;
-      width:100%;
-      min-width:0;
-    }
-    .hero-tools{
-      margin-top:0;
-      width:100%;
-      display:grid;
-      grid-template-columns:minmax(0, 1fr) auto;
-      gap:12px;
-      align-items:center;
-    }
-    .hero-tools-group{
-      display:flex;
-      align-items:center;
-      gap:8px;
-      flex-wrap:wrap;
-      min-width:0;
-    }
-    .hero-tools-group--actions{justify-content:flex-start}
-    .hero-tools-group--status{justify-content:flex-end}
-    .hero-tools a,
-    .hero-tools button,
-    .hero-tools label[for]{
-      cursor:pointer;
-    }
-    .hero-head-pad{
-      min-height:156px;
-      display:flex;
-      flex-direction:column;
-      justify-content:flex-start;
-    }
-    .hero-tools .hero-tool-mark{
-      appearance:none;
-      position:relative;
-      isolation:isolate;
-      overflow:hidden;
-      display:inline-flex;
-      align-items:center;
-      justify-content:center;
-      width:144px;
-      min-height:32px;
-      padding:0 14px;
-      border:1px solid rgba(255,255,255,.10);
-      border-radius:999px;
-      background:
-        linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.04) 42%, rgba(255,255,255,0) 100%),
-        linear-gradient(135deg, rgba(255,255,255,.10), rgba(255,255,255,0) 48%),
-        var(--accent-fill-solid);
-      color:var(--accent-ink);
-      text-decoration:none;
-      cursor:pointer;
-      font-size:11px;
-      font-weight:600;
-      letter-spacing:.08em;
-      text-transform:uppercase;
-      line-height:1.2;
-      white-space:nowrap;
-      text-align:center;
-      box-shadow:
-        0 0 0 1px rgba(255,255,255,.05) inset,
-        0 12px 28px rgba(0,0,0,.18),
-        0 0 18px var(--accent-shadow);
-      transition:border-color .14s ease, transform .14s ease, box-shadow .14s ease, filter .14s ease, opacity .14s ease;
-    }
-    .hero-tools .hero-tool-mark::before{
-      content:"";
-      position:absolute;
-      inset:1px;
-      border-radius:inherit;
-      background:linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,0));
-      opacity:.28;
-      pointer-events:none;
-    }
-    .hero-tools .hero-tool-mark:hover{
-      transform:translateY(-1px);
-      border-color:rgba(255,255,255,.16);
-      filter:brightness(1.03) saturate(1.04);
-      box-shadow:
-        0 0 0 1px rgba(255,255,255,.06) inset,
-        0 16px 32px rgba(0,0,0,.2),
-        0 0 22px var(--accent-shadow);
-    }
-    .hero-tools .hero-tool-mark:active{
-      transform:translateY(0);
-      filter:brightness(.99);
-    }
-    .hero-tools .hero-tool-mark:focus-visible{
-      outline:none;
-      border-color:rgba(255,255,255,.22);
-      box-shadow:
-        0 0 0 3px rgba(255,255,255,.08),
-        0 0 0 1px rgba(255,255,255,.06) inset,
-        0 16px 32px rgba(0,0,0,.2),
-        0 0 22px var(--accent-shadow);
-    }
-    .hero-tools .hero-tool-mark:disabled,
-    .hero-tools .hero-tool-mark[disabled],
-    .hero-tools .hero-tool-mark[aria-disabled="true"]{
-      opacity:.45;
-      cursor:not-allowed;
-      transform:none;
-    }
-    .page-summary-grid{
-      display:grid;
-      grid-template-columns:repeat(4, minmax(0, 1fr));
-      gap:14px;
-      align-items:start;
-      align-content:start;
-    }
-    .page-summary-grid:empty{
-      display:none;
-    }
-    .metric{
-      padding:16px;
-      border:1px solid rgba(255,255,255,.08);
-      border-radius:16px;
-      background:rgba(0,0,0,.14);
-      display:grid;
-      gap:8px;
-    }
-    .metric b{
-      font-size:12px;
-      letter-spacing:.08em;
-      text-transform:uppercase;
-      color:var(--muted);
-    }
-    .metric .value{
-      font-size:26px;
-      line-height:1;
-    }
-    .metric .meta{
-      font-size:12px;
-      color:var(--muted);
-    }
-    .page-content-grid{
-      display:grid;
-      gap:16px;
-      align-items:start;
-      align-content:start;
-    }
-    .section-head{
-      display:flex;
-      align-items:flex-start;
-      justify-content:space-between;
-      gap:16px;
-      margin-bottom:18px;
-    }
-    .section-title-wrap{
-      flex:1 1 auto;
-      min-width:0;
-    }
-    .section-title{
-      margin:0;
-      font-size:18px;
-      letter-spacing:.03em;
-      font-weight:600;
-    }
-    .section-tools{
-      min-width:0;
-      flex:0 0 auto;
-    }
-    .section-head .tool-strip{
-      width:auto;
-    }
-    .search{
-      min-width:180px;
-      max-width:220px;
-      padding:9px 12px;
-      border-radius:12px;
-      border:1px solid rgba(255,255,255,.10);
-      background:rgba(0,0,0,.14);
-      color:var(--fg);
-      outline:none;
-    }
-    .search::placeholder{
-      color:var(--muted);
-    }
-    .select{
-      min-width:132px;
-      padding:9px 12px;
-      padding-right:38px;
-      border-radius:12px;
-      border:1px solid rgba(255,255,255,.10);
-      background:rgba(0,0,0,.14);
-      color:var(--fg);
-      outline:none;
-      line-height:1.2;
-      background-image:
-        linear-gradient(45deg, transparent 50%, rgba(215,247,255,.78) 50%),
-        linear-gradient(135deg, rgba(215,247,255,.78) 50%, transparent 50%);
-      background-position:
-        calc(100% - 18px) calc(50% - 2px),
-        calc(100% - 12px) calc(50% - 2px);
-      background-size:6px 6px, 6px 6px;
-      background-repeat:no-repeat;
-      appearance:none;
-      -webkit-appearance:none;
-      -moz-appearance:none;
-      transition:border-color .12s ease, background .12s ease, box-shadow .12s ease, transform .12s ease;
-    }
-    .select:hover{
-      border-color:rgba(122,167,255,.24);
-      background:
-        linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.02)),
-        rgba(6,14,22,.88);
-    }
-    .select:focus{
-      border-color:rgba(111,255,209,.42);
-      box-shadow:
-        0 0 0 3px rgba(111,255,209,.10),
-        0 0 0 1px rgba(111,255,209,.08) inset,
-        0 10px 24px rgba(0,0,0,.18);
-      background:
-        linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)),
-        rgba(5,12,18,.94);
-      transform:translateY(-1px);
-    }
-    .select option{
-      color:#d7f7ff;
-      background:#0b1118;
-    }
-    .search:disabled,
-    .select:disabled{
-      opacity:.48;
-      cursor:not-allowed;
-      transform:none;
-    }
-    .filter-row{
-      display:flex;
-      flex-wrap:wrap;
-      gap:8px;
-      margin-bottom:16px;
-    }
-    .filter-row:empty,
-    .filter-row[hidden]{
-      display:none;
-    }
-    .filter-chip{
-      appearance:none;
-      display:inline-flex;
-      align-items:center;
-      justify-content:center;
-      gap:8px;
-      min-width:0;
-      max-width:min(24ch, 100%);
-      min-height:34px;
-      box-sizing:border-box;
-      border:1px solid rgba(255,255,255,.08);
-      background:rgba(0,0,0,.14);
-      color:var(--muted);
-      border-radius:999px;
-      padding:7px 12px;
-      font-size:12px;
-      cursor:pointer;
-      transition:border-color .12s ease, color .12s ease, background .12s ease;
-      text-align:center;
-      white-space:nowrap;
-      overflow:hidden;
-    }
-    .filter-chip:focus-visible{
-      outline:none;
-      border-color:rgba(92,255,214,.36);
-      box-shadow:0 0 0 3px rgba(92,255,214,.10);
-    }
-    .filter-chip.active{
-      border-color:rgba(92,255,214,.22);
-      background:rgba(92,255,214,.10);
-      color:var(--accent);
-    }
-    .filter-chip-label{
-      min-width:0;
-      overflow:hidden;
-      text-overflow:ellipsis;
-    }
-    .filter-chip-count{
-      flex:0 0 auto;
-      min-width:2ch;
-      padding-left:8px;
-      border-left:1px solid rgba(255,255,255,.10);
-      color:inherit;
-      font-weight:600;
-      font-variant-numeric:tabular-nums;
-      text-align:right;
-    }
-    .stack{
-      display:grid;
-      gap:12px;
-      align-content:start;
-    }
-    .item{
-      padding:16px;
-      border:1px solid rgba(255,255,255,.08);
-      border-radius:14px;
-      background:rgba(0,0,0,.14);
-      display:grid;
-      gap:10px;
-    }
-    .item-head{
-      display:flex;
-      align-items:flex-start;
-      justify-content:space-between;
-      gap:12px;
-    }
-    .item-title{
-      font-size:15px;
-      font-weight:600;
-      line-height:1.3;
-    }
-    .item-id{
-      color:var(--accent2);
-      font-size:12px;
-      line-height:1.4;
-      font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-    .pill{
-      display:inline-flex;
-      align-items:center;
-      gap:6px;
-      max-width:100%;
-      padding:6px 10px;
-      border-radius:999px;
-      background:rgba(255,255,255,.04);
-      border:1px solid rgba(255,255,255,.08);
-      font-size:12px;
-      line-height:1.35;
-      color:var(--muted);
-    }
-    mark{
-      padding:1px 4px;
-      border-radius:6px;
-      background:rgba(92,255,214,.16);
-      color:var(--fg);
-      box-shadow:0 0 0 1px rgba(92,255,214,.14) inset;
-    }
-    .scene{
-      display:flex;
-      flex-wrap:wrap;
-      gap:10px;
-    }
-    .scene span{
-      display:inline-flex;
-      align-items:center;
-      padding:6px 10px;
-      border-radius:10px;
-      background:rgba(122,167,255,.10);
-      color:#cfe0ff;
-      font-size:12px;
-    }
-    .empty{
-      padding:20px 16px;
-      border:1px dashed rgba(255,255,255,.10);
-      border-radius:14px;
-      color:var(--muted);
-      background:rgba(0,0,0,.10);
-      text-align:center;
-    }
-    .banner{
-      position:fixed;
-      top:50%;
-      left:50%;
-      width:min(520px, calc(100vw - 40px));
-      min-width:min(320px, calc(100vw - 40px));
-      padding:20px 22px;
-      border-radius:22px;
-      transform:translate(-50%, -50%) scale(.98);
-      z-index:20;
-      border:1px solid rgba(255,255,255,.10);
-      background:
-        radial-gradient(520px 220px at 20% 0%, rgba(92,255,214,.14), transparent 60%),
-        radial-gradient(420px 200px at 100% 10%, rgba(122,167,255,.10), transparent 60%),
-        rgba(6,14,20,.90);
-      box-shadow:
-        0 28px 80px rgba(0,0,0,.48),
-        0 0 0 1px rgba(92,255,214,.08) inset;
-      color:var(--fg);
-      opacity:0;
-      pointer-events:none;
-      transition:opacity .18s ease, transform .18s ease;
-      overflow:hidden;
-    }
-    .banner.show{
-      opacity:1;
-      transform:translate(-50%, -50%) scale(1);
-    }
-    .banner::before{
-      content:"";
-      position:absolute;
-      inset:auto -12% 0 -12%;
-      height:2px;
-      background:linear-gradient(90deg, transparent, rgba(92,255,214,.92), rgba(122,167,255,.55), transparent);
-      box-shadow:0 0 18px rgba(92,255,214,.28);
-      opacity:.9;
-      animation:bannerSweep 1.8s linear infinite;
-    }
-    .banner::after{
-      content:"";
-      position:absolute;
-      inset:50% auto auto 50%;
-      width:26px;
-      height:26px;
-      border-radius:999px;
-      border:1px solid rgba(92,255,214,.30);
-      transform:translate(-50%, -50%) scale(.24);
-      opacity:0;
-      pointer-events:none;
-    }
-    .banner.show::after{
-      animation:bannerRipple .7s ease-out 1;
-    }
-    .banner.show:not(.err){
-      animation:bannerConfirm .26s ease-out 1, bannerOkPulse 1s ease-in-out 1;
-    }
-    .banner.err{
-      border-color:rgba(255,92,154,.22);
-      background:
-        radial-gradient(520px 220px at 20% 0%, rgba(255,92,154,.16), transparent 60%),
-        radial-gradient(420px 200px at 100% 10%, rgba(122,167,255,.10), transparent 60%),
-        rgba(20,8,14,.92);
-      box-shadow:
-        0 28px 80px rgba(0,0,0,.48),
-        0 0 0 1px rgba(255,92,154,.10) inset;
-    }
-    .banner.err::after{
-      border:1px solid rgba(255,92,154,.34);
-    }
-    .banner.err::before{
-      background:linear-gradient(90deg, transparent, rgba(255,92,154,.92), rgba(122,167,255,.55), transparent);
-      box-shadow:0 0 18px rgba(255,92,154,.35);
-    }
-    .banner.err.show{
-      animation:bannerAlert .34s ease-out 1, bannerPulse 1.3s ease-in-out 2;
-    }
-    .banner strong{
-      display:block;
-      margin-bottom:10px;
-      font-size:18px;
-      letter-spacing:.12em;
-      text-transform:uppercase;
-    }
-    .banner span{
-      font-size:14px;
-      line-height:1.65;
-      color:var(--muted);
-    }
-    @keyframes bannerSweep{
-      0%{transform:translateX(-28%)}
-      100%{transform:translateX(28%)}
-    }
-    @keyframes bannerAlert{
-      0%, 100%{transform:translate(-50%, -50%) scale(1)}
-      20%{transform:translate(-50%, -50%) translateX(-5px) scale(1.01)}
-      40%{transform:translate(-50%, -50%) translateX(5px) scale(1.01)}
-      60%{transform:translate(-50%, -50%) translateX(-3px) scale(1)}
-      80%{transform:translate(-50%, -50%) translateX(3px) scale(1)}
-    }
-    @keyframes bannerConfirm{
-      0%{transform:translate(-50%, -50%) scale(.975)}
-      55%{transform:translate(-50%, -50%) scale(1.01)}
-      100%{transform:translate(-50%, -50%) scale(1)}
-    }
-    @keyframes bannerPulse{
-      0%, 100%{
-        box-shadow:
-          0 28px 80px rgba(0,0,0,.48),
-          0 0 0 1px rgba(255,92,154,.10) inset;
-      }
-      50%{
-        box-shadow:
-          0 28px 80px rgba(0,0,0,.48),
-          0 0 0 1px rgba(255,92,154,.16) inset,
-          0 0 28px rgba(255,92,154,.14);
-      }
-    }
-    @keyframes bannerOkPulse{
-      0%, 100%{
-        box-shadow:
-          0 28px 80px rgba(0,0,0,.48),
-          0 0 0 1px rgba(92,255,214,.08) inset;
-      }
-      50%{
-        box-shadow:
-          0 28px 80px rgba(0,0,0,.48),
-          0 0 0 1px rgba(92,255,214,.14) inset,
-          0 0 26px rgba(92,255,214,.12);
-      }
-    }
-    @keyframes bannerRipple{
-      0%{
-        opacity:.4;
-        transform:translate(-50%, -50%) scale(.24);
-      }
-      100%{
-        opacity:0;
-        transform:translate(-50%, -50%) scale(16);
-      }
-    }
-    .page-footer-slot{
-      padding:20px 0 24px;
-    }
-    .shell-footer{
-      margin:0;
-      text-align:center;
-      color:var(--footer-fg);
-      font-size:12px;
-    }
-    @media (max-width: 980px){
-      .hero-tools{grid-template-columns:1fr}
-      .hero-tools-group--status{justify-content:flex-start}
-      .page-summary-grid{
-        grid-template-columns:1fr;
-      }
-      .section-head{
-        flex-direction:column;
-        align-items:stretch;
-      }
-      .search,
-      .select{
-        max-width:none;
-      }
-    }
-    @media (prefers-reduced-motion: reduce){
-      .signal-title::before,
-      .signal-title::after,
-      .banner.err,
-      .banner.err::before,
-      .banner.err::after{
-        animation:none;
-      }
-      .signal-title::before{opacity:0}
-    }
-  </style>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width,initial-scale=1" name="viewport"/>
+    <title>Helix Idle</title>
+    <meta content="dark" name="color-scheme"/>
+    <link href="/static/favicon-96x96.png" rel="icon" sizes="96x96" type="image/png"/>
+    <link href="/static/favicon.svg" rel="icon" type="image/svg+xml"/>
+    <link href="/static/favicon.ico" rel="shortcut icon"/>
+    <link href="/static/apple-touch-icon.png" rel="apple-touch-icon" sizes="180x180"/>
+    <meta content="Helix" name="apple-mobile-web-app-title"/>
+    <link href="/static/site.webmanifest" rel="manifest"/>
+    <style>
+        :root {
+            --bg: #05060a;
+            --fg: #d7f7ff;
+            --muted: #89a3ad;
+            --line: rgba(255, 255, 255, .08);
+            --accent: #5cffd6;
+            --accent2: #7aa7ff;
+            --ok: #5cff7a;
+            --warn: #ffd27a;
+            --danger: #ff5c9a;
+            --shadow: 0 30px 90px rgba(0, 0, 0, .65);
+            --surface-top: rgba(255, 255, 255, .06);
+            --surface-bottom: rgba(255, 255, 255, .03);
+            --surface-hero-top: rgba(255, 255, 255, .05);
+            --surface-hero-bottom: rgba(255, 255, 255, .02);
+            --surface-inset: rgba(92, 255, 214, .06);
+            --surface-inset-soft: rgba(92, 255, 214, .04);
+            --surface-border-soft: rgba(255, 255, 255, .10);
+            --surface-border-faint: rgba(255, 255, 255, .08);
+            --surface-fill: rgba(0, 0, 0, .16);
+            --surface-fill-soft: rgba(0, 0, 0, .14);
+            --surface-fill-strong: rgba(0, 0, 0, .18);
+            --surface-hover: rgba(255, 255, 255, .04);
+            --accent-fill: rgba(92, 255, 214, .08);
+            --accent-fill-strong: rgba(92, 255, 214, .10);
+            --accent-fill-solid: rgba(92, 255, 214, .9);
+            --accent-border: rgba(92, 255, 214, .32);
+            --accent-border-soft: rgba(92, 255, 214, .18);
+            --accent-ink: rgba(0, 0, 0, .85);
+            --accent-shadow: rgba(92, 255, 214, .25);
+            --accent2-fill: rgba(122, 167, 255, .10);
+            --accent2-fill-strong: rgba(122, 167, 255, .14);
+            --danger-fill: rgba(255, 92, 154, .10);
+            --danger-fill-strong: rgba(255, 92, 154, .16);
+            --title-text: rgba(215, 247, 255, .96);
+            --title-sheen: rgba(255, 255, 255, .92);
+            --title-glow: rgba(92, 255, 214, .22);
+            --title-beam-soft: rgba(122, 167, 255, .18);
+            --title-beam-strong: rgba(92, 255, 214, .88);
+            --grid-line: rgba(255, 255, 255, .04);
+            --dot-danger: #ff6f98;
+            --dot-warn: #ffc86f;
+            --dot-ok: #6fffd1;
+            --footer-fg: rgba(137, 163, 173, .85);
+        }
+
+        * {
+            box-sizing: border-box
+        }
+
+        html {
+            min-height: 100%;
+            overflow-y: scroll;
+            scrollbar-gutter: stable;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(255, 255, 255, .14) transparent;
+        }
+
+        html::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+
+        html::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, .14);
+            border-radius: 999px;
+        }
+
+        html::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        body {
+            min-height: 100%
+        }
+
+        body {
+            margin: 0;
+            color: var(--fg);
+            background: radial-gradient(900px 540px at 18% 8%, var(--accent2-fill), transparent 58%),
+            radial-gradient(760px 480px at 82% 14%, var(--accent-fill), transparent 60%),
+            #05060a;
+            font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+        }
+
+        .grid {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            opacity: .22;
+            background-image: linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+            linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+            background-size: 44px 44px;
+            mask-image: radial-gradient(800px 520px at 50% 15%, #000 42%, transparent 82%);
+        }
+
+        .wrap {
+            width: 90%;
+            margin: 28px auto 40px;
+            display: grid;
+            gap: 16px;
+        }
+
+        .card {
+            border: 1px solid var(--line);
+            border-radius: 18px;
+            background: linear-gradient(180deg, var(--surface-top), var(--surface-bottom));
+            box-shadow: var(--shadow),
+            0 0 0 1px var(--surface-inset) inset;
+            overflow: hidden;
+            position: relative;
+            backdrop-filter: blur(10px);
+        }
+
+        .main-panel-card {
+            min-height: 320px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .main-panel-card > .pad,
+        .main-panel-card > .section {
+            flex: 1 1 auto;
+        }
+
+        .card::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            background: radial-gradient(700px 260px at 20% 0%, var(--accent-fill), transparent 56%),
+            radial-gradient(700px 240px at 100% 0%, var(--accent2-fill), transparent 58%);
+        }
+
+        .bar {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 14px 18px;
+            min-height: 52px;
+            border-bottom: 1px solid var(--surface-border-faint);
+            background: var(--surface-fill);
+            box-sizing: border-box;
+        }
+
+        .bar-start,
+        .bar-end {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+        }
+
+        .bar-start {
+            flex-wrap: nowrap
+        }
+
+        .bar-end {
+            flex: 0 0 auto;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+        }
+
+        .dots {
+            display: flex;
+            gap: 8px
+        }
+
+        .dots i {
+            display: block;
+            width: 10px;
+            height: 10px;
+            border-radius: 999px
+        }
+
+        .dots i:nth-child(1) {
+            background: var(--dot-danger)
+        }
+
+        .dots i:nth-child(2) {
+            background: var(--dot-warn)
+        }
+
+        .dots i:nth-child(3) {
+            background: var(--dot-ok)
+        }
+
+        .chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            border-radius: 999px;
+            font-size: 12px;
+            color: var(--muted);
+            border: 1px solid var(--surface-border-soft);
+            background: var(--surface-fill);
+            white-space: nowrap;
+        }
+
+        .status-chip {
+            flex: 0 0 18ch;
+            width: 18ch;
+            min-width: 18ch;
+            max-width: 18ch;
+            justify-content: center;
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+            overflow: hidden;
+        }
+
+        .count-chip {
+            flex: 0 0 auto;
+            width: auto;
+            min-width: 8ch;
+            justify-content: center;
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+            overflow: hidden;
+        }
+
+        .pad,
+        .section {
+            position: relative;
+            z-index: 1;
+            padding: 22px 18px;
+        }
+
+        .eyebrow {
+            color: var(--accent);
+            letter-spacing: .16em;
+            text-transform: uppercase;
+            font-size: 12px;
+        }
+
+        h1 {
+            margin: 8px 0 0;
+            font-size: 34px;
+            letter-spacing: .10em;
+            text-transform: uppercase;
+            text-shadow: 0 0 18px var(--title-glow);
+        }
+
+        .hero-title {
+            position: relative;
+            display: inline-block;
+        }
+
+        .signal-title {
+            position: relative;
+            display: inline-block;
+            padding: 0 0 10px;
+            color: var(--title-text);
+            overflow: hidden;
+        }
+
+        .signal-title::before {
+            content: attr(data-text);
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            color: transparent;
+            background: linear-gradient(
+                115deg,
+                transparent 0%,
+                transparent 36%,
+                var(--title-sheen) 48%,
+                var(--title-beam-strong) 52%,
+                transparent 64%,
+                transparent 100%
+            );
+            background-size: 220% 100%;
+            -webkit-background-clip: text;
+            background-clip: text;
+            animation: titleSweep 4.8s ease-in-out infinite;
+            opacity: .95;
+        }
+
+        .signal-title::after {
+            content: "";
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 2px;
+            border-radius: 999px;
+            background: linear-gradient(90deg, var(--title-beam-soft), var(--title-beam-strong) 50%, var(--title-beam-soft));
+            box-shadow: 0 0 0 1px var(--surface-inset),
+            0 0 16px var(--title-glow);
+            transform-origin: left center;
+            animation: titleBeam 3.8s ease-in-out infinite;
+        }
+
+        @keyframes titleSweep {
+            0%, 16% {
+                background-position: 160% 0;
+                opacity: 0;
+            }
+            28% {
+                opacity: .98;
+            }
+            52% {
+                background-position: 30% 0;
+                opacity: .9;
+            }
+            72%, 100% {
+                background-position: -80% 0;
+                opacity: 0;
+            }
+        }
+
+        @keyframes titleBeam {
+            0%, 100% {
+                transform: scaleX(.22);
+                opacity: .45;
+            }
+            45% {
+                transform: scaleX(1);
+                opacity: 1;
+            }
+            70% {
+                transform: scaleX(.72);
+                opacity: .7;
+            }
+        }
+
+        .sub {
+            margin: 12px 0 0;
+            max-width: 80ch;
+            color: var(--muted);
+            line-height: 1.55;
+        }
+
+        .shell-nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: 18px;
+            align-items: flex-start;
+        }
+
+        .shell-nav-link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            width: 148px;
+            padding: 10px 14px;
+            border-radius: 999px;
+            border: 1px solid var(--surface-border-faint);
+            background: var(--surface-fill);
+            color: var(--fg);
+            text-decoration: none;
+            font-size: 12px;
+            white-space: nowrap;
+            text-align: center;
+            transition: border-color .12s ease, background .12s ease;
+        }
+
+        .shell-nav-link:hover {
+            border-color: var(--accent-border);
+            background: var(--surface-hover);
+        }
+
+        .shell-nav-link.active {
+            border-color: var(--accent-border-soft);
+            background: var(--accent-fill);
+            color: var(--accent);
+        }
+
+        .hero-tools-section {
+            position: relative;
+            display: flex;
+            align-items: center;
+            min-height: 60px;
+            padding: 10px 18px;
+            border: 1px solid var(--surface-border-faint);
+            border-radius: 18px;
+            background: linear-gradient(180deg, var(--surface-hero-top), var(--surface-hero-bottom));
+            box-shadow: 0 24px 60px rgba(0, 0, 0, .28),
+            0 0 0 1px var(--surface-inset-soft) inset;
+        }
+
+        .tool-strip {
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 8px;
+            flex-wrap: wrap;
+            width: 100%;
+            min-width: 0;
+        }
+
+        .hero-tools {
+            margin-top: 0;
+            width: 100%;
+            display: grid;
+            grid-template-columns:minmax(0, 1fr) auto;
+            gap: 12px;
+            align-items: center;
+        }
+
+        .hero-tools-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            min-width: 0;
+        }
+
+        .hero-tools-group--actions {
+            justify-content: flex-start
+        }
+
+        .hero-tools-group--status {
+            justify-content: flex-end
+        }
+
+        .hero-tools a,
+        .hero-tools button,
+        .hero-tools label[for] {
+            cursor: pointer;
+        }
+
+        .hero-head-pad {
+            min-height: 156px;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-start;
+        }
+
+        .hero-tools .hero-tool-mark {
+            appearance: none;
+            position: relative;
+            isolation: isolate;
+            overflow: hidden;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 144px;
+            min-height: 32px;
+            padding: 0 14px;
+            border: 1px solid rgba(255, 255, 255, .10);
+            border-radius: 999px;
+            background: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04) 42%, rgba(255, 255, 255, 0) 100%),
+            linear-gradient(135deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, 0) 48%),
+            var(--accent-fill-solid);
+            color: var(--accent-ink);
+            text-decoration: none;
+            cursor: pointer;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            line-height: 1.2;
+            white-space: nowrap;
+            text-align: center;
+            box-shadow: 0 0 0 1px rgba(255, 255, 255, .05) inset,
+            0 12px 28px rgba(0, 0, 0, .18),
+            0 0 18px var(--accent-shadow);
+            transition: border-color .14s ease, transform .14s ease, box-shadow .14s ease, filter .14s ease, opacity .14s ease;
+        }
+
+        .hero-tools .hero-tool-mark::before {
+            content: "";
+            position: absolute;
+            inset: 1px;
+            border-radius: inherit;
+            background: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0));
+            opacity: .28;
+            pointer-events: none;
+        }
+
+        .hero-tools .hero-tool-mark:hover {
+            transform: translateY(-1px);
+            border-color: rgba(255, 255, 255, .16);
+            filter: brightness(1.03) saturate(1.04);
+            box-shadow: 0 0 0 1px rgba(255, 255, 255, .06) inset,
+            0 16px 32px rgba(0, 0, 0, .2),
+            0 0 22px var(--accent-shadow);
+        }
+
+        .hero-tools .hero-tool-mark:active {
+            transform: translateY(0);
+            filter: brightness(.99);
+        }
+
+        .hero-tools .hero-tool-mark:focus-visible {
+            outline: none;
+            border-color: rgba(255, 255, 255, .22);
+            box-shadow: 0 0 0 3px rgba(255, 255, 255, .08),
+            0 0 0 1px rgba(255, 255, 255, .06) inset,
+            0 16px 32px rgba(0, 0, 0, .2),
+            0 0 22px var(--accent-shadow);
+        }
+
+        .hero-tools .hero-tool-mark:disabled,
+        .hero-tools .hero-tool-mark[disabled],
+        .hero-tools .hero-tool-mark[aria-disabled="true"] {
+            opacity: .45;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .page-summary-grid {
+            display: grid;
+            grid-template-columns:repeat(4, minmax(0, 1fr));
+            gap: 14px;
+            align-items: start;
+            align-content: start;
+        }
+
+        .page-summary-grid:empty {
+            display: none;
+        }
+
+        .metric {
+            padding: 16px;
+            border: 1px solid rgba(255, 255, 255, .08);
+            border-radius: 16px;
+            background: rgba(0, 0, 0, .14);
+            display: grid;
+            gap: 8px;
+        }
+
+        .metric b {
+            font-size: 12px;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            color: var(--muted);
+        }
+
+        .metric .value {
+            font-size: 26px;
+            line-height: 1;
+        }
+
+        .metric .meta {
+            font-size: 12px;
+            color: var(--muted);
+        }
+
+        .page-content-grid {
+            display: grid;
+            gap: 16px;
+            align-items: start;
+            align-content: start;
+        }
+
+        .section-head {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 16px;
+            margin-bottom: 18px;
+        }
+
+        .section-title-wrap {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .section-title {
+            margin: 0;
+            font-size: 18px;
+            letter-spacing: .03em;
+            font-weight: 600;
+        }
+
+        .section-tools {
+            min-width: 0;
+            flex: 0 0 auto;
+        }
+
+        .section-head .tool-strip {
+            width: auto;
+        }
+
+        .search {
+            min-width: 180px;
+            max-width: 220px;
+            padding: 9px 12px;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, .10);
+            background: rgba(0, 0, 0, .14);
+            color: var(--fg);
+            outline: none;
+        }
+
+        .search::placeholder {
+            color: var(--muted);
+        }
+
+        .select {
+            min-width: 132px;
+            padding: 9px 12px;
+            padding-right: 38px;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, .10);
+            background: rgba(0, 0, 0, .14);
+            color: var(--fg);
+            outline: none;
+            line-height: 1.2;
+            background-image: linear-gradient(45deg, transparent 50%, rgba(215, 247, 255, .78) 50%),
+            linear-gradient(135deg, rgba(215, 247, 255, .78) 50%, transparent 50%);
+            background-position: calc(100% - 18px) calc(50% - 2px),
+            calc(100% - 12px) calc(50% - 2px);
+            background-size: 6px 6px, 6px 6px;
+            background-repeat: no-repeat;
+            appearance: none;
+            -webkit-appearance: none;
+            -moz-appearance: none;
+            transition: border-color .12s ease, background .12s ease, box-shadow .12s ease, transform .12s ease;
+        }
+
+        .select:hover {
+            border-color: rgba(122, 167, 255, .24);
+            background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .02)),
+            rgba(6, 14, 22, .88);
+        }
+
+        .select:focus {
+            border-color: rgba(111, 255, 209, .42);
+            box-shadow: 0 0 0 3px rgba(111, 255, 209, .10),
+            0 0 0 1px rgba(111, 255, 209, .08) inset,
+            0 10px 24px rgba(0, 0, 0, .18);
+            background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .02)),
+            rgba(5, 12, 18, .94);
+            transform: translateY(-1px);
+        }
+
+        .select option {
+            color: #d7f7ff;
+            background: #0b1118;
+        }
+
+        .search:disabled,
+        .select:disabled {
+            opacity: .48;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .filter-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 16px;
+        }
+
+        .filter-row:empty,
+        .filter-row[hidden] {
+            display: none;
+        }
+
+        .filter-chip {
+            appearance: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            min-width: 0;
+            max-width: min(24ch, 100%);
+            min-height: 34px;
+            box-sizing: border-box;
+            border: 1px solid rgba(255, 255, 255, .08);
+            background: rgba(0, 0, 0, .14);
+            color: var(--muted);
+            border-radius: 999px;
+            padding: 7px 12px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: border-color .12s ease, color .12s ease, background .12s ease;
+            text-align: center;
+            white-space: nowrap;
+            overflow: hidden;
+        }
+
+        .filter-chip:focus-visible {
+            outline: none;
+            border-color: rgba(92, 255, 214, .36);
+            box-shadow: 0 0 0 3px rgba(92, 255, 214, .10);
+        }
+
+        .filter-chip.active {
+            border-color: rgba(92, 255, 214, .22);
+            background: rgba(92, 255, 214, .10);
+            color: var(--accent);
+        }
+
+        .filter-chip-label {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .filter-chip-count {
+            flex: 0 0 auto;
+            min-width: 2ch;
+            padding-left: 8px;
+            border-left: 1px solid rgba(255, 255, 255, .10);
+            color: inherit;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            text-align: right;
+        }
+
+        .stack {
+            display: grid;
+            gap: 12px;
+            align-content: start;
+        }
+
+        .item {
+            padding: 16px;
+            border: 1px solid rgba(255, 255, 255, .08);
+            border-radius: 14px;
+            background: rgba(0, 0, 0, .14);
+            display: grid;
+            gap: 10px;
+        }
+
+        .item-head {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .item-title {
+            font-size: 15px;
+            font-weight: 600;
+            line-height: 1.3;
+        }
+
+        .item-id {
+            color: var(--accent2);
+            font-size: 12px;
+            line-height: 1.4;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            max-width: 100%;
+            padding: 6px 10px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, .04);
+            border: 1px solid rgba(255, 255, 255, .08);
+            font-size: 12px;
+            line-height: 1.35;
+            color: var(--muted);
+        }
+
+        mark {
+            padding: 1px 4px;
+            border-radius: 6px;
+            background: rgba(92, 255, 214, .16);
+            color: var(--fg);
+            box-shadow: 0 0 0 1px rgba(92, 255, 214, .14) inset;
+        }
+
+        .scene {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .scene span {
+            display: inline-flex;
+            align-items: center;
+            padding: 6px 10px;
+            border-radius: 10px;
+            background: rgba(122, 167, 255, .10);
+            color: #cfe0ff;
+            font-size: 12px;
+        }
+
+        .empty {
+            padding: 20px 16px;
+            border: 1px dashed rgba(255, 255, 255, .10);
+            border-radius: 14px;
+            color: var(--muted);
+            background: rgba(0, 0, 0, .10);
+            text-align: center;
+        }
+
+        .banner {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: min(520px, calc(100vw - 40px));
+            min-width: min(320px, calc(100vw - 40px));
+            padding: 20px 22px;
+            border-radius: 22px;
+            transform: translate(-50%, -50%) scale(.98);
+            z-index: 20;
+            border: 1px solid rgba(255, 255, 255, .10);
+            background: radial-gradient(520px 220px at 20% 0%, rgba(92, 255, 214, .14), transparent 60%),
+            radial-gradient(420px 200px at 100% 10%, rgba(122, 167, 255, .10), transparent 60%),
+            rgba(6, 14, 20, .90);
+            box-shadow: 0 28px 80px rgba(0, 0, 0, .48),
+            0 0 0 1px rgba(92, 255, 214, .08) inset;
+            color: var(--fg);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .18s ease, transform .18s ease;
+            overflow: hidden;
+        }
+
+        .banner.show {
+            opacity: 1;
+            transform: translate(-50%, -50%) scale(1);
+        }
+
+        .banner::before {
+            content: "";
+            position: absolute;
+            inset: auto -12% 0 -12%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(92, 255, 214, .92), rgba(122, 167, 255, .55), transparent);
+            box-shadow: 0 0 18px rgba(92, 255, 214, .28);
+            opacity: .9;
+            animation: bannerSweep 1.8s linear infinite;
+        }
+
+        .banner::after {
+            content: "";
+            position: absolute;
+            inset: 50% auto auto 50%;
+            width: 26px;
+            height: 26px;
+            border-radius: 999px;
+            border: 1px solid rgba(92, 255, 214, .30);
+            transform: translate(-50%, -50%) scale(.24);
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .banner.show::after {
+            animation: bannerRipple .7s ease-out 1;
+        }
+
+        .banner.show:not(.err) {
+            animation: bannerConfirm .26s ease-out 1, bannerOkPulse 1s ease-in-out 1;
+        }
+
+        .banner.err {
+            border-color: rgba(255, 92, 154, .22);
+            background: radial-gradient(520px 220px at 20% 0%, rgba(255, 92, 154, .16), transparent 60%),
+            radial-gradient(420px 200px at 100% 10%, rgba(122, 167, 255, .10), transparent 60%),
+            rgba(20, 8, 14, .92);
+            box-shadow: 0 28px 80px rgba(0, 0, 0, .48),
+            0 0 0 1px rgba(255, 92, 154, .10) inset;
+        }
+
+        .banner.err::after {
+            border: 1px solid rgba(255, 92, 154, .34);
+        }
+
+        .banner.err::before {
+            background: linear-gradient(90deg, transparent, rgba(255, 92, 154, .92), rgba(122, 167, 255, .55), transparent);
+            box-shadow: 0 0 18px rgba(255, 92, 154, .35);
+        }
+
+        .banner.err.show {
+            animation: bannerAlert .34s ease-out 1, bannerPulse 1.3s ease-in-out 2;
+        }
+
+        .banner strong {
+            display: block;
+            margin-bottom: 10px;
+            font-size: 18px;
+            letter-spacing: .12em;
+            text-transform: uppercase;
+        }
+
+        .banner span {
+            font-size: 14px;
+            line-height: 1.65;
+            color: var(--muted);
+        }
+
+        @keyframes bannerSweep {
+            0% {
+                transform: translateX(-28%)
+            }
+            100% {
+                transform: translateX(28%)
+            }
+        }
+
+        @keyframes bannerAlert {
+            0%, 100% {
+                transform: translate(-50%, -50%) scale(1)
+            }
+            20% {
+                transform: translate(-50%, -50%) translateX(-5px) scale(1.01)
+            }
+            40% {
+                transform: translate(-50%, -50%) translateX(5px) scale(1.01)
+            }
+            60% {
+                transform: translate(-50%, -50%) translateX(-3px) scale(1)
+            }
+            80% {
+                transform: translate(-50%, -50%) translateX(3px) scale(1)
+            }
+        }
+
+        @keyframes bannerConfirm {
+            0% {
+                transform: translate(-50%, -50%) scale(.975)
+            }
+            55% {
+                transform: translate(-50%, -50%) scale(1.01)
+            }
+            100% {
+                transform: translate(-50%, -50%) scale(1)
+            }
+        }
+
+        @keyframes bannerPulse {
+            0%, 100% {
+                box-shadow: 0 28px 80px rgba(0, 0, 0, .48),
+                0 0 0 1px rgba(255, 92, 154, .10) inset;
+            }
+            50% {
+                box-shadow: 0 28px 80px rgba(0, 0, 0, .48),
+                0 0 0 1px rgba(255, 92, 154, .16) inset,
+                0 0 28px rgba(255, 92, 154, .14);
+            }
+        }
+
+        @keyframes bannerOkPulse {
+            0%, 100% {
+                box-shadow: 0 28px 80px rgba(0, 0, 0, .48),
+                0 0 0 1px rgba(92, 255, 214, .08) inset;
+            }
+            50% {
+                box-shadow: 0 28px 80px rgba(0, 0, 0, .48),
+                0 0 0 1px rgba(92, 255, 214, .14) inset,
+                0 0 26px rgba(92, 255, 214, .12);
+            }
+        }
+
+        @keyframes bannerRipple {
+            0% {
+                opacity: .4;
+                transform: translate(-50%, -50%) scale(.24);
+            }
+            100% {
+                opacity: 0;
+                transform: translate(-50%, -50%) scale(16);
+            }
+        }
+
+        .page-footer-slot {
+            padding: 20px 0 24px;
+        }
+
+        .shell-footer {
+            margin: 0;
+            text-align: center;
+            color: var(--footer-fg);
+            font-size: 12px;
+        }
+
+        @media (max-width: 980px) {
+            .hero-tools {
+                grid-template-columns:1fr
+            }
+
+            .hero-tools-group--status {
+                justify-content: flex-start
+            }
+
+            .page-summary-grid {
+                grid-template-columns:1fr;
+            }
+
+            .section-head {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .search,
+            .select {
+                max-width: none;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .signal-title::before,
+            .signal-title::after,
+            .banner.err,
+            .banner.err::before,
+            .banner.err::after {
+                animation: none;
+            }
+
+            .signal-title::before {
+                opacity: 0
+            }
+        }
+    </style>
 </head>
 <body>
-  <div class="grid"></div>
-  <div class="banner" id="banner" aria-live="polite" aria-atomic="true"></div>
-  <main class="wrap">
+<div class="grid"></div>
+<div aria-atomic="true" aria-live="polite" class="banner" id="banner"></div>
+<main class="wrap">
     <section class="card">
-      <div class="bar">
-        <div class="bar-start">
-          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="bar">
+            <div class="bar-start">
+                <div aria-hidden="true" class="dots"><i></i><i></i><i></i></div>
+            </div>
+            <div class="bar-end">
+                <div class="chip">workspace</div>
+            </div>
         </div>
-        <div class="bar-end">
-          <div class="chip">workspace</div>
+        <div class="pad hero-head-pad">
+            <div class="eyebrow">Helix</div>
+            <h1><span class="hero-title signal-title" data-text="Runtime Board">Runtime Board</span></h1>
+            <p class="sub">查看当前任务、会话和结果概览。</p>
+            <div id="page-nav"></div>
         </div>
-      </div>
-      <div class="pad hero-head-pad">
-        <div class="eyebrow">Helix</div>
-        <h1><span class="hero-title signal-title" data-text="Runtime Board">Runtime Board</span></h1>
-        <p class="sub">查看当前任务、会话和结果概览。</p>
-        <div id="page-nav"></div>
-      </div>
     </section>
 
     <section class="hero-tools-section">
-      <div class="hero-tools">
-        <div class="hero-tools-group hero-tools-group--actions">
-          <button class="hero-tool-mark" type="button" id="refresh-idle">Refresh</button>
+        <div class="hero-tools">
+            <div class="hero-tools-group hero-tools-group--actions">
+                <button class="hero-tool-mark" id="refresh-idle" type="button">Refresh</button>
+            </div>
+            <div class="hero-tools-group hero-tools-group--status">
+                <div class="chip status-chip" id="refresh-time">sync pending</div>
+                <label class="chip" for="auto-refresh">
+                    <input checked id="auto-refresh" type="checkbox"/>
+                    <span>auto sync</span>
+                </label>
+            </div>
         </div>
-        <div class="hero-tools-group hero-tools-group--status">
-          <div class="chip status-chip" id="refresh-time">sync pending</div>
-          <label class="chip" for="auto-refresh">
-            <input id="auto-refresh" type="checkbox" checked />
-            <span>auto sync</span>
-          </label>
-        </div>
-      </div>
     </section>
 
     <section class="page-summary-grid" id="overview"></section>
 
     <section class="page-content-grid">
-      <section class="card main-panel-card">
-        <div class="bar">
-          <div class="bar-start">
-            <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
-            <div class="chip">runtime jobs</div>
-          </div>
-          <div class="bar-end">
-            <div class="chip count-chip" id="jobs-count">0 items</div>
-          </div>
-        </div>
-        <div class="section">
-          <div class="section-head">
-            <div class="section-title-wrap">
-              <h2 class="section-title">Active Jobs</h2>
+        <section class="card main-panel-card">
+            <div class="bar">
+                <div class="bar-start">
+                    <div aria-hidden="true" class="dots"><i></i><i></i><i></i></div>
+                    <div class="chip">runtime jobs</div>
+                </div>
+                <div class="bar-end">
+                    <div class="chip count-chip" id="jobs-count">0 items</div>
+                </div>
             </div>
-            <div class="section-tools tool-strip">
-              <input class="search" id="jobs-search" type="search" placeholder="Search jobs" />
-              <select class="select" id="jobs-sort">
-                <option value="age-desc">Oldest first</option>
-                <option value="age-asc">Newest first</option>
-                <option value="name-asc">Name A-Z</option>
-              </select>
+            <div class="section">
+                <div class="section-head">
+                    <div class="section-title-wrap">
+                        <h2 class="section-title">Active Jobs</h2>
+                    </div>
+                    <div class="section-tools tool-strip">
+                        <input class="search" id="jobs-search" placeholder="Search jobs" type="search"/>
+                        <select class="select" id="jobs-sort">
+                            <option value="age-desc">Oldest first</option>
+                            <option value="age-asc">Newest first</option>
+                            <option value="name-asc">Name A-Z</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="filter-row" id="jobs-chips"></div>
+                <div class="stack" id="jobs-list"></div>
             </div>
-          </div>
-          <div class="filter-row" id="jobs-chips"></div>
-          <div class="stack" id="jobs-list"></div>
-        </div>
-      </section>
+        </section>
 
-      <section class="card main-panel-card">
-        <div class="bar">
-          <div class="bar-start">
-            <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
-            <div class="chip">runtime sessions</div>
-          </div>
-          <div class="bar-end">
-            <div class="chip count-chip" id="sessions-count">0 items</div>
-          </div>
-        </div>
-        <div class="section">
-          <div class="section-head">
-            <div class="section-title-wrap">
-              <h2 class="section-title">Runtime Sessions</h2>
+        <section class="card main-panel-card">
+            <div class="bar">
+                <div class="bar-start">
+                    <div aria-hidden="true" class="dots"><i></i><i></i><i></i></div>
+                    <div class="chip">runtime sessions</div>
+                </div>
+                <div class="bar-end">
+                    <div class="chip count-chip" id="sessions-count">0 items</div>
+                </div>
             </div>
-            <div class="section-tools tool-strip">
-              <input class="search" id="sessions-search" type="search" placeholder="Search sessions" />
-              <select class="select" id="sessions-sort">
-                <option value="age-desc">Oldest first</option>
-                <option value="age-asc">Newest first</option>
-                <option value="key-asc">Key A-Z</option>
-              </select>
+            <div class="section">
+                <div class="section-head">
+                    <div class="section-title-wrap">
+                        <h2 class="section-title">Runtime Sessions</h2>
+                    </div>
+                    <div class="section-tools tool-strip">
+                        <input class="search" id="sessions-search" placeholder="Search sessions" type="search"/>
+                        <select class="select" id="sessions-sort">
+                            <option value="age-desc">Oldest first</option>
+                            <option value="age-asc">Newest first</option>
+                            <option value="key-asc">Key A-Z</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="filter-row" id="sessions-chips"></div>
+                <div class="stack" id="sessions-list"></div>
             </div>
-          </div>
-          <div class="filter-row" id="sessions-chips"></div>
-          <div class="stack" id="sessions-list"></div>
-        </div>
-      </section>
+        </section>
 
     </section>
 
     <div class="page-footer-slot" id="page-footer"></div>
-  </main>
+</main>
 
-  <script>
-    function escapeHtml(value){
-      return String(value || "")
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll("\"", "&quot;")
-        .replaceAll("'", "&#39;");
+<script>
+    function escapeHtml(value) {
+        return String(value || "")
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll("\"", "&quot;")
+            .replaceAll("'", "&#39;");
     }
 
-    function mountNav(targetId, nav, activeHref){
-      const root = document.getElementById(targetId);
-      if(!root) return;
-      root.innerHTML = `
+    function mountNav(targetId, nav, activeHref) {
+        const root = document.getElementById(targetId);
+        if (!root) return;
+        root.innerHTML = `
         <nav class="shell-nav" aria-label="workspace">
           ${nav.map((item) => `
             <a class="shell-nav-link${item.href === activeHref ? " active" : ""}" href="${item.href}">
@@ -1008,25 +1150,25 @@
       `;
     }
 
-    function mountFooter(targetId, text){
-      const root = document.getElementById(targetId);
-      if(!root) return;
-      root.innerHTML = `<div class="shell-footer">${escapeHtml(text)}</div>`;
+    function mountFooter(targetId, text) {
+        const root = document.getElementById(targetId);
+        if (!root) return;
+        root.innerHTML = `<div class="shell-footer">${escapeHtml(text)}</div>`;
     }
 
-    function shellMessage(kind){
-      const dict = {
-        synced: ["Synced", "Runtime updated."],
-        sync_failed: ["Sync Failed", "Unable to update runtime."],
-        load_failed: ["Load Failed", "Unable to load runtime data."]
-      };
-      return dict[kind] || ["Notice", ""];
+    function shellMessage(kind) {
+        const dict = {
+            synced: ["Synced", "Runtime updated."],
+            sync_failed: ["Sync Failed", "Unable to update runtime."],
+            load_failed: ["Load Failed", "Unable to load runtime data."]
+        };
+        return dict[kind] || ["Notice", ""];
     }
 
     mountNav("page-nav", [
-      {title: "Workspace", href: "/", tag: "home"},
-      {title: "Logs", href: "/logs", tag: "logs"},
-      {title: "Runtime", href: "/idle", tag: "runtime"}
+        {title: "Workspace", href: "/", tag: "home"},
+        {title: "Logs", href: "/logs", tag: "logs"},
+        {title: "Runtime", href: "/idle", tag: "runtime"}
     ], "/idle");
     mountFooter("page-footer", "HELIX · workspace · v__APP_VERSION__");
 
@@ -1052,45 +1194,46 @@
     let jobsScope = qs.get("jobs_scope") || ALL_SCOPE;
     let sessionsScope = qs.get("sessions_scope") || ALL_SCOPE;
     const previewIdleData = {
-      active_runtime_jobs : 1,
-      active_sessions     : 1,
-      active_total        : 2,
-      idle_sec            : 18.4,
-      ttl_sec             : 1800.0,
-      jobs                : [
-        {id: "job-preview-01", name: "nexus.plan", age_sec: 18.4}
-      ],
-      sessions            : {
-        "sess-preview-01": {job_id: "job-preview-01", name: "runtime.preview", age_sec: 12.1}
-      }
+        active_runtime_jobs: 1,
+        active_sessions: 1,
+        active_total: 2,
+        idle_sec: 18.4,
+        ttl_sec: 1800.0,
+        jobs: [
+            {id: "job-preview-01", name: "nexus.plan", age_sec: 18.4}
+        ],
+        sessions: {
+            "sess-preview-01": {job_id: "job-preview-01", name: "runtime.preview", age_sec: 12.1}
+        }
     };
-    function fmtSec(v){
-      const n = Number(v || 0);
-      if (!Number.isFinite(n)) return "0.0s";
-      if (n < 60) return `${n.toFixed(1)}s`;
-      const m = Math.floor(n / 60);
-      const s = Math.floor(n % 60);
-      return `${m}m ${s}s`;
+
+    function fmtSec(v) {
+        const n = Number(v || 0);
+        if (!Number.isFinite(n)) return "0.0s";
+        if (n < 60) return `${n.toFixed(1)}s`;
+        const m = Math.floor(n / 60);
+        const s = Math.floor(n % 60);
+        return `${m}m ${s}s`;
     }
 
-    function fmtClock(date){
-      return date.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+    function fmtClock(date) {
+        return date.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
     }
 
-    function showBanner(title, detail, kind = ""){
-      banner.className = kind ? `banner ${kind}` : "banner";
-      banner.innerHTML = `<strong>${title}</strong><span>${detail}</span>`;
-      banner.classList.add("show");
-      clearTimeout(showBanner.timer);
-      showBanner.timer = setTimeout(() => banner.classList.remove("show"), 1800);
+    function showBanner(title, detail, kind = "") {
+        banner.className = kind ? `banner ${kind}` : "banner";
+        banner.innerHTML = `<strong>${title}</strong><span>${detail}</span>`;
+        banner.classList.add("show");
+        clearTimeout(showBanner.timer);
+        showBanner.timer = setTimeout(() => banner.classList.remove("show"), 1800);
     }
 
-    function renderOverview(data){
-      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
-      const sessions = data.sessions && typeof data.sessions === "object" ? Object.keys(data.sessions) : [];
-      const runtimeJobs = typeof data.active_runtime_jobs === "number" ? data.active_runtime_jobs : jobs.length;
-      const activeTotal = typeof data.active_total === "number" ? data.active_total : runtimeJobs + sessions.length;
-      overviewHost.innerHTML = `
+    function renderOverview(data) {
+        const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        const sessions = data.sessions && typeof data.sessions === "object" ? Object.keys(data.sessions) : [];
+        const runtimeJobs = typeof data.active_runtime_jobs === "number" ? data.active_runtime_jobs : jobs.length;
+        const activeTotal = typeof data.active_total === "number" ? data.active_total : runtimeJobs + sessions.length;
+        overviewHost.innerHTML = `
         <div class="metric">
           <b>Active Jobs</b>
           <div class="value">${runtimeJobs}</div>
@@ -1109,172 +1252,172 @@
       `;
     }
 
-    function sortByAge(items){
-      return [...items].sort((a, b) => Number(b.age_sec || 0) - Number(a.age_sec || 0));
+    function sortByAge(items) {
+        return [...items].sort((a, b) => Number(b.age_sec || 0) - Number(a.age_sec || 0));
     }
 
-    function sortByAgeAsc(items){
-      return [...items].sort((a, b) => Number(a.age_sec || 0) - Number(b.age_sec || 0));
+    function sortByAgeAsc(items) {
+        return [...items].sort((a, b) => Number(a.age_sec || 0) - Number(b.age_sec || 0));
     }
 
-    function sortByName(items, key = "name"){
-      return [...items].sort((a, b) => searchText(a[key]).localeCompare(searchText(b[key])));
+    function sortByName(items, key = "name") {
+        return [...items].sort((a, b) => searchText(a[key]).localeCompare(searchText(b[key])));
     }
 
-    function searchText(value){
-      return String(value || "").toLowerCase();
+    function searchText(value) {
+        return String(value || "").toLowerCase();
     }
 
-    function escapeHtml(value){
-      return String(value || "")
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll("\"", "&quot;")
-        .replaceAll("'", "&#39;");
+    function escapeHtml(value) {
+        return String(value || "")
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll("\"", "&quot;")
+            .replaceAll("'", "&#39;");
     }
 
-    function escapeRegExp(value){
-      return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    function escapeRegExp(value) {
+        return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }
 
-    function highlightText(value, query){
-      const raw = String(value || "");
-      if(!query) return escapeHtml(raw);
-      const re = new RegExp(`(${escapeRegExp(query)})`, "ig");
-      return escapeHtml(raw).replace(re, "<mark>$1</mark>");
+    function highlightText(value, query) {
+        const raw = String(value || "");
+        if (!query) return escapeHtml(raw);
+        const re = new RegExp(`(${escapeRegExp(query)})`, "ig");
+        return escapeHtml(raw).replace(re, "<mark>$1</mark>");
     }
 
-    function matchesQuery(parts, query){
-      if(!query) return true;
-      return parts.some((part) => searchText(part).includes(query));
+    function matchesQuery(parts, query) {
+        if (!query) return true;
+        return parts.some((part) => searchText(part).includes(query));
     }
 
-    function applySort(items, mode, nameKey){
-      if(mode === "age-asc") return sortByAgeAsc(items);
-      if(mode === "name-asc" || mode === "key-asc") return sortByName(items, nameKey);
-      return sortByAge(items);
+    function applySort(items, mode, nameKey) {
+        if (mode === "age-asc") return sortByAgeAsc(items);
+        if (mode === "name-asc" || mode === "key-asc") return sortByName(items, nameKey);
+        return sortByAge(items);
     }
 
-    function categoryOf(name){
-      const raw = String(name || "").trim();
-      if(!raw) return "uncategorized";
-      const text = raw.toLowerCase();
-      if(text.startsWith("device.") || text.includes("phone") || text.includes("widget")) return "device";
-      if(text.startsWith("media.") || text.includes("video") || text.includes("player")) return "media";
-      if(text.startsWith("bench.") || text.includes("bench")) return "bench";
-      if(text.startsWith("nexus.") || text.includes("nexus")) return "nexus";
-      if(text.startsWith("ui.") || text.includes("scroll") || text.includes("tap")) return "ui";
-      if(text.startsWith("idle.") || text.includes("idle")) return "idle";
-      const head = raw.split(".")[0].split(":")[0].split("/")[0].trim().toLowerCase();
-      return head || "uncategorized";
+    function categoryOf(name) {
+        const raw = String(name || "").trim();
+        if (!raw) return "uncategorized";
+        const text = raw.toLowerCase();
+        if (text.startsWith("device.") || text.includes("phone") || text.includes("widget")) return "device";
+        if (text.startsWith("media.") || text.includes("video") || text.includes("player")) return "media";
+        if (text.startsWith("bench.") || text.includes("bench")) return "bench";
+        if (text.startsWith("nexus.") || text.includes("nexus")) return "nexus";
+        if (text.startsWith("ui.") || text.includes("scroll") || text.includes("tap")) return "ui";
+        if (text.startsWith("idle.") || text.includes("idle")) return "idle";
+        const head = raw.split(".")[0].split(":")[0].split("/")[0].trim().toLowerCase();
+        return head || "uncategorized";
     }
 
-    function buildScopeState(items, selected, keyName){
-      const counts = items.reduce((acc, item) => {
-        const cat = categoryOf(item[keyName]);
-        acc[cat] = (acc[cat] || 0) + 1;
-        return acc;
-      }, Object.create(null));
-      const categories = Object.keys(counts).sort();
-      const hasChoices = categories.length > 1;
-      const scope = hasChoices && categories.includes(selected) ? selected : ALL_SCOPE;
-      return {counts, categories, hasChoices, scope};
+    function buildScopeState(items, selected, keyName) {
+        const counts = items.reduce((acc, item) => {
+            const cat = categoryOf(item[keyName]);
+            acc[cat] = (acc[cat] || 0) + 1;
+            return acc;
+        }, Object.create(null));
+        const categories = Object.keys(counts).sort();
+        const hasChoices = categories.length > 1;
+        const scope = hasChoices && categories.includes(selected) ? selected : ALL_SCOPE;
+        return {counts, categories, hasChoices, scope};
     }
 
-    function renderScopeChips(host, items, state, onSelect, label){
-      host.replaceChildren();
-      host.hidden = !state.hasChoices;
-      host.onclick = null;
-      if(!state.hasChoices) return;
+    function renderScopeChips(host, items, state, onSelect, label) {
+        host.replaceChildren();
+        host.hidden = !state.hasChoices;
+        host.onclick = null;
+        if (!state.hasChoices) return;
 
-      host.setAttribute("role", "group");
-      host.setAttribute("aria-label", label);
-      [ALL_SCOPE, ...state.categories].forEach((scope) => {
-        const displayName = scope === ALL_SCOPE ? "All" : scope;
-        const count = scope === ALL_SCOPE ? items.length : state.counts[scope];
-        const button = document.createElement("button");
-        button.className = `filter-chip${scope === state.scope ? " active" : ""}`;
-        button.type = "button";
-        button.dataset.scope = scope;
-        button.title = displayName;
-        button.setAttribute("aria-pressed", scope === state.scope ? "true" : "false");
-        button.setAttribute("aria-label", `${displayName}, ${count} ${count === 1 ? "item" : "items"}`);
+        host.setAttribute("role", "group");
+        host.setAttribute("aria-label", label);
+        [ALL_SCOPE, ...state.categories].forEach((scope) => {
+            const displayName = scope === ALL_SCOPE ? "All" : scope;
+            const count = scope === ALL_SCOPE ? items.length : state.counts[scope];
+            const button = document.createElement("button");
+            button.className = `filter-chip${scope === state.scope ? " active" : ""}`;
+            button.type = "button";
+            button.dataset.scope = scope;
+            button.title = displayName;
+            button.setAttribute("aria-pressed", scope === state.scope ? "true" : "false");
+            button.setAttribute("aria-label", `${displayName}, ${count} ${count === 1 ? "item" : "items"}`);
 
-        const scopeLabel = document.createElement("span");
-        scopeLabel.className = "filter-chip-label";
-        scopeLabel.textContent = displayName;
-        const scopeCount = document.createElement("span");
-        scopeCount.className = "filter-chip-count";
-        scopeCount.textContent = String(count);
-        button.append(scopeLabel, scopeCount);
-        host.append(button);
-      });
-      host.onclick = (event) => {
-        const button = event.target.closest("button[data-scope]");
-        if(!button) return;
-        onSelect(button.dataset.scope);
-      };
+            const scopeLabel = document.createElement("span");
+            scopeLabel.className = "filter-chip-label";
+            scopeLabel.textContent = displayName;
+            const scopeCount = document.createElement("span");
+            scopeCount.className = "filter-chip-count";
+            scopeCount.textContent = String(count);
+            button.append(scopeLabel, scopeCount);
+            host.append(button);
+        });
+        host.onclick = (event) => {
+            const button = event.target.closest("button[data-scope]");
+            if (!button) return;
+            onSelect(button.dataset.scope);
+        };
     }
 
-    function applyScope(items, scope, keyName){
-      if(scope === ALL_SCOPE) return items;
-      return items.filter((item) => categoryOf(item[keyName]) === scope);
+    function applyScope(items, scope, keyName) {
+        if (scope === ALL_SCOPE) return items;
+        return items.filter((item) => categoryOf(item[keyName]) === scope);
     }
 
-    function syncQuery(){
-      const next = new URLSearchParams();
-      if (jobsScope !== ALL_SCOPE) next.set("jobs_scope", jobsScope);
-      if (sessionsScope !== ALL_SCOPE) next.set("sessions_scope", sessionsScope);
-      if (jobsSearch.value.trim()) next.set("jobs_q", jobsSearch.value.trim());
-      if (sessionsSearch.value.trim()) next.set("sessions_q", sessionsSearch.value.trim());
-      if (jobsSort.value !== "age-desc") next.set("jobs_sort", jobsSort.value);
-      if (sessionsSort.value !== "age-desc") next.set("sessions_sort", sessionsSort.value);
-      const query = next.toString();
-      history.replaceState(null, "", query ? `${location.pathname}?${query}` : location.pathname);
+    function syncQuery() {
+        const next = new URLSearchParams();
+        if (jobsScope !== ALL_SCOPE) next.set("jobs_scope", jobsScope);
+        if (sessionsScope !== ALL_SCOPE) next.set("sessions_scope", sessionsScope);
+        if (jobsSearch.value.trim()) next.set("jobs_q", jobsSearch.value.trim());
+        if (sessionsSearch.value.trim()) next.set("sessions_q", sessionsSearch.value.trim());
+        if (jobsSort.value !== "age-desc") next.set("jobs_sort", jobsSort.value);
+        if (sessionsSort.value !== "age-desc") next.set("sessions_sort", sessionsSort.value);
+        const query = next.toString();
+        history.replaceState(null, "", query ? `${location.pathname}?${query}` : location.pathname);
     }
 
-    function setRefreshStamp(text){
-      refreshTime.textContent = text;
+    function setRefreshStamp(text) {
+        refreshTime.textContent = text;
     }
 
-    function setRefreshPending(pending){
-      refreshButton.disabled = pending;
-      refreshButton.setAttribute("aria-busy", pending ? "true" : "false");
+    function setRefreshPending(pending) {
+        refreshButton.disabled = pending;
+        refreshButton.setAttribute("aria-busy", pending ? "true" : "false");
     }
 
-    function updateCollectionControls(search, sort, count){
-      const disabled = count === 0;
-      search.disabled = disabled;
-      sort.disabled = disabled;
+    function updateCollectionControls(search, sort, count) {
+        const disabled = count === 0;
+        search.disabled = disabled;
+        sort.disabled = disabled;
     }
 
-    function updateCollectionCount(targetId, visible, total, filtered, itemName){
-      const target = document.getElementById(targetId);
-      target.textContent = filtered ? `${visible} of ${total}` : `${total} ${total === 1 ? "item" : "items"}`;
-      target.setAttribute("aria-label", `${visible} of ${total} ${itemName} visible`);
+    function updateCollectionCount(targetId, visible, total, filtered, itemName) {
+        const target = document.getElementById(targetId);
+        target.textContent = filtered ? `${visible} of ${total}` : `${total} ${total === 1 ? "item" : "items"}`;
+        target.setAttribute("aria-label", `${visible} of ${total} ${itemName} visible`);
     }
 
-    function renderJobs(data){
-      const query = searchText(jobsSearch.value).trim();
-      const baseJobs = Array.isArray(data.jobs) ? data.jobs : [];
-      const scopeState = buildScopeState(baseJobs, jobsScope, "name");
-      if(jobsScope !== scopeState.scope){
-        jobsScope = scopeState.scope;
-        syncQuery();
-      }
-      renderScopeChips(jobsChips, baseJobs, scopeState, (scope) => {
-        jobsScope = scope;
-        rerenderFilters();
-      }, "Filter jobs by category");
-      const allJobs = applySort(applyScope(baseJobs, jobsScope, "name"), jobsSort.value, "name");
-      const jobs = allJobs.filter((job) => matchesQuery([
-        job.id,
-        job.name
-      ], query));
-      updateCollectionControls(jobsSearch, jobsSort, baseJobs.length);
-      updateCollectionCount("jobs-count", jobs.length, baseJobs.length, jobsScope !== ALL_SCOPE || Boolean(query), "jobs");
-      jobsHost.innerHTML = jobs.length ? jobs.map((job) => `
+    function renderJobs(data) {
+        const query = searchText(jobsSearch.value).trim();
+        const baseJobs = Array.isArray(data.jobs) ? data.jobs : [];
+        const scopeState = buildScopeState(baseJobs, jobsScope, "name");
+        if (jobsScope !== scopeState.scope) {
+            jobsScope = scopeState.scope;
+            syncQuery();
+        }
+        renderScopeChips(jobsChips, baseJobs, scopeState, (scope) => {
+            jobsScope = scope;
+            rerenderFilters();
+        }, "Filter jobs by category");
+        const allJobs = applySort(applyScope(baseJobs, jobsScope, "name"), jobsSort.value, "name");
+        const jobs = allJobs.filter((job) => matchesQuery([
+            job.id,
+            job.name
+        ], query));
+        updateCollectionControls(jobsSearch, jobsSort, baseJobs.length);
+        updateCollectionCount("jobs-count", jobs.length, baseJobs.length, jobsScope !== ALL_SCOPE || Boolean(query), "jobs");
+        jobsHost.innerHTML = jobs.length ? jobs.map((job) => `
         <div class="item">
           <div class="item-head">
             <div>
@@ -1287,39 +1430,39 @@
       `).join("") : `<div class="empty">${baseJobs.length ? "No jobs match current filters." : "No active jobs."}</div>`;
     }
 
-    function renderSessions(data){
-      const query = searchText(sessionsSearch.value).trim();
-      const allSessionsBase = data.sessions && typeof data.sessions === "object"
-        ? Object.entries(data.sessions).map(([key, value]) => ({key, ...(value || {})}))
-        : [];
-      const scopeState = buildScopeState(allSessionsBase, sessionsScope, "name");
-      if(sessionsScope !== scopeState.scope){
-        sessionsScope = scopeState.scope;
-        syncQuery();
-      }
-      renderScopeChips(sessionsChips, allSessionsBase, scopeState, (scope) => {
-        sessionsScope = scope;
-        rerenderFilters();
-      }, "Filter sessions by category");
-      const allSessions = applySort(
-        applyScope(allSessionsBase, sessionsScope, "name"),
-        sessionsSort.value,
-        "key"
-      );
-      const sessions = allSessions.filter((value) => matchesQuery([
-        value.key,
-        value.job_id,
-        value.name
-      ], query));
-      updateCollectionControls(sessionsSearch, sessionsSort, allSessionsBase.length);
-      updateCollectionCount(
-        "sessions-count",
-        sessions.length,
-        allSessionsBase.length,
-        sessionsScope !== ALL_SCOPE || Boolean(query),
-        "sessions"
-      );
-      sessionsHost.innerHTML = sessions.length ? sessions.map((value) => `
+    function renderSessions(data) {
+        const query = searchText(sessionsSearch.value).trim();
+        const allSessionsBase = data.sessions && typeof data.sessions === "object"
+            ? Object.entries(data.sessions).map(([key, value]) => ({key, ...(value || {})}))
+            : [];
+        const scopeState = buildScopeState(allSessionsBase, sessionsScope, "name");
+        if (sessionsScope !== scopeState.scope) {
+            sessionsScope = scopeState.scope;
+            syncQuery();
+        }
+        renderScopeChips(sessionsChips, allSessionsBase, scopeState, (scope) => {
+            sessionsScope = scope;
+            rerenderFilters();
+        }, "Filter sessions by category");
+        const allSessions = applySort(
+            applyScope(allSessionsBase, sessionsScope, "name"),
+            sessionsSort.value,
+            "key"
+        );
+        const sessions = allSessions.filter((value) => matchesQuery([
+            value.key,
+            value.job_id,
+            value.name
+        ], query));
+        updateCollectionControls(sessionsSearch, sessionsSort, allSessionsBase.length);
+        updateCollectionCount(
+            "sessions-count",
+            sessions.length,
+            allSessionsBase.length,
+            sessionsScope !== ALL_SCOPE || Boolean(query),
+            "sessions"
+        );
+        sessionsHost.innerHTML = sessions.length ? sessions.map((value) => `
         <div class="item">
           <div class="item-head">
             <div>
@@ -1333,66 +1476,66 @@
       `).join("") : `<div class="empty">${allSessionsBase.length ? "No sessions match current filters." : "No mapped sessions."}</div>`;
     }
 
-    async function loadIdle(options = {}){
-      const {silent = false} = options;
-      if(refreshTask) return refreshTask;
-      refreshTask = (async () => {
-        if(previewMode){
-          idleData = previewIdleData;
-          renderOverview(idleData);
-          renderJobs(idleData);
-          renderSessions(idleData);
-          setRefreshStamp("preview mode");
-          return;
-        }
-        setRefreshPending(true);
-        setRefreshStamp("syncing");
-        try{
-          const resp = await fetch("/api/idle", {cache: "no-store"});
-          if(!resp.ok) throw new Error("idle load failed");
-          idleData = await resp.json();
-          renderOverview(idleData);
-          renderJobs(idleData);
-          renderSessions(idleData);
-          setRefreshStamp(`updated ${fmtClock(new Date())}`);
-          if(!silent){
-            const [title] = shellMessage("synced");
-            showBanner(title, "Runtime updated.", "");
-          }
-        }catch(err){
-          setRefreshStamp("sync failed");
-          throw err;
-        }finally{
-          setRefreshPending(false);
-          refreshTask = null;
-        }
-      })();
-      return refreshTask;
+    async function loadIdle(options = {}) {
+        const {silent = false} = options;
+        if (refreshTask) return refreshTask;
+        refreshTask = (async () => {
+            if (previewMode) {
+                idleData = previewIdleData;
+                renderOverview(idleData);
+                renderJobs(idleData);
+                renderSessions(idleData);
+                setRefreshStamp("preview mode");
+                return;
+            }
+            setRefreshPending(true);
+            setRefreshStamp("syncing");
+            try {
+                const resp = await fetch("/api/idle", {cache: "no-store"});
+                if (!resp.ok) throw new Error("idle load failed");
+                idleData = await resp.json();
+                renderOverview(idleData);
+                renderJobs(idleData);
+                renderSessions(idleData);
+                setRefreshStamp(`updated ${fmtClock(new Date())}`);
+                if (!silent) {
+                    const [title] = shellMessage("synced");
+                    showBanner(title, "Runtime updated.", "");
+                }
+            } catch (err) {
+                setRefreshStamp("sync failed");
+                throw err;
+            } finally {
+                setRefreshPending(false);
+                refreshTask = null;
+            }
+        })();
+        return refreshTask;
     }
 
-    function rerenderFilters(){
-      if(!idleData) return;
-      syncQuery();
-      renderJobs(idleData);
-      renderSessions(idleData);
+    function rerenderFilters() {
+        if (!idleData) return;
+        syncQuery();
+        renderJobs(idleData);
+        renderSessions(idleData);
     }
 
-    function scheduleRefresh(){
-      if(refreshTimer){
-        clearInterval(refreshTimer);
-        refreshTimer = null;
-      }
-      if(previewMode){
-        setRefreshStamp("preview mode");
-        return;
-      }
-      if(!autoRefresh.checked) return;
-      refreshTimer = setInterval(() => {
-        loadIdle({silent: true}).catch(() => {
-          const [title] = shellMessage("sync_failed");
-          showBanner(title, "Unable to update runtime.", "err");
-        });
-      }, 12000);
+    function scheduleRefresh() {
+        if (refreshTimer) {
+            clearInterval(refreshTimer);
+            refreshTimer = null;
+        }
+        if (previewMode) {
+            setRefreshStamp("preview mode");
+            return;
+        }
+        if (!autoRefresh.checked) return;
+        refreshTimer = setInterval(() => {
+            loadIdle({silent: true}).catch(() => {
+                const [title] = shellMessage("sync_failed");
+                showBanner(title, "Unable to update runtime.", "err");
+            });
+        }, 12000);
     }
 
     if (qs.get("jobs_q")) jobsSearch.value = qs.get("jobs_q");
@@ -1405,20 +1548,20 @@
     jobsSort.addEventListener("change", rerenderFilters);
     sessionsSort.addEventListener("change", rerenderFilters);
     refreshButton.addEventListener("click", () => {
-      loadIdle().catch(() => {
-        const [title] = shellMessage("sync_failed");
-        showBanner(title, "Unable to update runtime.", "err");
-      });
+        loadIdle().catch(() => {
+            const [title] = shellMessage("sync_failed");
+            showBanner(title, "Unable to update runtime.", "err");
+        });
     });
     autoRefresh.addEventListener("change", scheduleRefresh);
     loadIdle().catch(() => {
-      const [title] = shellMessage("load_failed");
-      showBanner(title, "Unable to load runtime data.", "err");
-      overviewHost.innerHTML = "";
-      jobsHost.innerHTML = `<div class="empty">Unable to load jobs.</div>`;
-      sessionsHost.innerHTML = `<div class="empty">Unable to load sessions.</div>`;
+        const [title] = shellMessage("load_failed");
+        showBanner(title, "Unable to load runtime data.", "err");
+        overviewHost.innerHTML = "";
+        jobsHost.innerHTML = `<div class="empty">Unable to load jobs.</div>`;
+        sessionsHost.innerHTML = `<div class="empty">Unable to load sessions.</div>`;
     });
     scheduleRefresh();
-  </script>
+</script>
 </body>
 </html>

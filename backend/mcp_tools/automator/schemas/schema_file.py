@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 LogKeywordsArg = typing.Annotated[
@@ -24,7 +25,6 @@ SavedPathArg = typing.Annotated[
     typing.Optional[str],
     Field(description="完整日志落盘路径；为空时只返回摘要。"),
 ]
-
 
 if __name__ == '__main__':
     pass

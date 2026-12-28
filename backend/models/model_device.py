@@ -5,6 +5,7 @@ import typing
 from dataclasses import (
     dataclass, field
 )
+
 from backend.models.model_base import Attachment
 
 
@@ -131,14 +132,14 @@ class SemanticResult:
 
     def to_dict(self) -> dict[str, typing.Any]:
         return {
-            "ok"          : self.ok,
-            "text"        : self.text,
-            "attachments" : [
+            "ok": self.ok,
+            "text": self.text,
+            "attachments": [
                 item.to_dict() if isinstance(item, Attachment) else item
                 for item in self.attachments
             ],
-            "data" : dict(self.data or {}),
-            "logs" : list(self.logs)
+            "data": dict(self.data or {}),
+            "logs": list(self.logs)
         }
 
 

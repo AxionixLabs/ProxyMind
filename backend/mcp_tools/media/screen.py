@@ -3,6 +3,7 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import (
     DeviceManage, Requires
 )
@@ -14,12 +15,11 @@ from backend.mcp_tools.media.schemas.schema_screen import (
 )
 from backend.mcp_tools.shared import SerialArg
 from backend.middlewares.mid_task import task_middleware
-from backend.utilities.tool_result import build_tool_result
 from backend.utilities.runtime import Idle
+from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle) -> None:
-
     @mcp.tool(
         description=(
             "为目标设备启动一次 scrcpy 镜像会话。"
@@ -68,9 +68,9 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle) -> None:
         version = await Requires.connect_scrcpy()
 
         args = {
-            "directory" : directory,
-            "fps"       : fps,
-            "silence"   : silence
+            "directory": directory,
+            "fps": fps,
+            "silence": silence
         }
 
         device = await manage.resolve_fresh(serial)

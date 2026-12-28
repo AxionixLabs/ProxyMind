@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import functools
 import time
 import typing
-import functools
+
 from loguru import logger
+
 from backend.utilities.trace import summarize_args
 
 
@@ -39,6 +41,7 @@ def task_middleware(tool_name: str):
                 raise
 
         return wrapper
+
     return decorator
 
 

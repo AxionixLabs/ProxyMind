@@ -12,12 +12,12 @@ ENGINE_RE = re.compile(r"(?<=--forge\s).*")
 REPORT_RE = re.compile(r"(\b[A-Za-z]:\\[^\r\n]*?\.html\b|\b/[^ \r\n]*?\.html\b)")
 
 # Notes: ==== Framix ====
-FPS_RE      = re.compile(r"fps=(\d+)")
-SHAPE_RE    = re.compile(r"(?<=视频尺寸:\s).*")
+FPS_RE = re.compile(r"fps=(\d+)")
+SHAPE_RE = re.compile(r"(?<=视频尺寸:\s).*")
 REAL_FPS_RE = re.compile(r"(?<=实际帧率:\s).*")
-COST_RE     = re.compile(r"(?<=视频时长:\s).*")
-FILTER_RE   = re.compile(r"(?<=视频过滤:\s).*")
-EXTRA_RE    = re.compile(r"Arkiv", re.I)
+COST_RE = re.compile(r"(?<=视频时长:\s).*")
+FILTER_RE = re.compile(r"(?<=视频过滤:\s).*")
+EXTRA_RE = re.compile(r"Arkiv", re.I)
 
 
 def _false(_: str) -> bool:
@@ -81,7 +81,7 @@ class LineBuffer(object):
                 if line.endswith("\r"):
                     line = line[:-1]
                 out.append(line)
-                self.buf = self.buf[i + 1 :]
+                self.buf = self.buf[i + 1:]
                 i = 0
                 n = len(self.buf)
                 continue
@@ -89,7 +89,7 @@ class LineBuffer(object):
             if ch == "\r":
                 if i + 1 < n and self.buf[i + 1] == "\n":
                     out.append(self.buf[:i])
-                    self.buf = self.buf[i + 2 :]
+                    self.buf = self.buf[i + 2:]
                     i = 0
                     n = len(self.buf)
                     continue
@@ -99,13 +99,13 @@ class LineBuffer(object):
 
                 if self.treat_cr_as_newline:
                     out.append(self.buf[:i])
-                    self.buf = self.buf[i + 1 :]
+                    self.buf = self.buf[i + 1:]
                     i = 0
                     n = len(self.buf)
                     continue
                 else:
                     if not self.keep_cr:
-                        self.buf = self.buf[:i] + self.buf[i + 1 :]
+                        self.buf = self.buf[:i] + self.buf[i + 1:]
                         n -= 1
                         continue
                     i += 1
@@ -162,8 +162,10 @@ class GateMachine(object):
 
         # [Stage 1] seek_start：没看到 start 信号前，完全不采集
         if state.mode == "seek_start":
-            if self.spec.start_when(payload): state.mode = "start"
-            else: return None
+            if self.spec.start_when(payload):
+                state.mode = "start"
+            else:
+                return None
 
         # [Stage 2] start：采集 start 字段，满足 start_ready 时只发一次，然后进入 running
         if state.mode == "start":
@@ -282,7 +284,7 @@ def fx_start_when(payload: str) -> bool:
 
 
 def fx_start_extract(bucket: dict[str, typing.Any], payload: str) -> None:
-    last   = bucket.setdefault("_last", {})
+    last = bucket.setdefault("_last", {})
     videos = bucket.setdefault("videos", [])
 
     if "视频尺寸" in payload:
@@ -306,16 +308,16 @@ def fx_start_extract(bucket: dict[str, typing.Any], payload: str) -> None:
 
     if "视频过滤" in payload:
         if m := FILTER_RE.search(payload):
-            tail  = m.group().strip()
+            tail = m.group().strip()
             fps_m = FPS_RE.search(tail)
-            name  = tail.split()[-1]
-            item  = {
-                "name"     : name,
-                "fps"      : fps_m.group(1) if fps_m else "",
-                "shape"    : last.get("shape", ""),
-                "real_fps" : last.get("real_fps", ""),
-                "cost"     : last.get("cost", ""),
-                "clip"     : last.get("clip", "")
+            name = tail.split()[-1]
+            item = {
+                "name": name,
+                "fps": fps_m.group(1) if fps_m else "",
+                "shape": last.get("shape", ""),
+                "real_fps": last.get("real_fps", ""),
+                "cost": last.get("cost", ""),
+                "clip": last.get("clip", "")
             }
             videos.append(item)
         return
@@ -331,8 +333,8 @@ def fx_close_when(payload: str) -> bool:
 
 def fx_close_extract(bucket: dict[str, typing.Any], payload: str) -> None:
     if "Combine:" in payload:
-        bucket["_comb"] = ""          # 缓冲
-        bucket["_comb_on"] = True     # 开关
+        bucket["_comb"] = ""  # 缓冲
+        bucket["_comb_on"] = True  # 开关
         return
 
     if not bucket.get("_comb_on"):
@@ -370,7 +372,6 @@ FX_SPEC = GateSpec(
     close_extract=fx_close_extract,
     close_ready=fx_close_ready
 )
-
 
 if __name__ == '__main__':
     pass

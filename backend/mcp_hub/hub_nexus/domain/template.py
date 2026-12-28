@@ -1,34 +1,35 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import re
 import ast
+import base64
 import gzip
 import json
+import operator
+import re
+import secrets
+import string
 import time
+import typing
 import uuid
 import zlib
-import base64
-import string
-import typing
-import secrets
-import operator
-from loguru import logger
+from collections.abc import (
+    Callable, Mapping
+)
 from datetime import (
     datetime, timedelta, timezone
 )
 from urllib.parse import (
     urlencode, parse_qs, quote
 )
-from collections.abc import (
-    Callable, Mapping
-)
+
+from loguru import logger
+
 from backend.mcp_hub.hub_nexus.domain.extract import ExtractService
 from backend.utilities.trace import clip_text
 
 
 class TemplateEvaluation(object):
-
     EXPR_RE = re.compile(r"\{\{\s*(.*?)\s*}}")
 
     _BIN_OPS: Mapping[type[ast.operator], Callable[[typing.Any, typing.Any], typing.Any]] = {
@@ -334,30 +335,30 @@ class TemplateEvaluation(object):
         return int(dt.timestamp())
 
     _HELPERS: Mapping[str, Callable[..., typing.Any]] = {
-        "pick"            : _helper_pick,
-        "coalesce"        : _helper_coalesce,
-        "now_s"           : _helper_now_s,
-        "now_ms"          : _helper_now_ms,
-        "uuid4"           : _helper_uuid4,
-        "nonce"           : _helper_nonce,
-        "b64encode"       : _helper_b64encode,
-        "b64decode"       : _helper_b64decode,
-        "json_dumps"      : _helper_json_dumps,
-        "json_loads"      : _helper_json_loads,
-        "urlencode"       : _helper_urlencode,
-        "urldecode"       : _helper_urldecode,
-        "dict_merge"      : _helper_dict_merge,
-        "sort_keys"       : _helper_sort_keys,
-        "canonical_query" : _helper_canonical_query,
-        "hex_encode"      : _helper_hex_encode,
-        "hex_decode"      : _helper_hex_decode,
-        "gzip_encode"     : _helper_gzip_encode,
-        "gzip_decode"     : _helper_gzip_decode,
-        "zlib_encode"     : _helper_zlib_encode,
-        "zlib_decode"     : _helper_zlib_decode,
-        "now_iso"         : _helper_now_iso,
-        "format_ts"       : _helper_format_ts,
-        "offset_ts"       : _helper_offset_ts
+        "pick": _helper_pick,
+        "coalesce": _helper_coalesce,
+        "now_s": _helper_now_s,
+        "now_ms": _helper_now_ms,
+        "uuid4": _helper_uuid4,
+        "nonce": _helper_nonce,
+        "b64encode": _helper_b64encode,
+        "b64decode": _helper_b64decode,
+        "json_dumps": _helper_json_dumps,
+        "json_loads": _helper_json_loads,
+        "urlencode": _helper_urlencode,
+        "urldecode": _helper_urldecode,
+        "dict_merge": _helper_dict_merge,
+        "sort_keys": _helper_sort_keys,
+        "canonical_query": _helper_canonical_query,
+        "hex_encode": _helper_hex_encode,
+        "hex_decode": _helper_hex_decode,
+        "gzip_encode": _helper_gzip_encode,
+        "gzip_decode": _helper_gzip_decode,
+        "zlib_encode": _helper_zlib_encode,
+        "zlib_decode": _helper_zlib_decode,
+        "now_iso": _helper_now_iso,
+        "format_ts": _helper_format_ts,
+        "offset_ts": _helper_offset_ts
     }
 
     @staticmethod

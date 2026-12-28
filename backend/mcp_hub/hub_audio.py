@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import os
 import asyncio
-import typing
 import contextlib
+import os
+import typing
+
 from loguru import logger
+
 from backend.utilities.validation import marked
 
 try:
@@ -42,12 +44,12 @@ class AudioPlayer(object):
                 await asyncio.sleep(0.1)
 
             return {
-                "ok"          : True,
-                "text"        : f"audio_play ok file={audio_file}",
-                "attachments" : [],
+                "ok": True,
+                "text": f"audio_play ok file={audio_file}",
+                "attachments": [],
                 "data": {
-                    "audio_file" : audio_file,
-                    "volume"     : volume_update
+                    "audio_file": audio_file,
+                    "volume": volume_update
                 },
                 "logs": []
             }

@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 RebootModeArg = typing.Annotated[
@@ -20,7 +21,6 @@ ToggleArg = typing.Annotated[
     bool,
     Field(description="目标开关状态。")
 ]
-
 
 if __name__ == '__main__':
     pass

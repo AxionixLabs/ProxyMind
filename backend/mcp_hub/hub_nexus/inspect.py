@@ -2,12 +2,14 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from loguru import logger
+
+from backend.mcp_hub.hub_nexus.domain.merge import MergeService
+from backend.mcp_hub.hub_nexus.domain.template import TemplateService
 from backend.models.model_nexus import (
     NexusKind, NexusRequest, NexusBatchRequest
 )
-from backend.mcp_hub.hub_nexus.domain.merge import MergeService
-from backend.mcp_hub.hub_nexus.domain.template import TemplateService
 from backend.utilities.trace import (
     clip_text, summarize_args, summarize_request_target
 )
@@ -30,7 +32,7 @@ class InspectionService(object):
         )
         ctx = dict(request.template_vars or {})
 
-        env_r     = TemplateService.render(dict(env or {}), ctx, path="inspect.env") if env else {}
+        env_r = TemplateService.render(dict(env or {}), ctx, path="inspect.env") if env else {}
         request_r = TemplateService.render(dict(request.request or {}), ctx, path="inspect.request")
 
         final_request = MergeService.materialize(env=env_r, request=request_r)
@@ -44,13 +46,13 @@ class InspectionService(object):
         )
 
         return {
-            "kind"          : kind,
-            "name"          : request.name,
-            "env"           : env_r,
-            "request"       : final_request,
-            "extract"       : extract_r,
-            "asserts"       : asserts_r,
-            "template_vars" : ctx
+            "kind": kind,
+            "name": request.name,
+            "env": env_r,
+            "request": final_request,
+            "extract": extract_r,
+            "asserts": asserts_r,
+            "template_vars": ctx
         }
 
     @staticmethod
@@ -72,7 +74,8 @@ class InspectionService(object):
         items = []
 
         for item in batch.items:
-            request_r     = TemplateService.render(dict(item.request or {}), ctx, path=f"inspect.batch.items[{len(items)}].request")
+            request_r = TemplateService.render(dict(item.request or {}), ctx,
+                                               path=f"inspect.batch.items[{len(items)}].request")
             final_request = MergeService.materialize(env=env_r, request=request_r)
 
             extract_r = TemplateService.render(
@@ -84,10 +87,10 @@ class InspectionService(object):
 
             items.append(
                 {
-                    "name"    : item.name,
-                    "request" : final_request,
-                    "extract" : extract_r,
-                    "asserts" : asserts_r
+                    "name": item.name,
+                    "request": final_request,
+                    "extract": extract_r,
+                    "asserts": asserts_r
                 }
             )
         logger.debug(
@@ -95,12 +98,12 @@ class InspectionService(object):
             f"sample={summarize_args({'items': items[:2]})}"
         )
         return {
-            "kind"          : kind,
-            "env"           : env_r,
-            "items"         : items,
-            "template_vars" : ctx,
-            "concurrency"   : max(1, int(batch.concurrency or 1)),
-            "fail_fast"     : bool(batch.fail_fast)
+            "kind": kind,
+            "env": env_r,
+            "items": items,
+            "template_vars": ctx,
+            "concurrency": max(1, int(batch.concurrency or 1)),
+            "fail_fast": bool(batch.fail_fast)
         }
 
     @staticmethod
@@ -111,7 +114,7 @@ class InspectionService(object):
         env: typing.Optional[dict[str, typing.Any]] = None
     ) -> dict[str, typing.Any]:
         """校验单请求的必填字段与基础结构。"""
-        rendered      = InspectionService.render_request(kind=kind, request=request, env=env)
+        rendered = InspectionService.render_request(kind=kind, request=request, env=env)
         error_details = InspectionService._validate_rendered_request(kind, rendered["request"], {})
 
         errors = [str(item.get("message")) for item in error_details]
@@ -128,11 +131,11 @@ class InspectionService(object):
             )
 
         return {
-            "ok"            : not errors,
-            "kind"          : kind,
-            "errors"        : errors,
-            "error_details" : error_details,
-            "rendered"      : rendered
+            "ok": not errors,
+            "kind": kind,
+            "errors": errors,
+            "error_details": error_details,
+            "rendered": rendered
         }
 
     @staticmethod
@@ -150,11 +153,11 @@ class InspectionService(object):
             if item_error_details:
                 errors.append(
                     {
-                        "index"         : index,
-                        "name"          : item.get("name"),
-                        "target"        : summarize_request_target(item["request"]),
-                        "errors"        : [str(detail.get("message")) for detail in item_error_details],
-                        "error_details" : item_error_details
+                        "index": index,
+                        "name": item.get("name"),
+                        "target": summarize_request_target(item["request"]),
+                        "errors": [str(detail.get("message")) for detail in item_error_details],
+                        "error_details": item_error_details
                     }
                 )
         if errors:
@@ -168,10 +171,10 @@ class InspectionService(object):
             )
 
         return {
-            "ok"       : not errors,
-            "kind"     : kind,
-            "errors"   : errors,
-            "rendered" : rendered
+            "ok": not errors,
+            "kind": kind,
+            "errors": errors,
+            "rendered": rendered
         }
 
     @staticmethod
@@ -200,11 +203,11 @@ class InspectionService(object):
         ) -> None:
             errors.append(
                 {
-                    "field"   : field,
-                    "code"    : code,
-                    "source"  : source,
-                    "value"   : clip_text(value),
-                    "message" : message
+                    "field": field,
+                    "code": code,
+                    "source": source,
+                    "value": clip_text(value),
+                    "message": message
                 }
             )
 

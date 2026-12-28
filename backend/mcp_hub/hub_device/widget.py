@@ -8,19 +8,19 @@ import typing
 class Widget(object):
 
     def __init__(self, attr: dict):
-        self.id    = attr.get("resource-id", "")
-        self.desc  = attr.get("content-desc", "").strip()
-        self.text  = attr.get("text", "").strip()
+        self.id = attr.get("resource-id", "")
+        self.desc = attr.get("content-desc", "").strip()
+        self.text = attr.get("text", "").strip()
         self.clazz = attr.get("class", "")
-        self.bbox  = self.parse_bounds(attr.get("bounds"))
+        self.bbox = self.parse_bounds(attr.get("bounds"))
 
-        self.checkable  = self.truthy(attr.get("checkable"))
-        self.checked    = self.truthy(attr.get("checked"))
-        self.clickable  = self.truthy(attr.get("clickable"))
-        self.enabled    = self.truthy(attr.get("enabled"))
-        self.focusable  = self.truthy(attr.get("focusable"))
+        self.checkable = self.truthy(attr.get("checkable"))
+        self.checked = self.truthy(attr.get("checked"))
+        self.clickable = self.truthy(attr.get("clickable"))
+        self.enabled = self.truthy(attr.get("enabled"))
+        self.focusable = self.truthy(attr.get("focusable"))
         self.scrollable = self.truthy(attr.get("scrollable"))
-        self.selected   = self.truthy(attr.get("selected"))
+        self.selected = self.truthy(attr.get("selected"))
 
     @property
     def center(self) -> typing.Optional[list[int]]:
@@ -47,12 +47,12 @@ class Widget(object):
     def to_node(self) -> dict[str, typing.Any]:
         """导出统一节点结构。"""
         return {
-            "id"     : self.id,
-            "desc"   : self.desc,
-            "text"   : self.text,
-            "class"  : self.clazz,
-            "center" : self.center,
-            "bbox"   : self.bbox
+            "id": self.id,
+            "desc": self.desc,
+            "text": self.text,
+            "class": self.clazz,
+            "center": self.center,
+            "bbox": self.bbox
         }
 
     @staticmethod

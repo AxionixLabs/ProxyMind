@@ -12,6 +12,5 @@ from .tool_outputs import (
     sleep_output
 )
 
-
 if __name__ == '__main__':
     pass

@@ -3,10 +3,11 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
-from backend.middlewares.mid_task import task_middleware
+
 from backend.mcp_tools.common.schemas.schema_runtime import (
     DelayArg
 )
+from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import (
     AppContext, Idle, sleep_output
 )
@@ -14,7 +15,6 @@ from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, idle: Idle, _: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "按给定秒数执行一次固定等待。"
@@ -27,7 +27,7 @@ def bind(mcp: FastMCP, idle: Idle, _: AppContext) -> None:
     async def sleep(delay: DelayArg) -> CallToolResult:
 
         args = {
-            "delay" : delay
+            "delay": delay
         }
 
         job_id = await idle.job_begin("runtime.sleep", args=args)

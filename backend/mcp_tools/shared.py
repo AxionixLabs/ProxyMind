@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 SerialArg = typing.Annotated[
@@ -12,7 +13,6 @@ PackageArg = typing.Annotated[
     str,
     Field(description="目标应用包名。"),
 ]
-
 
 if __name__ == '__main__':
     pass

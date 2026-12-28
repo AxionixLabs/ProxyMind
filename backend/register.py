@@ -2,12 +2,14 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import os
-import sys
-import stat
 import shutil
+import stat
+import sys
 import typing
 from pathlib import Path
+
 from mcp.server.fastmcp import FastMCP
+
 from backend.mcp_hub.hub_manage import DeviceManage
 from backend.utilities.paths import resource_path
 from backend.utilities.runtime import (
@@ -63,7 +65,7 @@ def register_media_tools(mcp: FastMCP, manage: DeviceManage, idle: Idle, ctx: Ap
 
 def initialize(
     tools: typing.Iterable[str] = (
-        "adb", "ffmpeg", "ffprobe", "k6"
+            "adb", "ffmpeg", "ffprobe", "k6"
     )
 ) -> dict[str, typing.Any]:
     """
@@ -76,31 +78,31 @@ def initialize(
     """
     requires_layout: dict[str, dict[str, list[str]]] = {
         "windows": {
-            "adb"     : ["platform-tools"],
-            "ffmpeg"  : ["ffmpeg", "bin"],
-            "ffprobe" : ["ffmpeg", "bin"],
-            "k6"      : ["k6"]
+            "adb": ["platform-tools"],
+            "ffmpeg": ["ffmpeg", "bin"],
+            "ffprobe": ["ffmpeg", "bin"],
+            "k6": ["k6"]
         },
         "macos": {
-            "adb"     : ["platform-tools"],
-            "ffmpeg"  : ["ffmpeg", "bin"],
-            "ffprobe" : ["ffmpeg", "bin"],
-            "k6"      : ["k6"]
+            "adb": ["platform-tools"],
+            "ffmpeg": ["ffmpeg", "bin"],
+            "ffprobe": ["ffmpeg", "bin"],
+            "k6": ["k6"]
         }
     }
 
     executable_names: dict[str, dict[str, str]] = {
         "windows": {
-            "adb"     : "adb.exe",
-            "ffmpeg"  : "ffmpeg.exe",
-            "ffprobe" : "ffprobe.exe",
-            "k6"      : "k6.exe"
+            "adb": "adb.exe",
+            "ffmpeg": "ffmpeg.exe",
+            "ffprobe": "ffprobe.exe",
+            "k6": "k6.exe"
         },
         "macos": {
-            "adb"     : "adb",
-            "ffmpeg"  : "ffmpeg",
-            "ffprobe" : "ffprobe",
-            "k6"      : "k6"
+            "adb": "adb",
+            "ffmpeg": "ffmpeg",
+            "ffprobe": "ffprobe",
+            "k6": "k6"
         }
     }
 
@@ -163,11 +165,11 @@ def initialize(
     }
 
     return {
-        "ok"        : True,
-        "platform"  : _platform_key(),
-        "root"      : str(_root),
-        "routed"    : _routed,
-        "available" : _available
+        "ok": True,
+        "platform": _platform_key(),
+        "root": str(_root),
+        "routed": _routed,
+        "available": _available
     }
 
 

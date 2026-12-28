@@ -141,11 +141,11 @@ def summarize_request_target(request: typing.Mapping[str, typing.Any] | None) ->
 
 def summarize_result_failure(data: typing.Mapping[str, typing.Any] | None) -> str:
     """提取结果包的主要失败原因，用于 step/result 收口日志。"""
-    payload        = dict(data or {})
-    response       = payload.get("response") or {}
-    error          = payload.get("error")
+    payload = dict(data or {})
+    response = payload.get("response") or {}
+    error = payload.get("error")
     assert_summary = payload.get("assert_summary") or {}
-    extract        = payload.get("extract") or {}
+    extract = payload.get("extract") or {}
 
     if error:
         return clip_text(f"error={error}", limit=180)

@@ -2,7 +2,9 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from loguru import logger
+
 from backend.mcp_hub.hub_nexus.domain.assertion import AssertionService
 from backend.mcp_hub.hub_nexus.domain.extract import ExtractService
 from backend.utilities.trace import clip_text, summarize_args
@@ -39,8 +41,8 @@ class CheckService(object):
             if not isinstance(rule, dict):
                 continue
 
-            path     = str(rule.get("path") or "").strip()
-            op       = str(rule.get("op") or "eq").strip().lower()
+            path = str(rule.get("path") or "").strip()
+            op = str(rule.get("op") or "eq").strip().lower()
             expected = rule.get("value")
 
             ok_pick, actual = ExtractService.safe_pick(source, path)
@@ -48,43 +50,43 @@ class CheckService(object):
             if op == "exists":
                 passed = bool(ok_pick)
                 result = {
-                    "path"     : path,
-                    "op"       : op,
-                    "expected" : None,
-                    "actual"   : actual if ok_pick else None,
-                    "ok"       : passed,
-                    "error"    : None if ok_pick else actual
+                    "path": path,
+                    "op": op,
+                    "expected": None,
+                    "actual": actual if ok_pick else None,
+                    "ok": passed,
+                    "error": None if ok_pick else actual
                 }
             elif not ok_pick:
                 passed = False
                 result = {
-                    "path"     : path,
-                    "op"       : op,
-                    "expected" : expected,
-                    "actual"   : None,
-                    "ok"       : False,
-                    "error"    : actual
+                    "path": path,
+                    "op": op,
+                    "expected": expected,
+                    "actual": None,
+                    "ok": False,
+                    "error": actual
                 }
             else:
                 try:
                     passed = AssertionService.compare(actual, op, expected)
                     result = {
-                        "path"     : path,
-                        "op"       : op,
-                        "expected" : expected,
-                        "actual"   : actual,
-                        "ok"       : passed,
-                        "error"    : None
+                        "path": path,
+                        "op": op,
+                        "expected": expected,
+                        "actual": actual,
+                        "ok": passed,
+                        "error": None
                     }
                 except Exception as e:
                     passed = False
                     result = {
-                        "path"     : path,
-                        "op"       : op,
-                        "expected" : expected,
-                        "actual"   : actual,
-                        "ok"       : False,
-                        "error"    : f"{type(e).__name__}: {e}"
+                        "path": path,
+                        "op": op,
+                        "expected": expected,
+                        "actual": actual,
+                        "ok": False,
+                        "error": f"{type(e).__name__}: {e}"
                     }
 
             if not passed:
@@ -119,9 +121,9 @@ class CheckService(object):
             "extract": extracted,
             "asserts": results,
             "summary": {
-                "total" : total,
-                "pass"  : total - fail_count,
-                "fail"  : fail_count
+                "total": total,
+                "pass": total - fail_count,
+                "fail": fail_count
             },
             "logs": logs
         }

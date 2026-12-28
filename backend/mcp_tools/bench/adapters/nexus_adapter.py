@@ -2,7 +2,9 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import BaseModel
+
 from backend.models.model_nexus import (
     NexusBatchItem,
     NexusBatchRequest,
@@ -97,12 +99,12 @@ def generic_batch_args_payload(
 ) -> dict[str, typing.Any]:
     """将通用批量工具参数标准化，用于日志和广播负载。"""
     return {
-        "kind"          : kind,
-        "items"         : [dump_model(item, field_name="items[]") for item in items],
-        "env"           : dump_model(env, field_name="env") if env is not None else None,
-        "template_vars" : dict(template_vars or {}) if template_vars is not None else None,
-        "concurrency"   : concurrency,
-        "fail_fast"     : fail_fast
+        "kind": kind,
+        "items": [dump_model(item, field_name="items[]") for item in items],
+        "env": dump_model(env, field_name="env") if env is not None else None,
+        "template_vars": dict(template_vars or {}) if template_vars is not None else None,
+        "concurrency": concurrency,
+        "fail_fast": fail_fast
     }
 
 

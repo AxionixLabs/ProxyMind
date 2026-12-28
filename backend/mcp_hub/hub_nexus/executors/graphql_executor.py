@@ -3,15 +3,17 @@
 
 import json
 import time
-import httpx
 import typing
+
+import httpx
 from loguru import logger
-from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
-from backend.mcp_hub.hub_nexus.infra.media import MediaService
-from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
+
 from backend.mcp_hub.hub_nexus.infra.core import (
     ClockService, UrlService
 )
+from backend.mcp_hub.hub_nexus.infra.media import MediaService
+from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
+from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.utilities.trace import summarize_args
 
 
@@ -36,14 +38,14 @@ class GraphqlExecutor(object):
         step_artifact_dir: typing.Optional[str] = None
     ) -> dict[str, typing.Any]:
         """执行单次 GraphQL 请求，并附带 GraphQL 专属调试信息。"""
-        gql_method  = "POST"
-        gql_url     = UrlService.join(base_url, url)
+        gql_method = "POST"
+        gql_url = UrlService.join(base_url, url)
         gql_headers = dict(headers or {})
         gql_headers.setdefault("Content-Type", "application/json")
 
         gql_payload: dict[str, typing.Any] = {
-            "query"     : query,
-            "variables" : variables or {}
+            "query": query,
+            "variables": variables or {}
         }
         if operation_name:
             gql_payload["operationName"] = operation_name
@@ -101,10 +103,10 @@ class GraphqlExecutor(object):
                     )
                     elapsed_ms = ClockService.ms_since(t0)
 
-                    status       = resp.status_code
+                    status = resp.status_code
                     resp_headers = dict(resp.headers)
-                    resp_ct      = str(resp.headers.get("content-type") or "")
-                    body_bytes   = resp.content
+                    resp_ct = str(resp.headers.get("content-type") or "")
+                    body_bytes = resp.content
 
                     try:
                         body_json = resp.json()

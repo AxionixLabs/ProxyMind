@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import asyncio
 import os
 import sys
 import time
 import typing
-import asyncio
+
 from loguru import logger
+
 from backend.utilities.process.encoding import decode_process_output
 from backend.utilities.trace import (
     clip_text, summarize_command
@@ -96,8 +98,8 @@ class Flux(object):
         )
         os.close(slave_fd)
 
-        looper   = asyncio.get_running_loop()
-        reader   = asyncio.StreamReader()
+        looper = asyncio.get_running_loop()
+        reader = asyncio.StreamReader()
         protocol = asyncio.StreamReaderProtocol(reader)
 
         await looper.connect_read_pipe(

@@ -3,8 +3,8 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import DeviceManage
-from backend.utilities.tool_result import build_tool_result
 from backend.mcp_tools.automator.schemas.schema_file import (
     LogKeywordsArg,
     LogLevelArg,
@@ -15,10 +15,10 @@ from backend.mcp_tools.automator.schemas.schema_file import (
 from backend.mcp_tools.shared import SerialArg
 from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import AppContext
+from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "导出一次过滤后的 logcat 快照。"
@@ -36,13 +36,12 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         saved: SavedPathArg = None,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "keywords"  : keywords,
-            "tags"      : tags,
-            "level"     : level,
-            "max_lines" : max_lines,
-            "saved"     : saved
+            "keywords": keywords,
+            "tags": tags,
+            "level": level,
+            "max_lines": max_lines,
+            "saved": saved
         }
 
         device = await manage.resolve_fresh(serial)

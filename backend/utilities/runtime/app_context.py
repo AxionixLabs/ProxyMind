@@ -21,6 +21,5 @@ class AppContext(object):
 
 app_ctx = AppContext()
 
-
 if __name__ == '__main__':
     pass

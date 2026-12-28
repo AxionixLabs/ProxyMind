@@ -34,10 +34,10 @@ def similarity(
     image_last: str
 ) -> float:
     """0~1：越大越相似（基于灰度 + downscale + 加权MSE，含轻微裁剪增强）。"""
-    crop_top: float    = 0.15
+    crop_top: float = 0.15
     crop_bottom: float = 0.12
-    crop_left: float   = 0.00
-    crop_right: float  = 0.00
+    crop_left: float = 0.00
+    crop_right: float = 0.00
 
     size: tuple[int, int] = (96, 96)
 

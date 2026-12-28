@@ -3,8 +3,8 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import Requires
-from backend.middlewares.mid_task import task_middleware
 from backend.mcp_tools.bench.schemas.schema_framix import (
     VideoListArg,
     TotalDirArg,
@@ -13,6 +13,7 @@ from backend.mcp_tools.bench.schemas.schema_framix import (
     ScaleArg,
     TitleArg
 )
+from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import (
     AppContext, Idle
 )
@@ -20,7 +21,6 @@ from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "对显式传入的 `video` 列表执行一次 Framix 帧分析。"
@@ -40,9 +40,9 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
         await Requires.connect_framix()
 
         args = {
-            "video" : video,
-            "total" : total,
-            "scale" : scale
+            "video": video,
+            "total": total,
+            "scale": scale
         }
 
         job_id = await idle.job_begin(f"{ctx.framix.agent_id}.fx_frame_analysis", args=args)
@@ -75,11 +75,11 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
         await Requires.connect_framix()
 
         args = {
-            "video" : video,
-            "title" : title,
-            "label" : label,
-            "total" : total,
-            "scale" : scale
+            "video": video,
+            "title": title,
+            "label": label,
+            "total": total,
+            "scale": scale
         }
 
         job_id = await idle.job_begin(f"{ctx.framix.agent_id}.fx_frame_analyzer", args=args)
@@ -106,7 +106,7 @@ def bind(mcp: FastMCP, idle: Idle, ctx: AppContext) -> None:
         await Requires.connect_framix()
 
         args = {
-            "total" : total
+            "total": total
         }
 
         job_id = await idle.job_begin(f"{ctx.framix.agent_id}.fx_frame_reporter", args=args)

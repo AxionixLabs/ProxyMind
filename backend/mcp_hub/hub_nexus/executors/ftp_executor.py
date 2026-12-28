@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import io
-import time
+import asyncio
 import base64
 import ftplib
-import typing
-import asyncio
+import io
 import mimetypes
+import time
+import typing
+
 from loguru import logger
+
 from backend.mcp_hub.hub_nexus.infra.core import ClockService
-from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
+from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.utilities.trace import summarize_args
 
 
@@ -81,22 +83,22 @@ class FtpExecutor(object):
                     payload = out.getvalue()
                     mime_type, _ = mimetypes.guess_type(path)
                     result["download_binary"] = {
-                        "path"      : path,
-                        "filename"  : path.rsplit("/", 1)[-1],
-                        "mime_type" : mime_type,
-                        "base64"    : base64.b64encode(payload).decode("ascii"),
-                        "size"      : len(payload)
+                        "path": path,
+                        "filename": path.rsplit("/", 1)[-1],
+                        "mime_type": mime_type,
+                        "base64": base64.b64encode(payload).decode("ascii"),
+                        "size": len(payload)
                     }
 
                 elif action_norm == "upload_text":
-                    bio  = io.BytesIO((payload_text or "").encode(encoding))
+                    bio = io.BytesIO((payload_text or "").encode(encoding))
                     resp = client.storbinary(f"STOR {path}", bio)
                     result["upload_text"] = {"reply": resp}
 
                 elif action_norm == "upload_binary":
                     payload = base64.b64decode(str(payload_base64 or ""), validate=False)
-                    bio     = io.BytesIO(payload)
-                    resp    = client.storbinary(f"STOR {path}", bio)
+                    bio = io.BytesIO(payload)
+                    resp = client.storbinary(f"STOR {path}", bio)
                     result["upload_binary"] = {"reply": resp, "size": len(payload)}
 
                 elif action_norm == "delete":

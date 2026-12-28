@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from backend.models.model_nexus import SseEvent
 
 
@@ -21,7 +22,7 @@ class SseParser(object):
                 continue
             key, value = line.split(":", 1)
 
-            key   = key.strip()
+            key = key.strip()
             value = value.lstrip()
 
             if key == "event":

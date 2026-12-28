@@ -20,8 +20,8 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """组装协议执行后的统一返回包。"""
         data: dict[str, typing.Any] = {
-            "request"  : request,
-            "response" : response
+            "request": request,
+            "response": response
         }
         if error is not None:
             data["error"] = error
@@ -29,11 +29,11 @@ class PackBuilder(object):
             data.update(extra_data)
 
         return {
-            "ok"          : ok,
-            "text"        : text,
-            "attachments" : attachments or [],
-            "data"        : data,
-            "logs"        : logs or []
+            "ok": ok,
+            "text": text,
+            "attachments": attachments or [],
+            "data": data,
+            "logs": logs or []
         }
 
     @staticmethod
@@ -43,10 +43,10 @@ class PackBuilder(object):
         """提取文件上传参数中的可展示元信息。"""
         return [
             {
-                "field"        : item.get("field"),
-                "filename"     : item.get("filename"),
-                "content_type" : item.get("content_type"),
-                "path"         : item.get("path")
+                "field": item.get("field"),
+                "filename": item.get("filename"),
+                "content_type": item.get("content_type"),
+                "path": item.get("path")
             }
             for item in (files or []) if isinstance(item, dict)
         ]
@@ -58,9 +58,9 @@ class PackBuilder(object):
         """提取附件参数中的可展示元信息。"""
         return [
             {
-                "filename"     : item.get("filename"),
-                "content_type" : item.get("content_type"),
-                "path"         : item.get("path")
+                "filename": item.get("filename"),
+                "content_type": item.get("content_type"),
+                "path": item.get("path")
             }
             for item in (attachments or []) if isinstance(item, dict)
         ]
@@ -76,10 +76,10 @@ class PackBuilder(object):
         """构造 GraphQL 专属调试信息。"""
         return {
             "graphql": {
-                "query"          : query,
-                "variables"      : variables,
-                "operation_name" : operation_name,
-                "errors"         : errors
+                "query": query,
+                "variables": variables,
+                "operation_name": operation_name,
+                "errors": errors
             }
         }
 
@@ -100,17 +100,17 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 HTTP 类协议的标准请求快照。"""
         return {
-            "method"           : method,
-            "url"              : url,
-            "headers"          : dict(headers or {}),
-            "params"           : params,
-            "json"             : json_body,
-            "body_text"        : body_text,
-            "timeout"          : timeout,
-            "retries"          : retries,
-            "follow_redirects" : follow_redirects,
-            "form"             : form,
-            "files"            : PackBuilder.files_meta(files)
+            "method": method,
+            "url": url,
+            "headers": dict(headers or {}),
+            "params": params,
+            "json": json_body,
+            "body_text": body_text,
+            "timeout": timeout,
+            "retries": retries,
+            "follow_redirects": follow_redirects,
+            "form": form,
+            "files": PackBuilder.files_meta(files)
         }
 
     @staticmethod
@@ -124,11 +124,11 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 WebSocket 协议的标准请求快照。"""
         return {
-            "url"          : url,
-            "headers"      : dict(headers or {}),
-            "sends"        : sends or [],
-            "timeout"      : timeout,
-            "max_messages" : max_messages
+            "url": url,
+            "headers": dict(headers or {}),
+            "sends": sends or [],
+            "timeout": timeout,
+            "max_messages": max_messages
         }
 
     @staticmethod
@@ -147,16 +147,16 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 TCP 协议的标准请求快照。"""
         return {
-            "host"        : host,
-            "port"        : int(port),
-            "body_text"   : body_text,
-            "sends"       : [str(item) for item in (sends or [])],
-            "encoding"    : encoding,
-            "timeout"     : float(timeout),
-            "read_size"   : int(read_size),
-            "close_write" : bool(close_write),
-            "max_reads"   : int(max_reads),
-            "read_until"  : read_until
+            "host": host,
+            "port": int(port),
+            "body_text": body_text,
+            "sends": [str(item) for item in (sends or [])],
+            "encoding": encoding,
+            "timeout": float(timeout),
+            "read_size": int(read_size),
+            "close_write": bool(close_write),
+            "max_reads": int(max_reads),
+            "read_until": read_until
         }
 
     @staticmethod
@@ -171,12 +171,12 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 UDP 协议的标准请求快照。"""
         return {
-            "host"      : host,
-            "port"      : int(port),
-            "body_text" : body_text,
-            "encoding"  : encoding,
-            "timeout"   : float(timeout),
-            "read_size" : int(read_size)
+            "host": host,
+            "port": int(port),
+            "body_text": body_text,
+            "encoding": encoding,
+            "timeout": float(timeout),
+            "read_size": int(read_size)
         }
 
     @staticmethod
@@ -198,19 +198,19 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 SMTP 协议的标准请求快照。"""
         return {
-            "host"        : host,
-            "port"        : int(port),
-            "action"      : action,
-            "username"    : username,
-            "use_ssl"     : bool(use_ssl),
-            "use_tls"     : bool(use_tls),
-            "from_addr"   : from_addr,
-            "to_addrs"    : list(to_addrs or []),
-            "subject"     : subject,
-            "body_text"   : body_text,
-            "html_body"   : html_body,
-            "attachments" : PackBuilder.attachments_meta(attachments),
-            "timeout"     : float(timeout)
+            "host": host,
+            "port": int(port),
+            "action": action,
+            "username": username,
+            "use_ssl": bool(use_ssl),
+            "use_tls": bool(use_tls),
+            "from_addr": from_addr,
+            "to_addrs": list(to_addrs or []),
+            "subject": subject,
+            "body_text": body_text,
+            "html_body": html_body,
+            "attachments": PackBuilder.attachments_meta(attachments),
+            "timeout": float(timeout)
         }
 
     @staticmethod
@@ -231,18 +231,18 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 IMAP 协议的标准请求快照。"""
         return {
-            "host"           : host,
-            "port"           : int(port),
-            "username"       : username,
-            "action"         : action,
-            "mailbox"        : mailbox,
-            "criteria"       : criteria,
-            "message_set"    : message_set,
-            "fetch_parts"    : fetch_parts,
-            "parse_messages" : bool(parse_messages),
-            "use_ssl"        : bool(use_ssl),
-            "timeout"        : float(timeout),
-            "media_path"     : media_path
+            "host": host,
+            "port": int(port),
+            "username": username,
+            "action": action,
+            "mailbox": mailbox,
+            "criteria": criteria,
+            "message_set": message_set,
+            "fetch_parts": fetch_parts,
+            "parse_messages": bool(parse_messages),
+            "use_ssl": bool(use_ssl),
+            "timeout": float(timeout),
+            "media_path": media_path
         }
 
     @staticmethod
@@ -262,17 +262,17 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 FTP 协议的标准请求快照。"""
         return {
-            "host"           : host,
-            "port"           : int(port),
-            "username"       : username,
-            "action"         : action,
-            "path"           : path,
-            "payload_text"   : payload_text,
-            "payload_base64" : payload_base64,
-            "encoding"       : encoding,
-            "use_tls"        : bool(use_tls),
-            "timeout"        : float(timeout),
-            "media_path"     : media_path
+            "host": host,
+            "port": int(port),
+            "username": username,
+            "action": action,
+            "path": path,
+            "payload_text": payload_text,
+            "payload_base64": payload_base64,
+            "encoding": encoding,
+            "use_tls": bool(use_tls),
+            "timeout": float(timeout),
+            "media_path": media_path
         }
 
     @staticmethod
@@ -289,14 +289,14 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 HTTP 类协议的标准响应快照。"""
         return {
-            "status"         : status,
-            "headers"        : dict(headers or {}),
-            "elapsed_ms"     : elapsed_ms,
-            "body_text"      : body_text,
-            "body_json"      : body_json,
-            "content_type"   : content_type,
-            "content_length" : content_length,
-            "media"          : media or []
+            "status": status,
+            "headers": dict(headers or {}),
+            "elapsed_ms": elapsed_ms,
+            "body_text": body_text,
+            "body_json": body_json,
+            "content_type": content_type,
+            "content_length": content_length,
+            "media": media or []
         }
 
     @staticmethod
@@ -312,15 +312,15 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 SSE 协议的标准响应快照。"""
         return {
-            "status"         : status,
-            "headers"        : dict(headers or {}),
-            "elapsed_ms"     : elapsed_ms,
-            "events"         : events or [],
-            "content_type"   : content_type,
-            "content_length" : content_length,
-            "body_text"      : None,
-            "body_json"      : None,
-            "media"          : media or []
+            "status": status,
+            "headers": dict(headers or {}),
+            "elapsed_ms": elapsed_ms,
+            "events": events or [],
+            "content_type": content_type,
+            "content_length": content_length,
+            "body_text": None,
+            "body_json": None,
+            "media": media or []
         }
 
     @staticmethod
@@ -333,16 +333,16 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 WebSocket 协议的标准响应快照。"""
         return {
-            "status"         : None,
-            "headers"        : {},
-            "elapsed_ms"     : elapsed_ms,
-            "messages"       : messages or [],
-            "error"          : error,
-            "content_type"   : None,
-            "content_length" : None,
-            "body_text"      : None,
-            "body_json"      : None,
-            "media"          : media or []
+            "status": None,
+            "headers": {},
+            "elapsed_ms": elapsed_ms,
+            "messages": messages or [],
+            "error": error,
+            "content_type": None,
+            "content_length": None,
+            "body_text": None,
+            "body_json": None,
+            "media": media or []
         }
 
     @staticmethod
@@ -357,16 +357,16 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 TCP 协议的标准响应快照。"""
         return {
-            "status"         : None,
-            "headers"        : {},
-            "elapsed_ms"     : elapsed_ms,
-            "body_text"      : body_text,
-            "body_json"      : None,
-            "content_type"   : "application/octet-stream",
-            "content_length" : content_length,
-            "body_hex"       : body_hex,
-            "messages"       : messages or [],
-            "remote"         : dict(remote or {})
+            "status": None,
+            "headers": {},
+            "elapsed_ms": elapsed_ms,
+            "body_text": body_text,
+            "body_json": None,
+            "content_type": "application/octet-stream",
+            "content_length": content_length,
+            "body_hex": body_hex,
+            "messages": messages or [],
+            "remote": dict(remote or {})
         }
 
     @staticmethod
@@ -380,15 +380,15 @@ class PackBuilder(object):
     ) -> dict[str, typing.Any]:
         """构造 UDP 协议的标准响应快照。"""
         return {
-            "status"         : None,
-            "headers"        : {},
-            "elapsed_ms"     : elapsed_ms,
-            "body_text"      : body_text,
-            "body_json"      : None,
-            "content_type"   : "application/octet-stream",
-            "content_length" : content_length,
-            "body_hex"       : body_hex,
-            "remote"         : dict(remote or {})
+            "status": None,
+            "headers": {},
+            "elapsed_ms": elapsed_ms,
+            "body_text": body_text,
+            "body_json": None,
+            "content_type": "application/octet-stream",
+            "content_length": content_length,
+            "body_hex": body_hex,
+            "remote": dict(remote or {})
         }
 
     @staticmethod
@@ -400,22 +400,22 @@ class PackBuilder(object):
         """构造 SMTP 协议的标准响应快照。"""
         result = dict(result or {})
         return {
-            "status"         : None,
-            "headers"        : {},
-            "elapsed_ms"     : elapsed_ms,
-            "body_text"      : None,
-            "body_json"      : None,
-            "content_type"   : "application/json",
-            "content_length" : None,
-            "action"         : result.get("action"),
-            "ehlo"           : result.get("ehlo"),
-            "starttls"       : result.get("starttls"),
-            "ehlo_after_tls" : result.get("ehlo_after_tls"),
-            "login"          : result.get("login"),
-            "noop"           : result.get("noop"),
-            "send"           : result.get("send"),
-            "html"           : result.get("html"),
-            "attachments"    : result.get("attachments") or []
+            "status": None,
+            "headers": {},
+            "elapsed_ms": elapsed_ms,
+            "body_text": None,
+            "body_json": None,
+            "content_type": "application/json",
+            "content_length": None,
+            "action": result.get("action"),
+            "ehlo": result.get("ehlo"),
+            "starttls": result.get("starttls"),
+            "ehlo_after_tls": result.get("ehlo_after_tls"),
+            "login": result.get("login"),
+            "noop": result.get("noop"),
+            "send": result.get("send"),
+            "html": result.get("html"),
+            "attachments": result.get("attachments") or []
         }
 
     @staticmethod
@@ -428,20 +428,20 @@ class PackBuilder(object):
         """构造 IMAP 协议的标准响应快照。"""
         result = dict(result or {})
         return {
-            "status"          : None,
-            "headers"         : {},
-            "elapsed_ms"      : elapsed_ms,
-            "body_text"       : None,
-            "body_json"       : None,
-            "content_type"    : "application/json",
-            "content_length"  : None,
-            "login"           : result.get("login"),
-            "select"          : result.get("select"),
-            "search"          : result.get("search"),
-            "fetch"           : result.get("fetch"),
-            "noop"            : result.get("noop"),
-            "parsed_messages" : result.get("parsed_messages") or [],
-            "media"           : media or []
+            "status": None,
+            "headers": {},
+            "elapsed_ms": elapsed_ms,
+            "body_text": None,
+            "body_json": None,
+            "content_type": "application/json",
+            "content_length": None,
+            "login": result.get("login"),
+            "select": result.get("select"),
+            "search": result.get("search"),
+            "fetch": result.get("fetch"),
+            "noop": result.get("noop"),
+            "parsed_messages": result.get("parsed_messages") or [],
+            "media": media or []
         }
 
     @staticmethod
@@ -454,22 +454,22 @@ class PackBuilder(object):
         """构造 FTP 协议的标准响应快照。"""
         result = dict(result or {})
         return {
-            "status"          : None,
-            "headers"         : {},
-            "elapsed_ms"      : elapsed_ms,
-            "body_text"       : None,
-            "body_json"       : None,
-            "content_type"    : "application/json",
-            "content_length"  : None,
-            "welcome"         : result.get("welcome"),
-            "list"            : result.get("list"),
-            "download_text"   : result.get("download_text"),
-            "download_binary" : result.get("download_binary"),
-            "upload_text"     : result.get("upload_text"),
-            "upload_binary"   : result.get("upload_binary"),
-            "delete"          : result.get("delete"),
-            "mkdir"           : result.get("mkdir"),
-            "media"           : media or []
+            "status": None,
+            "headers": {},
+            "elapsed_ms": elapsed_ms,
+            "body_text": None,
+            "body_json": None,
+            "content_type": "application/json",
+            "content_length": None,
+            "welcome": result.get("welcome"),
+            "list": result.get("list"),
+            "download_text": result.get("download_text"),
+            "download_binary": result.get("download_binary"),
+            "upload_text": result.get("upload_text"),
+            "upload_binary": result.get("upload_binary"),
+            "delete": result.get("delete"),
+            "mkdir": result.get("mkdir"),
+            "media": media or []
         }
 
 

@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 SeedArg = typing.Annotated[
@@ -52,7 +53,6 @@ GuardActionArg = typing.Annotated[
     typing.Literal["observe", "stop", "fail"],
     Field(description="失焦后的动作：仅观察、停止，或失败；默认仅观察。")
 ]
-
 
 if __name__ == '__main__':
     pass

@@ -2,6 +2,7 @@
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
 import typing
+
 from pydantic import Field
 
 OutputKeyArg = typing.Annotated[
@@ -212,7 +213,6 @@ IncludeContentTypeArg = typing.Annotated[
     bool,
     Field(description="文件部分参与签名时是否把 `content_type` 也拼进文本。")
 ]
-
 
 if __name__ == '__main__':
     pass

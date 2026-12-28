@@ -3,8 +3,10 @@
 
 import time
 import typing
-from loguru import logger
+
 from fastapi import Request
+from loguru import logger
+
 from backend.utilities.runtime import Idle
 
 

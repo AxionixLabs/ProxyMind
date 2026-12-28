@@ -3,6 +3,7 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import DeviceManage
 from backend.mcp_tools.automator.schemas.schema_ui import (
     EdgeArg,
@@ -23,14 +24,13 @@ from backend.mcp_tools.automator.schemas.schema_ui import (
 )
 from backend.mcp_tools.shared import SerialArg
 from backend.middlewares.mid_task import task_middleware
-from backend.utilities.tool_result import build_tool_result
 from backend.utilities.runtime import (
     AppContext, Idle
 )
+from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "按指定方向反复滚动，直到到达顶部或底部边界。"
@@ -46,7 +46,7 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "edge" : edge
+            "edge": edge
         }
 
         device = await manage.resolve_fresh(serial)
@@ -80,13 +80,13 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "by"           : by,
-            "value"        : value,
-            "match"        : match,
-            "ignore_case"  : ignore_case,
-            "direction"    : direction,
-            "timeout"      : timeout,
-            "max_swipes"   : max_swipes
+            "by": by,
+            "value": value,
+            "match": match,
+            "ignore_case": ignore_case,
+            "direction": direction,
+            "timeout": timeout,
+            "max_swipes": max_swipes
         }
 
         device = await manage.resolve_fresh(serial)
@@ -116,14 +116,14 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "by"          : by,
-            "value"       : value,
-            "match"       : match,
-            "ignore_case" : ignore_case,
-            "timeout"     : timeout,
-            "scroll"      : scroll,
-            "direction"   : direction,
-            "max_swipes"  : max_swipes
+            "by": by,
+            "value": value,
+            "match": match,
+            "ignore_case": ignore_case,
+            "timeout": timeout,
+            "scroll": scroll,
+            "direction": direction,
+            "max_swipes": max_swipes
         }
 
         device = await manage.resolve_fresh(serial)
@@ -153,13 +153,13 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "text"        : text,
-            "by"          : by,
-            "value"       : value,
-            "match"       : match,
-            "ignore_case" : ignore_case,
-            "timeout"     : timeout,
-            "replace"     : replace
+            "text": text,
+            "by": by,
+            "value": value,
+            "match": match,
+            "ignore_case": ignore_case,
+            "timeout": timeout,
+            "replace": replace
         }
 
         device = await manage.resolve_fresh(serial)
@@ -216,7 +216,7 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "view" : view
+            "view": view
         }
 
         device = await manage.resolve_fresh(serial)
@@ -238,7 +238,7 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "locator" : locator
+            "locator": locator
         }
 
         device = await manage.resolve_fresh(serial)

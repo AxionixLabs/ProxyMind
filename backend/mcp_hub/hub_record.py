@@ -1,17 +1,19 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import asyncio
 import os
+import random
 import re
+import shutil
 import sys
 import time
-import uuid
-import random
 import typing
-import shutil
-import asyncio
+import uuid
 from collections import deque
+
 from loguru import logger
+
 from backend.mcp_hub.hub_device import Device
 from backend.utilities import const
 from backend.utilities.process import Flux
@@ -28,7 +30,7 @@ class Record(object):
         self.__prefix: str = "scrcpy"
         self.agent_id: str = self.__prefix
 
-        self.device  = device
+        self.device = device
         self.version = version
 
         self.is_windows = sys.platform == "win32"
@@ -45,7 +47,7 @@ class Record(object):
 
         self.recording_path: str | None = None
 
-        self.released: bool             = False
+        self.released: bool = False
         self.release_lock: asyncio.Lock = asyncio.Lock()
 
         self.tail: deque[str] = deque(maxlen=5)
@@ -65,8 +67,8 @@ class Record(object):
             ok=True,
             text="No active scrcpy session found; nothing to close.",
             data={
-                "serial" : serial,
-                "reason" : "no_active_session"
+                "serial": serial,
+                "reason": "no_active_session"
             }
         )
 
@@ -77,9 +79,9 @@ class Record(object):
         return s[:max_len] if max_len > 0 else s
 
     def as_video(self, video_suffix: str = "mkv") -> str:
-        sn  = self.as_token(self.device.serial, max_len=24)
+        sn = self.as_token(self.device.serial, max_len=24)
         uid = uuid.uuid4().hex[:6]
-        ts  = time.strftime("%Y%m%d%H%M%S")
+        ts = time.strftime("%Y%m%d%H%M%S")
         day = time.strftime("%Y%m%d")
         rnd = random.randint(100, 999)
 
@@ -88,8 +90,8 @@ class Record(object):
 
     def session_args(self, extra: typing.Mapping[str, typing.Any] | None = None) -> dict[str, typing.Any]:
         return {
-            "serial" : self.device.serial,
-            "brand"  : self.device.device_props.get("brand"),
+            "serial": self.device.serial,
+            "brand": self.device.device_props.get("brand"),
             **dict(extra or {})
         }
 
@@ -108,8 +110,8 @@ class Record(object):
         if not self.recording_path:
             return {}
         return {
-            "path"      : self.recording_path,
-            "finalized" : finalized
+            "path": self.recording_path,
+            "finalized": finalized
         }
 
     async def acquire(
@@ -235,9 +237,9 @@ class Record(object):
                 ok=True,
                 text="scrcpy mirroring started.",
                 data={
-                    "serial" : self.device.serial,
-                    "status" : list(self.tail),
-                    "cmd"    : cmd
+                    "serial": self.device.serial,
+                    "status": list(self.tail),
+                    "cmd": cmd
                 }
             )
         except Exception as e:
@@ -246,9 +248,9 @@ class Record(object):
                 ok=False,
                 text=f"Failed to start scrcpy mirroring: {type(e).__name__}: {e}",
                 data={
-                    "serial" : self.device.serial,
-                    "status" : list(self.tail),
-                    "error"  : f"{type(e).__name__}: {e}"
+                    "serial": self.device.serial,
+                    "status": list(self.tail),
+                    "error": f"{type(e).__name__}: {e}"
                 }
             )
 
@@ -258,10 +260,10 @@ class Record(object):
         await self.acquire(
             "scrcpy.scrcpy_record",
             session_args={
-                "directory" : directory,
-                "fps"       : fps,
-                "silence"   : silence,
-                "path"      : video_temp
+                "directory": directory,
+                "fps": fps,
+                "silence": silence,
+                "path": video_temp
             }
         )
         try:
@@ -286,11 +288,11 @@ class Record(object):
                 ok=True,
                 text="scrcpy recording started.",
                 data={
-                    "serial"    : self.device.serial,
-                    "status"    : list(self.tail),
-                    "path"      : video_temp,
-                    "finalized" : False,
-                    "cmd"       : cmd
+                    "serial": self.device.serial,
+                    "status": list(self.tail),
+                    "path": video_temp,
+                    "finalized": False,
+                    "cmd": cmd
                 }
             )
 
@@ -300,9 +302,9 @@ class Record(object):
                 ok=False,
                 text=f"Failed to start scrcpy recording: {type(e).__name__}: {e}",
                 data={
-                    "serial" : self.device.serial,
-                    "status" : list(self.tail),
-                    "error"  : f"{type(e).__name__}: {e}",
+                    "serial": self.device.serial,
+                    "status": list(self.tail),
+                    "error": f"{type(e).__name__}: {e}",
                     **self._recording_result_data(finalized=False)
                 }
             )
@@ -325,9 +327,9 @@ class Record(object):
                 ok=True,
                 text="scrcpy is closed or has already ended.",
                 data={
-                    "serial" : self.device.serial,
-                    "status" : list(self.tail),
-                    "closed" : True,
+                    "serial": self.device.serial,
+                    "status": list(self.tail),
+                    "closed": True,
                     **self._recording_result_data(
                         finalized=self._recording_file_ready()
                     )
@@ -349,10 +351,10 @@ class Record(object):
                         ok=True,
                         text="No child processes found to close; they may have already exited.",
                         data={
-                            "serial" : self.device.serial,
-                            "status" : list(self.tail),
-                            "reason" : "no_child_process",
-                            "ppid"   : ppid,
+                            "serial": self.device.serial,
+                            "status": list(self.tail),
+                            "reason": "no_child_process",
+                            "ppid": ppid,
                             **self._recording_result_data(
                                 finalized=self._recording_file_ready()
                             )
@@ -370,9 +372,9 @@ class Record(object):
                 ok=True,
                 text="Attempted to close scrcpy.",
                 data={
-                    "serial"    : self.device.serial,
-                    "status"    : list(self.tail),
-                    "off_state" : off_state,
+                    "serial": self.device.serial,
+                    "status": list(self.tail),
+                    "off_state": off_state,
                     **self._recording_result_data(finalized=finalized)
                 }
             )
@@ -382,9 +384,9 @@ class Record(object):
                 ok=False,
                 text=f"Failed to close scrcpy: {type(e).__name__}: {e}",
                 data={
-                    "serial" : self.device.serial,
-                    "status" : list(self.tail),
-                    "error"  : f"{type(e).__name__}: {e}",
+                    "serial": self.device.serial,
+                    "status": list(self.tail),
+                    "error": f"{type(e).__name__}: {e}",
                     **self._recording_result_data(
                         finalized=self._recording_file_ready()
                     )

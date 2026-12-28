@@ -19,6 +19,5 @@ __all__ = [
     "SilenceArg"
 ]
 
-
 if __name__ == '__main__':
     pass

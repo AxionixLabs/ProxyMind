@@ -3,6 +3,7 @@
 
 from fastapi import APIRouter
 from fastapi.responses import Response
+
 from backend.utilities import const
 from .page import render_page
 
@@ -29,7 +30,7 @@ async def api_ready() -> dict:
         }
     """
     return {
-        "ready" : True
+        "ready": True
     }
 
 
@@ -49,9 +50,9 @@ async def api_healthz() -> dict:
         }
     """
     return {
-        "ok"        : True,
-        "service"   : f"{const.APP_NAME} mcp",
-        "transport" : "streamable-http"
+        "ok": True,
+        "service": f"{const.APP_NAME} mcp",
+        "transport": "streamable-http"
     }
 
 
@@ -71,9 +72,9 @@ async def api_version() -> dict:
         }
     """
     return {
-        "ok"      : True,
-        "service" : f"{const.APP_NAME} mcp",
-        "version" : const.APP_VERSION
+        "ok": True,
+        "service": f"{const.APP_NAME} mcp",
+        "version": const.APP_VERSION
     }
 
 

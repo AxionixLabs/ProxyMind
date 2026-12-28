@@ -3,8 +3,8 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import DeviceManage
-from backend.utilities.tool_result import build_tool_result
 from backend.mcp_tools.automator.schemas.schema_info import (
     PackageKeywordArg,
     PackageScopeArg,
@@ -13,10 +13,10 @@ from backend.mcp_tools.automator.schemas.schema_info import (
 from backend.mcp_tools.shared import SerialArg
 from backend.middlewares.mid_task import task_middleware
 from backend.utilities.runtime import AppContext
+from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "采集设备当前状态快照，包括基础属性、联网状态、屏幕状态和电量等信息。"
@@ -29,7 +29,6 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
     async def device_snapshot(
         serial: SerialArg = None
     ) -> CallToolResult:
-
         device = await manage.resolve_fresh(serial)
         raw = await device.device_snapshot()
 
@@ -48,9 +47,8 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         local: ScreenshotLocalArg,
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "local" : local
+            "local": local
         }
 
         device = await manage.resolve_fresh(serial)
@@ -72,10 +70,9 @@ def bind(mcp: FastMCP, manage: DeviceManage, _: AppContext) -> None:
         scope: PackageScopeArg = "user",
         serial: SerialArg = None
     ) -> CallToolResult:
-
         args = {
-            "keyword" : keyword,
-            "scope"   : scope
+            "keyword": keyword,
+            "scope": scope
         }
 
         device = await manage.resolve_fresh(serial)

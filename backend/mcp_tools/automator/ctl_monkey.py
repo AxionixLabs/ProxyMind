@@ -3,6 +3,7 @@
 
 from mcp.server import FastMCP
 from mcp.types import CallToolResult
+
 from backend.mcp_hub.hub_manage import DeviceManage
 from backend.mcp_hub.hub_monkey import Monkey
 from backend.mcp_tools.automator.schemas.schema_app import ActivityArg
@@ -25,14 +26,13 @@ from backend.mcp_tools.shared import (
     SerialArg
 )
 from backend.middlewares.mid_task import task_middleware
-from backend.utilities.tool_result import build_tool_result
 from backend.utilities.runtime import (
     AppContext, Idle
 )
+from backend.utilities.tool_result import build_tool_result
 
 
 def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
-
     @mcp.tool(
         description=(
             "为目标设备启动一次后台 monkey 会话，并立即返回会话信息。"
@@ -64,20 +64,20 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
     ) -> CallToolResult:
 
         args = {
-            "package"               : package,
-            "seed"                  : seed,
-            "throttle_ms"           : throttle_ms,
-            "touch"                 : touch,
-            "motion"                : motion,
-            "nav"                   : nav,
-            "events"                : events,
-            "activity"              : activity,
-            "guard_foreground"      : guard_foreground,
-            "guard_interval_s"      : guard_interval_s,
-            "guard_startup_grace_s" : guard_startup_grace_s,
-            "guard_miss_threshold"  : guard_miss_threshold,
-            "guard_action"          : guard_action,
-            "saved"                 : saved
+            "package": package,
+            "seed": seed,
+            "throttle_ms": throttle_ms,
+            "touch": touch,
+            "motion": motion,
+            "nav": nav,
+            "events": events,
+            "activity": activity,
+            "guard_foreground": guard_foreground,
+            "guard_interval_s": guard_interval_s,
+            "guard_startup_grace_s": guard_startup_grace_s,
+            "guard_miss_threshold": guard_miss_threshold,
+            "guard_action": guard_action,
+            "saved": saved
         }
 
         device = await manage.resolve_fresh(serial)

@@ -1,16 +1,18 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import time
-import base64
-import typing
 import asyncio
+import base64
 import smtplib
-from loguru import logger
+import time
+import typing
 from email.message import EmailMessage
+
+from loguru import logger
+
 from backend.mcp_hub.hub_nexus.infra.core import ClockService
-from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.mcp_hub.hub_nexus.infra.pack_builder import PackBuilder
+from backend.mcp_hub.hub_nexus.infra.result import ExecutorResultService
 from backend.utilities.trace import summarize_args
 
 
@@ -91,27 +93,27 @@ class SmtpExecutor(object):
                 result: dict[str, typing.Any] = {
                     "action": action_norm,
                     "ehlo": {
-                        "code"    : code,
-                        "message" : message.decode(errors="replace")
+                        "code": code,
+                        "message": message.decode(errors="replace")
                     }
                 }
                 if use_tls and not use_ssl:
                     starttls_resp = client.starttls()
                     result["starttls"] = {
-                        "code"    : starttls_resp[0],
-                        "message" : starttls_resp[1].decode(errors="replace"),
+                        "code": starttls_resp[0],
+                        "message": starttls_resp[1].decode(errors="replace"),
                     }
                     code, message = client.ehlo()
                     result["ehlo_after_tls"] = {
-                        "code"    : code,
-                        "message" : message.decode(errors="replace")
+                        "code": code,
+                        "message": message.decode(errors="replace")
                     }
 
                 if username:
                     login_resp = client.login(username, password or "")
                     result["login"] = {
-                        "code"    : login_resp[0],
-                        "message" : login_resp[1].decode(errors="replace")
+                        "code": login_resp[0],
+                        "message": login_resp[1].decode(errors="replace")
                     }
 
                 if action_norm == "send":
@@ -131,9 +133,9 @@ class SmtpExecutor(object):
                         msg.add_attachment(payload, maintype=maintype, subtype=subtype, filename=filename)
                         added_attachments.append(
                             {
-                                "filename"     : filename,
-                                "content_type" : f"{maintype}/{subtype}",
-                                "size"         : len(payload)
+                                "filename": filename,
+                                "content_type": f"{maintype}/{subtype}",
+                                "size": len(payload)
                             }
                         )
                     send_resp = client.send_message(msg)
@@ -148,8 +150,8 @@ class SmtpExecutor(object):
                 else:
                     noop_resp = client.noop()
                     result["noop"] = {
-                        "code"    : noop_resp[0],
-                        "message" : noop_resp[1].decode(errors="replace")
+                        "code": noop_resp[0],
+                        "message": noop_resp[1].decode(errors="replace")
                     }
                 return result
 

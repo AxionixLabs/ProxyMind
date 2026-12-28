@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
-import re
-import json
-import httpx
 import base64
-import typing
 import binascii
+import json
+import re
+import typing
 from pathlib import Path
+
+import httpx
+
 from backend.mcp_hub.hub_nexus.domain.extract import ExtractService
 from backend.mcp_hub.hub_nexus.infra.core import UrlService
 from backend.utilities import const
@@ -31,17 +33,17 @@ class MediaService(object):
         """根据 MIME 类型推断媒体文件后缀。"""
         ct = str(content_type or "").split(";")[0].strip().lower()
         mapping = {
-            "image/png"        : ".png",
-            "image/jpeg"       : ".jpg",
-            "image/jpg"        : ".jpg",
-            "image/webp"       : ".webp",
-            "image/gif"        : ".gif",
-            "image/bmp"        : ".bmp",
-            "video/mp4"        : ".mp4",
-            "video/webm"       : ".webm",
-            "video/quicktime"  : ".mov",
-            "video/x-matroska" : ".mkv",
-            "video/ogg"        : ".ogv"
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/webp": ".webp",
+            "image/gif": ".gif",
+            "image/bmp": ".bmp",
+            "video/mp4": ".mp4",
+            "video/webm": ".webm",
+            "video/quicktime": ".mov",
+            "video/x-matroska": ".mkv",
+            "video/ogg": ".ogv"
         }
         if ct in mapping:
             return mapping[ct]
@@ -69,8 +71,8 @@ class MediaService(object):
             return None
 
         mime_type = (match.group(1) or "application/octet-stream").strip().lower()
-        is_b64    = bool(match.group(2))
-        raw       = match.group(3)
+        is_b64 = bool(match.group(2))
+        raw = match.group(3)
 
         try:
             if is_b64:
@@ -127,22 +129,22 @@ class MediaService(object):
             stripped = value.strip()
             if stripped.startswith(("http://", "https://")):
                 return {
-                    "source"    : "url",
-                    "url"       : stripped,
-                    "mime_type" : None,
-                    "data"      : None,
-                    "kind"      : None
+                    "source": "url",
+                    "url": stripped,
+                    "mime_type": None,
+                    "data": None,
+                    "kind": None
                 }
 
             parsed_data_url = MediaService.parse_data_url(stripped)
             if parsed_data_url:
                 mime_type, data = parsed_data_url
                 return {
-                    "source"    : "data_url",
-                    "url"       : None,
-                    "mime_type" : mime_type,
-                    "data"      : data,
-                    "kind"      : MediaService.detect_media_kind(mime_type)
+                    "source": "data_url",
+                    "url": None,
+                    "mime_type": mime_type,
+                    "data": data,
+                    "kind": MediaService.detect_media_kind(mime_type)
                 }
 
             parsed_base64 = MediaService.parse_base64_blob(stripped)
@@ -150,11 +152,11 @@ class MediaService(object):
                 mime_type, data = parsed_base64
                 mime_type = mime_type or MediaService.guess_mime_from_bytes(data)
                 return {
-                    "source"    : "base64",
-                    "url"       : None,
-                    "mime_type" : mime_type,
-                    "data"      : data,
-                    "kind"      : MediaService.detect_media_kind(mime_type or "")
+                    "source": "base64",
+                    "url": None,
+                    "mime_type": mime_type,
+                    "data": data,
+                    "kind": MediaService.detect_media_kind(mime_type or "")
                 }
             return None
 
@@ -224,11 +226,11 @@ class MediaService(object):
         timeout: float = 30.0
     ) -> tuple[dict[str, typing.Any], dict[str, typing.Any]]:
         """把媒体引用下载或写盘，返回媒体信息与附件信息。"""
-        source    = str(ref.get("source") or "unknown")
-        url       = ref.get("url")
+        source = str(ref.get("source") or "unknown")
+        url = ref.get("url")
         mime_type = ref.get("mime_type")
-        data      = ref.get("data")
-        kind      = ref.get("kind") or MediaService.detect_media_kind(mime_type or "")
+        data = ref.get("data")
+        kind = ref.get("kind") or MediaService.detect_media_kind(mime_type or "")
 
         if url:
             async with httpx.AsyncClient(
@@ -267,20 +269,20 @@ class MediaService(object):
         out_file.write_bytes(bytes(data))
 
         media_info = {
-            "kind"      : kind,
-            "source"    : source,
-            "path"      : str(out_file),
-            "filename"  : filename,
-            "mime_type" : mime_type,
-            "size"      : len(data)
+            "kind": kind,
+            "source": source,
+            "path": str(out_file),
+            "filename": filename,
+            "mime_type": mime_type,
+            "size": len(data)
         }
         attachment = {
-            "kind"      : kind,
-            "path"      : str(out_file),
-            "filename"  : filename,
-            "mime_type" : mime_type,
-            "size"      : len(data),
-            "source"    : source
+            "kind": kind,
+            "path": str(out_file),
+            "filename": filename,
+            "mime_type": mime_type,
+            "size": len(data),
+            "source": source
         }
         return media_info, attachment
 
@@ -307,11 +309,11 @@ class MediaService(object):
                 if kind and isinstance(source, (bytes, bytearray)):
                     if step_artifact_dir:
                         ref = {
-                            "source"    : "response_body",
-                            "url"       : None,
-                            "mime_type" : str(content_type or "").split(";")[0].strip(),
-                            "data"      : bytes(source),
-                            "kind"      : kind
+                            "source": "response_body",
+                            "url": None,
+                            "mime_type": str(content_type or "").split(";")[0].strip(),
+                            "data": bytes(source),
+                            "kind": kind
                         }
                         media_info, attachment = await MediaService.materialize_media_ref(
                             ref=ref,
@@ -324,12 +326,12 @@ class MediaService(object):
                         attachments.append(attachment)
                     else:
                         media_list.append({
-                            "kind"      : kind,
-                            "source"    : "response_body",
-                            "path"      : None,
-                            "filename"  : None,
-                            "mime_type" : str(content_type or "").split(";")[0].strip(),
-                            "size"      : len(source)
+                            "kind": kind,
+                            "source": "response_body",
+                            "path": None,
+                            "filename": None,
+                            "mime_type": str(content_type or "").split(";")[0].strip(),
+                            "size": len(source)
                         })
                 return media_list, attachments, logs
 
@@ -385,12 +387,12 @@ class MediaService(object):
                     attachments.append(attachment)
                 else:
                     media_list.append({
-                        "kind"      : ref.get("kind"),
-                        "source"    : ref.get("source"),
-                        "path"      : None,
-                        "filename"  : None,
-                        "mime_type" : ref.get("mime_type"),
-                        "size"      : len(ref["data"]) if isinstance(ref.get("data"), (bytes, bytearray)) else None
+                        "kind": ref.get("kind"),
+                        "source": ref.get("source"),
+                        "path": None,
+                        "filename": None,
+                        "mime_type": ref.get("mime_type"),
+                        "size": len(ref["data"]) if isinstance(ref.get("data"), (bytes, bytearray)) else None
                     })
 
         except Exception as e:

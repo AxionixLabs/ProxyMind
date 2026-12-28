@@ -1,25 +1,26 @@
 # -*- coding: utf-8 -*-
 # Notes: ⦿ Helix License ⦿ Licensed runtime only — keep it private.
 
+import asyncio
+import base64
+import contextlib
 import os
 import re
-import time
-import uuid
-import base64
-import typing
-import asyncio
 import secrets
 import tempfile
-import contextlib
+import time
+import typing
+import uuid
 from pathlib import Path
+
+from backend.mcp_hub.hub_device.phone import Phone
+from backend.mcp_hub.hub_device.vision import similarity
+from backend.mcp_hub.hub_device.widget import Widget
 from backend.models.model_device import (
     ActionResult,
     Attachment,
     SemanticResult
 )
-from backend.mcp_hub.hub_device.phone import Phone
-from backend.mcp_hub.hub_device.vision import similarity
-from backend.mcp_hub.hub_device.widget import Widget
 from backend.utilities import const
 
 
@@ -68,35 +69,35 @@ class Device(object):
                 parts.append(f"{k}={v}")
             return "; ".join(parts)
 
-        wm     = device_snap.get("wm_size") or {}
+        wm = device_snap.get("wm_size") or {}
         screen = f"{wm.get('w')}x{wm.get('h')}" if (wm.get("w") and wm.get("h")) else None
 
-        battery   = device_snap.get("battery")
+        battery = device_snap.get("battery")
         battery_s = f"{battery}%" if battery is not None else None
 
-        online    = device_snap.get("online") is True
-        locked    = device_snap.get("screen_lock") is True
+        online = device_snap.get("online") is True
+        locked = device_snap.get("screen_lock") is True
         screen_on = device_snap.get("screen_on") is True
 
         semantic_kv = kv([
-            ("kind",       "device"),
-            ("serial",     device_snap.get("serial")),
-            ("brand",      device_snap.get("brand")),
-            ("model",      device_snap.get("model")),
-            ("android",    device_snap.get("version")),
-            ("sdk",        device_snap.get("sdk")),
-            ("abi",        device_snap.get("abi")),
-            ("hw",         device_snap.get("hardware")),
-            ("locale",     device_snap.get("locale")),
-            ("tz",         device_snap.get("timezone")),
-            ("screen",     screen),
-            ("battery",    battery_s),
-            ("online",     brief(online)),
-            ("locked",     brief(locked)),
-            ("screen_on",  brief(screen_on)),
-            ("secure",     brief(device_snap.get("secure") is True)),
+            ("kind", "device"),
+            ("serial", device_snap.get("serial")),
+            ("brand", device_snap.get("brand")),
+            ("model", device_snap.get("model")),
+            ("android", device_snap.get("version")),
+            ("sdk", device_snap.get("sdk")),
+            ("abi", device_snap.get("abi")),
+            ("hw", device_snap.get("hardware")),
+            ("locale", device_snap.get("locale")),
+            ("tz", device_snap.get("timezone")),
+            ("screen", screen),
+            ("battery", battery_s),
+            ("online", brief(online)),
+            ("locked", brief(locked)),
+            ("screen_on", brief(screen_on)),
+            ("secure", brief(device_snap.get("secure") is True)),
             ("debuggable", brief(device_snap.get("debuggable") is True)),
-            ("emulator",   brief(device_snap.get("emulator") is True)),
+            ("emulator", brief(device_snap.get("emulator") is True)),
         ])
 
         semantic_brief = (
@@ -111,8 +112,8 @@ class Device(object):
         )
 
         return {
-            "kv"    : semantic_kv,
-            "brief" : semantic_brief
+            "kv": semantic_kv,
+            "brief": semantic_brief
         }
 
     @staticmethod
@@ -133,9 +134,9 @@ class Device(object):
     def _ime_failure_result(action: ActionResult) -> dict[str, typing.Any]:
         """生成输入法失败结果。"""
         if action.reason == "ime_unavailable":
-            stage  = action.get("stage", [])
+            stage = action.get("stage", [])
             detail = f" (failed stages: {', '.join(stage)})" if stage else ""
-            text   = f"AdbIME is unavailable{detail}."
+            text = f"AdbIME is unavailable{detail}."
         else:
             text = "AdbIME is not active."
 
@@ -219,7 +220,7 @@ class Device(object):
     async def _save_screenshot(self, local: str) -> str:
         """保存截图到本地路径。"""
         filename = f"screenshot_{time.strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:6]}.png"
-        remote   = "/data/local/tmp/" + filename
+        remote = "/data/local/tmp/" + filename
 
         await self.phone.screencap(remote)
 
@@ -258,9 +259,9 @@ class Device(object):
             focus = await self.phone.focus_info()
 
             last_focus = {
-                "package"  : focus.get("package"),
-                "activity" : focus.get("activity"),
-                "raw"      : focus.get("raw", "")
+                "package": focus.get("package"),
+                "activity": focus.get("activity"),
+                "raw": focus.get("raw", "")
             }
 
             if self._focus_matches(last_focus, package, activity):
@@ -364,7 +365,7 @@ class Device(object):
         if by == "xpath":
             return ActionResult.fail("xpath_not_supported", found=False, widget=None)
 
-        wait_s   = max(0.0, float(timeout or 0.0))
+        wait_s = max(0.0, float(timeout or 0.0))
         deadline = time.monotonic() + wait_s
 
         while True:
@@ -420,9 +421,9 @@ class Device(object):
         last_sim: float | None = None
 
         with tempfile.TemporaryDirectory(prefix="scroll_until_caps_") as tmp:
-            tmp_dir   = Path(tmp)
+            tmp_dir = Path(tmp)
             prev_path = str(tmp_dir / "prev.png")
-            cur_path  = str(tmp_dir / "cur.png")
+            cur_path = str(tmp_dir / "cur.png")
 
             prev_ok = False
             if stop_on_stable:
@@ -466,12 +467,12 @@ class Device(object):
         edge: typing.Literal["top", "bottom"]
     ) -> ActionResult:
         """滑动到页面边界。"""
-        max_swipes: int  = 30
+        max_swipes: int = 30
         duration_ms: int = 450
-        settle_ms: int   = 450
+        settle_ms: int = 450
 
         similarity_threshold: float = 0.992
-        stable_required: int        = 3
+        stable_required: int = 3
         min_swipes_before_stop: int = 2
 
         x_ratio: float = 0.5
@@ -545,20 +546,20 @@ class Device(object):
         """返回设备当前快照。"""
         props = await self.phone.refresh_device_props()
 
-        battery     = await self.phone.battery()
-        wm_size     = await self.phone.wm_size()
-        online      = await self.phone.is_online()
-        emulator    = await self.phone.is_emulator()
+        battery = await self.phone.battery()
+        wm_size = await self.phone.wm_size()
+        online = await self.phone.is_online()
+        emulator = await self.phone.is_emulator()
         screen_lock = await self.phone.is_screen_locked()
-        screen_on   = await self.phone.is_screen_on()
+        screen_on = await self.phone.is_screen_on()
 
         information = props | {
-            "battery"     : battery,
-            "wm_size"     : {"w": wm_size[0], "h": wm_size[1]} if wm_size else None,
-            "online"      : online,
-            "emulator"    : emulator,
-            "screen_lock" : screen_lock,
-            "screen_on"   : screen_on
+            "battery": battery,
+            "wm_size": {"w": wm_size[0], "h": wm_size[1]} if wm_size else None,
+            "online": online,
+            "emulator": emulator,
+            "screen_lock": screen_lock,
+            "screen_on": screen_on
         }
         semantic = self.device_semantics(information)
 
@@ -566,17 +567,17 @@ class Device(object):
             ok=True,
             text=semantic["brief"],
             data={
-                "serial"      : information.get("serial"),
-                "brand"       : information.get("brand"),
-                "model"       : information.get("model"),
-                "version"     : information.get("version"),
-                "sdk"         : information.get("sdk"),
-                "battery"     : information.get("battery"),
-                "wm_size"     : information.get("wm_size"),
-                "online"      : information.get("online"),
-                "emulator"    : information.get("emulator"),
-                "screen_lock" : information.get("screen_lock"),
-                "screen_on"   : information.get("screen_on")
+                "serial": information.get("serial"),
+                "brand": information.get("brand"),
+                "model": information.get("model"),
+                "version": information.get("version"),
+                "sdk": information.get("sdk"),
+                "battery": information.get("battery"),
+                "wm_size": information.get("wm_size"),
+                "online": information.get("online"),
+                "emulator": information.get("emulator"),
+                "screen_lock": information.get("screen_lock"),
+                "screen_on": information.get("screen_on")
             }
         ).to_dict()
 
@@ -717,10 +718,10 @@ class Device(object):
             text=text,
             attachments=attachments,
             data={
-                "count"   : len(all_lines),
-                "summary" : len(summary_lines),
-                "saved"   : saved_path,
-                "content" : content
+                "count": len(all_lines),
+                "summary": len(summary_lines),
+                "saved": saved_path,
+                "content": content
             }
         ).to_dict()
 
@@ -866,8 +867,8 @@ class Device(object):
             ok=action.ok,
             text=self._scroll_into_view_text(action),
             data={
-                "swipes" : action.get("swipes", 0),
-                "node"   : node.to_node() if node else None
+                "swipes": action.get("swipes", 0),
+                "node": node.to_node() if node else None
             }
         ).to_dict()
 
@@ -899,10 +900,10 @@ class Device(object):
                     ok=False,
                     text="Clickable node was not found after scrolling.",
                     data={
-                        "node"    : None,
-                        "clicked" : False,
-                        "reason"  : action.reason,
-                        "swipes"  : action.get("swipes", 0)
+                        "node": None,
+                        "clicked": False,
+                        "reason": action.reason,
+                        "swipes": action.get("swipes", 0)
                     }
                 ).to_dict()
             located = action
@@ -1022,13 +1023,13 @@ class Device(object):
             ok=True,
             text="Text input completed.",
             data={
-                "raw"       : raw,
-                "tap_raw"   : tap_raw,
-                "clear_raw" : clear_raw,
-                "node"      : node,
-                "focused"   : node is not None,
-                "replaced"  : bool(replace),
-                "input"     : True
+                "raw": raw,
+                "tap_raw": tap_raw,
+                "clear_raw": clear_raw,
+                "node": node,
+                "focused": node is not None,
+                "replaced": bool(replace),
+                "input": True
             }
         ).to_dict()
 
@@ -1048,10 +1049,10 @@ class Device(object):
 
     async def current_focus(self) -> dict[str, typing.Any]:
         """获取当前前台焦点。"""
-        focus    = await self.phone.focus_info()
-        package  = focus.get("package")
+        focus = await self.phone.focus_info()
+        package = focus.get("package")
         activity = focus.get("activity")
-        raw      = focus.get("raw", "")
+        raw = focus.get("raw", "")
 
         ok = bool(package or activity)
 
@@ -1059,9 +1060,9 @@ class Device(object):
             ok=ok,
             text=f"Current focus: package={package or ''} activity={activity or ''}".strip(),
             data={
-                "package"  : package,
-                "activity" : activity,
-                "raw"      : raw
+                "package": package,
+                "activity": activity,
+                "raw": raw
             }
         ).to_dict()
 
@@ -1070,6 +1071,7 @@ class Device(object):
         view: typing.Literal["interactive", "credible", "all"] = "all"
     ) -> dict[str, typing.Any]:
         """获取当前页面控件清单。"""
+
         def keep_node(w: Widget) -> bool:
             """按视图模式筛选控件。"""
             if view == "interactive":
@@ -1116,19 +1118,19 @@ class Device(object):
         w, h = wm if wm else (0, 0)
 
         payload = {
-            "serial"    : self.serial,
-            "page_id"   : page_id.get("data", {}).get("package") or "",
-            "station"   : "android",
-            "locator"   : locator,
-            "page_dump" : page_dump or "",
-            "wm_size"   : {"w": w, "h": h}
+            "serial": self.serial,
+            "page_id": page_id.get("data", {}).get("package") or "",
+            "station": "android",
+            "locator": locator,
+            "page_dump": page_dump or "",
+            "wm_size": {"w": w, "h": h}
         }
 
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             new_local = await self._save_screenshot(tmp.name)
             with open(new_local, "rb") as f:
                 b64 = base64.b64encode(f.read()).decode()
-            payload["screenshot_base64"]   = b64
+            payload["screenshot_base64"] = b64
             payload["screenshot_data_url"] = f"data:image/png;base64,{b64}"
 
         os.remove(new_local)
