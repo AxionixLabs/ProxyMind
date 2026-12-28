@@ -28,7 +28,7 @@ from frontends.tui.session import loop
 from frontends.tui.session.state import TuiSessionState
 from agent.domain.policies import preset_permissions
 from agent.ports import ProtocolCommandClient
-from protocol.client.fork import ResubmittablePrompt
+from agent.protocol.commands import ForkPrompt
 
 
 def _block(text: str) -> FragmentBlock:
@@ -433,7 +433,7 @@ async def test_successful_backtrack_installs_canonical_prompt() -> None:
     status = ForkLiveStatus()
     status.completed(
         0,
-        prompt=ResubmittablePrompt(
+        prompt=ForkPrompt(
             message="canonical prompt",
             attachments=({
                 "kind": "file",
@@ -573,7 +573,7 @@ async def test_backtrack_loop_rolls_back_and_keeps_full_draft_on_false_commit(
     status = ForkLiveStatus()
     status.completed(
         0,
-        prompt=ResubmittablePrompt(
+        prompt=ForkPrompt(
             message="canonical prompt",
             attachments=(),
             extras={},
@@ -650,7 +650,7 @@ async def test_backtrack_rolls_conversation_back_if_local_commit_fails() -> None
     status = ForkLiveStatus()
     status.completed(
         0,
-        prompt=ResubmittablePrompt(
+        prompt=ForkPrompt(
             message="canonical prompt",
             attachments=(),
             extras={},
@@ -744,7 +744,7 @@ async def test_backtrack_local_failure_restores_full_transaction_state() -> None
     status = ForkLiveStatus()
     status.completed(
         0,
-        prompt=ResubmittablePrompt(
+        prompt=ForkPrompt(
             message="canonical prompt",
             attachments=({
                 "kind": "file",

@@ -42,6 +42,7 @@ from agent.application.views.builders.run import (
     build_run_completed_view,
     build_run_started_view,
 )
+from agent.domain.transcripts import TranscriptReplay
 from agent.harness.execution.turn_continuation import (
     MAX_STOP_CONTINUATIONS,
     turn_continuation_count,
@@ -382,7 +383,7 @@ class NativeKernel:
                         tid = thread.thread.id
                         messages = [
                             {"role": str(entry.actor), "content": str(entry.payload["content"])}
-                            for entry in self.history.read_transcript(ctx.sid)
+                            for entry in TranscriptReplay(self.history.read_transcript(ctx.sid)).build()
                             if entry.event == "message.created" and entry.actor in ("user", "assistant")
                             and entry.turn_id != ctx.turn_id and entry.payload.get("content")
                         ]

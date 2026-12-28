@@ -14,12 +14,9 @@ from infrastructure.services.configuration_host.storage import (
     set_active_provider,
     update_provider,
 )
-from protocol.client.compact import build_compact_payload
-from protocol.client.payload import build_chat_payload
 
 
-@pytest.mark.anyio
-async def test_profile_context_settings_reach_both_chat_and_compact_requests(tmp_path):
+def test_profile_context_settings_reach_active_preferences(tmp_path):
     session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
     create_provider(session, {
         "id": "model-a", "name": "Model A", "kind": "openai", "model": "model-a",
@@ -27,10 +24,7 @@ async def test_profile_context_settings_reach_both_chat_and_compact_requests(tmp
     })
     set_active_provider(session, "model-a")
     pref = config_to_preferences(session.load())
-    chat = await build_chat_payload(pref, "hello", [], session_mode="create")
-    compact = build_compact_payload({"cid": "cid-1", "sid": "sid-1", "llm_conf": pref})
-    assert chat["llm_conf"] == compact["llm_conf"]
-    primary = chat["llm_conf"]["primary"]
+    primary = pref["primary"]
     assert primary["model_context_window"] == 128000
     assert primary["model_auto_compact_token_limit"] == 90000
     result = update_provider(session, "model-a", {

@@ -38,10 +38,10 @@ from agent.protocol import (
     SubmitReviewCommand,
     SubmitTurnCommand,
 )
+from agent.protocol.commands import ForkPrompt
 from agent.protocol.json_value import ThawedJsonValue
 from infrastructure.config.runtime_paths import agent_runtime_db_path
 from infrastructure.services.turn_environment import capture_active_turn_environment
-from protocol.client.fork import ResubmittablePrompt
 from protocol.schema.identifiers import short_uid
 from .barriers import TuiForegroundTasks
 from .dispatch import (
@@ -863,7 +863,7 @@ async def _handle_transcript_backtrack(
             protocol_client,
             before_turn_id=request.turn_id,
             bind_target=False,
-            fallback_prompt=ResubmittablePrompt(
+            fallback_prompt=ForkPrompt(
                 message=request.prompt,
                 attachments=request.attachments,
                 extras=request.extras,
@@ -908,11 +908,12 @@ async def _finish_transcript_backtrack(
             )
             return None
 
+        restored = prompt.values()
         canonical_request = TranscriptBacktrackRequest(
             turn_id=request.turn_id,
             prompt=prompt.message,
-            attachments=prompt.attachments,
-            extras=prompt.extras,
+            attachments=tuple(restored["attachments"]),
+            extras=restored["extras"],
         )
 
         if not runtime.can_apply_transcript_backtrack(canonical_request):
@@ -938,8 +939,8 @@ async def _finish_transcript_backtrack(
                     "Conversation backtrack could not be committed."
                 )
 
-            host.attach.replace_pending_attachments(prompt.attachments)
-            state.replace_pending_prompt_extras(prompt.extras)
+            host.attach.replace_pending_attachments(tuple(restored["attachments"]))
+            state.replace_pending_prompt_extras(restored["extras"])
         except Exception as error:
             try:
                 await host.conversation.bind(

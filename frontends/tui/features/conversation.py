@@ -10,13 +10,11 @@ from agent.application.turns.compact_result import (
     CompactResult,
 )
 from agent.ports.conversation import (
-    LocalSessionHost,
     LocalSessionsPort,
 )
 from agent.ports import (
     CompactProgress,
     CompactionActivitySnapshot,
-    ProtocolCommandClient,
     ProtocolCommandError,
 )
 from agent.ports.presentation import ApplicationView
@@ -47,7 +45,7 @@ from observability import (
     observe,
     observe_exception,
 )
-from protocol.client.fork import ResubmittablePrompt
+from agent.protocol.commands import ForkPrompt
 from protocol.schema.identifiers import valid_session_ids
 from ..core.models import FragmentBlock
 from ..core.models import (
@@ -253,7 +251,7 @@ class ForkLiveStatus(object):
         self._message = "Forking conversation..."
         self._state = "linking"
         self._done = False
-        self._prompt: ResubmittablePrompt | None = None
+        self._prompt: ForkPrompt | None = None
         self._source_session: tuple[str, str] | None = None
         self._target_session: tuple[str, str] | None = None
 
@@ -263,7 +261,7 @@ class ForkLiveStatus(object):
         return self._done and self._state == "ready"
 
     @property
-    def prompt(self) -> ResubmittablePrompt | None:
+    def prompt(self) -> ForkPrompt | None:
         """返回分支轮次对应的可重提交输入。"""
         return self._prompt
 
@@ -295,7 +293,7 @@ class ForkLiveStatus(object):
         self,
         copied_items: int,
         *,
-        prompt: ResubmittablePrompt | None = None,
+        prompt: ForkPrompt | None = None,
         source_session: tuple[str, str] | None = None,
         target_session: tuple[str, str] | None = None
     ) -> None:
@@ -394,11 +392,11 @@ async def compact_current_conversation(
 
 async def fork_current_conversation(
     host: "TuiApplicationHost",
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
     *,
     before_turn_id: str = "",
     bind_target: bool = True,
-    fallback_prompt: ResubmittablePrompt | None = None,
+    fallback_prompt: ForkPrompt | None = None,
 ) -> ForkLiveStatus:
     """复制完整或指定轮次之前的上下文并按需切换会话标识。"""
     source = host.conversation.snapshot()
@@ -439,8 +437,7 @@ async def fork_current_conversation(
             observe("conversation.fork.animation.start")
             await host.frontend.runtime.begin_operation_status(status.snapshot)
 
-        sessions = host.local_sessions if isinstance(host, LocalSessionHost) else protocol_client
-        receipt = await sessions.fork_session(
+        receipt = await protocol_client.fork_session(
             cid=source["cid"],
             sid=source["sid"],
             request_id=request_id,
@@ -454,10 +451,10 @@ async def fork_current_conversation(
         copied_items = _positive_int(result.get("copied_items"))
         prompt = result.get("prompt")
 
-        if boundary and not isinstance(prompt, ResubmittablePrompt):
+        if boundary and not isinstance(prompt, ForkPrompt):
             prompt = fallback_prompt
 
-        if boundary and not isinstance(prompt, ResubmittablePrompt):
+        if boundary and not isinstance(prompt, ForkPrompt):
             host.conversation.history.clear_fork(
                 source["cid"],
                 source["sid"],
@@ -530,7 +527,7 @@ async def fork_current_conversation(
 
         status.completed(
             copied_items,
-            prompt=prompt if isinstance(prompt, ResubmittablePrompt) else None,
+            prompt=prompt if isinstance(prompt, ForkPrompt) else None,
             source_session=(source["cid"], source["sid"]),
             target_session=(bound_cid, bound_sid),
         )
@@ -618,13 +615,7 @@ def _fork_receipt_values(receipt: ConversationForkReceipt) -> dict[str, typing.A
     if receipt.before_turn_id is not None:
         values["before_turn_id"] = receipt.before_turn_id
     if receipt.prompt is not None:
-        values["prompt"] = ResubmittablePrompt(
-            message=receipt.prompt.message,
-            attachments=tuple(
-                dict(item) for item in receipt.prompt.attachments
-            ),
-            extras=dict(receipt.prompt.extras),
-        )
+        values["prompt"] = receipt.prompt
     return values
 
 

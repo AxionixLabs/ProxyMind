@@ -10,6 +10,7 @@ from dataclasses import (
 )
 
 from agent.adapters.protocol.native_config import NativeRuntime
+from agent.domain.transcripts import TranscriptReplay
 from agent.ports.conversation import ConversationHistoryPort
 from agent.ports.session_deletion import (
     RemoteDeletionReceipt,
@@ -81,7 +82,7 @@ class NativeSessions:
         prompt_source: typing.Literal["none", "server", "client"], before_turn_id: str | None = None,
     ) -> ConversationForkReceipt:
         """复制边界前的消息，分支首次运行时按标准历史格式导入独立线程。"""
-        entries = self.history.read_transcript(sid)
+        entries = TranscriptReplay(self.history.read_transcript(sid)).build()
         prompt = None
         copied = []
         for entry in entries:
@@ -97,19 +98,42 @@ class NativeSessions:
             copied.append(entry)
         if before_turn_id and prompt is None:
             raise ValueError("无法在本地历史中定位分支边界")
-        target = new_cid()
-        session = new_sid(target)
-        path = self.path(session)
-        for entry in copied:
-            sink = self.writer(path, session_id=session, turn_id=entry.turn_id)
-            sink.open()
-            try:
-                sink.append(entry.event, actor=entry.actor, payload=dict(entry.payload))
-            finally:
-                sink.close()
+        self.runtime.home.mkdir(parents=True, exist_ok=True)
+        key = (cid, sid, before_turn_id, prompt_source)
+        with contextlib.closing(sqlite3.connect(self.runtime.home / "forks.sqlite3")) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS forks (
+                request_id TEXT PRIMARY KEY, cid TEXT, sid TEXT, boundary TEXT, source TEXT,
+                target TEXT, session TEXT, items INTEGER, turns INTEGER
+            )""")
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT cid,sid,boundary,source,target,session,items,turns FROM forks WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if row:
+                if row[:4] != key:
+                    raise ValueError("分支请求与已保存的会话或边界不一致")
+                target, session, items, turns = row[4:]
+            else:
+                target = new_cid()
+                session = new_sid(target)
+                path = self.path(session)
+                for entry in copied:
+                    sink = self.writer(path, session_id=session, turn_id=entry.turn_id)
+                    sink.open()
+                    try:
+                        sink.append(entry.event, actor=entry.actor, payload=dict(entry.payload))
+                    finally:
+                        sink.close()
+                items = len(copied)
+                turns = len({entry.turn_id for entry in copied})
+                db.execute(
+                    "INSERT INTO forks VALUES (?,?,?,?,?,?,?,?,?)",
+                    (request_id, *key, target, session, items, turns),
+                )
         return ConversationForkReceipt(
-            request_id, cid, sid, prompt_source, target, session, len(copied),
-            len({entry.turn_id for entry in copied}), before_turn_id, prompt if prompt_source == "server" else None,
+            request_id, cid, sid, prompt_source, target, session, items,
+            turns, before_turn_id, prompt if prompt_source == "server" else None,
         )
 
     async def delete(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
@@ -128,6 +152,21 @@ class NativeSessions:
                                 db.execute("DELETE FROM threads WHERE tid=?", (tid,))
             except (ImportError, sqlite3.Error, OSError, ValueError) as exc:
                 raise SessionDeletionRemoteError(outcome="unknown", code="local_delete_failed") from exc
+        return self._finish_deletion(request)
+
+    def _finish_deletion(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
+        """清理分支记录后确认删除，允许中断后继续完成。"""
+        forks = self.runtime.home / "forks.sqlite3"
+        if forks.exists():
+            try:
+                with contextlib.closing(sqlite3.connect(forks)) as db, db:
+                    for target in request.targets:
+                        db.execute(
+                            "DELETE FROM forks WHERE (cid=? AND sid=?) OR (target=? AND session=?)",
+                            (target.cid, target.sid, target.cid, target.sid),
+                        )
+            except sqlite3.Error as exc:
+                raise SessionDeletionRemoteError(outcome="unknown", code="fork_cleanup_failed") from exc
         return RemoteDeletionReceipt(request.request_id, request.root, request.targets)
 
     async def _delete_thread(self, tid: str) -> None:
@@ -156,7 +195,7 @@ class NativeSessions:
                 for target in request.targets:
                     if db.execute("SELECT 1 FROM threads WHERE cid=? AND sid=?", (target.cid, target.sid)).fetchone():
                         raise SessionDeletionRemoteError(outcome="unknown", code="local_delete_pending")
-        return RemoteDeletionReceipt(request.request_id, request.root, request.targets)
+        return self._finish_deletion(request)
 
 
 if __name__ == '__main__':

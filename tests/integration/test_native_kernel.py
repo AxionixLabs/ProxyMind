@@ -39,6 +39,7 @@ from agent.adapters.protocol.native_callbacks import (
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.domain.mcp_elicitation import ElicitationResponse
+from agent.domain.transcripts import TranscriptEntry
 from agent.ports.session_deletion import (
     RemoteDeletionRequest,
     RemoteDeletionTarget,
@@ -97,6 +98,34 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
     client.turn_steer.assert_awaited_once_with("thread", "native-turn", "more")
     sink.transcript.append.assert_called_once()
     assert not sessions.controls
+
+
+@pytest.mark.anyio
+async def test_fork_replays_edits_once_and_restores_selected_input(tmp_path):
+    history, writer = Mock(), Mock()
+    history.read_transcript.return_value = (
+        TranscriptEntry("t", "message.created", "s", "1", "user", {"content": "before"}),
+        TranscriptEntry("t", "message.updated", "s", "1", "user", {"content": "edited"}),
+        TranscriptEntry("t", "message.created", "s", "1", "assistant", {"content": "reply"}),
+        TranscriptEntry("t", "message.created", "s", "2", "user", {
+            "content": "draft", "extras": {"selection": {"x": 1}}, "attachments": [{"filename": "note"}],
+        }),
+    )
+    sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), history, str, writer, str)
+    args = dict(cid="c", sid="s", request_id="fork1", before_turn_id="2", prompt_source="server")
+    receipt = await sessions.fork_session(**args)
+    assert receipt == await sessions.fork_session(**args)
+    assert receipt.copied_turns == 1 and receipt.copied_items == 2
+    assert receipt.prompt.values() == {
+        "message": "draft", "extras": {"selection": {"x": 1}}, "attachments": [{"filename": "note"}],
+    }
+    assert [call.kwargs["payload"]["content"] for call in writer.return_value.append.call_args_list] == [
+        "edited", "reply",
+    ]
+    with pytest.raises(ValueError, match="不一致"):
+        await sessions.fork_session(**{**args, "before_turn_id": "1"})
+    with pytest.raises(ValueError, match="定位"):
+        await sessions.fork_session(**{**args, "before_turn_id": "missing"})
 
 
 def test_native_thread_binding_never_replaces_or_crosses_workspaces(tmp_path):
