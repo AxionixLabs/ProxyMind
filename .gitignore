@@ -51,6 +51,7 @@ backend/requires/
 backend/data/
 data/
 schematic/supports/
+/schematic/kernel/
 Structure/
 website/docs/site/
 website/docs/src/content/docs/generated/
@@ -61,7 +62,7 @@ website/docs/node_modules/
 website/docs/test-results/
 website/docs/playwright-report/
 
-# 沙箱发布产物
+# 本地源码与历史构建缓存
 /schematic/sandbox
 /codex-main/
 /codex/

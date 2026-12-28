@@ -362,7 +362,7 @@ def macos_bundle_executables(
         target / launcher.name,
         *shell_tools,
         supports / "ast-grep" / "sg",
-        supports / "eidos-server",
+        target / const.SCHEMATIC / const.KERNEL / "macos" / "eidos-server",
     )
 
 
@@ -370,47 +370,68 @@ KERNEL_REVISION = "8c0bbe4a6b84d8df73403b8b501f10d0569fe164"
 KERNEL_VERSION = "0.1.0"
 
 
-def install_kernel(source: Path, checksum: str, target: Path) -> None:
-    """仅从用户指定的本地交付包安装固定版本的内核及 SDK。"""
-    manifest = (source / "manifest.json").read_bytes()
-    if hashlib.sha256(manifest).hexdigest() != checksum.lower():
-        raise AppError("Runtime manifest checksum mismatch")
-    index = json.loads(manifest)
+def kernel_assets(ops: str) -> dict[str, str]:
+    """列出交付包中属于当前平台且需要随客户端发行的文件。"""
+    platform = {"darwin": "macos-arm64", "win32": "win-x64"}.get(ops)
+    if platform is None:
+        raise AppError("Unsupported distribution platform")
+    return {
+        **{f"{platform}/{name}": name for name in kernel_programs(ops)},
+        "LICENSE": "kernel.LICENSE",
+        "NOTICE": "kernel.NOTICE",
+    }
+
+
+def verify_kernel_files(manifest: bytes, directory: Path, assets: dict[str, str]) -> None:
+    """按锁定版本和交付清单核对实际将使用的文件。"""
+    try:
+        index = json.loads(manifest)
+    except (ValueError, UnicodeError) as error:
+        raise AppError("Invalid runtime manifest") from error
     if (
         not isinstance(index, dict) or index.get("version") != KERNEL_VERSION
         or index.get("revision") != KERNEL_REVISION or index.get("protocolVersion") != 1
         or not isinstance(index.get("files"), dict)
     ):
         raise AppError("Unexpected local runtime version, revision or protocol")
-    platform = {"darwin": "macos-arm64", "win32": "win-x64"}.get(sys.platform)
-    if platform is None:
-        raise AppError("Unsupported distribution platform")
+    for name, destination in assets.items():
+        entry = directory / destination
+        spec = index["files"].get(name)
+        if not isinstance(spec, dict) or not entry.is_file() or entry.is_symlink():
+            raise AppError(f"Invalid local runtime asset {name}")
+        with entry.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        size = entry.stat().st_size
+        if not size or size != spec.get("bytes") or digest != spec.get("sha256"):
+            raise AppError(f"Runtime integrity check failed for {name}")
+
+
+def install_kernel(source: Path, checksum: str, target: Path) -> None:
+    """仅从用户指定的本地交付包安装固定版本的内核及 SDK。"""
+    manifest = (source / "manifest.json").read_bytes()
+    if hashlib.sha256(manifest).hexdigest() != checksum.lower():
+        raise AppError("Runtime manifest checksum mismatch")
     wheel = f"agent_runtime_sdk-{KERNEL_VERSION}-py3-none-any.whl"
+    assets = kernel_assets(sys.platform)
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
         stage = Path(temporary)
-        assets = {f"{platform}/{name}": name for name in kernel_programs(sys.platform)}
-        assets.update({"LICENSE": "kernel.LICENSE", "NOTICE": "kernel.NOTICE", "sdk/" + wheel: wheel})
-        for name, destination in assets.items():
-            spec = index["files"].get(name)
+        staged = {**assets, "sdk/" + wheel: wheel}
+        for name, destination in staged.items():
             entry = source / name
-            if not isinstance(spec, dict) or not entry.is_file() or entry.is_symlink() or entry.parent.is_symlink():
+            if not entry.is_file() or entry.is_symlink() or entry.parent.is_symlink():
                 raise AppError(f"Invalid local runtime asset {name}")
-            copy = stage / destination
-            shutil.copyfile(entry, copy)
-            with copy.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if digest != spec.get("sha256") or copy.stat().st_size != spec.get("bytes") or not copy.stat().st_size:
-                raise AppError(f"Runtime integrity check failed for {name}")
+            shutil.copyfile(entry, stage / destination)
+        verify_kernel_files(manifest, stage, staged)
+        (stage / "manifest.json").write_bytes(manifest)
         subprocess.run([
             sys.executable, "-m", "pip", "install", "--no-index", "--no-deps",
             "--force-reinstall", str(stage / wheel),
         ], check=True)
-        for name in assets.values():
-            if name != wheel:
-                if name in kernel_programs(sys.platform):
-                    (stage / name).chmod(0o755)
-                (stage / name).replace(target / name)
+        for name in kernel_programs(sys.platform):
+            (stage / name).chmod(0o755)
+        for name in (*assets.values(), "manifest.json"):
+            (stage / name).replace(target / name)
 
 
 def kernel_programs(ops: str) -> tuple[str, ...]:
@@ -420,12 +441,16 @@ def kernel_programs(ops: str) -> tuple[str, ...]:
     return ("eidos-server",)
 
 
-def validate_kernel_assets(ops: str, supports: Path) -> None:
+def validate_kernel_assets(ops: str, kernel: Path) -> None:
     """验证私有内核与 Python 宿主 SDK，缺失时禁止生成不可用的客户端。"""
     for name in kernel_programs(ops):
-        executable = supports / name
+        executable = kernel / name
         if not executable.is_file() or executable.is_symlink() or not executable.stat().st_size:
             raise AppError(f"Missing local runtime asset: {executable}")
+    manifest = kernel / "manifest.json"
+    if not manifest.is_file() or manifest.is_symlink():
+        raise AppError(f"Install the kernel bundle before building: {manifest}")
+    verify_kernel_files(manifest.read_bytes(), kernel, kernel_assets(ops))
     try:
         version = importlib.metadata.version("agent-runtime-sdk")
     except importlib.metadata.PackageNotFoundError as exc:
@@ -481,7 +506,7 @@ async def packaging() -> tuple[
         import nuitka
     except ImportError as error:
         raise AppError(f"Use Nuitka {nuitka_version} for stable builds") from error
-    validate_kernel_assets(sys.platform, Path(const.SCHEMATIC) / const.SUPPORTS / ("windows" if sys.platform == "win32" else "macos"))
+    validate_kernel_assets(sys.platform, Path(const.SCHEMATIC) / const.KERNEL / ("windows" if sys.platform == "win32" else "macos"))
     if (app := Path("artifacts/client")).exists():
         shutil.rmtree(app)
     app.mkdir(parents=True, exist_ok=True)
@@ -569,6 +594,9 @@ def copy_supports(source: Path, destination: Path) -> None:
     """复制内置命令，排除单独发布的工具服务及编译中间目录。"""
     component = const.TOOL_SERVICE_COMPONENT
     excluded = {f"{component}.{suffix}" for suffix in ("app", "dist", "build", "onefile-build")}
+
+    for ops in ("darwin", "win32"):
+        excluded.update(kernel_assets(ops).values())
 
     def ignore(directory: str, names: list[str]) -> set[str]:
         """只在平台目录根层过滤独立产物。"""
@@ -685,7 +713,8 @@ async def post_build() -> None:
 
     done_list, fail_list = [], []
 
-    schematic, kit = app.parent.parent / const.SCHEMATIC, "supports"
+    schematic, kit = app.parent.parent / const.SCHEMATIC, const.SUPPORTS
+    kernel = schematic / const.KERNEL / support
     r, s = schematic / "resources", schematic / kit / support
     skills = schematic / "skills"
 
@@ -694,7 +723,9 @@ async def post_build() -> None:
         (s, target / schematic.name / kit / s.name),
         (skills, target / schematic.name / skills.name)
     ], [
-        launch
+        launch,
+        *((kernel / name, target / schematic.name / const.KERNEL / support / name)
+          for name in kernel_assets(ops).values()),
     ]
 
     dependencies = {
@@ -727,7 +758,7 @@ if __name__ == "__main__":
             parser.add_argument("--sha256", required=True)
             args = parser.parse_args(sys.argv[2:])
             folder = "windows" if sys.platform == "win32" else "macos"
-            install_kernel(args.source, args.sha256, Path(const.SCHEMATIC) / const.SUPPORTS / folder)
+            install_kernel(args.source, args.sha256, Path(const.SCHEMATIC) / const.KERNEL / folder)
         else:
             from runtime_release import main
 

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from metadata import const
 from protocol.schema.model_config import parse_model_context_config
 
 if typing.TYPE_CHECKING:
@@ -38,7 +39,7 @@ class NativeRuntime:
         """优先使用显式路径，其次使用安装包内核和开发环境程序。"""
         platform = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
         name = "eidos-server.exe" if sys.platform == "win32" else "eidos-server"
-        bundled = root / "schematic" / "supports" / platform / name
+        bundled = root / const.SCHEMATIC / const.KERNEL / platform / name
         configured = os.environ.get("EIDOS_SERVER_BIN")
         if configured and not Path(configured).is_absolute():
             raise ValueError("EIDOS_SERVER_BIN 必须是绝对路径")

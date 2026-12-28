@@ -25,7 +25,13 @@ python -m pytest tests/integration/test_native_kernel.py -q
 python build.py
 ```
 
-安装命令校验清单、提交、平台文件、wheel、LICENSE 和 NOTICE。它离线安装 SDK，并将当前平台的原生程序和声明文件放进 `schematic/supports/` 的平台目录。不要向客户端仓库提交这些产物。
+首次安装命令校验清单、提交、平台文件、wheel、LICENSE 和 NOTICE，并离线安装 SDK。
+原生程序、声明文件和清单保存在 `schematic/kernel/macos/` 或 `schematic/kernel/windows/`，
+`schematic/supports/` 只放第三方工具。不要向客户端仓库提交这些产物。
+
+日常打包只运行 `python build.py`。脚本在编译客户端前核对内核提交、协议、文件摘要和 SDK 版本，
+复用本机已安装的内核。更新锁定提交、切换目标平台或文件损坏时重新安装对应交付包。
+换虚拟环境后也需在新环境中安装匹配的 SDK。
 开发时也可以在对应提交的源码树中构建 `npm run build:server`，在客户端虚拟环境执行
 `python -m pip install /path/to/Eidos/sdk/python`，将 `EIDOS_SERVER_BIN` 设为所生成程序的绝对路径。
 开发路径只用于运行，发行构建需要平台目录内的文件。缺少原生程序时，安装集成测试会跳过，不能据此判断实机验收通过。

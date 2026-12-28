@@ -17,8 +17,8 @@ from tests.fixtures import public_identifiers as published
 
 def test_kernel_install_checks_all_files_before_replacement(tmp_path):
     source = tmp_path / "dist"
-    target = tmp_path / "supports"
-    target.mkdir()
+    target = tmp_path / "schematic" / "kernel" / "macos"
+    target.mkdir(parents=True)
     binary = target / "eidos-server"
     binary.write_bytes(b"previous")
     wheel = f"agent_runtime_sdk-{build.KERNEL_VERSION}-py3-none-any.whl"
@@ -51,6 +51,16 @@ def test_kernel_install_checks_all_files_before_replacement(tmp_path):
     assert binary.read_bytes() == b"macos-arm64/eidos-server"
     assert (target / "kernel.NOTICE").read_bytes() == b"NOTICE"
     assert (target / "kernel.LICENSE").read_bytes() == b"LICENSE"
+    assert (target / "manifest.json").read_bytes() == manifest
+    with patch.object(build.importlib.metadata, "version", return_value=build.KERNEL_VERSION):
+        build.validate_kernel_assets("darwin", target)
+        build.validate_kernel_assets("darwin", target)
+        with patch.object(build, "KERNEL_REVISION", "0" * 40), pytest.raises(build.AppError, match="revision"):
+            build.validate_kernel_assets("darwin", target)
+        binary.write_bytes(b"corrupt")
+        with pytest.raises(build.AppError, match="integrity"):
+            build.validate_kernel_assets("darwin", target)
+    install.assert_called_once()
 
 
 async def _empty_stream():
@@ -153,7 +163,8 @@ def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
         for folder_name, command_name in build.SHELL_TOOL_LAYOUT.values()
     } <= executable_paths
     assert supports / "ast-grep" / "sg" in executable_paths
-    assert supports / "eidos-server" in executable_paths
+    assert target / "schematic" / "kernel" / "macos" / "eidos-server" in executable_paths
+    assert supports / "eidos-server" not in executable_paths
     assert (
         supports / published.MACOS_SERVICE_BUNDLE / "Contents" / "MacOS" / published.SERVICE_COMPONENT
     ) not in executable_paths
@@ -165,7 +176,16 @@ def test_local_runtime_requires_matching_sdk_and_binary(tmp_path, monkeypatch) -
     with pytest.raises(build.AppError, match="eidos-server"):
         build.validate_kernel_assets("darwin", tmp_path)
     (tmp_path / "eidos-server").write_bytes(b"host")
-    build.validate_kernel_assets("darwin", tmp_path)
+    with pytest.raises(build.AppError, match="manifest"):
+        build.validate_kernel_assets("darwin", tmp_path)
+    files = {}
+    for name, filename in build.kernel_assets("darwin").items():
+        (tmp_path / filename).write_bytes(b"host")
+        files[name] = {"bytes": 4, "sha256": hashlib.sha256(b"host").hexdigest()}
+    (tmp_path / "manifest.json").write_text(json.dumps({
+        "protocolVersion": 1, "version": build.KERNEL_VERSION,
+        "revision": build.KERNEL_REVISION, "files": files,
+    }))
     monkeypatch.setattr(build.importlib.metadata, "version", lambda name: "0.2.0")
     with pytest.raises(build.AppError, match="agent-runtime-sdk"):
         build.validate_kernel_assets("darwin", tmp_path)
@@ -199,6 +219,12 @@ async def test_extensions_are_normalized_without_bundling_service(
 
     launcher.parent.mkdir(parents=True)
     skills.mkdir(parents=True)
+    kernel = schematic / "kernel" / "macos"
+    kernel.mkdir(parents=True)
+    for name in build.kernel_assets("darwin").values():
+        (kernel / name).write_bytes(b"installed")
+    (kernel / "manifest.json").write_text("{}")
+    (kernel / "unrelated").write_bytes(b"extra")
     provider_root.mkdir(parents=True)
     launcher.write_text("#!/bin/sh\n", encoding="utf-8")
 
@@ -240,6 +266,9 @@ async def test_extensions_are_normalized_without_bundling_service(
 
     assert observations == [False]
     assert not (target / const.SCHEMATIC / "sandbox").exists()
+    packaged = target / const.SCHEMATIC / "kernel" / "macos"
+    assert {path.name for path in packaged.iterdir()} == {"eidos-server", "kernel.LICENSE", "kernel.NOTICE"}
+    assert (packaged / "eidos-server").read_bytes() == b"installed"
     assert (target / f"{const.APP_NAME}.sh").is_file()
     assert not compiled_extension.exists()
     assert (target / "module.so").read_bytes() == b"application"
@@ -254,6 +283,9 @@ def test_copy_supports_keeps_only_bundled_tools(tmp_path: Path, bundle: str, pre
     source = tmp_path / "supports"
     source.mkdir()
     (source / "tool").write_bytes(b"bundled")
+    for platform in ("darwin", "win32"):
+        for name in build.kernel_assets(platform).values():
+            (source / name).write_bytes(b"stale")
     if present:
         (source / bundle).mkdir()
     target = tmp_path / "target"
