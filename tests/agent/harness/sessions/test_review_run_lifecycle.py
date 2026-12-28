@@ -12,16 +12,15 @@ from agent.application.turns.run_result import RunResult
 from agent.harness.sessions.owner import SessionRuntimeOwner
 from agent.ports import (
     ModelCapabilityError,
-    ProtocolCommandClient,
     ProtocolCommandError,
     RunPersistenceConflict,
 )
+from agent.ports.conversation import LocalSessionsPort
 from agent.protocol import (
     ModelStreamRequest,
     ReviewStreamRequest,
     RunEvent,
     SubmitReviewCommand,
-    TurnStatusSnapshot,
     parse_run_command,
 )
 from agent.stores import SQLiteRunStore
@@ -378,7 +377,7 @@ async def test_queued_review_recovery_preserves_exact_command_for_redispatch(
         store,
         runtime_factory=SessionRuntimeOwner,
     )
-    protocol_client = AsyncMock(spec=ProtocolCommandClient)
+    protocol_client = AsyncMock(spec=LocalSessionsPort)
 
     recovery = await application.reconcile_local_session(
         command.session_id,
@@ -390,4 +389,4 @@ async def test_queued_review_recovery_preserves_exact_command_for_redispatch(
     assert recovery.restore_commands == ()
     assert recovery.resolved_run_ids == ()
     assert recovery.pending[0].command == command
-    protocol_client.get_turn_status.assert_not_awaited()
+    protocol_client.status.assert_not_awaited()

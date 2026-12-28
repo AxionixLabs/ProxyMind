@@ -14,20 +14,11 @@ from types import MappingProxyType
 
 from agent.domain.execution_policy import SandboxPermission
 from agent.protocol import (
-    CanonicalItem,
-    ConversationForkReceipt,
     McpToolDefinition,
     McpToolResult,
-    ModelEvent,
-    ModelStreamEndReason,
     ModelStreamRequest,
-    ReviewStreamRequest,
     RunCommand,
-    SteerTurnInput,
     TurnControlReceipt,
-    TurnReconcileReceipt,
-    TurnStatusSnapshot,
-    TurnObservationRequest,
 )
 from agent.protocol.json_value import (
     JsonValue,
@@ -42,19 +33,10 @@ TransportRecoveryPhase: typing.TypeAlias = typing.Literal[
     "caught_up",
     "closed",
 ]
-RecoveryStatusCallback: typing.TypeAlias = Callable[
-    [TransportRecoveryPhase, int],
-    Awaitable[None],
-]
 ModelRequestFrozenCallback: typing.TypeAlias = Callable[
     [ModelStreamRequest],
     Awaitable[None],
 ]
-ReviewRequestFrozenCallback: typing.TypeAlias = Callable[
-    [ReviewStreamRequest],
-    Awaitable[None],
-]
-
 ToolServiceState: typing.TypeAlias = typing.Literal[
     "stopped",
     "starting",
@@ -344,12 +326,6 @@ class EnvironmentSnapshotCapability(typing.Protocol):
         ...
 
 
-ApprovalSnapshotCallback: typing.TypeAlias = Callable[
-    [object],
-    Awaitable[None] | None,
-]
-
-
 class ModelCapabilityError(CapabilityError):
     """表示模型能力边界已经将传输或协议失败归一化。
 
@@ -386,132 +362,8 @@ class ProtocolCommandError(CapabilityError):
 
 
 @typing.runtime_checkable
-class ModelEventStream(typing.Protocol):
-    """暴露模型事件、Canonical Item 投影、游标和关闭生命周期。"""
-
-    end_reason: ModelStreamEndReason | None
-    last_event_seq: int
-
-    @property
-    def canonical_items(self) -> tuple[CanonicalItem, ...]:
-        """返回当前未被展示替换的 Item 快照。"""
-        ...
-
-    @property
-    def canonical_item_history(self) -> tuple[CanonicalItem, ...]:
-        """返回包含旧展示版本的 Item 审计快照。"""
-        ...
-
-    @property
-    def pending_approval_items(self) -> tuple[CanonicalItem, ...]:
-        """返回快照对账后仍等待客户端决定的审批 Item。"""
-        ...
-
-    @property
-    def assistant_text(self) -> str:
-        """返回当前未被展示替换的 canonical 正文。"""
-        ...
-
-    @property
-    def current_item(self) -> CanonicalItem | None:
-        """返回最近交付事件归约后的 Item；控制或忽略事件返回空。"""
-        ...
-
-    @property
-    def sources(self) -> tuple[ThawedJsonValue, ...]:
-        """返回 active 正文和内置工具 Item 聚合后的来源。"""
-        ...
-
-    def __aiter__(self) -> AsyncIterator[ModelEvent]:
-        """返回满足模型事件坐标契约的异步迭代器。"""
-        ...
-
-    async def aclose(self) -> None:
-        """关闭当前传输及其重连资源。"""
-        ...
-
-
-@typing.runtime_checkable
-class ModelCapability(typing.Protocol):
-    """按冻结请求创建模型事件流并持有协议 Session 恢复状态。
-
-    实现方不得持有 Harness Run 或前端组件状态；跨 Turn 事件水位和协议投影属于
-    Protocol Client，可在同一进程的多个入口之间共享。
-    """
-
-    def stream(
-        self,
-        request: ModelStreamRequest,
-        *,
-        on_recovery_status: RecoveryStatusCallback | None = None,
-        on_approval_snapshot: ApprovalSnapshotCallback | None = None,
-    ) -> ModelEventStream:
-        """创建可取消、可关闭且可报告服务端事件游标的流。"""
-        ...
-
-
-@typing.runtime_checkable
-class ReviewCapability(typing.Protocol):
-    """可靠登记冻结 Review 请求并观察服务端确认的既有 Turn。"""
-
-    async def review(
-        self,
-        request: ReviewStreamRequest,
-        *,
-        on_recovery_status: RecoveryStatusCallback | None = None,
-        on_approval_snapshot: ApprovalSnapshotCallback | None = None,
-    ) -> ModelEventStream:
-        """返回只在 Review 登记确认后建立的可恢复事件流。"""
-        ...
-
-
-@typing.runtime_checkable
-class ReviewObservationCapability(typing.Protocol):
-    """只观察已经登记且持有完整冻结语义的 Review Turn。
-
-    调用方拥有冻结请求和 replay 水位；实现方只拥有返回流的传输生命周期，首个
-    网络动作必须是 attach/replay，且不得重新登记 Review 或改变请求身份。
-    """
-
-    def observe_review(
-        self,
-        request: ReviewStreamRequest,
-        *,
-        after_event_seq: int | None = None,
-        replay_target_seq: int | None = None,
-        on_recovery_status: RecoveryStatusCallback | None = None,
-    ) -> ModelEventStream:
-        """以 attach/replay 打开 Review 流，不得重新提交 Review 请求。"""
-        ...
-
-
-@typing.runtime_checkable
-class TurnObservationCapability(typing.Protocol):
-    """观察已经由独立命令提交的远端 Turn。
-
-    实现方首个网络操作必须是 attach/replay，不得重新提交 AgentRequest；调用方
-    只有在持有服务端确认的 Turn identity 时才可创建观察流。
-    """
-
-    def observe(
-        self,
-        request: TurnObservationRequest,
-        *,
-        on_recovery_status: RecoveryStatusCallback | None = None,
-        on_approval_snapshot: ApprovalSnapshotCallback | None = None,
-    ) -> ModelEventStream:
-        """创建只观察既有 Turn 的可关闭事件流。"""
-        ...
-
-
-@typing.runtime_checkable
 class ProtocolCommandClient(typing.Protocol):
-    """提供 runtime.v1 控制命令、工具结果和审批命令的传输端口。
-
-    实现方负责校验并提交稳定的 Session/Turn/Call 身份；前端和运行流只依赖该
-    端口，不直接导入 HTTP 请求模块或拼接协议载荷。命令结果必须保持幂等，未知
-    的工具结果交付由调用方依据返回错误继续对账。
-    """
+    """保留订阅入口所需的中断契约，交互会话使用本地执行任务取消。"""
 
     async def interrupt_turn(
         self,
@@ -522,121 +374,6 @@ class ProtocolCommandClient(typing.Protocol):
         request_id: str | None = None,
     ) -> TurnControlReceipt:
         """提交匹配活动轮次的中断命令。"""
-        ...
-
-    async def steer_turn(
-        self,
-        *,
-        cid: str,
-        sid: str,
-        turn_id: str,
-        turn_input: SteerTurnInput,
-        request_id: str | None = None,
-    ) -> TurnControlReceipt:
-        """向活动逻辑轮次提交一项引导输入。"""
-        ...
-
-    async def reconcile_turn_inputs(
-        self,
-        *,
-        cid: str,
-        sid: str,
-        turn_id: str,
-        client_message_ids: typing.Sequence[str],
-    ) -> TurnReconcileReceipt:
-        """查询未确认引导输入的服务端归属。"""
-        ...
-
-    async def get_turn_status(
-        self,
-        *,
-        cid: str,
-        sid: str,
-        turn_id: str,
-    ) -> TurnStatusSnapshot:
-        """读取服务端持久化 Turn 状态。"""
-        ...
-
-    async def fork_session(
-        self,
-        *,
-        cid: str,
-        sid: str,
-        request_id: str,
-        prompt_source: typing.Literal["none", "server", "client"],
-        before_turn_id: str | None = None,
-    ) -> ConversationForkReceipt:
-        """原子复制会话上下文并返回目标会话身份。"""
-        ...
-
-    async def post_tool_result(
-        self,
-        cid: str,
-        sid: str,
-        call_id: str,
-        name: str,
-        ok: bool,
-        result: Mapping[str, typing.Any],
-        additional_context: typing.Sequence[str] = (),
-        request_id: str | None = None,
-    ) -> None:
-        """提交一个不可覆盖的客户端工具结果。"""
-        ...
-
-    async def get_tool_result_status(
-        self,
-        *,
-        cid: str,
-        sid: str,
-        call_id: str,
-    ) -> Mapping[str, ThawedJsonValue]:
-        """读取工具结果的权威状态快照。"""
-        ...
-
-    async def renew_tool_result(
-        self,
-        *,
-        cid: str,
-        sid: str,
-        turn_id: str,
-        call_id: str,
-        name: str,
-        extension_seconds: int = 60,
-        request_id: str | None = None,
-    ) -> Mapping[str, ThawedJsonValue]:
-        """续期仍在执行中的托管工具预算。"""
-        ...
-
-    async def post_tool_approval(
-        self,
-        cid: str,
-        sid: str,
-        call_id: str,
-        approval_id: str,
-        decision: str,
-        *,
-        turn_id: str,
-        kind: str = "command",
-        approval: Mapping[str, typing.Any] | None = None,
-        request_id: str | None = None,
-        execpolicy_amendment_id: str | None = None,
-        reason: str | None = None,
-        additional_context: typing.Sequence[str] = (),
-    ) -> None:
-        """提交一个结构化审批决定并等待服务端确认。"""
-        ...
-
-    async def post_effect_reconciliation(
-        self,
-        *,
-        effect_id: str,
-        request_id: str,
-        resolution: typing.Literal["committed", "failed", "retry"],
-        result_payload: Mapping[str, typing.Any] | None = None,
-        error: str = "",
-        metadata: Mapping[str, typing.Any] | None = None,
-    ) -> None:
-        """提交外部效果的确定核对结论。"""
         ...
 
 

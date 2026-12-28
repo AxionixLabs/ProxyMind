@@ -21,8 +21,6 @@ from agent.protocol import (
     ModelStreamRequest,
     RunEvent,
     SubmitTurnCommand,
-    TurnCompletedSnapshot,
-    TurnStatusSnapshot,
 )
 from agent.stores import SQLiteRunStore
 from infrastructure.config.runtime_paths import (

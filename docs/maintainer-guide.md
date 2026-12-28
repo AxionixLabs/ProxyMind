@@ -16,7 +16,7 @@
 
 ## 安装执行内核
 
-客户端使用 Eidos `ed9c6c36fbed187ccf344ad522c3e355fa4e6b10`，协议版本 1，SDK 版本 0.1.0。
+客户端使用 Eidos `8c0bbe4a6b84d8df73403b8b501f10d0569fe164`，协议版本 1，SDK 版本 0.1.0。
 先激活仓库虚拟环境并安装 `requirements.txt`。从可信构建取得解压后的宿主包和独立核对的清单摘要。
 
 ```shell

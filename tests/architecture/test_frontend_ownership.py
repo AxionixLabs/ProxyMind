@@ -545,7 +545,7 @@ def test_turn_stream_projection_is_owned_by_application() -> None:
     )
 
     target_paths = (
-        PROJECT_ROOT / "agent" / "application" / "turns" / "stream_boundaries.py",
+        PROJECT_ROOT / "agent" / "application" / "turns" / "compact_result.py",
         PROJECT_ROOT / "agent" / "application" / "turns" / "lifecycle.py",
     )
     violations: list[str] = []
@@ -638,14 +638,23 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
     assert "protocol." not in transcript_source
     assert "infrastructure" not in transcript_source
 
-    finalizer_path = (
-        PROJECT_ROOT / "agent" / "harness" / "execution" / "turn_finalizer.py"
+    retired = (
+        "agent/harness/execution/turn_finalizer.py",
+        "agent/application/turns/stream_outcome.py",
+        "agent/application/turns/stream_boundaries.py",
+        "agent/application/turns/exception_text.py",
+        "agent/adapters/protocol/session_deletion.py",
+        "protocol/client/chat.py",
+        "protocol/client/turn_control.py",
+        "protocol/client/session_deletion.py",
     )
-    finalizer_source = finalizer_path.read_text(encoding="utf-8-sig")
-    assert "IdleStatusPort" not in finalizer_source
-    assert "protocol." not in finalizer_source
-    assert "infrastructure" not in finalizer_source
-    assert LEGACY_APP not in finalizer_source
+    assert not [name for name in retired if (PROJECT_ROOT / name).exists()]
+    for name in ("native", "native_config", "native_sessions", "native_callbacks"):
+        adapter = PROJECT_ROOT / "agent" / "adapters" / "protocol" / f"{name}.py"
+        source = adapter.read_text(encoding="utf-8-sig")
+        assert "protocol.client" not in source
+        assert "protocol.transport" not in source
+        assert "RUNTIME_SERVICE_SECRET" not in source
 
     report_port_consumers = (
         PROJECT_ROOT / "agent" / "ports" / "turns.py",

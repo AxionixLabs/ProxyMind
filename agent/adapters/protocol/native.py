@@ -33,6 +33,7 @@ from agent.application.turns.execution import (
     TurnExecution,
     create_continuation_execution,
 )
+from agent.application.turns.lifecycle import handle_lifecycle_event
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.transcript import (
     record_turn_finished,
@@ -79,6 +80,7 @@ from agent.protocol.json_value import (
     thaw_object,
 )
 from protocol.schema.stream_events import (
+    ContextCompactionEvent,
     MarkerEvent,
     TurnInputAcceptedEvent,
 )
@@ -163,13 +165,16 @@ class NativeOutput:
     total: SessionTokenUsageRecord | None = None
     window: int | None = None
     input_event: TurnInputEventHandler | None = None
+    compactions: dict[str, bool] = field(default_factory=dict)
+    compaction_seq: int = 0
     tool_starts: set[str] = field(default_factory=set)
     tool_results: set[str] = field(default_factory=set)
 
-    async def tool_item(self, event: ThreadItem, *, completed: bool) -> None:
-        """将工具生命周期按调用身份投影到前端和转录，保留失败状态与可读结果。"""
+    async def project_item(self, event: ThreadItem, *, completed: bool) -> None:
+        """按内核条目标识向前端和转录投影压缩进度及工具结果。"""
         from agent_runtime.generated.v2_all import (
             CommandExecutionThreadItem,
+            ContextCompactionThreadItem,
             DynamicToolCallThreadItem,
             FileChangeThreadItem,
             InputTextDynamicToolCallOutputContentItem,
@@ -177,6 +182,26 @@ class NativeOutput:
         )
 
         item = event.root
+        if isinstance(item, ContextCompactionThreadItem):
+            if self.compactions.get(item.id) or (not completed and item.id in self.compactions):
+                return
+            self.compactions[item.id] = completed
+            self.compaction_seq += 1
+            context = self.output.context
+            elapsed = None
+            if item.started_at_ms is not None and item.completed_at_ms is not None:
+                elapsed = max(0, item.completed_at_ms - item.started_at_ms)
+            change = ContextCompactionEvent(
+                type="context.compaction.completed" if completed else "context.compaction.started",
+                cid=context.cid, sid=context.sid, turn_id=context.turn_id,
+                event_seq=self.compaction_seq, item_id=item.id, item_kind="context_compaction",
+                item_status="completed" if completed else "in_progress",
+                phase="mid_turn" if self.tool_starts or self.buffered else "pre_turn",
+                trigger="automatic", reason="context_limit", latency_ms=elapsed,
+            )
+            await self.activity.context_compaction(change)
+            await handle_lifecycle_event(change, presentation=self.output.presentation, transcript=self.transcript)
+            return
         arguments: Payload = {}
         data: Payload = {}
         text = ""
@@ -297,7 +322,7 @@ class NativeOutput:
                     if isinstance(event, ItemCompletedNotification):
                         await self.finish_item(item.id, item.text)
                     continue
-                await self.tool_item(event.item, completed=isinstance(event, ItemCompletedNotification))
+                await self.project_item(event.item, completed=isinstance(event, ItemCompletedNotification))
             elif isinstance(event, ThreadTokenUsageUpdatedNotification):
                 usage = event.token_usage.last
                 self.usage.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, total_tokens=usage.total_tokens)

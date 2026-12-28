@@ -438,7 +438,6 @@ def test_turn_result_and_session_identity_boundaries_are_explicit() -> None:
 
     for relative_path in (
         "turns/run_result.py",
-        "turns/stream_outcome.py",
         "config/session_identity.py",
     ):
         application_path = PROJECT_ROOT / "agent" / "application" / relative_path
@@ -510,7 +509,7 @@ def test_runtime_support_responsibilities_have_explicit_owners() -> None:
     target_paths = (
         PROJECT_ROOT / "agent" / "harness" / "sessions" / "conversation.py",
         PROJECT_ROOT / "frontends" / "tui" / "adapters" / "clipboard.py",
-        PROJECT_ROOT / "agent" / "application" / "turns" / "exception_text.py",
+        PROJECT_ROOT / "agent" / "application" / "turns" / "lifecycle.py",
     )
     assert all(path.is_file() for path in target_paths), (
         "explicit runtime support owners are missing: "
@@ -857,9 +856,10 @@ def test_transcript_sink_port_is_owned_by_agent_ports() -> None:
     assert "class TranscriptLifecyclePort" in target_source
     assert "class TranscriptSessionPort" in target_source
     finalizer_source = (
-        PROJECT_ROOT / "agent" / "harness" / "execution" / "turn_finalizer.py"
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py"
     ).read_text(encoding="utf-8-sig")
-    assert "TranscriptLifecyclePort" in finalizer_source
+    assert "TranscriptSink" in finalizer_source
+    assert "record_turn_finished(" in finalizer_source
     assert "typing.cast" not in finalizer_source
 
     tree = ast.parse(target_source, filename=str(target_path))

@@ -28,20 +28,6 @@ TurnControlStatus: typing.TypeAlias = typing.Literal[
     "duplicate",
 ]
 
-TurnRuntimeStatus: typing.TypeAlias = typing.Literal[
-    "queued",
-    "running",
-    "waiting_tool",
-    "waiting_approval",
-    "waiting_user",
-    "reconciliation_required",
-    "finalizing",
-    "completed",
-    "failed",
-    "interrupted",
-    "cancelled",
-]
-
 PromptSource: typing.TypeAlias = typing.Literal["none", "server", "client"]
 
 
@@ -116,57 +102,6 @@ class SteerTurnInput:
 
 
 @dataclass(frozen=True, slots=True)
-class TurnCompletedSnapshot:
-    """描述与服务端唯一终态事件同构的稳定快照。"""
-
-    turn_id: str
-    status: typing.Literal["completed", "failed", "interrupted", "cancelled"]
-    error: str | None
-    last_event_seq: int
-    completed_at: float
-    duration_ms: int | None = None
-    error_details: Mapping[str, JsonValue] | None = None
-
-    def __post_init__(self) -> None:
-        """冻结协议适配器已校验的终态错误详情。"""
-        if self.error_details is not None:
-            details = freeze_json(dict(self.error_details), field_name="terminal error_details")
-            if not isinstance(details, Mapping):
-                raise ValueError("invalid terminal error_details")
-            object.__setattr__(self, "error_details", details)
-
-
-@dataclass(frozen=True, slots=True)
-class TurnReconcileReceipt:
-    """描述未确认引导输入在服务端的权威归属。"""
-
-    turn_id: str
-    turn_exists: bool
-    terminal: TurnCompletedSnapshot | None
-    committed_ids: tuple[str, ...] = ()
-    pending_ids: tuple[str, ...] = ()
-    retry_ids: tuple[str, ...] = ()
-    unknown_ids: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class TurnStatusSnapshot:
-    """描述服务端持久化 Turn 的稳定状态快照。"""
-
-    cid: str
-    sid: str
-    turn_id: str
-    run_id: str
-    status: TurnRuntimeStatus
-    terminal: TurnCompletedSnapshot | None
-    attempt: int
-    version: int
-    last_event_seq: int
-    created_at: float
-    updated_at: float
-
-
-@dataclass(frozen=True, slots=True)
 class ForkPrompt:
     """描述分支接口返回的可重新提交输入。"""
 
@@ -216,7 +151,7 @@ class ForkPrompt:
 
 @dataclass(frozen=True, slots=True)
 class ConversationForkReceipt:
-    """描述服务端会话分支命令的稳定结果。"""
+    """描述本地会话分支命令的稳定结果。"""
 
     request_id: str
     source_cid: str

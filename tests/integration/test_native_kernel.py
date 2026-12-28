@@ -281,7 +281,7 @@ async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_
     transcript = Mock()
     sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set())
     for completed in (False, False, True, True):
-        await sink.tool_item(item, completed=completed)
+        await sink.project_item(item, completed=completed)
     started, finished = transcript.append.call_args_list
     assert started.args == ("tool.started",)
     assert finished.args == ("tool.failed" if case == "command" else "tool.completed",)
@@ -291,6 +291,27 @@ async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_
     start, result = output.presentation.emit.await_args_list
     assert start.args[0].call_id == result.args[0].call_id == "call-1"
     assert result.args[0].ok == (case != "command")
+
+
+@pytest.mark.anyio
+async def test_native_compaction_records_only_one_confirmed_completion():
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    output = SimpleNamespace(presentation=AsyncMock(), context=SimpleNamespace(cid="c", sid="s", turn_id="t"))
+    transcript = Mock()
+    activity = AsyncMock()
+    sink = NativeOutput(output, transcript, Mock(), {}, {}, activity, set())
+    item = api.ThreadItem.model_validate({
+        "id": "compact", "type": "contextCompaction", "startedAtMs": 10, "completedAtMs": 117,
+    })
+    for completed in (False, False, True, True, False):
+        await sink.project_item(item, completed=completed)
+    assert [call.args[0].status for call in output.presentation.emit.await_args_list] == [
+        "in_progress", "completed",
+    ]
+    assert activity.context_compaction.await_count == 2
+    transcript.append.assert_called_once()
+    assert transcript.append.call_args.args == ("context.compacted",)
+    assert transcript.append.call_args.kwargs["payload"]["latency_ms"] == 107
 
 
 @pytest.mark.anyio
