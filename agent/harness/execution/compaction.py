@@ -114,7 +114,7 @@ async def compact_conversation(
                     transcript.append("context.compaction.started", actor="system", payload=asdict(event))
                     if on_progress is not None:
                         on_progress(event)
-                    observe("compact.remote.started")
+                    observe("compact.kernel.started")
                     continue
 
                 if event.status == "unknown":

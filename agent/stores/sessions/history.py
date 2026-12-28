@@ -213,21 +213,6 @@ class ConversationHistoryStore(object):
         finally:
             conn.close()
 
-    def discard_context_usage_prefix(self, cid: str, sid: str, event_seq: int) -> None:
-        """仅删除指定会话中落在已裁剪历史区间的旧用量缓存。"""
-        if isinstance(event_seq, bool) or not isinstance(event_seq, int) or event_seq < 0:
-            raise ValueError("context usage retention floor must be non-negative")
-        conn = self._connect()
-        try:
-            with conn:
-                self._init_schema(conn)
-                conn.execute(
-                    f"DELETE FROM {TABLE_CONTEXT_USAGE} WHERE cid = ? AND sid = ? AND event_seq <= ?",
-                    (cid, sid, event_seq),
-                )
-        finally:
-            conn.close()
-
     def touch_session(
         self,
         *,

@@ -28,17 +28,17 @@ class CompactResult:
 
     @property
     def before_items(self) -> int | None:
-        """返回服务端确认的压缩前条目数。"""
+        """返回内核确认的压缩前条目数。"""
         return self.event.before_items if self.event is not None else None
 
     @property
     def after_items(self) -> int | None:
-        """返回服务端确认的压缩后条目数。"""
+        """返回内核确认的压缩后条目数。"""
         return self.event.after_items if self.event is not None else None
 
     @property
     def latency_ms(self) -> int | None:
-        """返回服务端确认的压缩耗时，未知值保持为空。"""
+        """返回内核确认的压缩耗时，未知值保持为空。"""
         return self.event.latency_ms if self.event is not None else None
 
     @property
@@ -49,7 +49,7 @@ class CompactResult:
 
 @dataclass(frozen=True, slots=True)
 class CompactEvent:
-    """描述压缩进度、远端终态或本地观察结束；unknown 不属于线上 Item 状态。"""
+    """描述压缩进度、内核终态或尚待确认的结果。"""
 
     status: typing.Literal["started", "completed", "failed", "unknown"]
     message: str = ""

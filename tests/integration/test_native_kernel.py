@@ -40,6 +40,7 @@ from agent.adapters.protocol.native_callbacks import (
 )
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
+from agent.application.turns.run_result import RunResult
 from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.domain.transcripts import TranscriptEntry
 from agent.ports.session_deletion import (
@@ -65,19 +66,20 @@ def test_skill_catalog_only_contains_resolved_metadata():
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("cancel", [False, True])
-async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_path, cancel):
+@pytest.mark.parametrize(("cancel", "confirmed"), [(False, True), (True, True), (True, False)])
+async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_path, cancel, confirmed):
     sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     sessions = NativeSessions(runtime, Mock(), lambda: str(tmp_path), Mock(), Mock())
     kernel = NativeKernel(runtime, Mock(), sessions=sessions)
-    ctx = SimpleNamespace(cid="c", sid="s", turn_id="t")
+    ctx = SimpleNamespace(cid="c", sid="s", turn_id="t", session_state=Mock())
     execution = SimpleNamespace(context=ctx, message="start", input_payload={})
     client = AsyncMock()
     client.turn_start.return_value = SimpleNamespace(turn=SimpleNamespace(id="native-turn"))
     sink = Mock()
     events = []
     sink.input_event = events.append
+    sink.finish = AsyncMock(return_value=RunResult(status="interrupted" if confirmed else "reconciliation_required"))
     value = SteerTurnInput(client_message_id="message", text="more")
 
     async def stream(_client, turn_id):
@@ -93,7 +95,7 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
         assert events[-1].client_message_id == "message"
         if cancel:
             raise asyncio.CancelledError
-        return "done"
+        return RunResult(status="completed")
 
     sink.stream = stream
     with sdk.ReceiptStore() as store:
@@ -102,8 +104,9 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
                 await kernel._submit(client, "thread", store, execution, sink)
             client.turn_interrupt.assert_awaited_once_with("thread", "native-turn")
         else:
-            assert await kernel._submit(client, "thread", store, execution, sink) == "done"
+            assert (await kernel._submit(client, "thread", store, execution, sink)).ok
             client.turn_interrupt.assert_not_awaited()
+    assert [call.kwargs["terminal"] for call in ctx.session_state.observe_kernel_turn.call_args_list] == ([False, True] if confirmed else [False])
     client.turn_steer.assert_awaited_once_with("thread", "native-turn", "more")
     sink.transcript.append.assert_called_once()
     assert not sessions.controls
@@ -318,13 +321,15 @@ async def test_native_compaction_records_only_one_confirmed_completion():
 async def test_unknown_receipt_does_not_resubmit(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
-    execution = SimpleNamespace(context=SimpleNamespace(turn_id="key"), message="hello", input_payload={})
+    execution = SimpleNamespace(context=SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock()), message="hello", input_payload={})
     client = AsyncMock()
     client.reconcile_turn.return_value = None
     sink = AsyncMock()
+    sink.finish.return_value = RunResult(status="reconciliation_required")
     with sdk.ReceiptStore(str(tmp_path / "receipts.db")) as store:
         store.claim(("turn", "tid", "key"), {"threadId": "tid", "input": [{"type": "text", "text": "hello"}]})
         await kernel._submit(client, "tid", store, execution, sink)
+    execution.context.session_state.observe_kernel_turn.assert_called_once_with("c", "s", "key", terminal=False)
     client.turn_start.assert_not_awaited()
     client.reconcile_turn.assert_awaited_once_with("tid", "key")
     sink.finish.assert_awaited_once_with(None)

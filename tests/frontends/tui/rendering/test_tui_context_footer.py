@@ -207,10 +207,7 @@ async def test_cold_resume_hides_initial_until_target_snapshot_arrives() -> None
         runtime.bind_context_usage(projection, pending=True)
         try:
             assert runtime.screen.context_usage_label == ""
-            projection.activate("cid", "sid", initial=False)
-            projection.apply(_record())
-            assert runtime.screen.context_usage_label == ""
-            projection.finish_replay("cid", "sid")
+            projection.activate("cid", "sid", initial=False, record=_record())
             assert runtime.screen.context_usage_label == "91% context left"
         finally:
             await runtime.close()
@@ -238,9 +235,9 @@ async def test_session_subscription_survives_turn_output_and_closes_with_runtime
                 with patch.object(runtime.screen, "invalidate") as invalidate:
                     projection.apply(replace(_record(), event_seq=3, total_token_usage=None))
                     invalidate.assert_not_called()
-                projection.begin_replay("cid", "sid")
+                projection.activate("cid", "other", initial=False)
                 assert runtime.screen.context_usage_label == ""
-                projection.finish_replay("cid", "sid")
+                projection.activate("cid", "sid", initial=False, record=_record())
                 assert runtime.screen.context_usage_label == "91% context left"
                 output = create_tui_output_session(
                     "", runtime=runtime, animate=False,

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from agent.ports.conversation import ContextUsageRecoveryError
+from agent.domain.transcripts import TranscriptEntry
 from agent.ports.session_deletion import (
     LocalDeletionPlan,
     LocalDeletionTarget,
@@ -41,7 +41,7 @@ def record():
 async def resumed(record):
     session, resources = _root_session()
     resources.shutdown_root.return_value = ()
-    resources.context_recovery.load.return_value = record
+    resources.store.load_context_usage.return_value = record
     await session.bind(record.cid, record.sid)
     return session, resources
 
@@ -55,85 +55,44 @@ async def test_cold_resume_exit_freezes_full_fact_without_a_local_turn(record):
     snapshot = session.take_exit_snapshot()
     assert snapshot.record == record
     assert snapshot.disposition == "recoverable"
-    assert not snapshot.remote_stop_confirmed
+    assert not snapshot.execution_settled
     with pytest.raises(FrozenInstanceError):
         snapshot.record.total_token_usage.input_tokens = 0
     assert session.take_exit_snapshot() is None
     await session.end(reason="exit")
     assert session.take_exit_snapshot() is None
-    resources.context_recovery.load.assert_awaited_once()
+    resources.store.load_context_usage.assert_called_once_with(record.cid, record.sid)
+    resources.store.save_context_usage.assert_not_called()
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("denied", [False, True])
-async def test_recovery_failure_only_suppresses_resume_after_explicit_denial(record, denied):
-    session, resources = await resumed(record)
-    resources.context_recovery.load.side_effect = ContextUsageRecoveryError("failed", access_denied=denied)
-    await session.restore_context_usage(record.cid, record.sid)
+@pytest.mark.parametrize("terminal", ["turn.completed", "turn.failed", "turn.interrupted", "turn.reconciliation_required"])
+async def test_cold_resume_uses_transcript_even_without_token_counts(record, terminal):
+    entries = tuple(
+        TranscriptEntry("2026-12-28T00:00:00Z", name, record.sid, "one", "system")
+        for name in ("turn.started", terminal)
+    )
+    session, resources = _root_session(transcript_entries=entries)
+    resources.shutdown_root.return_value = ()
+    await session.bind(record.cid, record.sid)
     await session.end(reason="exit")
-    assert (session.take_exit_snapshot() is None) is denied
-
-
-@pytest.mark.anyio
-async def test_successful_recovery_restores_resume_after_access_is_restored(record):
-    session, resources = await resumed(record)
-    resources.context_recovery.load.side_effect = ContextUsageRecoveryError("failed", access_denied=True)
-    await session.restore_context_usage(record.cid, record.sid)
-    resources.context_recovery.load.side_effect = None
-    await session.restore_context_usage(record.cid, record.sid)
-    await session.end(reason="exit")
-    assert session.take_exit_snapshot().disposition == "recoverable"
-
-
-@pytest.mark.anyio
-async def test_stream_facts_and_transient_failure_cannot_undo_known_access_denial(record):
-    session, resources = await resumed(record)
-    resources.context_recovery.load.side_effect = ContextUsageRecoveryError("failed", access_denied=True)
-    await session.restore_context_usage(record.cid, record.sid)
-    session.record_context_usage(replace(record, event_seq=13))
-    session.observe_remote_turn(record.cid, record.sid, record.turn_id, terminal=True)
-    resources.context_recovery.load.side_effect = ContextUsageRecoveryError("timeout")
-    await session.restore_context_usage(record.cid, record.sid)
-    await session.end(reason="exit")
-    assert session.take_exit_snapshot() is None
-
-
-@pytest.mark.anyio
-async def test_old_session_access_denial_cannot_revoke_new_session_resume(record):
-    session, resources = await resumed(record)
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def delayed(cid, sid):
-        if sid != record.sid:
-            return replace(record, cid=cid, sid=sid)
-        entered.set()
-        await release.wait()
-        raise ContextUsageRecoveryError("failed", access_denied=True)
-
-    resources.context_recovery.load.side_effect = delayed
-    pending = asyncio.create_task(session.restore_context_usage(record.cid, record.sid))
-    try:
-        await asyncio.wait_for(entered.wait(), timeout=2)
-        await session.bind("cid_test_87654321", "sid_test_2_fedcba")
-    finally:
-        release.set()
-        await pending
-    await session.end(reason="exit")
-    assert session.take_exit_snapshot().sid == "sid_test_2_fedcba"
+    snapshot = session.take_exit_snapshot()
+    assert snapshot.record is None
+    assert snapshot.execution_settled is (terminal != "turn.reconciliation_required")
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("interrupted", [False, True])
-async def test_only_remote_terminal_can_confirm_stop(record, interrupted):
+async def test_only_matching_kernel_terminal_can_confirm_stop(record, interrupted):
     session, _ = await resumed(record)
-    session.observe_remote_turn(record.cid, record.sid, "one", terminal=False)
-    session.observe_remote_turn(record.cid, record.sid, "two", terminal=False)
-    session.observe_remote_turn(record.cid, record.sid, "one", terminal=True)
-    session.observe_remote_turn(record.cid, "other", "two", terminal=True)
+    session.observe_kernel_turn(record.cid, record.sid, "one", terminal=False)
+    session.observe_kernel_turn(record.cid, record.sid, "two", terminal=False)
+    session.observe_kernel_turn(record.cid, record.sid, "one", terminal=True)
+    session.observe_kernel_turn(record.cid, "other", "two", terminal=True)
     if not interrupted:
-        session.observe_remote_turn(record.cid, record.sid, "two", terminal=True)
+        session.observe_kernel_turn(record.cid, record.sid, "two", terminal=True)
     await session.end(reason="exit")
-    assert session.take_exit_snapshot().remote_stop_confirmed is (not interrupted)
+    assert session.take_exit_snapshot().execution_settled is (not interrupted)
 
 
 @pytest.mark.anyio
@@ -149,7 +108,7 @@ async def test_unbound_and_never_confirmed_new_session_have_no_resume():
 
 
 @pytest.mark.anyio
-async def test_cancelled_preparation_keeps_new_session_until_remote_submission():
+async def test_cancelled_preparation_keeps_new_session_until_kernel_submission():
     session, _ = _root_session()
     first = await session.begin_turn()
     retry = await session.begin_turn()
@@ -157,7 +116,7 @@ async def test_cancelled_preparation_keeps_new_session_until_remote_submission()
     assert first.session_mode == retry.session_mode == "create"
     assert not session.fork_source_available
 
-    session.observe_remote_turn(retry.cid, retry.sid, "submitted", terminal=False)
+    session.observe_kernel_turn(retry.cid, retry.sid, "submitted", terminal=False)
     following = await session.begin_turn()
     assert following.session_mode == "existing"
     assert session.fork_source_available
@@ -207,7 +166,7 @@ async def test_delete_disposition_tracks_receipt_and_local_completion(record, ou
     assert snapshot.deletion_request_id == (
         "delete_exit_usage" if outcome in {"unknown", "local_failed"} else None
     )
-    assert snapshot.remote_stop_confirmed is (outcome in {"deleted", "local_failed"})
+    assert snapshot.execution_settled is (outcome in {"deleted", "local_failed"})
 
 
 @pytest.mark.anyio
@@ -305,7 +264,7 @@ async def test_other_session_recovery_does_not_freeze_current_usage(record):
 async def test_switch_discards_prior_exit_candidate_and_cumulative(record, operation):
     session, resources = await resumed(record)
     await session.archive_current()
-    resources.context_recovery.load.return_value = None
+    resources.store.load_context_usage.return_value = None
     if operation == "reset":
         await session.reset()
     else:
@@ -318,11 +277,7 @@ async def test_switch_discards_prior_exit_candidate_and_cumulative(record, opera
 
 
 @pytest.mark.anyio
-async def test_pending_replay_and_error_cleanup_do_not_publish_cached_usage(record):
-    session, _ = await resumed(record)
-    session.context_usage_recovery(record.cid, record.sid, pending=True)
-    await session.end(reason="exit")
-    assert session.take_exit_snapshot().record is None
+async def test_error_cleanup_does_not_publish_cached_usage(record):
     session, _ = await resumed(record)
     await session.archive_current()
     await session.end(reason="error")

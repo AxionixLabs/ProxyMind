@@ -53,35 +53,23 @@ def test_projection_replaces_whole_snapshots_and_isolates_sessions(record) -> No
     assert projection.view.record == changed_model
     assert context_remaining_percent(projection.view.record) == 0
     projection.activate(record.cid, "fork", initial=False)
-    projection.finish_replay(record.cid, "fork")
     assert projection.view.status == "unknown"
     assert projection.view.record is None
 
 
-def test_replay_publishes_once_at_confirmed_boundary_and_unsubscribes(record) -> None:
+def test_restore_publishes_once_and_rejects_other_session(record) -> None:
     projection = ContextUsageProjection()
-    projection.activate(record.cid, record.sid, initial=False)
     views = []
     unsubscribe = projection.subscribe(views.append)
-    assert projection.apply(record)
-    compacted = replace(record, event_seq=20, last_total_tokens=13_000, usage_source="estimate")
-    projection.apply(compacted)
-    assert [view.status for view in views] == ["pending"]
-    projection.finish_replay(record.cid, "other")
-    assert len(views) == 1
-    projection.finish_replay(record.cid, record.sid)
-    assert [view.status for view in views] == ["pending", "known"]
-    assert views[-1].record.total_token_usage.total_tokens == 250_000
-    assert views[-1].record.last_total_tokens == 13_000
-    projection.begin_replay(record.cid, record.sid)
-    projection.apply(record)
-    projection.finish_replay(record.cid, record.sid)
-    assert views[-1].record == compacted
+    projection.activate(record.cid, record.sid, initial=False, record=record)
+    assert [view.status for view in views] == ["initial", "known"]
+    with pytest.raises(ValueError, match="resumed session"):
+        projection.activate(record.cid, "other", initial=False, record=record)
+    assert projection.view.record == record
     unsubscribe()
     unsubscribe()
-    count = len(views)
     projection.close()
-    assert len(views) == count
+    assert len(views) == 2
 
 
 def test_unknown_update_replaces_previously_known_usage(record) -> None:
@@ -90,45 +78,3 @@ def test_unknown_update_replaces_previously_known_usage(record) -> None:
     projection.apply(record)
     projection.apply(replace(record, event_seq=13, last_total_tokens=None, usage_source="unknown"))
     assert projection.view.status == "unknown"
-
-
-def test_retained_prefix_does_not_restore_outdated_snapshot(record) -> None:
-    projection = ContextUsageProjection()
-    projection.activate(record.cid, record.sid, initial=True)
-    projection.apply(record)
-    projection.begin_replay(record.cid, record.sid)
-    projection.discard_retained_prefix(record.cid, record.sid, record.event_seq + 10)
-    assert not projection.apply(record)
-    projection.finish_replay(record.cid, record.sid)
-    assert projection.view.status == "unknown"
-    newer = replace(record, event_seq=30)
-    projection.apply(newer)
-    projection.discard_retained_prefix(record.cid, record.sid, 20)
-    assert projection.view.record == newer
-    projection.activate(record.cid, "other", initial=True)
-    assert projection.apply(replace(record, sid="other"))
-
-
-def test_retained_authoritative_snapshot_can_restore_before_floor(record):
-    projection = ContextUsageProjection()
-    projection.activate(record.cid, record.sid, initial=False)
-    projection.discard_retained_prefix(record.cid, record.sid, 100)
-    assert not projection.apply(record)
-    projection.restore(record.cid, record.sid, record, observed_before=None)
-    assert projection.view.status == 'pending'
-    projection.finish_replay(record.cid, record.sid)
-    assert projection.view.record == record
-
-
-@pytest.mark.parametrize("restored", ["unknown", "old", "current"])
-def test_recovery_does_not_erase_events_received_during_read(record, restored):
-    projection = ContextUsageProjection()
-    projection.activate(record.cid, record.sid, initial=True)
-    projection.apply(record)
-    before = projection.begin_replay(record.cid, record.sid)
-    latest = replace(record, event_seq=30, total_token_usage=None)
-    projection.apply(latest)
-    result = {"unknown": None, "old": record, "current": latest}[restored]
-    projection.restore(record.cid, record.sid, result, observed_before=before)
-    projection.finish_replay(record.cid, record.sid)
-    assert projection.view.record == latest

@@ -11,7 +11,7 @@ from agent.protocol import ModelStreamEndReason
 
 @dataclass(frozen=True, slots=True)
 class TurnObservationCallbacks:
-    """保存既有远端 Turn 观察期间由前端提供的生命周期回调。"""
+    """保存内核执行期间由前端提供的生命周期回调。"""
 
     input_context: typing.Callable[[TurnContext], None] | None = None
     input_event: TurnInputEventHandler | None = None

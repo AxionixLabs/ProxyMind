@@ -136,10 +136,6 @@ def test_context_cache_is_monotonic_and_survives_reopening(tmp_path) -> None:
     compacted = replace(record, event_seq=20, last_total_tokens=13_000, usage_source="estimate")
     assert reopened.save_context_usage(compacted)
     assert store.load_context_usage(record.cid, record.sid) == compacted
-    reopened.discard_context_usage_prefix(record.cid, record.sid, 19)
-    assert store.load_context_usage(record.cid, record.sid) == compacted
-    reopened.discard_context_usage_prefix(record.cid, record.sid, 20)
-    assert store.load_context_usage(record.cid, record.sid) is None
 
 
 def test_context_cache_is_pruned_with_expired_and_trimmed_history(tmp_path) -> None:

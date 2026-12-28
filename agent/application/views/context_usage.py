@@ -25,7 +25,7 @@ class SessionExitSnapshot:
     sid: str
     disposition: typing.Literal["recoverable", "archived", "deleted", "pending_delete"]
     record: ContextUsageRecord | None
-    remote_stop_confirmed: bool
+    execution_settled: bool
     deletion_request_id: str | None = None
 
     def __post_init__(self) -> None:

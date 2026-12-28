@@ -732,7 +732,7 @@ def exit_summary_fragments(snapshot: SessionExitSnapshot) -> tuple[tuple[str, st
         output_tokens = usage.output_tokens
         if input_tokens is not None and cached_tokens is not None and output_tokens is not None:
             uncached_input = input_tokens - cached_tokens
-            label = "Token usage:" if snapshot.remote_stop_confirmed else "Token usage so far:"
+            label = "Token usage:" if snapshot.execution_settled else "Token usage so far:"
             text = f"{label} total={uncached_input + output_tokens:,} input={uncached_input:,}"
             if cached_tokens:
                 text += f" (+ {cached_tokens:,} cached)"
@@ -741,7 +741,7 @@ def exit_summary_fragments(snapshot: SessionExitSnapshot) -> tuple[tuple[str, st
                 text += f" (reasoning {usage.reasoning_output_tokens:,})"
             notice(text)
 
-    if not snapshot.remote_stop_confirmed and snapshot.disposition != "deleted":
+    if not snapshot.execution_settled and snapshot.disposition != "deleted":
         notice("Work may still be running.")
     if snapshot.disposition == "recoverable":
         notice("To continue this session, run:", f"{const.APP_NAME} resume {snapshot.sid}")

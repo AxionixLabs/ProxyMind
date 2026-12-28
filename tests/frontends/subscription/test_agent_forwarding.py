@@ -219,7 +219,7 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
     async def capture_request(_runtime, preferences, execution, _operation, **_kwargs):
         request = execution.context
         requests.append(request)
-        session.observe_remote_turn(request.cid, request.sid, request.turn_id, terminal=True)
+        session.observe_kernel_turn(request.cid, request.sid, request.turn_id, terminal=True)
         return RunResult(status="completed")
 
     async def run_turn(host, **kwargs):
@@ -249,7 +249,7 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
             assert requests[-1].session_mode == mode
             assert (requests[-1].cid, requests[-1].sid, requests[-1].turn_id) == (cid, sid, f"turn_remote_{index}")
             if mode == "create":
-                resources.context_recovery.load.assert_not_awaited()
+                resources.store.load_context_usage.assert_not_called()
         assert client.send_task_completed.await_count == 2
         client.send_task_failed.assert_not_awaited()
         assert session.snapshot() == {"cid": cid, "sid": sid}

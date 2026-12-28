@@ -386,8 +386,6 @@ class ApplicationHost:
         )
         self.conversation = RootConversationSession(
             history,
-            context_usage_recovery=None,
-            compaction_recovery=None,
             workspace=lambda: self.history_workspace,
             permissions=lambda: self.settings.permissions,
             preference_config=self.settings.preference_config,

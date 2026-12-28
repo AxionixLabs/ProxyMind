@@ -248,24 +248,12 @@ class TurnSessionContextPort(typing.Protocol):
 class TurnSessionStatePort(typing.Protocol):
     """定义单轮失败上下文和最近回复的会话写回端口。"""
 
-    def observe_remote_turn(self, cid: str, sid: str, turn_id: str, *, terminal: bool) -> None:
-        """在请求冻结后登记远端观察，或记录正式终态；本地准备不得确认会话已提交。"""
+    def observe_kernel_turn(self, cid: str, sid: str, turn_id: str, *, terminal: bool) -> None:
+        """接收内核提交和终态事实，准备阶段不改变会话状态。"""
         ...
 
     def record_context_usage(self, record: ContextUsageRecord) -> None:
         """保存当前根会话的完整用量事实，拒绝跨会话或旧记录。"""
-        ...
-
-    def context_usage_recovery(self, cid: str, sid: str, *, pending: bool) -> None:
-        """按既有传输恢复边界隐藏或提交用量投影。"""
-        ...
-
-    def discard_context_usage_prefix(self, cid: str, sid: str, event_seq: int) -> None:
-        """作废被历史裁剪覆盖的旧缓存，不能把缺口前的占用当作恢复结果。"""
-        ...
-
-    async def restore_context_usage(self, cid: str, sid: str, *, publish: bool = True) -> None:
-        """从完整权威回放恢复用量；publish 为假时等待原传输追平再显示。"""
         ...
 
     def queue_turn_context(self, contexts: typing.Iterable[str]) -> None:

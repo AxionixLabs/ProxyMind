@@ -66,7 +66,6 @@ async def run(directory: Path, action: str, fixtures: Path) -> None:
         backend.history, existing_transcript_path_for=backend.transcripts.existing_path_for_session,
         transcript_entries_for=lambda path: backend.transcripts.reader(path).read(),
     )
-    resources.context_recovery.load.return_value = record
     resources.shutdown_root.return_value = ()
     session._transcript_factory = backend.transcripts.writer
     session._transcript_path_for = backend.transcripts.path_for_session

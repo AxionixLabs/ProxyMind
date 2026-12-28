@@ -17,7 +17,6 @@ import pytest
 from composition import ApplicationHost
 from agent.domain.transcripts import TranscriptEntry
 from agent.application.turns.compact_result import CompactEvent
-from agent.ports.compaction import CompactionRecoveryError
 from agent.harness.process_resources import ProcessResourceOwner
 from agent.harness.sessions.conversation import ConversationState
 from agent.harness.sessions.root import RootConversationSession
@@ -52,7 +51,6 @@ def _root_session(
         touch_session=Mock(),
         load_context_usage=Mock(return_value=None),
         save_context_usage=Mock(return_value=True),
-        discard_context_usage_prefix=Mock(),
         rename_session=Mock(return_value={"title": "Review current changes"}),
         archive_session=Mock(return_value={"status": "archived"}),
         unarchive_session=Mock(return_value={"status": "active"}),
@@ -66,8 +64,6 @@ def _root_session(
     desktop_cleanup = AsyncMock()
     command_cleanup = Mock()
     event_close = AsyncMock()
-    context_recovery = SimpleNamespace(load=AsyncMock(return_value=None))
-    compaction_recovery = SimpleNamespace(load=AsyncMock(return_value=()))
 
     async def fresh_preferences(_ttl_sec):
         return {"primary": {"model": "test-model"}}
@@ -84,8 +80,6 @@ def _root_session(
     )
     session = RootConversationSession(
         history,
-        context_usage_recovery=context_recovery,
-        compaction_recovery=compaction_recovery,
         workspace=lambda: "D:/workspace",
         permissions=lambda: preset_permissions("auto"),
         preference_config=lambda: {"primary": {"model": "test-model"}},
@@ -117,89 +111,25 @@ def _root_session(
         desktop_cleanup=desktop_cleanup,
         command_cleanup=command_cleanup,
         event_close=event_close,
-        context_recovery=context_recovery,
-        compaction_recovery=compaction_recovery,
     )
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("status", ("completed", "failed"))
-async def test_resume_recovers_only_observed_manual_compaction_once(status) -> None:
-    started = CompactEvent(status="started", cid="cid_test_12345678", sid="sid_test_1_abcdef", item_id="compact_1", event_seq=4)
-    entry = TranscriptEntry("2026-09-14T00:00:00Z", "context.compaction.started", "sid_test_1_abcdef", None, "system", asdict(started))
-    session, resources = _root_session(transcript_entries=(entry,))
-    terminal = replace(started, status=status, event_seq=9, latency_ms=86420 if status == "completed" else None)
-    resources.compaction_recovery.load.return_value = (
-        replace(terminal, item_id="other"), replace(terminal, sid="other"), terminal, terminal,
-    )
-    await session.bind("cid_test_12345678", "sid_test_1_abcdef")
-    resources.compaction_recovery.load.assert_awaited_once_with("cid_test_12345678", "sid_test_1_abcdef", after_seq=4)
-    resources.transcript.append.assert_called_once()
-    event_name = "context.compacted" if status == "completed" else "context.compaction.failed"
-    assert resources.transcript.append.call_args.args[0] == event_name
-    assert resources.transcript.append.call_args.kwargs["payload"]["latency_ms"] == terminal.latency_ms
-    recovered = replace(entry, event=event_name, payload=asdict(terminal))
-    session._history.read_transcript = Mock(return_value=(entry, recovered))
-    await session.bind("cid_test_12345678", "sid_test_1_abcdef")
-    assert resources.compaction_recovery.load.await_count == 1
-    assert not session._pending_compactions
-
-
-@pytest.mark.anyio
-async def test_resume_paints_compaction_recovered_during_session_binding(tmp_path) -> None:
-    started = CompactEvent(status="started", cid="cid_test_12345678", sid="sid_test_1_abcdef", item_id="compact_1", event_seq=4)
-    entry = TranscriptEntry("2026-09-14T00:00:00Z", "context.compaction.started", started.sid, None, "system", asdict(started))
-    entries = [entry]
-    session, resources = _root_session(transcript_entries=(entry,))
-    session._history.read_transcript = Mock(side_effect=lambda _sid: tuple(entries))
-    terminal = replace(started, status="completed", event_seq=9, latency_ms=86420)
-    resources.compaction_recovery.load.return_value = (terminal,)
-    resources.transcript.append.side_effect = lambda event, **kwargs: entries.append(replace(entry, event=event, payload=kwargs["payload"]))
-    runtime = TuiRuntime()
-    host = SimpleNamespace(
-        conversation=session, frontend=SimpleNamespace(runtime=runtime), history_workspace=str(tmp_path),
-        settings=SimpleNamespace(config=ConfigSession(ConfigStore(tmp_path / "config.toml"), workspace=tmp_path, directory_override=True)),
-    )
-    with patch("frontends.tui.features.resume.preload_tui_prompt_context", AsyncMock()):
-        assert await resume_history_session(host, {"cid": started.cid, "sid": started.sid, "workspace": str(tmp_path)})
-    assert [cell.raw_text for cell in runtime.document.blocks] == ["• Context compacted  · 1m26s"]
-    assert runtime.screen.activity_block is None
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("failed", (False, True))
-async def test_compaction_recovery_keeps_unknown_without_remote_terminal(failed) -> None:
-    session, resources = _root_session(ConversationState(cid="cid_test_12345678", sid="sid_test_1_abcdef", fork_source_available=True))
-    session.record_compaction(CompactEvent(status="started", cid="cid_test_12345678", sid="sid_test_1_abcdef", item_id="compact_1", event_seq=4))
-    if failed:
-        resources.compaction_recovery.load.side_effect = CompactionRecoveryError("unavailable")
-    await session.bind("cid_test_12345678", "sid_test_1_abcdef")
-    assert session._pending_compactions == {"compact_1": 4}
-    resources.transcript.append.assert_not_called()
-
-
-@pytest.mark.anyio
-async def test_session_end_cancels_pending_compaction_recovery() -> None:
-    session, resources = _root_session(ConversationState(cid="cid_test_12345678", sid="sid_test_1_abcdef", fork_source_available=True))
-    session.record_compaction(CompactEvent(status="started", cid="cid_test_12345678", sid="sid_test_1_abcdef", item_id="compact_1", event_seq=4))
-    entered, closed = asyncio.Event(), asyncio.Event()
-
-    async def pending(*_args, **_kwargs):
-        entered.set()
-        try:
-            await asyncio.Future()
-        finally:
-            closed.set()
-
-    resources.compaction_recovery.load.side_effect = pending
-    recovery = asyncio.create_task(session.bind("cid_test_12345678", "sid_test_1_abcdef"))
-    await entered.wait()
+@pytest.mark.parametrize("status", ["completed", "failed", "unknown"])
+async def test_manual_compaction_tracks_kernel_status_without_stream_cursor(status):
+    session, resources = _root_session()
+    resources.shutdown_root.return_value = ()
+    cid, sid = "cid_test_12345678", "sid_test_1_abcdef"
+    await session.bind(cid, sid)
+    session.observe_kernel_turn(cid, sid, "turn", terminal=True)
+    started = CompactEvent(status="started", cid=cid, sid=sid)
+    session.record_compaction(started)
+    session.record_compaction(replace(started, sid="other", status="completed"))
+    assert session._manual_compaction_pending
+    session.record_compaction(replace(started, status=status))
     await session.end(reason="exit")
-    with pytest.raises(asyncio.CancelledError):
-        await recovery
-    assert closed.is_set()
-    assert session._compaction_recovery_task is None
-    assert not session._pending_compactions
+    assert session.take_exit_snapshot().execution_settled is (status != "unknown")
+    resources.transcript.append.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -225,22 +155,12 @@ async def test_root_context_usage_survives_turn_and_restores_only_target_session
     assert session.context_usage.view.status == "initial"
     assert session.context_usage.view.record is None
     resources.store.load_context_usage.return_value = record
-    resources.context_recovery.load.return_value = record
     await session.bind(record.cid, record.sid)
     assert session.context_usage.view.record == record
-    assert [view.status for view in views][-2:] == ["pending", "known"]
-    resources.store.save_context_usage.reset_mock()
-    session.context_usage_recovery(record.cid, record.sid, pending=True)
-    session.discard_context_usage_prefix(record.cid, record.sid, record.event_seq)
-    resources.store.discard_context_usage_prefix.assert_called_once_with(
-        record.cid, record.sid, record.event_seq,
-    )
-    session.record_context_usage(record)
-    session.context_usage_recovery(record.cid, record.sid, pending=False)
-    assert session.context_usage.view.status == "unknown"
-    resources.store.save_context_usage.assert_not_called()
+    assert views[-1].status == "known"
+    resources.store.load_context_usage.assert_called_once_with(record.cid, record.sid)
+    resources.store.save_context_usage.assert_called_once_with(record)
     resources.store.load_context_usage.return_value = None
-    resources.context_recovery.load.return_value = None
     await session.bind("cid_fork_12345678", "sid_fork_1_abcdef", source="fork")
     assert session.context_usage.view.status == "unknown"
     assert session.context_usage.view.record is None

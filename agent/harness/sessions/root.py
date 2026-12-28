@@ -4,10 +4,7 @@
 import asyncio
 import contextlib
 import typing
-from dataclasses import (
-    asdict,
-    replace,
-)
+from dataclasses import replace
 from collections.abc import (
     Awaitable,
     Callable,
@@ -41,15 +38,7 @@ from agent.ports import (
 )
 from agent.protocol import AssistantReplySnapshot
 from agent.protocol.context_usage import ContextUsageRecord
-from agent.ports.conversation import (
-    ContextUsageFeed,
-    ContextUsageRecovery,
-    ContextUsageRecoveryError,
-)
-from agent.ports.compaction import (
-    CompactionRecovery,
-    CompactionRecoveryError,
-)
+from agent.ports.conversation import ContextUsageFeed
 from agent.ports.session_deletion import (
     LocalDeletionPlan,
     LocalDeletionTarget,
@@ -146,8 +135,6 @@ class RootConversationSession:
         self,
         history: ConversationHistoryPort,
         *,
-        context_usage_recovery: ContextUsageRecovery | None,
-        compaction_recovery: CompactionRecovery | None,
         workspace: WorkspaceProvider,
         permissions: PermissionProvider,
         preference_config: PreferenceConfigProvider,
@@ -171,11 +158,7 @@ class RootConversationSession:
         session_runtime_close: SessionRuntimeClose | None = None,
     ) -> None:
         self._history = history
-        self._context_usage_recovery = context_usage_recovery
-        self._compaction_recovery = compaction_recovery
-        self._compaction_scope: tuple[str, str] | None = None
-        self._pending_compactions: dict[str, int] = {}
-        self._compaction_recovery_task: asyncio.Task[tuple[CompactEvent, ...]] | None = None
+        self._manual_compaction_pending = False
         self._workspace = workspace
         self._permissions = permissions
         self._preference_config = preference_config
@@ -205,10 +188,8 @@ class RootConversationSession:
         self._context_usage = ContextUsageProjection()
         self._exit_snapshot: SessionExitSnapshot | None = None
         self._exit_snapshot_released = False
-        self._remote_session_confirmed = False
-        self._resume_access_denied = False
-        self._unconfirmed_remote_turns: set[str] = set()
-        self._remote_terminal_confirmed = False
+        self._pending_turns: set[str] = set()
+        self._terminal_observed = False
 
     def take_exit_snapshot(self) -> SessionExitSnapshot | None:
         """转移冻结事实的所有权，重复消费返回空值。"""
@@ -217,17 +198,16 @@ class RootConversationSession:
         self._exit_snapshot_released = True
         return snapshot
 
-    def observe_remote_turn(self, cid: str, sid: str, turn_id: str, *, terminal: bool) -> None:
-        """登记远端提交后的会话续用意图，仅以正式终态确认观察对象停止。"""
+    def observe_kernel_turn(self, cid: str, sid: str, turn_id: str, *, terminal: bool) -> None:
+        """记录内核提交的会话归属，按轮次核销待确认任务。"""
         if (cid, sid) != (self.cid, self.sid):
             return
         self._state.fork_source_available = True
         if terminal:
-            self._remote_session_confirmed = True
-            self._unconfirmed_remote_turns.discard(turn_id)
-            self._remote_terminal_confirmed = True
+            self._pending_turns.discard(turn_id)
+            self._terminal_observed = True
         else:
-            self._unconfirmed_remote_turns.add(turn_id)
+            self._pending_turns.add(turn_id)
 
     def _capture_exit(
         self, disposition: typing.Literal["recoverable", "archived", "pending_delete"],
@@ -237,14 +217,14 @@ class RootConversationSession:
         cid, sid = self.cid, self.sid
         if self._exit_snapshot_released or not self.session_bound or cid is None or sid is None:
             return None
-        if disposition == "recoverable" and (not self._remote_session_confirmed or self._resume_access_denied):
+        if disposition == "recoverable" and not self._state.fork_source_available:
             return None
         return SessionExitSnapshot(
             cid=cid, sid=sid, disposition=disposition,
             record=self._context_usage.view.record,
-            remote_stop_confirmed=(
-                self._remote_terminal_confirmed and not self._unconfirmed_remote_turns
-                and not self._pending_compactions
+            execution_settled=(
+                self._terminal_observed and not self._pending_turns
+                and not self._manual_compaction_pending
             ),
             deletion_request_id=request_id,
         )
@@ -362,7 +342,7 @@ class RootConversationSession:
         request: ThreadDeletionRequest,
         snapshots: tuple[AgentSnapshot, ...],
     ) -> LocalDeletionPlan:
-        """把远端范围映射成已确认的本地身份集合。"""
+        """把线程范围映射成已确认的本地身份集合。"""
         targets: list[LocalDeletionTarget] = []
         for thread_target in request.targets:
             local_ids = {
@@ -415,18 +395,15 @@ class RootConversationSession:
         )
 
     def _activate_context_usage(self, cid: str, sid: str, *, initial: bool) -> None:
-        """切换活动投影；已有会话先进入 pending，再恢复精确缓存。"""
+        """按会话身份读取一次本地用量缓存，切换时清空旧投影。"""
         self._exit_snapshot = None
         self._exit_snapshot_released = False
-        self._remote_session_confirmed = not initial
-        self._resume_access_denied = False
-        self._unconfirmed_remote_turns.clear()
-        self._remote_terminal_confirmed = False
-        self._context_usage.activate(cid, sid, initial=initial)
-        if not initial:
-            record = self._history.load_context_usage(cid, sid)
-            if record is not None:
-                self._context_usage.apply(record)
+        self._state.fork_source_available = not initial
+        self._manual_compaction_pending = False
+        self._pending_turns.clear()
+        self._terminal_observed = False
+        record = None if initial else self._history.load_context_usage(cid, sid)
+        self._context_usage.activate(cid, sid, initial=initial, record=record)
 
     def update_title(
         self,
@@ -434,7 +411,7 @@ class RootConversationSession:
         sid: str,
         title: str,
         *,
-        source: str = "remote",
+        source: str = "kernel",
     ) -> bool:
         """应用属于当前会话的权威标题更新。"""
         current_cid = str(self._state.cid or "").strip()
@@ -477,38 +454,17 @@ class RootConversationSession:
         return metadata
 
     def record_compaction(self, event: CompactEvent) -> None:
-        """保存已观察的手动压缩身份及水位，终态确认后解除待核对状态。"""
+        """记录前台手动压缩的确认状态，内核返回前无需事件序号。"""
         if (event.cid, event.sid) != (self.cid, self.sid) or event.turn_id or event.trigger != "manual":
             return
-        if not event.item_id or event.event_seq is None:
-            return
-        scope = (event.cid, event.sid)
-        if self._compaction_scope != scope:
-            self._pending_compactions.clear()
-            self._compaction_scope = scope
-        if event.status == "started":
-            self._pending_compactions[event.item_id] = event.event_seq
-        elif event.status in {"completed", "failed"}:
-            self._pending_compactions.pop(event.item_id, None)
+        self._manual_compaction_pending = event.status in {"started", "unknown"}
 
     def record_context_usage(self, record: ContextUsageRecord) -> None:
         """先缓存当前会话的新事实，再提交展示投影。"""
         if self._context_usage.accepts(record):
-            self._remote_session_confirmed = True
+            self._state.fork_source_available = True
             self._history.save_context_usage(record)
             self._context_usage.apply(record)
-
-    def context_usage_recovery(self, cid: str, sid: str, *, pending: bool) -> None:
-        """沿既有恢复边界抑制中间画面或提交最终快照。"""
-        if pending:
-            self._context_usage.begin_replay(cid, sid)
-        else:
-            self._context_usage.finish_replay(cid, sid)
-
-    def discard_context_usage_prefix(self, cid: str, sid: str, event_seq: int) -> None:
-        """沿远端裁剪信号作废旧投影及缓存，禁止重启后恢复失效值。"""
-        self._context_usage.discard_retained_prefix(cid, sid, event_seq)
-        self._history.discard_context_usage_prefix(cid, sid, event_seq)
 
     def bind_session_runtime_close(self, callback: SessionRuntimeClose) -> None:
         """绑定当前前端 Turn owner 的永久会话封锁回调。"""
@@ -582,88 +538,6 @@ class RootConversationSession:
         )
         if self._event_session_close is not None:
             await self._event_session_close(cid, sid)
-
-    async def _restore_manual_compactions(self, cid: str, sid: str) -> None:
-        """从持久 started 证据恢复未知 Item，并只回写匹配的远端终态。"""
-        if self._compaction_recovery is None or (self.cid, self.sid) != (cid, sid):
-            return
-        if self._compaction_scope != (cid, sid):
-            self._pending_compactions.clear()
-            self._compaction_scope = (cid, sid)
-        for entry in self._history.read_transcript(sid):
-            payload = entry.payload
-            if entry.turn_id or (payload.get("cid"), payload.get("sid")) != (cid, sid):
-                continue
-            if payload.get("trigger") != "manual":
-                continue
-            item_id, seq = payload.get("item_id"), payload.get("event_seq")
-            if not isinstance(item_id, str) or not item_id or isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
-                continue
-            if entry.event == "context.compaction.started":
-                self._pending_compactions[item_id] = seq
-            elif entry.event in {"context.compacted", "context.compaction.failed"}:
-                self._pending_compactions.pop(item_id, None)
-        if not self._pending_compactions:
-            return
-        task = asyncio.create_task(self._compaction_recovery.load(
-            cid, sid, after_seq=min(self._pending_compactions.values()),
-        ))
-        self._compaction_recovery_task = task
-        lifecycle_id = self._lifecycle_id
-        try:
-            events = await task
-        except CompactionRecoveryError:
-            observe("compact.recovery.unknown", level="WARNING", cid=cid, sid=sid)
-            return
-        finally:
-            if self._compaction_recovery_task is task:
-                self._compaction_recovery_task = None
-        if lifecycle_id != self._lifecycle_id or (self.cid, self.sid) != (cid, sid):
-            return
-        transcript = self._transcript_factory(self._transcript_path_for(sid), session_id=sid)
-        transcript.open()
-        try:
-            for event in events:
-                cursor = self._pending_compactions.get(event.item_id)
-                if (
-                    cursor is None or event.event_seq is None or event.event_seq <= cursor
-                    or (event.cid, event.sid) != (cid, sid) or event.turn_id
-                    or event.trigger != "manual" or event.status not in {"completed", "failed"}
-                ):
-                    continue
-                transcript.append(
-                    "context.compacted" if event.status == "completed" else "context.compaction.failed",
-                    actor="system", payload=asdict(event),
-                )
-                self.record_compaction(event)
-        finally:
-            transcript.close()
-
-    async def restore_context_usage(self, cid: str, sid: str, *, publish: bool = True) -> None:
-        """读取完整权威快照，恢复期间隐藏缓存且不推进事件确认水位。"""
-        if (self.cid, self.sid) != (cid, sid):
-            return
-        observed_before = self._context_usage.begin_replay(cid, sid)
-        try:
-            record = (
-                await self._context_usage_recovery.load(cid, sid)
-                if self._context_usage_recovery is not None else self._history.load_context_usage(cid, sid)
-            )
-            access_denied = False
-        except ContextUsageRecoveryError as error:
-            observe("context_usage.recovery.failed", level="WARNING", cid=cid, sid=sid)
-            access_denied = True if error.access_denied else None
-            record = None
-        if (self.cid, self.sid) != (cid, sid):
-            return
-        if access_denied is not None:
-            self._resume_access_denied = access_denied
-        self._context_usage.restore(cid, sid, record, observed_before=observed_before)
-        if record is not None:
-            self._remote_session_confirmed = True
-            self._history.save_context_usage(record)
-        if publish:
-            self._context_usage.finish_replay(cid, sid)
 
     async def fresh_pref_config(
         self,
@@ -750,9 +624,6 @@ class RootConversationSession:
             self._activate_context_usage(
                 turn.cid, turn.sid, initial=turn.session_mode == "create",
             )
-            if turn.session_mode != "create":
-                await self.restore_context_usage(turn.cid, turn.sid)
-                await self._restore_manual_compactions(turn.cid, turn.sid)
         self._context_usage.mark_started()
         observe(
             "conversation.begin",
@@ -840,7 +711,7 @@ class RootConversationSession:
         self, cid: str, sid: str, *, source: str,
         workspace_change: WorkspaceChangePort | None,
     ) -> dict[str, str] | None:
-        """把当前运行绑定到一组已存在的远端会话标识。"""
+        """把当前运行绑定到一组已存在的本地会话标识。"""
         if not valid_session_ids(cid, sid):
             observe(
                 "conversation.bind.skipped",
@@ -856,10 +727,8 @@ class RootConversationSession:
         if self._state.cid == cid and self._state.sid == sid and workspace_change is None:
             if not self._state.fork_source_available:
                 self._activate_context_usage(cid, sid, initial=False)
-                await self.restore_context_usage(cid, sid)
             self._state.session_bound = True
             self._state.fork_source_available = True
-            await self._restore_manual_compactions(cid, sid)
             metadata = self._state.snapshot()
             self._history.touch(
                 metadata,
@@ -869,7 +738,8 @@ class RootConversationSession:
             observe("conversation.reused", cid=cid, sid=sid, source=source)
             return metadata
 
-        assistant_reply = _last_copyable_assistant_reply(self._history.read_transcript(sid))
+        history = self._history.read_transcript(sid)
+        assistant_reply = _last_copyable_assistant_reply(history)
         await self._end(reason="switch")
         if workspace_change is not None:
             workspace_change.commit()
@@ -882,22 +752,25 @@ class RootConversationSession:
         self._lifecycle_id += 1
         self._assistant_reply_snapshot = assistant_reply
         self._activate_context_usage(cid, sid, initial=False)
+        for entry in history:
+            if entry.session_id != sid or not entry.turn_id:
+                continue
+            if entry.event in {"turn.started", "turn.reconciliation_required"}:
+                self._pending_turns.add(entry.turn_id)
+            elif entry.event in {"turn.completed", "turn.failed", "turn.interrupted"}:
+                self._pending_turns.discard(entry.turn_id)
+                self._terminal_observed = True
         metadata = self._state.snapshot()
         self._history.touch(
             metadata,
             workspace=self.workspace_root,
             source=source,
         )
-        await self.restore_context_usage(cid, sid)
-        await self._restore_manual_compactions(cid, sid)
         observe("conversation.bound", cid=cid, sid=sid, source=source)
         return metadata
 
     async def end(self, *, reason: SessionEndReason) -> None:
         """等待删除或身份切换收束后结束当前生命周期。"""
-        recovery = self._compaction_recovery_task
-        if recovery is not None:
-            recovery.cancel()
         async with self._session_mutation_lock:
             await self._end(reason=reason)
 
@@ -918,7 +791,7 @@ class RootConversationSession:
                     candidate = replace(
                         candidate, disposition="deleted" if deletion.complete else "pending_delete",
                         deletion_request_id=None if deletion.complete else deletion.plan.request_id,
-                        remote_stop_confirmed=deletion.complete or self.session_retired,
+                        execution_settled=deletion.complete or self.session_retired,
                     )
             else:
                 candidate = candidate or self._capture_exit("archived" if reason == "archive" else "recoverable")
@@ -930,12 +803,7 @@ class RootConversationSession:
         self._exit_snapshot = None
         if reason == "error":
             self._exit_snapshot_released = True
-        recovery = self._compaction_recovery_task
-        if recovery is not None:
-            recovery.cancel()
-            await asyncio.gather(recovery, return_exceptions=True)
-        self._pending_compactions.clear()
-        self._compaction_scope = None
+        self._manual_compaction_pending = False
         if reason != "archive":
             self._context_usage.close(clear_listeners=reason == "exit")
         cid = str(self._state.cid or "").strip()
@@ -1027,7 +895,7 @@ class RootConversationSession:
                 if candidate is not None:
                     self._exit_snapshot = replace(
                         candidate, disposition="deleted", deletion_request_id=None,
-                        remote_stop_confirmed=True,
+                        execution_settled=True,
                     )
                 self._deleted_identity = (plan.root.cid, plan.root.sid)
             return SessionDeletionResult("deleted", request_id=request_id, threads_deleted=True)
@@ -1042,7 +910,7 @@ class RootConversationSession:
     async def _complete_deletion(
         self, plan: LocalDeletionPlan, *, snapshots: tuple[AgentSnapshot, ...] | None = None,
     ) -> SessionDeletionResult:
-        """远端确认后收束原目标资源，再幂等清理；失败保留完整意图。"""
+        """内核确认后收束目标资源并幂等清理，失败保留完整意图。"""
         store = self._session_deletion_store
         if store is None:
             raise RuntimeError("session deletion store is required")
@@ -1053,7 +921,7 @@ class RootConversationSession:
             if candidate is not None:
                 self._exit_snapshot = replace(
                     candidate, disposition="pending_delete", deletion_request_id=plan.request_id,
-                    remote_stop_confirmed=True,
+                    execution_settled=True,
                 )
             self._deleted_identity = (cid, sid)
         try:
@@ -1068,11 +936,7 @@ class RootConversationSession:
                 latest = self._context_usage.view.record
                 if latest is not None and self._exit_snapshot is not None:
                     self._exit_snapshot = replace(self._exit_snapshot, record=latest)
-                recovery = self._compaction_recovery_task
-                if recovery is not None:
-                    recovery.cancel()
-                    await asyncio.gather(recovery, return_exceptions=True)
-                self._pending_compactions.clear()
+                self._manual_compaction_pending = False
                 self._context_usage.close()
                 path = self._transcript_path_for(sid)
                 await self._finish_end(

@@ -167,6 +167,7 @@ class NativeOutput:
     input_event: TurnInputEventHandler | None = None
     compactions: dict[str, bool] = field(default_factory=dict)
     compaction_seq: int = 0
+    submission_result: RunResult | None = None
     tool_starts: set[str] = field(default_factory=set)
     tool_results: set[str] = field(default_factory=set)
 
@@ -376,6 +377,7 @@ class NativeKernel:
         hooks = TurnHookEvents(prepared.hook_scope)
         activity = TurnActivityProjector(output.context, output.activity)
         continuation = None
+        sink = NativeOutput(output, transcript, ResponseIdentity(ctx.turn_id, 1, 1, 1), {}, {}, activity, set())
         transcript.open()
         try:
             await output.open()
@@ -385,7 +387,6 @@ class NativeKernel:
                 workdir=ctx.cwd, permissions=ctx.permissions, turn_id=ctx.turn_id,
             ))
             record_turn_started(transcript, execution)
-            sink = NativeOutput(output, transcript, ResponseIdentity(ctx.turn_id, 1, 1, 1), {}, {}, activity, set())
             sink.input_event = child_input or prepared.callbacks.input_event
             try:
                 decision = await hooks.begin(execution.message)
@@ -433,7 +434,8 @@ class NativeKernel:
             raise
         finally:
             try:
-                record_turn_finished(transcript, status=result.status, usage=result.usage, error=result.error)
+                settled = sink.submission_result or result
+                record_turn_finished(transcript, status=settled.status, usage=settled.usage, error=settled.error)
                 if prepared.callbacks.stream_end:
                     prepared.callbacks.stream_end("settled" if result.ok else "cancelled" if result.status == "interrupted" else "fatal")
                 await activity.turn_terminal(normalize_turn_terminal_status(result.status))
@@ -503,11 +505,31 @@ class NativeKernel:
         key = execution.context.turn_id
         token = ("turn", tid, key)
         inputs = _inputs(execution)
-        if receipts.claim(token, {"threadId": tid, "input": inputs}) is not None:
-            return await sink.finish(await client.reconcile_turn(tid, key))
+        previous = receipts.claim(token, {"threadId": tid, "input": inputs})
+        ctx = execution.context
+        state = ctx.session_state
+        sink.submission_result = RunResult(status="reconciliation_required", error="内核执行结果待确认")
+        if state is not None:
+            state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=False)
+        try:
+            if previous is not None:
+                sink.submission_result = await sink.finish(await client.reconcile_turn(tid, key))
+            else:
+                sink.submission_result = await self._start(client, tid, receipts, execution, sink, inputs)
+            return sink.submission_result
+        finally:
+            if state is not None and sink.submission_result is not None and sink.submission_result.status in {"completed", "failed", "interrupted"}:
+                state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=True)
+
+    async def _start(
+        self, client: AsyncAgentRuntimeClient, tid: str, receipts: ReceiptStore,
+        execution: TurnExecution, sink: NativeOutput, inputs: list[Payload],
+    ) -> RunResult:
+        """启动首次提交，绑定活动轮次控制并在取消时核验内核结果。"""
+        key = execution.context.turn_id
         started = await client.turn_start(tid, inputs)
         turn_id = started.turn.id
-        receipts.record(token, "accepted", turn_id, {"turnId": turn_id})
+        receipts.record(("turn", tid, key), "accepted", turn_id, {"turnId": turn_id})
         from agent_runtime import AgentRuntimeError
 
         accepted: dict[str, bool | None] = {}
@@ -540,8 +562,10 @@ class NativeKernel:
                 sink.input_event(MarkerEvent(type="turn.started", cid=scope[0], sid=scope[1], turn_id=key))
             return await sink.stream(client, turn_id)
         except asyncio.CancelledError:
-            with contextlib.suppress(AgentRuntimeError, OSError):
-                await client.turn_interrupt(tid, turn_id)
+            with contextlib.suppress(AgentRuntimeError, OSError, TimeoutError):
+                async with asyncio.timeout(3):
+                    await client.turn_interrupt(tid, turn_id)
+                    sink.submission_result = await sink.finish(await client.reconcile_turn(tid, key))
             raise
         finally:
             if self.sessions is not None and self.sessions.controls.get(scope) is steer:

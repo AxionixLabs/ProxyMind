@@ -47,14 +47,6 @@ from tests.pty.tui_scenario import (
 )
 
 
-class EmptyRecovery:
-    """隔离用例没有远端用量与压缩事件，不产生额外 HTTP 请求。"""
-
-    async def load(self, *_args, **_kwargs):
-        """返回未配置远端恢复事件的状态。"""
-        return None
-
-
 class EmptyHooks:
     """隔离目录没有配置 Hook，仍通过生产生命周期网关执行收束。"""
 
@@ -127,10 +119,6 @@ async def run(directory: Path, mode: str) -> int:
         """返回隔离场景的固定模型标签。"""
         return {"primary": {"model": "isolated-test"}}
 
-    class UsageRecovery:
-        async def load(self, cid, sid):
-            return backend.history.load_context_usage(cid, sid)
-
     async def shutdown(sid: str) -> tuple[AgentSnapshot, ...]:
         """读取已完成的真实子代理图；不存在活动子任务可供终止。"""
         graph = backend.graphs.load(sid)
@@ -138,7 +126,7 @@ async def run(directory: Path, mode: str) -> int:
 
     hooks = EmptyHooks()
     session = RootConversationSession(
-        history, context_usage_recovery=UsageRecovery(), compaction_recovery=EmptyRecovery(),
+        history,
         workspace=lambda: str(directory), permissions=lambda: preset_permissions("auto"),
         preference_config=lambda: {"primary": {"model": "isolated-test"}}, fresh_preferences=preferences,
         permission_grants=None, approval_ledger=None, output_record_path="",
@@ -153,9 +141,9 @@ async def run(directory: Path, mode: str) -> int:
     )
     if mode not in {"recovery", "empty"}:
         await session.bind(plan.root.cid, plan.root.sid)
-        session.observe_remote_turn(plan.root.cid, plan.root.sid, "turn_" + plan.root.sid, terminal=True)
+        session.observe_kernel_turn(plan.root.cid, plan.root.sid, "turn_" + plan.root.sid, terminal=True)
         if mode in {"unconfirmed", "streaming", "tool", "retry", "stream_command"}:
-            session.observe_remote_turn(plan.root.cid, plan.root.sid, "turn_pending", terminal=False)
+            session.observe_kernel_turn(plan.root.cid, plan.root.sid, "turn_pending", terminal=False)
     application = open_turn_application(directory / "runtime.db")
 
     async def retire(cid: str, sid: str) -> None:
