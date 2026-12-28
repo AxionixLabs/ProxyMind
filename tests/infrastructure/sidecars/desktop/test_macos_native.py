@@ -242,7 +242,7 @@ async def test_macos_real_bundle_download_install_and_launch(macos_executable: P
                     "updated_at": "2026-11-06", "url": "https://downloads.test/native.zip"},
     })
     client = httpx.AsyncClient
-    with (patch("infrastructure.sidecars.desktop.install.fetch_manifest", new_callable=AsyncMock, return_value=manifest) as fetch,
+    with (patch("infrastructure.update.installer.fetch_manifest", new_callable=AsyncMock, return_value=manifest) as fetch,
           patch("infrastructure.update.runtime.httpx.AsyncClient", side_effect=lambda **kwargs: client(
               transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body)), **kwargs))):
         installed = await DesktopRuntimeInstaller(tmp_path, platform="darwin").ensure()
