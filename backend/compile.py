@@ -27,13 +27,13 @@ def build_command(platform: str, output: Path) -> list[str]:
             f"--product-version={const.APP_VERSION}",
             "--windows-icon-from-ico=schematic/resources/icons/service_windows_icn.ico",
             "--show-memory",
-            "--assume-yes-for-downloads",
         ]
     else:
         raise ValueError(f"Unsupported build platform: {platform}")
 
     return [
         sys.executable, "-m", "nuitka",
+        "--assume-yes-for-downloads",
         *options,
         f"--output-filename={const.APP_NAME}",
         f"--output-folder-name={const.APP_NAME}",

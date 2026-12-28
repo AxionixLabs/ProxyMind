@@ -14,6 +14,7 @@ from unittest.mock import (
 import pytest
 
 import runtime_release as release
+import runtime_storage as storage
 from infrastructure.errors import AppError
 from metadata import const
 from runtime_storage import (
@@ -139,6 +140,7 @@ def test_archive_upload_readback_and_conditional_activation(tool, remote):
 
 def test_second_upload_failure_keeps_both_stable_versions(tool):
     bucket = Mock()
+    bucket.revision.return_value = None
     bucket.ensure_archive.side_effect = [None, OSError("upload failed")]
     other = release.Target("cua", "darwin", "0.1.0")
     create_macos_release(other.folder)
@@ -204,9 +206,71 @@ def test_signed_archive_bytes_preserved():
     with patch.object(release.subprocess, "run"):
         artifact = release.validate(target, target.folder)
     bucket = Mock()
+    bucket.revision.return_value = "current"
     publish([(target, artifact)], bucket)
     assert bucket.ensure_archive.call_args.args[1].read_bytes() == body
     assert "not notarized" in json.loads(bucket.activate.call_args.args[2])["notes"]
+
+
+@pytest.mark.parametrize("failure", [None, "incomplete", "swapped", "missing", "conflict", "malformed"])
+def test_only_complete_matrix_activates(failure):
+    results = {}
+    bucket = Mock()
+    bucket.revision.return_value = "old"
+    for station in release.PLATFORMS:
+        items = [
+            storage.Staged(
+                service=target.name, station=station, version=target.version, revision="old",
+                size=123, hash="c" * 64, notarized=False if station == "darwin" and target.name == "cua" else None,
+            )
+            for target in storage.native_targets(station)
+        ]
+        if failure == "incomplete" and station == "win32":
+            items.pop()
+        results[station] = storage.STAGED.dump_json(items).decode()
+    if failure == "swapped":
+        results["win32"] = results["darwin"]
+    if failure == "malformed":
+        results["win32"] = "[{}]"
+    if failure in ("missing", "conflict"):
+        bucket.revision.side_effect = ["old"] * 6 + ([None] if failure == "missing" else ["old", "new"])
+    if failure:
+        with pytest.raises(ValueError):
+            storage.activate_matrix(results, bucket)
+        bucket.activate.assert_not_called()
+    else:
+        storage.activate_matrix(results, bucket)
+        keys = set()
+        for call in bucket.activate.call_args_list:
+            key, revision, document = call.args
+            assert revision == "old"
+            manifest = json.loads(document)
+            assert manifest["hash"] == "c" * 64
+            assert key == f"runtimes/{manifest['service']}/{release.PLATFORMS[manifest['station']]}/stable.json"
+            keys.add(key)
+        assert len(keys) == 4
+
+
+def test_stage_emits_metadata_without_switching_manifests(tool, tmp_path):
+    target, artifact = tool
+    output = tmp_path / "output"
+    bucket = Mock()
+    bucket.revision.return_value = None
+    with (
+        patch.object(sys, "argv", ["runtime_storage", "stage"]),
+        patch.object(storage, "os", environ={"GITHUB_OUTPUT": str(output)}),
+        patch.object(storage, "sys", platform=target.station),
+        patch.object(storage, "ReleaseBucket", return_value=bucket),
+        patch.object(storage, "native_targets", return_value=(target,)),
+    ):
+        storage.main()
+    bucket.activate.assert_not_called()
+    bucket.ensure_archive.assert_called_once()
+    platform, data = output.read_text().strip().split("=", 1)
+    assert platform == target.station
+    item, = storage.STAGED.validate_json(data)
+    assert item.hash == artifact.hash
+    assert "files" not in json.loads(data)[0]
 
 
 @pytest.mark.parametrize("invalid", ["archive_size", "archive_hash", "file_hash", "inventory", "traversal", "symlink",

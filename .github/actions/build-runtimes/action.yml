@@ -1,0 +1,25 @@
+name: Build native runtimes
+description: Verify downloaded tools, build both packages and validate their archives locally
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+      if: runner.os == 'Windows'
+      with:
+        global-json-file: sidecars/cua_windows/global.json
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: .cache/runtime-tools
+        key: runtime-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/dependencies.py') }}
+    - name: Install project dependencies
+      shell: bash
+      run: python -m pip install -r requirements.txt
+    - name: Test packaging and publication without credentials
+      shell: bash
+      run: python -m pytest -q tests/distribution/test_runtime*.py backend/tests
+    - name: Prepare and execute pinned native tools
+      shell: bash
+      run: python -m backend.dependencies
+    - name: Build and verify both runtime archives
+      shell: bash
+      run: python build.py runtimes

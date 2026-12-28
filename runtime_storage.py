@@ -3,10 +3,12 @@
 
 """独立发布进程使用的对象存储适配器。"""
 
+import argparse
 import hashlib
 import json
 import os
 import re
+import sys
 import typing
 from contextlib import closing
 from datetime import (
@@ -15,11 +17,21 @@ from datetime import (
 )
 from pathlib import Path
 
+from pydantic import (
+    Field,
+    TypeAdapter,
+)
+
+from backend.utilities import const as service
 from metadata import const
 from runtime_release import (
+    CUA_VERSION,
+    PLATFORMS,
     Artifact,
+    Member,
     SignedDesktopArtifact,
     Target,
+    validate,
 )
 
 
@@ -106,29 +118,100 @@ class ReleaseBucket:
         )
 
 
-def publish(releases: list[tuple[Target, Artifact]], storage: Storage | None = None) -> None:
-    """整批归档验证成功后，逐个按组件和平台切换清单。"""
-    bucket = storage if storage is not None else ReleaseBucket(os.environ)
-    pending: list[tuple[str, str | None, bytes]] = []
+class Staged(Member):
+    """跨任务只传递已读回归档的摘要和清单修订号，存储路径由当前源码决定。"""
+
+    service: str
+    station: str
+    version: str
+    size: int = Field(gt=0, le=2 * 1024**3)
+    revision: str | None
+    notarized: bool | None
+
+
+STAGED = TypeAdapter(list[Staged])
+
+
+def stage(releases: list[tuple[Target, Artifact]], bucket: Storage) -> list[Staged]:
+    """写入并读回全部不可变对象，保留切换清单所需的原始修订号。"""
+    pending: list[Staged] = []
     for target, artifact in releases:
         prefix = f"runtimes/{target.name}/{target.platform}"
-        key = f"{prefix}/stable.json"
-        revision = bucket.revision(key)
+        revision = bucket.revision(f"{prefix}/stable.json")
         archive = f"{prefix}/{target.version}/{artifact.hash}.zip"
         bucket.ensure_archive(archive, target.folder / artifact.filename, artifact)
+        pending.append(Staged(
+            service=target.name, station=target.station, version=target.version, revision=revision,
+            size=artifact.size, hash=artifact.hash,
+            notarized=artifact.notarized if isinstance(artifact, SignedDesktopArtifact) else None,
+        ))
+    return pending
+
+
+def activate(pending: list[Staged], bucket: Storage) -> None:
+    """用每份清单的原修订号做条件写入。"""
+    for item in pending:
+        target = Target(item.service, item.station, item.version)
+        key = f"runtimes/{target.name}/{target.platform}/stable.json"
         notes = "On-demand desktop runtime" if target.name == "cua" else "On-demand tool runtime"
-        if isinstance(artifact, SignedDesktopArtifact):
-            notes += " (notarized)" if artifact.notarized else " (ad-hoc, not notarized)"
+        if item.notarized is not None:
+            notes += " (notarized)" if item.notarized else " (ad-hoc, not notarized)"
         document = json.dumps({
-            "host": const.SERVICE_NAME, "service": target.name, "station": target.station, "arch": artifact.arch,
-            "version": target.version, "size": artifact.size, "hash": artifact.hash,
+            "host": const.SERVICE_NAME, "service": target.name, "station": target.station,
+            "arch": target.platform.split("-")[1], "version": target.version, "size": item.size, "hash": item.hash,
             "published_at": datetime.now(timezone.utc).isoformat(), "notes": notes,
         }, separators=(",", ":")).encode()
-        pending.append((key, revision, document))
-    for key, revision, document in pending:
-        bucket.activate(key, revision, document)
+        bucket.activate(key, item.revision, document)
         print(f"Published {key}", flush=True)
 
 
+def publish(releases: list[tuple[Target, Artifact]], storage: Storage | None = None) -> None:
+    """本地发布在同一进程完成归档验证和清单切换。"""
+    bucket = storage if storage is not None else ReleaseBucket(os.environ)
+    activate(stage(releases, bucket), bucket)
+
+
+def native_targets(station: str) -> tuple[Target, Target]:
+    """限定自动发布只能选择当前提交声明的两个组件版本。"""
+    return Target(service.APP_NAME, station, service.APP_VERSION), Target("cua", station, CUA_VERSION)
+
+
+def activate_matrix(results: typing.Mapping[str, str], bucket: Storage) -> None:
+    """先核对双端任务结果和所有远端修订号，再逐份切换稳定版本。"""
+    pending: list[Staged] = []
+    for station in PLATFORMS:
+        items = STAGED.validate_json(results[station])
+        targets = native_targets(station)
+        if tuple(Target(item.service, item.station, item.version) for item in items) != targets:
+            raise ValueError(f"Incomplete or unexpected runtime batch: {station}")
+        for target, item in zip(targets, items, strict=True):
+            signed = target.station == "darwin" and target.name == "cua"
+            if signed != (item.notarized is not None):
+                raise ValueError("Inconsistent desktop signing status")
+            prefix = f"runtimes/{target.name}/{target.platform}"
+            if bucket.revision(f"{prefix}/{target.version}/{item.hash}.zip") is None:
+                raise ValueError(f"Missing staged archive: {prefix}")
+            if bucket.revision(f"{prefix}/stable.json") != item.revision:
+                raise ValueError(f"Concurrent release: {prefix}")
+        pending.extend(items)
+    activate(pending, bucket)
+
+
+def main() -> None:
+    """原生任务仅暂存归档，汇总任务在双端全部成功后才能发布。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("stage", "activate"))
+    args = parser.parse_args()
+    bucket = ReleaseBucket(os.environ)
+    if args.operation == "stage":
+        output = Path(os.environ["GITHUB_OUTPUT"])
+        releases = [(target, validate(target, target.folder)) for target in native_targets(sys.platform)]
+        data = STAGED.dump_json(stage(releases, bucket)).decode("utf-8")
+        with output.open("a", encoding="utf-8") as stream:
+            stream.write(f"{sys.platform}={data}\n")
+    else:
+        activate_matrix({key: os.environ[f"STAGED_{key.upper()}"] for key in PLATFORMS}, bucket)
+
+
 if __name__ == '__main__':
-    pass
+    main()
