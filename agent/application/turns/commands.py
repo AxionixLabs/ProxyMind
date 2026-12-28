@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from agent.domain import RecoveryAction
 from agent.ports.conversation import LocalSessionsPort
 from agent.ports import (
-    ProtocolCommandClient,
-    ProtocolCommandError,
     RecoveryResolution,
     RunFact,
     RunPersistence,
@@ -28,7 +26,6 @@ from agent.protocol import (
 )
 from agent.protocol.json_value import (
     ThawedJsonValue,
-    thaw_object,
 )
 from .projections import (
     RunResultProjection,
@@ -48,22 +45,12 @@ class SubmitTurnResult(typing.Generic[ResultValue]):
 
 
 @dataclass(frozen=True, slots=True)
-class RemoteTurnRecovery:
-    """描述必须通过原 Turn attach/replay 完成的本地 Run 恢复项。"""
-
-    snapshot: RunSnapshot
-    request: RemoteStreamRequest
-    replay_target_seq: int
-
-
-@dataclass(frozen=True, slots=True)
 class SessionRecoveryResult:
     """描述一次 Session 恢复探测后仍待处理和可恢复编辑的命令。"""
 
     pending: tuple[RunSnapshot, ...]
     restore_commands: tuple[RunCommand, ...]
     resolved_run_ids: tuple[str, ...]
-    observe_turns: tuple[RemoteTurnRecovery, ...] = ()
     redispatch_reviews: tuple[SubmitReviewCommand, ...] = ()
 
 
@@ -161,10 +148,14 @@ class TurnApplication(typing.Generic[ResultValue]):
         if not snapshots or self._persistence is None:
             return SessionRecoveryResult(snapshots, (), ())
         restored: list[RunCommand] = []
+        queued_reviews: list[SubmitReviewCommand] = []
         resolved: list[str] = []
         for snapshot in snapshots:
             command = snapshot.command
             if snapshot.recovery_action is RecoveryAction.REDISPATCH:
+                if isinstance(command, SubmitReviewCommand):
+                    queued_reviews.append(command)
+                    continue
                 await self.resolve_recovery(
                     command.run_id, request_id=f"local_queued_{command.run_id}",
                     resolution="not_executed", error="未提交到本地执行内核",
@@ -173,6 +164,11 @@ class TurnApplication(typing.Generic[ResultValue]):
             else:
                 binding = remote_turn_binding(command)
                 if binding is None:
+                    await self.resolve_recovery(
+                        command.run_id, request_id=f"local_unbound_{command.run_id}",
+                        resolution="failed", error="历史任务缺少会话坐标，已停止且不会重放",
+                    )
+                    resolved.append(command.run_id)
                     continue
                 status = await sessions.status(binding.cid, binding.sid, binding.turn_id)
                 if status not in ("completed", "failed", "interrupted", "cancelled"):
@@ -184,184 +180,7 @@ class TurnApplication(typing.Generic[ResultValue]):
                     error="" if status == "completed" else status,
                 )
             resolved.append(command.run_id)
-        return SessionRecoveryResult(await self.recover_session(session_id), tuple(restored), tuple(resolved))
-
-    async def reconcile_remote_session(
-        self,
-        session_id: str,
-        protocol_client: ProtocolCommandClient,
-    ) -> SessionRecoveryResult:
-        """使用远端权威终态解除门禁，并交回确定未执行的排队输入。"""
-        recoveries = await self.recover_session(session_id)
-        if not recoveries:
-            return SessionRecoveryResult((), (), ())
-        if self._persistence is None:
-            return SessionRecoveryResult(recoveries, (), ())
-
-        restore_commands: list[RunCommand] = []
-        resolved_run_ids: list[str] = []
-        observe_turns: list[RemoteTurnRecovery] = []
-        redispatch_reviews: list[SubmitReviewCommand] = []
-        for snapshot in recoveries:
-            if snapshot.recovery_action is RecoveryAction.REDISPATCH:
-                if isinstance(snapshot.command, SubmitReviewCommand):
-                    redispatch_reviews.append(snapshot.command)
-                    continue
-                await self.resolve_recovery(
-                    snapshot.command.run_id,
-                    request_id=(
-                        f"recover_not_executed_{snapshot.command.run_id}"
-                    ),
-                    resolution="not_executed",
-                    error="queued run was not executed",
-                )
-                restore_commands.append(snapshot.command)
-                resolved_run_ids.append(snapshot.command.run_id)
-                continue
-
-            frozen = await self._persistence.load_remote_request(
-                snapshot.command.run_id
-            )
-            binding = remote_turn_binding(snapshot.command)
-            if frozen is None and binding is None:
-                await self.resolve_recovery(
-                    snapshot.command.run_id,
-                    request_id=(
-                        f"recover_unbound_{snapshot.command.run_id}"
-                    ),
-                    resolution="failed",
-                    error="remote turn identity is unavailable",
-                )
-                resolved_run_ids.append(snapshot.command.run_id)
-                continue
-            cid = frozen.request.cid if frozen is not None else binding.cid
-            sid = frozen.request.sid if frozen is not None else binding.sid
-            turn_id = (
-                frozen.request.turn_id
-                if frozen is not None
-                else binding.turn_id
-            )
-            try:
-                status = await protocol_client.get_turn_status(
-                    cid=cid,
-                    sid=sid,
-                    turn_id=turn_id,
-                )
-            except ProtocolCommandError as error:
-                if error.status_code != 404:
-                    continue
-                if frozen is not None and frozen.revision > 1:
-                    await self.resolve_recovery(
-                        snapshot.command.run_id,
-                        request_id=(
-                            f"recover_continuation_missing_"
-                            f"{snapshot.command.run_id}"
-                        ),
-                        resolution="failed",
-                        error="remote continuation was not created",
-                    )
-                    resolved_run_ids.append(snapshot.command.run_id)
-                    continue
-                if isinstance(snapshot.command, SubmitReviewCommand):
-                    await self._runtime.requeue_recovery(
-                        snapshot,
-                        authority="remote_turn_status_404",
-                    )
-                    redispatch_reviews.append(snapshot.command)
-                    continue
-                await self.resolve_recovery(
-                    snapshot.command.run_id,
-                    request_id=(
-                        f"recover_not_executed_{snapshot.command.run_id}"
-                    ),
-                    resolution="not_executed",
-                    error="remote turn does not exist",
-                )
-                restore_commands.append(snapshot.command)
-                resolved_run_ids.append(snapshot.command.run_id)
-                continue
-            if frozen is not None:
-                observe_turns.append(RemoteTurnRecovery(
-                    snapshot=snapshot,
-                    request=frozen.request,
-                    replay_target_seq=status.last_event_seq,
-                ))
-                continue
-            terminal = status.terminal
-            if terminal is None:
-                continue
-
-            result_payload: dict[str, ThawedJsonValue] = {
-                "type": "turn.completed",
-                "turn_id": terminal.turn_id,
-                "status": terminal.status,
-                "error": terminal.error,
-                "error_details": (
-                    thaw_object(terminal.error_details, field_name="terminal error_details")
-                    if terminal.error_details is not None else None
-                ),
-                "last_event_seq": terminal.last_event_seq,
-                "completed_at": terminal.completed_at,
-                "duration_ms": terminal.duration_ms,
-            }
-            resolution: RecoveryResolution = (
-                "committed" if terminal.status == "completed" else "failed"
-            )
-            await self.resolve_recovery(
-                snapshot.command.run_id,
-                request_id=(
-                    "recover_remote_"
-                    f"{snapshot.command.run_id}_{terminal.last_event_seq}"
-                ),
-                resolution=resolution,
-                result_payload=result_payload,
-                error=(
-                    terminal.error or ""
-                    if resolution == "committed"
-                    else terminal.error
-                    or f"remote turn completed with status {terminal.status}"
-                ),
-            )
-            resolved_run_ids.append(snapshot.command.run_id)
-
-        pending = await self.recover_session(session_id)
-        return SessionRecoveryResult(
-            pending=pending,
-            restore_commands=tuple(restore_commands),
-            resolved_run_ids=tuple(resolved_run_ids),
-            observe_turns=tuple(observe_turns),
-            redispatch_reviews=tuple(redispatch_reviews),
-        )
-
-    async def resolve_observed_recovery(
-        self,
-        recovery: RemoteTurnRecovery,
-        result: ResultValue,
-    ) -> RunRecoveryResolutionRecord:
-        """以 attach 已消费的权威终态解除对应本地 Run 门禁。"""
-        status = str(result.status or "").strip()
-        if status not in {"completed", "failed", "interrupted", "cancelled"}:
-            raise ValueError("observed recovery result is not terminal")
-        result_payload = result.to_dict()
-        if not isinstance(result_payload, dict):
-            raise TypeError("observed recovery result payload must be an object")
-        resolution: RecoveryResolution = (
-            "committed" if status == "completed" else "failed"
-        )
-        error_value = result_payload.get("error")
-        error = str(error_value or "").strip()
-        if resolution == "failed" and not error:
-            error = f"remote turn completed with status {status}"
-        return await self.resolve_recovery(
-            recovery.snapshot.command.run_id,
-            request_id=(
-                f"recover_observed_{recovery.snapshot.command.run_id}_"
-                f"{recovery.request.turn_id}"
-            ),
-            resolution=resolution,
-            result_payload=result_payload,
-            error=error,
-        )
+        return SessionRecoveryResult(await self.recover_session(session_id), tuple(restored), tuple(resolved), tuple(queued_reviews))
 
     async def events(
         self,

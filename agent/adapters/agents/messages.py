@@ -33,3 +33,7 @@ class SteeringMessageDelivery:
         return AgentMessageReceipt(
             status="accepted", turn_id=context.turn_id, client_message_id=value.client_message_id,
         )
+
+
+if __name__ == '__main__':
+    pass

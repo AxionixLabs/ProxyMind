@@ -512,7 +512,7 @@ def test_subagent_turn_adapter_receives_output_factory() -> None:
         PROJECT_ROOT / LEGACY_APP / "runtime" / "turns" / "subagent_adapter.py"
     )
     target_path = (
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "subagent_stream.py"
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py"
     )
     assert not legacy_path.is_file(), "legacy subagent turn adapter remains"
     tree = ast.parse(target_path.read_text(encoding="utf-8-sig"), filename=str(target_path))
@@ -528,19 +528,15 @@ def test_subagent_turn_adapter_receives_output_factory() -> None:
         node
         for node in tree.body
         if isinstance(node, ast.ClassDef)
-        and node.name == "ProtocolSubagentStream"
+        and node.name == "NativeKernel"
     )
-    init_method = next(
-        node
+    fields = {
+        node.target.id: ast.unparse(node.annotation)
         for node in execution_class.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name == "__init__"
-    )
-    init_arguments = {
-        argument.arg
-        for argument in (*init_method.args.args, *init_method.args.kwonlyargs)
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
     }
-    assert "session_factory" in init_arguments
+    assert fields["child_output"] == "OutputSessionFactory | None"
+    assert "sessions" in fields
 
 
 def test_tool_progress_policy_and_dispatch_have_single_owners() -> None:

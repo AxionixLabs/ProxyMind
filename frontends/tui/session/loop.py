@@ -10,11 +10,9 @@ from agent.adapters.turns.review import ReviewCommandExecutor
 from agent.application.config.session_identity import derive_local_session_id
 from agent.application.services import TurnApplicationFactory
 from agent.ports.conversation import (
-    LocalSessionHost,
     LocalSessionsPort,
 )
 from agent.application.turns.commands import (
-    RemoteTurnRecovery,
     SessionRecoveryResult,
     TurnApplication,
 )
@@ -29,10 +27,6 @@ from agent.application.turns.reviews import (
 from agent.application.views.builders.review import build_review_failed_view
 from agent.ports import (
     AttachmentStatePort,
-    ProtocolCommandClient,
-    ProtocolCommandError,
-    ReviewCapability,
-    ReviewObservationCapability,
     RunRecoveryRequired,
 )
 from agent.ports.presentation import (
@@ -49,9 +43,6 @@ from infrastructure.config.runtime_paths import agent_runtime_db_path
 from infrastructure.services.turn_environment import capture_active_turn_environment
 from protocol.client.fork import ResubmittablePrompt
 from protocol.schema.identifiers import short_uid
-from protocol.schema.stream_events import StreamEvent
-from protocol.schema.stream_events import TurnCompletedEvent
-from protocol.schema.turn_inputs import TurnInput
 from .barriers import TuiForegroundTasks
 from .dispatch import (
     DispatchAction,
@@ -111,21 +102,6 @@ class _TurnExecutionOutcome:
     retryable: bool = True
 
 
-@dataclass(slots=True)
-class _ObservedTurnAuthority:
-    """仅以服务端权威终态事件记录既有 Turn 已完成结算。"""
-
-    control: TuiTurnInputControl
-    terminal_received: bool = False
-
-    def handle_event(self, event: StreamEvent) -> TurnInput | None:
-        """转发输入事件，并记录唯一公开终态。"""
-        result = self.control.handle_event(event)
-        if isinstance(event, TurnCompletedEvent):
-            self.terminal_received = True
-        return result
-
-
 def _restore_recovery_commands(
     host: "TuiApplicationHost",
     runtime: TuiRuntime,
@@ -167,11 +143,10 @@ async def _await_durable_session_recovery(
     state: TuiSessionState,
     application: ApplicationSink,
     turn_application: TurnApplication["RunResult"],
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
     *,
     session_id: str,
     dispatcher: TuiCommandDispatcher | None = None,
-    review_capability: ReviewCapability | None = None,
     review_turn_runner: TuiReviewTurnRunner | None = None,
 ) -> bool:
     """以有限自动探测等待 Durable Turn，并响应提交或退出意图。"""
@@ -192,57 +167,11 @@ async def _await_durable_session_recovery(
                     return False
                 state.recovery_retryable = True
                 submit_draft = action == "submit"
-            if isinstance(host, LocalSessionHost):
-                recovery = await turn_application.reconcile_local_session(session_id, host.local_sessions)
-            else:
-                recovery = await turn_application.reconcile_remote_session(session_id, protocol_client)
+            recovery = await turn_application.reconcile_local_session(session_id, protocol_client)
             _restore_recovery_commands(host, runtime, state, recovery)
-            if recovery.observe_turns:
-                observations_settled = True
-                for observed in recovery.observe_turns:
-                    try:
-                        outcome = await _execute_tui_recovered_turn(
-                            host,
-                            runtime,
-                            state,
-                            turn_application,
-                            protocol_client,
-                            observed,
-                            dispatcher=dispatcher,
-                            review_turn_runner=review_turn_runner,
-                        )
-                    except (
-                        LookupError,
-                        OSError,
-                        ProtocolCommandError,
-                        RuntimeError,
-                        TypeError,
-                        ValueError,
-                    ) as error:
-                        if isinstance(error, ProtocolCommandError) and not error.retryable:
-                            retry_delays = iter(())
-                        if not notice_shown:
-                            runtime.queue_background_block(failure_text_block(
-                                "Previous turn replay is required before the "
-                                "next turn: "
-                                f"{str(error).strip() or type(error).__name__}",
-                            ))
-                            notice_shown = True
-                        observations_settled = False
-                        break
-                    if outcome.exit_requested:
-                        return False
-                    if not outcome.settled:
-                        if not outcome.retryable:
-                            retry_delays = iter(())
-                        observations_settled = False
-                        break
-                if observations_settled:
-                    continue
             if recovery.redispatch_reviews:
                 redispatch_available = (
-                    review_capability is not None
-                    and review_turn_runner is not None
+                    review_turn_runner is not None
                 )
                 redispatch_settled = redispatch_available
                 if not redispatch_available and not notice_shown:
@@ -341,98 +270,6 @@ def _pending_attachment_snapshot(
     )
 
 
-async def _execute_tui_recovered_turn(
-    host: "TuiApplicationHost",
-    runtime: TuiRuntime,
-    state: TuiSessionState,
-    turn_application: TurnApplication["RunResult"],
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
-    recovery: RemoteTurnRecovery,
-    *,
-    dispatcher: TuiCommandDispatcher | None,
-    review_turn_runner: TuiReviewTurnRunner | None = None,
-) -> _TurnExecutionOutcome:
-    """以前台生命周期从头重放进程中断前已提交的远端 Turn。"""
-    application = host.frontend.application
-    request = recovery.request
-    runtime.set_turn_start_pending(True)
-    application.emit(ApplicationView(type="tui.gap"))
-    host.workspace_runtime.coding.reset_patch_diff()
-    turn_input_control = TuiTurnInputControl(
-        host,
-        runtime,
-        state,
-        cid=request.cid,
-        sid=request.sid,
-        turn_id=request.turn_id,
-        protocol_client=protocol_client,
-        allow_steer=not isinstance(request, ReviewStreamRequest),
-    )
-    terminal_authority = _ObservedTurnAuthority(turn_input_control)
-    callbacks = TurnObservationCallbacks(
-        input_context=turn_input_control.activate,
-        input_event=terminal_authority.handle_event,
-        stream_end=turn_input_control.handle_stream_end,
-    )
-    settled = False
-    retryable = True
-    try:
-        if isinstance(request, ReviewStreamRequest):
-            if not isinstance(protocol_client, ReviewObservationCapability):
-                raise RuntimeError(
-                    "Review observation capability is unavailable."
-                )
-            if review_turn_runner is None:
-                raise RuntimeError("TUI Review turn runner is unavailable.")
-            observed_turn = review_turn_runner(
-                await state.refresh_preferences(host, ttl_sec=0.0),
-                request=request,
-                environment_snapshot=(
-                    recovery.snapshot.command.environment_snapshot_value()
-                    if isinstance(
-                        recovery.snapshot.command,
-                        SubmitReviewCommand,
-                    )
-                    else None
-                ),
-                hint=review_request_hint(request),
-                callbacks=callbacks,
-                replay_target_seq=recovery.replay_target_seq,
-            )
-        else:
-            observed_turn = host.observe_recovered_turn(
-                recovery,
-                callbacks=callbacks,
-            )
-        result = await execute_tui_model_turn(
-            application,
-            runtime,
-            observed_turn,
-            turn_input_control=turn_input_control,
-            stream_command_handler=(
-                dispatcher.handle_stream_command
-                if dispatcher is not None
-                else None
-            ),
-            show_interrupt_notice=(
-                lambda: not host.lifecycle.stop_event.is_set()
-            ),
-        )
-        settled = terminal_authority.terminal_received and result is not None
-        if result is not None:
-            retryable = result.error_details.get("retryable") is not False
-        if settled:
-            await turn_application.resolve_observed_recovery(recovery, result)
-    finally:
-        runtime.set_turn_start_pending(False)
-
-    return _TurnExecutionOutcome(
-        settled=settled,
-        exit_requested=_apply_turn_exit_request(host, runtime),
-        retryable=retryable,
-    )
-
-
 def _apply_turn_exit_request(
     host: "TuiApplicationHost",
     runtime: TuiRuntime,
@@ -451,14 +288,13 @@ def _apply_turn_exit_request(
 async def run_tui_loop(
     host: "TuiApplicationHost",
     *,
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
     turn_runner: TuiRootTurnRunner | None = None,
     conversation_compactor: ConversationCompactor | None = None,
     initial_prompt: str | None = None,
     initial_images: tuple[str, ...] = (),
     initial_model: str | None = None,
     turn_application_factory: TurnApplicationFactory | None = None,
-    review_capability: ReviewCapability | None = None,
     review_turn_runner: TuiReviewTurnRunner | None = None,
 ) -> None:
     """运行 TUI 会话，并统一关闭其主动 Turn application。"""
@@ -493,12 +329,6 @@ async def run_tui_loop(
             turn_runner=turn_runner,
             conversation_compactor=conversation_compactor,
             protocol_client=protocol_client,
-            review_capability=(
-                protocol_client
-                if review_capability is None
-                and isinstance(protocol_client, ReviewCapability)
-                else review_capability
-            ),
             review_turn_runner=review_turn_runner,
             local_session_id=(
                 None
@@ -519,8 +349,7 @@ async def _run_tui_loop(
     turn_application: TurnApplication["RunResult"],
     turn_runner: TuiRootTurnRunner,
     conversation_compactor: ConversationCompactor | None,
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
-    review_capability: ReviewCapability | None,
+    protocol_client: LocalSessionsPort,
     review_turn_runner: TuiReviewTurnRunner | None,
     local_session_id: str | None,
     initial_prompt: str | None,
@@ -586,7 +415,6 @@ async def _run_tui_loop(
                         recovery_session,
                     ),
                     dispatcher=dispatcher,
-                    review_capability=review_capability,
                     review_turn_runner=review_turn_runner,
                 )
             except TuiInterruptRequested:
@@ -686,13 +514,6 @@ async def _run_tui_loop(
             continue
         if action is DispatchAction.REVIEW_TURN:
             runtime.cancel_command_layout()
-            if review_capability is None and not isinstance(host, LocalSessionHost):
-                dispatcher.take_prepared_review()
-                application.emit(build_review_failed_view(
-                    "Review capability is unavailable.",
-                ))
-                runtime.set_turn_start_pending(False)
-                continue
             if review_turn_runner is None:
                 dispatcher.take_prepared_review()
                 application.emit(build_review_failed_view(
@@ -810,16 +631,6 @@ async def _run_tui_loop(
                 prompt_extras=command.extras_value(),
                 on_prompt_prepared=bind_prompt_attachments,
                 turn_input_control=turn_input_control,
-                on_model_request_frozen=(
-                    (
-                        lambda request: turn_application.record_remote_request(
-                            command,
-                            request,
-                        )
-                    )
-                    if local_session_id is None
-                    else None
-                ),
             )
 
         submitted = await execute_tui_model_turn(
@@ -849,7 +660,7 @@ async def _execute_tui_review_turn(
     state: TuiSessionState,
     dispatcher: TuiCommandDispatcher,
     turn_application: TurnApplication["RunResult"],
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
     review_turn_runner: TuiReviewTurnRunner,
     *,
     local_session_id: str | None,
@@ -908,7 +719,7 @@ async def _execute_tui_review_command(
     runtime: TuiRuntime,
     state: TuiSessionState,
     turn_application: TurnApplication["RunResult"],
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
     command: SubmitReviewCommand,
     *,
     hint: str,
@@ -956,7 +767,6 @@ async def _execute_tui_review_command(
 
         executor = ReviewCommandExecutor(
             execute_review,
-            request_recorder=turn_application,
         )
         result = await execute_tui_model_turn(
             application,
@@ -1039,7 +849,7 @@ async def _handle_transcript_backtrack(
     foreground_tasks: TuiForegroundTasks,
     request: TranscriptBacktrackRequest,
     *,
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
 ) -> None:
     """通过前台屏障执行历史分支并恢复选中的输入。"""
     runtime.replace_input_text(request.prompt)

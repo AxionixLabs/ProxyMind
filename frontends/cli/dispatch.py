@@ -17,7 +17,6 @@ from agent.ports.conversation import (
 )
 from agent.ports import (
     ProcessLifecyclePort,
-    ProtocolCommandClient,
     RootConversationPort,
 )
 from agent.protocol import SubmitTurnCommand
@@ -134,7 +133,7 @@ async def run_selected_command(
     host: CliCommandHost,
     command: RuntimeCommand,
     *,
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
     turn_runner: RootTurnRunner | None = None,
     environment_snapshot_provider: EnvironmentSnapshotProvider | None = None,
     turn_application_factory: TurnApplicationFactory | None = None,
@@ -236,9 +235,6 @@ async def run_selected_command(
                     host,
                 ),
                 include_empty_attachments=True,
-                request_recorder=(
-                    turn_application if durable_runtime else None
-                ),
             )
 
             try:
@@ -319,7 +315,7 @@ async def _run_agent_listener_session(
     turn_runner: RootTurnRunner | None,
     turn_application_factory: TurnApplicationFactory | None,
     conversation_compactor: ConversationCompactor | None,
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
 ) -> None:
     """在普通 TUI 生命周期内运行临时远端请求监听器。"""
     host.subscription.start()
@@ -344,7 +340,7 @@ async def _run_tui_session(
     turn_runner: RootTurnRunner | None,
     turn_application_factory: TurnApplicationFactory | None,
     conversation_compactor: ConversationCompactor | None,
-    protocol_client: LocalSessionsPort | ProtocolCommandClient,
+    protocol_client: LocalSessionsPort,
 ) -> None:
     """使用现有 TUI 生命周期运行一个交互会话。"""
     from frontends.tui.session.loop import run_tui_loop

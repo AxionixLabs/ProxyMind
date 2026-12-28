@@ -17,10 +17,8 @@ from agent.application.tools.execution import (
 from agent.application.turns.context import ToolInvocation
 from agent.application.views.contracts import PresentationSink
 from agent.application.views.tool_execution import (
-    ToolEnhancementPresenter,
     show_tool_progress,
 )
-from agent.domain.tool_policy import is_approval_only_tool
 from agent.ports import McpSessionPort
 from infrastructure.mcp.nested_tool_results import nested_tool_output
 from infrastructure.mcp.tool_invocation import execute_tool
@@ -29,7 +27,6 @@ from infrastructure.mcp.tool_results import (
     normalize_tool_fields,
     serialize_call_tool_result,
 )
-from infrastructure.services.tool_result_enhancement import enhance_tool_result
 from observability import (
     observe,
     observe_exception,
@@ -236,19 +233,7 @@ async def run_tool_step(
 
         normalized = normalize_call_tool_result(result)
 
-        if is_approval_only_tool(name):
-            fields = normalized.fields
-        else:
-            fields = await enhance_tool_result(
-                pref_config=pref_config,
-                name=name,
-                result_fields=normalized.fields,
-                ok=ok,
-                reporter=ToolEnhancementPresenter(
-                    presentation,
-                    tool_name=name,
-                )
-            )
+        fields = normalized.fields
         if isinstance(fields.get("ok"), bool):
             ok = bool(fields["ok"])
         normalized = normalize_tool_fields(

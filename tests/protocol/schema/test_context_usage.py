@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from agent.adapters.protocol.context_usage import context_usage_record
-from agent.adapters.protocol.items import CanonicalItemReducer
 from agent.application.views.context_usage import context_remaining_percent
 from protocol.schema.context_usage import CONTEXT_USAGE_FIELDS
 from protocol.schema.stream_events import (
@@ -22,7 +21,7 @@ def payload(fixtures_root: Path):
     ).read_text(encoding="utf-8"))["event"]
 
 
-def test_context_usage_is_immutable_and_does_not_create_an_item(payload) -> None:
+def test_context_usage_is_immutable(payload) -> None:
     event = parse_stream_event(payload)
     assert isinstance(event, ContextUsageUpdatedEvent)
     payload["context_usage"]["last_token_usage"]["total_tokens"] = 0
@@ -31,9 +30,6 @@ def test_context_usage_is_immutable_and_does_not_create_an_item(payload) -> None
         event.snapshot.model_context_window = 1
     with pytest.raises(FrozenInstanceError):
         event.snapshot.last_token_usage.total_tokens = 1
-    reducer = CanonicalItemReducer(cid=event.cid, sid=event.sid, turn_id=event.turn_id)
-    assert reducer.apply(event) is None
-    assert reducer.canonical_items == ()
     record = context_usage_record(event)
     assert record.total_token_usage.total_tokens == 250_000
     assert context_remaining_percent(record) == 91

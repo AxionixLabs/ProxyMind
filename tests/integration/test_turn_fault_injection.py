@@ -1,6 +1,7 @@
 """使用有状态 Fake Server 验证跨协议、输入控制与 TUI 的故障窗口。"""
 
 import asyncio
+from unittest.mock import AsyncMock
 from types import SimpleNamespace
 
 import pytest
@@ -530,20 +531,18 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
         "turn-1",
     ]
 
-    pending = await application.reconcile_remote_session(
-        session_id,
-        server,
-    )
+    sessions = AsyncMock()
+    sessions.status.return_value = None
+    pending = await application.reconcile_local_session(session_id, sessions)
     assert [snapshot.command.run_id for snapshot in pending.pending] == [
         "run-first",
     ]
     assert dispatched == []
 
     server.settle("interrupted", last_event_seq=18)
-    settled = await application.reconcile_remote_session(
-        session_id,
-        server,
-    )
+    await server.get_turn_status(cid=server.cid, sid=server.sid, turn_id="turn-1")
+    sessions.status.return_value = "interrupted"
+    settled = await application.reconcile_local_session(session_id, sessions)
     assert settled.pending == ()
 
     await application.submit(second, complete_remote)

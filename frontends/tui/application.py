@@ -9,8 +9,6 @@ from collections.abc import (
 from pathlib import Path
 
 from agent.application.agents.views import AgentSnapshot
-from agent.application.turns.commands import RemoteTurnRecovery
-from agent.application.turns.observation import TurnObservationCallbacks
 from agent.application.turns.run_result import RunResult
 from agent.domain.policies import PermissionSettings
 from agent.domain.tool_policy import ToolFilterMode
@@ -24,7 +22,6 @@ from agent.ports import (
     RootConversationPort,
     SubscriptionRuntime,
     TurnForegroundLifecyclePort,
-    TurnObservationCapability,
     WorkspaceRuntime,
 )
 from agent.ports.mcp_runtime import (
@@ -286,21 +283,11 @@ class TuiApplicationHost(ResumeApplicationHost, typing.Protocol):
     activity: FrontendActivityPort
     attach: AttachmentStatePort
     conversation: RootConversationPort
-    turn_observer: TurnObservationCapability
     execution: TuiExecutionResourcesPort
     frontend: Frontend
     history_workspace: str
     lifecycle: ProcessLifecyclePort
     turn_foreground_lifecycle: TurnForegroundLifecyclePort
-
-    async def observe_recovered_turn(
-        self,
-        recovery: RemoteTurnRecovery,
-        *,
-        callbacks: TurnObservationCallbacks,
-    ) -> RunResult:
-        """从头重放进程中断前已提交的远端 Turn。"""
-        ...
 
     def configuration_service_url(self) -> str:
         """返回进程内配置服务地址。"""

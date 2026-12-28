@@ -17,9 +17,6 @@ from agent.application.approvals.local_policy import (
     local_exec_policy_requirement,
 )
 from agent.domain.policies import preset_permissions
-from agent.adapters.protocol.approval_events import approval_report_kwargs
-
-
 def _profile(path: str = "D:/workspace/out") -> dict[str, object]:
     return {
         "network": {"enabled": True},
@@ -144,32 +141,6 @@ def test_session_grant_is_available_to_later_turns_but_not_other_session() -> No
         cwd="D:/workspace",
         permissions=_profile(),
     ) is False
-
-
-def test_permission_approval_report_contains_only_grant_fields() -> None:
-    approval = {
-        "kind": "request_permissions",
-        "permissions": _profile(),
-    }
-    fields = approval_report_kwargs(
-        approval,
-        decision="grantForTurnWithStrictAutoReview",
-        source="user",
-        turn_id="turn-1",
-    )
-    assert fields["scope"] == "turn"
-    assert fields["permissions"] == _profile()
-    assert fields["strict_auto_review"] is True
-
-    declined = approval_report_kwargs(
-        approval,
-        decision="decline",
-        source="user",
-        turn_id="turn-1",
-    )
-    assert "scope" not in declined
-    assert "permissions" not in declined
-    assert "strict_auto_review" not in declined
 
 
 @pytest.mark.anyio

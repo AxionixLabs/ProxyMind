@@ -4,7 +4,6 @@
 import typing
 
 from agent.application.turns.run_result import RunResult
-from agent.ports import RemoteTurnRequestRecorder
 from agent.protocol import (
     ReviewStreamRequest,
     RunCommand,
@@ -30,32 +29,23 @@ class _ReviewTurnOperation(typing.Protocol):
 
 
 class ReviewCommandExecutor:
-    """在远端操作前持久化完整 Review 请求。"""
+    """在本地操作前持久化完整 Review 请求。"""
 
     def __init__(
         self,
         operation: _ReviewTurnOperation,
-        *,
-        request_recorder: RemoteTurnRequestRecorder,
     ) -> None:
-        """绑定 Review 操作和不可省略的远端请求账本。"""
+        """绑定只读审查操作，复用宿主命令持久化。"""
         if not callable(operation):
             raise TypeError("review turn operation must be callable")
-        if not isinstance(request_recorder, RemoteTurnRequestRecorder):
-            raise TypeError("review request recorder is required")
         self._operation = operation
-        self._request_recorder = request_recorder
 
     async def __call__(self, command: RunCommand) -> RunResult:
-        """保存冻结事实后执行一次 Review 远端操作。"""
+        """保存冻结事实后执行一次 Review 本地操作。"""
         if not isinstance(command, SubmitReviewCommand):
             raise TypeError(
                 "review command executor requires SubmitReviewCommand"
             )
-        await self._request_recorder.record_remote_request(
-            command,
-            command.request,
-        )
         return await self._operation(
             command.request,
             command.environment_snapshot_value(),

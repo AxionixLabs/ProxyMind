@@ -423,10 +423,6 @@ def test_tool_execution_projection_has_application_ownership() -> None:
     infrastructure_paths = (
         PROJECT_ROOT / "infrastructure" / "mcp" / "tool_execution.py",
         PROJECT_ROOT / "infrastructure" / "mcp" / "tool_invocation.py",
-        PROJECT_ROOT
-        / "infrastructure"
-        / "services"
-        / "tool_result_enhancement.py",
     )
     assert all(path.is_file() for path in infrastructure_paths)
     infrastructure_violations = _forbidden_module_imports(
@@ -595,16 +591,14 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
     assert not any((legacy_root / name).is_file() for name in legacy_names)
 
     adapter_paths = (
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "model_events.py",
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "approval_events.py",
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "tool_events.py",
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "tool_results.py",
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native_callbacks.py",
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native_sessions.py",
         PROJECT_ROOT / "agent" / "adapters" / "protocol" / "turn_setup.py",
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "model_request.py",
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "turn_interrupts.py",
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "turn_stream.py",
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py",
     )
     assert all(path.is_file() for path in adapter_paths)
+    for name in ("turn_stream", "client", "review_stream", "subagent_stream", "tool_events"):
+        assert not (adapter_paths[0].parent / f"{name}.py").exists()
     turn_stream_path = adapter_paths[-1]
     assert len(turn_stream_path.read_text(encoding="utf-8-sig").splitlines()) <= 800
     adapter_violations = _forbidden_imports(
@@ -1053,7 +1047,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
         protocol_argument = function.args.kwonlyargs[protocol_index]
         assert function.args.kw_defaults[protocol_index] is None
         assert protocol_argument.annotation is not None
-        assert ast.unparse(protocol_argument.annotation) == "LocalSessionsPort | ProtocolCommandClient"
+        assert ast.unparse(protocol_argument.annotation) == "LocalSessionsPort"
 
     dispatcher_path = (
         PROJECT_ROOT / "frontends" / "tui" / "session" / "dispatch.py"

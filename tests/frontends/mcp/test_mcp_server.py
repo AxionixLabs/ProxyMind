@@ -364,8 +364,7 @@ async def test_mcp_server_runtime_executes_isolated_call(tmp_path) -> None:
     turn_id = turn_runner.await_args.kwargs["turn_id"]
     assert isinstance(turn_id, str) and len(turn_id) == 12
     call_kwargs = dict(turn_runner.await_args.kwargs)
-    request_frozen = call_kwargs.pop("on_model_request_frozen")
-    assert callable(request_frozen)
+    assert "on_model_request_frozen" not in call_kwargs
     assert turn_runner.await_args.args == (host,)
     assert call_kwargs == {
         "message": "inspect",
@@ -500,8 +499,7 @@ async def test_mcp_server_runtime_uses_default_permissions(tmp_path) -> None:
     turn_id = turn_runner.await_args.kwargs["turn_id"]
     assert isinstance(turn_id, str) and len(turn_id) == 12
     call_kwargs = dict(turn_runner.await_args.kwargs)
-    request_frozen = call_kwargs.pop("on_model_request_frozen")
-    assert callable(request_frozen)
+    assert "on_model_request_frozen" not in call_kwargs
     assert turn_runner.await_args.args == (host,)
     assert call_kwargs == {
         "message": "inspect",

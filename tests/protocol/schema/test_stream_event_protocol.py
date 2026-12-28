@@ -23,9 +23,6 @@ from protocol.schema.stream_events import (
     UnknownStreamEvent,
     parse_stream_event as _parse_stream_event,
 )
-from agent.adapters.protocol.tool_events import ToolCallBatchBuffer
-
-
 def parse_stream_event(payload):
     """为协议单测补齐当前 wire envelope。"""
     current = dict(payload)
@@ -947,82 +944,6 @@ def test_approval_review_rejects_invalid_state_payloads() -> None:
     completed["item_status"] = "failed"
     with pytest.raises(ValueError, match="does not match event lifecycle"):
         _parse_stream_event(completed)
-
-
-def test_tool_call_batch_buffer_ignores_completed_batch_replay() -> None:
-    start = _parse_stream_event({
-        "type": "tool.calls.start",
-        "proto": "runtime.v1",
-        "cid": "conversation-1",
-        "sid": "session-1",
-        "turn_id": "turn-1",
-        "event_seq": 1,
-        "presentation_epoch": 1,
-        "batch_id": "batch-replay",
-        "call_ids": ["call-1"],
-        "count": 1,
-        "ready": True,
-    })
-    call = _parse_stream_event({
-        "type": "tool.call",
-        "proto": "runtime.v1",
-        "cid": "conversation-1",
-        "sid": "session-1",
-        "turn_id": "turn-1",
-        "event_seq": 2,
-        "presentation_epoch": 1,
-        "call_id": "call-1",
-        "name": "test_tool",
-        "arguments": {},
-        "item_id": "call-1",
-        "item_kind": "tool_call",
-        "item_status": "waiting_result",
-    })
-    done = _parse_stream_event({
-        "type": "tool.calls.done",
-        "proto": "runtime.v1",
-        "cid": "conversation-1",
-        "sid": "session-1",
-        "turn_id": "turn-1",
-        "event_seq": 3,
-        "presentation_epoch": 1,
-        "batch_id": "batch-replay",
-        "call_ids": ["call-1"],
-        "count": 1,
-    })
-
-    buffer = ToolCallBatchBuffer()
-    buffer.begin(start)
-    assert buffer.accept(call) == ()
-    assert buffer.complete(done) == (call,)
-    assert buffer.active is False
-
-    buffer.begin(start)
-    assert buffer.active is True
-    assert buffer.accept(call) == ()
-    assert buffer.complete(done) == ()
-    assert buffer.active is False
-
-
-def test_tool_call_batch_buffer_rejects_call_outside_batch() -> None:
-    call = _parse_stream_event({
-        "type": "tool.call",
-        "proto": "runtime.v1",
-        "cid": "conversation-1",
-        "sid": "session-1",
-        "turn_id": "turn-1",
-        "event_seq": 1,
-        "presentation_epoch": 1,
-        "call_id": "call-1",
-        "name": "test_tool",
-        "arguments": {},
-        "item_id": "call-1",
-        "item_kind": "tool_call",
-        "item_status": "waiting_result",
-    })
-
-    with pytest.raises(ValueError, match="without tool.calls.start"):
-        ToolCallBatchBuffer().accept(call)
 
 
 def test_tool_approval_allows_missing_optional_reason() -> None:

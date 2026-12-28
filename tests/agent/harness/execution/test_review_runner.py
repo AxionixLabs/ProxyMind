@@ -9,16 +9,11 @@ from unittest.mock import (
 import pytest
 
 import main as application_composition
-from agent.adapters.protocol.review_events import ReviewEventProjector
-from agent.adapters.protocol.turn_source import ObservingReviewTurnStreamSource
-from agent.adapters.protocol.turn_source import SubmittingReviewTurnStreamSource
 from agent.application.turns.reviews import (
     create_review_command,
     review_wire_tools,
 )
 from agent.application.turns.run_result import RunResult
-from agent.harness.execution import review_runner as review_turns
-from agent.harness.sessions.conversation import ConversationTurn
 from agent.ports.presentation import (
     ApplicationSink,
     ApplicationView,
@@ -76,49 +71,6 @@ class _Lifecycle:
         await awaitable
 
 
-class _ReportHandle:
-    """提供 execute_turn 所需的报告租约。"""
-
-    def __init__(self) -> None:
-        self.report = SimpleNamespace()
-        self.released: list[bool] = []
-
-    async def release(self, *, interrupted: bool = False) -> None:
-        self.released.append(interrupted)
-
-
-class _ExecutionRuntime:
-    """提供可控 MCP 工具目录和报告生命周期。"""
-
-    def __init__(self, tools: list[dict]) -> None:
-        self.tools = tools
-        self.handle = _ReportHandle()
-        self.event_reporting = SimpleNamespace(
-            acquire=AsyncMock(return_value=self.handle),
-        )
-
-    async def with_mcp_session(self, pref_config, callback):
-        _ = pref_config
-        return await callback(SimpleNamespace(), list(self.tools))
-
-    def tool_profile_for_turn(self):
-        raise AssertionError("Review mode must be explicit")
-
-    @staticmethod
-    async def await_cleanup(awaitable):
-        return await awaitable
-
-
-class _ReviewProtocolClient:
-    """满足 Review 提交和观察能力的最小协议客户端。"""
-
-    async def review(self, request, **_kwargs):
-        raise AssertionError(f"stream_turn owns Review submission: {request}")
-
-    def observe_review(self, request, **_kwargs):
-        raise AssertionError(f"stream_turn owns Review observation: {request}")
-
-
 def _catalog() -> list[dict]:
     return [
         {
@@ -153,148 +105,6 @@ def _command(session_mode="existing"):
         environment_snapshot={"PATH": "D:/tools"},
         tools=tools,
     )
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("session_mode", ["create", "existing"])
-async def test_review_runner_uses_standard_harness_and_foreground_lifecycle(
-    monkeypatch,
-    session_mode,
-) -> None:
-    """证明 Review 生产入口复用标准 MCP、前台和 stream_turn 生命周期。"""
-    command = _command(session_mode)
-    lifecycle = _Lifecycle(_ApplicationSink())
-    runtime = _ExecutionRuntime(_catalog())
-    session = SimpleNamespace(
-        workspace_root="D:/workspace",
-        permission_grants=None,
-        approval_ledger=None,
-        output_record_path="D:/logs/output.log",
-        snapshot=Mock(return_value={"cid": CID, "sid": SID}),
-        begin_turn=AsyncMock(return_value=ConversationTurn(
-            cid=CID,
-            sid=SID,
-            turn_index=1,
-            session_started=False,
-            start_reason="",
-        )),
-        transcript_path_for_session=(
-            lambda _sid: "D:/sessions/session.jsonl"
-        ),
-    )
-    captured = {}
-
-    async def stream_turn(*_args, **kwargs):
-        lifecycle.actions.append("stream")
-        captured.update(kwargs)
-        return RunResult(status="completed", assistant_text="No findings.")
-
-    monkeypatch.setattr(review_turns, "stream_turn", stream_turn)
-    protocol_client = _ReviewProtocolClient()
-
-    result = await review_turns.run_review_turn(
-        session,
-        {"primary": {"model": "test-model"}},
-        command.request,
-        command.environment_snapshot_value(),
-        hint="current changes",
-        review_capability=protocol_client,
-        review_observer=protocol_client,
-        protocol_client=protocol_client,
-        effect_journal_factory=Mock(),
-        tool_execution=SimpleNamespace(),
-        execution_runtime=runtime,
-        lifecycle=lifecycle,
-    )
-
-    assert result.status == "completed"
-    session.begin_turn.assert_awaited_once_with(
-        cid=CID,
-        sid=SID,
-        title="Review current changes",
-        source="review",
-    )
-    execution = captured["turn_execution"]
-    assert execution.context.session_mode == session_mode
-    assert execution.context.permissions.sandbox_mode == "read-only"
-    assert execution.context.permissions.approval_policy == "never"
-    assert execution.hook_scope.has_matching("UserPromptSubmit") is False
-    assert isinstance(captured["turn_source"], SubmittingReviewTurnStreamSource)
-    assert isinstance(captured["event_projection"], ReviewEventProjector)
-    assert {tool["name"] for tool in captured["tools"]} == {
-        "exec_command",
-        "write_stdin",
-    }
-    assert captured["exec_env"] == {"PATH": "D:/tools"}
-    assert lifecycle.actions == [
-        "begin",
-        "start_animation",
-        "stream",
-        "worked",
-        "stop_animation",
-        "end",
-    ]
-    assert runtime.handle.released == [False]
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("session_mode", ["create", "existing"])
-async def test_review_recovery_rebuilds_only_the_frozen_tool_set(
-    monkeypatch,
-    session_mode,
-) -> None:
-    """证明冷恢复忽略新增工具并只 attach 冻结的只读能力。"""
-    command = _command(session_mode)
-    lifecycle = _Lifecycle(_ApplicationSink())
-    runtime = _ExecutionRuntime(_catalog())
-    session = SimpleNamespace(
-        workspace_root="D:/workspace",
-        permission_grants=None,
-        approval_ledger=None,
-        output_record_path="D:/logs/output.log",
-        snapshot=Mock(return_value={"cid": CID, "sid": SID}),
-        begin_turn=AsyncMock(),
-        transcript_path_for_session=(
-            lambda _sid: "D:/sessions/session.jsonl"
-        ),
-    )
-    captured = {}
-
-    async def stream_turn(*_args, **kwargs):
-        captured.update(kwargs)
-        return RunResult(status="completed", assistant_text="No findings.")
-
-    monkeypatch.setattr(review_turns, "stream_turn", stream_turn)
-    protocol_client = _ReviewProtocolClient()
-
-    result = await review_turns.run_review_turn(
-        session,
-        {"primary": {"model": "test-model"}},
-        command.request,
-        command.environment_snapshot_value(),
-        hint="current changes",
-        review_capability=protocol_client,
-        review_observer=protocol_client,
-        protocol_client=protocol_client,
-        effect_journal_factory=Mock(),
-        tool_execution=SimpleNamespace(),
-        execution_runtime=runtime,
-        lifecycle=lifecycle,
-        replay_target_seq=7,
-    )
-
-    assert result.status == "completed"
-    session.begin_turn.assert_not_awaited()
-    assert captured["turn_execution"].context.session_mode == session_mode
-    assert isinstance(
-        captured["turn_source"],
-        ObservingReviewTurnStreamSource,
-    )
-    assert captured["turn_source"].historical_replay_target_seq == 7
-    assert {tool["name"] for tool in captured["tools"]} == {
-        "exec_command",
-        "write_stdin",
-    }
 
 
 @pytest.mark.anyio

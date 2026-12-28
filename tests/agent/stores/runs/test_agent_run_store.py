@@ -603,7 +603,7 @@ async def test_recovery_read_failure_keeps_persisted_queue_closed(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("status", ["interrupted", "failed"])
-async def test_remote_terminal_clears_persisted_and_cached_recovery_gate(
+async def test_local_terminal_clears_persisted_and_cached_recovery_gate(
     tmp_path: Path,
     status: typing.Literal["interrupted", "failed"],
 ) -> None:
@@ -625,36 +625,12 @@ async def test_remote_terminal_clears_persisted_and_cached_recovery_gate(
 
     with pytest.raises(RunRecoveryRequired):
         await application.submit(blocked, execute)
+    sessions = AsyncMock()
+    sessions.status.return_value = status
 
-    protocol_client = AsyncMock()
-    details = {
-        "type": "billing_error", "source": "provider", "provider_code": "Arrearage",
-        "status_code": 400, "retryable": False,
-    } if status == "failed" else None
-    protocol_client.get_turn_status.return_value = TurnStatusSnapshot(
-        cid="cid_test",
-        sid="sid_test",
-        turn_id="turn_remote",
-        run_id="run_remote",
-        status=status,
-        terminal=TurnCompletedSnapshot(
-            turn_id="turn_remote",
-            status=status,
-            error="Limited" if details else None,
-            error_details=details,
-            last_event_seq=8,
-            completed_at=2.0,
-        ),
-        attempt=1,
-        version=3,
-        last_event_seq=8,
-        created_at=1.0,
-        updated_at=2.0,
-    )
-
-    recovery = await application.reconcile_remote_session(
+    recovery = await application.reconcile_local_session(
         command.session_id,
-        protocol_client,
+        sessions,
     )
     completed = await application.submit(blocked, execute)
     await application.close()
@@ -665,204 +641,8 @@ async def test_remote_terminal_clears_persisted_and_cached_recovery_gate(
     assert completed.projection.status == "completed"
     facts = await store.load_facts(command.run_id, kind="recovery_resolution")
     assert len(facts) == 1
-    assert facts[0].payload["result_payload"]["error_details"] == details
-    protocol_client.get_turn_status.assert_awaited_once_with(
-        cid="cid_test",
-        sid="sid_test",
-        turn_id="turn_remote",
-    )
-
-
-@pytest.mark.anyio
-async def test_frozen_remote_turn_requires_attach_before_recovery_gate_opens(
-    tmp_path: Path,
-) -> None:
-    """确保终态 status 不能绕过原 Turn replay 直接解除本地门禁。"""
-    db_path = tmp_path / "runtime.db"
-    store = SQLiteRunStore(db_path)
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_remote",
-        },
-    })
-    await _append_started(store, command)
-    await store.save_remote_request(command, _model_request())
-    application = open_turn_application(db_path)
-    protocol_client = AsyncMock()
-    protocol_client.get_turn_status.return_value = TurnStatusSnapshot(
-        cid="cid_test",
-        sid="sid_test",
-        turn_id="turn_remote",
-        run_id="run_remote",
-        status="completed",
-        terminal=TurnCompletedSnapshot(
-            turn_id="turn_remote",
-            status="completed",
-            error=None,
-            last_event_seq=12,
-            completed_at=2.0,
-        ),
-        attempt=1,
-        version=3,
-        last_event_seq=12,
-        created_at=1.0,
-        updated_at=2.0,
-    )
-
-    recovery = await application.reconcile_remote_session(
-        command.session_id,
-        protocol_client,
-    )
-
-    assert len(recovery.pending) == 1
-    assert recovery.resolved_run_ids == ()
-    assert len(recovery.observe_turns) == 1
-    observed = recovery.observe_turns[0]
-    assert observed.snapshot.command == command
-    assert observed.request == _model_request()
-    assert observed.replay_target_seq == 12
-
-    await application.resolve_observed_recovery(observed, _Result())
-    assert await application.recover_session(command.session_id) == ()
-    await application.close()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("remote_status", "last_event_seq"),
-    (
-        pytest.param("running", 7, id="interrupting"),
-        pytest.param("finalizing", 11, id="finalizing"),
-    ),
-)
-async def test_nonterminal_remote_phase_requires_attach_after_restart(
-    tmp_path: Path,
-    remote_status: str,
-    last_event_seq: int,
-) -> None:
-    """确保中断结算和最终化期间重启仍从权威水位 attach。"""
-    db_path = tmp_path / f"{remote_status}.db"
-    store = SQLiteRunStore(db_path)
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_remote",
-        },
-    })
-    await _append_started(store, command)
-    await store.save_remote_request(command, _model_request())
-    application = open_turn_application(db_path)
-    protocol_client = AsyncMock()
-    protocol_client.get_turn_status.return_value = TurnStatusSnapshot(
-        cid="cid_test",
-        sid="sid_test",
-        turn_id="turn_remote",
-        run_id="run_remote",
-        status=remote_status,
-        terminal=None,
-        attempt=1,
-        version=3,
-        last_event_seq=last_event_seq,
-        created_at=1.0,
-        updated_at=2.0,
-    )
-
-    recovery = await application.reconcile_remote_session(
-        command.session_id,
-        protocol_client,
-    )
-    pending = await application.recover_session(command.session_id)
-    await application.close()
-
-    assert len(recovery.observe_turns) == 1
-    assert recovery.observe_turns[0].snapshot.command == command
-    assert recovery.observe_turns[0].request == _model_request()
-    assert recovery.observe_turns[0].replay_target_seq == last_event_seq
-    assert recovery.resolved_run_ids == ()
-    assert len(pending) == 1
-    assert pending[0].status.value == "running"
-
-
-@pytest.mark.anyio
-async def test_missing_remote_turn_restores_input_and_clears_recovery_gate(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    store = SQLiteRunStore(db_path)
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_missing",
-        },
-    })
-    await _append_started(store, command)
-    await store.save_remote_request(
-        command,
-        _model_request(turn_id="turn_missing"),
-    )
-    application = open_turn_application(db_path)
-    protocol_client = AsyncMock()
-    protocol_client.get_turn_status.side_effect = ProtocolCommandError(
-        "turn_status_request_failed",
-        "turn status request failed",
-        details={"status_code": 404},
-    )
-
-    recovery = await application.reconcile_remote_session(
-        command.session_id,
-        protocol_client,
-    )
-    remaining = await application.recover_session(command.session_id)
-    await application.close()
-
-    assert recovery.pending == ()
-    assert recovery.restore_commands == (command,)
-    assert recovery.resolved_run_ids == (command.run_id,)
-    assert remaining == ()
-
-
-@pytest.mark.anyio
-async def test_missing_continuation_fails_without_redispatching_original_input(
-    tmp_path: Path,
-) -> None:
-    """确保 Stop continuation 的 404 不会重复提交已经执行过的首轮输入。"""
-    db_path = tmp_path / "runtime.db"
-    store = SQLiteRunStore(db_path)
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_remote",
-        },
-    })
-    await _append_started(store, command)
-    await store.save_remote_request(command, _model_request())
-    await store.save_remote_request(
-        command,
-        _model_request(turn_id="turn_missing_continuation"),
-    )
-    application = open_turn_application(db_path)
-    protocol_client = AsyncMock()
-    protocol_client.get_turn_status.side_effect = ProtocolCommandError(
-        "turn_status_request_failed",
-        "turn status request failed",
-        details={"status_code": 404},
-    )
-
-    recovery = await application.reconcile_remote_session(
-        command.session_id,
-        protocol_client,
-    )
-
-    assert recovery.pending == ()
-    assert recovery.restore_commands == ()
-    assert recovery.resolved_run_ids == (command.run_id,)
-    await application.close()
-
+    assert facts[0].payload["result_payload"]["status"] == status
+    sessions.status.assert_awaited_once_with("cid_test", "sid_test", "turn_remote")
 
 @pytest.mark.anyio
 async def test_queued_recovery_is_returned_for_editor_restore(
@@ -878,7 +658,7 @@ async def test_queued_recovery_is_returned_for_editor_restore(
     application = open_turn_application(db_path)
     protocol_client = AsyncMock()
 
-    recovery = await application.reconcile_remote_session(
+    recovery = await application.reconcile_local_session(
         command.session_id,
         protocol_client,
     )
@@ -887,7 +667,7 @@ async def test_queued_recovery_is_returned_for_editor_restore(
     assert recovery.pending == ()
     assert recovery.restore_commands == (command,)
     assert recovery.resolved_run_ids == (command.run_id,)
-    protocol_client.get_turn_status.assert_not_awaited()
+    protocol_client.status.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -902,7 +682,7 @@ async def test_unbound_running_recovery_fails_without_persistent_gate(
     application = open_turn_application(db_path)
     protocol_client = AsyncMock()
 
-    recovery = await application.reconcile_remote_session(
+    recovery = await application.reconcile_local_session(
         command.session_id,
         protocol_client,
     )
@@ -913,7 +693,7 @@ async def test_unbound_running_recovery_fails_without_persistent_gate(
     assert recovery.restore_commands == ()
     assert recovery.resolved_run_ids == (command.run_id,)
     assert remaining == ()
-    protocol_client.get_turn_status.assert_not_awaited()
+    protocol_client.status.assert_not_awaited()
 
 
 @pytest.mark.anyio

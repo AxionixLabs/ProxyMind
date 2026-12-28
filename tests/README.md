@@ -133,9 +133,16 @@ python -m pytest tests/integration/test_sandbox_console.py --import-mode=importl
 
 ## 本地分层验证
 
-工具结果恢复的人工联调入口为 `python -m tests.manual.live_tool_delivery_runtime`，读取当前
-客户端配置并连接真实服务与模型，使用临时目录验证特殊字符、独立进程补交、回执丢失、
-幂等提交、自动和手动压缩以及后续输入；只在显式授权连接真实服务时运行。
+本地执行使用 `tests/integration/test_native_kernel.py` 和真实内核验证。使用仓库虚拟环境并按维护者指南安装 SDK 和原生程序。
+下列检查互相补充，不能用纯模拟测试代替实机进程验收。
+
+| 能力 | 验收入口 |
+|---|---|
+| 模型映射、技能索引、追加输入、中断、宿主工具和授权 | `tests/integration/test_native_kernel.py` |
+| 真实 MCP 进程、Shell 输出、续聊、手动压缩及删除 | `tests/integration/test_native_kernel.py::test_installed_runtime_mcp_resume_compact_delete` |
+| 会话恢复、未知回执与执行门禁 | `tests/agent/stores/runs/test_agent_run_store.py`、`tests/integration/test_turn_fault_injection.py` |
+| 只读审查、任务队列和重启 | `tests/agent/harness/execution/test_review_runner.py`、`tests/agent/harness/sessions/test_review_run_lifecycle.py` |
+| 子任务投递 | `tests/agent/harness/agents/test_subagent_delivery.py` |
 
 仓库不配置自动化测试 CI。维护者按改动风险在本地执行以下层级，责任目录与执行属性保持正交：
 
@@ -165,7 +172,7 @@ python -m pytest tests/integration/test_sandbox_console.py --import-mode=importl
 | 权威终态和输入门            | `tests/agent/application/turns/test_stream_turn_outcome.py::test_outcome_marks_stream_without_terminal_as_incomplete` | `tests/integration/test_turn_fault_injection.py::test_production_interrupt_matrix_preserves_gate_and_input_ownership`         |
 | 工具副作用恰好一次          | `tests/agent/stores/effects/test_durable_local_effects.py::test_effect_journal_never_replays_uncertain_manual_effect` | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_tool_approval_effect_and_shell_states_converge_in_place`      |
 | 审批裁决归属和过期          | `tests/agent/domain/approvals/test_approval_domain_contract.py::test_amendment_must_match_the_action_fingerprint`     | `tests/frontends/tui/acceptance/test_pty_tui_interaction.py::test_approval_key_matrix_is_modal_and_exactly_once`              |
-| replay、gap 和旧 epoch      | `tests/agent/application/turns/test_run_result_lifecycle.py::test_provider_retry_ignores_late_old_item_events`        | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_stream_retry_keeps_attempt_order_and_exactly_once_final_text` |
+| 旧事件与终端展示 | `tests/integration/test_turn_fault_injection.py` | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py` |
 | 资源关闭                    | `tests/agent/harness/execution/test_execution_resources.py::test_execution_resources_close_owned_runtime_resources`   | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_terminal_modes_restore_after_render_failure`                  |
 | TUI frame 原子性            | `tests/frontends/tui/runtime/test_tui_frame_contract.py::test_typed_event_trace_satisfies_frame_contract`             | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_dynamic_layout_regions_do_not_overlap`                        |
 | 严格 wire 契约              | `tests/protocol/schema/test_stream_event_protocol.py::test_stream_event_rejects_removed_fields`                       | `tests/protocol/client/test_tool_requests.py::test_tool_result_rejects_noncanonical_envelopes`                                |
