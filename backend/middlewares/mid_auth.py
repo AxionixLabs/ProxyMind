@@ -65,7 +65,7 @@ class ServiceTokenVerifier(TokenVerifier):
                 """
                 return AccessToken(
                     token=token,
-                    client_id=const.APP_NAME,
+                    client_id=const.CLIENT_ID,
                     scopes=claims.get("scope", "").split()
                 )
 

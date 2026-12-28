@@ -18,6 +18,7 @@ from frontends.tui.adapters.input import WindowsUnicodeInputAdapter
 from frontends.tui.contracts.keyboard import enhanced_key_token
 from frontends.tui.core.keymap import TuiRuntimeKeymap
 from frontends.tui.core.keymap import key_action_matches
+from tests.fixtures import public_identifiers as published
 
 
 class _BatchInput(Input):
@@ -317,7 +318,7 @@ def test_keyboard_mode_matches_codex_wsl_vscode_disable_policy(
         TerminalIdentity(TerminalKind.UNKNOWN, "unknown"),
         {
             "WSL_DISTRO_NAME": "Ubuntu",
-            "MIND_TUI_DISABLE_KEYBOARD_ENHANCEMENT": "false",
+            published.DISABLE_KEYBOARD_ENV: "false",
         },
     )
     forced_mode.enable()

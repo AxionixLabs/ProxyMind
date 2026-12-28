@@ -26,6 +26,7 @@ from tests.agent.harness.sessions.test_session_deletion_lifecycle import (
     _Store,
 )
 from tests.composition.test_controller_runtime_cleanup import _root_session
+from tests.fixtures import public_identifiers as published
 
 
 @pytest.fixture
@@ -345,7 +346,7 @@ def test_independent_client_processes_restore_and_delete_real_usage_storage(
     resumed = run("resume")
     assert resumed["turn_count"] == 0
     assert resumed["snapshot"]["disposition"] == "recoverable"
-    assert "mind resume " in resumed["rendered"]
+    assert f"{published.RESUME} " in resumed["rendered"]
     assert resumed["history_exists"] and resumed["cache_exists"] and resumed["transcript_exists"]
     deleted = run("delete")
     assert deleted["snapshot"]["record"] == resumed["snapshot"]["record"]

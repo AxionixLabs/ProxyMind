@@ -7,6 +7,7 @@ from unittest.mock import (
     AsyncMock,
     Mock,
 )
+from tests.fixtures import public_identifiers as published
 
 import pytest
 
@@ -262,7 +263,7 @@ def test_status_shows_typed_authorization_failure_without_changing_connection_se
     mcp.render_mcp_status(host)
     text = "".join(value for _, value in views[0].renderable.fragments)
     assert "Connection: failed" in text and "Authorization error: login_required" in text
-    assert "mind mcp login oauth" in text
+    assert f"{published.COMMAND} mcp login oauth" in text
     assert "MCP OAuth login is required." in text
     host.execution.external_mcp.control.assert_not_awaited()
 

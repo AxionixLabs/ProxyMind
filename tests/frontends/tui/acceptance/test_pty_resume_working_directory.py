@@ -6,6 +6,7 @@ from dataclasses import (
     asdict,
     dataclass,
 )
+from tests.fixtures import public_identifiers as published
 from pathlib import Path
 
 import pytest
@@ -54,8 +55,8 @@ class ResumeFixture:
         replies: TerminalReplyConfig = TerminalReplyConfig(),
     ) -> TerminalHarness:
         environment = dict(os.environ)
-        environment["MIND_HOME"] = str(self.root / "config")
-        environment["MIND_STATE_HOME"] = str(self.root / "state")
+        environment[published.CONFIG_HOME_ENV] = str(self.root / "config")
+        environment[published.STATE_HOME_ENV] = str(self.root / "state")
         return spawn_terminal(
             [sys.executable, str(self.entry), *arguments],
             cwd=self.launch, env=environment,
@@ -93,7 +94,7 @@ def resume_fixture(tmp_path, repository_root):
     sessions = []
     for directory in (launch, history):
         directory.mkdir()
-        project_path = directory / ".mind" / "config.toml"
+        project_path = directory / published.DEFAULT_HOME / "config.toml"
         project_path.parent.mkdir()
         project_path.write_text(tomlkit.dumps({
             "sandbox_mode": "danger-full-access" if directory == history else "workspace-write",

@@ -1,7 +1,7 @@
 @echo off
 
 :: 设置路径
-set EXE_PATH="%~dp0MindEngine\mind.exe"
+set EXE_PATH="%~dp0ClientRuntime\mind.exe"
 
 :: 检查是否存在
 if not exist %EXE_PATH% (

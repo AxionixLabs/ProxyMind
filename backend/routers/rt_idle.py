@@ -87,7 +87,7 @@ async def api_keepalive(request: Request) -> dict:
 
     return {
         "ok": True,
-        "service": f"{const.APP_NAME} keepalive",
+        "service": f"{const.MCP_SERVER_NAME} keepalive",
         "ttl_sec": data.get("ttl_sec"),
         "idle_sec": data.get("idle_sec"),
         "keepalive_sec": const.KEEPALIVE_SEC,

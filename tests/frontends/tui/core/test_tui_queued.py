@@ -36,6 +36,7 @@ from frontends.tui.core.queued import (
 )
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.core.styles import text_block
+from tests.fixtures import public_identifiers as published
 
 
 def test_queue_uses_next_turn_title() -> None:
@@ -944,7 +945,7 @@ def test_rollback_duplicate_queue_does_not_remove_previous_history() -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["/compact", "/fork", "/resume", "/mcp", "/helix-unlink"],
+    ["/compact", "/fork", "/resume", "/mcp", published.UNLINK],
 )
 def test_streaming_rejected_command_never_enters_message_queue(command) -> None:
     runtime = TuiRuntime()
@@ -1013,7 +1014,7 @@ def test_background_status_waits_for_stream_boundary() -> None:
     runtime.set_execution_active(True)
 
     sink._emit_active(ApplicationView(
-        type="tui.helix.status",
+        type="tui.tool_service.status",
         renderable=text_block("Tool service ready"),
     ))
 

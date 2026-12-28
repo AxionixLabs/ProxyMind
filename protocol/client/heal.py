@@ -27,7 +27,7 @@ async def stream_heal(
     """流式获取远程元素自愈事件。"""
     payload = {
         "llm_conf": request_llm_conf(pref_config),
-        "app_id": config.CLIENT_DESCRIPTION,
+        "app_id": config.CLIENT_ID,
         "page_id": page_id,
         "platform": station,
         "locator": locator,

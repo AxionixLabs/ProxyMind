@@ -13,6 +13,7 @@ from dataclasses import (
     asdict,
     replace,
 )
+from tests.fixtures import public_identifiers as published
 from http.server import (
     BaseHTTPRequestHandler,
     ThreadingHTTPServer,
@@ -245,7 +246,7 @@ def test_native_delete_menu_cancel_confirm_and_scope(deletion_case, columns, row
         assert terminal.wait_for_exit(timeout=15) == 0
         assert len(server.posts) == 1
         assert len(server.posts[0].targets) == len(plan.targets)
-        assert "mind resume" not in terminal.diagnostics().screen.visible_text
+        assert published.RESUME not in terminal.diagnostics().screen.visible_text
         output = terminal.session.output_text()
         assert output.count("Token usage:") == 1
         final = terminal.diagnostics().screen
@@ -307,9 +308,9 @@ def test_native_exit_entries_share_one_summary(deletion_case, entry):
         assert not screen.cursor.hidden
         if entry == "/archive":
             assert f"Session archived: {plan.root.sid}" in rendered
-            assert "mind resume" not in rendered
+            assert published.RESUME not in rendered
         else:
-            assert f"■ To continue this session, run:\n  mind resume {plan.root.sid}" in rendered
+            assert f"■ To continue this session, run:\n  {published.RESUME} {plan.root.sid}" in rendered
         facts = json.loads((directory / "initial.json").read_text(encoding="utf-8"))
         assert facts["details"]["resources_closed"]
         assert facts["details"].get("service_termination_requested", False) == (entry == "/shutdown")
@@ -333,7 +334,7 @@ def test_native_exit_layout_preserves_history_and_command_style(deletion_case, c
         screen = terminal.screen.snapshot()
         assert terminal.session.output_text().count("Token usage:") == 1
         assert "DELETE ACCEPTANCE READY" in screen.scrollback_text + screen.visible_text
-        row = next(i for i, line in enumerate(screen.visible_lines) if line.startswith("  mind resume"))
+        row = next(i for i, line in enumerate(screen.visible_lines) if line.startswith(f"  {published.RESUME}"))
         cell = terminal.screen.cell(row, 2)
         assert not cell.bold
         if no_color:
@@ -355,10 +356,10 @@ def test_native_exit_uses_actual_lifecycle_outcome(deletion_case, mode):
         if mode == "unconfirmed":
             assert raw.count("Token usage so far:") == 1
             assert "Remote work may still be running." in raw
-            assert "mind resume" in raw
+            assert published.RESUME in raw
         else:
             assert "Token usage" not in raw
-            assert "mind resume" not in raw
+            assert published.RESUME not in raw
 
 
 @pytest.mark.parametrize("mode", ["streaming", "tool", "retry"])
@@ -377,7 +378,7 @@ def test_native_active_ctrl_c_prints_usage_only_after_ctrl_d_exit(deletion_case,
         terminal.save_failure_artifacts(directory / "active-exit")
         raw = terminal.session.output_text()
         assert raw.count("Token usage so far:") == 1
-        assert "mind resume" in raw
+        assert published.RESUME in raw
         screen = terminal.screen.snapshot()
         assert "Thinking" not in screen.visible_text and "Retrying" not in screen.visible_text
         assert not screen.cursor.hidden
@@ -395,7 +396,7 @@ def test_native_exit_command_interrupts_active_stream_once(deletion_case, entry)
         terminal.save_failure_artifacts(directory / "stream-command-exit")
         raw = terminal.session.output_text()
         assert raw.count("Token usage so far:") == 1
-        assert "mind resume" in raw
+        assert published.RESUME in raw
         facts = json.loads((directory / "stream_command.json").read_text(encoding="utf-8"))
         assert facts["details"]["interrupt_request_count"] == 1
         assert facts["details"].get("service_termination_requested", False) == (entry == "/shutdown")
@@ -432,7 +433,7 @@ def test_delayed_delete_has_no_animation_and_keeps_input_barrier(deletion_case, 
         terminal.save_failure_artifacts(directory / "delayed-exit")
         raw = terminal.session.output_text()
         assert raw.count("Token usage") == 1
-        assert "mind resume" not in raw
+        assert published.RESUME not in raw
         assert len(server.posts) == 1
         if exit_during_wait:
             assert "Session deletion is pending." in raw

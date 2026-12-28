@@ -272,7 +272,7 @@ class TuiCommandDispatcher(object):
                     lambda: self._choose_effort(present_on_cancel=False),
                 )
             ),
-            "helix_mode": lambda _request: StreamBarrierAction(
+            "tool_service_mode": lambda _request: StreamBarrierAction(
                 lambda: self.foreground_tasks.start(
                     "Local tool mode",
                     lambda: self._choose_tool_service_mode(
@@ -363,13 +363,13 @@ class TuiCommandDispatcher(object):
             "mcp": lambda request: self._resolve_stream_mcp_action(
                 request.normalized
             ),
-            "helix_link": lambda request: StreamBarrierAction(
+            "tool_service_link": lambda request: StreamBarrierAction(
                 lambda: self.foreground_tasks.handle_stream_command(
                     request.value,
                     request.cancel_turn,
                 )
             ),
-            "helix_home": lambda _request: StreamBarrierAction(
+            "tool_service_home": lambda _request: StreamBarrierAction(
                 lambda: self.foreground_tasks.start(
                     "Tool Service Home preparation",
                     lambda: self._open_tool_service_home(wait_for_completion=False),
@@ -1406,26 +1406,26 @@ class TuiCommandDispatcher(object):
             await self.foreground_tasks.wait()
             return DispatchAction.HANDLED
 
-        if matches_command(command, "helix_link"):
+        if matches_command(command, "tool_service_link"):
             self.foreground_tasks.start_tool_service_link()
             await self.foreground_tasks.wait()
             self.state.invalidate_workspace()
             return DispatchAction.HANDLED
 
-        if matches_command(command, "helix_mode"):
+        if matches_command(command, "tool_service_mode"):
             await self._choose_tool_service_mode()
             return DispatchAction.HANDLED
 
-        if matches_command(command, "helix_unlink"):
+        if matches_command(command, "tool_service_unlink"):
             unlink_tool_service_runtime(self.host)
             self.state.invalidate_workspace()
             return DispatchAction.HANDLED
 
-        if matches_command(command, "helix_home"):
+        if matches_command(command, "tool_service_home"):
             await self._open_tool_service_home()
             return DispatchAction.HANDLED
 
-        if matches_command(command, "helix_stop"):
+        if matches_command(command, "tool_service_stop"):
             if not self.host.execution.is_service_linked():
                 render_tool_service_notice(
                     self.host,

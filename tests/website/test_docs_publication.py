@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from website.mind.scripts import (
+from website.docs.scripts import (
     check_docs,
     sync_docs,
 )
@@ -21,7 +21,9 @@ def publication(tmp_path: Path) -> tuple[Path, Path, list[sync_docs.DocEntry]]:
     (source_root / "docs").mkdir(parents=True)
     (source_root / "metadata").mkdir()
     (source_root / "metadata" / "const.py").write_text(
-        'APP_DESC = "Sample"\nAPP_CN = "示例客户端"\nAPP_YEAR = "2026"\n', encoding="utf-8",
+        'APP_DESC = "Sample"\nAPP_CN = "示例客户端"\nAPP_YEAR = "2026"\nAUTHOR = "Sample Author"\n'
+        'DOCS_ORIGIN = "https://docs.example.org"\n',
+        encoding="utf-8",
     )
     site_root.mkdir()
     (source_root / "docs" / "README.md").write_text("# Index\n", encoding="utf-8")
@@ -43,7 +45,7 @@ def publication(tmp_path: Path) -> tuple[Path, Path, list[sync_docs.DocEntry]]:
 
 def test_repository_preflight_uses_only_standard_library(repository_root: Path) -> None:
     result = subprocess.run(
-        [sys.executable, "-S", "website/mind/scripts/check_docs.py"],
+        [sys.executable, "-S", "website/docs/scripts/check_docs.py"],
         cwd=repository_root, capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -123,13 +125,13 @@ def test_sync_runs_from_public_bundle_without_application_sources(
 ) -> None:
     source_root, site_root, _entries = publication
     bundle = tmp_path / "SoftwareCenter"
-    public_source = bundle / "Assets" / "Mind"
-    public_site = bundle / "site" / "mind"
+    public_source = bundle / "Assets" / "Client"
+    public_site = bundle / "site" / "docs"
     shutil.copytree(source_root, public_source)
     shutil.copytree(site_root, public_site)
     scripts = public_site / "scripts"
     scripts.mkdir()
-    shutil.copy2(repository_root / "website" / "mind" / "scripts" / "sync_docs.py", scripts)
+    shutil.copy2(repository_root / "website" / "docs" / "scripts" / "sync_docs.py", scripts)
 
     result = subprocess.run(
         [sys.executable, "-S", str(scripts / "sync_docs.py")],

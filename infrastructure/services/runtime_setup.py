@@ -130,13 +130,13 @@ async def authorize_runtime_files(
         return None
 
     for item in pending:
-        observe("helix.authorize.start", path=item)
+        observe("tool_service.authorize.start", path=item)
 
     for result in await asyncio.gather(
         *(Terminal.cmd_line(["chmod", "+x", item]) for item in pending),
         return_exceptions=True,
     ):
-        observe("helix.authorize.complete", result=result)
+        observe("tool_service.authorize.complete", result=result)
 
 
 def service_runtime_asset_missing(context: ServiceRuntimeContext) -> bool:

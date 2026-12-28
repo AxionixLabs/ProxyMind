@@ -4,18 +4,45 @@
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
+import jwt
 import pytest
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 
 from backend.compile import build_command
+from backend.middlewares.mid_auth import (
+    ServiceTokenVerifier,
+    derive_hs256_secret,
+)
 from backend.routers import register_routers
 from backend.utilities import const
 from backend.utilities.paths import resource_path
+
+
+@pytest.mark.anyio
+async def test_service_verifies_client_identity_and_rejects_untrusted_claims() -> None:
+    assert const.RS_URL == "http://127.0.0.1:3333/tools/mcp"
+    now = int(time.time())
+    key = derive_hs256_secret(ts=now)
+    verifier = ServiceTokenVerifier()
+    claims = {
+        "iss": "https://auth.tools.local/issuer",
+        "aud": "tool-service-mcp",
+        "exp": now + 120,
+        "scope": "user",
+    }
+    access = await verifier.verify_token(jwt.encode(claims, key, algorithm="HS256"))
+    assert access is not None
+    assert access.client_id == "agent-client"
+    assert access.scopes == ["user"]
+    for field in ("iss", "aud"):
+        invalid = jwt.encode({**claims, field: "untrusted"}, key, algorithm="HS256")
+        assert await verifier.verify_token(invalid) is None
 
 
 @pytest.mark.parametrize(
@@ -75,7 +102,7 @@ def test_web_display_name_is_independent_of_service_identity() -> None:
             assert "__APP_" not in page.text
         manifest = client.get("/static/site.webmanifest").json()
         assert manifest["name"] == manifest["short_name"] == "North & South"
-        assert client.get("/healthz").json()["service"] == "helix mcp"
+        assert client.get("/healthz").json()["service"] == "tool-service"
 
 
 def test_package_display_name_preserves_entry_and_bundle_identity() -> None:

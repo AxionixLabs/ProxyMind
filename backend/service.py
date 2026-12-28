@@ -54,7 +54,7 @@ def main() -> None:
         """挂载工具和静态资源，在应用退出时关闭空闲监控及会话管理器。"""
         logger.debug("mounting MCP and static assets")
         web_app.mount(
-            path=f"/{const.APP_NAME}", app=mcp.streamable_http_app()
+            path=const.MCP_MOUNT, app=mcp.streamable_http_app()
         )
         directory = resource_path("web", "static")
         web_app.mount(

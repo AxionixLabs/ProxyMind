@@ -46,8 +46,8 @@ function resolveBinary() {
   }
 
   const binary = process.platform === "win32"
-    ? path.join(runtimeRoot, "applications", "MindEngine", "mind.exe")
-    : path.join(runtimeRoot, "applications", "Mind.app", "Contents", "MacOS", "mind");
+    ? path.join(runtimeRoot, "applications", "ClientRuntime", "mind.exe")
+    : path.join(runtimeRoot, "applications", "Client.app", "Contents", "MacOS", "mind");
 
   if (existsSync(binary)) {
     return {

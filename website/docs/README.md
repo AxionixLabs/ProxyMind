@@ -1,6 +1,6 @@
 # 文档中心
 
-正式地址：<https://www.appserverx.com/>。
+正式地址由 `metadata/const.py` 的 `DOCS_ORIGIN` 统一指定。
 
 站点使用 Astro + Starlight，构建为静态 HTML，在 Cloudflare Pages 发布。
 产品说明和使用文档位于本站；AppServer 的 `/docs` 是独立的 API 参考入口。
@@ -25,9 +25,9 @@
 在仓库虚拟环境中使用 Python，并安装 `.node-version` 指定的 Node.js。
 
 ```bash
-python website/mind/scripts/check_docs.py
+python website/docs/scripts/check_docs.py
 python -m pytest tests/website -q
-cd website/mind
+cd website/docs
 npm ci
 npm run build
 npx playwright install chromium

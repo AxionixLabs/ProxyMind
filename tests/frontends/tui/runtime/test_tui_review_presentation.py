@@ -20,6 +20,7 @@ from frontends.tui.core.styles import (
 from frontends.tui.session.title import project_session_title_update
 from frontends.tui.session.turn import emit_tui_interrupt_notice
 from protocol.schema.stream_events import SessionTitleUpdatedEvent
+from tests.fixtures import public_identifiers as published
 
 
 def test_review_status_title_and_interrupt_keep_codex_layout_order() -> None:
@@ -55,7 +56,7 @@ def test_review_status_title_and_interrupt_keep_codex_layout_order() -> None:
     assert texts == [
         ">> Code review started: current changes <<",
         "• Session renamed to Review current changes. To resume this session "
-        "run mind resume, then select Review current changes (sid_review)",
+        f"run {published.RESUME}, then select Review current changes (sid_review)",
         "<< Code review finished >>",
         "• Review was interrupted. Please re-run /review and wait for it to "
         "complete.",

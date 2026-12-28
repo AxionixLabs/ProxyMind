@@ -39,7 +39,7 @@ npm run check
 ```
 
 `sync:applications` 也会同步元数据。它将当前品牌的 macOS 应用复制到包内固定的
-`applications/Mind.app`。安装后的启动器无需 Python。
+`applications/Client.app`。安装后的启动器无需 Python。
 
 ---
 
@@ -58,11 +58,11 @@ npm run sync:applications
 ```
 
 ```shell
-$target = "packages\mind-win32\applications\MindEngine\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop }
+$target = "packages\mind-win32\applications\ClientRuntime\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop }
 ```
 
 ```shell
-$target = "packages\mind-win32\applications\MindEngine\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { throw "$target still exists" }
+$target = "packages\mind-win32\applications\ClientRuntime\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { throw "$target still exists" }
 ```
 
 ### 🪟 Dry Run
@@ -121,11 +121,11 @@ npm run sync:applications
 ```
 
 ```bash
-target="packages/mind-darwin/applications/Mind.app/Contents/MacOS/schematic/supports/macos/helix.app"; rm -rf "$target"
+target="packages/mind-darwin/applications/Client.app/Contents/MacOS/schematic/supports/macos/helix.app"; rm -rf "$target"
 ```
 
 ```bash
-target="packages/mind-darwin/applications/Mind.app/Contents/MacOS/schematic/supports/macos/helix.app"; test ! -e "$target" || { echo "$target still exists" >&2; exit 1; }
+target="packages/mind-darwin/applications/Client.app/Contents/MacOS/schematic/supports/macos/helix.app"; test ! -e "$target" || { echo "$target still exists" >&2; exit 1; }
 ```
 
 ### 🍎 Dry Run

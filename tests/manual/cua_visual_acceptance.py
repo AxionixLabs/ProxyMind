@@ -14,6 +14,7 @@ from pydantic import (
     JsonValue,
     TypeAdapter,
 )
+from tests.fixtures import public_identifiers as published
 
 from metadata import const
 from tests.infrastructure.sidecars.desktop.test_native_reliability import ControlledWindow
@@ -104,7 +105,7 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
                 "-c", "features.computer=true", "-c", "features.js_repl=true"]
         with spawn_terminal(
             argv, cwd=repository,
-            env={**os.environ, "PYTHONUTF8": "1", "MIND_STATE_HOME": str(state_directory)},
+            env={**os.environ, "PYTHONUTF8": "1", published.STATE_HOME_ENV: str(state_directory)},
             size=TerminalSize(rows=38, columns=140), failure_artifact_directory=directory / "terminal",
         ) as terminal:
             await asyncio.to_thread(terminal.wait_for_screen_text, const.APP_DESC, 30)

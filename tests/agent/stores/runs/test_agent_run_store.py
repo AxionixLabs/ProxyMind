@@ -277,7 +277,7 @@ async def test_v5_reindexes_frozen_requests_atomically(tmp_path: Path, corrupt: 
     frozen = await store.save_remote_request(command, _model_request())
     with sqlite3.connect(path) as db:
         db.execute("PRAGMA user_version=4")
-        db.execute("UPDATE run_remote_requests SET request_kind='mind_chat'")
+        db.execute("UPDATE run_remote_requests SET request_kind='invalid_kind'")
         if corrupt:
             db.execute("UPDATE run_remote_requests SET fingerprint='invalid'")
         before = db.execute("SELECT request_json, fingerprint, revision FROM run_remote_requests").fetchone()
@@ -289,7 +289,7 @@ async def test_v5_reindexes_frozen_requests_atomically(tmp_path: Path, corrupt: 
     with sqlite3.connect(path) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == (4 if corrupt else 5)
         assert db.execute("SELECT request_kind FROM run_remote_requests").fetchone()[0] == (
-            "mind_chat" if corrupt else "conversation"
+            "invalid_kind" if corrupt else "conversation"
         )
         assert db.execute("SELECT request_json, fingerprint, revision FROM run_remote_requests").fetchone() == before
 

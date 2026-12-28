@@ -29,7 +29,7 @@ class ManagedToolServiceCapability:
         if wait_sec <= 0:
             raise ValueError("Tool service wait_sec must be positive")
         if self._state == "closed":
-            raise CapabilityError("helix_closed", "Tool service capability is closed")
+            raise CapabilityError("tool_service_closed", "Tool service capability is closed")
         if self._state == "ready":
             return None
         self._state = "starting"
@@ -38,7 +38,7 @@ class ManagedToolServiceCapability:
         except Exception as error:
             self._state = "failed"
             raise CapabilityError(
-                "helix_start_failed",
+                "tool_service_start_failed",
                 str(error).strip() or "Tool service startup failed",
                 retryable=True,
                 details={"exception_type": type(error).__name__},
@@ -50,7 +50,7 @@ class ManagedToolServiceCapability:
         if wait_sec <= 0:
             raise ValueError("Tool service wait_sec must be positive")
         if self._state == "closed":
-            raise CapabilityError("helix_closed", "Tool service capability is closed")
+            raise CapabilityError("tool_service_closed", "Tool service capability is closed")
         self._state = "restarting"
         try:
             await self._manager.restart()
@@ -58,7 +58,7 @@ class ManagedToolServiceCapability:
         except Exception as error:
             self._state = "failed"
             raise CapabilityError(
-                "helix_restart_failed",
+                "tool_service_restart_failed",
                 str(error).strip() or "Tool service restart failed",
                 retryable=True,
                 details={"exception_type": type(error).__name__},
@@ -66,7 +66,7 @@ class ManagedToolServiceCapability:
         if not ready:
             self._state = "failed"
             raise CapabilityError(
-                "helix_restart_failed",
+                "tool_service_restart_failed",
                 "Tool service was not ready after restart",
                 retryable=True,
             )
@@ -75,13 +75,13 @@ class ManagedToolServiceCapability:
     async def stop(self) -> None:
         """停止服务进程但保留管理器。"""
         if self._state == "closed":
-            raise CapabilityError("helix_closed", "Tool service capability is closed")
+            raise CapabilityError("tool_service_closed", "Tool service capability is closed")
         try:
             await terminate_port_process(self._manager.port)
         except Exception as error:
             self._state = "failed"
             raise CapabilityError(
-                "helix_stop_failed",
+                "tool_service_stop_failed",
                 str(error).strip() or "Tool service stop failed",
                 retryable=True,
                 details={"exception_type": type(error).__name__},
@@ -97,7 +97,7 @@ class ManagedToolServiceCapability:
         except Exception as error:
             self._state = "closed"
             raise CapabilityError(
-                "helix_close_failed",
+                "tool_service_close_failed",
                 str(error).strip() or "Tool service close failed",
                 details={"exception_type": type(error).__name__},
             ) from error

@@ -149,7 +149,7 @@ class ExecutionResources:
             else None
         )
         observe(
-            "helix.linked",
+            "tool_service.linked",
             tool_profile=normalized,
             exec_env=bool(self._service_exec_env),
         )
@@ -160,7 +160,7 @@ class ExecutionResources:
             raise RuntimeError("Local MCP is not linked")
         normalized = _normalize_tool_profile(tool_profile)
         self._service_tool_profile = normalized
-        observe("helix.tool_profile.changed", tool_profile=normalized)
+        observe("tool_service.tool_profile.changed", tool_profile=normalized)
 
     def unlink_service(self) -> None:
         """解除本地服务与工具会话的链接，但不停止服务进程。"""
@@ -169,7 +169,7 @@ class ExecutionResources:
         self._service_tool_profile = None
         self._service_exec_env = None
         if was_linked:
-            observe("helix.unlinked")
+            observe("tool_service.unlinked")
 
     def is_service_linked(self) -> bool:
         """返回本地服务是否已链接到工具会话。"""

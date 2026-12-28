@@ -24,6 +24,7 @@ from agent.domain.mcp_oauth import McpOAuthTarget
 from infrastructure.mcp.oauth_credentials import SystemMcpCredentialStore
 from metadata import const
 from tests.manual.mcp_credential_storage import run_operation
+from tests.fixtures import public_identifiers as published
 
 
 class _Status(BaseModel):
@@ -73,9 +74,9 @@ def check_entry(command: list[str], entry_kind: typing.Literal["source", "instal
         root = Path(directory)
         environment = {
             **os.environ,
-            "MIND_HOME": str(root / "config"),
-            "MIND_STATE_HOME": str(root / "state"),
-            "MIND_NO_UPDATE_CHECK": "1",
+            published.CONFIG_HOME_ENV: str(root / "config"),
+            published.STATE_HOME_ENV: str(root / "state"),
+            published.DISABLE_UPDATE_ENV: "1",
             "PYTHONPATH": "",
             "PYTHONUTF8": "1",
         }

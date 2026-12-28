@@ -69,6 +69,7 @@ from infrastructure.mcp.nested_tool_results import nested_tool_output
 from agent.composition import open_effect_journal
 from agent.application.config.settings import FeatureSettings
 from agent.domain.policies import preset_permissions
+from tests.fixtures import public_identifiers as published
 
 
 def test_nested_process_tool_defaults_match_public_contract() -> None:
@@ -1193,7 +1194,7 @@ async def test_js_repl_nested_shell_uses_local_approval(tmp_path: Path) -> None:
     exec_policy_manager = ExecPolicyManager(
         workspace_root=tmp_path,
         rules_paths=(),
-        writable_rules_path=tmp_path / ".mind" / "rules" / "default.rules",
+        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
     )
     registry = ToolRegistry([
         *javascript_tools(
@@ -1287,7 +1288,7 @@ async def test_nested_approval_cancel_interrupts_turn(tmp_path: Path) -> None:
     manager = ExecPolicyManager(
         workspace_root=tmp_path,
         rules_paths=(),
-        writable_rules_path=tmp_path / ".mind" / "rules" / "default.rules",
+        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
     )
 
     with pytest.raises(ToolTurnInterrupted):
@@ -1354,7 +1355,7 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
     exec_policy_manager = ExecPolicyManager(
         workspace_root=tmp_path,
         rules_paths=(),
-        writable_rules_path=tmp_path / ".mind" / "rules" / "default.rules",
+        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
     )
     registry = ToolRegistry([
         *javascript_tools(

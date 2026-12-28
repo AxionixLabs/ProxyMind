@@ -12,8 +12,8 @@ namespace DesktopSidecar;
 internal sealed class SystemCursorManager : IDisposable
 {
     private const uint SystemParametersSetCursors = 0x0057;
-    private const string Owners = @"Local\ProxyMind.DesktopCursor.Owners";
-    private const string Transition = @"Local\ProxyMind.DesktopCursor.Transition";
+    private const string Owners = @"Local\AgentClient.DesktopCursor.Owners";
+    private const string Transition = @"Local\AgentClient.DesktopCursor.Transition";
     private readonly Process process;
     private static readonly uint[] CursorIds =
     [

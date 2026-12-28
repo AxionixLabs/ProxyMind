@@ -150,7 +150,7 @@ class ServiceRuntimeOwner(object):
         if manager is None:
             raise AppError("Server manager is not bound")
 
-        observe("helix.restart.start")
+        observe("tool_service.restart.start")
         await self.stop_keepalive()
         ready = False
 
@@ -168,7 +168,7 @@ class ServiceRuntimeOwner(object):
         if not ready:
             raise AppError("Server not ready after reboot")
 
-        observe("helix.restart.complete")
+        observe("tool_service.restart.complete")
 
     async def stop(self) -> None:
         """停止已绑定的本地服务进程，保留管理器供后续重启。"""
@@ -176,14 +176,14 @@ class ServiceRuntimeOwner(object):
         if manager is None:
             raise AppError("Server manager is not bound")
 
-        observe("helix.stop.start")
+        observe("tool_service.stop.start")
         await self.stop_keepalive()
         capability = self._capability
         if capability is not None:
             await capability.stop()
         else:
             await terminate_port_process(manager.port)
-        observe("helix.stop.complete")
+        observe("tool_service.stop.complete")
 
     async def close(self) -> None:
         """关闭启动任务、保活任务和本地服务管理器。"""

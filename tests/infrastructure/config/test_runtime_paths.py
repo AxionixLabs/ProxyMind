@@ -15,6 +15,7 @@ from infrastructure.config.paths import (
 )
 from infrastructure.config.store import ConfigStore
 from infrastructure.errors import AppError
+from tests.fixtures import public_identifiers as published
 def test_runtime_directories_are_owned_by_state_home(
     monkeypatch,
     tmp_path,
@@ -58,8 +59,8 @@ def test_process_environment_propagates_config_state_and_tool_service_roots(
     ) == {
         CONFIG_HOME_ENV: str(config_root),
         STATE_HOME_ENV: str(state_root),
-        runtime_paths.TOOL_SERVICE_HOME_ENV: str(tmp_path / ".helix"),
-        runtime_paths.TOOL_SERVICE_STORAGE_ROOT_ENV: str(tmp_path / ".helix"),
+        runtime_paths.TOOL_SERVICE_HOME_ENV: str(tmp_path / published.DEFAULT_SERVICE_HOME),
+        runtime_paths.TOOL_SERVICE_STORAGE_ROOT_ENV: str(tmp_path / published.DEFAULT_SERVICE_HOME),
     }
 
 

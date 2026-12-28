@@ -15,8 +15,8 @@ const syncTargets = [
     name: "win32",
     required: [
       {
-        source: path.join(sourceApplications, "MindEngine"),
-        target: path.join(workspaceRoot, "packages", "mind-win32", "applications", "MindEngine")
+        source: path.join(sourceApplications, "ClientRuntime"),
+        target: path.join(workspaceRoot, "packages", "mind-win32", "applications", "ClientRuntime")
       },
       {
         source: path.join(sourceApplications, "mind.bat"),
@@ -34,7 +34,7 @@ const syncTargets = [
     required: [
       {
         source: path.join(sourceApplications, `${product}.app`),
-        target: path.join(workspaceRoot, "packages", "mind-darwin", "applications", "Mind.app")
+        target: path.join(workspaceRoot, "packages", "mind-darwin", "applications", "Client.app")
       }
     ],
     optional: []

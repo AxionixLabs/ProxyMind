@@ -157,7 +157,7 @@ async def start_service_runtime(
 
     started_at = time.perf_counter()
 
-    observe("helix.start", label=label)
+    observe("tool_service.start", label=label)
 
     await host.activity.start_inbuild(lambda: dict(status))
 
@@ -168,7 +168,7 @@ async def start_service_runtime(
         status["state"] = "failed"
         status["error"] = str(error)
         observe_exception(
-            "helix.start.failed",
+            "tool_service.start.failed",
             error,
             elapsed_ms=int((time.perf_counter() - started_at) * 1000),
         )
@@ -184,7 +184,7 @@ async def start_service_runtime(
     host.service_runtime.start_keepalive()
 
     observe(
-        "helix.start.complete",
+        "tool_service.start.complete",
         elapsed_ms=int((time.perf_counter() - started_at) * 1000),
     )
 
@@ -206,7 +206,7 @@ async def prepare_and_start_service_runtime(
     started_at = time.perf_counter()
 
     observe(
-        "helix.prepare.start",
+        "tool_service.prepare.start",
         download_confirmed=download_confirmed,
     )
 
@@ -216,7 +216,7 @@ async def prepare_and_start_service_runtime(
 
         if service_runtime_asset_missing(context) and not download_confirmed:
             if confirm_download is None or not await confirm_download(context):
-                observe("helix.download.declined", level="WARNING")
+                observe("tool_service.download.declined", level="WARNING")
                 return False
 
         prepared = await prepare_service_runtime(
@@ -241,21 +241,21 @@ async def prepare_and_start_service_runtime(
         linked = await host.service_runtime.run_startup(prepare)
     except asyncio.CancelledError:
         observe(
-            "helix.prepare.interrupted",
+            "tool_service.prepare.interrupted",
             level="WARNING",
             elapsed_ms=int((time.perf_counter() - started_at) * 1000),
         )
         raise
     except BaseException as error:
         observe_exception(
-            "helix.prepare.failed",
+            "tool_service.prepare.failed",
             error,
             elapsed_ms=int((time.perf_counter() - started_at) * 1000),
         )
         raise
 
     observe(
-        "helix.prepare.complete",
+        "tool_service.prepare.complete",
         linked=linked,
         elapsed_ms=int((time.perf_counter() - started_at) * 1000),
     )

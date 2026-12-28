@@ -13,6 +13,7 @@ from unittest.mock import (
     AsyncMock,
     Mock
 )
+from tests.fixtures import public_identifiers as published
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent
@@ -142,11 +143,11 @@ def test_root_command_completion_order_is_stable() -> None:
         "/ps",
         "/stop",
         "/mcp",
-        "/helix-link",
-        "/helix-mode",
-        "/helix-unlink",
-        "/helix-home",
-        "/helix-stop",
+        published.LINK,
+        published.MODE,
+        published.UNLINK,
+        published.HOME,
+        published.STOP,
         "/skills",
         "/shutdown",
         "/quit",
@@ -436,11 +437,11 @@ def test_tool_service_prefix_keeps_command_order() -> None:
 
     assert [item.display_text for item in completions] == [
         "/hooks",
-        "/helix-link",
-        "/helix-mode",
-        "/helix-unlink",
-        "/helix-home",
-        "/helix-stop",
+        published.LINK,
+        published.MODE,
+        published.UNLINK,
+        published.HOME,
+        published.STOP,
     ]
 
 
@@ -484,8 +485,8 @@ def test_command_matching_distinguishes_empty_and_argument_states() -> None:
         "/mailbox",
         "/ps",
         "/mcp",
-        "/helix-link",
-        "/helix-mode",
+        published.LINK,
+        published.MODE,
     ],
 )
 def test_bare_surface_commands_stage_their_submission(value) -> None:
@@ -514,7 +515,7 @@ def test_command_catalog_preserves_dispatch_and_input_policies() -> None:
         ("/model gpt-test", "settings_settlement"),
         ("/provider", "settings_settlement"),
         ("/effort", "settings_settlement"),
-        ("/helix-mode", "settings_settlement"),
+        (published.MODE, "settings_settlement"),
         ("/preferences", "local_snapshot"),
         ("/tools", "local_snapshot"),
         ("/diff", "local_snapshot"),
@@ -533,8 +534,8 @@ def test_command_catalog_preserves_dispatch_and_input_policies() -> None:
         ("/mcp start", "background_barrier"),
         ("/mcp force", "background_barrier"),
         ("/stop", "background_action"),
-        ("/helix-link", "background_barrier"),
-        ("/helix-home", "background_barrier"),
+        (published.LINK, "background_barrier"),
+        (published.HOME, "background_barrier"),
         ("/quit", "interrupt"),
         ("/shutdown", "interrupt"),
         ("/new", "reject"),
@@ -547,8 +548,8 @@ def test_command_catalog_preserves_dispatch_and_input_policies() -> None:
         ("/review focus on auth", "reject"),
         ("/mcp stop", "reject"),
         ("/mcp restart", "reject"),
-        ("/helix-unlink", "reject"),
-        ("/helix-stop", "reject"),
+        (published.UNLINK, "reject"),
+        (published.STOP, "reject"),
         ("! rg foo", "reject"),
     ),
 )
@@ -607,7 +608,7 @@ def test_registered_slash_command_inputs_are_resolved(value) -> None:
         "/provider openai-main",
         "/mcp unknown",
         "/listen restart",
-        "/helix-mode app",
+        f"{published.MODE} app",
     ],
 )
 def test_unknown_or_invalid_slash_command_inputs_are_rejected(value) -> None:
@@ -692,7 +693,7 @@ async def test_dispatcher_handles_invalid_slash_without_model(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("command", ["/helix-mode", "/helix-home"])
+@pytest.mark.parametrize("command", [published.MODE, published.HOME])
 async def test_linked_missing_tool_service_runtime_download_ends_current_command(
     monkeypatch,
     command,
@@ -754,7 +755,7 @@ async def test_tool_service_link_remains_the_explicit_connection_command() -> No
         foreground,
     )
 
-    action = await dispatcher.dispatch("/helix-link")
+    action = await dispatcher.dispatch(published.LINK)
 
     assert action is DispatchAction.HANDLED
     foreground.start_tool_service_link.assert_called_once_with()
@@ -763,7 +764,7 @@ async def test_tool_service_link_remains_the_explicit_connection_command() -> No
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("command", ["/helix-mode", "/helix-home"])
+@pytest.mark.parametrize("command", [published.MODE, published.HOME])
 async def test_unlinked_tool_service_command_skips_runtime_lookup(
     monkeypatch,
     command,
@@ -795,7 +796,7 @@ async def test_unlinked_tool_service_command_skips_runtime_lookup(
     foreground.start.assert_not_called()
     choose.assert_not_awaited()
     runtime_context.assert_not_called()
-    status = next(view for view in views if view.type == "tui.helix.status")
+    status = next(view for view in views if view.type == "tui.tool_service.status")
     assert "".join(
         text for _style, text in status.renderable.fragments
     ) == "• Local MCP is not connected"
@@ -825,13 +826,13 @@ async def test_unlinked_tool_service_stop_reports_not_connected() -> None:
         foreground,
     )
 
-    action = await dispatcher.dispatch("/helix-stop")
+    action = await dispatcher.dispatch(published.STOP)
 
     assert action is DispatchAction.HANDLED
     foreground.start.assert_not_called()
     foreground.wait.assert_not_awaited()
     state.invalidate_workspace.assert_not_called()
-    status = next(view for view in views if view.type == "tui.helix.status")
+    status = next(view for view in views if view.type == "tui.tool_service.status")
     assert "".join(text for _style, text in status.renderable.fragments) == (
         "• Local MCP is not connected"
     )
@@ -852,7 +853,7 @@ def test_unlinked_tool_service_unlink_reports_already_unlinked() -> None:
     tool_service.unlink_tool_service_runtime(host)
 
     host.execution.unlink_service.assert_called_once_with()
-    status = next(view for view in views if view.type == "tui.helix.status")
+    status = next(view for view in views if view.type == "tui.tool_service.status")
     assert "".join(text for _style, text in status.renderable.fragments) == (
         "• Local MCP already unlinked"
     )
@@ -873,7 +874,7 @@ def test_linked_tool_service_unlink_reports_unlinked() -> None:
     tool_service.unlink_tool_service_runtime(host)
 
     host.execution.unlink_service.assert_called_once_with()
-    status = next(view for view in views if view.type == "tui.helix.status")
+    status = next(view for view in views if view.type == "tui.tool_service.status")
     assert "".join(text for _style, text in status.renderable.fragments) == (
         "• Local MCP unlinked"
     )
@@ -924,13 +925,13 @@ async def test_tool_service_mode_changes_filter_only_for_linked_runtime(
         TuiRuntime(),
     )
 
-    action = await dispatcher.dispatch("/helix-mode")
+    action = await dispatcher.dispatch(published.MODE)
 
     assert action is DispatchAction.HANDLED
     choose.assert_awaited_once_with(runtime, "app")
     host.execution.set_service_tool_profile.assert_called_once_with("api")
     state.invalidate_workspace.assert_called_once_with()
-    result = next(view for view in views if view.type == "tui.helix.status")
+    result = next(view for view in views if view.type == "tui.tool_service.status")
     assert "".join(
         text for _style, text in result.renderable.fragments
     ) == "• Tool filter set to api"
@@ -2063,7 +2064,7 @@ async def test_tool_service_link_result_is_committed_to_tui(
         "app",
         download_confirmed=False,
     )
-    status = next(view for view in views if view.type == "tui.helix.status")
+    status = next(view for view in views if view.type == "tui.tool_service.status")
     assert status.renderable.plain_text == expected
 
 
@@ -2161,7 +2162,7 @@ async def test_tool_service_mode_menu_uses_current_profile() -> None:
     )
     assert [option.value for option in request.options] == ["app", "api"]
     assert request.selected == 0
-    assert request.view_id == "helix:tool-mode"
+    assert request.view_id == "tool_service:tool-mode"
     assert request.help_text == ""
     assert request.footer_hint == STANDARD_MENU_FOOTER_HINT
     assert (
@@ -2227,7 +2228,7 @@ def test_tool_service_home_failure_uses_browser_failure_status() -> None:
 
     tool_service.render_tool_service_home_failure(host, AppError("open failed"))
 
-    status = next(view for view in views if view.type == "tui.helix.status")
+    status = next(view for view in views if view.type == "tui.tool_service.status")
     text = "".join(text for _style, text in status.renderable.fragments)
     assert text == (
         "■ Failed to open browser for http://127.0.0.1:9000: open failed"
@@ -2276,7 +2277,7 @@ async def test_tool_service_stop_commits_one_final_status(error, expected) -> No
         )
         tool_service.render_tool_service_stop_result(host, result)
 
-    statuses = [view for view in views if view.type == "tui.helix.status"]
+    statuses = [view for view in views if view.type == "tui.tool_service.status"]
     assert len(statuses) == 1
     assert statuses[0].renderable.plain_text == expected
     host.execution.unlink_service.assert_called_once_with()

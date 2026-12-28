@@ -38,6 +38,7 @@ from infrastructure.platform.process_sessions import (
 )
 from main import create_workspace_coding
 from main import create_workspace_runtime
+from tests.fixtures import public_identifiers as published
 
 
 class _FakeSidecarReader:
@@ -177,7 +178,7 @@ def _process_handle_count() -> int | None:
 
 def _fake_startable_client(tmp_path) -> SandboxClient:
     """创建显式绑定测试产物路径的 Sandbox 客户端。"""
-    executable = tmp_path / "mind_sandbox_server.exe"
+    executable = tmp_path / published.WINDOWS_SANDBOX_SERVER
     executable.write_bytes(b"test-sidecar")
     return SandboxClient(
         workspace_root=tmp_path,
@@ -390,7 +391,7 @@ def test_source_windows_sidecar_path_is_platform_specific(tmp_path) -> None:
         / "sandbox"
         / "windows"
         / "bin"
-        / "mind_sandbox_server.exe"
+        / published.WINDOWS_SANDBOX_SERVER
     )
     expected.parent.mkdir(parents=True)
     expected.write_bytes(b"")
@@ -410,7 +411,7 @@ def test_packaged_macos_sidecar_path_is_separate(tmp_path) -> None:
     layout = ApplicationLayout(
         mode="packaged",
         platform="darwin",
-        executable=tmp_path / "mind",
+        executable=tmp_path / published.COMMAND,
         root=tmp_path,
         supports=tmp_path / "schematic" / "supports" / "macos",
     )
@@ -420,7 +421,7 @@ def test_packaged_macos_sidecar_path_is_separate(tmp_path) -> None:
         / "sandbox"
         / "macos"
         / "bin"
-        / "mind_sandbox_server"
+        / published.SANDBOX_SERVER
     )
     expected.parent.mkdir(parents=True)
     expected.write_bytes(b"")
@@ -444,7 +445,7 @@ def test_spawn_payload_only_sends_windows_fields_to_windows_sidecar(
     async def run(platform: str) -> None:
         client = SandboxClient(
             workspace_root=tmp_path,
-            executable=tmp_path / "mind_sandbox_server",
+            executable=tmp_path / published.SANDBOX_SERVER,
             platform=platform,
         )
 
@@ -491,7 +492,7 @@ def test_native_coding_reuses_application_layout_for_sandbox_paths(tmp_path) -> 
     layout = ApplicationLayout(
         mode="packaged",
         platform="darwin",
-        executable=tmp_path / "Sample.app" / "Contents" / "MacOS" / "mind",
+        executable=tmp_path / "Sample.app" / "Contents" / "MacOS" / published.COMMAND,
         root=tmp_path / "Sample.app" / "Contents" / "MacOS",
         supports=(
             tmp_path
@@ -518,7 +519,7 @@ def test_native_coding_reuses_application_layout_for_sandbox_paths(tmp_path) -> 
 
 
 def test_workspace_runtime_hydrates_persistent_network_rules(tmp_path) -> None:
-    rules = tmp_path / ".mind" / "rules"
+    rules = tmp_path / published.DEFAULT_HOME / "rules"
     rules.mkdir(parents=True)
     (rules / "local.rules").write_text(
         'network_rule(host="api.example.com", protocol="https", decision="allow")\n',
@@ -605,7 +606,7 @@ async def test_sidecar_pty_controls_use_terminal_input(
 ) -> None:
     client = SandboxClient(
         workspace_root=tmp_path,
-        executable=tmp_path / "mind_sandbox_server",
+        executable=tmp_path / published.SANDBOX_SERVER,
         platform=platform,
     )
     writes: list[tuple[str, bytes, bool]] = []
@@ -638,7 +639,7 @@ async def test_sidecar_pipe_controls_use_process_protocol(
 ) -> None:
     client = SandboxClient(
         workspace_root=tmp_path,
-        executable=tmp_path / "mind_sandbox_server.exe",
+        executable=tmp_path / published.WINDOWS_SANDBOX_SERVER,
         platform="win32",
     )
     terminations: list[tuple[str, str]] = []
@@ -690,7 +691,7 @@ async def test_sidecar_control_failures_return_stable_tool_reasons(
 ) -> None:
     client = SandboxClient(
         workspace_root=tmp_path,
-        executable=tmp_path / "mind_sandbox_server.exe",
+        executable=tmp_path / published.WINDOWS_SANDBOX_SERVER,
         platform="win32",
     )
 
@@ -773,7 +774,7 @@ async def test_process_session_manager_owns_byte_output_snapshot(tmp_path) -> No
     """验证字节输出、顺序记录和截断事实由会话管理器投影。"""
     client = SandboxClient(
         workspace_root=tmp_path,
-        executable=tmp_path / "mind_sandbox_server.exe",
+        executable=tmp_path / published.WINDOWS_SANDBOX_SERVER,
         platform="win32",
     )
     process = SidecarProcess(client, "sandbox-output")
@@ -823,7 +824,7 @@ async def test_exec_session_projects_inferred_sandbox_denial_after_prior_drain(
     """验证持久会话使用非消费输出快照识别文件读取拒绝。"""
     client = SandboxClient(
         workspace_root=tmp_path,
-        executable=tmp_path / "mind_sandbox_server.exe",
+        executable=tmp_path / published.WINDOWS_SANDBOX_SERVER,
         platform="win32",
     )
     command = "Get-Content -LiteralPath 'C:\\protected.txt'"

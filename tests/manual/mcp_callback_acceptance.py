@@ -22,6 +22,7 @@ from tests.pty import (
     TerminalSize,
     spawn_terminal,
 )
+from tests.fixtures import public_identifiers as published
 
 
 def terminal_state() -> str:
@@ -72,8 +73,8 @@ def run_case(directory: Path, scenario: str, repository: Path) -> dict[str, str 
     root.mkdir()
     fixture = OAuthHttpFixture(block_token=scenario in ("token_cancel", "token_timeout", "logout"))
     environment = {
-        **os.environ, "MIND_HOME": str(root / "config"), "MIND_STATE_HOME": str(root / "state"),
-        "MIND_NO_UPDATE_CHECK": "1", "PYTHONUTF8": "1", "PYTHONPATH": str(repository),
+        **os.environ, published.CONFIG_HOME_ENV: str(root / "config"), published.STATE_HOME_ENV: str(root / "state"),
+        published.DISABLE_UPDATE_ENV: "1", "PYTHONUTF8": "1", "PYTHONPATH": str(repository),
     }
     ConfigStore(root / "config/config.toml").update({("mcp_servers", "acceptance"): {"url": fixture.base + "/mcp"}})
 

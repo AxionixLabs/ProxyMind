@@ -6,6 +6,7 @@ import pytest
 
 from metadata import const
 from protocol.client.manifest import fetch_manifest
+from tests.fixtures import public_identifiers as published
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ async def test_manifest_only_allows_offline_cache_for_service_outage(status):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("field,value", [("service", "helix"), ("host", "Other"), ("station", "darwin"),
+@pytest.mark.parametrize("field,value", [("service", published.SERVICE_COMPONENT), ("host", "Other"), ("station", "darwin"),
                                         ("arch", "arm64"), ("version", "../escape")])
 async def test_invalid_manifest_identity_does_not_fall_back(wire_manifest, field, value):
     wire_manifest["data"][field] = value

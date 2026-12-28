@@ -257,7 +257,7 @@ def _emit_startup_warnings(
 def _emit_tool_service_skipped(controller: CliApplicationHost) -> None:
     """输出工具服务启动被跳过的状态。"""
     controller.frontend.application.emit(ApplicationView(
-        type="helix.skipped",
+        type="tool_service.skipped",
         renderable=StyledBlock(
             plain_text="Tool service · skipped",
             spans=(

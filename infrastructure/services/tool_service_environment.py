@@ -17,7 +17,7 @@ async def fetch_service_exec_env(timeout: float = 1.5) -> dict[str, typing.Any] 
             resp.raise_for_status()
             body = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
-        observe_exception("helix.exec_env.failed", exc, level="WARNING")
+        observe_exception("tool_service.exec_env.failed", exc, level="WARNING")
         return None
 
     if not isinstance(body, dict) or not body.get("ok"):

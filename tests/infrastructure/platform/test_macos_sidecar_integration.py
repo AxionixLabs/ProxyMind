@@ -16,9 +16,10 @@ from infrastructure.platform.sandbox import (
     SandboxClient,
     SandboxProtocolError,
 )
+from tests.fixtures import public_identifiers as published
 def _sidecar_path(repository_root: Path) -> Path:
     """返回测试使用的 macOS sidecar 路径。"""
-    configured = os.environ.get("MIND_SANDBOX_SERVER", "").strip()
+    configured = os.environ.get(published.SANDBOX_ENV, "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
     return (
@@ -27,7 +28,7 @@ def _sidecar_path(repository_root: Path) -> Path:
         / "sandbox"
         / "macos"
         / "bin"
-        / "mind_sandbox_server"
+        / published.SANDBOX_SERVER
     )
 
 

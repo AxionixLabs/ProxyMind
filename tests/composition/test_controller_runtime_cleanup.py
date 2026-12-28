@@ -37,6 +37,7 @@ from infrastructure.config.preferences import Preferences
 from infrastructure.config.store import ConfigStore
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.features.resume import resume_history_session
+from tests.fixtures import public_identifiers as published
 
 
 def _root_session(
@@ -329,8 +330,8 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     launch = tmp_path / "launch"
     target = tmp_path / "target"
     launch.mkdir()
-    (target / ".mind").mkdir(parents=True)
-    (target / ".mind" / "config.toml").write_text(
+    (target / published.DEFAULT_HOME).mkdir(parents=True)
+    (target / published.DEFAULT_HOME / "config.toml").write_text(
         'approval_policy = "never"\n[features]\nsubagents = true\n[agents]\nmax_depth = 3\n', encoding="utf-8",
     )
     config = ConfigSession(ConfigStore(tmp_path / "config.toml"), workspace=launch)

@@ -11,6 +11,7 @@ from infrastructure.platform.sandbox import SandboxProtocolError
 from infrastructure.platform.sandbox import sandbox_executable_path
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
 from main import create_workspace_coding
+from tests.fixtures import public_identifiers as published
 
 
 pytestmark = pytest.mark.runtime_p0
@@ -31,7 +32,7 @@ def _windows_sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
         / "sandbox"
         / "windows"
         / "bin"
-        / "mind_sandbox_server.exe"
+        / published.WINDOWS_SANDBOX_SERVER
     )
     if not sidecar.is_file():
         pytest.skip(f"Windows Sidecar is unavailable: {sidecar}")

@@ -27,6 +27,7 @@ from frontends.tui.session import barriers
 from frontends.tui.session import dispatch
 from frontends.tui.session import loop
 from infrastructure.errors import AppError
+from tests.fixtures import public_identifiers as published
 
 
 def _settings(
@@ -542,7 +543,7 @@ async def test_tool_service_link_stream_command_blocks_only_the_next_model_turn(
     ))
     await first_turn_started.wait()
 
-    runtime.screen.input.buffer.text = "/helix-link"
+    runtime.screen.input.buffer.text = published.LINK
     runtime.submissions.accept_input(runtime.screen.input.buffer)
     await link_started.wait()
 
@@ -835,7 +836,7 @@ async def test_quit_during_stream_barrier_cancels_background_startup(
     ))
     await turn_started.wait()
 
-    runtime.screen.input.buffer.text = "/helix-link"
+    runtime.screen.input.buffer.text = published.LINK
     runtime.submissions.accept_input(runtime.screen.input.buffer)
     await link_started.wait()
     release_turn.set()
@@ -1001,7 +1002,7 @@ async def test_ctrl_c_cancels_tool_service_foreground_task_without_exiting(
         link_tool_service_runtime,
     )
 
-    runtime.submissions.message_queue.put_nowait("/helix-link")
+    runtime.submissions.message_queue.put_nowait(published.LINK)
     run_task = asyncio.create_task(loop.run_tui_loop(
         host,
         protocol_client=Mock(spec=ProtocolCommandClient),
@@ -1023,10 +1024,10 @@ async def test_ctrl_c_cancels_tool_service_foreground_task_without_exiting(
     assert not runtime.foreground_active
     assert not run_task.done()
     cancel_startup.assert_awaited_once_with()
-    assert any(view.type == "tui.helix.interrupted" for view in views)
+    assert any(view.type == "tui.tool_service.interrupted" for view in views)
     interrupted = next(
         view for view in views
-        if view.type == "tui.helix.interrupted"
+        if view.type == "tui.tool_service.interrupted"
     )
     assert fragments_text(interrupted.renderable.fragments) == (
         "• Local MCP · interrupted"

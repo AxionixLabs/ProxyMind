@@ -61,7 +61,7 @@ def capture_turn_environment(
         if service_environment is not None:
             if not isinstance(service_environment, Mapping):
                 raise TypeError("service environment snapshot must be an object")
-            providers["helix"] = service_environment
+            providers["tool_service"] = service_environment
 
     return capture_environment_snapshot(
         host.runtime_services.environment_capability,

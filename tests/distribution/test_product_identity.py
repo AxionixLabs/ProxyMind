@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from metadata import const
-from website.mind.scripts.sync_docs import render_site_metadata
+from tests.fixtures import public_identifiers as published
+from website.docs.scripts.sync_docs import render_site_metadata
 
 
 @pytest.fixture
@@ -49,25 +50,26 @@ from frontends.cli.arguments import create_cli_parser
 from frontends.tui.prompting.commands import command_spec
 from infrastructure.config import paths
 from protocol.transport import auth
+from tests.fixtures import public_identifiers as published
 
 assert const.APP_DESC == "North & South"
 assert const.APP_CN == "南北"
 parser = create_cli_parser()
-assert parser.prog == "mind"
+assert parser.prog == published.COMMAND
 assert "North & South CLI" in parser.format_help()
 assert "North & South Web" in command_spec("web").completion_meta
-assert paths.CONFIG_HOME_ENV == "MIND_HOME"
-assert paths.STATE_HOME_ENV == "MIND_STATE_HOME"
+assert paths.CONFIG_HOME_ENV == published.CONFIG_HOME_ENV
+assert paths.STATE_HOME_ENV == published.STATE_HOME_ENV
 assert paths.SOURCE_ENTRY_NAME == "main.py"
-assert paths.default_state_home(environment={}, user_home=Path.cwd()) == Path.cwd() / ".mind"
-assert (const.SRC_OPERA_PLACE, const.SRC_TOTAL_PLACE) == ("Mind_Mix", "Mind_Report")
-assert (const.R_COLLECTION, const.R_RECOVERY) == ("Mind_Collection", "Mind_Recovery")
-assert const.MACOS_BUNDLE_ID == "Mind"
+assert paths.default_state_home(environment={}, user_home=Path.cwd()) == Path.cwd() / published.DEFAULT_HOME
+assert (const.SRC_OPERA_PLACE, const.SRC_TOTAL_PLACE) == ("Workspace", "Reports")
+assert (const.R_COLLECTION, const.R_RECOVERY) == ("Collection", "Recovery")
+assert const.MACOS_BUNDLE_ID == published.MACOS_BUNDLE_ID
 with patch.object(auth.config, "service_secret", return_value="isolated-test"):
     headers = auth.build_service_headers()
-assert headers["User-Agent"] == "Mind@9.8.7"
-assert headers["X-App-ID"] == "Mind Technologies Inc."
-assert auth.build_service_query()["a"] == "Mind"
+assert headers["User-Agent"] == "agent-client@9.8.7"
+assert headers["X-App-ID"] == "agent-client"
+assert auth.build_service_query()["a"] == "agent-client"
 build.write_windows_installer(Path.cwd())
 for platform in ("win32", "darwin"):
     system = SimpleNamespace(platform=platform, executable=sys.executable)
@@ -82,19 +84,19 @@ for platform in ("win32", "darwin"):
         result = asyncio.run(build.packaging())
     rename, flags = result[4:6]
     if platform == "win32":
-        assert rename[1].name == "MindEngine"
+        assert rename[1].name == "ClientRuntime"
         assert "--product-name=North & South" in flags
         assert "--product-version=9.8.7" in flags
     else:
         assert rename[1].name == "North & South.app"
         assert "--macos-app-name=North & South" in flags
-        assert "--macos-signed-app-name=Mind" in flags
+        assert f"--macos-signed-app-name={published.MACOS_BUNDLE_ID}" in flags
         assert "--macos-app-version=9.8.7" in flags
     assert flags[-1] == "main.py"
-    assert "--output-folder-name=mind" in flags
-    assert "--output-filename=mind" in flags
+    assert f"--output-folder-name={published.COMMAND}" in flags
+    assert f"--output-filename={published.COMMAND}" in flags
     assert result[6][0].stem == "launch"
-    assert result[6][1].stem == "mind"
+    assert result[6][1].stem == published.COMMAND
 """
     resources = Path("schematic/resources/documents")
     shutil.copytree(repository_root / resources, renamed_product / resources)
@@ -106,14 +108,22 @@ for platform in ("win32", "darwin"):
     definitions = (output / "product.iss").read_text(encoding="utf-8-sig")
     assert '#define MyAppName "North & South"' in definitions
     assert '#define MyAppVersion "9.8.7"' in definitions
-    assert '#define MyEngineName "MindEngine"' in definitions
+    assert '#define MyEngineName "ClientRuntime"' in definitions
+    assert f'#define MyAppPublisher "{const.AUTHOR}"' in definitions
+    assert f'Copyright (C) {const.APP_YEAR} {const.AUTHOR}.' in definitions
+    installer = (repository_root / "build.iss").read_text(encoding="utf-8")
+    assert r"DefaultDirName={autopf}\AgentClient" in installer
+    assert '#define MyAppAssocKey "AgentClient.File.myp"' in installer
+    launcher = repository_root / "schematic/resources/automation/launch.bat"
+    assert rf"%~dp0ClientRuntime\{published.WINDOWS_EXECUTABLE}" in launcher.read_text(encoding="utf-8")
     for stage in ("before", "after"):
         text = (output / f"app_{stage}.txt").read_text(encoding="utf-8-sig")
         assert "North & South :: 南北" in text
     render_site_metadata(renamed_product, renamed_product / "website")
     data = renamed_product / "website/src/generated/product.json"
     assert json.loads(data.read_text(encoding="utf-8")) == {
-        "name": "North & South", "nameZh": "南北", "year": const.APP_YEAR,
+        "name": "North & South", "nameZh": "南北", "year": const.APP_YEAR, "author": const.AUTHOR,
+        "origin": const.DOCS_ORIGIN,
     }
 
 
@@ -127,24 +137,31 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         ignore=shutil.ignore_patterns("node_modules", "applications", "*.tgz"),
     )
     applications = renamed_product / "applications"
-    for entry in ("North & South.app/Contents/MacOS/mind", "MindEngine/mind.exe", "mind.bat"):
+    windows_runtime = Path("ClientRuntime") / published.WINDOWS_EXECUTABLE
+    for entry in (
+        Path("North & South.app/Contents/MacOS") / published.COMMAND,
+        windows_runtime,
+        published.WINDOWS_LAUNCHER,
+    ):
         path = applications / entry
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     (applications / "Structure").mkdir()
     subprocess.run(["node", "scripts/sync-applications.js"], cwd=npm, check=True, timeout=30)
     packages = npm / "packages"
-    launcher = json.loads((packages / "mind/package.json").read_text(encoding="utf-8"))
-    assert launcher["name"] == "@craftline/mind"
-    assert launcher["bin"] == {"mind": "bin/cli.js"}
-    assert (packages / "mind" / launcher["bin"]["mind"]).is_file()
+    package_dir = packages / published.COMMAND
+    launcher = json.loads((package_dir / "package.json").read_text(encoding="utf-8"))
+    assert launcher["name"] == published.LAUNCHER_PACKAGE
+    assert launcher["bin"] == {published.COMMAND: "bin/cli.js"}
+    assert (package_dir / launcher["bin"][published.COMMAND]).is_file()
     assert "displayName" not in launcher
     assert launcher["description"] == "Command-line launcher for the desktop client."
     assert launcher["version"] == "9.8.7"
     for platform, target in (
-        ("darwin", "Mind.app/Contents/MacOS/mind"), ("win32", "MindEngine/mind.exe"),
+        ("darwin", Path("Client.app/Contents/MacOS") / published.COMMAND),
+        ("win32", windows_runtime),
     ):
-        package = packages / f"mind-{platform}"
+        package = packages / f"{published.COMMAND}-{platform}"
         record = json.loads((package / "package.json").read_text(encoding="utf-8"))
         assert record["version"] == launcher["optionalDependencies"][record["name"]] == "9.8.7"
         system = "macOS" if platform == "darwin" else "Windows"

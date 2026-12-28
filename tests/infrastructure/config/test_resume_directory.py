@@ -11,6 +11,7 @@ from infrastructure.config.store import ConfigStore
 from infrastructure.config.preferences import Preferences
 from infrastructure.config.settings_session import SettingsSession
 from agent.domain.policies import preset_permissions
+from tests.fixtures import public_identifiers as published
 
 
 @pytest.mark.parametrize("mode", ["session", "current"])
@@ -52,8 +53,8 @@ def test_target_trust_and_settings_are_prepared_before_workspace_commit(tmp_path
     launch = tmp_path / "launch"
     target = tmp_path / "target"
     launch.mkdir()
-    (target / ".mind").mkdir(parents=True)
-    (target / ".mind" / "config.toml").write_text(
+    (target / published.DEFAULT_HOME).mkdir(parents=True)
+    (target / published.DEFAULT_HOME / "config.toml").write_text(
         'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n', encoding="utf-8",
     )
     session = ConfigSession(ConfigStore(tmp_path / "config.toml"), workspace=launch)

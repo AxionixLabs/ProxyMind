@@ -303,7 +303,7 @@ async def test_tui_starts_external_mcp_before_tool_service_background(
     )
     tool_service_status = next(
         view for view in views
-        if view.type == "tui.helix.status"
+        if view.type == "tui.tool_service.status"
     )
     assert tool_service_status.renderable.plain_text == "■ Local MCP ready"
 

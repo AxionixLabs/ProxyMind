@@ -3,6 +3,8 @@
 从仓库根目录运行 `python -m pytest`。仓库使用 importlib 导入测试，避免 `tests/pty`
 覆盖 Python 标准库的同名模块。验证品牌变更时，`tests/distribution/test_product_identity.py`
 在隔离目录使用临时名称，检查源码入口、CLI、协议身份、安装器和平台包。
+`tests/fixtures/public_identifiers.py` 集中记录跨测试使用的已发布命令、配置键和文件名。
+这些期望值独立于生产代码，避免两边同时漂移时测试仍通过。
 
 测试集使用 pytest 作为执行内核，目录按 `ARCHITECTURE.md` 中的稳定责任所有者组织，marker
 只表达跨目录的风险门禁或环境要求。本文是测试归属、测试设施和执行方式的唯一长期说明。

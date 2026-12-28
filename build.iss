@@ -5,7 +5,7 @@
 #define MyAppVerName MyAppName + " v" + MyAppVersion
 #define MyAppAssocName MyAppName + " File"
 #define MyAppAssocExt ".myp"
-#define MyAppAssocKey "MindFile.myp"
+#define MyAppAssocKey "AgentClient.File.myp"
 #define MyAppId "{{2FB8B36B-1BE1-4A97-9203-E89D50F0BE6E}}"
 
 
@@ -22,7 +22,7 @@ AppCopyright={#MyAppCopyright}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={autopf}\Mind
+DefaultDirName={autopf}\AgentClient
 ChangesAssociations=yes
 DisableProgramGroupPage=yes
 DisableWelcomePage=no

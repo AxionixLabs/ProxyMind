@@ -67,7 +67,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--profile",
-        help="Use ~/.mind/<profile>.config.toml through ConfigSession.",
+        help="Load <profile>.config.toml from the client configuration directory.",
     )
     parser.add_argument("--timeout", type=float, default=30.0)
     parser.add_argument(

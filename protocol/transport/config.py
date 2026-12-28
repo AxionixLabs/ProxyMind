@@ -6,17 +6,16 @@ import os
 from metadata import const
 
 CHARSET            = const.CHARSET
-CLIENT_NAME        = const.APP_NAME
-CLIENT_DESCRIPTION = const.SERVICE_NAME
+CLIENT_ID          = const.SERVICE_NAME
 CLIENT_VERSION     = const.APP_VERSION
-CLIENT_PUBLISHER   = const.PUBLISHER
 
 BASE_URL = r"http://127.0.0.1:3333"
-MCP_ED   = r"/helix/mcp"
+MCP_ED   = r"/tools/mcp"
+MCP_SERVER_NAME = "tool-service"
 
 MASTER   = r"7zUyfFya8Av0_ixhxKgLeGfVkKF0xy5qQw9pGnEobEZx6kgjKmrUVHiUvdlibNKwybf_H1vRt7_-2PfMLmtACA%"
-ISSUER   = r"https://auth.helix.local/issuer"
-AUDIENCE = r"helix-mcp-api"
+ISSUER   = r"https://auth.tools.local/issuer"
+AUDIENCE = r"tool-service-mcp"
 
 
 DOMAIN = r"https://api.appserverx.com"

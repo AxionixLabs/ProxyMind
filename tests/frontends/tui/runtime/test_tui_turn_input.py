@@ -44,6 +44,7 @@ from protocol.schema.stream_events import (
     TurnInputAcceptedEvent,
 )
 from protocol.schema.turn_inputs import TurnInput
+from tests.fixtures import public_identifiers as published
 
 
 @pytest.fixture
@@ -210,7 +211,7 @@ def test_session_title_event_updates_cursor_and_emits_resume_coordinates(
     assert view.type == "session.title.updated"
     assert fragments_text(view.renderable.fragments) == (
         "• Session renamed to Review current changes. To resume this session "
-        "run mind resume, then select Review current changes (sid_1)"
+        f"run {published.RESUME}, then select Review current changes (sid_1)"
     )
     cyan_style = prompt_style(TERMINAL_CYAN_STYLE)
     highlighted = [
@@ -220,7 +221,7 @@ def test_session_title_event_updates_cursor_and_emits_resume_coordinates(
     ]
     assert highlighted == [
         "Review current changes",
-        "mind resume",
+        published.RESUME,
         "Review current changes (sid_1)",
     ]
     assert all("dim" not in style for style, _text in view.renderable.fragments)

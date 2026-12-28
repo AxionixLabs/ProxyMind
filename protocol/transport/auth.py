@@ -57,7 +57,7 @@ def build_service_headers() -> dict[str, str]:
         "typ": "JWT",
     }
     payload = {
-        "app": config.CLIENT_DESCRIPTION,
+        "app": config.CLIENT_ID,
         "iat": now,
         "exp": now + 300,
         "jti": secrets.token_hex(8),
@@ -76,9 +76,9 @@ def build_service_headers() -> dict[str, str]:
     ).digest()
 
     return {
-        "User-Agent": f"{config.CLIENT_DESCRIPTION}@{config.CLIENT_VERSION}",
+        "User-Agent": f"{config.CLIENT_ID}@{config.CLIENT_VERSION}",
         "Content-Type": "application/json",
-        "X-App-ID": config.CLIENT_PUBLISHER,
+        "X-App-ID": config.CLIENT_ID,
         "X-App-Token": (
             f"{header_part}.{payload_part}.{encode_part(signature)}"
         ),
@@ -90,7 +90,7 @@ def build_service_headers() -> dict[str, str]:
 def build_service_query() -> dict[str, str | int]:
     """构建远端服务请求使用的公共查询参数。"""
     return {
-        "a": config.CLIENT_DESCRIPTION,
+        "a": config.CLIENT_ID,
         "t": int(time.time()),
         "n": secrets.token_hex(8),
     }

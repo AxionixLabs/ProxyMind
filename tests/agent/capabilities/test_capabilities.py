@@ -124,7 +124,7 @@ async def test_in_memory_tool_service_serializes_lifecycle_and_close() -> None:
     assert calls == ["start", "restart", "stop", "close"]
     with pytest.raises(CapabilityError) as captured:
         await capability.ensure_ready()
-    assert captured.value.code == "helix_closed"
+    assert captured.value.code == "tool_service_closed"
 
 
 @pytest.mark.anyio
@@ -136,7 +136,7 @@ async def test_in_memory_tool_service_normalizes_start_failure() -> None:
     with pytest.raises(CapabilityError) as captured:
         await capability.ensure_ready()
 
-    assert captured.value.code == "helix_start_failed"
+    assert captured.value.code == "tool_service_start_failed"
     assert captured.value.retryable is True
     assert capability.state == "failed"
 

@@ -27,6 +27,7 @@ from infrastructure.config.paths import ApplicationLayout
 from agent.domain.policies import PermissionSettings
 from agent.harness.sessions.owner import SessionRuntimeOwner
 from agent.harness.hooks.registry import HookRegistry
+from tests.fixtures import public_identifiers as published
 def _source_layout(tmp_path: Path) -> ApplicationLayout:
     return ApplicationLayout(
         mode="source",
@@ -685,9 +686,9 @@ async def test_mcp_stdio_handshake(
 ) -> None:
     repository = repository_root
     environment = dict(os.environ)
-    environment["MIND_HOME"] = str(tmp_path / ".mind")
-    environment["HELIX_HOME"] = str(tmp_path / ".helix")
-    environment["HELIX_STORAGE_ROOT"] = environment["HELIX_HOME"]
+    environment[published.CONFIG_HOME_ENV] = str(tmp_path / "config")
+    environment[published.SERVICE_HOME_ENV] = str(tmp_path / "service")
+    environment[published.SERVICE_STORAGE_ENV] = environment[published.SERVICE_HOME_ENV]
     parameters = StdioServerParameters(
         command=sys.executable,
         args=[str(repository / "main.py"), "mcp-server"],

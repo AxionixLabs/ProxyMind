@@ -7,6 +7,7 @@ import pytest
 
 import build
 from metadata import const
+from tests.fixtures import public_identifiers as published
 
 
 async def _empty_stream():
@@ -29,7 +30,7 @@ async def test_macos_bundle_assets_remove_quarantine_and_limit_chmod(
     tmp_path,
 ) -> None:
     bundle = tmp_path / "Sample.app"
-    executable = bundle / "Contents" / "MacOS" / "mind"
+    executable = bundle / "Contents" / "MacOS" / published.COMMAND
     document = bundle / "Contents" / "Resources" / "README.md"
     executable.parent.mkdir(parents=True)
     document.parent.mkdir(parents=True)
@@ -66,7 +67,7 @@ async def test_macos_bundle_assets_remove_quarantine_and_limit_chmod(
 async def test_macos_bundle_assets_reject_missing_executable(tmp_path) -> None:
     bundle = tmp_path / "Sample.app"
     bundle.mkdir()
-    missing = bundle / "Contents" / "MacOS" / "mind"
+    missing = bundle / "Contents" / "MacOS" / published.COMMAND
 
     with pytest.raises(build.AppError, match="macOS 可执行文件缺失"):
         await build.prepare_macos_bundle_assets(
@@ -99,7 +100,7 @@ async def test_macos_bundle_assets_skip_other_platforms(
 
 def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
     target = tmp_path / "Sample.app" / "Contents" / "MacOS"
-    launcher = tmp_path / "mind.sh"
+    launcher = tmp_path / f"{published.COMMAND}.sh"
 
     executable_paths = set(build.macos_bundle_executables(target, launcher))
     supports = target / const.SCHEMATIC / const.SUPPORTS / "macos"
@@ -110,7 +111,7 @@ def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
     } <= executable_paths
     assert supports / "ast-grep" / "sg" in executable_paths
     assert (
-        supports / "helix.app" / "Contents" / "MacOS" / "helix"
+        supports / published.MACOS_SERVICE_BUNDLE / "Contents" / "MacOS" / published.SERVICE_COMPONENT
     ) in executable_paths
     assert (
         target
@@ -118,7 +119,7 @@ def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
         / "sandbox"
         / "macos"
         / "bin"
-        / "mind_sandbox_server"
+        / published.SANDBOX_SERVER
     ) in executable_paths
 
 
@@ -139,9 +140,9 @@ def test_windows_sandbox_runtime_requires_all_three_binaries(tmp_path) -> None:
 @pytest.mark.parametrize(
     "missing_name",
     [
-        "mind_sandbox_server.exe",
-        "mind-command-runner.exe",
-        "mind-windows-sandbox-setup.exe",
+        published.WINDOWS_SANDBOX_SERVER,
+        published.WINDOWS_COMMAND_RUNNER,
+        published.WINDOWS_SANDBOX_SETUP,
     ],
 )
 def test_windows_sandbox_runtime_rejects_missing_helper(
@@ -165,7 +166,7 @@ def test_macos_sandbox_runtime_rejects_missing_sidecar(tmp_path) -> None:
 
     with pytest.raises(
         build.AppError,
-        match="mind_sandbox_server",
+        match=published.SANDBOX_SERVER,
     ):
         build.validate_sidecar_assets("darwin", sandbox)
 
@@ -187,9 +188,9 @@ async def test_extensions_are_normalized_before_provider_bundle_is_copied(
     resources = schematic / "resources"
     supports = schematic / "supports" / "macos"
     skills = schematic / "skills"
-    sidecar = schematic / "sandbox" / "macos" / "bin" / "mind_sandbox_server"
+    sidecar = schematic / "sandbox" / "macos" / "bin" / published.SANDBOX_SERVER
     launcher = resources / "automation" / "launch.sh"
-    provider_root = supports / "helix.app" / "Contents" / "MacOS"
+    provider_root = supports / published.MACOS_SERVICE_BUNDLE / "Contents" / "MacOS"
 
     launcher.parent.mkdir(parents=True)
     skills.mkdir(parents=True)
@@ -217,7 +218,7 @@ async def test_extensions_are_normalized_before_provider_bundle_is_copied(
         "macos",
     )
 
-    provider_copy = target / const.SCHEMATIC / "supports" / "macos" / "helix.app"
+    provider_copy = target / const.SCHEMATIC / "supports" / "macos" / published.MACOS_SERVICE_BUNDLE
     observations: list[bool] = []
     normalize_extensions = build.rename_so_files
 

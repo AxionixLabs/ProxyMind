@@ -24,6 +24,7 @@ from tests.manual.session_delete_live import (
     wait_turn,
 )
 from tests.pty import PtyKey
+from tests.fixtures import public_identifiers as published
 
 
 def wait_ready(terminal, directory):
@@ -83,14 +84,14 @@ def check_summary(terminal, artifact, fact, *, resume, archived=False, offset=0,
     else:
         assert "Token usage" not in text
     if resume:
-        assert f"■ To continue this session, run:\n  mind resume {fact['sid']}" in text, text[-1200:]
+        assert f"■ To continue this session, run:\n  {published.RESUME} {fact['sid']}" in text, text[-1200:]
         lines = terminal.screen.snapshot().visible_lines
-        row = next(index for index, line in enumerate(lines) if line.startswith("  mind resume "))
+        row = next(index for index, line in enumerate(lines) if line.startswith(f"  {published.RESUME} "))
         cell = terminal.screen.cell(row, 2)
         assert not cell.bold
         assert (cell.foreground == "default") is no_color
     else:
-        assert "mind resume" not in text, text[-1200:]
+        assert published.RESUME not in text, text[-1200:]
     if archived:
         assert f"Session archived: {fact['sid']}" in text
     if offset:
@@ -144,7 +145,7 @@ def verify_exits(directory, workspace, domain, control, proxy):
                 command(terminal, entry)
             assert terminal.wait_for_exit(timeout=30) == 0
             assert "Token usage" not in terminal.session.output_text()
-            assert "mind resume" not in terminal.session.output_text()
+            assert published.RESUME not in terminal.session.output_text()
             terminal.save_failure_artifacts(directory / ("empty-" + entry.replace("/", "")))
     verify_lost_delete(directory, workspace, domain, proxy)
     save(directory / "exit-results.json", results)
@@ -175,7 +176,7 @@ def verify_lost_delete(directory, workspace, domain, proxy):
         terminal.save_failure_artifacts(directory / "pending-delete-exit")
         text = terminal.session.output_text()
         assert "Session deletion is pending." in text
-        assert request["request_id"] in text and "mind resume" not in text
+        assert request["request_id"] in text and published.RESUME not in text
     posted = len([item for item in proxy.facts if item["method"] == "POST"])
     with launch(directory, workspace) as terminal:
         wait_ready(terminal, directory)
@@ -231,7 +232,7 @@ def verify_access_denied(directory, workspace, domain, identity):
         command(terminal, "/exit")
         assert terminal.wait_for_exit(timeout=30) == 0
         terminal.save_failure_artifacts(directory / "denied-resume-fixed")
-        assert "mind resume" not in terminal.session.output_text()
+        assert published.RESUME not in terminal.session.output_text()
         assert "Token usage" not in terminal.session.output_text()
 
 
@@ -248,7 +249,7 @@ def verify_close_failure(directory, workspace, identity):
             terminal.save_failure_artifacts(directory / "close-failed")
             assert code != 0
             assert "Token usage" not in terminal.session.output_text()
-            assert "mind resume" not in terminal.session.output_text()
+            assert published.RESUME not in terminal.session.output_text()
         finally:
             connection.rollback()
             connection.close()

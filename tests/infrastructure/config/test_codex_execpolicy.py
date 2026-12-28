@@ -17,6 +17,7 @@ from infrastructure.platform.network import (
     NetworkDecision,
 )
 from agent.domain.approvals import NetworkProtocol
+from tests.fixtures import public_identifiers as published
 
 
 def test_rules_parser_uses_strictest_matching_decision() -> None:
@@ -94,7 +95,7 @@ def test_complex_shell_syntax_cannot_use_inner_allow_rule(tmp_path) -> None:
 
 
 def test_manager_loads_workspace_rules(tmp_path) -> None:
-    rules = tmp_path / ".mind" / "rules"
+    rules = tmp_path / published.DEFAULT_HOME / "rules"
     rules.mkdir(parents=True)
     (rules / "local.rules").write_text(
         'prefix_rule(pattern=["adb"], decision="allow")\n',
@@ -149,7 +150,7 @@ def test_session_approval_is_exact_and_does_not_override_forbidden(tmp_path) -> 
     manager = ExecPolicyManager(
         workspace_root=tmp_path,
         policy=policy,
-        writable_rules_path=tmp_path / ".mind" / "rules" / "default.rules",
+        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
     )
 
     manager.add_approval_for_session("rm -rf build", cwd=tmp_path)
@@ -161,7 +162,7 @@ def test_session_approval_is_exact_and_does_not_override_forbidden(tmp_path) -> 
 
 
 def test_persistent_amendment_updates_memory_and_local_rules(tmp_path) -> None:
-    rules_path = tmp_path / ".mind" / "rules" / "default.rules"
+    rules_path = tmp_path / published.DEFAULT_HOME / "rules" / "default.rules"
     manager = ExecPolicyManager(
         workspace_root=tmp_path,
         rules_paths=(),
@@ -194,7 +195,7 @@ def test_persistent_amendment_updates_memory_and_local_rules(tmp_path) -> None:
 
 
 def test_persistent_network_rule_updates_memory_and_local_rules(tmp_path) -> None:
-    rules_path = tmp_path / ".mind" / "rules" / "default.rules"
+    rules_path = tmp_path / published.DEFAULT_HOME / "rules" / "default.rules"
     manager = ExecPolicyManager(
         workspace_root=tmp_path,
         rules_paths=(),
@@ -233,7 +234,7 @@ def test_complex_shell_command_has_no_persistent_prefix_proposal(tmp_path) -> No
     manager = ExecPolicyManager(
         workspace_root=tmp_path,
         rules_paths=(),
-        writable_rules_path=tmp_path / ".mind" / "rules" / "default.rules",
+        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
     )
 
     assert manager.proposed_execpolicy_amendment(

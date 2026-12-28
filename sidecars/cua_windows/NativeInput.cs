@@ -381,7 +381,7 @@ internal sealed class NativeInput : IDisposable
     internal static int RunReleaseGuard()
     {
         var pending = new HashSet<string>(StringComparer.Ordinal);
-        using var lease = new Mutex(false, $"Local\\ProxyMind.DesktopInput.{Process.GetCurrentProcess().SessionId}");
+        using var lease = new Mutex(false, $"Local\\AgentClient.DesktopInput.{Process.GetCurrentProcess().SessionId}");
         bool acquired = false;
         try
         {

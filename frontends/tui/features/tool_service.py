@@ -119,7 +119,7 @@ def _present_tool_service_result(
 
     if not block.plain_text:
         return None
-    _present(host, block, view_type="tui.helix.status")
+    _present(host, block, view_type="tui.tool_service.status")
     _present(host, view_type="tui.gap")
 
 
@@ -161,7 +161,7 @@ def render_tool_service_mode_result(host: "TuiApplicationHost", mode: ToolFilter
             TextSpan("Tool filter set to ", BRIGHT_STYLE),
             TextSpan(mode, BRIGHT_STYLE),
         ),
-        view_type="tui.helix.status",
+        view_type="tui.tool_service.status",
     )
     _present(host, view_type="tui.gap")
 
@@ -194,7 +194,7 @@ def render_tool_service_command_failure(
             TextSpan("Failed", FAILURE_STYLE),
             TextSpan(f" · {detail}", BODY_STYLE),
         ),
-        view_type="tui.helix.status",
+        view_type="tui.tool_service.status",
     )
     _present(host, view_type="tui.gap")
 
@@ -210,7 +210,7 @@ def render_tool_service_notice(
             TextSpan("• ", BODY_STYLE),
             TextSpan(str(message).strip(), BODY_STYLE),
         ),
-        view_type="tui.helix.status",
+        view_type="tui.tool_service.status",
     )
     _present(host, view_type="tui.gap")
 
@@ -241,7 +241,7 @@ def render_tool_service_interrupted(
     _present(
         host,
         interrupted_status_block(label),
-        view_type="tui.helix.interrupted",
+        view_type="tui.tool_service.interrupted",
     )
     _present(host, view_type="tui.gap")
 
@@ -281,7 +281,7 @@ def render_tool_service_home_failure(host: "TuiApplicationHost", error: BaseExce
             f"Failed to open browser for {tool_service_runtime_home_url(host)}: "
             f"{detail}",
         ),
-        view_type="tui.helix.status",
+        view_type="tui.tool_service.status",
     )
     _present(host, view_type="tui.gap")
 
@@ -314,7 +314,7 @@ async def confirm_runtime_download(
     """在主 TUI 中确认是否下载缺失的工具运行时。"""
     result = await runtime.select_menu(MenuRequest(
         title="Local Tool Setup",
-        view_id="helix:runtime-setup",
+        view_id="tool_service:runtime-setup",
         status="Download the local runtime required for MCP tools.",
         help_text="",
         footer_hint=STANDARD_MENU_FOOTER_HINT,
@@ -347,7 +347,7 @@ async def choose_tool_service_profile(
     """选择当前服务连接使用的工具过滤模式。"""
     selected = await runtime.select_menu(MenuRequest(
         title="Update Local Tool Mode",
-        view_id="helix:tool-mode",
+        view_id="tool_service:tool-mode",
         status="Choose the tool filter used by the connected local MCP server.",
         help_text="",
         footer_hint=STANDARD_MENU_FOOTER_HINT,

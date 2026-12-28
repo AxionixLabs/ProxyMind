@@ -10,6 +10,7 @@ from infrastructure.update import runtime as upgrade_module
 from infrastructure.update.runtime import Upgrade
 from frontends.terminal import TerminalDownloadRenderer
 from frontends.terminal import download_renderer
+from tests.fixtures import public_identifiers as published
 
 
 @pytest.mark.anyio
@@ -51,7 +52,7 @@ async def test_install_cancellation_waits_for_threaded_phase(
     def extract_runtime(**kwargs):
         phase_started.set()
         assert release_phase.wait(timeout=2.0)
-        runtime_root = kwargs["extract_dir"] / "helix.dist"
+        runtime_root = kwargs["extract_dir"] / published.WINDOWS_SERVICE_DIRECTORY
         runtime_root.mkdir(parents=True)
         return runtime_root
 

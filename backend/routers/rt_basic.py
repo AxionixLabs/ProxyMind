@@ -63,7 +63,7 @@ async def api_healthz() -> dict:
     """
     return {
         "ok": True,
-        "service": f"{const.APP_NAME} mcp",
+        "service": const.MCP_SERVER_NAME,
         "transport": "streamable-http"
     }
 
@@ -85,7 +85,7 @@ async def api_version() -> dict:
     """
     return {
         "ok": True,
-        "service": f"{const.APP_NAME} mcp",
+        "service": const.MCP_SERVER_NAME,
         "version": const.APP_VERSION
     }
 

@@ -25,7 +25,7 @@ def _doctor_context(tmp_path, *, packaged: bool = False) -> DoctorContext:
     state_home = tmp_path / "state"
     runtime_spec = ServiceRuntimeSpec(
         supports=str(tmp_path / "supports"),
-        executable=str(tmp_path / "supports" / "helix.exe"),
+        executable=str(tmp_path / "supports" / "runtime.exe"),
         launch_command=["python", "-m", "backend.service"],
         path_entries=(),
     )
@@ -238,7 +238,7 @@ def test_doctor_entry_skips_runtime_bootstrap(monkeypatch, tmp_path) -> None:
     )
     runtime_spec = ServiceRuntimeSpec(
         supports=str(tmp_path / "supports"),
-        executable=str(tmp_path / "helix.exe"),
+        executable=str(tmp_path / "runtime.exe"),
         launch_command=["python", "-m", "backend.service"],
         path_entries=(),
     )

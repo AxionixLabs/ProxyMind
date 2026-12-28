@@ -30,6 +30,7 @@ from infrastructure.platform.process_sessions import ProcessSessionSpec
 from infrastructure.platform.pty import LocalInteractiveProcessCapability
 from infrastructure.workspace.commands.process import ProcessCommandExecutor
 from main import create_workspace_coding
+from tests.fixtures import public_identifiers as published
 pytestmark = pytest.mark.pty_acceptance
 
 
@@ -105,9 +106,9 @@ def _sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
     )
     platform_directory = "windows" if os.name == "nt" else "macos"
     executable_name = (
-        "mind_sandbox_server.exe"
+        published.WINDOWS_SANDBOX_SERVER
         if os.name == "nt"
-        else "mind_sandbox_server"
+        else published.SANDBOX_SERVER
     )
     sidecar = (
         repository_root

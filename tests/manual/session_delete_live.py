@@ -16,6 +16,7 @@ from http.server import (
     BaseHTTPRequestHandler,
     ThreadingHTTPServer,
 )
+from tests.fixtures import public_identifiers as published
 from pathlib import Path
 
 from agent.stores.agents.graph import AgentGraphStore
@@ -192,7 +193,7 @@ def launch(directory, workspace, *arguments, columns=100, no_color=False):
     """从稳定 main.py 入口启动完整客户端，隔离配置与所有本地状态。"""
     return spawn_terminal(
         [sys.executable, str(REPOSITORY / "main.py"), *arguments], cwd=workspace,
-        env={**os.environ, "PYTHONUTF8": "1", "MIND_HOME": str(directory / "config"), "MIND_STATE_HOME": str(directory / "state")},
+        env={**os.environ, "PYTHONUTF8": "1", published.CONFIG_HOME_ENV: str(directory / "config"), published.STATE_HOME_ENV: str(directory / "state")},
         size=TerminalSize(rows=32, columns=columns), terminal=TerminalEnvironment(no_color=no_color),
         failure_artifact_directory=directory / "failure-terminal",
     )
@@ -362,7 +363,7 @@ def accept(directory, *, exit_summary=False, route=None, pause_before_delete=Fal
                 terminal.send_key(PtyKey.ENTER)
                 facts["delete_exit_code"] = terminal.wait_for_exit(timeout=30)
                 assert facts["delete_exit_code"] == 0
-                assert "mind resume" not in terminal.screen.snapshot().visible_text
+                assert published.RESUME not in terminal.screen.snapshot().visible_text
                 if exit_summary:
                     from tests.manual.exit_summary_live import check_summary
 

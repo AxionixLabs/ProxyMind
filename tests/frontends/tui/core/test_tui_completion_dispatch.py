@@ -51,6 +51,7 @@ from frontends.tui.prompting.skills import (
     skill_query_token,
 )
 from frontends.tui.session.barriers import TuiForegroundTasks
+from tests.fixtures import public_identifiers as published
 
 
 async def render_next_frame(runtime: TuiRuntime):
@@ -68,8 +69,8 @@ async def render_next_frame(runtime: TuiRuntime):
 @pytest.mark.parametrize(
     "command",
     (
-        "/helix-link",
-        "/helix-stop",
+        published.LINK,
+        published.STOP,
         "/fork",
         "/compact",
         "/mcp stop",
@@ -188,8 +189,8 @@ async def test_slash_command_result_uses_current_layout(
     (
         "/compact",
         "/fork",
-        "/helix-link",
-        "/helix-stop",
+        published.LINK,
+        published.STOP,
         "/mcp stop",
     ),
 )
@@ -336,14 +337,14 @@ async def test_stream_command_result_uses_natural_layout_after_turn() -> None:
                 runtime.input_model.refresh_completion_menu(buffer)
                 assert buffer.complete_state is not None
                 await render_next_frame(runtime)
-                buffer.insert_text("helix-link")
+                buffer.insert_text(published.LINK.removeprefix("/"))
                 pipe_input.send_text("\r")
 
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + 1.0
                 while not handled and loop.time() < deadline:
                     await asyncio.sleep(0.001)
-                assert handled == ["/helix-link"]
+                assert handled == [published.LINK]
 
                 runtime.queue_background_block(
                     FragmentBlock((("", "■ Local MCP ready"),)),

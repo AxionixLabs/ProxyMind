@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from agent.domain.mcp_authorization import McpAuthorizationStatus
 from infrastructure.config.store import ConfigStore
 from metadata import const
+from tests.fixtures import public_identifiers as published
 
 
 class CliAuthorization(BaseModel):
@@ -60,8 +61,8 @@ def main() -> None:
     if not (repository / "main.py").is_file():
         parser.error("--repository must be the source repository root")
     environment = {
-        **os.environ, "MIND_HOME": str(directory / "config"),
-        "MIND_STATE_HOME": str(directory / "state"), "MIND_NO_UPDATE_CHECK": "1",
+        **os.environ, published.CONFIG_HOME_ENV: str(directory / "config"),
+        published.STATE_HOME_ENV: str(directory / "state"), published.DISABLE_UPDATE_ENV: "1",
         "PYTHONUTF8": "1", "PYTHONPATH": "",
     }
     arguments = [] if args.action == "tui" else ["mcp", args.action]

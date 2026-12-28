@@ -76,7 +76,7 @@ def build_default_agent_config() -> AgentConfig:
     return AgentConfig(
         base_url=service_endpoints.domain(),
         device_id=build_device_id(),
-        agent_id=const.APP_NAME,
+        agent_id=const.SERVICE_NAME,
         client_version=const.APP_VERSION,
         platform=(platform.system().strip().lower() or "unknown"),
         arch=(platform.machine().strip().lower() or "unknown")

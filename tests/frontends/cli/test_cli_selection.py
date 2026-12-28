@@ -72,6 +72,7 @@ from infrastructure.config.schema import ConfigOverride
 from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
 from agent.domain.policies import preset_permissions
 from infrastructure.errors import AppError
+from tests.fixtures import public_identifiers as published
 
 
 def _runtime_services() -> SimpleNamespace:
@@ -183,7 +184,7 @@ def test_cli_parser_returns_typed_commands() -> None:
         "hello",
         "--json",
         "--dangerously-bypass-hook-trust",
-        "--helix",
+        published.SERVICE_OPTION,
         "--image",
         "screen.png",
         "--model",
@@ -201,12 +202,12 @@ def test_cli_parser_returns_typed_commands() -> None:
 @pytest.mark.parametrize(
     ("arguments", "expected"),
     (
-        (["--helix"], InteractiveCommand(tool_service_profile="app")),
+        ([published.SERVICE_OPTION], InteractiveCommand(tool_service_profile="app")),
         (["-H"], InteractiveCommand(tool_service_profile="app")),
-        (["--helix", "api"], InteractiveCommand(tool_service_profile="api")),
+        ([published.SERVICE_OPTION, "api"], InteractiveCommand(tool_service_profile="api")),
         (["-H", "api"], InteractiveCommand(tool_service_profile="api")),
         (
-            ["--helix", "initial task"],
+            [published.SERVICE_OPTION, "initial task"],
             InteractiveCommand(prompt="initial task", tool_service_profile="app"),
         ),
         (
@@ -214,31 +215,31 @@ def test_cli_parser_returns_typed_commands() -> None:
             InteractiveCommand(prompt="initial task", tool_service_profile="app"),
         ),
         (
-            ["exec", "inspect", "--helix"],
+            ["exec", "inspect", published.SERVICE_OPTION],
             ExecCommand(prompt="inspect", tool_service_profile="app"),
         ),
         (
-            ["exec", "inspect", "--helix", "app"],
+            ["exec", "inspect", published.SERVICE_OPTION, "app"],
             ExecCommand(prompt="inspect", tool_service_profile="app"),
         ),
         (
-            ["exec", "inspect", "--helix", "api"],
+            ["exec", "inspect", published.SERVICE_OPTION, "api"],
             ExecCommand(prompt="inspect", tool_service_profile="api"),
         ),
         (
-            ["exec", "--helix", "inspect"],
+            ["exec", published.SERVICE_OPTION, "inspect"],
             ExecCommand(prompt="inspect", tool_service_profile="app"),
         ),
         (
-            ["exec", "--helix", "api", "inspect"],
+            ["exec", published.SERVICE_OPTION, "api", "inspect"],
             ExecCommand(prompt="inspect", tool_service_profile="api"),
         ),
         (
-            ["resume", "--helix=api"],
+            ["resume", f"{published.SERVICE_OPTION}=api"],
             ResumeCommand(tool_service_profile="api"),
         ),
         (
-            ["agent", "listen", "--helix", "api"],
+            ["agent", "listen", published.SERVICE_OPTION, "api"],
             AgentListenCommand(tool_service_profile="api"),
         ),
     ),
@@ -252,7 +253,7 @@ def test_tool_service_profile_is_parsed_across_runtime_commands(
 
 def test_tool_service_profile_rejects_unknown_explicit_value() -> None:
     with pytest.raises(SystemExit):
-        parse_cli_command(["exec", "inspect", "--helix=other"])
+        parse_cli_command(["exec", "inspect", f"{published.SERVICE_OPTION}=other"])
     with pytest.raises(SystemExit):
         parse_cli_command(["exec", "inspect", "-H=other"])
 
@@ -278,7 +279,7 @@ def test_legacy_access_option_is_removed() -> None:
     with pytest.raises(SystemExit):
         parse_cli_command(["exec", "hello", "--access", "full"])
     assert parse_cli_command(["agent", "listen"]) == AgentListenCommand()
-    assert parse_cli_command(["upgrade", "helix"]) == RuntimeUpgradeCommand()
+    assert parse_cli_command(["upgrade", published.SERVICE_COMPONENT]) == RuntimeUpgradeCommand()
     assert parse_cli_command(["doctor"]) == DoctorCommand()
     assert parse_cli_command(["doctor", "--json"]) == DoctorCommand(
         output_format="json"
@@ -288,7 +289,7 @@ def test_legacy_access_option_is_removed() -> None:
 
 def test_old_tool_service_upgrade_path_is_removed() -> None:
     with pytest.raises(SystemExit):
-        parse_cli_command(["helix", "upgrade"])
+        parse_cli_command([published.SERVICE_COMPONENT, "upgrade"])
 
 
 def test_batch_command_is_removed() -> None:
@@ -352,14 +353,14 @@ def test_cli_help_uses_unified_plain_layout(monkeypatch) -> None:
         f"{const.APP_DESC} CLI\n\n"
         "If no subcommand is specified, options will be forwarded to the "
         "interactive CLI.\n\n"
-        "Usage: mind [OPTIONS] [PROMPT]\n"
-        "       mind [OPTIONS] <COMMAND> [ARGS]\n"
+        f"Usage: {published.COMMAND} [OPTIONS] [PROMPT]\n"
+        f"       {published.COMMAND} [OPTIONS] <COMMAND> [ARGS]\n"
     )
     assert "\nCommands:\n  exec" in help_text
     assert "\n  help            Print this message or the help" in help_text
     assert "\n  upgrade         Manage runtime component upgrades" in help_text
     assert "\n    listen" not in help_text
-    assert "\n    helix" not in help_text
+    assert f"\n    {published.SERVICE_COMPONENT}" not in help_text
     assert "\nOptions:\n  -c, --config <key=value>" in help_text
     assert "\n          Print version\n" in help_text
     assert "-V, --version" in help_text
@@ -403,7 +404,7 @@ def test_cli_help_separates_argument_and_option_blocks(
         "immediately returned to the model"
     ) in normalized_root_help
     assert "Possible values:\n          - untrusted:" in root_help
-    assert "-H, --helix [<PROFILE>]" in root_help
+    assert f"-H, {published.SERVICE_OPTION} [<PROFILE>]" in root_help
     assert "When PROFILE is omitted, app is used" in root_help
 
 
@@ -452,22 +453,22 @@ def test_root_help_does_not_expose_removed_flow_command(monkeypatch, capsys) -> 
 @pytest.mark.parametrize(
     ("arguments", "usage"),
     (
-        (("exec", "--help"), "Usage: mind exec [OPTIONS] [PROMPT]"),
+        (("exec", "--help"), f"Usage: {published.COMMAND} exec [OPTIONS] [PROMPT]"),
         (
             ("resume", "--help"),
-            "Usage: mind resume [OPTIONS] [SESSION_ID] [PROMPT]",
+            f"Usage: {published.RESUME} [OPTIONS] [SESSION_ID] [PROMPT]",
         ),
-        (("agent", "--help"), "Usage: mind agent <COMMAND> [ARGS]"),
-        (("agent", "listen", "--help"), "Usage: mind agent listen [OPTIONS]"),
-        (("upgrade", "--help"), "Usage: mind upgrade <COMPONENT> [ARGS]"),
-        (("upgrade", "helix", "--help"), "Usage: mind upgrade helix [OPTIONS]"),
-        (("doctor", "--help"), "Usage: mind doctor [OPTIONS]"),
+        (("agent", "--help"), f"Usage: {published.COMMAND} agent <COMMAND> [ARGS]"),
+        (("agent", "listen", "--help"), f"Usage: {published.COMMAND} agent listen [OPTIONS]"),
+        (("upgrade", "--help"), f"Usage: {published.COMMAND} upgrade <COMPONENT> [ARGS]"),
+        (("upgrade", published.SERVICE_COMPONENT, "--help"), f"Usage: {published.COMMAND} upgrade {published.SERVICE_COMPONENT} [OPTIONS]"),
+        (("doctor", "--help"), f"Usage: {published.COMMAND} doctor [OPTIONS]"),
         (
             ("completion", "--help"),
-            "Usage: mind completion [OPTIONS] [SHELL]",
+            f"Usage: {published.COMMAND} completion [OPTIONS] [SHELL]",
         ),
-        (("mcp-server", "--help"), "Usage: mind mcp-server [OPTIONS]"),
-        (("help", "--help"), "Usage: mind help [COMMAND]..."),
+        (("mcp-server", "--help"), f"Usage: {published.COMMAND} mcp-server [OPTIONS]"),
+        (("help", "--help"), f"Usage: {published.COMMAND} help [COMMAND]..."),
     ),
 )
 def test_subcommand_help_uses_stable_usage(
@@ -488,16 +489,16 @@ def test_subcommand_help_uses_stable_usage(
 @pytest.mark.parametrize(
     ("arguments", "usage"),
     (
-        (("help",), "Usage: mind [OPTIONS]"),
-        (("help", "exec"), "Usage: mind exec [OPTIONS] [PROMPT]"),
-        (("help", "agent"), "Usage: mind agent <COMMAND> [ARGS]"),
+        (("help",), f"Usage: {published.COMMAND} [OPTIONS]"),
+        (("help", "exec"), f"Usage: {published.COMMAND} exec [OPTIONS] [PROMPT]"),
+        (("help", "agent"), f"Usage: {published.COMMAND} agent <COMMAND> [ARGS]"),
         (
             ("help", "agent", "listen"),
-            "Usage: mind agent listen [OPTIONS]",
+            f"Usage: {published.COMMAND} agent listen [OPTIONS]",
         ),
         (
-            ("help", "upgrade", "helix"),
-            "Usage: mind upgrade helix [OPTIONS]",
+            ("help", "upgrade", published.SERVICE_COMPONENT),
+            f"Usage: {published.COMMAND} upgrade {published.SERVICE_COMPONENT} [OPTIONS]",
         ),
     ),
 )
@@ -1422,7 +1423,7 @@ async def test_upgrade_entry_downloads_and_exits_without_opening_runtime(
         runtime=RuntimeStub(),
     )
     runtime_spec = SimpleNamespace(
-        executable=str(tmp_path / "helix.exe"),
+        executable=str(tmp_path / "runtime.exe"),
         supports=str(tmp_path),
         launch_command=[],
     )

@@ -220,7 +220,7 @@ class TuiForegroundTasks(object):
             self.cancel()
             cancel_turn()
             return True
-        if matches_command(command, "helix_link"):
+        if matches_command(command, "tool_service_link"):
             if self.host.execution.is_service_linked():
                 self._defer_notice("Local MCP is already linked.")
                 return True

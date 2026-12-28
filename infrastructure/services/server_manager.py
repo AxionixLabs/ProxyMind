@@ -85,7 +85,7 @@ class ServerManage(object):
             observe_exception("health.probe.failed", e, level="WARNING", reason="decode")
             return False
 
-        ok = bool(data.get("ok")) and (data.get("service") == "helix mcp")
+        ok = bool(data.get("ok")) and (data.get("service") == config.MCP_SERVER_NAME)
         observe("health.probe.complete", ok=ok, status=resp.status_code)
         return ok
 
@@ -108,7 +108,7 @@ class ServerManage(object):
                 "protocolVersion": protocol_version,
                 "capabilities": {},
                 "clientInfo": {
-                    "name": const.APP_NAME,
+                    "name": config.CLIENT_ID,
                     "version": const.APP_VERSION
                 }
             }

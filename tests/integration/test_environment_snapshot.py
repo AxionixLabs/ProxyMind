@@ -160,7 +160,7 @@ def test_turn_environment_adapter_includes_linked_service_provider(tmp_path) -> 
     assert snapshot == {
         "cwd": str(tmp_path),
         "workspace_root": str(tmp_path),
-        "providers": {"helix": provider},
+        "providers": {"tool_service": provider},
     }
 
 

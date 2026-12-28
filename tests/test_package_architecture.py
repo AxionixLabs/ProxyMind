@@ -185,11 +185,15 @@ def test_client_display_text_excludes_legacy_brand_literals() -> None:
 
 def test_published_copy_excludes_legacy_brand_literals() -> None:
     """文档和发布文案只保留可执行命令、环境变量、安装路径及外部地址。"""
-    site = PROJECT_ROOT / "website" / "mind"
+    site = PROJECT_ROOT / "website" / "docs"
     npm = PROJECT_ROOT / "npm"
     sources = [
         *PROJECT_ROOT.glob("ARCHITECTURE*.md"),
         PROJECT_ROOT / "README.md",
+        PROJECT_ROOT / "LICENSE.md",
+        PROJECT_ROOT / "build.iss",
+        PROJECT_ROOT / "schematic" / "resources" / "documents" / "app_license.txt",
+        *(PROJECT_ROOT / "sidecars" / "cua_windows").glob("*.cs"),
         PROJECT_ROOT / "backend" / "compile.md",
         *(PROJECT_ROOT / "backend" / "web").glob("*.html"),
         PROJECT_ROOT / "backend" / "web" / "static" / "site.webmanifest",
@@ -200,20 +204,24 @@ def test_published_copy_excludes_legacy_brand_literals() -> None:
         *(npm / "packages").glob("*/package.json"),
         *(npm / "packages").glob("*/bin/*.js"),
         *site.glob("*.md"),
+        site / "package.json",
+        site / "package-lock.json",
         site / "docs_manifest.json",
         *(site / "src").rglob("*.astro"),
         *(site / "src" / "content" / "docs").glob("*.md"),
     ]
     identifiers = re.compile(
         r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+"
-        r"|Assets/Mind(?:Source)?\b|toolkit-store/Mind/"
-        r"|\bMindEngine\b|\bMind\.app\b|\bMIND_[A-Z_]+\b"
+        r"|toolkit-store/Mind/"
+        r"|\bMIND_[A-Z_]+\b"
     )
     violations: list[str] = []
     for path in sources:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             text = identifiers.sub("", line)
             if any(name in text for name in ("Mind", "MIND", "代理思维", "Helix", "双螺旋")) or "proxymind" in text.casefold():
+                violations.append(f"{path.relative_to(PROJECT_ROOT)}:{number}")
+            if re.search(r'(?:website|site)/mind\b|mind-documentation|id="[^"]*(?:mind|helix)', text, re.I):
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}:{number}")
     assert not violations, violations
 

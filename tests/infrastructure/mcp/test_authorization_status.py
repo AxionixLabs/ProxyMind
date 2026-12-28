@@ -12,6 +12,7 @@ from agent.domain.mcp_oauth import (
     McpOAuthTarget,
 )
 from frontends.terminal.mcp_authorization import authorization_recovery
+from tests.fixtures import public_identifiers as published
 
 
 @pytest.mark.parametrize("state,expected", [
@@ -52,4 +53,4 @@ def test_explicit_rejection_does_not_offer_oauth_login(state):
 def test_recovery_names_are_literal_sanitized_registration_names():
     hint = authorization_recovery(McpAuthorizationStatus("not_logged_in"), " odd; $(name)\x1b[31m ")
     assert hint is not None and "exact server name" in hint and "\x1b" not in hint
-    assert "Run mind mcp login" not in hint
+    assert f"Run {published.COMMAND} mcp login" not in hint

@@ -25,6 +25,7 @@ from frontends.tui.core.runtime import (
     require_tui_runtime
 )
 from frontends.tui.core.styles import exit_summary_fragments
+from tests.fixtures import public_identifiers as published
 
 
 def test_require_tui_runtime_returns_concrete_runtime() -> None:
@@ -46,7 +47,7 @@ def test_exit_summary_renders_as_plain_terminal_text() -> None:
 
     assert stdout.getvalue() == (
         "\r\n■ To continue this session, run:\r\n"
-        "  mind resume sid_test_1_abcdef\r\n"
+        f"  {published.RESUME} sid_test_1_abcdef\r\n"
     )
 
 
@@ -54,7 +55,7 @@ def test_exit_summary_command_uses_semantic_accent_without_bold() -> None:
     fragments = exit_summary_fragments(SessionExitSnapshot("cid_test_12345678", "sid_test_1_abcdef", "recoverable", None, False))
     command_style, command = fragments[-1]
 
-    assert command == "mind resume sid_test_1_abcdef"
+    assert command == f"{published.RESUME} sid_test_1_abcdef"
     assert command_style == "class:terminal.accent"
     assert "bold" not in command_style
 
@@ -68,7 +69,7 @@ def test_exit_summary_never_resumes_unavailable_session(disposition):
         "delete_pending" if disposition == "pending_delete" else None,
     )
     runtime.print_exit_summary(snapshot)
-    assert "mind resume" not in stdout.getvalue()
+    assert published.RESUME not in stdout.getvalue()
     if disposition == "deleted":
         assert stdout.getvalue() == ""
     elif disposition == "archived":
@@ -89,7 +90,7 @@ def test_exit_summary_writes_codex_cyan_command_to_terminal() -> None:
     runtime.print_exit_summary(SessionExitSnapshot("cid_test_12345678", "sid_test_1_abcdef", "recoverable", None, False))
 
     rendered = stdout.getvalue()
-    assert "\x1b[0;36mmind resume sid_test_1_abcdef" in rendered
+    assert f"\x1b[0;36m{published.RESUME} sid_test_1_abcdef" in rendered
     assert "\x1b[1;36m" not in rendered
     assert "\x1b[36mTo continue this session" not in rendered
 

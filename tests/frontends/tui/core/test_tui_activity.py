@@ -7,6 +7,7 @@ from unittest.mock import (
     Mock,
     patch,
 )
+from tests.fixtures import public_identifiers as published
 
 import pytest
 from prompt_toolkit.data_structures import Size
@@ -897,7 +898,7 @@ def test_infrastructure_activities_keep_rotating_spinner() -> None:
     }
     download = {
         "stage": "downloading",
-        "filename": "helix.zip",
+        "filename": "tools.zip",
         "phase": 0.5,
         "done": 5,
         "total": 10,
@@ -949,7 +950,7 @@ def test_activity_progress_uses_regular_weight() -> None:
         ),
         _download_block({
             "stage": "downloading",
-            "filename": "helix.zip",
+            "filename": "tools.zip",
             "phase": 0.5,
             "done": 5,
             "total": 10,
@@ -1452,7 +1453,7 @@ async def test_runtime_download_holds_final_status_for_inbuild_handoff(
     progress = TuiUpgradeProgress(runtime)
     state = {
         "stage": "downloading",
-        "filename": "helix.dist",
+        "filename": "tools.dist",
         "phase": 0.5,
         "done": 5 * 1024 * 1024,
         "total": 10 * 1024 * 1024,
@@ -1465,7 +1466,7 @@ async def test_runtime_download_holds_final_status_for_inbuild_handoff(
     assert "downloading" in active_text
     assert "50.0%" in active_text
     assert "5.0 MB / 10.0 MB · 2.0 MB/s" in active_text
-    assert "helix.dist" not in active_text
+    assert "tools.dist" not in active_text
     assert "Internal MCP" not in active_text
     assert all(
         "bold" not in style
@@ -1487,7 +1488,7 @@ async def test_runtime_download_holds_final_status_for_inbuild_handoff(
             for style, text in runtime.screen.activity_block.fragments
             if text.strip()
         )
-    assert "helix.dist" not in final_text
+    assert "tools.dist" not in final_text
     assert not runtime.document.blocks
 
 
@@ -1498,14 +1499,14 @@ async def test_runtime_download_holds_final_status_for_inbuild_handoff(
 def test_runtime_download_stages_hide_package_name(stage: str) -> None:
     block = _download_block({
         "stage": stage,
-        "filename": "helix.app",
+        "filename": "tools.app",
         "phase": 0.5,
         "done": 5,
         "total": 10,
         "speed": 2,
     }, phase=0.1)
 
-    assert "helix.app" not in _block_text(block)
+    assert "tools.app" not in _block_text(block)
 
 
 @pytest.mark.anyio
@@ -1513,7 +1514,7 @@ async def test_download_and_inbuild_share_runtime_slot_without_blank_frame() -> 
     rendered = []
     download = {
         "stage": "downloading",
-        "filename": "helix.zip",
+        "filename": "tools.zip",
         "phase": 0.5,
         "done": 5,
         "total": 10,
@@ -1846,7 +1847,7 @@ async def test_activity_rows_are_clipped_with_ellipsis() -> None:
 def test_download_and_upload_activity_rows_are_single_line() -> None:
     download = _download_block({
         "stage": "downloading",
-        "filename": "helix.zip",
+        "filename": "tools.zip",
         "phase": 0.5,
         "done": 5,
         "total": 10,
@@ -1943,8 +1944,8 @@ async def test_foreground_command_keeps_footer_visible_while_running() -> None:
                     permissions_label="Auto",
                     workspace_label="repo",
                 )
-                runtime.submissions.message_queue.put_nowait("/helix-link")
-                assert await runtime.read_message(context) == "/helix-link"
+                runtime.submissions.message_queue.put_nowait(published.LINK)
+                assert await runtime.read_message(context) == published.LINK
 
                 foreground.start(
                     "Local MCP",

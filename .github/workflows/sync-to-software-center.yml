@@ -12,7 +12,7 @@ on:
       - AGENTS.md
       - LICENSE.md
       - docs/**
-      - website/mind/**
+      - website/docs/**
       - metadata/const.py
       - infrastructure/services/configuration_host/assets/static/favicon.svg
       - tests/website/**
@@ -30,7 +30,7 @@ on:
       - AGENTS.md
       - LICENSE.md
       - docs/**
-      - website/mind/**
+      - website/docs/**
       - metadata/const.py
       - infrastructure/services/configuration_host/assets/static/favicon.svg
       - tests/website/**
@@ -59,27 +59,27 @@ jobs:
       - name: Set up website Node.js
         uses: actions/setup-node@v5
         with:
-          node-version-file: website/mind/.node-version
+          node-version-file: website/docs/.node-version
           cache: npm
-          cache-dependency-path: website/mind/package-lock.json
+          cache-dependency-path: website/docs/package-lock.json
 
       - name: Test documentation publication contract
         run: python -m pytest tests/website -q
 
       - name: Validate source and generated documentation
         run: |
-          python website/mind/scripts/check_docs.py
-          python website/mind/scripts/sync_docs.py
-          python website/mind/scripts/check_docs.py --generated
+          python website/docs/scripts/check_docs.py
+          python website/docs/scripts/sync_docs.py
+          python website/docs/scripts/check_docs.py --generated
 
       - name: Build and validate published HTML
-        working-directory: website/mind
+        working-directory: website/docs
         run: |
           npm ci
           npm run build
 
       - name: Check browser behavior and accessibility
-        working-directory: website/mind
+        working-directory: website/docs
         run: |
           npx playwright install --with-deps chromium
           npm test
@@ -98,8 +98,8 @@ jobs:
 
       - name: Set variables
         run: |
-          echo "DOCS_TARGET_DIR=SoftwareCenter/Assets/Mind" >> $GITHUB_ENV
-          echo "SITE_TARGET_DIR=SoftwareCenter/site/mind" >> $GITHUB_ENV
+          echo "DOCS_TARGET_DIR=SoftwareCenter/Assets/Client" >> $GITHUB_ENV
+          echo "SITE_TARGET_DIR=SoftwareCenter/site/docs" >> $GITHUB_ENV
 
       - name: Clone public SoftwareCenter repo
         env:
@@ -111,9 +111,9 @@ jobs:
 
       - name: Build website reference docs
         run: |
-          python website/mind/scripts/check_docs.py
-          python website/mind/scripts/sync_docs.py
-          python website/mind/scripts/check_docs.py --generated
+          python website/docs/scripts/check_docs.py
+          python website/docs/scripts/sync_docs.py
+          python website/docs/scripts/check_docs.py --generated
 
       - name: Copy documentation and website shell to target repo
         run: |
@@ -127,7 +127,7 @@ jobs:
             --exclude node_modules --exclude .astro --exclude site \
             --exclude __pycache__ --exclude test-results --exclude playwright-report \
             --exclude src/generated --exclude src/content/docs/generated \
-            website/mind/ $SITE_TARGET_DIR/
+            website/docs/ $SITE_TARGET_DIR/
 
       - name: Push to SoftwareCenter (only if changed)
         run: |

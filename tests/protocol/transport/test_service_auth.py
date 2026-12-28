@@ -4,8 +4,10 @@ import base64
 import hashlib
 import hmac
 import json
+import time
 from types import SimpleNamespace
 
+import jwt
 import pytest
 
 from metadata import const
@@ -31,7 +33,23 @@ def test_credentials_are_required_and_separate(monkeypatch: pytest.MonkeyPatch) 
     assert config.service_secret() == "runtime-signing"
 
 
+def test_local_service_endpoint_and_token_claims(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = int(time.time())
+    monkeypatch.setattr(service_auth.time, "time", lambda: now)
+    assert config.MCP_ED == "/tools/mcp"
+    assert config.MCP_SERVER_NAME == "tool-service"
+    claims = jwt.decode(
+        service_auth.manufacture_token(),
+        service_auth.derive_hs256_secret(ts=now),
+        algorithms=["HS256"],
+        issuer="https://auth.tools.local/issuer",
+        audience="tool-service-mcp",
+    )
+    assert claims["scope"] == "user"
+
+
 def test_service_headers_preserve_signed_wire_contract(monkeypatch) -> None:
+    assert const.SERVICE_NAME == "agent-client"
     monkeypatch.setattr(config, "service_secret", lambda: "test-service-signing")
     monkeypatch.setattr(service_auth.time, "time", lambda: 1_000)
     monkeypatch.setattr(
@@ -61,7 +79,7 @@ def test_service_headers_preserve_signed_wire_contract(monkeypatch) -> None:
     assert headers == {
         "User-Agent": f"{const.SERVICE_NAME}@{const.APP_VERSION}",
         "Content-Type": "application/json",
-        "X-App-ID": const.PUBLISHER,
+        "X-App-ID": const.SERVICE_NAME,
         "X-App-Token": headers["X-App-Token"],
         "X-App-Region": "Global",
         "X-App-Version": f"v{const.APP_VERSION}",

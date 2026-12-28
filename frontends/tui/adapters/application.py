@@ -33,7 +33,6 @@ from ..core.styles import (
 )
 
 MUTED = semantic_text_style(TerminalSemanticRole.SECONDARY)
-ACCENT = semantic_text_style(TerminalSemanticRole.ACCENT, bold=True)
 REVIEW_STATUS = semantic_text_style(TerminalSemanticRole.ACCENT)
 BRIGHT = semantic_text_style(TerminalSemanticRole.PRIMARY, bold=True)
 SUCCESS = semantic_text_style(TerminalSemanticRole.SUCCESS, bold=True)
@@ -45,8 +44,8 @@ _BACKGROUND_VIEW_TYPES = frozenset({
     "tui.background.error",
     "tui.external_mcp.interrupted",
     "tui.external_mcp.status",
-    "tui.helix.interrupted",
-    "tui.helix.status",
+    "tui.tool_service.interrupted",
+    "tui.tool_service.status",
 })
 
 
@@ -230,18 +229,10 @@ def _intro_frame_block(frame: IntroFrame) -> FragmentBlock:
 
 def _startup_logo_block() -> FragmentBlock:
     """生成 TUI 授权信息块。"""
-    banner = (
-        " __  __ _           _\n"
-        "|  \\/  (_)_ __   __| |\n"
-        "| |\\/| | | '_ \\ / _` |\n"
-        "| |  | | | | | | (_| |\n"
-        "|_|  |_|_|_| |_|\\__,_|\n"
-    )
     return _fragment_block([
-        TextSpan(banner, ACCENT),
         TextSpan(f">>> {const.APP_DESC} :: {const.APP_CN} <<<\n", SUCCESS),
         TextSpan("Copyright (C) ", FAILURE),
-        TextSpan(f"{const.APP_YEAR} {const.APP_DESC}. All rights reserved.\n"),
+        TextSpan(f"{const.APP_YEAR} {const.AUTHOR}. All rights reserved.\n"),
         TextSpan("Version "),
         TextSpan(const.APP_VERSION, WARNING),
         TextSpan(" :: Licensed software. Authorization required.\n"),

@@ -59,7 +59,7 @@ class InMemoryToolServiceCapability:
             except Exception as error:
                 self._state = "failed"
                 raise CapabilityError(
-                    "helix_start_failed",
+                    "tool_service_start_failed",
                     str(error).strip() or "Tool service startup failed",
                     retryable=True,
                     details={"exception_type": type(error).__name__},
@@ -78,7 +78,7 @@ class InMemoryToolServiceCapability:
             except Exception as error:
                 self._state = "failed"
                 raise CapabilityError(
-                    "helix_restart_failed",
+                    "tool_service_restart_failed",
                     str(error).strip() or "Tool service restart failed",
                     retryable=True,
                     details={"exception_type": type(error).__name__},
@@ -96,7 +96,7 @@ class InMemoryToolServiceCapability:
             except Exception as error:
                 self._state = "failed"
                 raise CapabilityError(
-                    "helix_stop_failed",
+                    "tool_service_stop_failed",
                     str(error).strip() or "Tool service stop failed",
                     details={"exception_type": type(error).__name__},
                 ) from error
@@ -111,7 +111,7 @@ class InMemoryToolServiceCapability:
                 await self._run_callback(self._on_close)
             except Exception as error:
                 raise CapabilityError(
-                    "helix_close_failed",
+                    "tool_service_close_failed",
                     str(error).strip() or "Tool service close failed",
                     details={"exception_type": type(error).__name__},
                 ) from error
@@ -121,7 +121,7 @@ class InMemoryToolServiceCapability:
     def _require_not_closed(self) -> None:
         """拒绝关闭后的生命周期操作。"""
         if self._state == "closed":
-            raise CapabilityError("helix_closed", "Tool service capability is closed")
+            raise CapabilityError("tool_service_closed", "Tool service capability is closed")
 
     @staticmethod
     async def _run_callback(callback: LifecycleCallback | None) -> None:

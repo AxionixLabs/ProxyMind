@@ -10,6 +10,7 @@ from agent.protocol.context_usage import (
     SessionTokenUsageRecord,
 )
 from frontends.tui.core.styles import exit_summary_fragments
+from tests.fixtures import public_identifiers as published
 
 
 def snapshot():
@@ -26,7 +27,7 @@ def text(value):
 def test_usage_and_resume_follow_codex_layout_with_square_prefix():
     assert text(snapshot()) == (
         "■ Token usage: total=2,701 input=2,687 (+ 14,976 cached) output=14\n"
-        "■ To continue this session, run:\n  mind resume sid_test"
+        f"■ To continue this session, run:\n  {published.RESUME} sid_test"
     )
 
 
@@ -53,7 +54,7 @@ def test_partial_or_zero_totals_do_not_hide_reliable_resume(changes):
     value = snapshot()
     usage = replace(value.record.total_token_usage, **changes)
     rendered = text(replace(value, record=replace(value.record, total_token_usage=usage)))
-    assert rendered == "■ To continue this session, run:\n  mind resume sid_test"
+    assert rendered == f"■ To continue this session, run:\n  {published.RESUME} sid_test"
 
 
 @pytest.mark.parametrize("disposition, ending", [
@@ -67,7 +68,7 @@ def test_unavailable_sessions_keep_usage_and_applicable_guidance(disposition, en
     rendered = text(value)
     assert rendered.startswith("■ Token usage: total=2,701")
     assert rendered.endswith(ending)
-    assert "mind resume" not in rendered
+    assert published.RESUME not in rendered
 
 
 def test_unconfirmed_remote_stop_uses_observed_usage_label():

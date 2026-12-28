@@ -371,14 +371,14 @@ def _tool_service_check(context: DoctorContext) -> DoctorCheck:
     spec = context.runtime_spec
     if spec is None:
         return DoctorCheck(
-            "helix",
+            "tool_service",
             "Local tool runtime",
             "warn",
             "runtime cannot be resolved on this platform",
         )
     if not context.packaged:
         return DoctorCheck(
-            "helix",
+            "tool_service",
             "Local tool runtime",
             "pass",
             "development Python module",
@@ -388,13 +388,13 @@ def _tool_service_check(context: DoctorContext) -> DoctorCheck:
     executable = Path(spec.executable)
     if executable.is_file():
         return DoctorCheck(
-            "helix",
+            "tool_service",
             "Local tool runtime",
             "pass",
             str(executable),
         )
     return DoctorCheck(
-        "helix",
+        "tool_service",
         "Local tool runtime",
         "warn",
         "runtime asset is not installed",
