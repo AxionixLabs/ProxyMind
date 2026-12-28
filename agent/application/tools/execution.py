@@ -37,7 +37,7 @@ _REMOVED_RESULT_FIELDS = frozenset({
 
 
 class ClientToolResultEnvelope(typing.TypedDict):
-    """描述 Harness 向协议端口提交的稳定客户端工具结果。"""
+    """描述宿主工具执行与 Hook 共享的稳定结果。"""
 
     ok: bool
     tool: str
@@ -92,13 +92,6 @@ class ToolExecutionAdapter(typing.Protocol):
         pref_config: Mapping[str, typing.Any],
     ) -> ToolExecutionResult:
         """执行由上层批次生命周期统一展示的内部步骤。"""
-        ...
-
-    def project_server_output(
-        self,
-        payload: Mapping[str, typing.Any],
-    ) -> ToolExecutionResult:
-        """把服务端托管工具输出投影为同一稳定执行结果。"""
         ...
 
 

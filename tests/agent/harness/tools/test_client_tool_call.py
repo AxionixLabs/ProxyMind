@@ -14,7 +14,6 @@ import pytest
 from mcp import types as mcp_types
 from agent.ports import (
     EffectJournalDecision,
-    EffectJournalPersistenceError,
     LocalEffectReconciliationRequired,
 )
 from agent.composition import open_effect_journal
@@ -87,7 +86,6 @@ def _runner(
     *,
     tools: list[dict] | None = None,
     effect_journal=None,
-    effect_reconciler=None,
 ) -> tuple[ClientToolCallRunner, SimpleNamespace]:
     output = SimpleNamespace(record_tool_arguments=Mock())
     presentation = SimpleNamespace(emit=AsyncMock())
@@ -97,8 +95,6 @@ def _runner(
             begin=AsyncMock(),
             commit=AsyncMock(),
             mark_unknown=AsyncMock(),
-            reconciliation_result=AsyncMock(),
-            mark_reconciled=AsyncMock(),
         )
     runner = ClientToolCallRunner(
         session=SimpleNamespace(),
@@ -115,7 +111,6 @@ def _runner(
             terminal_wait_completed=AsyncMock(),
         ),
         effect_journal=effect_journal,
-        effect_reconciler=effect_reconciler,
     )
     return runner, SimpleNamespace(
         output=output,
@@ -592,11 +587,9 @@ async def test_custom_operation_uses_same_durable_effect_boundary(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("reconcile_succeeds", (True, False))
-async def test_local_effect_commit_failure_uses_control_plane_reconciliation(
+async def test_local_effect_commit_failure_preserves_candidate_without_retry(
     tmp_path: Path,
     monkeypatch,
-    reconcile_succeeds: bool,
 ) -> None:
     journal = SimpleNamespace(
         inspect=AsyncMock(return_value=EffectJournalDecision("execute")),
@@ -604,12 +597,6 @@ async def test_local_effect_commit_failure_uses_control_plane_reconciliation(
         commit=AsyncMock(side_effect=OSError("disk unavailable")),
         mark_unknown=AsyncMock(),
     )
-    reconciler = AsyncMock(
-        return_value={"ok": True, "status": "reconciled", "effect": {}}
-    )
-    if not reconcile_succeeds:
-        reconciler.side_effect = OSError("control plane unavailable")
-
     async def run_allowed(invocation, operation):
         operation_result = await operation(invocation)
         return ToolCallRunResult(
@@ -626,7 +613,6 @@ async def test_local_effect_commit_failure_uses_control_plane_reconciliation(
     runner, _ = _runner(
         coordinator,
         effect_journal=journal,
-        effect_reconciler=reconciler,
     )
     runner.tool_execution.execute = AsyncMock(return_value=SimpleNamespace(
         ok=True,
@@ -637,29 +623,16 @@ async def test_local_effect_commit_failure_uses_control_plane_reconciliation(
     monkeypatch.setattr(client_call, "show_tool_start", AsyncMock())
     monkeypatch.setattr(client_call, "show_tool_result", AsyncMock())
 
-    if reconcile_succeeds:
-        outcome = await runner.execute(
-            _durable_invocation(tmp_path),
-            use_coding_trace=False,
-        )
-        assert outcome.result.text == "done"
-        assert journal.commit.await_count == 2
-    else:
-        with pytest.raises(LocalEffectReconciliationRequired) as captured:
-            await runner.execute(
-                _durable_invocation(tmp_path),
-                use_coding_trace=False,
-            )
-        assert captured.value.effect_id == "effect_client_call"
-        assert journal.commit.await_count == 1
+    with pytest.raises(LocalEffectReconciliationRequired) as captured:
+        await runner.execute(_durable_invocation(tmp_path), use_coding_trace=False)
+    assert captured.value.effect_id == "effect_client_call"
+    assert isinstance(captured.value.__cause__, OSError)
+    journal.commit.assert_awaited_once()
+    runner.tool_execution.execute.assert_awaited_once()
 
     journal.mark_unknown.assert_awaited_once()
     persisted = journal.mark_unknown.await_args.kwargs["result_payload"]
-    assert {
-        key: value
-        for key, value in persisted.items()
-        if key != "reconciliation_result_payload"
-    } == {
+    assert persisted == {
         "name": "test_tool",
         "arguments": {"value": 1},
         "ok": True,
@@ -677,83 +650,6 @@ async def test_local_effect_commit_failure_uses_control_plane_reconciliation(
         },
         "additional_context": [],
     }
-    assert persisted["reconciliation_result_payload"]["call_id"] == "call-1"
-    reconciler.assert_awaited_once()
-    reconcile_payload = reconciler.await_args.kwargs
-    assert reconcile_payload["effect_id"] == "effect_client_call"
-    assert reconcile_payload["resolution"] == "committed"
-    assert reconcile_payload["result_payload"]["call_id"] == "call-1"
-    assert reconcile_payload["result_payload"]["result"]["tool"] == "test_tool"
-    assert "execution" not in reconcile_payload["result_payload"]
-
-
-@pytest.mark.anyio
-async def test_known_local_result_recovers_server_reconciliation_pause() -> None:
-    result_payload = {
-        "request_id": "effect-result-test",
-    }
-    journal = SimpleNamespace(
-        reconciliation_result=AsyncMock(return_value=result_payload),
-        mark_reconciled=AsyncMock(),
-    )
-    reconciler = AsyncMock(return_value={
-        "ok": True,
-        "status": "reconciled",
-        "effect": {},
-    })
-    runner, _ = _runner(
-        SimpleNamespace(),
-        effect_journal=journal,
-        effect_reconciler=reconciler,
-    )
-
-    assert await runner.reconcile_known_effect("effect_client_call") is True
-    assert reconciler.await_args.kwargs["result_payload"] == result_payload
-    assert reconciler.await_args.kwargs["resolution"] == "committed"
-    journal.mark_reconciled.assert_awaited_once_with("effect_client_call")
-
-
-@pytest.mark.anyio
-async def test_known_unexecuted_result_reconciles_as_failed() -> None:
-    result_payload = {
-        "result": {"data": {"executed": False}},
-    }
-    journal = SimpleNamespace(
-        reconciliation_result=AsyncMock(return_value=result_payload),
-        mark_reconciled=AsyncMock(),
-    )
-    reconciler = AsyncMock(return_value={"ok": True})
-    runner, _ = _runner(
-        SimpleNamespace(),
-        effect_journal=journal,
-        effect_reconciler=reconciler,
-    )
-
-    assert await runner.reconcile_known_effect("effect_client_call") is True
-    assert reconciler.await_args.kwargs["resolution"] == "failed"
-    assert reconciler.await_args.kwargs["error"]
-
-
-@pytest.mark.anyio
-async def test_known_effect_ignores_only_journal_persistence_failure() -> None:
-    result_payload = {
-        "request_id": "effect-result-test",
-    }
-    journal = SimpleNamespace(
-        reconciliation_result=AsyncMock(return_value=result_payload),
-        mark_reconciled=AsyncMock(side_effect=EffectJournalPersistenceError()),
-    )
-    runner, _ = _runner(
-        SimpleNamespace(),
-        effect_journal=journal,
-        effect_reconciler=AsyncMock(return_value={"ok": True}),
-    )
-
-    assert await runner.reconcile_known_effect("effect_client_call") is True
-
-    journal.mark_reconciled.side_effect = ValueError("identity mismatch")
-    with pytest.raises(ValueError, match="identity mismatch"):
-        await runner.reconcile_known_effect("effect_client_call")
 
 
 @pytest.mark.anyio

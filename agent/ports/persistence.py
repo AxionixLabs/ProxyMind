@@ -192,10 +192,6 @@ class LocalEffectReconciliationRequired(RuntimeError):
         super().__init__(f"local effect requires reconciliation: {self.effect_id}")
 
 
-class EffectJournalPersistenceError(RuntimeError):
-    """表示本地效果账本无法完成持久化操作。"""
-
-
 class EffectJournal(typing.Protocol):
     """持久化外部效果执行权、确定结果和人工核对状态。"""
 
@@ -225,17 +221,6 @@ class EffectJournal(typing.Protocol):
         """把不确定结果转入人工核对。"""
         ...
 
-    async def reconciliation_result(
-        self,
-        effect_id: str,
-    ) -> dict[str, typing.Any] | None:
-        """读取可用于核对的确定候选结果。"""
-        ...
-
-    async def mark_reconciled(self, effect_id: str) -> None:
-        """提交已经由外部权威确认的效果结果。"""
-        ...
-
 
 class ToolResultJournal(typing.Protocol):
     """持有本地已完成工具的冻结交付证据；实现方必须原子去重且跨进程保留。"""
@@ -259,10 +244,10 @@ class ExecutionJournal(EffectJournal, ToolResultJournal, typing.Protocol):
 
 
 class EffectJournalFactory(typing.Protocol):
-    """为一次远端会话创建绑定归属的执行账本，实现方不得跨会话复用绑定。"""
+    """为一次本地会话创建绑定归属的执行账本，实现方不得跨会话复用绑定。"""
 
     def __call__(self, *, cid: str, sid: str) -> ExecutionJournal:
-        """使用明确的线上坐标构造无长期连接的账本。"""
+        """使用明确的会话坐标构造无长期连接的账本。"""
         ...
 
 

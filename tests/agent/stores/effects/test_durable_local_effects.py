@@ -4,9 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from agent.ports import (
-    EffectJournalPersistenceError,
-)
 from agent.composition import open_effect_journal
 from protocol.schema.stream_events import ExecutionEffect
 
@@ -109,50 +106,3 @@ async def test_effect_journal_preserves_candidate_result_for_reconciliation(
     assert row is not None
     assert row[0] == "reconciliation_required"
     assert json.loads(row[1]) == candidate
-
-
-@pytest.mark.anyio
-async def test_effect_journal_exposes_stored_reconciliation_result(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "effects.db"
-    journal = open_effect_journal(db_path, cid="cid", sid="sid")
-    effect = _effect()
-    server_result = {
-        "request_id": "effect-result-test",
-    }
-    await journal.begin(effect)
-    await journal.mark_unknown(
-        effect,
-        OSError("delivery unavailable"),
-        result_payload={
-            "ok": True,
-            "reconciliation_result_payload": server_result,
-        },
-    )
-
-    assert await journal.reconciliation_result(effect.effect_id) == server_result
-    await journal.mark_reconciled(effect.effect_id)
-
-    with sqlite3.connect(db_path) as connection:
-        status = connection.execute(
-            "SELECT status FROM local_effects WHERE effect_id = ?",
-            (effect.effect_id,),
-        ).fetchone()
-    assert status == ("committed",)
-
-
-@pytest.mark.anyio
-async def test_mark_reconciled_wraps_storage_failures(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    journal = open_effect_journal(tmp_path / "effects.db", cid="cid", sid="sid")
-
-    def fail(_effect_id: str) -> None:
-        raise sqlite3.OperationalError("database is unavailable")
-
-    monkeypatch.setattr(journal, "_mark_reconciled", fail)
-
-    with pytest.raises(EffectJournalPersistenceError):
-        await journal.mark_reconciled("effect_test")

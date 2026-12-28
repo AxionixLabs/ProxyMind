@@ -11,7 +11,6 @@ from pathlib import Path
 from agent.ports import (
     EffectIntent,
     EffectJournalDecision,
-    EffectJournalPersistenceError,
 )
 from agent.protocol.json_value import (
     ThawedJsonValue,
@@ -161,22 +160,6 @@ class LocalEffectJournal:
             f"{type(error).__name__}: {error}"[:2000],
             result_payload,
         )
-
-    async def reconciliation_result(
-        self,
-        effect_id: str
-    ) -> dict[str, typing.Any] | None:
-        """读取可证明本地效果已经完成的服务端核对结果。"""
-        return await asyncio.to_thread(self._reconciliation_result, effect_id)
-
-    async def mark_reconciled(self, effect_id: str) -> None:
-        """把已由服务端确认的候选结果收敛为本地已提交状态。"""
-        try:
-            await asyncio.to_thread(self._mark_reconciled, effect_id)
-        except (OSError, sqlite3.Error) as error:
-            raise EffectJournalPersistenceError(
-                "failed to persist reconciled local effect"
-            ) from error
 
     def delete_sessions(self, targets: tuple[LocalDeletionTarget, ...]) -> None:
         """删除明确归属的效果和交付证据，旧账本归属不全时保留记录并报告冲突。"""
@@ -459,64 +442,6 @@ class LocalEffectJournal:
                 )
                 if cursor.rowcount != 1:
                     raise ValueError("local effect identity is invalid")
-        finally:
-            connection.close()
-
-    def _reconciliation_result(
-        self,
-        effect_id: str,
-    ) -> dict[str, typing.Any] | None:
-        """在同步连接中读取已提交或有确定候选的核对结果。"""
-        connection = self._connect()
-        try:
-            self._check_owner(connection, effect_id)
-            row = connection.execute(
-                """
-                SELECT status, result_payload
-                  FROM local_effects
-                 WHERE effect_id = ?
-                """,
-                (str(effect_id or "").strip(),),
-            ).fetchone()
-            if row is None or str(row["status"]) not in {
-                "committed",
-                "reconciliation_required",
-            }:
-                return None
-            payload = json.loads(str(row["result_payload"] or "{}"))
-            if not isinstance(payload, dict):
-                return None
-            result = payload.get("reconciliation_result_payload")
-            if not isinstance(result, dict):
-                return None
-            if "execution" in result:
-                return None
-            return result
-        finally:
-            connection.close()
-
-    def _mark_reconciled(self, effect_id: str) -> None:
-        """在同步事务中确认候选结果已经由服务端接受。"""
-        connection = self._connect()
-        try:
-            with connection:
-                connection.execute("BEGIN IMMEDIATE")
-                self._check_owner(connection, effect_id)
-                cursor = connection.execute(
-                    """
-                    UPDATE local_effects
-                       SET status = 'committed', error = '', updated_at_ms = ?
-                     WHERE effect_id = ?
-                       AND status IN ('committed', 'reconciliation_required')
-                       AND result_payload IS NOT NULL
-                    """,
-                    (
-                        int(time.time() * 1000),
-                        str(effect_id or "").strip(),
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise ValueError("local effect reconciliation identity is invalid")
         finally:
             connection.close()
 

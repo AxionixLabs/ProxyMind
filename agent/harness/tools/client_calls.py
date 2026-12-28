@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 import asyncio
-import hashlib
 import typing
 from dataclasses import (
     dataclass,
@@ -48,7 +47,6 @@ from agent.harness.hooks.tool_lifecycle import ToolCallCoordinator
 from agent.ports import (
     ApprovalActionCoordinatorPort,
     EffectJournal,
-    EffectJournalPersistenceError,
     LocalEffectReconciliationRequired,
     ToolInteractionActivityPort,
 )
@@ -60,7 +58,6 @@ from agent.ports import (
 from agent.ports import (
     OutputControlPort,
 )
-from observability import observe_exception
 
 
 @dataclass(slots=True)
@@ -190,9 +187,6 @@ class ClientToolCallRunner:
         activity: ToolInteractionActivityPort,
         effect_journal: EffectJournal,
         patch_preview: typing.Callable[..., dict[str, typing.Any]] | None = None,
-        effect_reconciler: typing.Callable[..., typing.Awaitable[
-            dict[str, typing.Any]
-        ]] | None = None,
         interrupt_turn: typing.Callable[[str], typing.Awaitable[bool]] | None = None,
     ) -> None:
         """绑定工具生命周期端口和持久效果依赖。"""
@@ -206,7 +200,6 @@ class ClientToolCallRunner:
         self.activity = activity
         self.patch_preview = patch_preview
         self.effect_journal = effect_journal
-        self.effect_reconciler = effect_reconciler
         self.interrupt_turn = interrupt_turn
 
     @staticmethod
@@ -250,13 +243,6 @@ class ClientToolCallRunner:
             ),
             additional_context=tuple(contexts),
         )
-
-    @staticmethod
-    def _effect_request_suffix(effect_id: str) -> str:
-        """为效果核对命令生成固定长度的稳定请求后缀。"""
-        return hashlib.sha256(
-            str(effect_id or "").encode()
-        ).hexdigest()[:32]
 
     @staticmethod
     def _denied_result(
@@ -443,115 +429,6 @@ class ClientToolCallRunner:
         ):
             return None
         return dict(data)
-
-    def _reconciliation_result_payload(
-        self,
-        invocation: ToolInvocation,
-        outcome: ClientToolCallOutcome
-    ) -> dict[str, typing.Any]:
-        """构建可持久保存并直接提交控制面的完整工具结果。"""
-        effect = invocation.effect
-        if effect is None:
-            raise ValueError("local effect is required for reconciliation")
-
-        result = outcome.result
-        request_suffix = self._effect_request_suffix(effect.effect_id)
-
-        return {
-            "request_id": f"effect-tool-result-{request_suffix}",
-            "cid": invocation.turn.cid,
-            "sid": invocation.turn.sid,
-            "call_id": invocation.call_id,
-            "name": result.name,
-            "ok": result.ok,
-            "result": dict(result.fields),
-            "additional_context": list(outcome.additional_context),
-        }
-
-    async def _submit_effect_reconciliation(
-        self,
-        effect_id: str,
-        result_payload: dict[str, typing.Any],
-    ) -> None:
-        """使用稳定请求标识提交已知完成的本地效果结果。"""
-        request_suffix = self._effect_request_suffix(effect_id)
-
-        result = result_payload.get("result")
-        data = result.get("data") if isinstance(result, dict) else None
-
-        resolution: typing.Literal["failed", "committed"] = (
-            "failed"
-            if (
-                (
-                    isinstance(result, dict)
-                    and result.get("ok") is False
-                )
-                or (
-                    isinstance(data, dict)
-                    and data.get("executed") is False
-                )
-            )
-            else "committed"
-        )
-        reconciliation_error = ""
-        if resolution == "failed":
-            if isinstance(data, dict):
-                reconciliation_error = str(data.get("error") or "").strip()
-            if not reconciliation_error and isinstance(result, dict):
-                reconciliation_error = str(result.get("text") or "").strip()
-            if not reconciliation_error:
-                reconciliation_error = "client tool result reported failure"
-
-        if self.effect_reconciler is None:
-            raise RuntimeError("effect reconciliation port is required")
-        await self.effect_reconciler(
-            effect_id=effect_id,
-            request_id=f"effect-reconcile-{request_suffix}",
-            resolution=resolution,
-            result_payload=result_payload,
-            error=reconciliation_error,
-            metadata={"source": "client_local_journal"},
-        )
-
-    async def _reconcile_known_outcome(
-        self,
-        invocation: ToolInvocation,
-        outcome: ClientToolCallOutcome,
-    ) -> None:
-        """把本地已完成但日志提交失败的结果原子提交到服务端。"""
-        effect = invocation.effect
-        if effect is None:
-            raise ValueError("local effect is required for reconciliation")
-        await self._submit_effect_reconciliation(
-            effect.effect_id,
-            self._reconciliation_result_payload(invocation, outcome),
-        )
-
-    async def reconcile_known_effect(self, effect_id: str) -> bool:
-        """使用本地确定结果自动恢复服务端暂停的持久效果。"""
-        normalized_effect_id = str(effect_id or "").strip()
-
-        result_payload = await self.effect_journal.reconciliation_result(
-            normalized_effect_id
-        )
-
-        if result_payload is None:
-            return False
-        await self._submit_effect_reconciliation(
-            normalized_effect_id,
-            result_payload,
-        )
-
-        try:
-            await self.effect_journal.mark_reconciled(normalized_effect_id)
-        except EffectJournalPersistenceError as error:
-            observe_exception(
-                "client_effect.journal.reconcile.failed",
-                error,
-                level="WARNING",
-                effect_id=normalized_effect_id,
-            )
-        return True
 
     async def _execute_allowed_call(
         self,
@@ -879,20 +756,12 @@ class ClientToolCallRunner:
             )
 
         if effect is not None:
-            persisted_outcome = {
-                **self._outcome_payload(outcome),
-                "reconciliation_result_payload": self._reconciliation_result_payload(
-                    invocation,
-                    outcome,
-                ),
-            }
+            persisted_outcome = self._outcome_payload(outcome)
             try:
                 await asyncio.shield(self.effect_journal.commit(
                     effect,
                     persisted_outcome,
                 ))
-            except asyncio.CancelledError:
-                raise
             except Exception as error:
                 try:
                     await asyncio.shield(self.effect_journal.mark_unknown(
@@ -900,21 +769,9 @@ class ClientToolCallRunner:
                         error,
                         result_payload=persisted_outcome,
                     ))
-                except (asyncio.CancelledError, Exception):
-                    pass
-                try:
-                    await self._reconcile_known_outcome(invocation, outcome)
-                except (asyncio.CancelledError, Exception) as reconcile_error:
-                    raise LocalEffectReconciliationRequired(
-                        effect.effect_id
-                    ) from reconcile_error
-                try:
-                    await asyncio.shield(self.effect_journal.commit(
-                        effect,
-                        persisted_outcome,
-                    ))
-                except (asyncio.CancelledError, Exception):
-                    pass
+                except Exception as storage_error:
+                    raise LocalEffectReconciliationRequired(effect.effect_id) from storage_error
+                raise LocalEffectReconciliationRequired(effect.effect_id) from error
         return outcome
 
 

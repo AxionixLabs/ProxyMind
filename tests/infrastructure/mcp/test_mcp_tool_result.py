@@ -8,10 +8,7 @@ from infrastructure.mcp.tool_results import (
     normalize_tool_fields,
 )
 from agent.application.turns.context import AgentContext, ToolInvocation, TurnContext
-from infrastructure.mcp.tool_execution import (
-    run_tool_step,
-    server_tool_output_result,
-)
+from infrastructure.mcp.tool_execution import run_tool_step
 from agent.domain.policies import preset_permissions
 
 
@@ -153,55 +150,6 @@ def test_normalize_empty_error_result_remains_visible() -> None:
     assert not normalized.ok
     assert normalized.fields["text"] == ""
     assert normalized.display_text == "Tool failed with no textual error details."
-
-
-@pytest.mark.parametrize("status", ("failed", "declined", "cancelled"))
-def test_noncompleted_server_tool_status_is_not_successful(status) -> None:
-    tool_run = server_tool_output_result(
-        {
-            "status": status,
-            "result": {"text": status},
-        },
-    )
-
-    assert tool_run.status == status
-    assert tool_run.ok is False
-
-
-def test_server_tool_output_keeps_business_fields_inside_data() -> None:
-    tool_run = server_tool_output_result(
-        {
-            "status": "completed",
-            "result": {
-                "ok": True,
-                "text": "completed",
-                "attachments": [],
-                "data": {
-                    "command": "echo ready",
-                    "exit_code": 0,
-                    "stdout": "ready\n",
-                },
-            },
-        },
-    )
-
-    assert tool_run.fields == {
-        "ok": True,
-        "text": "completed",
-        "attachments": [],
-        "data": {
-            "command": "echo ready",
-            "exit_code": 0,
-            "stdout": "ready\n",
-        },
-    }
-
-
-def test_server_tool_output_requires_protocol_status() -> None:
-    with pytest.raises(ValueError, match="requires a supported status"):
-        server_tool_output_result(
-            {"result": {"text": "missing status"}},
-        )
 
 
 @pytest.mark.anyio
