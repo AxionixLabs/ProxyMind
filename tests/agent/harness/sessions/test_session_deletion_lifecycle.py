@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
-from dataclasses import replace
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -110,8 +108,8 @@ async def test_delete_current_confirms_remote_before_local_cleanup() -> None:
     assert len(remote.requests) == 1
     assert len(store.prepared) == 1
     assert len(store.deleted) == 1
-    resources.lifecycle.end.assert_awaited_once()
-    assert resources.lifecycle.end.call_args.kwargs["reason"] == "deleted"
+    resources.transcript.append.assert_called_once()
+    assert resources.transcript.append.call_args.kwargs["payload"]["reason"] == "deleted"
     with pytest.raises(ValueError, match="deleted session"):
         await session.begin_turn()
 
@@ -284,14 +282,14 @@ async def test_recovery_closes_runtime_and_flush_before_cleanup() -> None:
     assert store.deleted == [] and session.session_retired
     resources.event_close.side_effect = None
     assert (await session.recover_delete("delete_flush_failure")).complete
-    resources.lifecycle.end.assert_awaited()
-    assert resources.lifecycle.end.call_args.kwargs["reason"] == "deleted"
+    resources.transcript.append.assert_called()
+    assert resources.transcript.append.call_args.kwargs["payload"]["reason"] == "deleted"
     requests_before = len(remote.recovery_requests)
     assert (await session.recover_delete("delete_flush_failure")).complete
     assert len(remote.recovery_requests) == requests_before
-    lifecycle_calls = resources.lifecycle.end.await_count
+    lifecycle_calls = resources.transcript.append.call_count
     await session.end(reason="exit")
-    assert resources.lifecycle.end.await_count == lifecycle_calls
+    assert resources.transcript.append.call_count == lifecycle_calls
 
 
 @pytest.mark.anyio
@@ -310,7 +308,7 @@ async def test_recovery_preserves_original_root_and_unrelated_current_session() 
     assert remote.recovery_requests[0].root.cid == root.cid
     assert (session.cid, session.sid) == current
     assert not session.session_retired
-    resources.lifecycle.end.assert_not_awaited()
+    resources.transcript.append.assert_not_called()
     close.assert_awaited_once_with(root.cid, root.sid)
     await session.begin_turn()
 
@@ -324,7 +322,7 @@ async def test_javascript_close_failure_keeps_intent_for_retry() -> None:
     result = await session.delete_current("delete_sidecar_close")
     assert result.status == "local_failed" and result.threads_deleted
     assert store.deleted == [] and store.pending()
-    resources.lifecycle.end.assert_not_awaited()
+    resources.transcript.append.assert_not_called()
     resources.javascript_cleanup.side_effect = None
     assert (await session.recover_delete(result.request_id)).complete
     assert len(remote.requests) == len(remote.recovery_requests) == 1

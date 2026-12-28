@@ -7,7 +7,6 @@
 
 import asyncio
 from io import StringIO
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -1275,7 +1274,6 @@ async def test_agent_listen_owns_config_service_lifecycle(
         "frontends.tui.session.state.preload_tui_prompt_context",
         AsyncMock(),
     )
-    monkeypatch.setattr(bootstrap, "start_tui_external_mcp", AsyncMock())
     confirm_tool_service = AsyncMock(return_value=False)
     monkeypatch.setattr(
         "frontends.tui.features.tool_service.confirm_tui_service_runtime_startup",

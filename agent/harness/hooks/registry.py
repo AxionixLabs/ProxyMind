@@ -10,10 +10,6 @@ from agent.application.hooks.catalog import (
     HookCatalogSnapshot,
     HookEventSummary,
 )
-from agent.application.hooks.models import (
-    HookRuntimeEntry,
-    HookRuntimeStatus,
-)
 from agent.domain.hook_trust import (
     HookTrustState,
     hook_needs_review,
@@ -27,19 +23,7 @@ from agent.domain.hooks import (
     HookStateTable,
     McpToolHookHandlerConfig,
 )
-from agent.ports import (
-    HookCommandRunner,
-    HookAsyncTaskOwnerPort,
-    HookContextSpiller,
-    HookDispatcherPort,
-    HookMcpRunner,
-    HookMcpRunnerBinder,
-    HookResourceClose,
-    HookStatusPort,
-    HookSessionCleanup,
-)
 from observability import observe
-from .runtime import HookRuntime
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,74 +35,14 @@ class _ResolvedHook:
     active: bool
 
 
-class HookRegistry(HookMcpRunnerBinder):
-    """解析信任状态并为单个轮次构建不可变 Hook 运行时。"""
+class HookRegistry:
+    """为交互界面和内核配置生成同一份信任快照。"""
 
-    def __init__(
-        self,
-        *,
-        command_runner: HookCommandRunner | None = None,
-        mcp_runner: HookMcpRunner | None = None,
-        async_task_owner: HookAsyncTaskOwnerPort | None = None,
-        context_spiller: HookContextSpiller | None = None,
-        cleanup_session: HookSessionCleanup | None = None,
-        close: HookResourceClose | None = None,
-        bypass_hook_trust: bool = False
-    ) -> None:
-        self._command_runner = command_runner
-        self._mcp_runner = mcp_runner
-        self._async_task_owner = async_task_owner
-        self._context_spiller = context_spiller
-        self._cleanup_session = cleanup_session
-        self._close = close
+    def __init__(self, *, bypass_hook_trust: bool = False) -> None:
+        """冻结本次启动的显式信任选项。"""
         self._bypass_hook_trust = bool(bypass_hook_trust)
 
         self._observed_warnings: set[str] = set()
-
-    def bind_mcp_runner(self, runner: HookMcpRunner) -> None:
-        """绑定复用现有 MCP owner 的 Hook 适配器。"""
-        if not isinstance(runner, HookMcpRunner):
-            raise TypeError("hook MCP runner is invalid")
-        if self._mcp_runner is not None:
-            raise RuntimeError("hook MCP runner is already bound")
-        self._mcp_runner = runner
-
-    @staticmethod
-    def _runtime_entry(
-        item: _ResolvedHook,
-        *,
-        display_order: int,
-    ) -> HookRuntimeEntry:
-        """把解析结果转换为执行状态条目。"""
-        definition = item.definition
-
-        return HookRuntimeEntry(
-            key=definition.key,
-            event=definition.event,
-            source_scope=definition.source_scope,
-            source_path=definition.source_path,
-            trust_policy=definition.trust_policy,
-            content_hash=definition.content_hash,
-            trust_state=item.trust_state,
-            enabled=item.enabled,
-            active=item.active,
-            handler_type=definition.handler.type,
-            execution_mode=(
-                "async"
-                if definition.handler.run_async
-                and definition.event != "SessionEnd"
-                else "sync"
-            ),
-            scope=(
-                "thread"
-                if definition.event in {
-                    "SessionStart",
-                    "SessionEnd",
-                }
-                else "turn"
-            ),
-            display_order=display_order,
-        )
 
     @staticmethod
     def _catalog_entry(
@@ -218,60 +142,6 @@ class HookRegistry(HookMcpRunnerBinder):
         self._observe_warnings(result)
         return result
 
-    def build(
-        self,
-        definitions: typing.Iterable[HookDefinitionConfig],
-        *,
-        hook_states: HookStateTable | None = None,
-        warnings: typing.Iterable[str] = (),
-        status_port: HookStatusPort | None = None
-    ) -> HookDispatcherPort:
-        """按当前信任状态构建一个独立运行时。"""
-        resolved = self._resolve(definitions, hook_states or {})
-        warning_items = tuple(warnings)
-        self._observe_warnings(warning_items)
-
-        active = tuple(
-            item.definition
-            for item in resolved
-            if item.active
-        )
-
-        status = HookRuntimeStatus(
-            installed_count=len(resolved),
-            active_count=len(active),
-            hooks=tuple(
-                self._runtime_entry(item, display_order=display_order)
-                for display_order, item in enumerate(resolved)
-            ),
-            warnings=warning_items,
-        )
-
-        active_types = {definition.handler.type for definition in active}
-        if "command" in active_types and self._command_runner is None:
-            raise TypeError("Hook command runner is required for active hooks")
-        if "mcp_tool" in active_types and self._mcp_runner is None:
-            raise TypeError("Hook MCP runner is required for active hooks")
-        if (
-            any(
-                definition.handler.run_async
-                and definition.event != "SessionEnd"
-                for definition in active
-            )
-            and self._async_task_owner is None
-        ):
-            raise TypeError("Hook async task owner is required for active hooks")
-
-        return HookRuntime(
-            active,
-            command_runner=self._command_runner,
-            mcp_runner=self._mcp_runner,
-            async_task_owner=self._async_task_owner,
-            context_spiller=self._context_spiller,
-            status_port=status_port,
-            status=status,
-        )
-
     def inspect(
         self,
         definitions: typing.Iterable[HookDefinitionConfig],
@@ -323,20 +193,6 @@ class HookRegistry(HookMcpRunnerBinder):
             hooks=hooks,
             warnings=warning_items,
         )
-
-    async def cleanup_session(self, session_id: str) -> None:
-        """清理指定会话产生的 Hook 临时输出。"""
-        cleanup_session = self._cleanup_session
-        if cleanup_session is not None:
-            await cleanup_session(session_id)
-
-    async def close(self) -> None:
-        """关闭 Hook 命令执行器持有的临时资源。"""
-        if self._async_task_owner is not None:
-            await self._async_task_owner.close()
-        close = self._close
-        if close is not None:
-            await close()
 
 
 if __name__ == '__main__':

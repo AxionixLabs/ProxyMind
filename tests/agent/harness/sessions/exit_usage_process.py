@@ -70,11 +70,6 @@ async def run(directory: Path, action: str, fixtures: Path) -> None:
     session._transcript_path_for = backend.transcripts.path_for_session
     session._session_deletion_store, session._thread_deletion = backend, _Remote()
 
-    async def end_lifecycle(*_args, **kwargs):
-        kwargs["before_dispatch"]()
-        return True
-
-    resources.lifecycle.end.side_effect = end_lifecycle
     await session.bind(record.cid, record.sid)
     assert session.turn_count == 0
     if action == "delete":

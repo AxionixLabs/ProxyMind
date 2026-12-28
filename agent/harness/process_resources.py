@@ -13,7 +13,6 @@ __all__ = ("ProcessResourceOwner",)
 
 
 AsyncClose: typing.TypeAlias = Callable[[], Awaitable[None]]
-SyncClose: typing.TypeAlias = Callable[[], None]
 CloseFailureObserver: typing.TypeAlias = Callable[[str, BaseException], None]
 
 
@@ -36,8 +35,6 @@ class ProcessResourceOwner:
         close_subscription: AsyncClose,
         cancel_service_startup: AsyncClose,
         close_approvals: AsyncClose,
-        clear_command_hooks: SyncClose,
-        close_hooks: AsyncClose,
         close_javascript: AsyncClose,
         close_desktop: AsyncClose,
         close_workspace: AsyncClose,
@@ -47,15 +44,10 @@ class ProcessResourceOwner:
     ) -> None:
         """冻结资源关闭顺序。"""
 
-        async def clear_command_hook_sessions() -> None:
-            clear_command_hooks()
-
         self._steps = (
             _CloseStep("subscription", close_subscription),
             _CloseStep("service_startup", cancel_service_startup),
             _CloseStep("approvals", close_approvals),
-            _CloseStep("command_hooks", clear_command_hook_sessions),
-            _CloseStep("hooks", close_hooks),
             _CloseStep("javascript", close_javascript),
             _CloseStep("desktop", close_desktop),
             _CloseStep("workspace", close_workspace),

@@ -96,7 +96,7 @@ async def test_prepared_workspace_can_be_discarded_without_replacing_active_tool
     resources = owner.prepare("workspace-b", network_access="restricted")
     change = WorkspaceChange(
         owner, resources, publish=lambda: pytest.fail("unexpected commit"),
-        external_mcp=McpRuntimeOwner(runtime_factory=lambda: pytest.fail("unexpected MCP")),
+        external_mcp=McpRuntimeOwner(None),
     )
     assert owner.coding.root == "workspace-a"
     assert await change.finish() == ()
@@ -110,31 +110,22 @@ async def test_repeated_workspace_changes_replace_mcp_and_release_resources():
     closed = []
     published = []
     owner, _ = _runtime_owner(closed)
-    runtimes = []
-
-    def create_mcp():
-        runtime = SimpleNamespace(start=AsyncMock(), stop=AsyncMock(), retire=Mock())
-        runtimes.append(runtime)
-        return runtime
-
-    mcp = McpRuntimeOwner(runtime_factory=create_mcp)
-    await mcp.start()
+    mcp = McpRuntimeOwner(None)
+    previous = mcp.snapshot.runtime_id
     for target in ("workspace-b", "workspace-c"):
         change = WorkspaceChange(
             owner, owner.prepare(target, network_access="restricted"),
             publish=lambda: published.append(owner.coding.root), external_mcp=mcp,
         )
         change.commit()
-        assert mcp.current is None
+        assert mcp.snapshot.runtime_id != previous
+        previous = mcp.snapshot.runtime_id
         assert await change.finish() == ()
         assert await change.finish() == ()
     assert published == ["workspace-b", "workspace-c"]
     assert closed == ["workspace-a", "workspace-b"]
     await owner.close()
-    await mcp.close()
     assert closed == ["workspace-a", "workspace-b", "workspace-c"]
-    for runtime in runtimes:
-        runtime.stop.assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -145,7 +136,7 @@ async def test_cleanup_failure_keeps_committed_workspace_and_reports_error():
     change = WorkspaceChange(
         owner, owner.prepare("workspace-b", network_access="restricted"),
         publish=lambda: None,
-        external_mcp=McpRuntimeOwner(runtime_factory=lambda: pytest.fail("unexpected MCP")),
+        external_mcp=McpRuntimeOwner(None),
     )
     change.commit()
     assert await change.finish() == ("close failed",)

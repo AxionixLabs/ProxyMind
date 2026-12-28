@@ -25,9 +25,6 @@ from infrastructure.config.schema import (
     apply_config_overrides,
     parse_config_override,
 )
-from infrastructure.mcp.external_group import ExternalMcpGroup
-from infrastructure.mcp.settings import normalize_mcp_servers
-from infrastructure.mcp.transport import external_http_client
 from tests.external_mcp.fixtures import (
     FixtureMode,
     FixtureReply,
@@ -126,7 +123,6 @@ async def test_remote_fixture_survives_client_disconnect_and_records_new_session
                 if transport == "sse":
                     read, write = await stack.enter_async_context(sse_client(
                         remote.url, timeout=5.0, sse_read_timeout=5.0,
-                        httpx_client_factory=external_http_client,
                     ))
                 else:
                     client = await stack.enter_async_context(httpx.AsyncClient(trust_env=False))
@@ -146,35 +142,17 @@ async def test_remote_fixture_survives_client_disconnect_and_records_new_session
     assert events.count("session.closed") == 2
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize("mode", ["startup-failure", "handshake-timeout"])
-async def test_real_failure_fixture_cannot_be_mistaken_for_ready(tmp_path, repository_root, mode: FixtureMode) -> None:
-    spec = FixtureSpec(tmp_path, mode, mode=mode, repository=repository_root)
-    group = ExternalMcpGroup()
-    try:
-        connected = await group.start([{
-            "name": spec.name, "transport": "stdio", "command": sys.executable,
-            "args": list(spec.arguments()), "startup_timeout_sec": 1.0,
-            "cwd": str(repository_root),
-        }])
-        assert connected == 0
-        assert not group.tools
-        assert any(fact.event == "fault.injected" for fact in read_facts(spec.facts_path))
-    finally:
-        await group.close()
-
-
 def test_fixture_configuration_is_isolated_reproducible_and_not_overwritten(tmp_path, repository_root) -> None:
     path = write_config(tmp_path, (), repository=repository_root)
     before = path.read_bytes()
     config = tomllib.loads(before.decode("utf-8"))
-    servers = normalize_mcp_servers(config["mcp_servers"])
-    assert {item["config_key"] for item in servers} >= {"A", "B", "D", "E", "F", "Docs API", "Docs/API", "all"}
-    disabled = next(item for item in servers if item["config_key"] == "D")
+    servers = config["mcp_servers"]
+    assert set(servers) >= {"A", "B", "D", "E", "F", "Docs API", "Docs/API", "all"}
+    disabled = servers["D"]
     assert disabled["enabled"] is False
     assert str(tmp_path) in " ".join(disabled["args"])
-    filtered = next(item for item in servers if item["config_key"] == "Filtered")
-    assert filtered["tool_filter"] == {"enabled_tools": []}
+    filtered = servers["Filtered"]
+    assert filtered["enabled_tools"] == []
     with pytest.raises(FileExistsError):
         write_config(tmp_path, (), repository=repository_root)
     assert path.read_bytes() == before
@@ -220,17 +198,6 @@ async def test_generated_remote_configuration_uses_real_bound_endpoints(tmp_path
         path = write_config(tmp_path, (remote,), repository=repository_root)
         config = tomllib.loads(path.read_text(encoding="utf-8"))
         assert config["mcp_servers"]["H"]["url"] == remote.url
-        group = ExternalMcpGroup()
-        try:
-            target = next(
-                item for item in normalize_mcp_servers(config["mcp_servers"])
-                if item["config_key"] == "H"
-            )
-            assert await group.start([target]) == 1
-            result = reply(await group.call_tool("mcp__h__ping", {"value": "config"}))
-            assert result.value == "config"
-        finally:
-            await group.close()
 
 
 def test_real_client_arguments_replace_daily_mcp_table_without_environment_changes(tmp_path, repository_root) -> None:

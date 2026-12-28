@@ -30,7 +30,7 @@ def _resources(
     resources = ExecutionResources(
         tool_runtime_builder=runtime_builder,
         client_registry_factory=client_factory,
-        external_runtime_factory=None,
+        mcp_config=None,
         await_cleanup=await_cleanup,
     )
     return resources, SimpleNamespace(
@@ -89,13 +89,13 @@ def test_execution_resources_reject_profile_change_when_service_is_unlinked() ->
 @pytest.mark.anyio
 async def test_execution_resources_close_owned_runtime_resources() -> None:
     resources, owned = _resources()
-    resources.external_mcp.close = AsyncMock()
+    resources.external_mcp.reset = Mock()
     resources.link_service(tool_profile="api")
 
     await resources.close()
 
     assert not resources.is_service_linked()
-    resources.external_mcp.close.assert_awaited_once_with()
+    resources.external_mcp.reset.assert_called_once_with()
 
 
 @pytest.mark.anyio

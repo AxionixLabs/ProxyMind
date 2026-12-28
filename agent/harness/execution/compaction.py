@@ -9,37 +9,24 @@ from dataclasses import (
     replace,
 )
 
-from agent.application.hooks.context import HookExecutionContext
 from agent.application.turns.compact_result import (
     CompactEvent,
     CompactResult,
 )
-from agent.application.turns.context import AgentContext
 from agent.domain.hooks import (
     CompactTriggerReason,
     CompactTriggerSource,
 )
-from agent.harness.hooks.compaction import (
-    CompactHookBlockedError,
-    CompactHookEvents
-)
-from agent.harness.hooks.scope import resolve_execution_hook_scope
-from agent.harness.hooks.turn_lifecycle import TurnHookEvents
 from agent.ports import (
     CompactProgress,
     CompactionClientPort,
     CompactionSessionPort,
-    HookExecutionScopePort,
 )
 from agent.protocol import ContextUsageRecord
 from observability import (
     observe,
     observe_exception
 )
-
-if typing.TYPE_CHECKING:
-    from agent.application.hooks.models import HookDecision
-
 
 async def compact_conversation(
     session: CompactionSessionPort,
@@ -51,21 +38,9 @@ async def compact_conversation(
     trigger_source: CompactTriggerSource = "client",
     on_progress: CompactProgress | None = None
 ) -> CompactResult:
-    """执行当前会话的上下文压缩及其生命周期 Hook。"""
+    """请求内核压缩当前会话并记录结果。"""
     metadata = dict(session.snapshot())
     transcript_path = session.transcript_path_for_session(metadata["sid"])
-
-    context = _hook_context(
-        session,
-        metadata=metadata,
-        pref_config=pref_config,
-        source=source,
-        transcript_path=transcript_path,
-    )
-
-    scope = resolve_execution_hook_scope(session.hook_scope_provider, context)
-
-    hook_events = CompactHookEvents(scope)
 
     result = CompactResult(
         outcome="failed",
@@ -93,10 +68,6 @@ async def compact_conversation(
     )
 
     try:
-        await hook_events.begin(
-            trigger,
-            trigger_source=trigger_source,
-        )
         attempted = True
 
         async with contextlib.aclosing(client.stream(
@@ -174,21 +145,6 @@ async def compact_conversation(
                     reason="missing_terminal_event",
                 )
 
-    except CompactHookBlockedError as error:
-        result = CompactResult(
-            outcome="failed",
-            message=f"Context compaction blocked: {error}",
-            summary=f"Context compaction blocked: {error}",
-            transcript_path=transcript_path,
-            trigger=trigger,
-            trigger_source=trigger_source,
-        )
-        observe(
-            "compact.hook_blocked",
-            level="WARNING",
-            trigger=trigger,
-        )
-
     except asyncio.CancelledError:
         if result.outcome != "completed":
             message = (
@@ -241,128 +197,10 @@ async def compact_conversation(
                 )
                 if on_progress is not None and result.event is not None:
                     on_progress(result.event)
-                if result.outcome == "completed":
-                    try:
-                        post_decision = await session.await_cleanup(
-                            hook_events.post_compact(
-                                trigger=trigger,
-                                trigger_source=trigger_source,
-                                result_source=result.result_source,
-                                outcome=result.outcome,
-                                message=result.message,
-                                summary=result.summary,
-                                transcript_path=result.transcript_path,
-                                before_items=result.before_items,
-                                after_items=result.after_items,
-                            )
-                        )
-                    except Exception as error:
-                        observe_exception(
-                            "hooks.post_compact.failed",
-                            error,
-                            level="WARNING",
-                        )
-                    else:
-                        result = _apply_post_compact_decision(
-                            result,
-                            post_decision,
-                        )
-
-                    if result.ok:
-                        result = await _run_compact_session_start(
-                            session,
-                            scope,
-                            result,
-                        )
         finally:
             transcript.close()
 
     return result
-
-
-def _apply_post_compact_decision(
-    result: CompactResult,
-    decision: "HookDecision"
-) -> CompactResult:
-    """把压缩后 Hook 的控制结果应用到稳定返回值。"""
-    message = result.continuation_message
-
-    if not decision.allowed:
-        reason = decision.reason or "continuation denied by hook"
-        message = f"Post-compact continuation blocked: {reason}"
-
-    return replace(
-        result,
-        continuation_message=message,
-        continue_execution=result.continue_execution and decision.allowed,
-    )
-
-
-async def _run_compact_session_start(
-    session: CompactionSessionPort,
-    scope: HookExecutionScopePort,
-    result: CompactResult
-) -> CompactResult:
-    """在成功压缩后分发压缩来源的会话启动事件。"""
-    try:
-        decision = await session.await_cleanup(
-            TurnHookEvents(scope).session_start(source="compact")
-        )
-    except Exception as error:
-        observe_exception(
-            "hooks.compact_session_start.failed",
-            error,
-            level="WARNING",
-        )
-        return result
-
-    if decision.additional_context:
-        session.queue_turn_context(decision.additional_context)
-
-    if decision.allowed:
-        return result
-
-    reason = decision.reason or "continuation denied by hook"
-    return replace(
-        result,
-        continuation_message=f"Compact session start blocked: {reason}",
-        continue_execution=False,
-    )
-
-
-def _hook_context(
-    session: CompactionSessionPort,
-    *,
-    metadata: dict[str, str],
-    pref_config: dict[str, typing.Any],
-    source: str,
-    transcript_path: str
-) -> HookExecutionContext:
-    """从压缩操作创建生命周期 Hook 公共上下文。"""
-    agent = AgentContext.root(metadata["sid"])
-    primary = pref_config.get("primary")
-    model = (
-        str(primary.get("model") or "").strip()
-        if isinstance(primary, dict)
-        else ""
-    )
-    permissions = session.permissions
-
-    return HookExecutionContext(
-        session_id=agent.root_session_id,
-        conversation_id=metadata["cid"],
-        cwd=session.workspace_root,
-        model=model,
-        source=str(source or "").strip(),
-        sandbox_mode=permissions.sandbox_mode,
-        permission_mode=permissions.approval_policy,
-        agent_id=agent.agent_id,
-        agent_type=agent.agent_type,
-        agent_depth=agent.depth,
-        parent_agent_id=agent.parent_agent_id,
-        root_session_id=agent.root_session_id,
-        transcript_path=transcript_path or None,
-    )
 
 
 if __name__ == '__main__':

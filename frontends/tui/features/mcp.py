@@ -23,7 +23,6 @@ from agent.ports.presentation import (
 from frontends.terminal.mcp_status import (
     McpStatusDetail,
     McpStatusView,
-    external_mcp_status_view,
     render_mcp_status_block,
 )
 from frontends.terminal.mcp_authorization import authorization_fields
@@ -61,11 +60,11 @@ if typing.TYPE_CHECKING:
     from ..application import TuiApplicationHost
 
 MCP_MENU_ACTIONS: tuple[tuple[McpAction, str], ...] = (
-    ("start", "Start this service if enabled; keep an existing connection."),
-    ("force", "Start this service even if disabled; keep its configuration and existing connection."),
-    ("stop", "Disconnect this service. HTTP/SSE remote services stay running; stdio child processes close."),
-    ("restart", "Validate config, disconnect this service, then start it only if enabled."),
-    ("status", "View this service's connection and configuration without connecting."),
+    ("start", "Include this service on the next turn only if enabled."),
+    ("force", "Include this service on future turns even if disabled. Keep its configuration."),
+    ("stop", "Exclude this service from future turns. Active calls continue."),
+    ("restart", "Reconnect on the next turn only if enabled."),
+    ("status", "Show the last kernel snapshot and current configuration."),
 )
 MCP_COMMAND_USAGE = "Usage: /mcp selects one service; /mcp <start|force|stop|restart|status> applies to all services."
 MCP_ENABLED_STATUS_STYLE = semantic_text_style(TerminalSemanticRole.SUCCESS, dim=True)
@@ -136,7 +135,7 @@ def _config_label(service: McpServiceSnapshot) -> str:
 
 def _service_detail(service: McpServiceSnapshot) -> str:
     """提供菜单与结果共用的连接和配置摘要。"""
-    return f"{service.state} · {_config_label(service)} · {service.transport} · {len(service.tools)} tools"
+    return f"last turn / next selection · {service.state} · {_config_label(service)} · {service.transport} · {len(service.tools)} tools"
 
 
 def render_mcp_action_result(host: "TuiApplicationHost", result: McpControlResult) -> None:
@@ -154,7 +153,7 @@ def render_mcp_action_result(host: "TuiApplicationHost", result: McpControlResul
     )
     if not details:
         details = (McpStatusDetail("No MCP services configured or connected."),)
-    suffix = "failed" if failures else "busy" if busy else "complete"
+    suffix = "failed" if failures else "busy" if busy else "· next turn"
     _present_external_mcp_result(host, McpStatusView(
         summary=f"External MCP · {_scope_label(result.request)} · {result.request.action} {suffix}",
         level="failed" if failures else "warning" if busy else "ready",
@@ -192,24 +191,6 @@ def render_mcp_action_cancelled(host: "TuiApplicationHost", request: McpControlR
         view_type="tui.external_mcp.interrupted",
     )
     _present(host, view_type="tui.gap")
-
-
-def render_external_mcp_start_status(
-    host: "TuiApplicationHost", *, error: BaseException | None = None,
-) -> bool:
-    """展示应用启动阶段最近一次外部 MCP 接入的最终状态。"""
-    if error is not None:
-        view = McpStatusView(
-            summary="External MCP failed", level="failed", done=True,
-            details=(McpStatusDetail(external_status_detail_from_exception(error), "failed"),),
-        )
-    else:
-        runtime = host.execution.external_mcp.current
-        snapshot = runtime.last_start_snapshot if runtime is not None else {}
-        if not snapshot:
-            return False
-        view = external_mcp_status_view(snapshot, detail_limit=5)
-    return _present_external_mcp_result(host, view)
 
 
 def _mcp_detail_line(label: str, value: str, style: TextStyle, *, width: int) -> list[TextSpan]:
@@ -345,13 +326,7 @@ def _push_service_actions(
             MenuOption(
                 value=McpControlRequest(snapshot.runtime_id, snapshot.workspace, action, target),
                 label=action,
-                detail=(
-                    "Disconnect this service; the remote server keeps running."
-                    if action == "stop" and service.transport != "stdio"
-                    else "Disconnect this service and close its child processes."
-                    if action == "stop"
-                    else detail
-                ),
+                detail=detail,
             )
             for action, detail in MCP_MENU_ACTIONS
         ),
@@ -408,7 +383,7 @@ async def run_mcp_action(host: "TuiApplicationHost", request: McpControlRequest)
             await runtime.begin_operation_status(lambda: {"summary": label})
         else:
             await runtime.begin_external_mcp_status(lambda: {"summary": label, "done": False, "items": []})
-    return await host.execution.external_mcp.control(request, defer_activity_stop=True)
+    return await host.execution.external_mcp.control(request)
 
 
 if __name__ == '__main__':

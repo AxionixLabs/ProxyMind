@@ -10,7 +10,6 @@ from collections.abc import (
 )
 
 from agent.domain.policies import PermissionSettings
-from agent.ports.hooks import HookScopeProviderPort
 from agent.ports.transcript import TranscriptFactory
 from agent.protocol.context_usage import ContextUsageRecord
 
@@ -76,10 +75,6 @@ class CompactionSessionPort(typing.Protocol):
         """返回指定会话的 Transcript 路径。"""
         ...
 
-    @property
-    def hook_scope_provider(self) -> HookScopeProviderPort:
-        """返回压缩生命周期使用的 Hook 作用域提供器。"""
-        ...
 
     async def await_cleanup(
         self,

@@ -23,12 +23,6 @@ from agent.application.turns.context import (
     ToolInvocation,
     TurnContext,
 )
-from agent.application.hooks.models import (
-    HookVisibleToolResult,
-    ToolCallRunResult,
-    ToolOperationResult,
-    ToolResultSnapshot,
-)
 from agent.harness.tools import client_calls as client_call
 from agent.application.views.tool_execution import (
     show_tool_result,
@@ -42,7 +36,6 @@ from agent.harness.tools.client_calls import (
 from agent.application.tools.execution import ToolExecutionResult
 from infrastructure.mcp.tool_execution import (
     McpToolExecutionAdapter,
-    hook_tool_response,
 )
 from agent.domain.policies import preset_permissions
 from protocol.schema.stream_events import ExecutionEffect
@@ -82,7 +75,6 @@ def _compact_fields(
 
 
 def _runner(
-    coordinator,
     *,
     tools: list[dict] | None = None,
     effect_journal=None,
@@ -102,7 +94,6 @@ def _runner(
         presentation=presentation,
         tools=tools if tools is not None else [{"name": "test_tool"}],
         pref_config={},
-        tool_call_coordinator=coordinator,
         tool_execution=McpToolExecutionAdapter(),
         activity=SimpleNamespace(
             tool_started=AsyncMock(),
@@ -144,20 +135,8 @@ def _durable_invocation(workspace: Path) -> ToolInvocation:
 
 @pytest.mark.anyio
 async def test_client_tool_call_executes_invocation_arguments(monkeypatch) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
-    runner, ports = _runner(coordinator)
+    runner, ports = _runner()
     tool_run = SimpleNamespace(
         ok=True,
         fields=_compact_fields(),
@@ -199,21 +178,8 @@ async def test_client_tool_call_executes_invocation_arguments(monkeypatch) -> No
 
 @pytest.mark.anyio
 async def test_client_tool_call_projects_mcp_result_metadata(monkeypatch) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
     runner, _ports = _runner(
-        coordinator,
         tools=[{"name": "grep_packages"}],
     )
     runner.session.call_tool = AsyncMock(return_value=mcp_types.CallToolResult(
@@ -254,7 +220,6 @@ async def test_client_tool_call_projects_mcp_result_metadata(monkeypatch) -> Non
         },
     }
     assert outcome.result.ok is True
-    assert outcome.result.hook_response["structuredContent"]["target"] == "67080DLKY000BC"
     assert outcome.result.nested_output is not None
     assert (
         outcome.result.nested_output["output"]["structuredContent"]["target"]
@@ -265,7 +230,7 @@ async def test_client_tool_call_projects_mcp_result_metadata(monkeypatch) -> Non
 @pytest.mark.anyio
 @pytest.mark.parametrize("display", (True, False))
 async def test_empty_terminal_poll_waits_from_start_and_releases_on_cancel(display) -> None:
-    runner, _ports = _runner(SimpleNamespace())
+    runner, _ports = _runner()
     started = asyncio.Event()
     async def execute(*_args, **_kwargs):
         started.set()
@@ -290,23 +255,9 @@ async def test_empty_terminal_poll_waits_from_start_and_releases_on_cancel(displ
 
 @pytest.mark.anyio
 async def test_apply_patch_start_uses_read_only_preview_before_execution(monkeypatch) -> None:
-    coordinator = SimpleNamespace()
 
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-            ),
-        )
 
-    coordinator.run_invocation = AsyncMock(side_effect=run_allowed)
-    coordinator.record_patch_start = Mock()
-    runner, _ports = _runner(coordinator)
+    runner, _ports = _runner()
     preview = Mock(return_value={
         "ok": True,
         "data": {"files": [], "delta": {"exact": True, "changes": []}},
@@ -336,13 +287,6 @@ async def test_apply_patch_start_uses_read_only_preview_before_execution(monkeyp
         patch="*** Begin Patch\n*** End Patch",
         expected_sha256=None,
         force=False,
-    )
-    coordinator.record_patch_start.assert_called_once_with(
-        invocation,
-        preview_data={
-            "files": [],
-            "delta": {"exact": True, "changes": []},
-        },
     )
     assert show_start.await_args.kwargs["patch_preview"] == {
         "files": [],
@@ -375,7 +319,6 @@ async def test_permission_tool_has_no_generic_tool_result_display() -> None:
         fields={"ok": True},
         text="permissions granted",
         data={},
-        hook_response={},
         cost_ms=1,
         status="completed",
     )
@@ -396,7 +339,7 @@ async def test_permission_tool_has_no_generic_tool_result_display() -> None:
 
 
 @pytest.mark.anyio
-async def test_durable_tool_uses_journal_before_hooks(
+async def test_durable_tool_uses_journal_before_execution(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -421,22 +364,8 @@ async def test_durable_tool_uses_journal_before_hooks(
             _ = effect, error
             order.append("journal_unknown")
 
-    async def run_allowed(invocation, operation):
-        order.append("hooks")
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=True,
-                text="done",
-                fields=_compact_fields(),
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
     runner, _ = _runner(
-        coordinator,
         effect_journal=Journal(),
     )
 
@@ -463,7 +392,6 @@ async def test_durable_tool_uses_journal_before_hooks(
     assert order == [
         "journal_inspect",
         "journal_begin",
-        "hooks",
         "tool",
         "journal_commit",
     ]
@@ -474,22 +402,9 @@ async def test_committed_local_effect_reuses_outcome_without_hooks_or_display(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=True,
-                text="done",
-                fields=_compact_fields(),
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
     journal = open_effect_journal(tmp_path / "effects.db", cid="cid-test", sid="sid-test")
     runner, ports = _runner(
-        coordinator,
         effect_journal=journal,
     )
     tool_run = SimpleNamespace(
@@ -515,75 +430,10 @@ async def test_committed_local_effect_reuses_outcome_without_hooks_or_display(
     assert second.result.text == first.result.text
     assert second.result.fields == first.result.fields
     assert second.additional_context == first.additional_context
-    assert coordinator.run_invocation.await_count == 1
     assert run_tool.await_count == 1
     assert ports.output.record_tool_arguments.call_count == 1
     assert show_start.await_count == 1
     assert show_result.await_count == 1
-
-
-@pytest.mark.anyio
-async def test_custom_operation_uses_same_durable_effect_boundary(
-    tmp_path: Path,
-) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-                additional_context=operation_result.additional_context,
-            ),
-        )
-
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
-    runner, _ports = _runner(
-        coordinator,
-        effect_journal=open_effect_journal(tmp_path / "effects.db", cid="cid-test", sid="sid-test"),
-    )
-    operation = Mock()
-
-    async def execute_plan(invocation):
-        result = ClientToolCallResult(
-            name=invocation.name,
-            arguments=dict(invocation.arguments),
-            ok=True,
-            text="plan complete",
-            cost_ms=4,
-            call_id=invocation.call_id,
-            fields=_compact_fields(text="plan complete"),
-        )
-        operation(invocation)
-        return ToolOperationResult(
-            value=result,
-            snapshot=ToolResultSnapshot(
-                ok=True,
-                text=result.text,
-                fields=result.fields,
-            ),
-            additional_context=("nested context",),
-        )
-
-    invocation = _durable_invocation(tmp_path)
-    first = await runner.execute(
-        invocation,
-        use_coding_trace=False,
-        operation_handler=execute_plan,
-    )
-    second = await runner.execute(
-        invocation,
-        use_coding_trace=False,
-        operation_handler=execute_plan,
-    )
-
-    assert first.result.text == "plan complete"
-    assert second.result.text == "plan complete"
-    assert second.additional_context == ("nested context",)
-    assert operation.call_count == 1
-    assert coordinator.run_invocation.await_count == 1
 
 
 @pytest.mark.anyio
@@ -597,21 +447,8 @@ async def test_local_effect_commit_failure_preserves_candidate_without_retry(
         commit=AsyncMock(side_effect=OSError("disk unavailable")),
         mark_unknown=AsyncMock(),
     )
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=True,
-                text="done",
-                fields=_compact_fields(),
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
     runner, _ = _runner(
-        coordinator,
         effect_journal=journal,
     )
     runner.tool_execution.execute = AsyncMock(return_value=SimpleNamespace(
@@ -654,20 +491,8 @@ async def test_local_effect_commit_failure_preserves_candidate_without_retry(
 
 @pytest.mark.anyio
 async def test_client_tool_call_rejects_tool_outside_turn_catalog(monkeypatch) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
-    runner, _ports = _runner(coordinator)
+    runner, _ports = _runner()
     base = _invocation()
     invocation = ToolInvocation(
         turn=base.turn,
@@ -687,20 +512,8 @@ async def test_client_tool_call_rejects_tool_outside_turn_catalog(monkeypatch) -
 
 @pytest.mark.anyio
 async def test_js_repl_emits_start_trace_without_status_side_channel(monkeypatch) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
-    runner, ports = _runner(coordinator, tools=[{"name": "js_repl"}])
+    runner, ports = _runner(tools=[{"name": "js_repl"}])
     base = _invocation()
     invocation = ToolInvocation(
         turn=base.turn,
@@ -742,7 +555,6 @@ async def test_js_repl_emits_start_trace_without_status_side_channel(monkeypatch
     for name in ("not_registered", " js_repl "):
         with pytest.raises(RuntimeError, match="tool is unavailable in this turn"):
             await nested_dispatch(name, {}, "nested-unknown")
-    coordinator.run_invocation.assert_awaited_once()
     runner.activity.tool_started.assert_not_awaited()
     run_tool_step.assert_awaited_once()
 
@@ -766,20 +578,8 @@ async def test_tool_start_trace_uses_two_stage_policy(
     use_coding_trace: bool,
     shows_start: bool,
 ) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
-    runner, _ports = _runner(coordinator, tools=[{"name": name}])
+    runner, _ports = _runner(tools=[{"name": name}])
     base = _invocation()
     invocation = ToolInvocation(
         turn=base.turn,
@@ -809,20 +609,8 @@ async def test_tool_start_trace_uses_two_stage_policy(
 
 @pytest.mark.anyio
 async def test_client_tool_call_converts_execution_error(monkeypatch) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-            ),
-        )
 
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
-    runner, _ports = _runner(coordinator)
+    runner, _ports = _runner()
     runner.tool_execution.execute = AsyncMock(
         side_effect=RuntimeError("failed")
     )
@@ -839,79 +627,6 @@ async def test_client_tool_call_converts_execution_error(monkeypatch) -> None:
     assert result.text == "RuntimeError: failed"
     assert result.fields["data"] == {"error": "RuntimeError: failed"}
     client_call.show_tool_result.assert_awaited_once()
-
-
-@pytest.mark.anyio
-async def test_client_tool_call_returns_hook_denial_without_execution(
-    monkeypatch,
-) -> None:
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(return_value=ToolCallRunResult(
-        allowed=False,
-        reason="blocked",
-    )))
-    runner, _ports = _runner(coordinator)
-    run_tool_step = AsyncMock()
-    runner.tool_execution.execute = run_tool_step
-
-    outcome = await runner.execute(
-        _invocation(),
-        use_coding_trace=False,
-    )
-    result = outcome.result
-
-    assert result.ok is False
-    assert result.text == "blocked"
-    assert result.fields["data"] == {
-        "hook_denied": True,
-        "error": "blocked",
-    }
-    run_tool_step.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_client_tool_call_applies_post_hook_replacement(
-    monkeypatch,
-) -> None:
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=False,
-                text="replacement",
-                fields={
-                    "ok": False,
-                    "text": "replacement",
-                    "attachments": [],
-                    "data": {"redacted": True},
-                },
-                additional_context=("review replacement",),
-            ),
-        )
-
-    coordinator = SimpleNamespace(run_invocation=AsyncMock(side_effect=run_allowed))
-    runner, _ports = _runner(coordinator)
-    tool_run = SimpleNamespace(
-        ok=True,
-        fields=_compact_fields(text="original"),
-        text="original",
-        cost_ms=3,
-    )
-    runner.tool_execution.execute = AsyncMock(return_value=tool_run)
-    monkeypatch.setattr(client_call, "show_tool_start", AsyncMock())
-    monkeypatch.setattr(client_call, "show_tool_result", AsyncMock())
-
-    outcome = await runner.execute(
-        _invocation(),
-        use_coding_trace=False,
-    )
-    result = outcome.result
-
-    assert result.ok is False
-    assert result.text == "replacement"
-    assert result.fields["data"] == {"redacted": True}
-    assert outcome.additional_context == ("review replacement",)
 
 
 def test_client_tool_outcome_rejects_invalid_result() -> None:
@@ -943,124 +658,3 @@ def test_client_tool_result_has_no_hook_feedback_fields() -> None:
     )
 
     assert "additional_context" not in client_call.ClientToolCallResult.__slots__
-
-
-def test_hook_tool_response_uses_text_for_builtin_shell() -> None:
-    response = hook_tool_response(
-        "shell_command",
-        mcp_types.CallToolResult(content=[]),
-        fields={"ok": True, "data": {"exit_code": 0}},
-        text="command output",
-        tools=[{
-            "name": "shell_command",
-            "meta": {"client_builtin": True, "domain": "client"},
-        }],
-    )
-
-    assert response == "command output"
-
-
-@pytest.mark.parametrize(
-    ("name", "data", "expected"),
-    [
-        (
-            "shell_command",
-            {
-                "output_lines": ["tests failed", "assert 1 == 2"],
-                "stdout": "tests failed\n",
-                "stderr": "assert 1 == 2\n",
-                "output_limit": 24000,
-            },
-            "tests failed\nassert 1 == 2",
-        ),
-        (
-            "exec_command",
-            {
-                "output": "compiler error: missing symbol",
-                "stdout": "",
-                "stderr": "compiler error: missing symbol",
-            },
-            "compiler error: missing symbol",
-        ),
-        (
-            "write_stdin",
-            {
-                "output": "lint warning: unsafe call",
-                "stdout": "lint warning: unsafe call",
-                "stderr": "",
-            },
-            "lint warning: unsafe call",
-        ),
-        (
-            "shell_command",
-            {
-                "output_lines": [],
-                "stdout": "",
-                "stderr": "",
-                "output_limit": 24000,
-            },
-            "",
-        ),
-    ],
-)
-def test_hook_tool_response_uses_builtin_shell_output(
-    name,
-    data,
-    expected,
-) -> None:
-    response = hook_tool_response(
-        name,
-        mcp_types.CallToolResult(content=[]),
-        fields={"ok": True, "data": data},
-        text=f"{name} lifecycle summary",
-        tools=[{
-            "name": name,
-            "meta": {"client_builtin": True, "domain": "client"},
-        }],
-    )
-
-    assert response == expected
-
-
-def test_hook_tool_response_limits_combined_shell_output() -> None:
-    response = hook_tool_response(
-        "shell_command",
-        mcp_types.CallToolResult(content=[]),
-        fields={
-            "ok": False,
-            "data": {
-                "output_lines": ["compiler error", "unsafe"],
-                "output_limit": 14,
-            },
-        },
-        text="shell_command failed exit_code=1",
-        tools=[{
-            "name": "shell_command",
-            "meta": {"client_builtin": True, "domain": "client"},
-        }],
-    )
-
-    assert response == "compiler error\n...[truncated 7 chars]"
-
-
-def test_hook_tool_response_preserves_mcp_result_shape() -> None:
-    result = mcp_types.CallToolResult(
-        content=[mcp_types.TextContent(type="text", text="notes")],
-        structuredContent={"bytes": 5},
-        isError=False,
-    )
-
-    response = hook_tool_response(
-        "mcp__filesystem__read_file",
-        result,
-        fields={"ok": True, "text": "notes"},
-        text="notes",
-        tools=[{
-            "name": "mcp__filesystem__read_file",
-            "meta": {"external": True, "server": "filesystem"},
-        }],
-    )
-
-    assert response["content"] == [{"type": "text", "text": "notes"}]
-    assert response["structuredContent"] == {"bytes": 5}
-    assert response["isError"] is False

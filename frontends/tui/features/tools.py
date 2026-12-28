@@ -94,27 +94,6 @@ def _tool_name_lines(
     return lines
 
 
-def _tools_for_display(
-    session: McpSessionPort,
-    tools: list[dict[str, typing.Any]]
-) -> list[dict[str, typing.Any]]:
-    """复制工具目录，并把外接工具限定名替换为服务原始名称。"""
-    display_tools: list[dict[str, typing.Any]] = []
-
-    for tool in tools:
-        name = str(tool.get("name") or "")
-        display_name = session.display_name_for_tool(name)
-        if display_name == name:
-            display_tools.append(tool)
-            continue
-
-        display_tool = dict(tool)
-        display_tool["name"] = display_name
-        display_tools.append(display_tool)
-
-    return display_tools
-
-
 def summarize_tool_groups(
     tools: list[dict[str, typing.Any]]
 ) -> list[dict[str, typing.Any]]:
@@ -179,7 +158,7 @@ def render_tools_summary(
     services_by_alias = {service.tool_prefix[5:-2]: service for service in services}
     displayed = {group["label"] for group in groups if group["source"] == "external"}
     groups.extend({
-        "source": "external", "label": alias, "detail": service.transport, "auth": "unknown", "tools": [],
+        "source": "external", "label": alias, "detail": service.transport, "auth": "unknown", "tools": list(service.tools),
     } for alias, service in services_by_alias.items() if alias not in displayed)
     width = _terminal_width(terminal_width)
 
@@ -262,7 +241,7 @@ async def print_available_tools(
         await owner.control(McpControlRequest(snapshot.runtime_id, snapshot.workspace, "status", McpAllServices()))
         render_tools_summary(
             application=host.frontend.application,
-            tools=_tools_for_display(session, tools),
+            tools=tools,
             terminal_width=host.frontend.application.viewport.width,
             services=owner.snapshot.services,
         )

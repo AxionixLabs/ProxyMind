@@ -14,7 +14,6 @@ from agent.application.turns.run_result import RunResult
 from agent.application.turns.transcript import build_turn_input_payload
 from agent.domain.policies import PermissionSettings
 from agent.harness.execution.turn_runner import execute_turn
-from agent.harness.hooks.scope import resolve_hook_scope
 from agent.ports import (
     ApprovalCoordinatorPort,
     ApprovalLedger,
@@ -98,7 +97,6 @@ async def prepare_root_turn(
     return TurnExecution(
         context=context,
         message=message,
-        hook_scope=resolve_hook_scope(session.hook_scope_provider, context),
         metadata=canonical_metadata,
         additional_context=conversation_turn.additional_context,
         system_message=conversation_turn.system_message,

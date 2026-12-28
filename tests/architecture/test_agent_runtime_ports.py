@@ -8,7 +8,6 @@ import ast
 from tests.architecture.source_inventory import (
     LEGACY_APP,
     LEGACY_CORE,
-    LEGACY_NOVA,
     PROJECT_ROOT,
     all_python_sources as _all_python_sources,
     parsed_source as _parsed_source,
@@ -64,7 +63,8 @@ def test_turn_execution_contract_is_owned_by_application() -> None:
         for node in port_tree.body
         if isinstance(node, ast.ClassDef)
     }
-    assert "HookExecutionScopePort" in port_classes
+    assert port_classes == {"HookRegistryFactory", "HookRegistryPort", "HookManagementPort"}
+    assert "hook_scope" not in target_path.read_text(encoding="utf-8")
 
 
 def test_turn_executor_uses_runtime_port_without_controller_reflection() -> None:
@@ -303,122 +303,19 @@ def test_hook_execution_ports_are_owned_by_agent_ports() -> None:
     assert not violations, "Hook ports cross their boundary:\n" + "\n".join(violations)
 
 
-def test_hook_command_executor_is_owned_by_platform_infrastructure() -> None:
-    """确保 Hook 子进程执行器不再由 runtime hooks 持有。"""
-    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "command.py"
-    target_path = PROJECT_ROOT / "infrastructure" / "platform" / "hook_command.py"
-
-    assert not legacy_path.is_file(), "legacy runtime HookCommandExecutor still exists"
-    assert target_path.is_file(), "platform HookCommandExecutor is missing"
-
-    target_tree = ast.parse(
-        target_path.read_text(encoding="utf-8-sig"),
-        filename=str(target_path),
-    )
-    target_classes = {
-        node.name
-        for node in target_tree.body
-        if isinstance(node, ast.ClassDef)
-    }
-    assert {"HookCommandError", "HookCommandOutput", "HookCommandExecutor"}.issubset(
-        target_classes
-    )
-
-    legacy_imports: list[str] = []
-    for path in _all_python_sources():
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            if f"{LEGACY_APP}.runtime.hooks.command" in modules:
-                legacy_imports.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}")
-    assert not legacy_imports, "legacy HookCommandExecutor imports remain:\n" + "\n".join(
-        legacy_imports
-    )
-
-    runtime_path = PROJECT_ROOT / "agent" / "harness" / "hooks" / "runtime.py"
-    runtime_tree = ast.parse(
-        runtime_path.read_text(encoding="utf-8-sig"),
-        filename=str(runtime_path),
-    )
-    local_protocols = {
-        node.name
-        for node in runtime_tree.body
-        if isinstance(node, ast.ClassDef)
-        and node.name in {"HookCommandRunner", "HookContextSpiller"}
-    }
-    assert not local_protocols, (
-        "Hook execution ports remain defined in runtime: "
-        + ", ".join(sorted(local_protocols))
-    )
-
-    for relative_path in (
-        "agent/harness/hooks/runtime.py",
-        "agent/harness/hooks/registry.py",
+def test_extension_execution_is_exclusive_to_native_kernel() -> None:
+    """宿主不持有外接传输、凭据交换、Hook 子进程和派发器。"""
+    for file in (
+        "platform/hook_command", "mcp/hook_runner", "mcp/transport", "mcp/stdio_transport",
+        "mcp/external_group", "mcp/external_runtime", "mcp/oauth_adapter", "mcp/oauth_runtime",
+        "mcp/oauth_credentials", "mcp/oauth_callback",
     ):
-        source_path = PROJECT_ROOT / relative_path
-        source_tree = ast.parse(
-            source_path.read_text(encoding="utf-8-sig"),
-            filename=str(source_path),
-        )
-        reflected_executor_checks = [
-            node
-            for node in ast.walk(source_tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "isinstance"
-            and len(node.args) >= 2
-            and isinstance(node.args[1], ast.Name)
-            and node.args[1].id == "HookCommandExecutor"
-        ]
-        assert not reflected_executor_checks, (
-            "Hook lifecycle must use explicit ports: "
-            + relative_path
-        )
-
-
-def test_hook_runtime_and_registry_are_harness_owned() -> None:
-    """确保 Hook 执行状态和 registry 生命周期归 Harness 且不反向依赖平台。"""
-    legacy_paths = (
-        PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "runtime.py",
-        PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "registry.py",
-    )
-    target_paths = (
-        PROJECT_ROOT / "agent" / "harness" / "hooks" / "runtime.py",
-        PROJECT_ROOT / "agent" / "harness" / "hooks" / "registry.py",
-    )
-
-    assert not any(path.is_file() for path in legacy_paths), (
-        "legacy Hook runtime sources still exist: "
-        + ", ".join(str(path.relative_to(PROJECT_ROOT)) for path in legacy_paths if path.is_file())
-    )
-    assert all(path.is_file() for path in target_paths), "Harness Hook sources are missing"
-
-    violations: list[str] = []
-    for path in target_paths:
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module.partition(".")[0] in {
-                    "engine",
-                    "infrastructure",
-                    LEGACY_APP,
-                    LEGACY_CORE,
-                    LEGACY_NOVA,
-                    "server",
-                }:
-                    violations.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}")
-    assert not violations, "Harness Hook implementation crosses boundaries:\n" + "\n".join(
-        violations
-    )
+        assert not (PROJECT_ROOT / "infrastructure" / (file + ".py")).exists()
+    port = (PROJECT_ROOT / "agent/ports/tool_runtime.py").read_text(encoding="utf-8")
+    assert "ExternalToolGroupPort" not in port
+    assert "call_hook_tool" not in port
+    assert "external_tools" not in port
+    assert (PROJECT_ROOT / "frontends/mcp/server.py").exists()
 
 
 def test_execution_policy_is_split_between_domain_and_config() -> None:

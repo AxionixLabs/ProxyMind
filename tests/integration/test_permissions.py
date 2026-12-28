@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from main import create_workspace_coding
 from agent.application.tools.context import ToolHandlerContext
 from agent.application.approvals.policy import (
     approval_decisions,
@@ -29,8 +28,6 @@ from agent.application.turns.context import (
     ToolInvocation,
     TurnContext,
 )
-from agent.application.hooks.models import HookDecision
-from agent.harness.hooks.tool_lifecycle import ToolCallCoordinator
 from agent.domain.policies import (
     PermissionSettings,
     permission_label,
@@ -176,101 +173,6 @@ def test_permission_defaults_follow_entry_type() -> None:
         {"network_access": "enabled"},
         interactive=True,
     ).network_access == "enabled"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("tool_name", "original", "updated_input", "expected"),
-    [
-        (
-            "shell_command",
-            {
-                "command": "echo original",
-                "cwd": ".",
-                "timeout_sec": 60,
-                "output_encoding": "auto",
-            },
-            {"command": "echo rewritten"},
-            {
-                "command": "echo rewritten",
-                "cwd": ".",
-                "timeout_sec": 60,
-                "output_encoding": "auto",
-            },
-        ),
-        (
-            "exec_command",
-            {
-                "command": "echo original",
-                "cwd": ".",
-                "yield_time_ms": 1000,
-                "max_output_chars": 24000,
-                "timeout_sec": 1800,
-                "idle_timeout_sec": 300,
-            },
-            {"command": "echo rewritten"},
-            {
-                "command": "echo rewritten",
-                "cwd": ".",
-                "yield_time_ms": 1000,
-                "max_output_chars": 24000,
-                "timeout_sec": 1800,
-                "idle_timeout_sec": 300,
-            },
-        ),
-        (
-            "write_stdin",
-            {
-                "session_id": "exec_test",
-                "stdin": "original\n",
-                "wait_ms": 1000,
-                "max_output_chars": 12000,
-                "control": "none",
-            },
-            {
-                "session_id": "exec_test",
-                "stdin": "rewritten\n",
-                "wait_ms": 1000,
-                "max_output_chars": 12000,
-                "control": "none",
-            },
-            {
-                "session_id": "exec_test",
-                "stdin": "rewritten\n",
-                "wait_ms": 1000,
-                "max_output_chars": 12000,
-                "control": "none",
-            },
-        ),
-    ],
-)
-async def test_hook_updated_input_reaches_native_shell_handler(
-    tool_name,
-    original,
-    updated_input,
-    expected,
-) -> None:
-    coding = _coding_stub()
-    tool = next(item for item in process_tools(coding) if item.name == tool_name)
-    runtime = _client_runtime(preset_permissions("full-access"))
-    invocation = ToolInvocation(
-        turn=runtime.turn_context,
-        call_id="call_test",
-        name=tool_name,
-        arguments=dict(original),
-    )
-
-    effective = ToolCallCoordinator.effective_invocation(
-        invocation,
-        HookDecision(allowed=True, updated_input=updated_input),
-    )
-    result = await tool.handler(effective.arguments, runtime)
-
-    assert result.ok is True
-    assert result.args == expected
-    call = getattr(coding, tool_name).await_args
-    for key, value in expected.items():
-        assert call.kwargs[key] == value
 
 
 @pytest.mark.anyio

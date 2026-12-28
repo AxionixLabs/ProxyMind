@@ -10,10 +10,6 @@ from unittest.mock import (
 from agent.application.approvals.coordinator import ApprovalCoordinator
 from agent.application.approvals.legacy import DomainApprovalCoordinator
 from agent.application.config.settings import FeatureSettings
-from agent.application.hooks.models import (
-    HookVisibleToolResult,
-    ToolCallRunResult,
-)
 from agent.application.turns.context import (
     AgentContext,
     ToolInvocation,
@@ -24,9 +20,7 @@ from agent.domain.policies import preset_permissions
 from agent.harness.sessions.desktop import DesktopRuntime
 from agent.harness.tools.client_calls import (
     ClientToolCallOutcome,
-    ClientToolCallResult,
     ClientToolCallRunner,
-    ClientToolOperation,
 )
 from agent.ports.desktop import DesktopSessionFactory
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
@@ -49,7 +43,6 @@ class ComputerHarness:
     desktop: DesktopRuntime
     javascript: JavaScriptSidecarProvider
     interaction: Mock
-    hooks: Mock
     approvals: DomainApprovalCoordinator
 
     async def execute(self, code: str, call_id: str) -> ClientToolCallOutcome:
@@ -58,14 +51,6 @@ class ComputerHarness:
             turn=self.turn, name="js_repl", call_id=call_id,
             arguments={"code": code, "timeout_ms": 10000},
         ), use_coding_trace=True)
-
-
-async def allow_operation(invocation: ToolInvocation, operation: ClientToolOperation) -> ToolCallRunResult[ClientToolCallResult]:
-    """记录 Hook 边界而不在桌面测试中运行用户脚本。"""
-    result = await operation(invocation)
-    return ToolCallRunResult(allowed=True, value=result.value, visible_result=HookVisibleToolResult(
-        ok=result.snapshot.ok, text=result.snapshot.text, fields=result.snapshot.fields,
-    ))
 
 
 @asynccontextmanager
@@ -87,15 +72,14 @@ async def computer_harness(
     session = CompositeToolSession(client_registry=registry)
     turn = TurnContext.create(agent=AgentContext.root("sid_computer"), cid="cid_computer", sid="sid_computer",
         source="test", pref_config={}, cwd=str(directory), permissions=preset_permissions("auto"), turn_id="turn_computer")
-    hooks = Mock(run_invocation=AsyncMock(side_effect=allow_operation))
     runner = ClientToolCallRunner(session=session, output_control=Mock(), presentation=Mock(emit=AsyncMock()),
         tools=[{"name": name, "meta": {"client_builtin": True}} for name in
                ("js_repl", "computer") if name != "computer" or enabled],
-        pref_config={}, tool_call_coordinator=hooks, tool_execution=McpToolExecutionAdapter(),
+        pref_config={}, tool_execution=McpToolExecutionAdapter(),
         activity=Mock(tool_started=AsyncMock(), tool_completed=AsyncMock()),
         effect_journal=open_effect_journal(directory / "effects.db", cid=turn.cid, sid=turn.sid))
     try:
-        yield ComputerHarness(runner, turn, desktop, javascript, interaction, hooks, approvals)
+        yield ComputerHarness(runner, turn, desktop, javascript, interaction, approvals)
     finally:
         try:
             await javascript.close()

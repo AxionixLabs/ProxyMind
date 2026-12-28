@@ -8,7 +8,6 @@ import pytest
 
 import agent.harness.execution.root_runner as root_runner_module
 import frontends.subscription.forwarding as forwarding_module
-from agent.harness.hooks.scope import HookExecutionScope
 from agent.harness.sessions.conversation import ConversationState
 from agent.application.turns.context import TurnContext
 from protocol.schema.identifiers import (
@@ -212,7 +211,6 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
         turn_count=3, fork_source_available=True,
     )
     session, resources = _root_session(state)
-    session.hook_scope_provider.hook_scope = HookExecutionScope.empty
     requests: list[TurnContext] = []
 
     async def capture_request(_runtime, preferences, execution, _operation, **_kwargs):

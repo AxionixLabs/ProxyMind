@@ -6,12 +6,6 @@ import pytest
 
 from agent.harness.hooks.registry import HookRegistry
 from infrastructure.hooks.discovery import resolve_hook_definitions
-from infrastructure.platform.hook_command import HookCommandOutput
-
-
-class _NoopRunner:
-    async def execute(self, _definition, _payload):
-        return HookCommandOutput(data={})
 
 
 def _definition(
@@ -46,7 +40,7 @@ def test_non_managed_hooks_are_untrusted_by_default(
         source_scope=source_scope,
     )
 
-    status = HookRegistry(command_runner=_NoopRunner()).build((definition,)).status()
+    status = HookRegistry().inspect((definition,), workspace=tmp_path)
 
     assert status.active_count == 0
     assert status.hooks[0].trust_policy == "content_hash"
@@ -62,7 +56,7 @@ def test_managed_hook_is_always_enabled_and_active(tmp_path) -> None:
         trust_policy="managed",
     )
 
-    status = HookRegistry(command_runner=_NoopRunner()).build(
+    status = HookRegistry().inspect(
         (definition,),
         hook_states={
             definition.key: {
@@ -70,7 +64,7 @@ def test_managed_hook_is_always_enabled_and_active(tmp_path) -> None:
                 "trusted_hash": "sha256:" + "0" * 64,
             },
         },
-    ).status()
+    workspace=tmp_path)
 
     assert status.active_count == 1
     assert status.hooks[0].trust_policy == "managed"
@@ -85,7 +79,7 @@ def test_source_scope_does_not_grant_managed_trust_policy(tmp_path) -> None:
         source_scope="managed",
     )
 
-    status = HookRegistry(command_runner=_NoopRunner()).build((definition,)).status()
+    status = HookRegistry().inspect((definition,), workspace=tmp_path)
 
     assert status.active_count == 0
     assert status.hooks[0].trust_policy == "content_hash"
@@ -99,10 +93,10 @@ def test_hook_requires_its_exact_trusted_content_hash(tmp_path) -> None:
         definition.key: {"trusted_hash": definition.content_hash},
     }
 
-    trusted = HookRegistry(command_runner=_NoopRunner()).build(
+    trusted = HookRegistry().inspect(
         (definition,),
         hook_states=states,
-    ).status()
+    workspace=tmp_path)
 
     assert trusted.active_count == 1
     assert trusted.hooks[0].trust_state == "trusted"
@@ -112,10 +106,10 @@ def test_hook_requires_its_exact_trusted_content_hash(tmp_path) -> None:
         source_scope="project",
         command="check-changed-hook",
     )
-    modified = HookRegistry(command_runner=_NoopRunner()).build(
+    modified = HookRegistry().inspect(
         (changed,),
         hook_states=states,
-    ).status()
+    workspace=tmp_path)
 
     assert changed.key == definition.key
     assert modified.active_count == 0
@@ -128,9 +122,9 @@ def test_enabled_state_is_independent_from_trust(tmp_path) -> None:
         tmp_path / "user.toml",
         source_scope="user",
     )
-    registry = HookRegistry(command_runner=_NoopRunner())
+    registry = HookRegistry()
 
-    trusted = registry.build(
+    trusted = registry.inspect(
         (definition,),
         hook_states={
             definition.key: {
@@ -138,11 +132,11 @@ def test_enabled_state_is_independent_from_trust(tmp_path) -> None:
                 "trusted_hash": definition.content_hash,
             },
         },
-    ).status().hooks[0]
-    untrusted = registry.build(
+    workspace=tmp_path).hooks[0]
+    untrusted = registry.inspect(
         (definition,),
         hook_states={definition.key: {"enabled": False}},
-    ).status().hooks[0]
+    workspace=tmp_path).hooks[0]
 
     assert (trusted.trust_state, trusted.enabled, trusted.active) == (
         "trusted",

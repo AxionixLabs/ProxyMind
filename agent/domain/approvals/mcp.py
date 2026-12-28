@@ -2,10 +2,8 @@
 # Notes: ==== Runtime ====
 
 from .models import (
-    McpApprovalMode,
     McpApprovalRisk,
     McpToolAnnotations,
-    McpToolDescriptor,
 )
 
 
@@ -25,25 +23,6 @@ def mcp_approval_risk(
     ):
         return McpApprovalRisk.EXTERNAL_WRITE
     return McpApprovalRisk.UNKNOWN
-
-
-def mcp_requires_approval(descriptor: McpToolDescriptor) -> bool:
-    """按工具策略和可信注解判断一次 MCP 调用是否需要询问。"""
-    mode = descriptor.policy.mode
-    if mode is McpApprovalMode.APPROVE:
-        return False
-    if mode is McpApprovalMode.PROMPT:
-        return True
-    if mode is McpApprovalMode.WRITES:
-        return descriptor.annotations.read_only_hint is not True
-
-    annotations = descriptor.annotations
-    if annotations.read_only_hint:
-        return False
-    return (
-        annotations.destructive_hint is not False
-        or annotations.open_world_hint is not False
-    )
 
 
 if __name__ == '__main__':

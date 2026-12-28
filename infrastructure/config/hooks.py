@@ -12,20 +12,18 @@ from agent.application.hooks.catalog import (
     HookCatalogSnapshot,
     HookCatalogStaleError,
 )
-from agent.application.hooks.context import HookExecutionContext
 from agent.domain.hooks import HookDefinitionConfig
-from agent.harness.hooks.scope import HookExecutionScope
 from agent.ports import (
     HookRegistryPort,
-    HookStatusPort,
 )
+from infrastructure.config.layers import ConfigResolution
 from infrastructure.config.session import ConfigSession
 
 WorkspaceProvider: typing.TypeAlias = Callable[[], str | Path]
 
 
 class HookManager:
-    """拥有配置化 Hook 的清单、执行作用域和底层资源生命周期。"""
+    """拥有配置化 Hook 的清单、信任选择和内核配置输入。"""
 
     def __init__(
         self,
@@ -33,12 +31,10 @@ class HookManager:
         registry: HookRegistryPort,
         *,
         workspace: WorkspaceProvider,
-        status_port: HookStatusPort | None = None,
     ) -> None:
         self._config_session = config_session
         self._registry = registry
         self._workspace = workspace
-        self._status_port = status_port
 
     def _resolve_workspace(self, workspace: Path | None = None) -> Path:
         """返回查询和状态更新使用的绝对工作区。"""
@@ -67,22 +63,16 @@ class HookManager:
             raise HookCatalogStaleError(f"hook content changed: {hook_key}")
         return target_workspace, definition
 
-    def hook_scope(
-        self,
-        context: HookExecutionContext,
-    ) -> HookExecutionScope:
-        """从当前配置快照创建绑定执行上下文的 Hook 作用域。"""
-        workspace = self._resolve_workspace(Path(context.cwd))
-        resolution = self._config_session.resolve(workspace=workspace)
-        return HookExecutionScope(
-            context=context,
-            dispatcher=self._registry.build(
-                resolution.hooks,
-                hook_states=resolution.hook_states,
-                warnings=resolution.hook_warnings,
-                status_port=self._status_port,
-            ),
+    def approved(self, workspace: Path, resolution: ConfigResolution | None = None) -> tuple[HookDefinitionConfig, ...]:
+        """只传递本次配置解析中已获信任且已启用的声明。"""
+        if resolution is None:
+            resolution = self._config_session.resolve(workspace=workspace)
+        catalog = self._registry.inspect(
+            resolution.hooks, hook_states=resolution.hook_states,
+            warnings=resolution.hook_warnings, workspace=workspace,
         )
+        active = {(item.key, item.content_hash) for item in catalog.hooks if item.active}
+        return tuple(item for item in resolution.hooks if (item.key, item.content_hash) in active)
 
     def inspect(
         self,
@@ -179,14 +169,6 @@ class HookManager:
             ): bool(enabled),
         })
         return self.inspect(workspace=target_workspace)
-
-    async def cleanup_session(self, session_id: str) -> None:
-        """清理指定会话产生的 Hook 临时资源。"""
-        await self._registry.cleanup_session(session_id)
-
-    async def close(self) -> None:
-        """关闭当前管理器拥有的 Hook 执行资源。"""
-        await self._registry.close()
 
 
 if __name__ == '__main__':

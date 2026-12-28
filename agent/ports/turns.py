@@ -12,10 +12,6 @@ from agent.protocol.context_usage import ContextUsageRecord
 from protocol.schema.stream_events import StreamEvent
 from protocol.schema.turn_inputs import TurnInput
 from .approvals import ApprovalLedger
-from .hooks import (
-    CommandHookSessionPort,
-    HookScopeProviderPort,
-)
 from .mcp_session import McpSessionPort
 from .permissions import PermissionGrantReader
 
@@ -37,8 +33,6 @@ __all__ = (
     "TurnResultPort",
     "TurnResultValue",
 )
-
-
 
 
 class TurnResultPort(typing.Protocol):
@@ -147,7 +141,7 @@ class TurnStartResultPort(typing.Protocol):
 
 
 class RootTurnSessionPort(typing.Protocol):
-    """定义根轮次准备读取会话资源和 Hook 作用域的端口。"""
+    """定义根轮次准备读取会话资源的端口。"""
 
     @property
     def workspace_root(self) -> str:
@@ -202,11 +196,6 @@ class RootTurnSessionPort(typing.Protocol):
         """返回指定会话的 Transcript 路径。"""
         ...
 
-    @property
-    def hook_scope_provider(self) -> HookScopeProviderPort:
-        """返回根轮次使用的 Hook 作用域提供器。"""
-        ...
-
 
 @typing.runtime_checkable
 class TurnSessionContextPort(typing.Protocol):
@@ -227,10 +216,6 @@ class TurnSessionContextPort(typing.Protocol):
         """返回根会话首次启动时需要展示的 Hook 告警。"""
         ...
 
-    @property
-    def command_hook_sessions(self) -> CommandHookSessionPort | None:
-        """返回持续命令 Hook 的会话存储端口。"""
-        ...
 
     def capture_environment(
         self,

@@ -13,10 +13,7 @@ from agent.application.turns.context import (
     AgentContext,
     TurnContext,
 )
-from agent.harness.hooks.runtime import HookRuntime
-from agent.application.hooks.context import HookExecutionContext
 from agent.application.turns.execution import TurnExecution
-from agent.harness.hooks.scope import HookExecutionScope
 from agent.adapters.protocol import turn_setup
 from agent.domain.policies import preset_permissions
 
@@ -50,9 +47,6 @@ class _SessionContext:
     def hook_startup_warnings(self) -> tuple[str, ...]:
         return ()
 
-    @property
-    def command_hook_sessions(self):
-        return None
 
     def capture_environment(self, **kwargs) -> dict | None:
         return self.capture_mock(**kwargs)
@@ -77,10 +71,6 @@ def _execution(*, session_context=None) -> TurnExecution:
     return TurnExecution(
         context=context,
         message="hello",
-        hook_scope=HookExecutionScope(
-            context=HookExecutionContext.from_turn(context),
-            dispatcher=HookRuntime.empty(),
-        ),
         metadata={"origin": "test"},
         additional_context=("project context",),
         system_message="system context",

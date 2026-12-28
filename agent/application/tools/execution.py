@@ -37,7 +37,7 @@ _REMOVED_RESULT_FIELDS = frozenset({
 
 
 class ClientToolResultEnvelope(typing.TypedDict):
-    """描述宿主工具执行与 Hook 共享的稳定结果。"""
+    """描述宿主工具执行的稳定结果。"""
 
     ok: bool
     tool: str
@@ -56,7 +56,6 @@ class ToolExecutionResult:
     fields: dict[str, typing.Any]
     text: str
     data: typing.Any
-    hook_response: typing.Any
     cost_ms: int
     status: ToolLifecycleStatus
     nested_output: NestedToolOutput | None = None

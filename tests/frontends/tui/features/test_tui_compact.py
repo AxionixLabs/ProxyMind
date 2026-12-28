@@ -13,12 +13,7 @@ import pytest
 from agent.adapters.protocol.context_usage import context_usage_record
 from agent.application.turns.compact_result import CompactEvent
 from agent.harness.execution import compaction as compact_mode
-from agent.harness.hooks.runtime import HookRuntime
-from agent.harness.hooks.scope import HookExecutionScope
 from frontends.tui.features import conversation
-from frontends.tui.core.render import fragments_text
-from infrastructure.hooks.discovery import resolve_hook_definitions
-from infrastructure.platform.hook_command import HookCommandOutput
 from agent.domain.policies import preset_permissions
 from protocol.schema.stream_events import parse_stream_event
 
@@ -46,19 +41,6 @@ class _Compactor:
         yield
 
 
-def _compact_hooks():
-    return {
-        "PreCompact": [{
-            "hooks": [{"type": "command", "command": "guard"}],
-            "matcher": "manual",
-        }],
-        "PostCompact": [{
-            "hooks": [{"type": "command", "command": "audit"}],
-            "matcher": "manual",
-        }],
-    }
-
-
 def test_manual_progress_clock_starts_at_kernel_started_and_ignores_duplicates() -> None:
     status = conversation.CompactLiveStatus()
     assert status.snapshot().started_at is None
@@ -71,16 +53,6 @@ def test_manual_progress_clock_starts_at_kernel_started_and_ignores_duplicates()
         status.running(CompactEvent(status="started", item_id="compact_2"))
         assert status.snapshot().done
         assert status.snapshot().started_at == 12.0
-
-
-class _RecordingHookRunner(object):
-    def __init__(self, outputs=None) -> None:
-        self.calls = []
-        self.outputs = dict(outputs or {})
-
-    async def execute(self, definition, payload):
-        self.calls.append((definition.event, payload))
-        return HookCommandOutput(data=self.outputs.get(definition.event, {}))
 
 
 class _DiscardTranscriptWriter(object):
@@ -126,9 +98,6 @@ class _CompactionSession:
     def transcript_path_for_session(self, sid):
         return self._host.transcripts.path_for_session(sid)
 
-    @property
-    def hook_scope_provider(self):
-        return self._host
 
     async def await_cleanup(self, awaitable):
         return await self._host.await_cleanup(awaitable)
@@ -151,8 +120,8 @@ async def _compact(host, **kwargs):
     )
 
 
-class _HookedCompactHost(object):
-    def __init__(self, tmp_path, runtime) -> None:
+class _CompactHost(object):
+    def __init__(self, tmp_path) -> None:
         self.history_workspace = str(tmp_path)
         self.permissions = preset_permissions("auto")
         self.transcripts = _TranscriptStore()
@@ -160,22 +129,9 @@ class _HookedCompactHost(object):
             snapshot=lambda: {"cid": "cid", "sid": "sid"},
             queue_turn_context=lambda *_args, **_kwargs: None,
         )
-        self._runtime = runtime
 
     async def await_cleanup(self, awaitable):
         return await awaitable
-
-    def hook_scope(self, context):
-        return HookExecutionScope(context=context, dispatcher=self._runtime)
-
-
-def _compact_hook_runtime(tmp_path, runner, hooks=None) -> HookRuntime:
-    definitions = resolve_hook_definitions(
-        hooks if hooks is not None else _compact_hooks(),
-        source_scope="user",
-        source_path=tmp_path / "config.toml",
-    )
-    return HookRuntime(definitions, command_runner=runner)
 
 
 @pytest.mark.anyio
@@ -215,8 +171,6 @@ async def test_compact_empty_stream_finishes_unknown_activity_status(monkeypatch
         async def await_cleanup(self, awaitable):
             return await awaitable
 
-        def hook_scope(self, context):
-            return HookExecutionScope.empty(context)
 
     monkeypatch.setattr(_Compactor, "stream", empty_stream)
 
@@ -284,8 +238,6 @@ async def test_compact_success_is_committed_to_tui(monkeypatch) -> None:
         async def await_cleanup(self, awaitable):
             return await awaitable
 
-        def hook_scope(self, context):
-            return HookExecutionScope.empty(context)
 
     monkeypatch.setattr(_Compactor, "stream", completed_stream)
 
@@ -348,8 +300,6 @@ async def test_compact_cancellation_clears_animation_without_failure(
         async def await_cleanup(self, awaitable):
             return await awaitable
 
-        def hook_scope(self, context):
-            return HookExecutionScope.empty(context)
 
     monkeypatch.setattr(_Compactor, "stream", pending_stream)
 
@@ -393,335 +343,12 @@ def test_fork_interruption_uses_the_shared_neutral_prefix() -> None:
 
 
 @pytest.mark.anyio
-async def test_pre_compact_hook_blocks_kernel_operation(monkeypatch, tmp_path) -> None:
-    kernel_calls = []
-
-    async def kernel_stream(self, **_kwargs):
-        kernel_calls.append(True)
-        if False:
-            yield {}
-
-    definitions = resolve_hook_definitions(
-        _compact_hooks(),
-        source_scope="user",
-        source_path=tmp_path / "config.toml",
-    )
-
-    class Runner(object):
-        def __init__(self) -> None:
-            self.calls = []
-
-        async def execute(self, definition, payload):
-            self.calls.append((definition.event, payload))
-            return HookCommandOutput(data={
-                "continue": False,
-                "stopReason": "keep current context",
-            })
-
-    runner = Runner()
-    runtime = HookRuntime(definitions, command_runner=runner)
-
-    class ApplicationHostStub(object):
-        transcripts = _TranscriptStore()
-        history_workspace = str(tmp_path)
-        permissions = preset_permissions("auto")
-        conversation = SimpleNamespace(
-            snapshot=lambda: {"cid": "cid", "sid": "sid"},
-        )
-
-        async def await_cleanup(self, awaitable):
-            return await awaitable
-
-        def hook_scope(self, context):
-            return HookExecutionScope(context=context, dispatcher=runtime)
-
-    monkeypatch.setattr(_Compactor, "stream", kernel_stream)
-
-    result = await _compact(
-        ApplicationHostStub(),
-        pref_config={},
-        source="test",
-    )
-
-    assert not result.ok
-    assert result.message == "Context compaction blocked: keep current context"
-    assert not kernel_calls
-    assert [event for event, _payload in runner.calls] == ["PreCompact"]
-
-
-@pytest.mark.anyio
-async def test_pre_compact_hook_failure_does_not_block(monkeypatch, tmp_path) -> None:
-    kernel_calls = []
-
-    async def kernel_stream(self, **_kwargs):
-        kernel_calls.append(True)
-        yield _compact_event()
-
-    class Runner(object):
-        def __init__(self) -> None:
-            self.calls = []
-
-        async def execute(self, definition, payload):
-            self.calls.append((definition.event, payload))
-            if definition.event == "PreCompact":
-                raise RuntimeError("compact hook failed")
-            return HookCommandOutput(data={})
-
-    runner = Runner()
-    runtime = _compact_hook_runtime(tmp_path, runner)
-    host = _HookedCompactHost(tmp_path, runtime)
-    monkeypatch.setattr(_Compactor, "stream", kernel_stream)
-
-    result = await _compact(
-        host,
-        pref_config={},
-        source="test",
-    )
-
-    assert result.ok
-    assert kernel_calls == [True]
-    assert [event for event, _payload in runner.calls] == [
-        "PreCompact",
-        "PostCompact",
-    ]
-
-
-@pytest.mark.anyio
-async def test_compact_hooks_share_operation_scope(monkeypatch, tmp_path) -> None:
-    async def kernel_stream(self, **_kwargs):
-        yield _compact_event(before_items=12, after_items=4)
-
-    definitions = resolve_hook_definitions(
-        _compact_hooks(),
-        source_scope="user",
-        source_path=tmp_path / "config.toml",
-    )
-
-    class Runner(object):
-        def __init__(self) -> None:
-            self.calls = []
-
-        async def execute(self, definition, payload):
-            self.calls.append((definition.event, payload))
-            return HookCommandOutput(data={})
-
-    runner = Runner()
-    runtime = HookRuntime(definitions, command_runner=runner)
-
-    class ApplicationHostStub(object):
-        transcripts = _TranscriptStore()
-        history_workspace = str(tmp_path)
-        permissions = preset_permissions("auto")
-        conversation = SimpleNamespace(
-            snapshot=lambda: {"cid": "cid", "sid": "sid"},
-        )
-
-        async def await_cleanup(self, awaitable):
-            return await awaitable
-
-        def hook_scope(self, context):
-            return HookExecutionScope(context=context, dispatcher=runtime)
-
-    monkeypatch.setattr(_Compactor, "stream", kernel_stream)
-
-    result = await _compact(
-        ApplicationHostStub(),
-        pref_config={"primary": {"model": "test-model"}},
-        source="test",
-    )
-
-    assert result.ok
-    assert [event for event, _payload in runner.calls] == [
-        "PreCompact",
-        "PostCompact",
-    ]
-    pre_payload = runner.calls[0][1]
-    post_payload = runner.calls[1][1]
-    assert pre_payload == {
-        "trigger": "manual",
-        "session_id": "sid",
-        "transcript_path": "D:/sessions/session.jsonl",
-        "cwd": str(tmp_path),
-        "hook_event_name": "PreCompact",
-        "model": "test-model",
-        "turn_id": "",
-    }
-    assert post_payload == {
-        **pre_payload,
-        "hook_event_name": "PostCompact",
-    }
-
-
-@pytest.mark.anyio
-async def test_compact_failure_skips_post_hook(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    async def failed_stream(self, **_kwargs):
-        yield _compact_event("failed")
-
-    runner = _RecordingHookRunner()
-    host = _HookedCompactHost(
-        tmp_path,
-        _compact_hook_runtime(tmp_path, runner),
-    )
-    monkeypatch.setattr(_Compactor, "stream", failed_stream)
-
-    result = await _compact(
-        host,
-        pref_config={},
-        source="test",
-    )
-
-    assert result.outcome == "failed"
-    assert result.message == "Could not generate a context summary."
-    assert [event for event, _payload in runner.calls] == ["PreCompact"]
-
-
-@pytest.mark.anyio
-async def test_compact_cancellation_skips_post_hook(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    started = asyncio.Event()
-
-    async def pending_stream(self, **_kwargs):
-        started.set()
-        await asyncio.Future()
-        if False:
-            yield {}
-
-    runner = _RecordingHookRunner()
-    host = _HookedCompactHost(
-        tmp_path,
-        _compact_hook_runtime(tmp_path, runner),
-    )
-    monkeypatch.setattr(_Compactor, "stream", pending_stream)
-    task = asyncio.create_task(_compact(
-        host,
-        pref_config={},
-        source="test",
-    ))
-    await started.wait()
-    task.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    assert [event for event, _payload in runner.calls] == ["PreCompact"]
-
-
-@pytest.mark.anyio
-async def test_post_compact_hook_controls_next_turn(monkeypatch, tmp_path) -> None:
-    async def completed_stream(self, **_kwargs):
-        yield _compact_event(before_items=20, after_items=5)
-
-    queued = []
-    runner = _RecordingHookRunner({
-        "PostCompact": {
-            "continue": False,
-            "stopReason": "review compacted state",
-            "systemMessage": "Check the compacted summary before proceeding.",
-        },
-    })
-    hooks = {
-        **_compact_hooks(),
-        "SessionStart": [{
-            "matcher": "compact",
-            "hooks": [{"type": "command", "command": "refresh"}],
-        }],
-    }
-    host = _HookedCompactHost(
-        tmp_path,
-        _compact_hook_runtime(tmp_path, runner, hooks),
-    )
-    host.conversation.queue_turn_context = (
-        lambda contexts, *, system_message="": queued.append(
-            (tuple(contexts), system_message)
-        )
-    )
-    monkeypatch.setattr(_Compactor, "stream", completed_stream)
-
-    result = await _compact(
-        host,
-        pref_config={},
-        source="test",
-        trigger_source="server",
-    )
-
-    assert result.outcome == "completed"
-    assert not result.ok
-    assert not result.continue_execution
-    assert result.summary == "Context compacted."
-    assert result.message == "Context compacted."
-    assert result.continuation_message == (
-        "Post-compact continuation blocked: "
-        "review compacted state"
-    )
-    assert queued == []
-    assert [event for event, _payload in runner.calls] == [
-        "PreCompact",
-        "PostCompact",
-    ]
-    assert runner.calls[1][1]["trigger"] == "manual"
-    host.views = []
-    host.frontend = SimpleNamespace(application=SimpleNamespace(emit=host.views.append))
-    status = conversation.CompactLiveStatus()
-    status.finish(result)
-    conversation.render_compact_result(host, status)
-    assert host.views[0].renderable.plain_text == "• Context compacted"
-    assert result.continuation_message in fragments_text(host.views[1].renderable.fragments)
-    assert len(host.views) == 2
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("after_completion", (False, True))
-async def test_cancel_preserves_kernel_fact_and_closes_transcript(monkeypatch, tmp_path, after_completion) -> None:
-    pending = asyncio.Event()
-
-    async def stream(self, **_kwargs):
-        yield _compact_event("started")
-        if after_completion:
-            yield _compact_event("completed", latency_ms=86420)
-        else:
-            pending.set()
-            await asyncio.Future()
-
-    class Runner(_RecordingHookRunner):
-        async def execute(self, definition, payload):
-            if definition.event == "PostCompact":
-                pending.set()
-                await asyncio.Future()
-            return await super().execute(definition, payload)
-
-    runner = Runner()
-    host = _HookedCompactHost(tmp_path, _compact_hook_runtime(tmp_path, runner))
-    writer = Mock()
-    host.transcripts = SimpleNamespace(path_for_session=lambda _sid: "session.jsonl", writer=Mock(return_value=writer))
-    progress = []
-    monkeypatch.setattr(_Compactor, "stream", stream)
-    task = asyncio.create_task(_compact(host, pref_config={}, source="test", on_progress=progress.append))
-    await pending.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    names = [call.args[0] for call in writer.append.call_args_list]
-    assert names == ["context.compaction.started", "context.compacted" if after_completion else "context.compaction.observation_stopped"]
-    assert progress[-1].status == ("completed" if after_completion else "unknown")
-    assert progress[-1].item_id == "compaction-1"
-    if not after_completion:
-        assert progress[-1].message == "Stopped waiting for context compaction; outcome unknown."
-    assert [event for event, _payload in runner.calls] == ["PreCompact"]
-    writer.close.assert_called_once()
-
-
-@pytest.mark.anyio
 async def test_manual_compaction_preserves_progress_and_transcript_metadata(monkeypatch, tmp_path) -> None:
     async def stream(self, **_kwargs):
         yield _compact_event("started")
         yield _compact_event(before_items=20, after_items=5, latency_ms=86420)
 
-    host = _HookedCompactHost(tmp_path, _compact_hook_runtime(tmp_path, _RecordingHookRunner()))
+    host = _CompactHost(tmp_path)
     writer = Mock()
     host.transcripts = SimpleNamespace(
         path_for_session=lambda _sid: "session.jsonl", writer=Mock(return_value=writer),
@@ -742,133 +369,6 @@ async def test_manual_compaction_preserves_progress_and_transcript_metadata(monk
     assert payload["presentation_epoch"] == 1
     assert payload["latency_ms"] == 86420
     writer.close.assert_called_once()
-
-
-@pytest.mark.anyio
-async def test_manual_completion_is_visible_before_post_hook_finishes(monkeypatch, tmp_path) -> None:
-    post_started = asyncio.Event()
-    release_post = asyncio.Event()
-
-    class BlockingRunner(_RecordingHookRunner):
-        async def execute(self, definition, payload):
-            if definition.event == "PostCompact":
-                post_started.set()
-                await release_post.wait()
-            return await super().execute(definition, payload)
-
-    async def completed_stream(self, **_kwargs):
-        yield _compact_event("started")
-        yield _compact_event(latency_ms=86420)
-
-    host = _HookedCompactHost(tmp_path, _compact_hook_runtime(tmp_path, BlockingRunner()))
-    host.views = []
-    host.activity = SimpleNamespace(enabled=False)
-    host.frontend = SimpleNamespace(application=SimpleNamespace(emit=host.views.append))
-    monkeypatch.setattr(_Compactor, "stream", completed_stream)
-    task = asyncio.create_task(conversation.compact_current_conversation(
-        host, functools.partial(_compact, host), pref_config={},
-    ))
-    try:
-        await asyncio.wait_for(post_started.wait(), 1.0)
-        assert not task.done()
-        assert [view.renderable.plain_text for view in host.views] == ["• Context compacted  · 1m26s"]
-    finally:
-        release_post.set()
-        status = await task
-    conversation.render_compact_result(host, status)
-    assert len(host.views) == 1
-
-
-@pytest.mark.anyio
-async def test_compact_session_start_queues_next_turn_context(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    async def completed_stream(self, **_kwargs):
-        yield _compact_event()
-
-    hooks = {
-        **_compact_hooks(),
-        "SessionStart": [{
-            "matcher": "compact",
-            "hooks": [{"type": "command", "command": "refresh"}],
-        }],
-    }
-    runner = _RecordingHookRunner({
-        "SessionStart": {
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": "Use the compacted project summary.",
-            },
-        },
-    })
-    host = _HookedCompactHost(
-        tmp_path,
-        _compact_hook_runtime(tmp_path, runner, hooks),
-    )
-    queued = []
-    host.conversation.queue_turn_context = (
-        lambda contexts: queued.append(tuple(contexts))
-    )
-    monkeypatch.setattr(_Compactor, "stream", completed_stream)
-
-    result = await _compact(
-        host,
-        pref_config={},
-        source="test",
-    )
-
-    assert result.ok
-    assert [event for event, _payload in runner.calls] == [
-        "PreCompact",
-        "PostCompact",
-        "SessionStart",
-    ]
-    assert runner.calls[2][1]["source"] == "compact"
-    assert queued == [("Use the compacted project summary.",)]
-
-
-@pytest.mark.anyio
-async def test_compact_session_start_can_block_continuation(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    async def completed_stream(self, **_kwargs):
-        yield _compact_event()
-
-    hooks = {
-        **_compact_hooks(),
-        "SessionStart": [{
-            "matcher": "compact",
-            "hooks": [{"type": "command", "command": "guard"}],
-        }],
-    }
-    runner = _RecordingHookRunner({
-        "SessionStart": {
-            "continue": False,
-            "stopReason": "review compacted state",
-        },
-    })
-    host = _HookedCompactHost(
-        tmp_path,
-        _compact_hook_runtime(tmp_path, runner, hooks),
-    )
-    monkeypatch.setattr(_Compactor, "stream", completed_stream)
-
-    result = await _compact(
-        host,
-        pref_config={},
-        source="test",
-    )
-
-    assert result.outcome == "completed"
-    assert not result.ok
-    assert not result.continue_execution
-    assert result.message == "Context compacted."
-    assert result.continuation_message == (
-        "Compact session start blocked: "
-        "review compacted state"
-    )
 
 
 if __name__ == '__main__':

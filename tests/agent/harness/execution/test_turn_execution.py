@@ -19,11 +19,7 @@ from agent.application.turns.context import (
     AgentContext,
     TurnContext
 )
-from agent.harness.hooks.runtime import HookRuntime
-from agent.application.hooks.context import HookExecutionContext
 from agent.application.turns.execution import TurnExecution
-from agent.harness.hooks.scope import HookExecutionScope
-from agent.harness.hooks.scope import resolve_hook_scope
 from agent.stores.approvals.ledger import ApprovalCallLedger
 from agent.harness.sessions.conversation import ConversationTurn
 from agent.harness.execution import root_runner as root_turns
@@ -100,13 +96,6 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     assert "approval_ledger" not in run_root_turn.await_args.kwargs
 
 
-def _empty_hook_scope(context: TurnContext) -> HookExecutionScope:
-    return HookExecutionScope(
-        context=HookExecutionContext.from_turn(context),
-        dispatcher=HookRuntime.empty(),
-    )
-
-
 def _child_execution() -> TurnExecution:
     agent = AgentContext.root("sid_root").child(
         "explore",
@@ -126,7 +115,6 @@ def _child_execution() -> TurnExecution:
     return TurnExecution(
         context=context,
         message="inspect workspace",
-        hook_scope=_empty_hook_scope(context),
         metadata={"origin": "test"},
     )
 
@@ -146,7 +134,6 @@ def _root_execution() -> TurnExecution:
     return TurnExecution(
         context=context,
         message=child.message,
-        hook_scope=_empty_hook_scope(context),
         metadata=child.metadata,
     )
 
@@ -164,7 +151,6 @@ def test_turn_execution_fixes_context_session_metadata() -> None:
         TurnExecution(
             context=execution.context,
             message=execution.message,
-            hook_scope=execution.hook_scope,
             metadata={"sid": "sid_other"},
         )
 
@@ -175,7 +161,6 @@ def test_turn_execution_allows_empty_text_but_requires_string() -> None:
     empty = TurnExecution(
         context=prepared.context,
         message="",
-        hook_scope=prepared.hook_scope,
     )
 
     assert empty.message == ""
@@ -184,7 +169,6 @@ def test_turn_execution_allows_empty_text_but_requires_string() -> None:
         TurnExecution(
             context=prepared.context,
             message=None,
-            hook_scope=prepared.hook_scope,
         )
 
 
@@ -194,7 +178,6 @@ def test_turn_execution_normalizes_additional_context() -> None:
     execution = TurnExecution(
         context=prepared.context,
         message=prepared.message,
-        hook_scope=prepared.hook_scope,
         additional_context=[" first ", "", "second"],
     )
 
@@ -204,29 +187,7 @@ def test_turn_execution_normalizes_additional_context() -> None:
         TurnExecution(
             context=prepared.context,
             message=prepared.message,
-            hook_scope=prepared.hook_scope,
             additional_context=["valid", 1],
-        )
-
-
-def test_turn_execution_rejects_hook_scope_from_another_turn() -> None:
-    prepared = _child_execution()
-    other_context = TurnContext.create(
-        agent=prepared.context.agent,
-        cid=prepared.context.cid,
-        sid=prepared.context.sid,
-        source=prepared.context.source,
-        pref_config={},
-        cwd=prepared.context.cwd,
-        permissions=prepared.context.permissions,
-        turn_id="turn_other",
-    )
-
-    with pytest.raises(ValueError, match="does not belong to hook scope"):
-        TurnExecution(
-            context=prepared.context,
-            message=prepared.message,
-            hook_scope=_empty_hook_scope(other_context),
         )
 
 
@@ -418,7 +379,6 @@ async def test_concurrent_turn_executions_keep_contexts_isolated() -> None:
     second = TurnExecution(
         context=second_context,
         message="review workspace",
-        hook_scope=_empty_hook_scope(second_context),
         metadata={"origin": "review"},
     )
     started = []
@@ -478,7 +438,6 @@ async def test_execute_turn_records_input_when_session_setup_stops(
     execution = TurnExecution(
         context=context,
         message="inspect workspace",
-        hook_scope=_empty_hook_scope(context),
         input_payload=build_turn_input_payload(
             "inspect workspace",
             attachments=[{"filename": "screen.png", "kind": "image"}],
@@ -533,7 +492,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
         end_terminal_progress=Mock(),
     )
     captured = []
-    resolved_scopes = []
 
     async def stream_turn(execution, _prefs, _session, _tools, options, _factory):
         assert _session == (None if review else "session")
@@ -547,15 +505,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
         assert not review, "read-only reviews must not connect to MCP servers"
         return await function("session", [])
 
-    def hook_scope(context):
-        if isinstance(context, TurnContext):
-            context = HookExecutionContext.from_turn(context)
-        scope = HookExecutionScope(
-            context=context,
-            dispatcher=HookRuntime.empty(),
-        )
-        resolved_scopes.append(scope)
-        return scope
 
     host = SimpleNamespace(
         permissions=permissions,
@@ -581,9 +530,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
         )),
         with_mcp_session=with_mcp_session,
         frontend=SimpleNamespace(runtime=runtime, application=Mock()),
-        hook_scope_provider=SimpleNamespace(
-            hook_scope=Mock(side_effect=hook_scope),
-        ),
         approval_call_ledger=ApprovalCallLedger(),
         approval_ledger=ApprovalCallLedger(),
         tool_profile_for_turn=Mock(return_value=None),
@@ -624,10 +570,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     assert context.sid == "sid_root"
     assert context.output_record_path == "D:/logs/output.log"
     assert context.transcript_path == "D:/sessions/session.jsonl"
-    assert streamed_execution.hook_scope is resolved_scopes[0]
-    host.hook_scope_provider.hook_scope.assert_called_once_with(
-        HookExecutionContext.from_turn(context)
-    )
     assert dict(streamed_execution.metadata) == {
         "origin": "test",
         "cid": "cid_root",
@@ -645,17 +587,3 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     runtime.end_terminal_progress.assert_called_once_with()
     activity.start_wait.assert_awaited_once_with()
     activity.stop.assert_awaited_once_with("wait")
-
-
-def test_turn_hook_scope_resolution_failure_is_explicit() -> None:
-    context = _child_execution().context
-    controller = SimpleNamespace(
-        hook_scope=Mock(side_effect=ValueError("invalid hooks")),
-    )
-
-    with pytest.raises(ValueError, match="invalid hooks"):
-        resolve_hook_scope(controller, context)
-
-    controller.hook_scope.assert_called_once_with(
-        HookExecutionContext.from_turn(context)
-    )

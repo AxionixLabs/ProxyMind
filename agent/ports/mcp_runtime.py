@@ -2,10 +2,6 @@
 # Notes: ==== Runtime ====
 
 import typing
-from collections.abc import (
-    Awaitable,
-    Callable,
-)
 from dataclasses import (
     dataclass,
     field,
@@ -13,15 +9,11 @@ from dataclasses import (
 from pathlib import Path
 
 from agent.domain.mcp_authorization import McpAuthorizationStatus
-from agent.ports.mcp_elicitation import McpElicitationHandler
-from .tool_runtime import ExternalToolGroupPort
+from agent.protocol.json_value import ThawedJsonValue
 
 __all__ = (
     "McpRuntime",
     "McpConfigReader",
-    "McpRuntimeContext",
-    "McpRuntimeFactory",
-    "McpRuntimeBuilder",
     "McpAction",
     "McpConnectionState",
     "McpTransport",
@@ -37,7 +29,7 @@ __all__ = (
 
 
 McpAction = typing.Literal["start", "force", "stop", "restart", "status"]
-McpConnectionState = typing.Literal["stopped", "starting", "ready", "stopping", "failed"]
+McpConnectionState = typing.Literal["pending", "stopped", "starting", "ready", "stopping", "failed"]
 McpTransport = typing.Literal["stdio", "streamable_http", "sse"]
 
 
@@ -134,78 +126,14 @@ class McpRuntimeSnapshot:
 
 
 class McpRuntime(typing.Protocol):
-    """定义 Harness 管理 MCP 生命周期所需的最小运行时端口。"""
+    """宿主菜单持有工作区选择，从协议适配器接收内核快照。"""
 
-    @property
-    def runtime_id(self) -> str:
-        """返回本实例身份，关闭或移交后不能复用于新工作区。"""
+    def selections(self, servers: ThawedJsonValue) -> dict[str, bool]:
+        """返回用户对下一次内核会话的临时启用选择。"""
         ...
 
-    @property
-    def workspace(self) -> Path:
-        """返回创建运行时时冻结的工作区。"""
-        ...
-
-    @property
-    def snapshot(self) -> McpRuntimeSnapshot:
-        """读取配置、连接及配置错误的本地投影，不探测远端健康状态。"""
-        ...
-
-    async def control(self, request: McpControlRequest, *, defer_activity_stop: bool = False) -> McpControlResult:
-        """校验冻结身份和明确目标，执行统一交互请求；最终释放仍由 Harness 调用 stop。"""
-        ...
-
-    def use_tools(self, server: str | None = None) -> typing.ContextManager[ExternalToolGroupPort | None]:
-        """借用冻结目录直至上下文退出；Harness 的 Turn 与 Hook 必须覆盖整个使用范围。
-
-        server 是 Hook 的既有服务别名，空值借用当前可见目录。实现方在同一同步步骤中
-        冻结目录和记录引用，关闭检查与禁止新引用间不能让出执行权。缓存目录不代表就绪，
-        调用必须等待原连接并校验完整版本；不得借缓存注解降低审批要求。
-        """
-        ...
-
-    def retire(self) -> None:
-        """禁止本实例接收新使用范围和发布启动结果；已借用范围由原消费者释放。"""
-        ...
-
-    @property
-    def started(self) -> bool:
-        """返回外部 MCP 是否已经建立可用连接。"""
-        ...
-
-    @property
-    def group(self) -> ExternalToolGroupPort | None:
-        """返回本实例持有的工具组；组可以没有可用连接，尚未创建时返回空。"""
-        ...
-
-    @property
-    def last_start_snapshot(self) -> dict[str, typing.Any]:
-        """返回最近一次启动的不可变展示快照。"""
-        ...
-
-    async def start(
-        self,
-        *,
-        include_disabled: bool = False,
-        defer_activity_stop: bool = False,
-    ) -> None:
-        """启动 MCP 连接。"""
-        ...
-
-    async def restart(
-        self,
-        *,
-        defer_activity_stop: bool = False,
-    ) -> None:
-        """重启 MCP 连接。"""
-        ...
-
-    async def stop_services(self) -> None:
-        """交互全停有占用时抛出 McpServicesBusy；关闭中取消仍等待回收，已完成则正常返回。"""
-        ...
-
-    async def stop(self) -> None:
-        """最终释放时禁止新使用并等待既有范围退出，不能按交互 busy 拒绝关闭。"""
+    def observe(self, services: dict[str, McpServiceSnapshot]) -> None:
+        """接收内核返回的服务状态，不保存连接对象。"""
         ...
 
 
@@ -220,47 +148,6 @@ class McpConfigReader(typing.Protocol):
     def load(self) -> dict[str, typing.Any]:
         """返回当前有效配置快照。"""
         ...
-
-
-class McpActivityStopper(typing.Protocol):
-    """定义外部 MCP 结束活动展示所需的回调。"""
-
-    async def __call__(
-        self,
-        kind: str | None = None,
-        *,
-        settle: bool = True,
-    ) -> None:
-        """结束指定类型的活动展示。"""
-        ...
-
-
-@dataclass(frozen=True, slots=True)
-class McpRuntimeContext:
-    """冻结具体 MCP runtime 使用的配置与生命周期回调。"""
-
-    config: McpConfigReader
-    start_activity: Callable[
-        [Callable[[], dict[str, typing.Any]]],
-        Awaitable[None],
-    ]
-    stop_activity: McpActivityStopper
-    await_cleanup: Callable[[Awaitable[None]], Awaitable[None]]
-    elicitation: McpElicitationHandler | None = None
-
-    def __post_init__(self) -> None:
-        """拒绝缺失的生命周期依赖。"""
-        callbacks = (
-            self.start_activity,
-            self.stop_activity,
-            self.await_cleanup,
-        )
-        if not all(callable(callback) for callback in callbacks):
-            raise TypeError("MCP runtime callbacks must be callable")
-
-
-McpRuntimeFactory: typing.TypeAlias = Callable[[], McpRuntime]
-McpRuntimeBuilder: typing.TypeAlias = Callable[[McpRuntimeContext], McpRuntime]
 
 
 if __name__ == '__main__':

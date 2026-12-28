@@ -1,11 +1,7 @@
 # -*- coding: utf-8 -*-
 
-import asyncio
 from types import SimpleNamespace
-from dataclasses import (
-    asdict,
-    replace,
-)
+from dataclasses import replace
 from unittest.mock import (
     AsyncMock,
     Mock,
@@ -55,11 +51,8 @@ def _root_session(
         archive_session=Mock(return_value={"status": "archived"}),
         unarchive_session=Mock(return_value={"status": "active"}),
     )
-    lifecycle = SimpleNamespace(end=AsyncMock(return_value=True))
-    hook_cleanup = AsyncMock()
     javascript_cleanup = AsyncMock()
     desktop_cleanup = AsyncMock()
-    command_cleanup = Mock()
     event_close = AsyncMock()
 
     async def fresh_preferences(_ttl_sec):
@@ -86,12 +79,8 @@ def _root_session(
         output_record_path="D:/logs/output.log",
         transcript_factory=Mock(return_value=transcript),
         transcript_path_for=lambda _sid: "D:/sessions/session.jsonl",
-        hook_scope_provider=SimpleNamespace(),
-        session_lifecycle=lifecycle,
-        hook_session_cleanup=hook_cleanup,
         javascript_session_cleanup=javascript_cleanup,
         desktop_session_cleanup=desktop_cleanup,
-        command_hook_cleanup=command_cleanup,
         event_session_close=event_close,
         await_cleanup=await_cleanup,
     )
@@ -100,11 +89,8 @@ def _root_session(
     return session, SimpleNamespace(
         transcript=transcript,
         store=store,
-        lifecycle=lifecycle,
-        hook_cleanup=hook_cleanup,
         javascript_cleanup=javascript_cleanup,
         desktop_cleanup=desktop_cleanup,
-        command_cleanup=command_cleanup,
         event_close=event_close,
     )
 
@@ -124,7 +110,7 @@ async def test_manual_compaction_tracks_kernel_status_without_stream_cursor(stat
     session.record_compaction(replace(started, status=status, turn_id="compact-turn", item_id="compact-item"))
     await session.end(reason="exit")
     assert session.take_exit_snapshot().execution_settled is (status != "unknown")
-    resources.transcript.append.assert_not_called()
+    resources.transcript.append.assert_called_once_with("session.ended", actor="system", payload={"reason": "exit"})
 
 
 @pytest.mark.anyio
@@ -171,8 +157,9 @@ def test_controller_rebuilds_workspace_tools_after_runtime_replacement(
     controller = ApplicationHost.__new__(ApplicationHost)
     controller.history_workspace = str(tmp_path / "previous")
     controller.workspace_runtime = SimpleNamespace(replace=Mock())
-    controller.command_hook_sessions = SimpleNamespace(clear=Mock())
-    controller.execution = SimpleNamespace(rebuild_client_registry=Mock())
+    controller.execution = SimpleNamespace(
+        rebuild_client_registry=Mock(), external_mcp=SimpleNamespace(reset=Mock()),
+    )
 
     workspace = ApplicationHost.set_history_workspace(
         controller,
@@ -182,7 +169,7 @@ def test_controller_rebuilds_workspace_tools_after_runtime_replacement(
     normalized = controller.workspace_runtime.replace.call_args.args[0]
     assert workspace == normalized
     assert controller.history_workspace == normalized
-    controller.command_hook_sessions.clear.assert_called_once_with()
+    controller.execution.external_mcp.reset.assert_called_once_with()
     controller.execution.rebuild_client_registry.assert_called_once_with()
 
 
@@ -191,14 +178,13 @@ def test_application_host_exposes_turn_session_context_port() -> None:
     controller.activity = SimpleNamespace(enabled=False)
     controller.history_workspace = "D:/workspace"
     controller.hook_startup_warnings = ()
-    controller.command_hook_sessions = SimpleNamespace()
 
     assert isinstance(controller, TurnSessionContextPort)
     assert controller.animate is False
 
 
 @pytest.mark.anyio
-async def test_resume_commits_workspace_after_old_hook_and_before_history_touch():
+async def test_resume_commits_workspace_after_session_close_and_before_history_touch():
     session, resources = _root_session(ConversationState(
         cid="cid_test_12345678", sid="sid_test_1_abcdef",
     ))
@@ -206,20 +192,20 @@ async def test_resume_commits_workspace_after_old_hook_and_before_history_touch(
     session._workspace = lambda: workspace[0]
     timeline = []
 
-    async def end_hook(*args, **kwargs):
-        timeline.append(("hook", args[1].cwd))
+    async def on_close(*args, **kwargs):
+        timeline.append(("close", workspace[0]))
 
     def commit():
         workspace[0] = "D:/target"
         timeline.append(("commit", workspace[0]))
 
-    resources.lifecycle.end.side_effect = end_hook
+    resources.event_close.side_effect = on_close
     resources.store.touch_session.side_effect = lambda **kw: timeline.append(("touch", kw["workspace"]))
     await session.resume(
         {"cid": "cid_next_12345678", "sid": "sid_next_1_abcdef"},
         workspace_change=SimpleNamespace(commit=commit),
     )
-    assert timeline == [("hook", "D:/previous"), ("commit", "D:/target"), ("touch", "D:/target")]
+    assert timeline == [("close", "D:/previous"), ("commit", "D:/target"), ("touch", "D:/target")]
 
 
 @pytest.mark.anyio
@@ -236,7 +222,7 @@ async def test_resume_read_failure_preserves_old_session_and_workspace():
         )
     assert session.sid == "sid_test_1_abcdef"
     change.commit.assert_not_called()
-    resources.lifecycle.end.assert_not_awaited()
+    resources.event_close.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -257,7 +243,6 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     host.local_sessions = SimpleNamespace(runtime=SimpleNamespace(list_skills=catalog))
     host.history_workspace = normalize_workspace(launch)
     host.settings = SettingsSession(config, Preferences(config), preset_permissions("auto"))
-    host.command_hook_sessions = SimpleNamespace(clear=Mock())
     host.javascript_execution = SimpleNamespace()
     host.desktop_execution = SimpleNamespace()
     host.approval_coordinator = SimpleNamespace()
@@ -266,7 +251,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
         create_client_tool_registry=Mock(side_effect=ValueError("bad registry") if fail_preparation else None),
     )
     host.execution = SimpleNamespace(
-        activate_client_registry=Mock(), external_mcp=McpRuntimeOwner(runtime_factory=Mock()),
+        activate_client_registry=Mock(), external_mcp=McpRuntimeOwner(None),
     )
     codings = []
 
@@ -306,7 +291,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
             catalog.assert_not_awaited()
             assert config.workspace == launch
             assert conversation.sid == "sid_test_1_abcdef"
-            root_resources.lifecycle.end.assert_not_awaited()
+            root_resources.event_close.assert_not_awaited()
             runtime.replace_transcript.assert_not_called()
             codings[1].close.assert_awaited_once()
             codings[0].close.assert_not_awaited()
@@ -321,7 +306,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
             assert host.workspace_runtime.coding is codings[1]
             assert host.agent_settings.max_depth == 3
             host.execution.activate_client_registry.assert_called_once()
-            assert root_resources.lifecycle.end.call_args.args[1].cwd == normalize_workspace(launch)
+            root_resources.event_close.assert_awaited_once()
             assert root_resources.store.touch_session.call_args.kwargs["workspace"] == normalize_workspace(target)
             runtime.replace_transcript.assert_called_once()
             codings[0].close.assert_awaited_once()
@@ -370,14 +355,12 @@ def test_controller_keeps_workspace_when_runtime_replacement_fails(
     controller.workspace_runtime = SimpleNamespace(
         replace=Mock(side_effect=RuntimeError("replace failed")),
     )
-    controller.command_hook_sessions = SimpleNamespace(clear=Mock())
     controller.execution = SimpleNamespace(rebuild_client_registry=Mock())
 
     with pytest.raises(RuntimeError, match="replace failed"):
         ApplicationHost.set_history_workspace(controller, tmp_path / "current")
 
     assert controller.history_workspace == previous
-    controller.command_hook_sessions.clear.assert_not_called()
     controller.execution.rebuild_client_registry.assert_not_called()
 
 
@@ -391,8 +374,6 @@ async def test_controller_closes_shared_resources_in_order() -> None:
         close_subscription=lambda: step("subscription"),
         cancel_service_startup=lambda: step("service_startup"),
         close_approvals=lambda: step("approvals"),
-        clear_command_hooks=lambda: timeline.append("command_hooks"),
-        close_hooks=lambda: step("hooks"),
         close_javascript=lambda: step("javascript"),
         close_desktop=lambda: step("desktop"),
         close_workspace=lambda: step("workspace_runtime"),
@@ -407,8 +388,6 @@ async def test_controller_closes_shared_resources_in_order() -> None:
         "subscription",
         "service_startup",
         "approvals",
-        "command_hooks",
-        "hooks",
         "javascript",
         "desktop",
         "workspace_runtime",
@@ -436,8 +415,6 @@ async def test_process_resources_resume_at_failed_step() -> None:
         close_subscription=lambda: step("subscription"),
         cancel_service_startup=cancel_startup,
         close_approvals=lambda: step("approvals"),
-        clear_command_hooks=lambda: timeline.append("command_hooks"),
-        close_hooks=lambda: step("hooks"),
         close_javascript=lambda: step("javascript"),
         close_desktop=lambda: step("desktop"),
         close_workspace=lambda: step("workspace_runtime"),
@@ -459,8 +436,6 @@ async def test_process_resources_resume_at_failed_step() -> None:
         "service_startup",
         "service_startup",
         "approvals",
-        "command_hooks",
-        "hooks",
         "javascript",
         "desktop",
         "workspace_runtime",
@@ -485,20 +460,9 @@ async def test_root_session_end_uses_current_snapshot(
     ended = await session.end(reason="exit")
 
     assert ended is None
-    call = resources.lifecycle.end.await_args
-    assert call.args[0] == 4
-    context = call.args[1]
-    assert context.session_id == "sid_test_1_abcdef"
-    assert context.root_session_id == "sid_test_1_abcdef"
-    assert context.conversation_id == "cid_test_12345678"
-    assert context.model == "test-model"
-    assert call.kwargs["reason"] == "exit"
-    assert call.kwargs["transcript_path"] == "D:/sessions/session.jsonl"
-    assert call.kwargs["last_assistant_message"] == "final answer"
     snapshot = session.assistant_reply_snapshot()
     assert snapshot is not None
     assert snapshot.source == "  final answer\r\n"
-    resources.hook_cleanup.assert_not_awaited()
     assert [
         item.args[0]
         for item in resources.javascript_cleanup.await_args_list
@@ -507,11 +471,6 @@ async def test_root_session_end_uses_current_snapshot(
         item.args[0]
         for item in resources.desktop_cleanup.await_args_list
     ] == ["sid_test_1_abcdef"]
-    resources.command_cleanup.assert_called_once_with(
-        "sid_test_1_abcdef"
-    )
-
-    call.kwargs["before_dispatch"]()
 
     resources.transcript.open.assert_called_once_with()
     resources.transcript.append.assert_called_once_with(
@@ -534,9 +493,7 @@ async def test_root_session_archive_migrates_then_ends_current_session() -> None
         turn_count=1,
     ))
     events = []
-    resources.lifecycle.end = AsyncMock(
-        side_effect=lambda *_args, **_kwargs: events.append("end")
-    )
+    resources.event_close.side_effect = lambda *_args, **_kwargs: events.append("end")
     resources.store.archive_session.side_effect = lambda **_kwargs: (
         events.append("archive")
         or {
@@ -550,8 +507,8 @@ async def test_root_session_archive_migrates_then_ends_current_session() -> None
 
     assert result["status"] == "archived"
     assert events == ["archive", "end"]
-    assert resources.lifecycle.end.await_count == 1
-    assert resources.lifecycle.end.call_args.kwargs["reason"] == "archive"
+    assert resources.event_close.await_count == 1
+    assert resources.transcript.append.call_args.kwargs["payload"]["reason"] == "archive"
     resources.store.archive_session.assert_called_once_with(
         cid="cid_test_12345678",
         sid="sid_test_1_abcdef",
@@ -565,9 +522,7 @@ async def test_root_session_archive_rolls_back_when_lifecycle_end_fails() -> Non
         sid="sid_test_1_abcdef",
         turn_count=1,
     ))
-    resources.lifecycle.end = AsyncMock(
-        side_effect=RuntimeError("end failed")
-    )
+    resources.event_close.side_effect = RuntimeError("end failed")
 
     with pytest.raises(RuntimeError, match="end failed"):
         await session.archive_current()
@@ -586,12 +541,11 @@ async def test_root_session_archive_rolls_back_when_lifecycle_end_fails() -> Non
 async def test_root_session_archive_rejects_unstarted_session() -> None:
     session, resources = _root_session()
     session.snapshot()
-    resources.lifecycle.end = AsyncMock()
 
     with pytest.raises(LookupError, match="session is not started"):
         await session.archive_current()
 
-    resources.lifecycle.end.assert_not_awaited()
+    resources.event_close.assert_not_awaited()
     resources.store.archive_session.assert_not_called()
 
 
@@ -601,7 +555,6 @@ async def test_root_session_archive_allows_resumed_without_local_turn() -> None:
         cid="cid_test_12345678",
         sid="sid_test_1_abcdef",
     ))
-    resources.lifecycle.end = AsyncMock()
     resources.store.archive_session.return_value = {
         "cid": "cid_test_12345678",
         "sid": "sid_test_1_abcdef",
@@ -615,8 +568,8 @@ async def test_root_session_archive_allows_resumed_without_local_turn() -> None:
         cid="cid_test_12345678",
         sid="sid_test_1_abcdef",
     )
-    assert resources.lifecycle.end.await_count == 1
-    assert resources.lifecycle.end.call_args.kwargs["reason"] == "archive"
+    assert resources.event_close.await_count == 1
+    assert resources.transcript.append.call_args.kwargs["payload"]["reason"] == "archive"
 
 
 @pytest.mark.anyio

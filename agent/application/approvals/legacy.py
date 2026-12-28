@@ -55,7 +55,6 @@ from agent.domain.approvals import (
 from agent.ports.approval_core import (
     ApprovalFactStore,
     ApprovalPresentationPort,
-    McpPersistentApprovalStore,
     SessionGrantStore,
 )
 
@@ -68,11 +67,9 @@ class _LegacyPresentation(ApprovalPresentationPort):
     def __init__(
         self,
         coordinator: ApprovalCoordinator,
-        persistent_mcp_approvals: McpPersistentApprovalStore | None,
     ) -> None:
         """绑定旧展示队列并创建按身份索引的请求快照。"""
         self._coordinator = coordinator
-        self._persistent_mcp_approvals = persistent_mcp_approvals
         self._payloads: dict[ApprovalIdentity, dict[str, typing.Any]] = {}
         self._outcomes: dict[ApprovalIdentity, LegacyOutcome] = {}
 
@@ -105,14 +102,6 @@ class _LegacyPresentation(ApprovalPresentationPort):
             raise ValueError("legacy approval payload is unavailable")
         outcome = await self._coordinator.request_outcome(payload)
         decision = _domain_decision(action, outcome.decision)
-        if (
-            isinstance(action, McpApprovalAction)
-            and decision.kind is ApprovalDecisionKind.APPLY_AMENDMENT
-        ):
-            store = self._persistent_mcp_approvals
-            if store is None:
-                raise RuntimeError("persistent MCP approval store is unavailable")
-            await store.approve_tool(action.descriptor)
         self._outcomes[action.identity] = outcome
         return decision
 
@@ -126,15 +115,11 @@ class DomainApprovalCoordinator:
         *,
         fact_store: "ApprovalFactStore",
         grant_store: "SessionGrantStore",
-        persistent_mcp_approvals: "McpPersistentApprovalStore | None" = None,
     ) -> None:
         """绑定旧展示队列和新核心状态存储。"""
         self._legacy = legacy
         self._reviews = ApprovalReviewInbox()
-        self._presentation = _LegacyPresentation(
-            legacy,
-            persistent_mcp_approvals,
-        )
+        self._presentation = _LegacyPresentation(legacy)
         self._core = ApprovalCore(
             fact_store,
             grant_store,

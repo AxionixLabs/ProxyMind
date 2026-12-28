@@ -10,7 +10,6 @@ from .approvals import (
 from .approval_core import (
     ApprovalActionCoordinatorPort,
     ApprovalReviewFeedPort,
-    McpPersistentApprovalStore,
 )
 from .capabilities import (
     CapabilityError,
@@ -64,24 +63,9 @@ from .frontend import (
     TurnCompletionPresenterPort,
 )
 from .hooks import (
-    CommandHookSessionPort,
-    DeferredCommandHook,
-    HookCommandResult,
-    HookCommandRunner,
-    HookAsyncTaskOwnerPort,
-    HookMcpResult,
-    HookMcpRunner,
-    HookMcpRunnerBinder,
-    HookContextSpiller,
-    HookDispatcherPort,
-    HookExecutionScopePort,
     HookManagementPort,
-    HookScopeProviderPort,
     HookRegistryFactory,
     HookRegistryPort,
-    HookResourceClose,
-    HookStatusPort,
-    HookSessionCleanup,
 )
 from .interactive_process import (
     InteractiveProcessCapability,
@@ -103,9 +87,6 @@ from .javascript import (
 from .mcp_runtime import (
     McpConfigReader,
     McpRuntime,
-    McpRuntimeBuilder,
-    McpRuntimeFactory,
-    McpRuntimeContext,
 )
 from .mcp_session import McpSessionPort
 from .network import (
@@ -224,7 +205,6 @@ from .subscription import (
 )
 from .tool_runtime import (
     BeforeToolSession,
-    ExternalToolGroupPort,
     ToolRegistryPort,
     ToolRuntimeBuilder,
     ToolRuntimePort,
@@ -270,13 +250,10 @@ __all__ = (
     "ApprovalReviewCompleted",
     "ApprovalReviewFeedPort",
     "ApprovalReviewStarted",
-    "McpPersistentApprovalStore",
     "ApprovalLedger",
     "ApprovalLedgerState",
     "ApprovalCoordinatorPort",
     "ApprovalOutcomePort",
-    "CommandHookSessionPort",
-    "DeferredCommandHook",
     "EffectIntent",
     "EffectJournal",
     "EffectJournalDecision",
@@ -346,7 +323,6 @@ __all__ = (
     "WRITE_STDIN_MIN_WAIT_MS",
     "UserShellPort",
     "BeforeToolSession",
-    "ExternalToolGroupPort",
     "ToolRegistryPort",
     "ToolRuntimeBuilder",
     "ToolRuntimePort",
@@ -355,9 +331,6 @@ __all__ = (
     "ToolSessionFactory",
     "McpConfigReader",
     "McpRuntime",
-    "McpRuntimeBuilder",
-    "McpRuntimeFactory",
-    "McpRuntimeContext",
     "SubscriptionHost",
     "SubscriptionInbox",
     "SubscriptionInboxItem",
@@ -466,20 +439,7 @@ __all__ = (
     "TurnExecutor",
     "TurnExecutorResult",
     "TransportRecoveryPhase",
-    "HookCommandResult",
-    "HookCommandRunner",
-    "HookAsyncTaskOwnerPort",
-    "HookMcpResult",
-    "HookMcpRunner",
-    "HookMcpRunnerBinder",
-    "HookContextSpiller",
-    "HookDispatcherPort",
-    "HookExecutionScopePort",
     "HookManagementPort",
-    "HookScopeProviderPort",
     "HookRegistryFactory",
     "HookRegistryPort",
-    "HookResourceClose",
-    "HookStatusPort",
-    "HookSessionCleanup",
 )

@@ -56,7 +56,7 @@ def _local_tool(meta: ThawedJsonValue) -> bool:
 
 def _function_name(name: str) -> str:
     """避开内核 MCP 保留名，并满足兼容模型的函数名字符及长度限制。"""
-    value = "ext__" + name[5:] if name.startswith("mcp__") else name
+    value = name
     if value != "mcp" and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value):
         return value
     prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", value)[:47]
@@ -64,18 +64,18 @@ def _function_name(name: str) -> str:
 
 
 def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
-    """导出桌面、脚本和外部工具，顶层命令与文件操作由内核执行。"""
+    """导出桌面、脚本和业务工具，顶层命令与文件操作由内核执行。"""
     result: dict[str, Payload] = {}
     for tool in tools:
         name, schema, meta = tool.get("name"), tool.get("inputSchema"), tool.get("meta")
         if not isinstance(name, str) or not name or name != name.strip() or not isinstance(schema, dict):
             continue
-        if name in _NESTED_ONLY_TOOLS:
+        if name.startswith("mcp__") or name in _NESTED_ONLY_TOOLS:
             continue
         if name in _HOST_ENTRY_TOOLS:
             if not _local_tool(meta):
                 continue
-        elif not isinstance(meta, dict) or not (meta.get("external") is True or meta.get("service") is True):
+        elif not isinstance(meta, dict) or meta.get("external") or meta.get("service") is not True:
             continue
         if name in result:
             raise ValueError(f"重复的宿主工具 {name}")
@@ -294,10 +294,10 @@ class HostCallbacks:
         active = self.active_turn
         schema = params.get("requestedSchema")
         if (
-            self.elicitation is None or active is None
+            active is None
             or active != (params.get("threadId"), params.get("turnId"))
             or params.get("mode") != "form" or not isinstance(schema, dict)
-            or params.get("_meta") or params.get("task") is not None
+            or params.get("task") is not None
         ):
             return declined
         try:
@@ -314,6 +314,30 @@ class HostCallbacks:
                 server = f"{server} ({label})"
             ctx = self.context
             identity = f"mcp-input-{uuid.uuid4().hex}"
+            meta = params.get("_meta")
+            if meta:
+                if not isinstance(meta, dict) or meta.get("agent_runtime_approval_kind") != "mcp_tool_call":
+                    return declined
+                tool = meta.get("tool_name")
+                arguments = meta.get("tool_params", {})
+                coordinator = ctx.approval_coordinator
+                if (
+                    coordinator is None or ctx.permissions.approval_policy == "never"
+                    or not isinstance(tool, str) or not tool.strip() or not tool.isprintable()
+                    or not isinstance(arguments, dict)
+                ):
+                    return declined
+                outcome = await coordinator.request_outcome({
+                    "id": identity, "request_id": identity, "call_id": identity, "turn_id": ctx.turn_id,
+                    "kind": "mcp_tool_call", "server": server, "tool_name": tool,
+                    "tool": f"mcp__{server}__{tool}", "arguments": arguments,
+                    "available_decisions": ["accept", "cancel"], "risk": "local_policy",
+                })
+                if self.active_turn is not active or outcome.decision != "accept":
+                    return declined
+                return {"action": "accept", "content": {}, "_meta": None}
+            if self.elicitation is None:
+                return declined
             request = elicitation_form(
                 schema, message=params.get("message"),
                 request_id=identity, server=server,

@@ -48,11 +48,6 @@ def _nested_tool_returns_mcp(
         and session.client_registry.has_tool(tool_name)
     ):
         return False
-    if (
-        session.external_group is not None
-        and tool_name in session.external_group.tools
-    ):
-        return True
     return session.service_session is not None
 
 

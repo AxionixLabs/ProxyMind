@@ -9,14 +9,6 @@ from dataclasses import (
     replace
 )
 
-from agent.application.hooks.models import (
-    ToolOperationResult,
-    ToolResultSnapshot
-)
-from agent.application.approvals.mcp import (
-    McpApprovalAuthorization,
-    authorize_mcp_tool_call,
-)
 from agent.application.tools.catalog import (
     find_tool,
     item_meta,
@@ -37,7 +29,6 @@ from agent.application.turns.context import (
     TurnContext
 )
 from agent.application.views.contracts import PresentationSink
-from agent.application.views.builders.approval import build_approval_view
 from agent.application.views.tool_display import (
     is_two_stage_tool,
     uses_native_tool_view,
@@ -46,9 +37,7 @@ from agent.application.views.tool_execution import (
     show_tool_result,
     show_tool_start,
 )
-from agent.harness.hooks.tool_lifecycle import ToolCallCoordinator
 from agent.ports import (
-    ApprovalActionCoordinatorPort,
     EffectJournal,
     LocalEffectReconciliationRequired,
     ToolInteractionActivityPort,
@@ -73,19 +62,18 @@ class ClientToolCallResult:
     cost_ms: int = 0
     call_id: str = ""
     fields: dict[str, typing.Any] = field(default_factory=dict)
-    hook_response: typing.Any = None
     nested_output: NestedToolOutput | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ClientToolCallOutcome:
-    """描述客户端工具执行和 Hook 反馈的组合结果。"""
+    """描述客户端工具执行结果和附加上下文。"""
 
     result: ClientToolCallResult
     additional_context: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        """规范化 Hook 反馈文本。"""
+        """规范化附加文本。"""
         if not isinstance(self.result, ClientToolCallResult):
             raise TypeError(
                 "client tool execution must return ClientToolCallResult"
@@ -168,12 +156,6 @@ def _client_result_envelope(
     )
 
 
-ClientToolOperation = typing.Callable[
-    [ToolInvocation],
-    typing.Awaitable[ToolOperationResult[ClientToolCallResult]],
-]
-
-
 class ClientToolCallRunner:
     """执行单个客户端工具调用并生成本地展示。"""
 
@@ -185,7 +167,6 @@ class ClientToolCallRunner:
         presentation: PresentationSink,
         tools: list[dict[str, typing.Any]],
         pref_config: dict[str, typing.Any],
-        tool_call_coordinator: ToolCallCoordinator,
         tool_execution: ToolExecutionAdapter,
         activity: ToolInteractionActivityPort,
         effect_journal: EffectJournal,
@@ -198,7 +179,6 @@ class ClientToolCallRunner:
         self.presentation = presentation
         self.tools = tools
         self.pref_config = pref_config
-        self.tool_call_coordinator = tool_call_coordinator
         self.tool_execution = tool_execution
         self.activity = activity
         self.patch_preview = patch_preview
@@ -246,113 +226,6 @@ class ClientToolCallRunner:
             ),
             additional_context=tuple(contexts),
         )
-
-    @staticmethod
-    def _denied_result(
-        invocation: ToolInvocation,
-        reason: str
-    ) -> ClientToolCallResult:
-        """构建被前置 Hook 阻止的工具结果。"""
-        text = str(reason or "tool use denied by hook")
-
-        fields = build_client_tool_result(
-            tool=invocation.name,
-            ok=False,
-            args=invocation.arguments,
-            text=text,
-            attachments=[],
-            data={
-                "hook_denied": True,
-                "error": text,
-            },
-        )
-
-        return ClientToolCallResult(
-            name=invocation.name,
-            arguments=dict(invocation.arguments),
-            ok=False,
-            text=text,
-            call_id=invocation.call_id,
-            fields=fields,
-        )
-
-    @staticmethod
-    def _mcp_denied_outcome(
-        invocation: ToolInvocation,
-        reason: str,
-    ) -> ClientToolCallOutcome:
-        """构建未执行的 MCP 审批拒绝结果。"""
-        text = str(reason or "MCP tool approval denied")
-        fields = build_client_tool_result(
-            tool=invocation.name,
-            ok=False,
-            args=invocation.arguments,
-            text=text,
-            attachments=[],
-            data={
-                "approval_denied": True,
-                "executed": False,
-                "error": text,
-            },
-        )
-        return ClientToolCallOutcome(result=ClientToolCallResult(
-            name=invocation.name,
-            arguments=dict(invocation.arguments),
-            ok=False,
-            text=text,
-            call_id=invocation.call_id,
-            fields=fields,
-        ))
-
-    async def _authorize_external_mcp(
-        self,
-        invocation: ToolInvocation,
-    ) -> McpApprovalAuthorization | None:
-        """对目录标记的外部 MCP 调用执行类型化审批。"""
-        meta = invocation.meta
-        if not isinstance(meta, dict) or meta.get("external") is not True:
-            return None
-
-        descriptor = self.session.mcp_approval_descriptor(
-            invocation.name,
-            invocation.arguments,
-        )
-        if descriptor is None:
-            return McpApprovalAuthorization(
-                False,
-                "external MCP tool descriptor is unavailable",
-            )
-        catalog_server = meta.get("server")
-        if (
-            not isinstance(catalog_server, str)
-            or not catalog_server.strip()
-            or catalog_server.strip() != descriptor.server
-        ):
-            return McpApprovalAuthorization(
-                False,
-                "external MCP server identity conflicts with tool catalog",
-            )
-
-        coordinator = invocation.turn.approval_coordinator
-        typed_coordinator = (
-            coordinator
-            if isinstance(coordinator, ApprovalActionCoordinatorPort)
-            else None
-        )
-        authorization = await authorize_mcp_tool_call(
-            invocation.turn,
-            coordinator=typed_coordinator,
-            call_id=invocation.call_id,
-            descriptor=descriptor,
-            arguments=invocation.arguments,
-        )
-        if authorization.outcome is not None and authorization.presentation is not None:
-            await self.presentation.emit(build_approval_view(
-                authorization.presentation,
-                decision=authorization.outcome.decision,
-                source=authorization.outcome.source,
-            ))
-        return authorization
 
     @staticmethod
     def _not_executed_outcome(
@@ -481,18 +354,6 @@ class ClientToolCallRunner:
                 if name == "apply_patch"
                 else None
             )
-            if name == "apply_patch":
-                record_patch_start = getattr(
-                    self.tool_call_coordinator,
-                    "record_patch_start",
-                    None,
-                )
-                if callable(record_patch_start) and isinstance(patch_preview, dict):
-                    record_patch_start(
-                        invocation,
-                        preview_data=patch_preview,
-                    )
-
             if display:
                 self.output_control.record_tool_arguments(
                     name,
@@ -542,7 +403,6 @@ class ClientToolCallRunner:
             cost_ms = tool_run.cost_ms
 
             nested_output = getattr(tool_run, "nested_output", None)
-            hook_response = getattr(tool_run, "hook_response", fields)
 
         except (ToolTurnInterrupted, ProtocolCommandError):
             raise
@@ -559,14 +419,12 @@ class ClientToolCallRunner:
                 data={"error": text},
             )
 
-            hook_response = None
 
             tool_run = ToolExecutionResult(
                 ok=False,
                 fields=fields,
                 text=text,
                 data=fields["data"],
-                hook_response=None,
                 cost_ms=cost_ms,
                 status="failed",
             )
@@ -599,7 +457,6 @@ class ClientToolCallRunner:
             cost_ms=cost_ms,
             call_id=call_id,
             fields=envelope,
-            hook_response=hook_response,
             nested_output=nested_output,
         )
 
@@ -611,7 +468,7 @@ class ClientToolCallRunner:
         arguments: dict[str, typing.Any],
         call_id: str,
     ) -> NestedToolOutput:
-        """在触发活动、Hook 和审批前按本轮目录核对嵌套调用。"""
+        """在触发活动和审批前按本轮目录核对嵌套调用。"""
         tool = find_tool(self.tools, tool_name)
         if tool is None or tool.get("name") != tool_name or not call_id.strip():
             raise RuntimeError(f"tool is unavailable in this turn: {tool_name}")
@@ -649,30 +506,10 @@ class ClientToolCallRunner:
         *,
         use_coding_trace: bool,
         display: bool = True,
-        operation_handler: ClientToolOperation | None = None,
     ) -> ClientToolCallOutcome:
-        """执行经过 Hook 协调的客户端工具调用。"""
-        if invocation.meta and invocation.meta.get("external") is True and invocation.call_id.strip():
-            decision = await self.tool_call_coordinator.prepare(invocation)
-            if not decision.allowed:
-                self.tool_call_coordinator.record_rejected(invocation, decision.reason)
-                return ClientToolCallOutcome(
-                    result=self._denied_result(invocation, decision.reason),
-                    additional_context=decision.additional_context,
-                )
-            invocation = self.tool_call_coordinator.effective_invocation(invocation, decision)
-        try:
-            mcp_authorization = await self._authorize_external_mcp(invocation)
-        except (TypeError, ValueError) as error:
-            self.tool_call_coordinator.record_rejected(invocation, str(error))
-            return self._mcp_denied_outcome(invocation, str(error))
-        if mcp_authorization is not None and not mcp_authorization.allowed:
-            self.tool_call_coordinator.record_rejected(invocation, mcp_authorization.reason)
-            return self._mcp_denied_outcome(
-                invocation,
-                mcp_authorization.reason,
-            )
-
+        """仅处理宿主动态工具，由内核管理前后置事件。"""
+        if invocation.meta and invocation.meta.get("external") is True:
+            raise ValueError("外接 MCP 工具必须由内核执行")
         effect = invocation.effect
         if effect is not None:
             try:
@@ -704,31 +541,9 @@ class ClientToolCallRunner:
             if decision.action == "reconcile":
                 raise LocalEffectReconciliationRequired(effect.effect_id)
 
-        async def default_operation(
-            prepared: ToolInvocation
-        ) -> ToolOperationResult[ClientToolCallResult]:
-            """执行已获准的本地操作。"""
-            result = await self._execute_allowed_call(
-                prepared,
-                use_coding_trace=use_coding_trace,
-                display=display,
-            )
-            return ToolOperationResult(
-                value=result,
-                snapshot=ToolResultSnapshot(
-                    ok=result.ok,
-                    text=result.text,
-                    fields=result.fields,
-                ),
-                hook_response=result.hook_response,
-            )
-
-        operation = operation_handler or default_operation
-
         try:
-            hook_run = await self.tool_call_coordinator.run_invocation(
-                invocation,
-                operation,
+            result = await self._execute_allowed_call(
+                invocation, use_coding_trace=use_coding_trace, display=display,
             )
         except BaseException as error:
             if effect is not None:
@@ -738,39 +553,7 @@ class ClientToolCallRunner:
                     pass
             raise
 
-        if not hook_run.allowed:
-            outcome = ClientToolCallOutcome(
-                result=self._denied_result(invocation, hook_run.reason),
-                additional_context=hook_run.additional_context,
-            )
-        elif hook_run.value is None:
-            raise RuntimeError("tool execution returned no result")
-        elif hook_run.visible_result is None:
-            raise RuntimeError("tool execution returned no visible result")
-        else:
-            visible = hook_run.visible_result
-
-            envelope = _client_result_envelope(
-                name=hook_run.value.name,
-                ok=visible.ok,
-                fallback_args=hook_run.value.arguments,
-                fallback_text=visible.text,
-                fields=visible.fields,
-            )
-            outcome = ClientToolCallOutcome(
-                result=ClientToolCallResult(
-                    name=hook_run.value.name,
-                    arguments=dict(envelope["args"]),
-                    ok=visible.ok,
-                    text=visible.text,
-                    cost_ms=hook_run.value.cost_ms,
-                    call_id=hook_run.value.call_id,
-                    fields=envelope,
-                    hook_response=hook_run.value.hook_response,
-                    nested_output=hook_run.value.nested_output,
-                ),
-                additional_context=visible.additional_context,
-            )
+        outcome = ClientToolCallOutcome(result=result)
 
         if effect is not None:
             persisted_outcome = self._outcome_payload(outcome)

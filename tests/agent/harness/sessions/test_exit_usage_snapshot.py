@@ -133,7 +133,7 @@ async def test_archive_keeps_usage_and_does_not_become_normal_resume(record):
 @pytest.mark.anyio
 async def test_failed_archive_rolls_back_and_cannot_publish_archived_snapshot(record):
     session, resources = await resumed(record)
-    resources.lifecycle.end.side_effect = OSError("hook failure")
+    resources.event_close.side_effect = OSError("close failed")
     with pytest.raises(OSError):
         await session.archive_current()
     assert session.context_usage.view.record == record

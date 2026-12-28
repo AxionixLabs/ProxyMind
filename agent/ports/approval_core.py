@@ -13,7 +13,6 @@ from agent.domain.approvals import (
     ApprovalIdentity,
     ApprovalResolutionReason,
     ApprovalReviewRecord,
-    McpToolDescriptor,
     SessionGrant,
 )
 from agent.ports.approvals import ApprovalOutcomePort
@@ -24,7 +23,6 @@ __all__ = (
     "ApprovalPresentationPort",
     "ApprovalReviewerPort",
     "ApprovalReviewFeedPort",
-    "McpPersistentApprovalStore",
     "SessionGrantStore",
 )
 
@@ -39,14 +37,6 @@ class ApprovalActionCoordinatorPort(typing.Protocol):
         presentation: Mapping[str, typing.Any],
     ) -> ApprovalOutcomePort:
         """提交已经构造的动作并返回兼容前端使用的终态。"""
-        ...
-
-
-class McpPersistentApprovalStore(typing.Protocol):
-    """定义 MCP 工具持久允许策略的原子写入端口。"""
-
-    async def approve_tool(self, descriptor: McpToolDescriptor) -> None:
-        """持久允许一个配置服务中的指定原始工具。"""
         ...
 
 

@@ -14,14 +14,8 @@ from urllib.parse import (
 )
 
 from agent.application.mcp.oauth import McpOAuthService
-from agent.domain.mcp_authorization import (
-    McpAuthorizationStatus,
-    authorization_from_credentials,
-)
-from agent.domain.mcp_oauth import (
-    McpOAuthError,
-    McpOAuthStorageError,
-)
+from agent.domain.mcp_authorization import McpAuthorizationStatus
+from agent.domain.mcp_oauth import McpOAuthError
 from frontends.cli.commands import (
     McpAddCommand,
     McpGetCommand,
@@ -43,7 +37,6 @@ from frontends.terminal.mcp_authorization import (
     authorization_fields,
     authorization_recovery,
 )
-from frontends.terminal.oauth_input import HiddenOAuthCallbackInput
 
 SENSITIVE_PATH_COMPONENT = re.compile(r"^[A-Za-z0-9_-]{24,}$")
 
@@ -64,19 +57,6 @@ class _OAuthPresenter:
         """保留已显示地址供无法自动启动浏览器的用户继续操作。"""
         self._stream.write("Could not open the browser. Open the URL above to continue.\n")
         self._stream.flush()
-
-
-async def _authorization_status(
-    name: str, settings: McpOAuthServerSettings,
-    factory: typing.Callable[[Path], McpOAuthService] | None, config_root: Path,
-) -> McpAuthorizationStatus:
-    """仅对适用服务读取本地凭据，不发起网络请求或覆盖连接状态。"""
-    if not settings.applicable:
-        return settings.authorization
-    if factory is None:
-        raise AppError("MCP OAuth service factory is not configured")
-    view = await factory(config_root).view(settings.target(name))
-    return authorization_from_credentials(view, settings.authorization)
 
 
 def _server_transport(config: dict[str, typing.Any]) -> str:
@@ -268,9 +248,7 @@ async def run_mcp_registry_command(
         if isinstance(command, McpListCommand):
             servers = registry.list()
             credentials = {
-                name: await _authorization_status(
-                    name, McpOAuthServerSettings.model_validate(config), oauth_factory, config_path.parent,
-                )
+                name: McpOAuthServerSettings.model_validate(config).authorization
                 for name, config in servers
             }
             if command.output_format == "json":
@@ -293,9 +271,7 @@ async def run_mcp_registry_command(
 
         if isinstance(command, McpGetCommand):
             raw = registry.get(command.name)
-            status = await _authorization_status(
-                command.name, McpOAuthServerSettings.model_validate(raw), oauth_factory, config_path.parent,
-            )
+            status = McpOAuthServerSettings.model_validate(raw).authorization
             config = _public_server_config(raw)
             value = {"name": command.name, "config": config, "authorization": asdict(status)}
 
@@ -317,13 +293,12 @@ async def run_mcp_registry_command(
             service = oauth_factory(config_path.parent)
             if isinstance(command, McpLoginCommand):
                 request = settings.login_request(command.name, scopes=command.scopes, timeout_sec=command.timeout_sec)
-                callback_input = HiddenOAuthCallbackInput(sys.stdin, stream) if command.manual else None
-                await service.login(request, _OAuthPresenter(stream), callback_input=callback_input)
+                if command.manual:
+                    raise AppError("内核仅支持浏览器回调，未启动手动登录")
+                await service.login(request, _OAuthPresenter(stream))
                 stream.write(f"Successfully logged in to MCP server '{command.name}'.\n")
             else:
-                result = await service.logout(settings.target(command.name))
-                verb = "Removed" if result.removed else "No"
-                stream.write(f"{verb} local OAuth credentials for MCP server '{command.name}'. Remote authorization was not revoked.\n")
+                raise AppError("当前内核未提供 MCP 注销接口，请在服务端撤销授权。未修改凭据。")
             return 0
 
         if isinstance(command, McpAddCommand):
@@ -342,7 +317,7 @@ async def run_mcp_registry_command(
             stream.write(f"{action} MCP server '{command.name}'.\n")
             return 0
 
-    except (McpOAuthError, McpOAuthStorageError) as error:
+    except McpOAuthError as error:
         raise AppError(str(error)) from None
     except (OSError, TypeError, ValueError) as error:
         raise AppError(str(error)) from error

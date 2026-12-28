@@ -12,7 +12,7 @@ from agent.domain.tool_policy import ToolFilterMode
 from agent.harness.mcp.owner import McpRuntimeOwner
 from agent.ports import (
     BeforeToolSession,
-    McpRuntimeFactory,
+    McpConfigReader,
     McpSessionPort,
     ToolRegistryPort,
     ToolRuntimeBuilder,
@@ -31,11 +31,6 @@ CleanupWaiter: typing.TypeAlias = Callable[
     [Awaitable[CleanupResult]],
     Awaitable[CleanupResult],
 ]
-
-
-def _unconfigured_mcp_runtime() -> typing.NoReturn:
-    """拒绝在组合根未提供 MCP 能力时隐式创建实现。"""
-    raise RuntimeError("MCP runtime factory is required")
 
 
 def _normalize_tool_profile(value: str) -> ToolFilterMode:
@@ -60,7 +55,7 @@ class ExecutionResources:
         *,
         tool_runtime_builder: ToolRuntimeBuilder,
         client_registry_factory: RegistryFactory,
-        external_runtime_factory: McpRuntimeFactory | None,
+        mcp_config: McpConfigReader | None = None,
         await_cleanup: CleanupWaiter,
     ) -> None:
         """绑定资源工厂，但延迟创建依赖完整应用图的本地工具注册表。"""
@@ -71,13 +66,7 @@ class ExecutionResources:
         if not callable(await_cleanup):
             raise TypeError("cleanup waiter is required")
 
-        self.external_mcp = McpRuntimeOwner(
-            runtime_factory=(
-                external_runtime_factory
-                if external_runtime_factory is not None
-                else _unconfigured_mcp_runtime
-            ),
-        )
+        self.external_mcp = McpRuntimeOwner(mcp_config)
         self._client_registry_factory = client_registry_factory
         self._client_registry: ToolRegistryPort | None = None
         self._service_linked = False
@@ -88,7 +77,6 @@ class ExecutionResources:
         self._tool_runtime: ToolRuntimePort = tool_runtime_builder(
             ToolRuntimeSources(
                 client_registry=self.client_registry,
-                external_tools=self.external_mcp.use_tools,
                 service_linked=self.is_service_linked,
             )
         )
@@ -197,9 +185,9 @@ class ExecutionResources:
         return await self._await_cleanup(awaitable)
 
     async def close(self) -> None:
-        """关闭外部 MCP，并清除非持久服务链接状态。"""
+        """清除菜单状态，并清除非持久服务链接状态。"""
         self.unlink_service()
-        await self.external_mcp.close()
+        self.external_mcp.reset()
 
 
 if __name__ == '__main__':

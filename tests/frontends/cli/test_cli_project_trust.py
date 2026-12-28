@@ -25,7 +25,6 @@ from agent.ports.presentation import ApplicationView
 from agent.ports import ProtocolCommandClient
 from infrastructure.services.runtime_setup import resolve_service_runtime
 from agent.harness.hooks.registry import HookRegistry
-from frontends.tui.adapters.hooks import TuiHookStatusAdapter
 from frontends.tui.core.runtime import TuiRuntime
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.config.layers import PROJECT_CONFIG_DIR
@@ -567,18 +566,6 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
     monkeypatch.setattr(bootstrap, "run_selected_command", AsyncMock())
     monkeypatch.setattr(bootstrap, "finalize_application", AsyncMock())
 
-    async def external_mcp_startup() -> None:
-        return None
-
-    def schedule_external_mcp(_controller):
-        events.append("external_mcp")
-        return external_mcp_startup()
-
-    monkeypatch.setattr(
-        bootstrap,
-        "start_tui_external_mcp",
-        schedule_external_mcp,
-    )
 
     from frontends.tui.session import state as tui_state
 
@@ -608,12 +595,8 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
         application_host_factory=build_controller,
     )
 
+    assert "hooks" in events and "hook_status" not in controller_arguments
     assert events[:3] == ["preload", "warning", "open"]
-    assert events.index("hooks") < events.index("external_mcp")
-    assert isinstance(
-        controller_arguments["hook_status"],
-        TuiHookStatusAdapter,
-    )
     assert controller_arguments["runtime_services"] is runtime_services
 
 
@@ -657,11 +640,6 @@ async def test_tui_review_reveals_main_canvas_before_mcp_startup(
         AsyncMock(),
     )
 
-    async def start_external_mcp(_controller) -> None:
-        assert browser_closed.is_set()
-        events.append("external_mcp")
-
-    monkeypatch.setattr(bootstrap, "start_tui_external_mcp", start_external_mcp)
 
     from frontends.tui.features import hooks as tui_hooks
 
@@ -714,7 +692,6 @@ async def test_tui_review_reveals_main_canvas_before_mcp_startup(
         "review",
         "static_intro",
         "browser",
-        "external_mcp",
     ]
 
 

@@ -50,7 +50,6 @@ async def test_js_computer_preserves_image_metadata_and_reset_scope(tmp_path: Pa
         requests = [call.args[0] for call in harness.interaction.present_approval.await_args_list]
         assert all(request.presentation.context.kind == "computer" for request in requests)
         assert len({request.key.call_id for request in requests}) == 2
-        assert [call.args[0].name for call in harness.hooks.run_invocation.await_args_list] == ["js_repl", "computer", "computer"]
 
         reset = await harness.execute("await host.tool('computer', {action:'reset'}); console.log(observed.data.observation);", "call_reset")
         assert reset.result.ok and reset.result.fields["data"]["output"] == "observation"

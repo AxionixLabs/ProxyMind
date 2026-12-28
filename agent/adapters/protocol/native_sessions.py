@@ -13,6 +13,7 @@ from dataclasses import (
 from pathlib import Path
 
 from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_extensions import with_mcp_environment
 from agent.domain.transcripts import TranscriptReplay
 from agent.ports.conversation import ConversationHistoryPort
 from agent.ports.session_deletion import (
@@ -136,6 +137,10 @@ class NativeSessions:
         with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
             config = self.runtime.configure(cwd, preferences() if preferences else {}, store, operation="fork")
             params: dict[str, ThawedJsonValue] = {"cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never"}
+            extensions = self.runtime.extensions(cwd)
+            if extensions:
+                params["config"] = extensions
+                config = with_mcp_environment(config, extensions)
             if before:
                 params["beforeTurnId"] = self._boundary(store, tid, before)
             try:

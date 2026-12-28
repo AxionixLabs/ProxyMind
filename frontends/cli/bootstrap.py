@@ -19,7 +19,6 @@ from agent.domain.tool_policy import ToolFilterMode
 from agent.ports import (
     FrontendActivityPort,
     HookRegistryPort,
-    HookStatusPort,
     ProcessLifecyclePort,
     ProcessResourcePort,
 )
@@ -117,22 +116,6 @@ def _terminal_upgrade_progress(
     return TerminalDownloadProgress(animation, design)
 
 
-class _ExternalMcpState(typing.Protocol):
-    """描述启动观测所需的外部 MCP 状态。"""
-
-    group: object | None
-
-
-class _ExternalMcpRuntime(typing.Protocol):
-    """描述 CLI 管理外部 MCP 所需的生命周期。"""
-
-    current: _ExternalMcpState | None
-
-    async def start(self, *, defer_activity_stop: bool = False) -> None:
-        """启动外部 MCP 会话。"""
-        ...
-
-
 class _ServiceRuntimeBinding(typing.Protocol):
     """描述 CLI 绑定本地服务运行时所需的能力。"""
 
@@ -159,7 +142,6 @@ class CliApplicationHost(CliCommandHost, LocalSessionHost, typing.Protocol):
 class _CliExecutionResources(typing.Protocol):
     """描述 CLI 启动和观测工具执行资源所需的能力。"""
 
-    external_mcp: _ExternalMcpRuntime
 
     def is_service_linked(self) -> bool:
         """返回本地服务是否已经链接到工具会话。"""
@@ -184,7 +166,6 @@ class CliApplicationHostFactory(typing.Protocol):
         animation: AsyncAnimManager | None = None,
         animation_enabled: bool = True,
         hook_startup_warnings: tuple[str, ...] = (),
-        hook_status: HookStatusPort | None = None,
         configuration_service: ConfigServiceRuntime | None = None,
         agent_settings: AgentSettings | None = None,
         feature_settings: FeatureSettings | None = None,
@@ -517,7 +498,16 @@ async def _run_application(
             )
         )
 
-        agent_settings = AgentSettings.from_config(config_resolution.config)
+        config = config_resolution.config
+        route = config.get("model", {}).get("primary", {}).get("route")
+        extension_warnings = ()
+        if route in ("chat_completions", "messages") and any(
+            server.get("enabled", True) for server in config.get("mcp_servers", {}).values()
+        ):
+            extension_warnings = (
+                f"当前内核在 {route} 路由下无法向模型提供 MCP 命名空间工具。请使用支持命名空间的 responses 路由。",
+            )
+        agent_settings = AgentSettings.from_config(config)
         feature_settings = FeatureSettings.from_config(config_resolution.config)
 
         hook_startup_warnings = (
@@ -563,6 +553,7 @@ async def _run_application(
             application_host_factory=application_host_factory,
             startup_warnings=(
                 *config_resolution.startup_warnings,
+                *extension_warnings,
                 *(
                     config_resolution.project_trust_warnings
                     if isinstance(command, ExecCommand)
@@ -611,18 +602,9 @@ async def _run_controller(
     ),
 ) -> int:
     """创建 Controller 并运行用户命令。"""
-    hook_status = None
     configuration_service: ConfigServiceRuntime | None = None
 
     try:
-        if output_mode == "tui":
-            from frontends.tui.adapters.hooks import TuiHookStatusAdapter
-            from frontends.tui.core.runtime import require_tui_runtime
-
-            hook_status = TuiHookStatusAdapter(
-                require_tui_runtime(frontend.runtime)
-            )
-
         server = ServerManage(
             lambda: runtime_spec.launch_command,
             env=process_env(),
@@ -645,7 +627,6 @@ async def _run_controller(
             permissions=permissions,
             hook_registry=hook_registry,
             hook_startup_warnings=hook_startup_warnings,
-            hook_status=hook_status,
             application_layout=application_layout,
             configuration_service=configuration_service,
             runtime_services=runtime_services,
@@ -722,20 +703,9 @@ async def _run_controller(
         startup_tasks = (preference_task,)
 
         try:
-            if output_mode == "tui" and not interactive_tui:
-                await start_tui_external_mcp(controller)
-            elif output_mode != "tui":
-                await controller.execution.external_mcp.start()
-
             await preference_task
-            external_runtime = controller.execution.external_mcp.current
-
             observe(
                 "startup.ready",
-                external_mcp=bool(
-                    external_runtime is not None
-                    and external_runtime.started
-                ),
                 tool_service_linked=controller.execution.is_service_linked(),
             )
 
@@ -770,18 +740,8 @@ async def _run_controller(
                             controller,
                             catalog=startup_hooks,
                         )
-                        runtime.start_background_task(
-                            start_tui_external_mcp(controller),
-                            name="tui external mcp startup",
-                        )
-
                     if runtime.startup_gate_active:
                         await runtime.finish_startup_gate()
-                    if startup_hooks is None:
-                        runtime.start_background_task(
-                            start_tui_external_mcp(controller),
-                            name="tui external mcp startup",
-                        )
                     await asyncio.sleep(0)
 
                 if tool_service_profile is not None:
@@ -837,33 +797,6 @@ async def _run_controller(
             )
         finally:
             report.close()
-
-
-async def start_tui_external_mcp(controller: CliApplicationHost) -> None:
-    """启动 TUI 外部 MCP 并提交最终状态。"""
-    from frontends.tui.features.mcp import (
-        finish_mcp_activity,
-        render_external_mcp_start_status
-    )
-
-    try:
-        await controller.execution.external_mcp.start(
-            defer_activity_stop=True,
-        )
-    except asyncio.CancelledError:
-        await controller.lifecycle.await_cleanup(
-            finish_mcp_activity(controller, "start")
-        )
-        raise
-    except Exception as error:
-        await controller.lifecycle.await_cleanup(
-            finish_mcp_activity(controller, "start")
-        )
-        render_external_mcp_start_status(controller, error=error)
-        return None
-
-    await finish_mcp_activity(controller, "start")
-    render_external_mcp_start_status(controller)
 
 
 async def start_tui_service_runtime(

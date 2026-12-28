@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-"""在独立配置与系统凭据命名空间，从真实终端调用源码 CLI 和 TUI。"""
+"""在独立配置与内核目录，从真实终端调用源码 CLI 和 TUI。"""
 
 import argparse
 import json
@@ -38,7 +38,7 @@ def setup(directory: Path, source: Path, server: str) -> None:
     ConfigStore(directory / "config" / "config.toml").update({(key,): value for key, value in config.items()})
     (directory / "workspace").mkdir()
     (directory / "state" / "reports").mkdir(parents=True)
-    print("Isolated source acceptance configuration created; no credentials copied.")
+    print("Created test configuration. Protect it as carefully as the source configuration.")
 
 
 def main() -> None:
@@ -63,7 +63,7 @@ def main() -> None:
     environment = {
         **os.environ, published.CONFIG_HOME_ENV: str(directory / "config"),
         published.STATE_HOME_ENV: str(directory / "state"), published.DISABLE_UPDATE_ENV: "1",
-        "PYTHONUTF8": "1", "PYTHONPATH": "",
+        "EIDOS_HOME": str(directory / "kernel"), "PYTHONUTF8": "1", "PYTHONPATH": "",
     }
     arguments = [] if args.action == "tui" else ["mcp", args.action]
     if args.action not in ("list", "tui"):

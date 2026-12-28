@@ -13,6 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from agent.adapters.protocol.native_extensions import (
+    hook_config,
+    mcp_config,
+)
 from agent.application.config.settings import (
     AgentSettings,
     FeatureSettings,
@@ -30,6 +34,8 @@ if typing.TYPE_CHECKING:
         AsyncAgentRuntimeClient,
         ReceiptStore,
     )
+    from agent.domain.hooks import HookDefinitionConfig
+    from agent.ports.mcp_runtime import McpRuntime
     from agent.protocol.json_value import ThawedJsonValue
 
 
@@ -43,11 +49,27 @@ class NativeRuntime:
     bundled_skills: Path | None = None
     skill_settings: typing.Callable[[], ThawedJsonValue] | None = None
 
+    extension_settings: typing.Callable[[str], tuple[tuple[HookDefinitionConfig, ...], ThawedJsonValue]] | None = None
+    mcp_menu: typing.Callable[[], McpRuntime | None] | None = None
+
+    def extensions(self, cwd: str, *, include_mcp: bool = True) -> dict[str, ThawedJsonValue]:
+        """为一次新建、恢复或分支冻结扩展声明。"""
+        if self.extension_settings is None:
+            return {}
+        approved, servers = self.extension_settings(cwd)
+        menu = self.mcp_menu() if self.mcp_menu and include_mcp else None
+        return {
+            **hook_config(approved),
+            **mcp_config(servers if include_mcp else None, menu.selections(servers) if menu else {}),
+        }
+
     @classmethod
     def discover(
         cls, root: Path, state: Path, *,
         active_preferences: typing.Callable[[], typing.Mapping[str, ThawedJsonValue]] | None = None,
         skill_settings: typing.Callable[[], ThawedJsonValue] | None = None,
+        extension_settings: typing.Callable[[str], tuple[tuple[HookDefinitionConfig, ...], ThawedJsonValue]] | None = None,
+        mcp_menu: typing.Callable[[], McpRuntime | None] | None = None,
     ) -> NativeRuntime:
         """优先使用显式路径，其次使用安装包内核和开发环境程序。"""
         platform = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
@@ -60,7 +82,10 @@ class NativeRuntime:
         if not configured and not bundled.is_file():
             binary = Path(shutil.which(name) or bundled)
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
-        return cls(binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled", skill_settings)
+        return cls(
+            binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
+            skill_settings, extension_settings, mcp_menu,
+        )
 
     async def _register_skills(self, client: AsyncAgentRuntimeClient) -> None:
         """为当前内核进程登记产品随附的技能目录。"""

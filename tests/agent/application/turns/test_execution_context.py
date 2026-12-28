@@ -9,11 +9,7 @@ from agent.application.turns.context import (
     ToolInvocation,
     TurnContext,
 )
-from agent.application.hooks.context import HookExecutionContext
-from agent.domain.policies import (
-    PermissionSettings,
-    preset_permissions,
-)
+from agent.domain.policies import preset_permissions
 
 
 def test_root_agent_and_turn_context_share_session_identity() -> None:
@@ -181,58 +177,6 @@ def test_child_agent_rejects_reserved_root_type() -> None:
             "root_task",
             agent_id="agent_child",
         )
-
-
-def test_child_hook_context_distinguishes_current_and_root_sessions() -> None:
-    child = AgentContext.root("sid_root").child(
-        "explore",
-        "inspect",
-        agent_id="agent_child",
-    )
-    turn = TurnContext.create(
-        agent=child,
-        cid="cid_child",
-        sid="sid_child",
-        source="subagent",
-        pref_config={},
-        cwd=".",
-        permissions=preset_permissions("auto"),
-        transcript_path="D:/logs/subagent.log",
-    )
-
-    context = HookExecutionContext.from_turn(turn)
-
-    assert context.session_id == "sid_child"
-    assert context.root_session_id == "sid_root"
-    payload = context.payload("PreToolUse", {
-        "tool_name": "Bash",
-        "tool_use_id": "call_test",
-        "tool_input": {"command": "rg TODO"},
-    })
-    assert payload["session_id"] == "sid_child"
-    assert payload["agent_id"] == "agent_child"
-    assert payload["agent_type"] == "explore"
-    assert payload["transcript_path"] == "D:/logs/subagent.log"
-    assert "root_session_id" not in payload
-
-
-def test_never_approval_uses_bypass_permission_mode_in_sandbox() -> None:
-    turn = TurnContext.create(
-        agent=AgentContext.root("sid_test"),
-        cid="cid_test",
-        sid="sid_test",
-        source="test",
-        pref_config={},
-        cwd=".",
-        permissions=PermissionSettings("workspace-write", "never"),
-    )
-
-    payload = HookExecutionContext.from_turn(turn).payload(
-        "UserPromptSubmit",
-        {"prompt": "inspect"},
-    )
-
-    assert payload["permission_mode"] == "bypassPermissions"
 
 
 def test_tool_invocation_replaces_arguments_without_losing_context() -> None:

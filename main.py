@@ -17,6 +17,8 @@ from agent.application.config.settings import (
     AgentSettings,
     FeatureSettings,
 )
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_login import NativeMcpLogin
 from agent.application.mcp.oauth import McpOAuthService
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.observation import TurnObservationCallbacks
@@ -30,19 +32,15 @@ from agent.harness.execution.compaction import compact_conversation
 from agent.harness.sessions.desktop import DesktopRuntime
 from agent.harness.execution.root_runner import run_root_turn
 from agent.harness.hooks.registry import HookRegistry
-from agent.harness.hooks.async_tasks import HookAsyncTaskOwner
 from agent.harness.process_lifecycle import ProcessLifecycle
 from agent.harness.workspace_runtime import WorkspaceRuntimeOwner
 from agent.ports import FrontendPort
 from agent.ports import (
     HookRegistryPort,
-    HookStatusPort,
 )
 from agent.protocol import ReviewIntent
 from agent.protocol.json_value import ThawedJsonValue
 from agent.ports import (
-    McpRuntime,
-    McpRuntimeContext,
     InteractiveProcessCapability,
     ProcessCapability,
     ToolRuntimePort,
@@ -67,21 +65,16 @@ from infrastructure.config.paths import ApplicationLayout
 from infrastructure.config.paths import resolve_application_layout
 from infrastructure.config.preferences import Preferences
 from infrastructure.config.runtime_paths import (
-    application_config_path,
     effect_journal_db_path,
     runtimes_dir,
     state_home,
 )
 from infrastructure.config.session import ConfigSession
-from infrastructure.mcp.external_runtime import ExternalMcpRuntime
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
-from infrastructure.mcp.oauth_adapter import McpOAuthAdapter
-from infrastructure.mcp.oauth_credentials import SystemMcpCredentialStore
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
 from infrastructure.mcp.tool_runtime import CompositeToolRuntime
 from infrastructure.platform.animation import AsyncAnimManager
 from infrastructure.platform.browser import open_browser_url
-from infrastructure.platform.hook_command import HookCommandExecutor
 from infrastructure.platform.images import FileImageReader
 from infrastructure.platform.process_sessions import ProcessSessionManager
 from infrastructure.platform.pty import LocalInteractiveProcessCapability
@@ -202,7 +195,6 @@ def create_application_host(
     animation: AsyncAnimManager | None = None,
     animation_enabled: bool = True,
     hook_startup_warnings: tuple[str, ...] = (),
-    hook_status: HookStatusPort | None = None,
     agent_settings: AgentSettings | None = None,
     feature_settings: FeatureSettings | None = None,
 ) -> ApplicationHost:
@@ -248,7 +240,6 @@ def create_application_host(
         attachment_state=Attach(),
         turn_completion_presenter=emit_worked_footer,
         hook_startup_warnings=hook_startup_warnings,
-        hook_status=hook_status,
         agent_settings=agent_settings,
         feature_settings=feature_settings,
     )
@@ -256,30 +247,15 @@ def create_application_host(
 
 def create_hook_registry(*, bypass_hook_trust: bool = False) -> HookRegistry:
     """在进程组合根创建绑定本机资源的 Hook registry。"""
-    command_runner = HookCommandExecutor()
-    return HookRegistry(
-        command_runner=command_runner,
-        async_task_owner=HookAsyncTaskOwner(),
-        context_spiller=command_runner,
-        cleanup_session=command_runner.cleanup_session,
-        close=command_runner.close,
-        bypass_hook_trust=bypass_hook_trust,
-    )
+    return HookRegistry(bypass_hook_trust=bypass_hook_trust)
 
 
 def create_mcp_oauth_service(config_root: Path) -> McpOAuthService:
-    """为独立 CLI 登录和状态命令组合唯一凭据存储及短期授权适配器。"""
-    return McpOAuthService(
-        SystemMcpCredentialStore(config_root=config_root, state_root=state_home()),
-        McpOAuthAdapter(open_browser=open_browser_url),
+    """将登录请求交给与执行阶段共用状态目录的内核。"""
+    return NativeMcpLogin(
+        NativeRuntime.discover(Path(__file__).resolve().parent, state_home()),
+        config_root, open_browser_url,
     )
-
-
-def create_mcp_runtime(context: McpRuntimeContext) -> McpRuntime:
-    """在进程组合根创建绑定显式依赖的 MCP 运行时。"""
-    return ExternalMcpRuntime(context, credential_store=SystemMcpCredentialStore(
-        config_root=application_config_path().parent, state_root=state_home(),
-    ))
 
 
 def create_tool_runtime(sources: ToolRuntimeSources) -> ToolRuntimePort:
@@ -418,7 +394,6 @@ if __name__ == "__main__":
         create_client_tool_registry=build_client_tool_registry,
         create_tool_runtime=create_tool_runtime,
         tool_execution=McpToolExecutionAdapter(),
-        create_mcp_runtime=create_mcp_runtime,
         create_workspace_runtime=create_workspace_runtime,
         interactive_process_capability=LocalInteractiveProcessCapability(),
     )

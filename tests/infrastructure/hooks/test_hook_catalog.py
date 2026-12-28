@@ -17,9 +17,9 @@ from infrastructure.hooks.discovery import (
     resolve_hook_definitions,
     resolve_hook_file_source,
 )
-from infrastructure.platform.hook_command import HookCommandOutput
 from agent.domain.hooks import HOOK_EVENT_NAMES
-from agent.application.hooks.context import HookExecutionContext
+
+
 def _hook(command, *, matcher=None):
     config = {
         "hooks": [{"type": "command", "command": command}],
@@ -27,11 +27,6 @@ def _hook(command, *, matcher=None):
     if matcher is not None:
         config["matcher"] = matcher
     return config
-
-
-class _NoopRunner:
-    async def execute(self, _definition, _payload):
-        return HookCommandOutput(data={})
 
 
 def _definitions(source_path: Path):
@@ -59,7 +54,7 @@ def _definitions(source_path: Path):
 def _controller(tmp_path: Path, config_session) -> HookManager:
     return HookManager(
         config_session,
-        HookRegistry(command_runner=_NoopRunner()),
+        HookRegistry(),
         workspace=lambda: tmp_path,
     )
 
@@ -299,10 +294,12 @@ def test_controller_preserves_disabled_state_when_retrusting_modified_hook(
 ) -> None:
     controller, store = _user_controller(tmp_path)
     original = controller.inspect().hooks[0]
+    assert not controller.approved(tmp_path)
     controller.trust(
         original.key,
         expected_content_hash=original.content_hash,
     )
+    assert len(controller.approved(tmp_path)) == 1
     disabled = controller.set_enabled(
         original.key,
         expected_content_hash=original.content_hash,
@@ -312,6 +309,7 @@ def test_controller_preserves_disabled_state_when_retrusting_modified_hook(
     assert disabled.trust_state == "trusted"
     assert not disabled.enabled
     assert not disabled.active
+    assert not controller.approved(tmp_path)
 
     store.update({
         ("hooks", "PreToolUse"): [_hook("changed-user")],
@@ -329,6 +327,7 @@ def test_controller_preserves_disabled_state_when_retrusting_modified_hook(
     assert retrusted.trust_state == "trusted"
     assert not retrusted.enabled
     assert not retrusted.active
+    assert not controller.approved(tmp_path)
 
 
 def test_controller_rejects_managed_hook_state_changes(tmp_path) -> None:
@@ -380,10 +379,10 @@ def test_trusted_project_layer_does_not_bypass_hook_content_trust(
     })
 
     resolution = ConfigSession(store, workspace=project_root).resolve()
-    status = HookRegistry(command_runner=_NoopRunner()).build(
+    status = HookRegistry().inspect(
         resolution.hooks,
         hook_states=resolution.hook_states,
-    ).status()
+    workspace=tmp_path)
 
     assert status.installed_count == 1
     assert status.active_count == 0
@@ -400,12 +399,11 @@ def test_exec_hook_trust_bypass_runs_enabled_untrusted_hooks(tmp_path) -> None:
     )[0]
 
     status = HookRegistry(
-        command_runner=_NoopRunner(),
         bypass_hook_trust=True,
-    ).build(
+    ).inspect(
         (definition,),
         hook_states={},
-    ).status()
+    workspace=tmp_path)
 
     assert status.active_count == 1
     assert status.hooks[0].trust_state == "untrusted"
@@ -413,19 +411,18 @@ def test_exec_hook_trust_bypass_runs_enabled_untrusted_hooks(tmp_path) -> None:
     assert status.hooks[0].active
 
     disabled = HookRegistry(
-        command_runner=_NoopRunner(),
         bypass_hook_trust=True,
-    ).build(
+    ).inspect(
         (definition,),
         hook_states={definition.key: {"enabled": False}},
-    ).status()
+    workspace=tmp_path)
 
     assert disabled.active_count == 0
     assert not disabled.hooks[0].enabled
     assert not disabled.hooks[0].active
 
 
-def test_exec_mcp_hook_requires_a_runner_only_when_activated(tmp_path) -> None:
+def test_exec_mcp_hook_catalog_never_requires_a_local_runner(tmp_path) -> None:
     definition = resolve_hook_definitions(
         {"PreToolUse": [{"hooks": [{
             "type": "mcp_tool",
@@ -491,57 +488,3 @@ def test_controller_reuses_root_hook_trust_across_linked_worktree(
     assert store.read_raw()["hooks"]["state"][initial.key] == {
         "trusted_hash": initial.content_hash,
     }
-
-
-def test_controller_builds_isolated_hook_scopes_for_config_snapshots(tmp_path) -> None:
-    source_path = tmp_path / "user.toml"
-    old = resolve_hook_definitions(
-        {"PreToolUse": [_hook("old")]},
-        source_scope="user",
-        source_path=source_path,
-    )
-    new = resolve_hook_definitions(
-        {"PreToolUse": [_hook("new")]},
-        source_scope="user",
-        source_path=source_path,
-    )
-    config_session = SimpleNamespace(resolve=Mock(side_effect=[
-        SimpleNamespace(
-            hooks=old,
-            hook_states={old[0].key: {"trusted_hash": old[0].content_hash}},
-            hook_warnings=(),
-        ),
-        SimpleNamespace(
-            hooks=new,
-            hook_states={new[0].key: {"trusted_hash": new[0].content_hash}},
-            hook_warnings=(),
-        ),
-    ]))
-    controller = _controller(tmp_path, config_session)
-    context = HookExecutionContext(
-        session_id="session",
-        conversation_id="conversation",
-        turn_id="turn",
-        cwd=str(tmp_path),
-        model="model",
-        source="test",
-        sandbox_mode="workspace-write",
-        permission_mode="on-request",
-        agent_id="root",
-        agent_type="root",
-        agent_depth=0,
-    )
-
-    old_scope = controller.hook_scope(context)
-    new_scope = controller.hook_scope(context)
-
-    assert [item.handler.command for item in old_scope.dispatcher.definitions] == [
-        "old",
-    ]
-    assert [item.handler.command for item in new_scope.dispatcher.definitions] == [
-        "new",
-    ]
-    assert [item.handler.command for item in old_scope.dispatcher.definitions] == [
-        "old",
-    ]
-    assert not hasattr(controller, "hooks")

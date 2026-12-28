@@ -9,8 +9,6 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 from pydantic import JsonValue
 
-from infrastructure.mcp.settings import normalize_mcp_servers
-
 
 @pytest.fixture
 def contract(fixtures_root: Path) -> Draft202012Validator:
@@ -116,21 +114,6 @@ def test_busy_result_preserves_ready_connection_and_single_result_scope(contract
     assert validates(contract, "McpControlResult", result)
     result["services"] = [outcome, outcome]
     assert not validates(contract, "McpControlResult", result)
-
-
-def test_normalized_tool_alias_is_not_configuration_identity() -> None:
-    config = {
-        "Docs API": {"command": "fixture"},
-        "Docs/API": {"command": "fixture"},
-        "all": {"command": "fixture", "enabled": False},
-    }
-    normalized = normalize_mcp_servers(config)
-    assert [server["config_key"] for server in normalized] == list(config)
-    assert len({server["name"] for server in normalized}) == 3
-    selected = next(server for server in normalized if server["config_key"] == "Docs/API")
-    after_delete = normalize_mcp_servers({"Docs API": config["Docs API"]})
-    assert all(server["config_key"] != selected["config_key"] for server in after_delete)
-    assert normalize_mcp_servers({"Docs/API": config["Docs/API"]})[0]["name"] != selected["name"]
 
 
 def test_golden_lifecycle_inputs_use_the_named_contract(contract, fixtures_root: Path) -> None:

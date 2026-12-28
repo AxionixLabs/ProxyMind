@@ -62,13 +62,6 @@ from infrastructure.platform.images import FileImageReader
 from agent.application.views import NativeToolResultView, ToolStartView
 from frontends.terminal.traces.native import render_tool_result_entries
 from agent.application.turns.context import AgentContext, ToolInvocation, TurnContext
-from agent.application.hooks.models import (
-    HookVisibleToolResult,
-    ToolCallRunResult,
-)
-from agent.application.hooks.context import HookExecutionContext
-from agent.harness.hooks.scope import HookExecutionScope
-from agent.harness.hooks.tool_lifecycle import ToolCallCoordinator
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
 from infrastructure.mcp.nested_tool_results import nested_tool_output
@@ -1029,14 +1022,12 @@ async def test_js_repl_kernel_exit_waits_for_started_tool_calls(tmp_path: Path) 
 
 
 def _nested_dispatch_meta(session, turn, *names):
-    scope = HookExecutionScope.empty(HookExecutionContext.from_turn(turn))
     runner = ClientToolCallRunner(
         session=session,
         output_control=AsyncMock(),
         presentation=AsyncMock(),
         tools=[{"name": name} for name in names],
         pref_config={},
-        tool_call_coordinator=ToolCallCoordinator(scope),
         tool_execution=McpToolExecutionAdapter(),
         activity=AsyncMock(),
         effect_journal=AsyncMock(),
@@ -1358,17 +1349,6 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
         def record_tool_arguments(self, name, arguments, *, call_id=None):
             events.append(("arguments", name))
 
-    async def run_allowed(invocation, operation):
-        operation_result = await operation(invocation)
-        return ToolCallRunResult(
-            allowed=True,
-            value=operation_result.value,
-            visible_result=HookVisibleToolResult(
-                ok=operation_result.snapshot.ok,
-                text=operation_result.snapshot.text,
-                fields=operation_result.snapshot.fields,
-            ),
-        )
 
     coding = create_workspace_coding(root=tmp_path, application_layout=None)
     javascript = create_javascript_provider(
@@ -1415,9 +1395,6 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
             {"name": "shell_command", "meta": {"client_builtin": True}},
         ],
         pref_config={},
-        tool_call_coordinator=SimpleNamespace(
-            run_invocation=AsyncMock(side_effect=run_allowed),
-        ),
         tool_execution=McpToolExecutionAdapter(),
         activity=SimpleNamespace(
             tool_started=AsyncMock(),

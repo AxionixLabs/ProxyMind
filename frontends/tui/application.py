@@ -10,14 +10,12 @@ from pathlib import Path
 
 from agent.application.agents.views import AgentSnapshot
 from agent.application.config.skills import SkillSpec
-from agent.application.turns.run_result import RunResult
 from agent.domain.policies import PermissionSettings
 from agent.domain.tool_policy import ToolFilterMode
 from agent.ports import (
     AttachmentStatePort,
     BeforeToolSession,
     FrontendActivityPort,
-    McpRuntime,
     McpSessionPort,
     ProcessLifecyclePort,
     RootConversationPort,
@@ -86,12 +84,7 @@ class TuiSettingsPort(typing.Protocol):
 
 
 class ExternalMcpOwnerPort(typing.Protocol):
-    """定义 TUI 的 MCP 观察与控制边界；Harness owner 持有连接并负责最终释放。"""
-
-    @property
-    def current(self) -> McpRuntime | None:
-        """返回当前持有的实例，TUI 不取得其生命周期所有权。"""
-        ...
+    """定义 TUI 的 MCP 观察与控制边界；内核持有连接。"""
 
     @property
     def snapshot(self) -> McpRuntimeSnapshot:
@@ -101,31 +94,8 @@ class ExternalMcpOwnerPort(typing.Protocol):
     async def control(
         self,
         request: McpControlRequest,
-        *,
-        defer_activity_stop: bool = False,
     ) -> McpControlResult:
         """按冻结目标执行控制，并拒绝已失效的实例或工作区身份。"""
-        ...
-
-    async def start(
-        self,
-        *,
-        include_disabled: bool = False,
-        defer_activity_stop: bool = False,
-    ) -> None:
-        """启动或复用当前 MCP 运行时。"""
-        ...
-
-    async def restart(
-        self,
-        *,
-        defer_activity_stop: bool = False,
-    ) -> None:
-        """重启当前 MCP 运行时。"""
-        ...
-
-    async def close(self) -> None:
-        """关闭并释放当前 MCP 运行时。"""
         ...
 
 

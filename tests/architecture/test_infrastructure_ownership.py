@@ -516,13 +516,11 @@ def test_mcp_lifecycle_owner_is_harness_owned() -> None:
     port_source = (
         PROJECT_ROOT / "agent" / "ports" / "mcp_runtime.py"
     ).read_text(encoding="utf-8-sig")
-    runtime_source = (
-        PROJECT_ROOT / "infrastructure" / "mcp" / "external_runtime.py"
-    ).read_text(encoding="utf-8-sig")
-    assert "class McpRuntimeContext" in port_source
-    assert "class McpRuntimeHost" not in port_source
-    assert "self._host" not in runtime_source
-    assert "config_session" not in runtime_source
+    assert "class McpRuntimeContext" not in port_source
+    assert "def selections(" in port_source and "def observe(" in port_source
+    assert "use_tools" not in port_source and "call_hook_tool" not in port_source
+    adapter = (PROJECT_ROOT / "agent/adapters/protocol/native_extensions.py").read_text(encoding="utf-8")
+    assert "mcpServerStatus/list" in adapter and "mcp_servers" in adapter
 
 
 def test_tool_service_lifecycle_adapter_is_owned_by_infrastructure() -> None:
@@ -619,44 +617,28 @@ def test_service_runtime_setup_is_infrastructure_owned() -> None:
 
 
 def test_external_mcp_infrastructure_has_responsibility_modules() -> None:
-    """确保 MCP 配置、SDK 会话和连接生命周期归属基础设施。"""
+    """确保基础设施只持有本地产品会话及交互适配，外接服务由内核执行。"""
     target_root = PROJECT_ROOT / "infrastructure" / "mcp"
     assert {
         path.name
         for path in target_root.glob("*.py")
     } == {
         "__init__.py",
-        "approval.py",
-        "approval_policy.py",
         "composite_session.py",
-        "elicitation_channel.py",
         "elicitation_schema.py",
         "errors.py",
-        "external_group.py",
-        "external_runtime.py",
         "external_status.py",
-        "catalog_cache.py",
-        "hook_runner.py",
-        "initialize_retry.py",
         "local_session.py",
         "local_tool_factory.py",
         "local_tool_registry.py",
         "nested_tool_results.py",
-        "oauth_adapter.py",
-        "oauth_callback.py",
-        "oauth_credentials.py",
-        "oauth_runtime.py",
         "registry.py",
         "settings.py",
-        "stdio_diagnostics.py",
-        "stdio_transport.py",
         "tool_catalog.py",
-        "tool_discovery.py",
         "tool_execution.py",
         "tool_invocation.py",
         "tool_results.py",
         "tool_runtime.py",
-        "transport.py",
         "values.py",
     }
 
@@ -713,9 +695,7 @@ def test_mcp_oauth_contracts_do_not_depend_on_storage_or_sdk() -> None:
     boundaries = {
         "agent/domain/mcp_oauth.py": {"infrastructure", "frontends", "keyring", "mcp", "pydantic"},
         "agent/domain/mcp_authorization.py": {"infrastructure", "frontends", "keyring", "mcp", "pydantic"},
-        "agent/ports/mcp_credentials.py": {"infrastructure", "frontends", "keyring", "mcp"},
         "agent/ports/mcp_oauth.py": {"infrastructure", "frontends", "keyring", "mcp", "prompt_toolkit"},
-        "infrastructure/platform/credential_vault.py": {"infrastructure.mcp", "agent.harness"},
     }
     violations: list[str] = []
     for filename, forbidden in boundaries.items():
@@ -890,7 +870,7 @@ def test_process_encoding_has_one_platform_owner() -> None:
 
 
 def test_workspace_process_boundaries_have_no_legacy_sources() -> None:
-    """确保进程树、工作区命令和 Git 差异由平台基础设施持有。"""
+    """确保进程树、工作区命令和 Git 差异由内核持有。"""
     legacy_paths = (
         PROJECT_ROOT / LEGACY_APP / "runtime" / "processes.py",
         PROJECT_ROOT / LEGACY_APP / "native_coding" / "workspace_command.py",
@@ -1092,7 +1072,7 @@ def test_process_execution_substrate_has_platform_ownership() -> None:
     assert "ProcessSessionManager(" in composition_source
 
 
-def test_hook_output_spill_has_platform_ownership() -> None:
+def test_hook_output_spill_is_not_host_owned() -> None:
     """确保 Hook 大输出的临时文件生命周期由平台基础设施持有。"""
     legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "output_spill.py"
     assert not legacy_path.is_file(), "legacy Hook output spill source still exists"
@@ -1117,29 +1097,7 @@ def test_hook_output_spill_has_platform_ownership() -> None:
         "legacy Hook output spill imports remain:\n" + "\n".join(violations)
     )
 
-    platform_path = PROJECT_ROOT / "infrastructure" / "platform" / "hook_output_spill.py"
-    tree = ast.parse(
-        platform_path.read_text(encoding="utf-8-sig"),
-        filename=str(platform_path),
-    )
-    forbidden = {"agent", LEGACY_APP, LEGACY_CORE, "observability"}
-    platform_violations: list[str] = []
-    for node in ast.walk(tree):
-        modules: tuple[str, ...] = ()
-        if isinstance(node, ast.Import):
-            modules = tuple(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            modules = (node.module or "",)
-        for module in modules:
-            if module.partition(".")[0] in forbidden:
-                platform_violations.append(
-                    f"{platform_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                )
-
-    assert not platform_violations, (
-        "Hook output spill platform adapter crosses its boundary:\n"
-        + "\n".join(platform_violations)
-    )
+    assert not (PROJECT_ROOT / "infrastructure/platform/hook_output_spill.py").exists()
 
 
 def test_javascript_sidecar_has_explicit_adapter_ownership() -> None:

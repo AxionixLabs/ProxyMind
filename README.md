@@ -168,10 +168,10 @@ enabled_tools = ["browser_navigate", "browser_snapshot", "browser_take_screensho
 disabled_tools = ["browser_take_screenshot"]
 ```
 
-- `command` 用于 stdio，`url` 用于远程 SSE 或 Streamable HTTP；同一服务只能配置一种目标
+- `command` 用于 stdio，`url` 用于 Streamable HTTP。同一服务只能配置一种目标。
 - `enabled_tools` 和 `disabled_tools` 与 Codex 一致，按原始工具名精确匹配，区分大小写并保留空白，不支持 glob；不要添加 `mcp__服务名__` 前缀
 - 未设置 `enabled_tools` 时默认允许全部工具，显式 `[]` 不暴露任何工具；`disabled_tools` 优先于允许列表，空禁用列表不额外排除工具
-- 工具过滤控制客户端暴露和调用范围，服务仍会连接并发现工具；`enabled = false` 关闭整个服务。修改启动期配置后需要重启客户端
+- `enabled = false` 关闭整个服务。外接连接与工具调度由 Eidos 管理，`/mcp` 临时选择从下一轮生效。
 
 查看实时参数使用：
 
@@ -180,11 +180,10 @@ mind help mcp add
 mind mcp list
 ```
 
-支持 OAuth 的远程服务可通过 `mind mcp login <name>` 打开浏览器并保存本地凭据，
-`mind mcp logout <name>` 清除凭据。配置、范围和本地状态说明见
-[CLI OAuth 登录](docs/cli-usage.md#oauth-浏览器登录)。运行时可恢复凭据并自动刷新，
-工具调用继续使用既有审批策略。支持范围和恢复方式见该说明；运行入口与真实服务的验证步骤见
-[OAuth 验收指南](docs/mcp-oauth-acceptance.md)。
+模型调用外接工具需要支持命名空间的 `responses` 路由。当前内核的 `chat_completions` 和 `messages` 路由无法把这些工具提供给模型。
+
+远端登录使用 `mind mcp login <name>`，凭据由 Eidos 管理。当前不支持手动回填回调或通过 CLI 登出。
+参阅 [CLI OAuth 登录](docs/cli-usage.md#oauth-浏览器登录) 和 [OAuth 验收指南](docs/mcp-oauth-acceptance.md)。
 
 需要把客户端自身提供给 Codex 等 MCP host 时使用：
 

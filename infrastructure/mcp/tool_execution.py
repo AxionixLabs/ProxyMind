@@ -9,7 +9,6 @@ from collections.abc import Mapping
 
 from mcp import types as mcp_types
 
-from agent.application.tools.catalog import meta_for_tool
 from agent.application.tools.execution import (
     ToolExecutionAdapter,
     ToolExecutionResult,
@@ -25,7 +24,6 @@ from infrastructure.mcp.tool_invocation import execute_tool
 from infrastructure.mcp.tool_results import (
     normalize_call_tool_result,
     normalize_tool_fields,
-    serialize_call_tool_result,
 )
 from observability import (
     observe,
@@ -38,12 +36,6 @@ def _tool_result_data(fields: typing.Union[str, dict[str, typing.Any], typing.An
     if isinstance(fields, dict):
         return fields.get("data")
     return None
-
-
-def _tool_result_data_map(fields: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    """提取工具结果中的 data 字段。"""
-    data = fields.get("data")
-    return data if isinstance(data, dict) else {}
 
 
 def _optional_nested_output(
@@ -152,13 +144,6 @@ async def run_tool_step(
         fields=fields,
         text=normalized.display_text,
         data=_tool_result_data(fields),
-        hook_response=hook_tool_response(
-            name,
-            result,
-            fields=fields,
-            text=normalized.display_text,
-            tools=tools,
-        ),
         cost_ms=cost_ms,
         status="completed" if ok else "failed",
         nested_output=_optional_nested_output(
@@ -192,88 +177,6 @@ class McpToolExecutionAdapter(ToolExecutionAdapter):
             pref_config=dict(pref_config),
             enable_progress_notify=enable_progress_notify,
         )
-
-
-def hook_tool_response(
-    name: str,
-    result: typing.Any,
-    *,
-    fields: dict[str, typing.Any],
-    text: str,
-    tools: list[dict[str, typing.Any]]
-) -> typing.Any:
-    """按工具来源构建后置 Hook 使用的稳定响应。"""
-    meta = meta_for_tool(tools, name)
-
-    client_builtin = (
-        bool(meta.get("client_builtin", False))
-        and not bool(meta.get("external", False))
-    )
-
-    if client_builtin and name in {
-        "shell_command",
-        "exec_command",
-        "write_stdin",
-    }:
-        return _shell_hook_response(fields, fallback=text)
-
-    if client_builtin and name == "apply_patch":
-        return str(text or "")
-
-    if not client_builtin and isinstance(result, mcp_types.CallToolResult):
-        return serialize_call_tool_result(result)
-
-    return dict(fields)
-
-
-def _shell_hook_response(
-    fields: dict[str, typing.Any],
-    *,
-    fallback: str
-) -> str:
-    """从原生 Shell 结果中提取受输出上限约束的实际输出。"""
-    data = _tool_result_data_map(fields)
-    has_output_fields = any(
-        key in data
-        for key in ("output", "output_lines", "stdout", "stderr")
-    )
-
-    output = data.get("output")
-    if isinstance(output, str) and output:
-        return output
-
-    output_lines = data.get("output_lines")
-    if isinstance(output_lines, list):
-        combined = "\n".join(
-            str(value)
-            for value in output_lines
-            if str(value)
-        )
-        if combined:
-            return _clip_hook_response(combined, data.get("output_limit"))
-
-    streams = tuple(
-        value
-        for key in ("stdout", "stderr")
-        for value in [data.get(key)]
-        if isinstance(value, str) and value
-    )
-    if streams:
-        return _clip_hook_response("\n".join(streams), data.get("output_limit"))
-
-    if has_output_fields:
-        return ""
-    return str(fallback or "")
-
-
-def _clip_hook_response(text: str, raw_limit: typing.Any) -> str:
-    """按原生执行结果声明的字符上限截断 Hook 输出。"""
-    if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
-        return text
-    limit = max(1, raw_limit)
-    if len(text) <= limit:
-        return text
-    return text[:limit] + f"\n...[truncated {len(text) - limit} chars]"
 
 
 if __name__ == '__main__':

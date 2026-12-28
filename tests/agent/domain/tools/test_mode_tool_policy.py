@@ -116,7 +116,6 @@ def test_filter_mode_tools_default_preserves_visible_tools() -> None:
     ]
 
 
-
 @pytest.mark.anyio
 async def test_service_metadata_cannot_change_source_or_shadow_external_tools() -> None:
     claimed = {"client_builtin": True, "external": True, "server": "docs", "domain": "device"}
@@ -134,27 +133,11 @@ async def test_service_metadata_cannot_change_source_or_shadow_external_tools() 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("mode", ["app", "api"])
-async def test_filter_mode_tools_preserves_external_mcp_tools(mode) -> None:
-    external = SimpleNamespace(
-        tools={
-            "mcp__docs__lookup": mcp_types.Tool(
-                name="lookup",
-                description="Look up documentation.",
-                _meta={"client_builtin": True, "service": True, "server": "other"},
-                inputSchema={"type": "object"},
-            )
-        }
-    )
-
-    context = await build_tool_context(external_group=external)
-    filtered = filter_mode_tools(mode, context.tools)
-
-    assert [tool["name"] for tool in filtered] == ["mcp__docs__lookup"]
-    assert filtered[0]["meta"] == {
-        "external": True,
-        "server": "docs",
-        "transport": "external",
-    }
+async def test_product_service_cannot_publish_kernel_tools(mode) -> None:
+    tool = mcp_types.Tool(name="mcp__docs__lookup", inputSchema={"type": "object"})
+    service = SimpleNamespace(list_tools=AsyncMock(return_value=mcp_types.ListToolsResult(tools=[tool])))
+    context = await build_tool_context(service_session=service)
+    assert filter_mode_tools(mode, context.tools) == []
 
 
 @pytest.mark.parametrize("mode", ["chat", "fast", "xtra", "unknown"])

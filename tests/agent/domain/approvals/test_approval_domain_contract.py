@@ -35,7 +35,6 @@ from agent.domain.approvals import (
     is_terminal_decision,
     validate_decision,
     mcp_approval_risk,
-    mcp_requires_approval,
 )
 
 
@@ -288,26 +287,6 @@ def _mcp_descriptor(
         connector_id="github",
         transport="streamable_http",
     )
-
-
-def test_mcp_policy_modes_use_conservative_unknown_annotation_rules() -> None:
-    assert not mcp_requires_approval(_mcp_descriptor(McpApprovalMode.APPROVE))
-    assert mcp_requires_approval(_mcp_descriptor(McpApprovalMode.PROMPT))
-    assert not mcp_requires_approval(_mcp_descriptor(
-        McpApprovalMode.WRITES,
-        read_only=True,
-    ))
-    assert mcp_requires_approval(_mcp_descriptor(McpApprovalMode.WRITES))
-    assert not mcp_requires_approval(_mcp_descriptor(
-        McpApprovalMode.AUTO,
-        read_only=True,
-    ))
-    assert mcp_requires_approval(_mcp_descriptor(McpApprovalMode.AUTO))
-    assert not mcp_requires_approval(_mcp_descriptor(
-        McpApprovalMode.AUTO,
-        destructive=False,
-        open_world=False,
-    ))
 
 
 def test_mcp_risk_and_grant_scope_keep_connector_identity() -> None:

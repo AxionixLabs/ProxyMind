@@ -4,7 +4,6 @@
 
 
 import ast
-from pathlib import Path
 
 from tests.architecture.source_inventory import (
     LEGACY_APP,
@@ -16,104 +15,19 @@ from tests.architecture.source_inventory import (
 )
 
 
-def test_hook_models_have_application_ownership() -> None:
-    """确保 Hook 运行值对象不再由 runtime 目录持有。"""
-    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "models.py"
-    assert not legacy_path.is_file(), "legacy hook model source still exists"
-
-    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.models"}
-    violations: list[str] = []
-    for path in _all_python_sources():
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module in legacy_modules:
-                    violations.append(
-                        f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-
-    assert not violations, (
-        "legacy hook model imports remain:\n" + "\n".join(violations)
-    )
-
-    application_path = PROJECT_ROOT / "agent" / "application" / "hooks" / "models.py"
-    tree = ast.parse(
-        application_path.read_text(encoding="utf-8-sig"),
-        filename=str(application_path),
-    )
-    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
-    application_violations: list[str] = []
-    for node in ast.walk(tree):
-        modules: tuple[str, ...] = ()
-        if isinstance(node, ast.Import):
-            modules = tuple(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            modules = (node.module or "",)
-        for module in modules:
-            if module.partition(".")[0] in forbidden:
-                application_violations.append(
-                    f"{application_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                )
-
-    assert not application_violations, (
-        "hook application models cross their boundary:\n"
-        + "\n".join(application_violations)
-    )
-
-
-def test_hook_protocol_has_application_ownership() -> None:
-    """确保 Hook stdin/stdout schema 不再由 runtime 目录持有。"""
-    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "protocol.py"
-    assert not legacy_path.is_file(), "legacy hook protocol source still exists"
-
-    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.protocol"}
-    violations: list[str] = []
-    for path in _all_python_sources():
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module in legacy_modules:
-                    violations.append(
-                        f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-
-    assert not violations, (
-        "legacy hook protocol imports remain:\n" + "\n".join(violations)
-    )
-
-    application_path = PROJECT_ROOT / "agent" / "application" / "hooks" / "protocol.py"
-    tree = ast.parse(
-        application_path.read_text(encoding="utf-8-sig"),
-        filename=str(application_path),
-    )
-    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
-    application_violations: list[str] = []
-    for node in ast.walk(tree):
-        modules: tuple[str, ...] = ()
-        if isinstance(node, ast.Import):
-            modules = tuple(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            modules = (node.module or "",)
-        for module in modules:
-            if module.partition(".")[0] in forbidden:
-                application_violations.append(
-                    f"{application_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                )
-
-    assert not application_violations, (
-        "hook application protocol crosses its boundary:\n"
-        + "\n".join(application_violations)
-    )
+def test_host_has_no_hook_dispatch_or_shell_execution() -> None:
+    """宿主应用层只定义管理目录，执行和输出语义由内核定义。"""
+    for folder, names in (
+        ("application/hooks", {"catalog", "__init__"}),
+        ("harness/hooks", {"registry", "__init__"}),
+    ):
+        root = PROJECT_ROOT / "agent" / folder
+        assert {path.stem for path in root.glob("*.py")} == names
+        for path in root.glob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            assert "subprocess" not in source
+            assert "async def dispatch" not in source
+            assert "async def execute" not in source
 
 
 def test_hook_catalog_has_application_ownership() -> None:
@@ -167,167 +81,10 @@ def test_hook_catalog_has_application_ownership() -> None:
     assert application_path.is_file(), "application hook catalog source is missing"
 
 
-def test_hook_matching_belongs_to_domain() -> None:
-    """确保 Hook 匹配规则归入 domain 且不反向依赖 application。"""
-    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "matching.py"
-    assert not legacy_path.is_file(), "legacy hook matching source still exists"
-
-    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.matching"}
-    violations: list[str] = []
-    for path in _all_python_sources():
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module in legacy_modules:
-                    violations.append(
-                        f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-
-    assert not violations, (
-        "legacy hook matching imports remain:\n" + "\n".join(violations)
-    )
-
-    domain_path = PROJECT_ROOT / "agent" / "domain" / "hook_matching.py"
-    tree = ast.parse(
-        domain_path.read_text(encoding="utf-8-sig"),
-        filename=str(domain_path),
-    )
-    forbidden = {"agent.application", "infrastructure", LEGACY_APP, LEGACY_CORE}
-    domain_violations: list[str] = []
-    for node in ast.walk(tree):
-        modules: tuple[str, ...] = ()
-        if isinstance(node, ast.Import):
-            modules = tuple(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            modules = (node.module or "",)
-        for module in modules:
-            if module == "agent.application" or module.startswith("agent.application."):
-                domain_violations.append(
-                    f"{domain_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                )
-            elif module.partition(".")[0] in {"infrastructure", LEGACY_APP, LEGACY_CORE}:
-                domain_violations.append(
-                    f"{domain_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                )
-
-    assert not domain_violations, (
-        "hook domain matching crosses its boundary:\n"
-        + "\n".join(domain_violations)
-    )
-    assert domain_path.is_file(), "domain hook matching source is missing"
-
-
-def test_hook_output_and_events_have_application_ownership() -> None:
-    """确保 Hook 输出归一化和事件目录不再由 runtime 持有。"""
-    legacy_modules = {
-        f"{LEGACY_APP}.runtime.hooks.effects",
-        f"{LEGACY_APP}.runtime.hooks.events",
-    }
-    for legacy_name in legacy_modules:
-        legacy_path = PROJECT_ROOT / Path(*legacy_name.split("."))
-        assert not legacy_path.with_suffix(".py").is_file(), (
-            f"legacy Hook module still exists: {legacy_name}"
-        )
-
-    violations: list[str] = []
-    for path in _all_python_sources():
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module in legacy_modules:
-                    violations.append(
-                        f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-
-    assert not violations, (
-        "legacy Hook output/event imports remain:\n" + "\n".join(violations)
-    )
-
-    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
-    for relative_path in ("hooks/output.py", "hooks/events.py"):
-        application_path = PROJECT_ROOT / "agent" / "application" / relative_path
-        tree = ast.parse(
-            application_path.read_text(encoding="utf-8-sig"),
-            filename=str(application_path),
-        )
-        application_violations: list[str] = []
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module.partition(".")[0] in forbidden:
-                    application_violations.append(
-                        f"{application_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-
-        assert not application_violations, (
-            f"Hook application module crosses its boundary: {relative_path}\n"
-            + "\n".join(application_violations)
-        )
-
-
-def test_hook_result_projection_has_application_ownership() -> None:
-    """确保后置 Hook 工具结果投影不再由 runtime 持有。"""
-    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "results.py"
-    assert not legacy_path.is_file(), "legacy Hook result projection still exists"
-
-    legacy_modules = {f"{LEGACY_APP}.runtime.hooks.results"}
-    violations: list[str] = []
-    for path in _all_python_sources():
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module in legacy_modules:
-                    violations.append(
-                        f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-
-    assert not violations, (
-        "legacy Hook result projection imports remain:\n"
-        + "\n".join(violations)
-    )
-
-    application_path = PROJECT_ROOT / "agent" / "application" / "hooks" / "result.py"
-    tree = ast.parse(
-        application_path.read_text(encoding="utf-8-sig"),
-        filename=str(application_path),
-    )
-    forbidden = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability"}
-    application_violations: list[str] = []
-    for node in ast.walk(tree):
-        modules: tuple[str, ...] = ()
-        if isinstance(node, ast.Import):
-            modules = tuple(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            modules = (node.module or "",)
-        for module in modules:
-            if module.partition(".")[0] in forbidden:
-                application_violations.append(
-                    f"{application_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                )
-
-    assert not application_violations, (
-        "Hook application result projection crosses its boundary:\n"
-        + "\n".join(application_violations)
-    )
+def test_hook_matching_is_owned_by_the_kernel() -> None:
+    """宿主只解析声明及信任状态，匹配规则在内核执行。"""
+    assert not (PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "matching.py").exists()
+    assert not (PROJECT_ROOT / "agent" / "domain" / "hook_matching.py").exists()
 
 
 def test_tool_mode_policy_belongs_to_domain() -> None:
@@ -802,56 +559,3 @@ def test_kernel_owns_child_execution_and_mailbox() -> None:
     index = (root / "stores/agents/graph.py").read_text(encoding="utf-8")
     assert "CREATE TABLE" not in index
     assert "INSERT INTO" not in index
-
-
-def test_hook_execution_context_is_owned_by_application() -> None:
-    """确保 Hook 输入上下文和执行作用域分别归 application 与 Harness。"""
-    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "scope.py"
-    scope_path = PROJECT_ROOT / "agent" / "harness" / "hooks" / "scope.py"
-    target_path = PROJECT_ROOT / "agent" / "application" / "hooks" / "context.py"
-    assert not legacy_path.is_file(), "legacy runtime hook scope still exists"
-    assert scope_path.is_file(), "Harness hook scope is missing"
-    assert target_path.is_file(), "application hook context is missing"
-
-    scope_tree = ast.parse(scope_path.read_text(encoding="utf-8-sig"), filename=str(scope_path))
-    scope_classes = {
-        node.name
-        for node in scope_tree.body
-        if isinstance(node, ast.ClassDef)
-    }
-    assert "HookExecutionContext" not in scope_classes
-    assert "HookExecutionScope" in scope_classes
-
-    violations: list[str] = []
-    for path in _all_python_sources():
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ImportFrom) or node.level != 0:
-                continue
-            if node.module != f"{LEGACY_APP}.runtime.hooks.scope":
-                continue
-            if node.names:
-                violations.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}")
-    assert not violations, "legacy HookExecutionScope imports remain:\n" + "\n".join(violations)
-
-    target_tree = ast.parse(target_path.read_text(encoding="utf-8-sig"), filename=str(target_path))
-    target_classes = {
-        node.name
-        for node in target_tree.body
-        if isinstance(node, ast.ClassDef)
-    }
-    assert target_classes == {"HookExecutionContext"}
-
-    target_violations: list[str] = []
-    for node in ast.walk(target_tree):
-        modules: tuple[str, ...] = ()
-        if isinstance(node, ast.Import):
-            modules = tuple(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            modules = (node.module or "",)
-        for module in modules:
-            if module.partition(".")[0] in {LEGACY_APP, LEGACY_CORE, "engine", "server", "infrastructure"}:
-                target_violations.append(
-                    f"{target_path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                )
-    assert not target_violations, "application hook context crosses its boundary:\n" + "\n".join(target_violations)

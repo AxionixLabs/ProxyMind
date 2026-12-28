@@ -443,7 +443,7 @@ def test_tool_execution_projection_has_application_ownership() -> None:
 
 
 def test_tool_execution_orchestration_is_harness_owned() -> None:
-    """确保宿主负责扩展工具和 Hook 生命周期，计划执行由内核负责。"""
+    """确保宿主负责产品扩展工具，计划执行由内核负责。"""
     legacy_root = PROJECT_ROOT / LEGACY_APP / "runtime" / "tools"
     legacy_hook = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "tool.py"
     assert not any(legacy_root.rglob("*.py"))
@@ -451,7 +451,6 @@ def test_tool_execution_orchestration_is_harness_owned() -> None:
 
     target_paths = (
         PROJECT_ROOT / "agent" / "application" / "tools" / "execution.py",
-        PROJECT_ROOT / "agent" / "harness" / "hooks" / "tool_lifecycle.py",
         PROJECT_ROOT / "agent" / "harness" / "tools" / "client_calls.py",
         PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py",
     )
@@ -477,7 +476,7 @@ def test_tool_execution_orchestration_is_harness_owned() -> None:
         "\n".join(violations)
     )
 
-    client_source = target_paths[2].read_text(encoding="utf-8-sig")
+    client_source = target_paths[1].read_text(encoding="utf-8-sig")
     assert "CallToolResult" not in client_source
     assert "ToolExecutionAdapter" in client_source
 
@@ -489,50 +488,16 @@ def test_tool_execution_orchestration_is_harness_owned() -> None:
     assert "tool_execution=McpToolExecutionAdapter()" in root_source
 
 
-def test_hook_lifecycle_orchestration_is_harness_owned() -> None:
-    """确保 Hook 领域生命周期归 Harness，纯展示映射归 application。"""
-    legacy_root = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks"
-    assert not any(legacy_root.rglob("*.py"))
-
-    harness_paths = (
-        PROJECT_ROOT / "agent" / "harness" / "hooks" / "compaction.py",
-        PROJECT_ROOT / "agent" / "harness" / "hooks" / "presentation.py",
-        PROJECT_ROOT / "agent" / "harness" / "hooks" / "session_lifecycle.py",
-        PROJECT_ROOT / "agent" / "harness" / "hooks" / "turn_lifecycle.py",
-        PROJECT_ROOT / "agent" / "harness" / "hooks" / "tool_lifecycle.py",
-    )
-    assert all(path.is_file() for path in harness_paths)
-
-    violations = _forbidden_imports(
-        "agent/harness/hooks",
-        {
-            "backend",
-            "engine",
-            "frontends",
-            "infrastructure",
-            "mcp",
-            LEGACY_APP,
-            LEGACY_CORE,
-            "protocol",
-            "server",
-        },
-    )
-    assert not violations, "Harness Hook lifecycle crosses adapters:\n" + (
-        "\n".join(violations)
-    )
-
-    builder_path = (
-        PROJECT_ROOT
-        / "agent"
-        / "application"
-        / "views"
-        / "builders"
-        / "hooks.py"
-    )
-    assert builder_path.is_file()
-    builder_source = builder_path.read_text(encoding="utf-8-sig")
-    assert "build_hook_run_view" in builder_source
-    assert "class HookPresentationAdapter" not in builder_source
+def test_kernel_owns_hook_execution_and_projects_events() -> None:
+    """禁止宿主重新引入命令执行、工具分发和生命周期编排。"""
+    root = PROJECT_ROOT / "agent"
+    assert {p.stem for p in (root / "harness/hooks").glob("*.py")} == {"__init__", "registry"}
+    assert {p.stem for p in (root / "application/hooks").glob("*.py")} == {"__init__", "catalog"}
+    native = (root / "adapters/protocol/native.py").read_text(encoding="utf-8")
+    assert "HookStartedNotification" in native and "HookCompletedNotification" in native
+    assert "verify_hooks" in native
+    assert "ToolCallCoordinator" not in native
+    assert not (PROJECT_ROOT / "infrastructure/platform/hook_command.py").exists()
 
 
 def test_turn_stream_projection_is_owned_by_application() -> None:
@@ -1126,14 +1091,16 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
     tools_feature_source = (
         PROJECT_ROOT / "frontends" / "tui" / "features" / "tools.py"
     ).read_text(encoding="utf-8-sig")
-    assert "display_name_for_tool" in tools_feature_source
+    assert "owner.snapshot.services" in tools_feature_source
+    assert "service.tools" in tools_feature_source
     assert "external_group" not in tools_feature_source
     assert 'getattr(application, "viewport"' not in tools_feature_source
 
     mcp_session_source = (
         PROJECT_ROOT / "agent" / "ports" / "mcp_session.py"
     ).read_text(encoding="utf-8-sig")
-    assert "def display_name_for_tool" in mcp_session_source
+    assert "def display_name_for_tool" not in mcp_session_source
+    assert "def mcp_approval_descriptor" not in mcp_session_source
 
     tool_service_runtime_source = (
         PROJECT_ROOT / "frontends" / "tool_service" / "runtime.py"

@@ -35,10 +35,7 @@ from .models import (
     SessionGrant,
     approval_grant_key,
 )
-from .mcp import (
-    mcp_approval_risk,
-    mcp_requires_approval,
-)
+from .mcp import mcp_approval_risk
 from .rules import (
     allowed_decisions,
     is_terminal_decision,
@@ -96,7 +93,6 @@ __all__ = (
     "allowed_decisions",
     "is_terminal_decision",
     "mcp_approval_risk",
-    "mcp_requires_approval",
     "validate_decision_kind",
     "validate_decision",
 )

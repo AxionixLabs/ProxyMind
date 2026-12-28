@@ -16,14 +16,12 @@ from agent.application.config.session_identity import derive_local_session_id
 from agent.application.turns.compact_result import CompactEvent
 from agent.application.turns.context_usage import ContextUsageProjection
 from agent.application.views.context_usage import SessionExitSnapshot
-from agent.application.hooks.context import HookExecutionContext
 from agent.domain.hooks import SessionEndReason
 from agent.domain.policies import PermissionSettings
 from agent.domain.transcripts import (
     TranscriptEntry,
     TranscriptReplay,
 )
-from agent.harness.hooks.session_lifecycle import SessionLifecycleGateway
 from agent.harness.sessions.conversation import (
     ConversationState,
     ConversationTurn,
@@ -31,7 +29,6 @@ from agent.harness.sessions.conversation import (
 from agent.ports import (
     ApprovalLedger,
     ConversationHistoryPort,
-    HookScopeProviderPort,
     PermissionGrantReader,
     TranscriptFactory,
 )
@@ -68,7 +65,6 @@ FreshPreferenceProvider: typing.TypeAlias = Callable[
 TranscriptPathProvider: typing.TypeAlias = Callable[[str], str]
 SessionCleanup: typing.TypeAlias = Callable[[str], Awaitable[None]]
 SessionRuntimeClose: typing.TypeAlias = Callable[[str, str], Awaitable[None]]
-CommandHookCleanup: typing.TypeAlias = Callable[[str], None]
 EventSessionClose: typing.TypeAlias = Callable[[str, str], Awaitable[None]]
 CleanupValue = typing.TypeVar("CleanupValue")
 CleanupWaiter: typing.TypeAlias = Callable[
@@ -139,12 +135,8 @@ class RootConversationSession:
         output_record_path: str,
         transcript_factory: TranscriptFactory,
         transcript_path_for: TranscriptPathProvider,
-        hook_scope_provider: HookScopeProviderPort,
-        session_lifecycle: SessionLifecycleGateway,
-        hook_session_cleanup: SessionCleanup,
         javascript_session_cleanup: SessionCleanup,
         desktop_session_cleanup: SessionCleanup,
-        command_hook_cleanup: CommandHookCleanup,
         event_session_close: EventSessionClose | None,
         await_cleanup: CleanupWaiter,
         session_deletion_store: SessionDeletionStore | None = None,
@@ -162,12 +154,8 @@ class RootConversationSession:
         self._output_record_path = str(output_record_path or "")
         self._transcript_factory = transcript_factory
         self._transcript_path_for = transcript_path_for
-        self._hook_scope_provider = hook_scope_provider
-        self._session_lifecycle = session_lifecycle
-        self._hook_session_cleanup = hook_session_cleanup
         self._javascript_session_cleanup = javascript_session_cleanup
         self._desktop_session_cleanup = desktop_session_cleanup
-        self._command_hook_cleanup = command_hook_cleanup
         self._event_session_close = event_session_close
         self._await_cleanup = await_cleanup
         self._session_deletion_store = session_deletion_store
@@ -177,6 +165,7 @@ class RootConversationSession:
         self._deleted_identity: tuple[str, str] | None = None
         self._state = ConversationState()
         self._lifecycle_id = 0
+        self._ended_lifecycle_id: int | None = None
         self._assistant_reply_snapshot: AssistantReplySnapshot | None = None
         self._context_usage = ContextUsageProjection()
         self._exit_snapshot: SessionExitSnapshot | None = None
@@ -291,11 +280,6 @@ class RootConversationSession:
         return self._transcript_factory
 
     @property
-    def hook_scope_provider(self) -> HookScopeProviderPort:
-        """返回会话生命周期使用的 Hook 作用域提供器。"""
-        return self._hook_scope_provider
-
-    @property
     def history_ttl_ms(self) -> int:
         """返回本地历史游标的保留时间。"""
         return self._history.ttl_ms
@@ -349,31 +333,6 @@ class RootConversationSession:
             ))
         root = next(target for target in targets if (target.cid, target.sid) == (request.root.cid, request.root.sid))
         return LocalDeletionPlan(request.request_id, tuple(targets), root)
-
-    def _session_hook_context(self, *, cid: str, sid: str) -> HookExecutionContext:
-        """构建根会话生命周期事件使用的固定上下文。"""
-        pref_config = self._preference_config()
-        primary = pref_config.get("primary") if isinstance(pref_config, dict) else None
-        model = (
-            str(primary.get("model") or "").strip()
-            if isinstance(primary, dict)
-            else ""
-        )
-        permissions = self.permissions
-        return HookExecutionContext(
-            session_id=sid,
-            root_session_id=sid,
-            conversation_id=cid,
-            turn_id="",
-            cwd=self.workspace_root,
-            model=model,
-            source="session",
-            sandbox_mode=permissions.sandbox_mode,
-            permission_mode=permissions.approval_policy,
-            agent_id="root",
-            agent_type="root",
-            agent_depth=0,
-        )
 
     def _activate_context_usage(self, cid: str, sid: str, *, initial: bool) -> None:
         """按会话身份读取一次本地用量缓存，切换时清空旧投影。"""
@@ -478,10 +437,10 @@ class RootConversationSession:
         transcript: TranscriptSessionPort,
         child_sessions: tuple[str, ...] = (),
     ) -> None:
-        """在已收束子任务后写入终态 Hook 并释放会话资源。"""
+        """在已收束子任务后写入终态 并释放会话资源。"""
 
         def record_session_end() -> None:
-            """在结束 Hook 前写入根会话终态。"""
+            """写入根会话终态。"""
             transcript.open()
             try:
                 transcript.append(
@@ -492,8 +451,6 @@ class RootConversationSession:
             finally:
                 transcript.close()
 
-        for child in child_sessions:
-            await self._hook_session_cleanup(child)
         for cleanup_sid in (*child_sessions, sid):
             try:
                 await self._desktop_session_cleanup(cleanup_sid)
@@ -504,19 +461,9 @@ class RootConversationSession:
                     with contextlib.suppress(Exception):
                         await self._javascript_session_cleanup(cleanup_sid)
 
-        self._command_hook_cleanup(sid)
-        await self._session_lifecycle.end(
-            self._lifecycle_id,
-            self._session_hook_context(cid=cid, sid=sid),
-            reason=reason,
-            transcript_path=transcript_path,
-            last_assistant_message=(
-                self._assistant_reply_snapshot.content
-                if self._assistant_reply_snapshot is not None
-                else ""
-            ),
-            before_dispatch=record_session_end,
-        )
+        if self._ended_lifecycle_id != self._lifecycle_id:
+            record_session_end()
+            self._ended_lifecycle_id = self._lifecycle_id
         if self._event_session_close is not None:
             await self._event_session_close(cid, sid)
 
@@ -920,12 +867,10 @@ class RootConversationSession:
                 )
             else:
                 for target in plan.targets:
-                    await self._hook_session_cleanup(target.sid)
                     try:
                         await self._desktop_session_cleanup(target.sid)
                     finally:
                         await self._javascript_session_cleanup(target.sid)
-                    self._command_hook_cleanup(target.sid)
                     if self._event_session_close is not None:
                         await self._event_session_close(target.cid, target.sid)
             await self._await_cleanup(asyncio.to_thread(store.delete, plan))

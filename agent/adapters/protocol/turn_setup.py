@@ -6,8 +6,6 @@ import typing
 from dataclasses import dataclass
 
 from agent.application.turns.execution import TurnExecution
-from agent.harness.hooks.presentation import HookPresentationAdapter
-from agent.harness.hooks.scope import HookExecutionScope
 from agent.ports import (
     OutputSession,
     OutputSessionFactory,
@@ -96,7 +94,6 @@ class StreamTurnCallbacks:
 class PreparedStreamTurn:
     """固定本轮输出、回调和已解析技能。"""
 
-    hook_scope: HookExecutionScope
     callbacks: StreamTurnCallbacks
     output_session: OutputSession
 
@@ -114,7 +111,6 @@ def prepare_stream_turn(
         raise TypeError("turn_execution is required")
 
     context = execution.context
-    hook_scope = execution.hook_scope
     session_context = context.session_context
     if context.agent.depth == 0 and not isinstance(
         session_context,
@@ -151,13 +147,7 @@ def prepare_stream_turn(
         raise TypeError("session_factory must return OutputSession")
     if output_session.context != surface_context:
         raise ValueError("output session context does not match turn scope")
-    if output_session.show_hook_lifecycle:
-        hook_scope = hook_scope.with_default_status_port(
-            HookPresentationAdapter(output_session.presentation)
-        )
-
     return PreparedStreamTurn(
-        hook_scope=hook_scope,
         callbacks=callbacks,
         output_session=output_session,
     )

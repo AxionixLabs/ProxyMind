@@ -17,7 +17,6 @@ from agent.application.turns.context import (
     AgentContext,
     TurnContext,
 )
-from agent.domain.mcp_elicitation import McpInvocation
 from agent.domain.policies import preset_permissions
 
 
@@ -198,48 +197,12 @@ async def test_client_tool_rejects_missing_turn_context() -> None:
 
 
 @pytest.mark.anyio
-async def test_external_tool_does_not_receive_turn_context() -> None:
-    external = SimpleNamespace(
-        tools={"mcp__docs__lookup": object()},
-        call_tool=AsyncMock(return_value=_mcp_result()),
-    )
-    session = CompositeToolSession(external_group=external)
-
-    await session.call_tool(
-        "mcp__docs__lookup",
-        {"query": "context"},
-        meta={"server": "docs"},
-        call_id="call_external",
-        turn_context=_child_turn(),
-        pref_config={"local": True},
-    )
-
-    external.call_tool.assert_awaited_once_with(
-        "mcp__docs__lookup",
-        {"query": "context"},
-        read_timeout_seconds=None,
-        progress_callback=None,
-        meta={"server": "docs"},
-        invocation=McpInvocation(
-            session_id="sid_root",
-            turn_id="turn_child",
-            call_id="call_external",
-            agent_id="agent_child",
-            allow_elicitation=True,
-        ),
-    )
-
-
-def test_composite_session_projects_external_tool_display_name() -> None:
-    external = SimpleNamespace(
-        tools={
-            "mcp__docs__lookup": SimpleNamespace(name="lookup"),
-        },
-    )
-    session = CompositeToolSession(external_group=external)
-
-    assert session.display_name_for_tool("mcp__docs__lookup") == "lookup"
-    assert session.display_name_for_tool("apply_patch") == "apply_patch"
+async def test_external_tools_never_reach_the_product_service() -> None:
+    service = SimpleNamespace(call_tool=AsyncMock())
+    session = CompositeToolSession(service_session=service)
+    with pytest.raises(KeyError):
+        await session.call_tool("mcp__docs__lookup", {"query": "context"})
+    service.call_tool.assert_not_awaited()
 
 
 @pytest.mark.anyio

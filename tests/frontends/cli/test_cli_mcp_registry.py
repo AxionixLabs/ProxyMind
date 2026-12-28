@@ -16,7 +16,6 @@ from frontends.cli.commands import (
 from frontends.cli.entry import run
 from frontends.cli.parser import parse_cli_command
 from infrastructure.config.store import ConfigStore
-from infrastructure.mcp.settings import normalize_mcp_servers
 
 
 def test_mcp_add_parses_runtime_policy_fields() -> None:
@@ -85,7 +84,7 @@ async def test_mcp_add_round_trips_exact_tool_names(
             "url": "https://example.test/mcp", "bearer_token_env_var": "MCP_FILTER_TEST_TOKEN",
         }
     )}
-    assert normalize_mcp_servers(ConfigStore(config_path).read_raw()["mcp_servers"])[0]["tool_filter"] == expected
+    assert ConfigStore(config_path).read_raw()["mcp_servers"]["docs"] == config
 
 
 @pytest.mark.anyio
@@ -97,8 +96,8 @@ async def test_mcp_add_preserves_unset_and_empty_enabled_tools(
     command = McpAddCommand("docs", stdio_command=("fixture",), enabled_tools=names)
     with patch.object(mcp_registry, "application_config_path", return_value=config_path):
         assert await mcp_registry.run_mcp_registry_command(command, output_stream=StringIO()) == 0
-    server = normalize_mcp_servers(ConfigStore(config_path).read_raw()["mcp_servers"])[0]
-    assert server["tool_filter"] == ({} if names is None else {"enabled_tools": []})
+    server = ConfigStore(config_path).read_raw()["mcp_servers"]["docs"]
+    assert {k: v for k, v in server.items() if k == "enabled_tools"} == ({} if names is None else {"enabled_tools": []})
 
 
 @pytest.mark.parametrize("option", ["--allow", "--deny"])

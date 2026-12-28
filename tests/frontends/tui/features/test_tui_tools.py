@@ -209,21 +209,9 @@ async def test_print_available_tools_uses_external_original_names() -> None:
         emit=Mock(),
         viewport=SimpleNamespace(width=120),
     )
-    session = SimpleNamespace(
-        display_name_for_tool=lambda name: (
-            "browser_click"
-            if name == "mcp__playwright__browser_click"
-            else name
-        ),
-    )
-    catalog = [{
-        "name": "mcp__playwright__browser_click",
-        "meta": {
-            "external": True,
-            "server": "playwright",
-            "transport": "stdio",
-        },
-    }]
+    session = SimpleNamespace()
+    catalog = []
+    service = McpServiceSnapshot("playwright", "mcp__playwright__", True, "ready", "stdio", tools=("browser_click",))
 
     async def with_mcp_session(_pref_config, callback) -> None:
         await callback(session, catalog)
@@ -232,7 +220,7 @@ async def test_print_available_tools_uses_external_original_names() -> None:
         frontend=SimpleNamespace(application=application),
         execution=SimpleNamespace(
             with_mcp_session=with_mcp_session,
-            external_mcp=SimpleNamespace(snapshot=McpRuntimeSnapshot("runtime", "/workspace", ()), control=AsyncMock()),
+            external_mcp=SimpleNamespace(snapshot=McpRuntimeSnapshot("runtime", "/workspace", (service,)), control=AsyncMock()),
         ),
     )
 

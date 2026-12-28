@@ -14,7 +14,6 @@ from agent.ports import (
     HookRegistryFactory,
     InteractiveProcessCapability,
     JavaScriptExecutionPort,
-    McpRuntimeBuilder,
     ProcessCapability,
     SubscriptionHost,
     SubscriptionRuntime,
@@ -87,7 +86,6 @@ class RuntimeServices:
     create_hook_registry: HookRegistryFactory
     create_client_tool_registry: ClientToolRegistryBuilder
     create_tool_runtime: ToolRuntimeBuilder
-    create_mcp_runtime: McpRuntimeBuilder | None = None
     create_subscription_runtime: SubscriptionRuntimeBuilder | None = None
     create_workspace_runtime: WorkspaceRuntimeFactory | None = None
     process_capability: ProcessCapability | None = None
@@ -116,11 +114,6 @@ class RuntimeServices:
             raise TypeError("client tool registry factory must be callable")
         if not callable(self.create_tool_runtime):
             raise TypeError("tool runtime factory must be callable")
-        if (
-            self.create_mcp_runtime is not None
-            and not callable(self.create_mcp_runtime)
-        ):
-            raise TypeError("MCP runtime factory must be callable")
         if (
             self.create_subscription_runtime is not None
             and not callable(self.create_subscription_runtime)

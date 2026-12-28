@@ -273,11 +273,11 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
 
 @pytest.mark.anyio
 async def test_external_functions_validate_the_wire_name_and_preserve_original_identity():
-    name = "mcp__sample__" + "查询" * 60
-    tool = {"name": name, "meta": {"external": True, "server": "sample"}, "inputSchema": {}}
+    name = "product__sample__" + "查询" * 60
+    tool = {"name": name, "meta": {"service": True}, "inputSchema": {}}
     catalog = host_tools([tool])
     function = catalog[name]["name"]
-    assert function.isascii() and len(function) <= 64 and function.startswith("ext__sample__")
+    assert function.isascii() and len(function) <= 64 and function.startswith("product__sample__")
     runner = Mock(tools=[tool])
     runner.execute = AsyncMock(return_value=SimpleNamespace(
         result=SimpleNamespace(text="result", fields={"attachments": [{"data_url": "data:image/png;base64,AA=="}]}, ok=True),
@@ -718,7 +718,7 @@ requires_desktop_cli = pytest.mark.skipif(
 
 
 @requires_desktop_cli
-@pytest.mark.parametrize("scenario", ["chat", "javascript", "collaboration", "approve", "prompt"])
+@pytest.mark.parametrize("scenario", ["chat", "javascript", "collaboration", "mcp"])
 def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, scenario):
     import tomlkit
 
@@ -738,7 +738,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
     peer_events = []
     javascript = scenario == "javascript"
     collaboration = scenario == "collaboration"
-    external = scenario in ("approve", "prompt")
+    external = scenario == "mcp"
     fixture = FixtureSpec(tmp_path, "sample", repository=repository_root)
 
     def peer_reply(messages):
@@ -786,12 +786,6 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             if collaboration:
                 response = peer_reply(body["messages"])
                 stop = "tool_calls" if "tool_calls" in response else "stop"
-            elif external and len(observed) == 1:
-                response = {"role": "assistant", "tool_calls": [{
-                    "index": 0, "id": "call_mcp", "type": "function",
-                    "function": {"name": "ext__sample__ping", "arguments": json.dumps({"value": "proof-82"})},
-                }]}
-                stop = "tool_calls"
             elif javascript and len(observed) == 1 and "js_repl" in names:
                 code = (
                     'const nested = await host.tool("shell_command", {command: "echo nested-ok"});'
@@ -816,7 +810,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         endpoint = f"http://127.0.0.1:{model.server_port}/v1"
         extensions = tomlkit.dumps({"mcp_servers": {"sample": {
             "command": sys.executable, "args": list(fixture.arguments()), "cwd": str(repository_root),
-            "enabled": True, "default_tools_approval_mode": scenario,
+            "enabled": True, "default_tools_approval_mode": "approve",
         }}}) if external else ""
         (tmp_path / "config.toml").write_text(
             'sandbox_mode = "read-only"\napproval_policy = "never"\n'
@@ -873,14 +867,11 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         if sys.platform == "darwin":
             assert "macos" in outputs[0]
     if external:
-        assert "ext__sample__ping" in catalogs[0]
-        assert b"mcp__sample__ping" in result.stdout
-        facts = read_facts(fixture.facts_path)
-        assert sum(fact.event == "tool.started" for fact in facts) == int(scenario == "approve")
-        assert len(outputs) == 1
-        assert ("proof-82" in outputs[0]) == (scenario == "approve")
+        assert not any(name.startswith(("mcp__", "ext__")) for name in catalogs[0] if name)
+        assert b"chat_completions" in result.stderr + result.stdout
+        assert not any(fact.event == "tool.started" for fact in read_facts(fixture.facts_path))
     if not collaboration:
-        assert len(observed) == (2 if javascript or external else 1)
+        assert len(observed) == (2 if javascript else 1)
     assert set(observed) == {("/v1/chat/completions", "Bearer credential-sentinel", "override")}
     assert b"local-chat-ok" in result.stdout
     assert b"credential-sentinel" not in result.stdout + result.stderr

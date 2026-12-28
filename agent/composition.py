@@ -25,7 +25,6 @@ from agent.ports import EnvironmentSnapshotCapability
 from agent.ports.persistence import ExecutionJournal
 from agent.ports import (
     HookRegistryFactory,
-    McpRuntimeBuilder,
     ToolRuntimeBuilder,
 )
 from agent.ports.workspace import WorkspaceRuntimeFactory
@@ -68,7 +67,6 @@ def create_runtime_services(
     create_client_tool_registry: ClientToolRegistryBuilder,
     create_tool_runtime: ToolRuntimeBuilder,
     tool_execution: ToolExecutionAdapter,
-    create_mcp_runtime: McpRuntimeBuilder | None = None,
     create_subscription_runtime: SubscriptionRuntimeBuilder | None = None,
     create_workspace_runtime: WorkspaceRuntimeFactory | None = None,
     interactive_process_capability: InteractiveProcessCapability | None = None,
@@ -85,7 +83,6 @@ def create_runtime_services(
         create_hook_registry=create_hook_registry,
         create_client_tool_registry=create_client_tool_registry,
         create_tool_runtime=create_tool_runtime,
-        create_mcp_runtime=create_mcp_runtime,
         create_subscription_runtime=create_subscription_runtime,
         create_workspace_runtime=create_workspace_runtime,
         process_capability=open_process_capability(),

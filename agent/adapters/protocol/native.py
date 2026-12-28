@@ -25,6 +25,11 @@ from agent.adapters.protocol.native_callbacks import (
     host_catalog,
 )
 from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_extensions import (
+    project_servers,
+    verify_hooks,
+    with_mcp_environment,
+)
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
@@ -42,7 +47,6 @@ from agent.application.tools.execution import ToolExecutionAdapter
 from agent.application.turns.compact_result import CompactEvent
 from agent.application.turns.execution import (
     TurnExecution,
-    create_continuation_execution,
 )
 from agent.application.turns.lifecycle import handle_lifecycle_event
 from agent.application.turns.run_result import RunResult
@@ -67,12 +71,6 @@ from agent.application.views.hooks import (
 )
 from agent.application.views.plan import PlanUpdateView
 from agent.domain.transcripts import TranscriptReplay
-from agent.harness.execution.turn_continuation import (
-    MAX_STOP_CONTINUATIONS,
-    turn_continuation_count,
-)
-from agent.harness.hooks.tool_lifecycle import ToolCallCoordinator
-from agent.harness.hooks.turn_lifecycle import TurnHookEvents
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports import (
     EffectJournalFactory,
@@ -279,7 +277,7 @@ class NativeOutput:
             arguments = {"paths": [change.path for change in item.changes]}
             text = "\n".join(f"{change.path}\n{change.diff}" for change in item.changes)
         elif isinstance(item, (DynamicToolCallThreadItem, McpToolCallThreadItem)):
-            name = item.tool
+            name = f"mcp__{item.server}__{item.tool}" if isinstance(item, McpToolCallThreadItem) else item.tool
             duration = item.duration_ms
             if isinstance(item.arguments, dict):
                 arguments = thaw_object(freeze_json(item.arguments, field_name="arguments"), field_name="arguments")
@@ -470,9 +468,7 @@ class NativeKernel:
             raise RuntimeError("缺少转录工厂")
         transcript = ctx.transcript_factory(ctx.transcript_path, session_id=ctx.sid, turn_id=ctx.turn_id)
         result = RunResult(status="interrupted")
-        hooks = TurnHookEvents(prepared.hook_scope)
         activity = TurnActivityProjector(output.context, output.activity)
-        continuation = None
         sink = NativeOutput(output, transcript, ResponseIdentity(ctx.turn_id, 1, 1, 1), {}, {}, activity, set())
         transcript.open()
         try:
@@ -485,40 +481,19 @@ class NativeKernel:
             record_turn_started(transcript, execution)
             sink.input_event = prepared.callbacks.input_event
             try:
-                decision = await hooks.begin(execution.message)
-                if decision.message != execution.message:
-                    transcript.append("message.updated", actor="user", payload={"content": decision.message, "source": "hook"})
-                execution = replace(
-                    execution, message=decision.message,
-                    additional_context=(*execution.additional_context, *decision.additional_context),
-                )
                 exported = {} if self.review else host_tools(tools)
                 callbacks = HostCallbacks(ctx, exported, preferences, self.elicitation)
                 sink.host = callbacks
                 if exported:
                     if session is None or self.tool_execution is None or self.effect_journal is None:
                         raise RuntimeError("缺少本轮宿主工具执行端口")
-                    # 顶层工具转录由内核事件统一生成，避免 Hook 再记一次。
-                    coordinator = ToolCallCoordinator(
-                        prepared.hook_scope,
-                        command_sessions=ctx.session_context.command_hook_sessions if ctx.session_context else None,
-                    )
                     callbacks.runner = ClientToolCallRunner(
                         session=session, output_control=output.control, presentation=output.presentation,
                         tools=host_catalog(tools, exported), pref_config=preferences,
-                        tool_call_coordinator=coordinator, tool_execution=self.tool_execution,
+                        tool_execution=self.tool_execution,
                         activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),
                     )
                 result = await self._execute(execution, callbacks, sink)
-                count = turn_continuation_count(execution)
-                stop = await hooks.stop(
-                    outcome=result.status, error=result.error, usage=result.usage,
-                    last_assistant_message=result.assistant_text, continuation_count=count,
-                )
-                if result.ok and stop.should_continue and count < MAX_STOP_CONTINUATIONS:
-                    continuation = create_continuation_execution(
-                        execution, stop.continuation_prompt, additional_context=stop.additional_context,
-                    )
             except ImportError as exc:
                 result = RunResult(status="failed", error=f"请安装匹配的本地执行 SDK (agent-runtime-sdk 0.1.0) · {exc}")
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
@@ -537,7 +512,6 @@ class NativeKernel:
             elif result.error:
                 await output.presentation.emit(build_failure_view("turn.failed", result.error))
         except asyncio.CancelledError:
-            await hooks.interrupt()
             if prepared.callbacks.interrupted:
                 prepared.callbacks.interrupted()
             raise
@@ -554,8 +528,6 @@ class NativeKernel:
                     if store is not None:
                         store.clear_turn(cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id)
                 await output.close(blink=result.status != "interrupted")
-        if continuation is not None:
-            return await self.run(continuation, preferences, session, tools, options, factory)
         return result
 
     async def _execute(
@@ -576,6 +548,9 @@ class NativeKernel:
                 ctx.cwd, host.preferences, receipts,
                 features=FeatureSettings() if self.review else self.features, agents=self.agents,
             )
+            extensions = self.runtime.extensions(ctx.cwd, include_mcp=not self.review)
+            config = with_mcp_environment(config, extensions)
+            menu = self.runtime.mcp_menu() if self.runtime.mcp_menu else None
             params: Payload = {
                 "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
                 "approvalPolicy": ctx.permissions.approval_policy,
@@ -588,7 +563,7 @@ class NativeKernel:
             try:
                 async with AsyncAgentRuntimeClient(config, approval_handler=host.answer) as client:
                     await client.initialize()
-                    params["config"] = await self.runtime.skills_config(client, ctx.cwd)
+                    params["config"] = {**extensions, **await self.runtime.skills_config(client, ctx.cwd)}
                     if tid:
                         await client.thread_resume(tid, params)
                         await client.replace_tools(tid, specs)
@@ -604,7 +579,11 @@ class NativeKernel:
                         if messages:
                             await client.import_history(tid, messages)
                         binding.resolve(tid)
-                    return await self._submit(client, tid, execution, sink)
+                    await verify_hooks(client, tid, extensions)
+                    result = await self._submit(client, tid, execution, sink)
+                    if menu is not None and "mcp_servers" in extensions:
+                        await project_servers(client, tid, menu)
+                    return result
             except (AgentRuntimeError, OSError, TimeoutError) as exc:
                 if tid and receipts.turn(tid, ctx.turn_id):
                     return RunResult(status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}")
@@ -728,9 +707,13 @@ class NativeCompaction:
         try:
             with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
                 config = self.runtime.configure(self.cwd, pref_config, store, operation="compact")
-                async with AsyncAgentRuntimeClient(config) as client:
+                extensions = self.runtime.extensions(self.cwd)
+                async with AsyncAgentRuntimeClient(with_mcp_environment(config, extensions)) as client:
                     await client.initialize()
-                    resumed = await client.thread_resume(tid, {"sandbox": "read-only", "approvalPolicy": "never"})
+                    resumed = await client.thread_resume(tid, {
+                        "sandbox": "read-only", "approvalPolicy": "never", "config": extensions,
+                    })
+                    await verify_hooks(client, tid, extensions)
                     known = {turn.id for turn in resumed.thread.turns}
                     attempted = True
                     try:

@@ -51,12 +51,7 @@
 - `fixtures/`：无行为的正式协议、配置和展示输入；
 - `frontends/tui/rendering/frame_scenarios.py`：TUI frame 输入构造、同步等待与可见事实读取；
 - `architecture/source_inventory.py`：架构审计专用的源码清单和进程内 AST 缓存。
-- `infrastructure/mcp/oauth_fixture.py`：进程内 OAuth/MCP HTTP 服务，用于固定依赖的注册、
-  回调、认证恢复和刷新契约测试；不连接真实账号。`test_oauth_sdk_*.py` 同时记录 SDK
-  能力与接入限制，依赖升级时必须复核；测试中重现的 SDK 限制不是生产行为要求。
-- `infrastructure/mcp/test_oauth_credentials.py` 与 `test_oauth_credential_processes.py`：
-  凭据持久化、版本冲突、跨进程互斥、取消及故障恢复；自动化测试只注入内存或测试专用
-  共享后端。`infrastructure/platform/test_credential_vault.py` 验证系统后端边界和错误脱敏。
+- `external_mcp/fixtures.py` 为内核集成测试提供可记录真实调用次数的 stdio 服务。
 
 公共 helper 只在至少三个测试模块共享稳定概念，或重复已经造成契约不一致时提取。fake 只实现
 它声明的端口，不能复制生产状态机来计算期望结果。禁止新增 `support/`、`utils/`、`common/`
@@ -65,19 +60,7 @@
 轮次场景使用调用方提供的固定 seed，失败时输出执行轨迹。内核集成测试使用隔离目录和回环模型服务。
 PTY 资源由上下文管理器关闭。场景优先使用事件同步，真实进程和终端时序允许带截止时间的轮询。
 
-OAuth CLI 的完整用例由 `integration/test_mcp_oauth_cli.py` 和
-`test_mcp_oauth_concurrency.py` 组合生产入口、授权适配器和凭据存储验证。
-`infrastructure/mcp/test_oauth_adapter.py` 与 `test_oauth_callback.py` 使用可控 HTTP 服务
-和真实本机 TCP 回调覆盖发现、注册、PKCE、范围、拒绝、取消及资源清理。
-共享 `oauth_browser.py` 模拟浏览器重定向；`fakes/mcp_credentials.py` 提供可注入失败的
-系统凭据库替身。浏览器启动的平台分支使用 mock；这些自动测试不代表真实账号验收。
-
-运行时 OAuth 由 `infrastructure/mcp/test_oauth_runtime.py`、
-`integration/test_mcp_oauth_runtime.py` 组合真实存储、生产连接 owner、SDK 会话和可控
-HTTP 边界验证。`oauth_runtime_fixture.py` 维护服务端令牌轮换及工具调用事实；跨进程
-刷新与消费后崩溃在 `test_oauth_credential_processes.py` 中使用独立 spawn 进程验证。
-测试覆盖取消后的轮换提交、退出竞争、旧 401 的版本保护及无重放失败；真实账户验收
-单独执行，不能以可控服务结果替代。
+运行 `python -m pytest tests/integration/test_native_extensions.py -q` 验证扩展接入。设置 `EIDOS_SERVER_BIN` 并安装配套 SDK 后，真实内核将连接回环 Responses 模型、stdio 与 Streamable HTTP 服务，检查 Hook 次数、工具目录、批准与拒绝。OAuth 用例模拟 SDK 完成通知，真实账号需要单独验收。
 
 ## 结构守护
 
@@ -113,15 +96,7 @@ python -m pytest tests/test_package_architecture.py tests/architecture -q
 `-m runtime_frame`，固定 seed 的状态长序列使用 `-m runtime_stateful`。平台测试必须在对应平台
 执行，缺少平台不能视为该门禁通过。
 
-`python -m tests.manual.mcp_credential_storage` 在当前机器的系统凭据库中使用临时命名空间
-和合成令牌，验证独立进程恢复、大记录分片、绝对过期时间与删除；执行后清理本次记录。
-此项只验收本地存储，不连接真实 OAuth 账户，也不代替浏览器登录和工具调用验收。
-
-源码使用 `python -m tests.manual.mcp_oauth_entry --report <STATE_ROOT>/reports/<NAME>.json
---command <ABSOLUTE_PYTHON> <ABSOLUTE_MAIN_PY>` 检查。该脚本从隔离目录调用指定入口，
-验证真实凭据库恢复、过期状态和 logout，并清理合成凭据；报告不保存原始终端输出。
-未来验证安装入口时显式选择 `--entry-kind installed`；完整步骤与真实账户记录模板见
-`docs/mcp-oauth-acceptance.md`。
+浏览器授权与真实服务验收见 [OAuth 验收指南](../docs/mcp-oauth-acceptance.md)。
 
 Sandbox 父终端隔离验收使用以下命令；`importlib` 模式避免 `tests/pty` 遮蔽 POSIX 标准库
 `pty`。测试包含恢复终端继承的对照场景，必须能访问当前平台的控制终端，不能在禁止访问

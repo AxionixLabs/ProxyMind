@@ -2,48 +2,22 @@
 
 import pytest
 
-from agent.domain.mcp_authorization import (
-    McpAuthorizationStatus,
-    authorization_failed,
-    authorization_from_credentials,
-)
-from agent.domain.mcp_oauth import (
-    McpOAuthCredentialView,
-    McpOAuthTarget,
-)
+from agent.domain.mcp_authorization import McpAuthorizationStatus
+from infrastructure.config.mcp_oauth import McpOAuthServerSettings
 from frontends.terminal.mcp_authorization import authorization_recovery
 from tests.fixtures import public_identifiers as published
 
 
-@pytest.mark.parametrize("state,expected", [
-    ("missing", "unknown"), ("stored", "oauth"), ("expired", "oauth"),
-    ("registered", "not_logged_in"), ("refresh_uncertain", "reauthorization_required"),
-    ("reauthorization_required", "reauthorization_required"), ("unavailable", "unavailable"),
-])
-def test_local_credentials_never_claim_remote_acceptance(state, expected):
-    view = McpOAuthCredentialView(McpOAuthTarget("server", "https://example.test/mcp"), state, generation=0)
-    status = authorization_from_credentials(view, McpAuthorizationStatus())
-    assert status.state == expected and status.verification == "unverified"
-
-
-def test_replacement_logout_and_stale_reads_clear_only_obsolete_verification():
-    target = McpOAuthTarget("server", "https://example.test/mcp")
-    accepted = McpAuthorizationStatus("oauth", "stored", "accepted", generation=4)
-    assert authorization_from_credentials(McpOAuthCredentialView(target, "stored", generation=4), accepted) == accepted
-    assert authorization_from_credentials(McpOAuthCredentialView(target, "missing", generation=3), accepted) == accepted
-    for state, expected in (("stored", "oauth"), ("missing", "not_logged_in")):
-        updated = authorization_from_credentials(McpOAuthCredentialView(target, state, generation=5), accepted)
-        assert updated.state == expected and updated.verification == "unverified"
-    unavailable = authorization_failed(accepted, "storage_unavailable")
-    recovered = authorization_from_credentials(McpOAuthCredentialView(target, "stored", generation=4), unavailable)
-    assert recovered.state == "oauth" and recovered.error is None
-    expired = McpAuthorizationStatus("reauthorization_required", "expired", generation=4, error="reauthorization_required")
-    assert authorization_from_credentials(McpOAuthCredentialView(target, "expired", generation=4), expired) == expired
+@pytest.mark.parametrize("options", [{}, {"oauth": {"scopes": ["read"]}}])
+def test_configuration_alone_cannot_establish_a_kernel_login_state(options):
+    status = McpOAuthServerSettings.model_validate({"url": "https://example.test/mcp", **options}).authorization
+    assert status.state == "unknown"
+    assert status.credentials is None and status.verification == "unverified"
 
 
 @pytest.mark.parametrize("state", ["header", "bearer"])
 def test_explicit_rejection_does_not_offer_oauth_login(state):
-    status = authorization_failed(McpAuthorizationStatus(state), "login_required")
+    status = McpAuthorizationStatus(state, verification="rejected")
     assert status.state == state and status.verification == "rejected"
     hint = authorization_recovery(status, "special name")
     assert hint is not None and '"special name"' in hint and "configured" in hint

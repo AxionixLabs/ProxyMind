@@ -1,0 +1,231 @@
+# -*- coding: utf-8 -*-
+
+import asyncio
+import json
+import sys
+import threading
+from contextlib import nullcontext
+from http.server import (
+    BaseHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+    patch,
+)
+
+import pytest
+
+from agent.adapters.protocol.native_callbacks import HostCallbacks
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_extensions import (
+    hook_config,
+    mcp_config,
+    project_servers,
+    verify_hooks,
+    with_mcp_environment,
+)
+from agent.adapters.protocol.native_login import NativeMcpLogin
+from agent.domain.mcp_oauth import (
+    McpOAuthLoginRequest,
+    McpOAuthTarget,
+)
+from agent.harness.mcp.owner import McpRuntimeOwner
+from agent.ports.mcp_runtime import (
+    McpControlRequest,
+    McpSingleService,
+)
+from infrastructure.hooks.discovery import resolve_hook_definitions
+from tests.external_mcp.fixtures import (
+    FixtureSpec,
+    read_facts,
+    remote_fixture,
+)
+
+
+@pytest.mark.anyio
+async def test_menu_controls_only_next_turn_and_rejects_stale_workspace(tmp_path):
+    servers = {"docs": {"command": "runner", "enabled": False, "enabled_tools": []}}
+    menu = McpRuntimeOwner(SimpleNamespace(workspace=tmp_path, load=lambda: {"mcp_servers": servers}))
+    first = menu.snapshot
+    request = McpControlRequest(first.runtime_id, first.workspace, "force", McpSingleService("docs"))
+    await menu.control(request)
+    assert menu.snapshot.services[0].state == "pending"
+    config = mcp_config(servers, menu.selections(servers))
+    assert config["mcp_servers"]["docs"] == {"command": "runner", "enabled": True, "enabled_tools": []}
+    assert not servers["docs"]["enabled"]
+    await menu.control(McpControlRequest(first.runtime_id, first.workspace, "restart", request.target))
+    assert menu.snapshot.services[0].state == "stopped"
+    await menu.control(request)
+    servers["docs"]["command"] = "different"
+    assert not menu.selections(servers)
+    assert menu.snapshot.services[0].state == "stopped"
+    menu.reset()
+    with pytest.raises(RuntimeError):
+        await menu.control(request)
+
+
+@pytest.mark.anyio
+async def test_missing_hook_confirmation_aborts_before_user_input(tmp_path):
+    pytest.importorskip("agent_runtime")
+    definitions = resolve_hook_definitions(
+        {"PreToolUse": [{"matcher": "exec_command", "hooks": [{"type": "command", "command": "echo checked"}]}]},
+        source_scope="user", source_path=tmp_path / "config.toml",
+    )
+    config = hook_config(definitions)
+    client = Mock(request=AsyncMock(return_value=SimpleNamespace(data=[])))
+    with pytest.raises(RuntimeError, match="未确认"):
+        await verify_hooks(client, "thread", config)
+    assert client.request.await_args.args == ("hooks/list", {"threadId": "thread"})
+
+
+def test_server_environment_is_explicit_and_missing_credentials_do_not_fall_back(tmp_path):
+    sdk = pytest.importorskip("agent_runtime")
+    runtime = NativeRuntime.discover(tmp_path, tmp_path)
+    with sdk.ReceiptStore() as store:
+        config = sdk.AgentRuntimeConfig(server_bin=str(runtime.binary), home=str(tmp_path), receipts=store)
+        server = {"url": "https://example.test/mcp", "bearer_token_env_var": "UNSET_MCP_EXAMPLE_410"}
+        with pytest.raises(ValueError, match="认证环境变量"):
+            with_mcp_environment(config, mcp_config({"docs": server}, {}))
+        isolated = with_mcp_environment(config, mcp_config({"docs": server}, {"docs": False}))
+        assert "UNSET_MCP_EXAMPLE_410" not in str(isolated.config_overrides)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("policy", ["approve", "accept", "cancel", "hook", "http"])
+async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, policy):
+    sdk = pytest.importorskip("agent_runtime")
+    runtime = NativeRuntime.discover(repository_root, tmp_path)
+    if not runtime.binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    transport = "streamable_http" if policy == "http" else "stdio"
+    fixture = FixtureSpec(tmp_path, "sample", transport, repository=repository_root)
+    async with remote_fixture(fixture) if policy == "http" else nullcontext() as remote:
+        transport_config = {"url": remote.url} if remote else {
+            "command": sys.executable, "args": list(fixture.arguments()), "cwd": str(repository_root),
+        }
+        await _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy)
+
+
+async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy):
+    servers = {"sample": {
+        **transport_config,
+        "required": True, "enabled_tools": ["ping"], "default_tools_approval_mode": "prompt" if policy in {"accept", "cancel"} else "approve",
+    }}
+    menu = McpRuntimeOwner(SimpleNamespace(workspace=tmp_path, load=lambda: {"mcp_servers": servers}))
+    handlers = [{"type": "command", "command": "echo accepted >> calls.txt"}]
+    if policy == "hook":
+        handlers.append({"type": "mcp_tool", "server": "sample", "tool": "ping", "input": {"value": "hook"}})
+    definitions = resolve_hook_definitions({
+        "UserPromptSubmit": [{"hooks": handlers}],
+    }, source_scope="user", source_path=tmp_path / "config.toml")
+    runtime = NativeRuntime(
+        runtime.binary, tmp_path / "kernel", extension_settings=lambda _: (definitions, servers), mcp_menu=lambda: menu,
+    )
+    assert "mcp_servers" not in runtime.extensions(str(tmp_path), include_mcp=False)
+    observed = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            observed.append(body)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            item = {
+                "type": "function_call", "call_id": "call1", "name": "ping",
+                "namespace": "mcp__sample", "arguments": json.dumps({"value": "proof-82"}),
+            } if len(observed) == 1 and policy != "hook" else {
+                "type": "message", "id": "msg", "role": "assistant",
+                "content": [{"type": "output_text", "text": "done"}],
+            }
+            response_id = f"resp_{len(observed)}"
+            for event in (
+                {"type": "response.created", "response": {"id": response_id}},
+                {"type": "response.output_item.done", "item": item},
+                {"type": "response.completed", "response": {"id": response_id}},
+            ):
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model, sdk.ReceiptStore() as store:
+        worker = threading.Thread(target=model.serve_forever, daemon=True)
+        worker.start()
+        try:
+            cwd = str(tmp_path)
+            config = runtime.configure(cwd, {"primary": {
+                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
+                "model": "test", "route": "responses",
+            }}, store)
+            extensions = runtime.extensions(cwd)
+            assert "calls.txt" not in str(config.config_overrides)
+            ask = AsyncMock(return_value=SimpleNamespace(decision=policy))
+            context = SimpleNamespace(
+                turn_id="host-turn", permissions=SimpleNamespace(approval_policy="on-request"),
+                approval_coordinator=SimpleNamespace(request_outcome=ask),
+            )
+            host = HostCallbacks(context, {}, {}, None)
+            callback = AsyncMock(side_effect=host.answer)
+            async with asyncio.timeout(40), sdk.AsyncAgentRuntimeClient(config, approval_handler=callback) as client:
+                await client.initialize()
+                thread = await client.thread_start({"cwd": cwd, "config": extensions, "sandbox": "read-only"})
+                tid = thread.thread.id
+                await verify_hooks(client, tid, extensions)
+                turn = await client.turn_start(tid, "call ping")
+                host.active_turn = (tid, turn.turn.id)
+                await client.wait_for_turn_completed(turn.turn.id)
+                await project_servers(client, tid, menu)
+        finally:
+            model.shutdown()
+            worker.join()
+    assert (tmp_path / "calls.txt").read_text().splitlines() == ["accepted"]
+    assert menu.snapshot.services[0].tools == ("ping",)
+    namespaces = [tool for tool in observed[0]["tools"] if tool.get("name") == "mcp__sample"]
+    assert len(namespaces) == 1, str([t.get("name") for t in observed[0]["tools"]])
+    assert [tool["name"] for tool in namespaces[0]["tools"]] == ["ping"]
+    assert len(observed) == (1 if policy == "hook" else 2)
+    calls = sum(fact.event == "tool.started" for fact in read_facts(fixture.facts_path))
+    assert calls == int(policy != "cancel")
+    if policy in {"approve", "accept", "http"}:
+        assert "proof-82" in str(observed[1]["input"])
+    if policy in {"approve", "hook", "http"}:
+        callback.assert_not_called()
+    else:
+        ask.assert_awaited_once()
+        assert ask.await_args.args[0]["tool_name"] == "ping"
+        callback.assert_awaited_once()
+        method, params = callback.await_args.args
+        assert method == "mcpServer/elicitation/request"
+        assert params["_meta"]["agent_runtime_approval_kind"] == "mcp_tool_call"
+        assert params["threadId"] == tid and params["turnId"] == turn.turn.id
+
+
+@pytest.mark.anyio
+async def test_oauth_login_correlates_completion_and_keeps_headers_out_of_arguments(tmp_path):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    runtime = NativeRuntime(Path(sys.executable), tmp_path / "kernel")
+    presenter = Mock()
+    login = NativeMcpLogin(runtime, tmp_path, AsyncMock(return_value=False))
+    request = McpOAuthLoginRequest(
+        McpOAuthTarget("docs", "https://example.test/mcp"), headers=(("X-Key", "private-header"),),
+    )
+    with patch("agent_runtime.AsyncAgentRuntimeClient") as sdk:
+        client = sdk.return_value.__aenter__.return_value
+        client.initialize = AsyncMock()
+        client.request = AsyncMock(return_value=SimpleNamespace(
+            login_id="current", authorization_url="https://example.test/authorize",
+        ))
+        client.next_notification = AsyncMock(side_effect=[
+            SimpleNamespace(payload=api.McpServerOauthLoginCompletedNotification(
+                name="docs", success=success, login_id=identity,
+            )) for identity, success in [("old", False), ("current", True)]
+        ])
+        await login.login(request, presenter)
+        config = sdk.call_args.args[0]
+        assert "private-header" not in str(config.config_overrides)
+        assert "private-header" in config.env.values()
+        assert client.request.await_args.args[0] == "mcpServer/oauth/login"
+        assert client.next_notification.await_count == 2
+        presenter.browser_unavailable.assert_called_once()

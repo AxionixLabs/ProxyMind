@@ -31,7 +31,6 @@ from infrastructure.config.schema import ConfigOverride
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
 from infrastructure.errors import AppError
-from infrastructure.mcp.settings import normalize_mcp_servers
 from infrastructure.platform.macos_security import macos_path_has_quarantine
 from infrastructure.platform.shell_tools import (
     SHELL_TOOL_LAYOUT,
@@ -345,9 +344,7 @@ def _mcp_config_check(context: DoctorContext) -> DoctorCheck:
             profile=context.config_profile,
             workspace=Path.cwd(),
         ).resolve(create=False)
-        servers = normalize_mcp_servers(
-            resolution.config.get("mcp_servers")
-        )
+        servers = resolution.config.get("mcp_servers", {}).values()
     except (OSError, TypeError, ValueError) as error:
         return DoctorCheck(
             "external_mcp",

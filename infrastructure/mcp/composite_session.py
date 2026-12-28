@@ -8,61 +8,25 @@ from mcp import types as mcp_types
 from mcp.shared.session import ProgressFnT
 
 from agent.ports import (
-    ExternalToolGroupPort,
     McpSessionPort,
     ToolRegistryPort,
 )
-from agent.domain.approvals import McpToolDescriptor
-from agent.domain.mcp_elicitation import McpInvocation
-from infrastructure.mcp.approval import prepare_mcp_approval_descriptor
-from infrastructure.mcp.external_status import should_reraise_external
-from infrastructure.mcp.values import truncate_text
-from observability import observe_exception
 
 if typing.TYPE_CHECKING:
     from agent.application.turns.context import TurnContext
 
 
 class CompositeToolSession(McpSessionPort):
-    """合并本地扩展、外部 MCP 和业务服务，按实际连接确定工具来源。"""
+    """合并本地扩展和业务服务，按实际连接确定工具来源。"""
 
     def __init__(
         self,
         service_session: McpSessionPort | None = None,
-        external_group: ExternalToolGroupPort | None = None,
         client_registry: ToolRegistryPort | None = None,
     ) -> None:
         """保存当前工具目录使用的会话和本地注册表。"""
         self.service_session = service_session
-        self.external_group = external_group
         self.client_registry = client_registry
-
-    def display_name_for_tool(self, name: str) -> str:
-        """把外部工具限定名投影为服务声明的原始名称。"""
-        if self.external_group is None:
-            return name
-        tool = self.external_group.tools.get(name)
-        if tool is None:
-            return name
-        return str(tool.name or name).strip() or name
-
-    @staticmethod
-    def _external_tool(
-        tool: mcp_types.Tool,
-        *,
-        display_name: str,
-        description: str,
-        meta: dict[str, typing.Any]
-    ) -> mcp_types.Tool:
-        """生成用于模型侧展示的工具对象，保留原始输入 schema。"""
-        return tool.model_copy(
-            update={
-                "name": display_name,
-                "description": truncate_text(description, 2048),
-                "inputSchema": tool.inputSchema,
-                "meta": meta
-            }
-        )
 
     async def list_tools(self) -> mcp_types.ListToolsResult:
         """返回全部可用工具合并后的工具列表。"""
@@ -87,58 +51,7 @@ class CompositeToolSession(McpSessionPort):
                 }
                 tools.append(tool.model_copy(update={"meta": {**meta, "service": True}}))
 
-        if self.external_group is not None:
-            try:
-                for display_name, tool in self.external_group.tools.items():
-                    alias = (
-                        display_name.split("__", 2)[1]
-                        if display_name.startswith("mcp__")
-                        else "external"
-                    )
-
-                    meta = {
-                        key: value for key, value in (tool.meta or {}).items()
-                        if key not in {"client_builtin", "service"}
-                    }
-                    meta["external"] = True
-                    meta["server"] = alias
-                    meta["transport"] = str(meta.get("transport") or "external").strip().lower()
-
-                    description = str(tool.description or "").strip()
-                    prefix = f"[External {alias}]"
-                    full_description = f"{prefix} {description}".strip() if description else prefix
-
-                    tools.append(
-                        self._external_tool(
-                            tool,
-                            display_name=display_name,
-                            description=full_description,
-                            meta=meta
-                        )
-                    )
-            except BaseException as exc:
-                if should_reraise_external(exc):
-                    raise
-                observe_exception(
-                    "external_mcp.tools.failed",
-                    exc,
-                    level="WARNING",
-                )
-
         return mcp_types.ListToolsResult(tools=tools)
-
-    def mcp_approval_descriptor(
-        self,
-        name: str,
-        arguments: dict[str, typing.Any],
-    ) -> McpToolDescriptor | None:
-        """校验外部 MCP 调用并返回类型化审批描述符。"""
-        if self.external_group is None:
-            return None
-        tool = self.external_group.tools.get(name)
-        if tool is None:
-            return None
-        return prepare_mcp_approval_descriptor(name, tool, arguments)
 
     async def call_tool(
         self,
@@ -153,7 +66,7 @@ class CompositeToolSession(McpSessionPort):
         turn_context: "TurnContext | None" = None,
         pref_config: typing.Mapping[str, typing.Any] | None = None
     ) -> mcp_types.CallToolResult:
-        """根据工具名称选择外部会话或本地会话执行调用。"""
+        """根据工具名称选择业务服务或本地扩展执行调用。"""
         payload = arguments if args is None else args
 
         if self.client_registry is not None and self.client_registry.has_tool(name):
@@ -169,20 +82,8 @@ class CompositeToolSession(McpSessionPort):
                 pref_config=pref_config,
             )
 
-        if self.external_group is not None and name in self.external_group.tools:
-            if call_id is None or not call_id.strip():
-                raise ValueError("external MCP call_id is required")
-            if turn_context is None:
-                raise TypeError("external MCP turn context is required")
-            return await self.external_group.call_tool(
-                name,
-                payload,
-                read_timeout_seconds=read_timeout_seconds,
-                progress_callback=progress_callback,
-                meta=meta,
-                invocation=McpInvocation(turn_context.agent.root_session_id, turn_context.turn_id,
-                    call_id, turn_context.agent.agent_id, turn_context.permissions.approval_policy != "never"),
-            )
+        if name.startswith("mcp__"):
+            raise KeyError("外接 MCP 工具仅由内核调用")
 
         if self.service_session is not None:
             return await self.service_session.call_tool(

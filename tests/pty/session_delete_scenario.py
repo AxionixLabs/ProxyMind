@@ -10,11 +10,8 @@ from types import SimpleNamespace
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.application.config.session_identity import derive_local_session_id
-from agent.application.hooks.context import HookExecutionContext
 from agent.composition import open_turn_application
 from agent.domain.policies import preset_permissions
-from agent.harness.hooks.scope import HookExecutionScope
-from agent.harness.hooks.session_lifecycle import SessionLifecycleGateway
 from agent.harness.process_lifecycle import ProcessLifecycle
 from agent.harness.sessions.root import RootConversationSession
 from frontends.cli.bootstrap import finalize_application
@@ -44,14 +41,6 @@ from tests.pty.tui_scenario import (
     _run_ctrl_c_exit,
     LocalTurn,
 )
-
-
-class EmptyHooks:
-    """隔离目录没有配置 Hook，仍通过生产生命周期网关执行收束。"""
-
-    def hook_scope(self, context: HookExecutionContext) -> HookExecutionScope:
-        """按正式 Hook 契约返回空范围。"""
-        return HookExecutionScope.empty(context)
 
 
 class DeletionScenario:
@@ -118,18 +107,15 @@ async def run(directory: Path, mode: str) -> int:
         """返回隔离场景的固定模型标签。"""
         return {"primary": {"model": "isolated-test"}}
 
-    hooks = EmptyHooks()
     session = RootConversationSession(
         history,
         workspace=lambda: str(directory), permissions=lambda: preset_permissions("auto"),
         preference_config=lambda: {"primary": {"model": "isolated-test"}}, fresh_preferences=preferences,
         permission_grants=None, approval_ledger=None, output_record_path="",
         transcript_factory=transcripts.writer, transcript_path_for=transcripts.path_for_session,
-        hook_scope_provider=hooks,
-        session_lifecycle=SessionLifecycleGateway(scope_factory=hooks.hook_scope, cleanup_session=cleanup),
-        hook_session_cleanup=cleanup, javascript_session_cleanup=cleanup,
+        javascript_session_cleanup=cleanup,
         desktop_session_cleanup=cleanup,
-        command_hook_cleanup=lambda _sid: None, event_session_close=cleanup,
+        event_session_close=cleanup,
         await_cleanup=lifecycle.await_cleanup,
         session_deletion_store=backend, thread_deletion=DeletionScenario(directory, sessions),
     )

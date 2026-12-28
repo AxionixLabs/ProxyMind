@@ -296,7 +296,6 @@ class McpServerRuntime(object):
 
         try:
             await pref.load_pref()
-            await host.execution.external_mcp.start()
             turn_application = runtime_services.create_turn_application(
                 agent_runtime_db_path()
             )

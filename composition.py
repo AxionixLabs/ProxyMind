@@ -19,10 +19,10 @@ from agent.application.config.settings import (
 )
 from agent.application.config.skills import SkillSpec
 from agent.application.turns.foreground import ApplicationTurnForegroundLifecycle
+from agent.domain.hooks import HookDefinitionConfig
+from agent.protocol.json_value import ThawedJsonValue
 from agent.domain.policies import PermissionSettings
 from agent.harness.execution.resources import ExecutionResources
-from agent.harness.hooks.session_lifecycle import SessionLifecycleGateway
-from agent.harness.hooks.tool_lifecycle import CommandHookSessionStore
 from agent.harness.process_resources import ProcessResourceOwner
 from agent.harness.sessions.root import RootConversationSession
 from agent.harness.subscription.owner import SubscriptionRuntimeOwner
@@ -32,13 +32,9 @@ from agent.ports import (
     AttachmentStatePort,
     FrontendActivityPort,
     FrontendPort,
-    HookMcpRunnerBinder,
     HookRegistryPort,
-    HookScopeProviderPort,
-    HookStatusPort,
     JavaScriptExecutionPort,
     JavaScriptSessionLifecyclePort,
-    McpRuntimeContext,
     ProcessLifecyclePort,
     ProcessResourcePort,
     SubscriptionHost,
@@ -75,8 +71,6 @@ from infrastructure.config.runtime_paths import (
 )
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.settings_session import SettingsSession
-from infrastructure.mcp.approval_policy import ConfigMcpPersistentApprovalStore
-from infrastructure.mcp.hook_runner import HookMcpRunner as HookMcpRunnerAdapter
 from infrastructure.persistence.conversation_history import LocalConversationHistory
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
 from infrastructure.platform.network import (
@@ -174,7 +168,6 @@ class ApplicationHost:
         approval_presenter: ApprovalPresenterPort,
         turn_completion_presenter: TurnCompletionPresenterPort,
         hook_startup_warnings: tuple[str, ...] = (),
-        hook_status: HookStatusPort | None = None,
         agent_settings: AgentSettings | None = None,
         feature_settings: FeatureSettings | None = None,
     ) -> None:
@@ -219,9 +212,7 @@ class ApplicationHost:
             self.settings.config,
             hook_registry,
             workspace=lambda: self.history_workspace,
-            status_port=hook_status,
         )
-        self.command_hook_sessions = CommandHookSessionStore()
         self.turn_foreground_lifecycle = ApplicationTurnForegroundLifecycle(
             self.frontend,
             self.activity,
@@ -231,10 +222,6 @@ class ApplicationHost:
 
         history_store = ConversationHistoryStore(conversation_history_db_path())
         transcripts = ConversationTranscriptStore()
-        self.session_lifecycle = SessionLifecycleGateway(
-            scope_factory=self.hooks.hook_scope,
-            cleanup_session=self.hooks.cleanup_session,
-        )
         legacy_approval_coordinator = ApprovalCoordinator(
             approval_presenter,
             snapshot_error_handler=_observe_approval_snapshot_failure,
@@ -244,9 +231,6 @@ class ApplicationHost:
             legacy_approval_coordinator,
             fact_store=SQLiteApprovalFactStore(approval_fact_db_path()),
             grant_store=InMemorySessionGrantStore(),
-            persistent_mcp_approvals=ConfigMcpPersistentApprovalStore(
-                config_session
-            ),
         )
         self.approval_call_ledger = ApprovalCallLedger()
         self.permission_grants = PermissionGrantStore()
@@ -303,19 +287,6 @@ class ApplicationHost:
         )
         self.network_approval_service = network_service_holder["service"]
 
-        mcp_runtime_builder = runtime_services.create_mcp_runtime
-        mcp_runtime_context = McpRuntimeContext(
-            config=self.settings.config,
-            start_activity=self.activity.start_external_mcp,
-            stop_activity=self.activity.stop,
-            await_cleanup=self.lifecycle.await_cleanup,
-            elicitation=self.elicitation,
-        )
-        external_runtime_factory = (
-            (lambda: mcp_runtime_builder(mcp_runtime_context))
-            if mcp_runtime_builder is not None
-            else None
-        )
         self.execution = ExecutionResources(
             tool_runtime_builder=runtime_services.create_tool_runtime,
             client_registry_factory=(
@@ -329,13 +300,9 @@ class ApplicationHost:
                     features=self.features,
                 )
             ),
-            external_runtime_factory=external_runtime_factory,
+            mcp_config=self.settings.config,
             await_cleanup=self.lifecycle.await_cleanup,
         )
-        if isinstance(hook_registry, HookMcpRunnerBinder):
-            hook_registry.bind_mcp_runner(
-                HookMcpRunnerAdapter(self.execution.external_mcp.use_tools)
-            )
 
         history = LocalConversationHistory(
             history_store,
@@ -358,6 +325,8 @@ class ApplicationHost:
         self.local_sessions = NativeSessions(
             NativeRuntime.discover(
                 root, state_home(), active_preferences=self.settings.preference_config,
+                extension_settings=self._extension_settings,
+                mcp_menu=lambda: self.execution.external_mcp,
                 skill_settings=lambda: self.settings.config.load().get("skills"),
             ),
             history, lambda: self.history_workspace,
@@ -380,12 +349,8 @@ class ApplicationHost:
             output_record_path=str(self.report.output_record_path or ""),
             transcript_factory=transcripts.writer,
             transcript_path_for=transcripts.path_for_session,
-            hook_scope_provider=self.hooks,
-            session_lifecycle=self.session_lifecycle,
-            hook_session_cleanup=self.hooks.cleanup_session,
             javascript_session_cleanup=self.javascript_lifecycle.close_session,
             desktop_session_cleanup=self.desktop_lifecycle.close_session,
-            command_hook_cleanup=self.command_hook_sessions.clear_root,
             event_session_close=None,
             await_cleanup=self.lifecycle.await_cleanup,
             session_deletion_store=deletion_store,
@@ -405,8 +370,6 @@ class ApplicationHost:
             close_subscription=self.subscription.close,
             cancel_service_startup=self.service_runtime.cancel_startup,
             close_approvals=self.approval_coordinator.close,
-            clear_command_hooks=self.command_hook_sessions.clear,
-            close_hooks=self.hooks.close,
             close_javascript=self.javascript_lifecycle.close,
             close_desktop=self.desktop_lifecycle.close,
             close_workspace=self.workspace_runtime.close,
@@ -449,11 +412,6 @@ class ApplicationHost:
         """返回当前根轮次绑定的工作区。"""
         return self.history_workspace
 
-    @property
-    def hook_scope_provider(self) -> HookScopeProviderPort:
-        """返回根轮次的 Hook 作用域提供器。"""
-        return self.hooks
-
     def capture_environment(
         self,
         *,
@@ -467,13 +425,19 @@ class ApplicationHost:
             workspace_root=Path(workspace_root),
         )
 
+    def _extension_settings(self, cwd: str) -> tuple[tuple[HookDefinitionConfig, ...], ThawedJsonValue]:
+        """用同一次工作区解析冻结 Hook 信任和对应服务配置。"""
+        workspace = Path(cwd).resolve()
+        resolution = self.settings.config.resolve(workspace=workspace)
+        return self.hooks.approved(workspace, resolution), resolution.config.get("mcp_servers")
+
     def set_history_workspace(self, workspace: str | Path) -> str:
         """原子替换后续 Turn 使用的工作区能力和工具注册表。"""
         normalized = normalize_workspace(workspace)
         if normalized and normalized != self.history_workspace:
             self.workspace_runtime.replace(normalized)
             self.history_workspace = normalized
-            self.command_hook_sessions.clear()
+            self.execution.external_mcp.reset()
             self.execution.rebuild_client_registry()
             observe("workspace.changed", workspace=self.history_workspace)
         return self.history_workspace
@@ -518,7 +482,6 @@ class ApplicationHost:
             self.features = features
             self.agent_settings = agents
             self.hook_startup_warnings = resolution.hook_warnings
-            self.command_hook_sessions.clear()
             self.execution.activate_client_registry(client)
 
         return WorkspaceChange(

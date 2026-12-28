@@ -106,7 +106,7 @@ async def test_service_menu_navigation_preserves_raw_key_selection_scroll_and_sa
     assert [option.label for option in child.request.options] == ["start", "force", "stop", "restart", "status"]
     assert child.request.description_layout is MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW
     assert [item.description for item in child.request.footer_hint.commands] == ["to confirm", "to go back"]
-    assert "close its child processes" in child.request.options[2].detail
+    assert "Active calls continue" in child.request.options[2].detail
     assert "only if enabled" in child.request.options[3].detail
     assert "f18" in "".join(text for _, text in menu.footer_fragments())
     assert "f19" in "".join(text for _, text in menu.footer_fragments())
@@ -140,14 +140,14 @@ async def test_empty_menu_closes_without_control_request(config_error, key):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("transport", ["streamable_http", "sse"])
-async def test_remote_service_menu_stop_explains_remote_stays_running(transport):
+async def test_remote_service_menu_stop_applies_on_next_turn(transport):
     host, _ = _host([_service(transport=transport, config_enabled=False, state="ready")])
     menu, runtime = _menu()
     task = asyncio.create_task(mcp.choose_mcp_action(runtime, host))
     await asyncio.sleep(0)
     _press(menu, "f18")
     assert "temporary connection" in menu.state.request.status
-    assert menu.state.request.options[2].detail == "Disconnect this service; the remote server keeps running."
+    assert menu.state.request.options[2].detail == "Exclude this service from future turns. Active calls continue."
     _press(menu, "f19")
     _press(menu, "f19")
     assert await task is None
@@ -180,7 +180,7 @@ async def test_direct_request_is_explicit_all_and_menu_key_all_stays_single(acti
     host, _ = _host([_service()])
     for command in (mcp.all_mcp_request(host, action), _request(host, action)):
         await mcp.run_mcp_action(host, command)
-        host.execution.external_mcp.control.assert_awaited_with(command, defer_activity_stop=True)
+        host.execution.external_mcp.control.assert_awaited_with(command)
     assert isinstance(mcp.all_mcp_request(host, action).target, McpAllServices)
     assert _request(host, action).target == McpSingleService("all")
 
@@ -305,8 +305,8 @@ def test_disabled_start_result_has_one_connector_space_and_normal_text_color():
     mcp.render_mcp_action_result(host, result)
     block = views[0].renderable
     assert block.plain_text == (
-        "■ External MCP · playwright · start complete\n"
-        "  └ playwright: disabled · stopped · disabled · stdio · 0 tools"
+        "■ External MCP · playwright · start · next turn\n"
+        "  └ playwright: disabled · last turn / next selection · stopped · disabled · stdio · 0 tools"
     )
     assert all(span.style.foreground != "ansired" for span in block.spans)
 
@@ -359,96 +359,3 @@ async def test_foreground_activity_handoff_has_one_scoped_final_result(dispositi
     assert "External MCP · all · stop" in text
     assert ("interrupted" in text) == (disposition == "cancel")
     assert not host.frontend.runtime.foreground_active
-
-
-@pytest.mark.parametrize(
-    ("snapshot", "expected"),
-    [
-        (
-            {
-                "done": True,
-                "items": [
-                    {
-                        "name": "docs",
-                        "state": "ready",
-                        "tools": 4,
-                        "discovered": 7,
-                        "filtered": 3,
-                    },
-                ],
-            },
-            "■ External MCP ready · 1/1 servers · 4 tools · 3 filtered",
-        ),
-        (
-            {
-                "done": True,
-                "items": [
-                    {
-                        "name": "docs",
-                        "state": "failed",
-                        "tools": 0,
-                        "detail": "timeout",
-                    },
-                ],
-            },
-            "■ External MCP failed · 0/1 servers\n  └ docs: timeout",
-        ),
-    ],
-)
-def test_external_mcp_start_result_is_committed_to_tui(
-    snapshot,
-    expected,
-) -> None:
-    views = []
-    host = SimpleNamespace(
-        execution=_execution(_external_mcp_owner(
-            SimpleNamespace(last_start_snapshot=snapshot),
-        )),
-        frontend=SimpleNamespace(
-            application=_application(views),
-        ),
-    )
-
-    assert mcp.render_external_mcp_start_status(host)
-
-    status = next(
-        view for view in views
-        if view.type == "tui.external_mcp.status"
-    )
-    assert status.renderable.plain_text == expected
-
-
-def test_partial_external_mcp_failure_is_not_bold() -> None:
-    snapshot = {
-        "done": True,
-        "items": [
-            {"name": "github", "state": "ready", "tools": 7},
-            {
-                "name": "docs",
-                "state": "failed",
-                "tools": 0,
-                "detail": "timeout",
-            },
-        ],
-    }
-    views = []
-    host = SimpleNamespace(
-        execution=_execution(_external_mcp_owner(
-            SimpleNamespace(last_start_snapshot=snapshot),
-        )),
-        frontend=SimpleNamespace(
-            application=_application(views),
-        ),
-    )
-
-    assert mcp.render_external_mcp_start_status(host)
-
-    status = next(
-        view for view in views
-        if view.type == "tui.external_mcp.status"
-    )
-    assert status.renderable.plain_text == (
-        "■ External MCP ready · 1/2 servers · 7 tools\n"
-        "  └ docs: timeout"
-    )
-    assert all(not span.style.bold for span in status.renderable.spans)
