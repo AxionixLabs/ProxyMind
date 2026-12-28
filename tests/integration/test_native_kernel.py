@@ -41,8 +41,9 @@ from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.domain.transcripts import TranscriptEntry
 from agent.ports.session_deletion import (
-    RemoteDeletionRequest,
-    RemoteDeletionTarget,
+    ThreadDeletionError,
+    ThreadDeletionRequest,
+    ThreadDeletionTarget,
 )
 from agent.protocol.commands import SteerTurnInput
 from infrastructure.config.paths import STATE_HOME_ENV
@@ -129,6 +130,20 @@ async def test_fork_replays_edits_once_and_restores_selected_input(tmp_path):
         await sessions.fork_session(**{**args, "before_turn_id": "1"})
     with pytest.raises(ValueError, match="定位"):
         await sessions.fork_session(**{**args, "before_turn_id": "missing"})
+
+
+@pytest.mark.anyio
+async def test_deletion_recovery_never_resubmits_or_confirms_an_unreadable_index(tmp_path):
+    sessions = NativeSessions(NativeRuntime(tmp_path / "missing", tmp_path), Mock(), str, Mock(), str)
+    request = ThreadDeletionRequest("id", ThreadDeletionTarget("cid", "sid"))
+    binding = ThreadBinding(tmp_path, "workspace", "cid", "sid")
+    binding.resolve("thread")
+    with pytest.raises(ThreadDeletionError, match="local_delete_pending"):
+        await sessions.recover(request)
+    assert binding.resolve() == "thread"
+    (tmp_path / "threads.sqlite3").write_bytes(b"not a sqlite file")
+    with pytest.raises(ThreadDeletionError, match="thread_lookup_failed"):
+        await sessions.recover(request)
 
 
 def test_native_thread_binding_never_replaces_or_crosses_workspaces(tmp_path):
@@ -314,7 +329,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                 })]
                 assert [event.status for event in events] == ["started", "completed"], events[-1].message
                 sessions = NativeSessions(runtime, Mock(), lambda: cwd, Mock(), Mock())
-                request = RemoteDeletionRequest("test", RemoteDeletionTarget(cid, sid))
+                request = ThreadDeletionRequest("test", ThreadDeletionTarget(cid, sid))
                 assert await sessions.delete(request) == await sessions.recover(request)
                 assert ThreadBinding(runtime.home, cwd, cid, sid).resolve() is None
         finally:

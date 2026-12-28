@@ -1176,7 +1176,7 @@ async def test_delete_recovery_rejects_invalid_arguments_without_requests(value)
 @pytest.mark.parametrize("retired", (True, False))
 async def test_delete_recovery_uses_saved_request_and_only_exits_retired_current(retired) -> None:
     conversation = SimpleNamespace(
-        recover_delete=AsyncMock(return_value=SessionDeletionResult("deleted", request_id="delete_saved", remote_deleted=True)),
+        recover_delete=AsyncMock(return_value=SessionDeletionResult("deleted", request_id="delete_saved", threads_deleted=True)),
         delete_session=AsyncMock(), session_retired=retired,
     )
     host = SimpleNamespace(

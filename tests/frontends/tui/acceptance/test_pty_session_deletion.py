@@ -1,37 +1,20 @@
-"""真实 ConPTY、TCP 故障服务及独立进程的删除恢复验收。"""
+"""真实终端、本地内核及独立进程的删除恢复验收。"""
 
 import json
 import os
-import secrets
-import socket
 import subprocess
 import sys
-import threading
 import time
-from contextlib import suppress
 from dataclasses import (
     asdict,
     replace,
 )
 from tests.fixtures import public_identifiers as published
-from http.server import (
-    BaseHTTPRequestHandler,
-    ThreadingHTTPServer,
-)
 from pathlib import Path
-from urllib.parse import (
-    parse_qs,
-    urlparse,
-)
-
 import pytest
 
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
 from agent.protocol.context_usage import SessionTokenUsageRecord
-from protocol.schema.session_deletion import (
-    SessionDeletionRequest,
-    SessionDeletionTarget,
-)
 from tests.agent.stores.sessions.deletion_fixture import (
     rows,
     seeded,
@@ -48,80 +31,33 @@ from tests.pty import (
 pytestmark = pytest.mark.pty_acceptance
 
 
-class DeletionServer:
-    def __init__(self):
+class DeletionProbe:
+    def __init__(self, directory):
+        self.directory = directory
         self.mode = "success"
-        self.posts = []
-        self.gets = []
-        self.receipts = {}
-        self.received = threading.Event()
-        self.release = threading.Event()
-        state = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *_args):
-                pass
-
-            def reply(self, status, body):
-                data = json.dumps(body).encode()
-                with suppress(BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                    self.send_response(status)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
-
-            def do_POST(self):
-                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                assert self.path == "/v1/sessions/delete"
-                assert set(payload) == {"cid", "sid", "request_id", "descendants"}
-                command = SessionDeletionRequest(
-                    payload["request_id"], SessionDeletionTarget(payload["cid"], payload["sid"]),
-                    tuple(SessionDeletionTarget(**target) for target in payload["descendants"]),
-                )
-                state.posts.append(command)
-                if state.mode == "reject":
-                    self.reply(409, {"details": {"code": "session_busy", "retryable": True}})
-                    return
-                receipt = {
-                    "cid": command.root.cid, "sid": command.root.sid, "request_id": command.request_id,
-                    "status": "deleted", "targets": [target.payload() for target in command.targets],
-                }
-                state.receipts[command.request_id] = receipt
-                state.received.set()
-                if state.mode == "lost":
-                    self.connection.shutdown(socket.SHUT_RDWR)
-                    self.connection.close()
-                    return
-                if state.mode == "delay":
-                    state.release.wait(timeout=20)
-                self.reply(200, receipt)
-
-            def do_GET(self):
-                request_id = parse_qs(urlparse(self.path).query)["request_id"][0]
-                state.gets.append(request_id)
-                if request_id not in state.receipts:
-                    self.reply(404, {"details": {"code": "request_not_found"}})
-                    return
-                if state.mode == "delay_get":
-                    state.received.set()
-                    state.release.wait(timeout=20)
-                self.reply(200, state.receipts[request_id])
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
 
     @property
-    def url(self):
-        return f"http://127.0.0.1:{self.server.server_port}"
+    def mode(self):
+        return (self.directory / "fault").read_text(encoding="utf-8")
 
-    def close(self):
-        self.release.set()
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
-        assert not self.thread.is_alive()
+    @mode.setter
+    def mode(self, value):
+        (self.directory / "fault").write_text(value, encoding="utf-8")
+
+    def actions(self, operation):
+        path = self.directory / "actions.jsonl"
+        if not path.is_file():
+            return []
+        events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        return [event for event in events if event["operation"] == operation]
+
+    @property
+    def deletes(self):
+        return self.actions("delete")
+
+    @property
+    def recoveries(self):
+        return [event["request_id"] for event in self.actions("recover")]
 
 
 @pytest.fixture
@@ -137,20 +73,13 @@ def deletion_case(tmp_path):
         "control": {"cid": control.cid, "sid": control.sid}, "before": rows(tmp_path),
     }), encoding="utf-8")
     (tmp_path / "config.toml").write_text("shared_configuration = true\n", encoding="utf-8")
-    server = DeletionServer()
-    try:
-        yield tmp_path, plan, server
-    finally:
-        (tmp_path / "http-facts.json").write_text(json.dumps({
-            "posts": [command.payload() for command in server.posts], "gets": server.gets,
-        }, indent=2), encoding="utf-8")
-        server.close()
+    return tmp_path, plan, DeletionProbe(tmp_path)
 
 
-def launch(directory, server, *, mode="initial", columns=80, rows_count=28, no_color=False):
+def launch(directory, *, mode="initial", columns=80, rows_count=28, no_color=False):
     return spawn_terminal(
-        [sys.executable, "-m", "tests.pty.session_delete_scenario", str(directory), server.url, mode],
-        cwd=Path.cwd(), env={**os.environ, "PYTHONUTF8": "1", "RUNTIME_SERVICE_SECRET": secrets.token_urlsafe(32)},
+        [sys.executable, "-m", "tests.pty.session_delete_scenario", str(directory), mode],
+        cwd=Path.cwd(), env={**os.environ, "PYTHONUTF8": "1"},
         size=TerminalSize(rows=rows_count, columns=columns),
         terminal=TerminalEnvironment(no_color=no_color),
         failure_artifact_directory=directory / "artifacts",
@@ -189,8 +118,8 @@ def verify_new_process(directory):
 
 @pytest.mark.parametrize("columns,rows_count,no_color", [(80, 28, False), (44, 22, False), (36, 18, False), (80, 28, True)])
 def test_native_delete_menu_cancel_confirm_and_scope(deletion_case, columns, rows_count, no_color):
-    directory, plan, server = deletion_case
-    with launch(directory, server, columns=columns, rows_count=rows_count, no_color=no_color) as terminal:
+    directory, plan, probe = deletion_case
+    with launch(directory, columns=columns, rows_count=rows_count, no_color=no_color) as terminal:
         terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
         for index, key in enumerate((PtyKey.ENTER, PtyKey.ESCAPE, PtyKey.CTRL_C)):
             command(terminal, "/delete")
@@ -199,7 +128,7 @@ def test_native_delete_menu_cancel_confirm_and_scope(deletion_case, columns, row
             terminal.send_key(key)
             command(terminal, f"继续验收{index}")
             terminal.wait_for_screen_text(f"Accepted: 继续验收{index}")
-            assert server.posts == []
+            assert probe.deletes == []
         command(terminal, "/delete")
         screen = terminal.wait_for_screen_text("No, keep this session")
         assert "› 1. No, keep this session" in screen.visible_text
@@ -244,8 +173,8 @@ def test_native_delete_menu_cancel_confirm_and_scope(deletion_case, columns, row
             terminal.save_failure_artifacts(directory / "resized-wide")
         terminal.write_user(b"\r\r")
         assert terminal.wait_for_exit(timeout=15) == 0
-        assert len(server.posts) == 1
-        assert len(server.posts[0].targets) == len(plan.targets)
+        assert len(probe.deletes) == 1
+        assert len(probe.deletes[0]["targets"]) == len(plan.targets)
         assert published.RESUME not in terminal.diagnostics().screen.visible_text
         output = terminal.session.output_text()
         assert output.count("Token usage:") == 1
@@ -256,17 +185,17 @@ def test_native_delete_menu_cancel_confirm_and_scope(deletion_case, columns, row
 
 
 def test_rejection_then_lost_response_recovers_original_request(deletion_case):
-    directory, plan, server = deletion_case
+    directory, plan, probe = deletion_case
     backend = store(directory, plan.root)
-    server.mode = "reject"
-    with launch(directory, server) as terminal:
+    probe.mode = "reject"
+    with launch(directory) as terminal:
         terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
         confirm(terminal)
-        terminal.wait_for_screen_text("The server rejected session deletion")
+        terminal.wait_for_screen_text("The runtime rejected session deletion")
         assert backend.pending() == ()
         command(terminal, "after rejection")
         terminal.wait_for_screen_text("Accepted: after rejection")
-        server.mode = "lost"
+        probe.mode = "lost"
         confirm(terminal)
         terminal.wait_for_screen_text("Deletion outcome is unknown.")
         pending = backend.pending()[0]
@@ -275,15 +204,15 @@ def test_rejection_then_lost_response_recovers_original_request(deletion_case):
         terminal.save_failure_artifacts(directory / "unknown")
         command(terminal, f"/delete recover {pending.request_id}")
         assert terminal.wait_for_exit(timeout=15) == 0
-    assert len(server.posts) == 2
-    assert server.gets == [pending.request_id]
+    assert len(probe.deletes) == 2
+    assert probe.recoveries == [pending.request_id]
     verify_new_process(directory)
 
 
 @pytest.mark.parametrize("entry", ["/quit", "/q", "quit", "exit", "/exit", "/shutdown", "ctrl_c", "ctrl_d", "/archive"])
 def test_native_exit_entries_share_one_summary(deletion_case, entry):
-    directory, plan, server = deletion_case
-    with launch(directory, server) as terminal:
+    directory, plan, probe = deletion_case
+    with launch(directory) as terminal:
         terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
         offset = len(terminal.session.output())
         if entry == "ctrl_c":
@@ -314,13 +243,13 @@ def test_native_exit_entries_share_one_summary(deletion_case, entry):
         facts = json.loads((directory / "initial.json").read_text(encoding="utf-8"))
         assert facts["details"]["resources_closed"]
         assert facts["details"].get("service_termination_requested", False) == (entry == "/shutdown")
-    assert not server.posts
+    assert not probe.deletes
 
 
 @pytest.mark.parametrize("columns,no_color,resize", [(80, False, False), (44, False, False), (80, True, False), (80, False, True)])
 def test_native_exit_layout_preserves_history_and_command_style(deletion_case, columns, no_color, resize):
-    directory, plan, server = deletion_case
-    with launch(directory, server, columns=columns, no_color=no_color) as terminal:
+    directory, plan, probe = deletion_case
+    with launch(directory, columns=columns, no_color=no_color) as terminal:
         terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
         if resize:
             terminal.resize(TerminalSize(rows=28, columns=36))
@@ -346,8 +275,8 @@ def test_native_exit_layout_preserves_history_and_command_style(deletion_case, c
 
 @pytest.mark.parametrize("mode", ["empty", "unconfirmed", "close_failure"])
 def test_native_exit_uses_actual_lifecycle_outcome(deletion_case, mode):
-    directory, _plan, server = deletion_case
-    with launch(directory, server, mode=mode) as terminal:
+    directory, _plan, probe = deletion_case
+    with launch(directory, mode=mode) as terminal:
         terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
         command(terminal, "/exit")
         assert terminal.wait_for_exit(timeout=15) == (1 if mode == "close_failure" else 0)
@@ -364,8 +293,8 @@ def test_native_exit_uses_actual_lifecycle_outcome(deletion_case, mode):
 
 @pytest.mark.parametrize("mode", ["streaming", "tool", "retry"])
 def test_native_active_ctrl_c_prints_usage_only_after_ctrl_d_exit(deletion_case, mode):
-    directory, _plan, server = deletion_case
-    with launch(directory, server, mode=mode) as terminal:
+    directory, _plan, probe = deletion_case
+    with launch(directory, mode=mode) as terminal:
         terminal.wait_for_screen_text(f"PTY TUI READY {mode}", timeout=15)
         facts_path = directory / f"{mode}.json"
         terminal.send_key(PtyKey.CTRL_C)
@@ -388,8 +317,8 @@ def test_native_active_ctrl_c_prints_usage_only_after_ctrl_d_exit(deletion_case,
 
 @pytest.mark.parametrize("entry", ["/quit", "/q", "/exit", "quit", "exit", "/shutdown"])
 def test_native_exit_command_interrupts_active_stream_once(deletion_case, entry):
-    directory, _plan, server = deletion_case
-    with launch(directory, server, mode="stream_command") as terminal:
+    directory, _plan, probe = deletion_case
+    with launch(directory, mode="stream_command") as terminal:
         terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
         command(terminal, entry)
         assert terminal.wait_for_exit(timeout=15) == 0
@@ -405,17 +334,17 @@ def test_native_exit_command_interrupts_active_stream_once(deletion_case, entry)
 @pytest.mark.parametrize("exit_during_wait", [False, True])
 @pytest.mark.parametrize("recovery", [False, True])
 def test_delayed_delete_has_no_animation_and_keeps_input_barrier(deletion_case, exit_during_wait, recovery):
-    directory, plan, server = deletion_case
-    server.mode = "lost" if recovery else "delay"
-    with launch(directory, server) as terminal:
+    directory, plan, probe = deletion_case
+    probe.mode = "lost" if recovery else "delay"
+    with launch(directory) as terminal:
         terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
         confirm(terminal)
         if recovery:
             terminal.wait_for_screen_text("Deletion outcome is unknown.")
-            server.mode = "delay_get"
-            server.received.clear()
-            command(terminal, f"/delete recover {server.posts[0].request_id}")
-        assert server.received.wait(timeout=10)
+            probe.mode = "delay_get"
+            (directory / "received").unlink(missing_ok=True)
+            command(terminal, f"/delete recover {probe.deletes[0]['request_id']}")
+        wait_for((directory / "received").exists)
         for index in range(3):
             time.sleep(0.25)
             terminal.save_failure_artifacts(directory / f"waiting-{index}")
@@ -423,28 +352,28 @@ def test_delayed_delete_has_no_animation_and_keeps_input_barrier(deletion_case, 
             assert "Deleting session" not in visible and "Thinking" not in visible
             assert not any(character in visible for character in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
             assert "Token usage" not in visible
-        assert len(server.posts) == 1
+        assert len(probe.deletes) == 1
         if exit_during_wait:
             command(terminal, "/exit")
         else:
             terminal.write_user(b"\r\r")
-            server.release.set()
+            (directory / "release").touch()
         assert terminal.wait_for_exit(timeout=15) == 0
         terminal.save_failure_artifacts(directory / "delayed-exit")
         raw = terminal.session.output_text()
         assert raw.count("Token usage") == 1
         assert published.RESUME not in raw
-        assert len(server.posts) == 1
+        assert len(probe.deletes) == 1
         if exit_during_wait:
             assert "Session deletion is pending." in raw
-            assert f"/delete recover {server.posts[0].request_id}" in raw
+            assert f"/delete recover {probe.deletes[0]['request_id']}" in raw
         else:
             verify_new_process(directory)
 
 
 @pytest.mark.parametrize("failure", ("cancel", "crash", "writer"))
 def test_restart_recovers_without_resubmission(deletion_case, failure):
-    directory, plan, server = deletion_case
+    directory, plan, probe = deletion_case
     backend = store(directory, plan.root)
     writer = None
     if failure == "writer":
@@ -452,18 +381,18 @@ def test_restart_recovers_without_resubmission(deletion_case, failure):
         writer = transcripts.writer(transcripts.existing_path_for_session(plan.root.sid), session_id=plan.root.sid)
         writer.open()
     else:
-        server.mode = "delay"
+        probe.mode = "delay"
     try:
-        with launch(directory, server) as terminal:
+        with launch(directory) as terminal:
             terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
             confirm(terminal)
-            assert server.received.wait(timeout=10)
+            wait_for((directory / "received").exists)
             pending = backend.pending()[0]
             if failure == "cancel":
                 terminal.send_key(PtyKey.CTRL_C)
                 terminal.wait_for_screen_text("Deletion was interrupted")
             elif failure == "writer":
-                terminal.wait_for_screen_text("local cleanup did not finish")
+                terminal.wait_for_screen_text("history cleanup did not finish")
             terminal.save_failure_artifacts(directory / failure)
             if failure != "crash":
                 command(terminal, "/quit")
@@ -471,8 +400,8 @@ def test_restart_recovers_without_resubmission(deletion_case, failure):
     finally:
         if writer is not None:
             writer.close()
-        server.release.set()
-    with launch(directory, server, mode="recovery") as terminal:
+        (directory / "release").touch()
+    with launch(directory, mode="recovery") as terminal:
         terminal.wait_for_screen_text("DELETE ACCEPTANCE READY", timeout=15)
         command(terminal, f"/delete recover {pending.request_id}")
         terminal.wait_for_screen_text("Session deletion recovered.")
@@ -480,6 +409,6 @@ def test_restart_recovers_without_resubmission(deletion_case, failure):
         terminal.save_failure_artifacts(directory / "recovered")
         command(terminal, "/quit")
         assert terminal.wait_for_exit(timeout=15) == 0
-    assert len(server.posts) == 1
-    assert server.gets == [pending.request_id]
+    assert len(probe.deletes) == 1
+    assert probe.recoveries == [pending.request_id]
     verify_new_process(directory)

@@ -13,9 +13,9 @@ from agent.adapters.protocol.native_config import NativeRuntime
 from agent.domain.transcripts import TranscriptReplay
 from agent.ports.conversation import ConversationHistoryPort
 from agent.ports.session_deletion import (
-    RemoteDeletionReceipt,
-    RemoteDeletionRequest,
-    SessionDeletionRemoteError,
+    ThreadDeletionReceipt,
+    ThreadDeletionRequest,
+    ThreadDeletionError,
 )
 from agent.ports.transcript import TranscriptFactory
 from agent.protocol.commands import (
@@ -136,7 +136,7 @@ class NativeSessions:
             turns, before_turn_id, prompt if prompt_source == "server" else None,
         )
 
-    async def delete(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
+    async def delete(self, request: ThreadDeletionRequest) -> ThreadDeletionReceipt:
         """先请求内核删除对应线程，确认后再允许清理本地索引。"""
         path = self.runtime.home / "threads.sqlite3"
         if path.exists():
@@ -149,12 +149,15 @@ class NativeSessions:
                         for (tid,) in rows:
                             await self._delete_thread(tid)
                             with db:
-                                db.execute("DELETE FROM threads WHERE tid=?", (tid,))
+                                db.execute(
+                                    "DELETE FROM threads WHERE cid=? AND sid=? AND tid=?",
+                                    (target.cid, target.sid, tid),
+                                )
             except (ImportError, sqlite3.Error, OSError, ValueError) as exc:
-                raise SessionDeletionRemoteError(outcome="unknown", code="local_delete_failed") from exc
+                raise ThreadDeletionError(outcome="unknown", code="local_delete_failed") from exc
         return self._finish_deletion(request)
 
-    def _finish_deletion(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
+    def _finish_deletion(self, request: ThreadDeletionRequest) -> ThreadDeletionReceipt:
         """清理分支记录后确认删除，允许中断后继续完成。"""
         forks = self.runtime.home / "forks.sqlite3"
         if forks.exists():
@@ -166,8 +169,8 @@ class NativeSessions:
                             (target.cid, target.sid, target.cid, target.sid),
                         )
             except sqlite3.Error as exc:
-                raise SessionDeletionRemoteError(outcome="unknown", code="fork_cleanup_failed") from exc
-        return RemoteDeletionReceipt(request.request_id, request.root, request.targets)
+                raise ThreadDeletionError(outcome="unknown", code="fork_cleanup_failed") from exc
+        return ThreadDeletionReceipt(request.request_id, request.root, request.targets)
 
     async def _delete_thread(self, tid: str) -> None:
         """向本地进程提交已知线程标识，无需配置模型。"""
@@ -185,16 +188,22 @@ class NativeSessions:
                     await client.initialize()
                     await client.request("thread/delete", {"threadId": tid}, response_model=ThreadDeleteResponse)
             except AgentRuntimeError as exc:
-                raise SessionDeletionRemoteError(outcome="unknown", code="thread_delete_failed") from exc
+                raise ThreadDeletionError(outcome="unknown", code="thread_delete_failed") from exc
 
-    async def recover(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
+    async def recover(self, request: ThreadDeletionRequest) -> ThreadDeletionReceipt:
         """仅当原计划的全部线程关联均已清除时确认删除。"""
         path = self.runtime.home / "threads.sqlite3"
         if path.exists():
-            with contextlib.closing(sqlite3.connect(path)) as db:
-                for target in request.targets:
-                    if db.execute("SELECT 1 FROM threads WHERE cid=? AND sid=?", (target.cid, target.sid)).fetchone():
-                        raise SessionDeletionRemoteError(outcome="unknown", code="local_delete_pending")
+            try:
+                with contextlib.closing(sqlite3.connect(path)) as db:
+                    for target in request.targets:
+                        row = db.execute(
+                            "SELECT 1 FROM threads WHERE cid=? AND sid=?", (target.cid, target.sid),
+                        ).fetchone()
+                        if row:
+                            raise ThreadDeletionError(outcome="unknown", code="local_delete_pending")
+            except sqlite3.Error as exc:
+                raise ThreadDeletionError(outcome="unknown", code="thread_lookup_failed") from exc
         return self._finish_deletion(request)
 
 

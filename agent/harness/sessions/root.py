@@ -53,12 +53,12 @@ from agent.ports.compaction import (
 from agent.ports.session_deletion import (
     LocalDeletionPlan,
     LocalDeletionTarget,
-    RemoteDeletionReceipt,
-    RemoteDeletionRequest,
-    RemoteDeletionTarget,
+    ThreadDeletionReceipt,
+    ThreadDeletionRequest,
+    ThreadDeletionTarget,
     SessionDeletionConflict,
-    SessionDeletionRemote,
-    SessionDeletionRemoteError,
+    ThreadDeletionPort,
+    ThreadDeletionError,
     SessionDeletionResult,
     SessionDeletionStore,
 )
@@ -109,8 +109,8 @@ def _last_copyable_assistant_reply(
 
 
 def _validate_deletion_receipt(
-    request: RemoteDeletionRequest,
-    receipt: RemoteDeletionReceipt,
+    request: ThreadDeletionRequest,
+    receipt: ThreadDeletionReceipt,
 ) -> None:
     """在生命周期层再次核对适配器返回的完整删除范围。"""
     expected = tuple((item.cid, item.sid) for item in request.targets)
@@ -120,19 +120,19 @@ def _validate_deletion_receipt(
         or (receipt.root.cid, receipt.root.sid) != (request.root.cid, request.root.sid)
         or actual != expected
     ):
-        raise SessionDeletionRemoteError(outcome="unknown", code="invalid_receipt")
+        raise ThreadDeletionError(outcome="unknown", code="invalid_receipt")
 
 
-def _request_from_plan(plan: LocalDeletionPlan) -> RemoteDeletionRequest:
-    """从持久计划恢复原始远端删除范围。"""
+def _request_from_plan(plan: LocalDeletionPlan) -> ThreadDeletionRequest:
+    """从持久计划恢复原始线程删除范围。"""
     targets = tuple(
-        RemoteDeletionTarget(target.cid, target.sid)
+        ThreadDeletionTarget(target.cid, target.sid)
         for target in plan.targets
     )
     if not targets:
         raise SessionDeletionConflict("deletion plan has no targets")
-    root = RemoteDeletionTarget(plan.root.cid, plan.root.sid)
-    return RemoteDeletionRequest(
+    root = ThreadDeletionTarget(plan.root.cid, plan.root.sid)
+    return ThreadDeletionRequest(
         request_id=plan.request_id,
         root=root,
         descendants=tuple(target for target in targets if target != root),
@@ -167,7 +167,7 @@ class RootConversationSession:
         event_session_close: EventSessionClose | None,
         await_cleanup: CleanupWaiter,
         session_deletion_store: SessionDeletionStore | None = None,
-        session_deletion_remote: SessionDeletionRemote | None = None,
+        thread_deletion: ThreadDeletionPort | None = None,
         session_runtime_close: SessionRuntimeClose | None = None,
     ) -> None:
         self._history = history
@@ -195,7 +195,7 @@ class RootConversationSession:
         self._event_session_close = event_session_close
         self._await_cleanup = await_cleanup
         self._session_deletion_store = session_deletion_store
-        self._session_deletion_remote = session_deletion_remote
+        self._thread_deletion = thread_deletion
         self._session_runtime_close = session_runtime_close
         self._session_mutation_lock = asyncio.Lock()
         self._deleted_identity: tuple[str, str] | None = None
@@ -276,7 +276,7 @@ class RootConversationSession:
 
     @property
     def session_retired(self) -> bool:
-        """返回当前会话是否已完成远端删除并退出可恢复生命周期。"""
+        """返回当前会话是否已完成内核线程删除并退出可恢复生命周期。"""
         return self._deleted_identity == (
             str(self._state.cid or "").strip(),
             str(self._state.sid or "").strip(),
@@ -343,47 +343,47 @@ class RootConversationSession:
         cid: str,
         sid: str,
         snapshots: tuple[AgentSnapshot, ...],
-    ) -> RemoteDeletionRequest:
+    ) -> ThreadDeletionRequest:
         """从已关闭子任务快照冻结正式线上删除范围。"""
         descendants = tuple(
-            RemoteDeletionTarget(snapshot.thread.cid, snapshot.thread.sid)
+            ThreadDeletionTarget(snapshot.thread.cid, snapshot.thread.sid)
             for snapshot in snapshots
             if valid_session_ids(snapshot.thread.cid, snapshot.thread.sid)
             and (snapshot.thread.cid, snapshot.thread.sid) != (cid, sid)
         )
-        return RemoteDeletionRequest(
+        return ThreadDeletionRequest(
             request_id=request_id,
-            root=RemoteDeletionTarget(cid, sid),
+            root=ThreadDeletionTarget(cid, sid),
             descendants=tuple(dict.fromkeys(descendants)),
         )
 
     @staticmethod
     def _deletion_plan(
-        request: RemoteDeletionRequest,
+        request: ThreadDeletionRequest,
         snapshots: tuple[AgentSnapshot, ...],
     ) -> LocalDeletionPlan:
         """把远端范围映射成已确认的本地身份集合。"""
         targets: list[LocalDeletionTarget] = []
-        for remote_target in request.targets:
+        for thread_target in request.targets:
             local_ids = {
                 derive_local_session_id(source, {
-                    "cid": remote_target.cid,
-                    "sid": remote_target.sid,
+                    "cid": thread_target.cid,
+                    "sid": thread_target.sid,
                 })
                 for source in ("cli", "tui")
             }
             for snapshot in snapshots:
                 if (snapshot.thread.cid, snapshot.thread.sid) == (
-                    remote_target.cid,
-                    remote_target.sid,
+                    thread_target.cid,
+                    thread_target.sid,
                 ):
                     local_ids.add(derive_local_session_id(
                         snapshot.thread.source,
-                        {"cid": remote_target.cid, "sid": remote_target.sid},
+                        {"cid": thread_target.cid, "sid": thread_target.sid},
                     ))
             targets.append(LocalDeletionTarget(
-                remote_target.cid,
-                remote_target.sid,
+                thread_target.cid,
+                thread_target.sid,
                 tuple(sorted(local_ids)),
             ))
         root = next(target for target in targets if (target.cid, target.sid) == (request.root.cid, request.root.sid))
@@ -964,7 +964,7 @@ class RootConversationSession:
         self._exit_snapshot = candidate
 
     async def delete_current(self, request_id: str) -> SessionDeletionResult:
-        """协调当前根会话的远端删除、资源收束和本地幂等清理。"""
+        """协调当前根会话的内核线程删除、资源收束和本地幂等清理。"""
         return await self.delete_session(str(self.cid or ""), str(self.sid or ""), request_id)
 
     async def delete_session(
@@ -979,8 +979,8 @@ class RootConversationSession:
                 return SessionDeletionResult("new_unbound", request_id=request_id)
             if (self.cid, self.sid) != (cid, sid):
                 return SessionDeletionResult("not_current", request_id=request_id)
-            remote, store = self._session_deletion_remote, self._session_deletion_store
-            if remote is None or store is None:
+            threads, store = self._thread_deletion, self._session_deletion_store
+            if threads is None or store is None:
                 return SessionDeletionResult("local_failed", request_id=request_id, code="deletion_unavailable")
             existing = await asyncio.to_thread(store.for_session, cid, sid)
             if existing is not None:
@@ -999,9 +999,9 @@ class RootConversationSession:
                 observe_exception("session.deletion.prepare.failed", error, request_id=request_id)
                 return SessionDeletionResult("local_failed", request_id=request_id, code="prepare_failed")
             try:
-                receipt = await remote.delete(request)
+                receipt = await threads.delete(request)
                 _validate_deletion_receipt(request, receipt)
-            except SessionDeletionRemoteError as error:
+            except ThreadDeletionError as error:
                 if error.outcome == "rejected":
                     await self._await_cleanup(asyncio.to_thread(store.rejected, plan))
                 return SessionDeletionResult(error.outcome, request_id=request_id, code=error.code)
@@ -1014,8 +1014,8 @@ class RootConversationSession:
 
     async def _recover_delete(self, request_id: str) -> SessionDeletionResult:
         """仅查询持久意图，缺失回执不重提也不释放原身份。"""
-        store, remote = self._session_deletion_store, self._session_deletion_remote
-        if store is None or remote is None:
+        store, threads = self._session_deletion_store, self._thread_deletion
+        if store is None or threads is None:
             return SessionDeletionResult("local_failed", request_id=request_id, code="deletion_unavailable")
         record = await asyncio.to_thread(store.lookup, request_id)
         if record is None:
@@ -1030,12 +1030,12 @@ class RootConversationSession:
                         remote_stop_confirmed=True,
                     )
                 self._deleted_identity = (plan.root.cid, plan.root.sid)
-            return SessionDeletionResult("deleted", request_id=request_id, remote_deleted=True)
+            return SessionDeletionResult("deleted", request_id=request_id, threads_deleted=True)
         request = _request_from_plan(plan)
         try:
-            receipt = await remote.recover(request)
+            receipt = await threads.recover(request)
             _validate_deletion_receipt(request, receipt)
-        except SessionDeletionRemoteError as error:
+        except ThreadDeletionError as error:
             return SessionDeletionResult("unknown", request_id=request_id, code=error.code)
         return await self._complete_deletion(plan)
 
@@ -1094,11 +1094,11 @@ class RootConversationSession:
         except Exception as error:
             observe_exception("session.deletion.local_cleanup.failed", error, request_id=plan.request_id)
             return SessionDeletionResult(
-                "local_failed", request_id=plan.request_id, code="local_cleanup_failed", remote_deleted=True,
+                "local_failed", request_id=plan.request_id, code="local_cleanup_failed", threads_deleted=True,
             )
         if is_current and self._exit_snapshot is not None:
             self._exit_snapshot = replace(self._exit_snapshot, disposition="deleted", deletion_request_id=None)
-        return SessionDeletionResult("deleted", request_id=plan.request_id, remote_deleted=True)
+        return SessionDeletionResult("deleted", request_id=plan.request_id, threads_deleted=True)
 
     async def archive_current(self) -> dict[str, typing.Any]:
         """在身份切换锁内验证删除门禁并归档。"""

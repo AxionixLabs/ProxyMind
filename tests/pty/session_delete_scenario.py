@@ -2,11 +2,13 @@
 
 import argparse
 import asyncio
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from agent.adapters.protocol.session_deletion import ProtocolSessionDeletionAdapter
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.application.agents.views import AgentSnapshot
 from agent.application.config.session_identity import derive_local_session_id
 from agent.application.hooks.context import HookExecutionContext
@@ -33,7 +35,7 @@ from frontends.tui.session.dispatch import (
 from infrastructure.persistence.conversation_history import LocalConversationHistory
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
 from observability import reset_sinks
-from protocol.transport.endpoints import service_endpoints
+from agent.ports.session_deletion import ThreadDeletionError
 from tests.agent.stores.sessions.deletion_fixture import store
 from tests.manual.session_delete_storage import load_fixture
 from tests.pty.tui_scenario import (
@@ -61,7 +63,46 @@ class EmptyHooks:
         return HookExecutionScope.empty(context)
 
 
-async def run(directory: Path, url: str, mode: str) -> int:
+class DeletionScenario:
+    """为本地删除端口注入可跨进程复现的延迟、拒绝和回执丢失。"""
+
+    def __init__(self, directory, sessions):
+        self.directory = directory
+        self.sessions = sessions
+
+    def _record(self, operation, request):
+        with (self.directory / "actions.jsonl").open("a", encoding="utf-8") as stream:
+            print(json.dumps({
+                "operation": operation, "request_id": request.request_id,
+                "targets": [(target.cid, target.sid) for target in request.targets],
+            }), file=stream)
+        return (self.directory / "fault").read_text(encoding="utf-8")
+
+    async def _delay(self):
+        (self.directory / "received").touch()
+        async with asyncio.timeout(20):
+            while not (self.directory / "release").exists():
+                await asyncio.sleep(0.02)
+
+    async def delete(self, request):
+        mode = self._record("delete", request)
+        if mode == "reject":
+            raise ThreadDeletionError(outcome="rejected", code="session_busy")
+        receipt = await self.sessions.delete(request)
+        (self.directory / "received").touch()
+        if mode == "lost":
+            raise ThreadDeletionError(outcome="unknown", code="receipt_lost")
+        if mode == "delay":
+            await self._delay()
+        return receipt
+
+    async def recover(self, request):
+        if self._record("recover", request) == "delay_get":
+            await self._delay()
+        return await self.sessions.recover(request)
+
+
+async def run(directory: Path, mode: str) -> int:
     """在原生终端中驱动命令分派，写入真实持久化和脱敏验收事实。"""
     reset_sinks()
     plan, _ = load_fixture(directory)
@@ -74,7 +115,10 @@ async def run(directory: Path, url: str, mode: str) -> int:
         existing_transcript_path_for=transcripts.existing_path_for_session,
         transcript_entries_for=lambda path: transcripts.reader(path).read() if path else (),
     )
-    service_endpoints.configure(url)
+    sessions = NativeSessions(
+        NativeRuntime(Path(sys.executable), directory / "runtime"), history,
+        lambda: str(directory), transcripts.writer, transcripts.existing_path_for_session,
+    )
 
     async def cleanup(*_args) -> None:
         """本场景没有正在运行的 Hook、JavaScript 或事件连接。"""
@@ -105,7 +149,7 @@ async def run(directory: Path, url: str, mode: str) -> int:
         desktop_session_cleanup=cleanup,
         command_hook_cleanup=lambda _sid: None, event_session_close=cleanup,
         await_cleanup=lifecycle.await_cleanup,
-        session_deletion_store=backend, session_deletion_remote=ProtocolSessionDeletionAdapter(),
+        session_deletion_store=backend, thread_deletion=DeletionScenario(directory, sessions),
     )
     if mode not in {"recovery", "empty"}:
         await session.bind(plan.root.cid, plan.root.sid)
@@ -204,14 +248,13 @@ async def run(directory: Path, url: str, mode: str) -> int:
 
 
 def main() -> int:
-    """解析显式隔离目录和本地故障服务地址。"""
+    """解析显式隔离目录和本地故障场景。"""
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
-    parser.add_argument("url")
     parser.add_argument("mode", choices=("initial", "recovery", "empty", "unconfirmed", "close_failure",
                                          "streaming", "tool", "retry", "stream_command"))
     args = parser.parse_args()
-    return asyncio.run(run(args.directory, args.url, args.mode))
+    return asyncio.run(run(args.directory, args.mode))
 
 
 if __name__ == "__main__":

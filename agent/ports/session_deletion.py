@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class LocalDeletionTarget:
-    """保存线上坐标及已确认映射的本地运行身份，不把两类身份互相赋值。"""
+    """保存内核坐标及已确认映射的本地运行身份，不把两类身份互相赋值。"""
 
     cid: str
     sid: str
@@ -17,7 +17,7 @@ class LocalDeletionTarget:
 
 @dataclass(frozen=True, slots=True)
 class LocalDeletionPlan:
-    """在发送前保存不可变根身份与目标集合，调用方确认远端并关闭资源后才执行清理。"""
+    """在发送前保存不可变根身份与目标集合，调用方确认内核并关闭资源后才执行清理。"""
 
     request_id: str
     targets: tuple[LocalDeletionTarget, ...]
@@ -37,14 +37,14 @@ class SessionDeletionConflict(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class RemoteDeletionTarget:
-    """保存发送给正式删除协议的线上会话坐标。"""
+class ThreadDeletionTarget:
+    """保存发送给正式删除协议的内核会话坐标。"""
 
     cid: str
     sid: str
 
     def __post_init__(self) -> None:
-        """拒绝未经验证的线上删除身份。"""
+        """拒绝未经验证的内核删除身份。"""
         if (
             not isinstance(self.cid, str)
             or not isinstance(self.sid, str)
@@ -55,30 +55,30 @@ class RemoteDeletionTarget:
 
 
 @dataclass(frozen=True, slots=True)
-class RemoteDeletionRequest:
-    """冻结一次远端删除请求，恢复时必须复用同一请求身份。"""
+class ThreadDeletionRequest:
+    """冻结一次内核删除请求，恢复时必须复用同一请求身份。"""
 
     request_id: str
-    root: RemoteDeletionTarget
-    descendants: tuple[RemoteDeletionTarget, ...] = ()
+    root: ThreadDeletionTarget
+    descendants: tuple[ThreadDeletionTarget, ...] = ()
 
     @property
-    def targets(self) -> tuple[RemoteDeletionTarget, ...]:
+    def targets(self) -> tuple[ThreadDeletionTarget, ...]:
         """返回稳定排序后的完整删除范围。"""
         return tuple(sorted((self.root, *self.descendants), key=lambda item: (item.cid, item.sid)))
 
 
 @dataclass(frozen=True, slots=True)
-class RemoteDeletionReceipt:
-    """表示服务端已经确认完整删除范围。"""
+class ThreadDeletionReceipt:
+    """表示内核已经确认完整删除范围。"""
 
     request_id: str
-    root: RemoteDeletionTarget
-    targets: tuple[RemoteDeletionTarget, ...]
+    root: ThreadDeletionTarget
+    targets: tuple[ThreadDeletionTarget, ...]
 
 
-class SessionDeletionRemoteError(RuntimeError):
-    """携带正式协议的拒绝或未知结果，不猜测远端是否已删除。"""
+class ThreadDeletionError(RuntimeError):
+    """携带内核的拒绝或未知结果，不猜测内核是否已删除。"""
 
     def __init__(
         self,
@@ -92,14 +92,14 @@ class SessionDeletionRemoteError(RuntimeError):
         self.code = code
 
 
-class SessionDeletionRemote(typing.Protocol):
-    """提供正式删除请求和同请求恢复查询。"""
+class ThreadDeletionPort(typing.Protocol):
+    """由本地运行时按冻结范围删除线程。恢复只能查询原请求，不得重新提交。"""
 
-    async def delete(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
+    async def delete(self, request: ThreadDeletionRequest) -> ThreadDeletionReceipt:
         """提交冻结请求并返回完整删除回执。"""
         ...
 
-    async def recover(self, request: RemoteDeletionRequest) -> RemoteDeletionReceipt:
+    async def recover(self, request: ThreadDeletionRequest) -> ThreadDeletionReceipt:
         """查询原请求，不生成新的删除身份。"""
         ...
 
@@ -114,11 +114,11 @@ class SessionDeletionResult:
     ]
     request_id: str = ""
     code: str = ""
-    remote_deleted: bool = False
+    threads_deleted: bool = False
 
     @property
     def complete(self) -> bool:
-        """返回远端和本地清理是否都已完成。"""
+        """返回内核和本地清理是否都已完成。"""
         return self.status == "deleted"
 
 
@@ -172,7 +172,7 @@ class SessionDeletionStore(typing.Protocol):
         ...
 
     def pending(self) -> tuple[LocalDeletionPlan, ...]:
-        """读取尚未完成的原始计划，不推断远端状态或生成新身份。"""
+        """读取尚未完成的原始计划，不推断内核状态或生成新身份。"""
         ...
 
 

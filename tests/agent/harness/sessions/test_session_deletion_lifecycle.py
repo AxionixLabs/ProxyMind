@@ -14,8 +14,8 @@ from agent.ports.session_deletion import (
     LocalDeletionRecord,
     LocalDeletionPlan,
     LocalDeletionTarget,
-    RemoteDeletionReceipt,
-    SessionDeletionRemoteError,
+    ThreadDeletionReceipt,
+    ThreadDeletionError,
     SessionDeletionResult,
     SessionDeletionConflict,
 )
@@ -28,7 +28,7 @@ from tests.agent.stores.sessions.deletion_fixture import store as deletion_store
 
 
 class _Remote:
-    def __init__(self, *, error: SessionDeletionRemoteError | None = None) -> None:
+    def __init__(self, *, error: ThreadDeletionError | None = None) -> None:
         self.error = error
         self.requests = []
         self.recovery_requests = []
@@ -37,7 +37,7 @@ class _Remote:
         self.requests.append(request)
         if self.error is not None:
             raise self.error
-        return RemoteDeletionReceipt(
+        return ThreadDeletionReceipt(
             request_id=request.request_id,
             root=request.root,
             targets=request.targets,
@@ -45,7 +45,7 @@ class _Remote:
 
     async def recover(self, request):
         self.recovery_requests.append(request)
-        return RemoteDeletionReceipt(
+        return ThreadDeletionReceipt(
             request_id=request.request_id,
             root=request.root,
             targets=request.targets,
@@ -105,12 +105,12 @@ async def test_delete_current_confirms_remote_before_local_cleanup() -> None:
     session, resources = _bound_session()
     remote = _Remote()
     store = _Store()
-    session._session_deletion_remote = remote
+    session._thread_deletion = remote
     session._session_deletion_store = store
 
     result = await session.delete_current("delete_test_123")
 
-    assert result == SessionDeletionResult("deleted", request_id="delete_test_123", remote_deleted=True)
+    assert result == SessionDeletionResult("deleted", request_id="delete_test_123", threads_deleted=True)
     assert len(remote.requests) == 1
     assert len(store.prepared) == 1
     assert len(store.deleted) == 1
@@ -123,9 +123,9 @@ async def test_delete_current_confirms_remote_before_local_cleanup() -> None:
 @pytest.mark.anyio
 async def test_delete_rejection_does_not_report_success_or_clean_locally() -> None:
     session, _resources = _bound_session()
-    remote = _Remote(error=SessionDeletionRemoteError(outcome="rejected", code="session_busy"))
+    remote = _Remote(error=ThreadDeletionError(outcome="rejected", code="session_busy"))
     store = _Store()
-    session._session_deletion_remote = remote
+    session._thread_deletion = remote
     session._session_deletion_store = store
 
     result = await session.delete_current("delete_test_123")
@@ -140,9 +140,9 @@ async def test_delete_rejection_does_not_report_success_or_clean_locally() -> No
 @pytest.mark.anyio
 async def test_unknown_result_is_persisted_and_recovered_without_new_request() -> None:
     session, _resources = _bound_session()
-    remote = _Remote(error=SessionDeletionRemoteError(outcome="unknown", code="transport_error"))
+    remote = _Remote(error=ThreadDeletionError(outcome="unknown", code="transport_error"))
     store = _Store()
-    session._session_deletion_remote = remote
+    session._thread_deletion = remote
     session._session_deletion_store = store
 
     first = await session.delete_current("delete_test_123")
@@ -162,7 +162,7 @@ async def test_remote_success_local_failure_is_explicit_and_recoverable() -> Non
     remote = _Remote()
     store = _Store()
     store.fail_delete = True
-    session._session_deletion_remote = remote
+    session._thread_deletion = remote
     session._session_deletion_store = store
 
     result = await session.delete_current("delete_test_123")
@@ -185,7 +185,7 @@ async def test_remote_success_local_failure_is_explicit_and_recoverable() -> Non
 @pytest.mark.anyio
 async def test_unbound_session_has_typed_result_without_remote_request() -> None:
     session, _resources = _root_session()
-    session._session_deletion_remote = _Remote()
+    session._thread_deletion = _Remote()
     session._session_deletion_store = _Store()
 
     result = await session.delete_current("delete_test_123")
@@ -219,7 +219,7 @@ async def test_intent_precedes_network_and_cancellation_blocks_reuse() -> None:
 
     remote = _Remote()
     remote.delete = transmit
-    session._session_deletion_remote = remote
+    session._thread_deletion = remote
     session._session_deletion_store = store
     task = asyncio.create_task(session.delete_current("delete_cancelled"))
     await entered.wait()
@@ -245,9 +245,9 @@ async def test_prepare_failure_never_sends_request_or_claims_remote_success() ->
     def fail(_plan):
         raise OSError("disk full")
     store.prepare = fail
-    session._session_deletion_store, session._session_deletion_remote = store, remote
+    session._session_deletion_store, session._thread_deletion = store, remote
     result = await session.delete_current("delete_diskfull")
-    assert result.status == "local_failed" and not result.remote_deleted
+    assert result.status == "local_failed" and not result.threads_deleted
     assert remote.requests == []
     assert not session.session_retired
 
@@ -256,7 +256,7 @@ async def test_prepare_failure_never_sends_request_or_claims_remote_success() ->
 async def test_parallel_confirmations_do_not_delete_new_session() -> None:
     session, _ = _bound_session()
     remote, store = _Remote(), _Store()
-    session._session_deletion_remote, session._session_deletion_store = remote, store
+    session._thread_deletion, session._session_deletion_store = remote, store
     identity = session.cid, session.sid
     results = await asyncio.gather(
         session.delete_session(*identity, "delete_parallel_one"),
@@ -275,15 +275,15 @@ async def test_parallel_confirmations_do_not_delete_new_session() -> None:
 @pytest.mark.anyio
 async def test_recovery_closes_runtime_and_flush_before_cleanup() -> None:
     session, resources = _bound_session()
-    remote = _Remote(error=SessionDeletionRemoteError(outcome="unknown", code="transport_error"))
+    remote = _Remote(error=ThreadDeletionError(outcome="unknown", code="transport_error"))
     store = _Store()
-    session._session_deletion_remote, session._session_deletion_store = remote, store
+    session._thread_deletion, session._session_deletion_store = remote, store
     await session.delete_current("delete_flush_failure")
     close = AsyncMock()
     session.bind_session_runtime_close(close)
     resources.event_close.side_effect = OSError("flush failed")
     result = await session.recover_delete("delete_flush_failure")
-    assert result.status == "local_failed" and result.remote_deleted
+    assert result.status == "local_failed" and result.threads_deleted
     close.assert_awaited_once_with(session.cid, session.sid)
     assert store.deleted == [] and session.session_retired
     resources.event_close.side_effect = None
@@ -307,7 +307,7 @@ async def test_recovery_preserves_original_root_and_unrelated_current_session() 
     plan = LocalDeletionPlan("delete_original_root", (child, root), root)
     remote, store = _Remote(), _Store()
     store.prepare(plan)
-    session._session_deletion_remote, session._session_deletion_store = remote, store
+    session._thread_deletion, session._session_deletion_store = remote, store
     close = AsyncMock()
     session.bind_session_runtime_close(close)
     assert (await session.recover_delete(plan.request_id)).complete
@@ -323,10 +323,10 @@ async def test_recovery_preserves_original_root_and_unrelated_current_session() 
 async def test_javascript_close_failure_keeps_intent_for_retry() -> None:
     session, resources = _bound_session()
     store, remote = _Store(), _Remote()
-    session._session_deletion_remote, session._session_deletion_store = remote, store
+    session._thread_deletion, session._session_deletion_store = remote, store
     resources.javascript_cleanup.side_effect = OSError("sidecar is still closing")
     result = await session.delete_current("delete_sidecar_close")
-    assert result.status == "local_failed" and result.remote_deleted
+    assert result.status == "local_failed" and result.threads_deleted
     assert store.deleted == [] and store.pending()
     resources.lifecycle.end.assert_not_awaited()
     resources.javascript_cleanup.side_effect = None
@@ -338,11 +338,11 @@ async def test_javascript_close_failure_keeps_intent_for_retry() -> None:
 async def test_partial_receipt_preserves_full_scope_and_blocks_cleanup() -> None:
     session, _ = _bound_session()
     store, remote = _Store(), _Remote()
-    session._session_deletion_remote, session._session_deletion_store = remote, store
+    session._thread_deletion, session._session_deletion_store = remote, store
 
     async def partial(request):
         remote.requests.append(request)
-        return RemoteDeletionReceipt(request.request_id, request.root, ())
+        return ThreadDeletionReceipt(request.request_id, request.root, ())
 
     remote.delete = partial
     result = await session.delete_current("delete_partial_receipt")
@@ -381,10 +381,10 @@ async def test_real_subagent_completion_and_shutdown_flush_before_deletion(tmp_p
         assert checkpoint is not None
         assert all(record.status == "closed" for record in checkpoint.records)
         remote.requests.append(request)
-        return RemoteDeletionReceipt(request.request_id, request.root, request.targets)
+        return ThreadDeletionReceipt(request.request_id, request.root, request.targets)
 
     remote.delete = confirm_after_flush
-    session._session_deletion_remote = remote
+    session._thread_deletion = remote
     try:
         child = await runtime.spawn(parent, "inspect", {}, agent_type="review", task_name="inspect", agent_id="agent_delete_race")
         await asyncio.wait_for(entered.wait(), timeout=2)

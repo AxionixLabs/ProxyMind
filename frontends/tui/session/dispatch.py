@@ -1531,7 +1531,7 @@ class TuiCommandDispatcher(object):
                 return None
             if result.status == "rejected":
                 message = (
-                    "The server rejected session deletion"
+                    "The runtime rejected session deletion"
                     f" ({result.code or 'unknown reason'})."
                 )
             elif result.status == "unknown":
@@ -1541,11 +1541,11 @@ class TuiCommandDispatcher(object):
                 )
             elif result.status == "local_failed":
                 message = (
-                    "The server deleted the session, but local cleanup "
+                    "The runtime deleted the threads, but history cleanup "
                     "did not finish. Recover with "
                     f"/delete recover {result.request_id or request_id}"
-                ) if result.remote_deleted else (
-                    "Deletion could not be prepared locally; remote deletion is not confirmed. "
+                ) if result.threads_deleted else (
+                    "Thread deletion could not be confirmed. "
                     f"Use /delete recover {result.request_id or request_id} to check the saved request."
                 )
             elif result.status == "new_unbound":
@@ -1574,7 +1574,7 @@ class TuiCommandDispatcher(object):
                 f"/delete recover {request_id}",
             )),
             on_cancelled=lambda: self._present(failure_text_block(
-                "Deletion was interrupted; the remote outcome is unknown. "
+                "Deletion was interrupted. The outcome is unknown. "
                 f"Recover with /delete recover {request_id}",
             )),
         )

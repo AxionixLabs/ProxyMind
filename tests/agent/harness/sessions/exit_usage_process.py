@@ -70,7 +70,7 @@ async def run(directory: Path, action: str, fixtures: Path) -> None:
     resources.shutdown_root.return_value = ()
     session._transcript_factory = backend.transcripts.writer
     session._transcript_path_for = backend.transcripts.path_for_session
-    session._session_deletion_store, session._session_deletion_remote = backend, _Remote()
+    session._session_deletion_store, session._thread_deletion = backend, _Remote()
 
     async def end_lifecycle(*_args, **kwargs):
         kwargs["before_dispatch"]()

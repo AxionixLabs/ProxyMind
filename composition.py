@@ -412,7 +412,7 @@ class ApplicationHost:
             event_session_close=None,
             await_cleanup=self.lifecycle.await_cleanup,
             session_deletion_store=deletion_store,
-            session_deletion_remote=self.local_sessions,
+            thread_deletion=self.local_sessions,
         )
         self.subagent_execution = StreamSubagentExecution(
             NativeKernel(

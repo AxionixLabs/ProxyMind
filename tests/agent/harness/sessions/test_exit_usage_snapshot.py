@@ -15,7 +15,7 @@ from agent.ports.conversation import ContextUsageRecoveryError
 from agent.ports.session_deletion import (
     LocalDeletionPlan,
     LocalDeletionTarget,
-    SessionDeletionRemoteError,
+    ThreadDeletionError,
 )
 from agent.protocol.context_usage import (
     ContextUsageRecord,
@@ -191,11 +191,11 @@ async def test_delete_disposition_tracks_receipt_and_local_completion(record, ou
     session, _ = await resumed(record)
     store = _Store()
     remote = _Remote(error=(
-        SessionDeletionRemoteError(outcome=outcome, code="test_failure")
+        ThreadDeletionError(outcome=outcome, code="test_failure")
         if outcome in {"unknown", "rejected"} else None
     ))
     store.fail_delete = outcome == "local_failed"
-    session._session_deletion_store, session._session_deletion_remote = store, remote
+    session._session_deletion_store, session._thread_deletion = store, remote
     assert (await session.delete_current("delete_exit_usage")).status == outcome
     await session.end(reason="exit")
     snapshot = session.take_exit_snapshot()
@@ -222,7 +222,7 @@ async def test_cancelled_delete_keeps_intent_for_exit(record):
         await asyncio.Future()
 
     remote.delete = pending
-    session._session_deletion_store, session._session_deletion_remote = store, remote
+    session._session_deletion_store, session._thread_deletion = store, remote
     deletion = asyncio.create_task(session.delete_current("delete_cancelled_exit"))
     await asyncio.wait_for(entered.wait(), timeout=2)
     deletion.cancel()
@@ -240,7 +240,7 @@ async def test_pending_delete_without_confirmed_remote_usage_still_has_recovery_
     resources.shutdown_root.return_value = ()
     await session.begin_turn()
     session._session_deletion_store = _Store()
-    session._session_deletion_remote = _Remote(error=SessionDeletionRemoteError(outcome="unknown", code="timeout"))
+    session._thread_deletion = _Remote(error=ThreadDeletionError(outcome="unknown", code="timeout"))
     await session.delete_current("delete_before_first_fact")
     await session.end(reason="exit")
     snapshot = session.take_exit_snapshot()
@@ -254,7 +254,7 @@ async def test_recovery_keeps_candidate_after_local_failure_and_flushes_latest_f
     session, _ = await resumed(record)
     store = _Store()
     store.fail_delete = True
-    session._session_deletion_store, session._session_deletion_remote = store, _Remote()
+    session._session_deletion_store, session._thread_deletion = store, _Remote()
     latest = replace(record, event_seq=20, total_token_usage=None)
     session.bind_session_runtime_close(AsyncMock(side_effect=lambda *_: session.record_context_usage(latest)))
     assert (await session.delete_current("delete_retry_exit")).status == "local_failed"
@@ -270,7 +270,7 @@ async def test_recovery_keeps_candidate_after_local_failure_and_flushes_latest_f
 @pytest.mark.anyio
 async def test_exit_keeps_fact_received_before_failed_runtime_cleanup(record):
     session, _ = await resumed(record)
-    session._session_deletion_store, session._session_deletion_remote = _Store(), _Remote()
+    session._session_deletion_store, session._thread_deletion = _Store(), _Remote()
     latest = replace(record, event_seq=21, total_token_usage=None)
 
     async def fail_after_delivery(*_args):
@@ -292,7 +292,7 @@ async def test_other_session_recovery_does_not_freeze_current_usage(record):
     plan = LocalDeletionPlan("delete_other_exit", (other,), other)
     store = _Store()
     store.prepare(plan)
-    session._session_deletion_store, session._session_deletion_remote = store, _Remote()
+    session._session_deletion_store, session._thread_deletion = store, _Remote()
     assert (await session.recover_delete(plan.request_id)).complete
     assert session._exit_snapshot is None
     assert session.context_usage.view.record == record
