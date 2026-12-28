@@ -73,7 +73,6 @@ def test_legacy_application_uses_application_or_owned_state_entry() -> None:
         "agent.application.turns.stream_outcome",
         "agent.application.turns.projections",
         "agent.application.turns.lifecycle",
-        "agent.application.turns.presentation",
         "agent.application.turns.stream_boundaries",
         "agent.application.turns.transcript",
         "agent.application.hooks.context",
@@ -261,8 +260,8 @@ def test_run_report_has_observability_ownership() -> None:
     assert not violations, "legacy reporting imports remain:\n" + "\n".join(violations)
 
 
-def test_event_report_lifecycle_has_protocol_client_ownership() -> None:
-    """确保事件报告生命周期不再由 runtime turns 持有。"""
+def test_remote_event_report_lifecycle_is_retired() -> None:
+    """确保本地执行不再创建远端事件报告资源。"""
     legacy_path = (
         PROJECT_ROOT
         / LEGACY_APP
@@ -273,9 +272,11 @@ def test_event_report_lifecycle_has_protocol_client_ownership() -> None:
     client_path = PROJECT_ROOT / "protocol" / "client" / "reports.py"
 
     assert not legacy_path.is_file(), "legacy event reporting source still exists"
-    assert client_path.is_file(), "protocol client report lifecycle is missing"
+    assert not client_path.is_file(), "retired event reporter still exists"
 
     legacy_modules = {
+        "protocol.client.reports",
+        "protocol.transport.events",
         f"{LEGACY_APP}.runtime.turns.event_reporting",
     }
     violations: list[str] = []

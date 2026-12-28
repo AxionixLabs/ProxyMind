@@ -26,13 +26,11 @@ def _resources(
     )
     runtime = SimpleNamespace(with_session=AsyncMock())
     runtime_builder = Mock(return_value=runtime)
-    event_reporting = SimpleNamespace(close=AsyncMock())
 
     async def await_cleanup(awaitable):
         return await awaitable
 
     resources = ExecutionResources(
-        event_reporting=event_reporting,
         tool_runtime_builder=runtime_builder,
         client_registry_factory=client_factory,
         builtin_registry_factory=Mock(return_value=builtin_registry),
@@ -42,7 +40,6 @@ def _resources(
     return resources, SimpleNamespace(
         client_factory=client_factory,
         client_registry=client_registry,
-        event_reporting=event_reporting,
         runtime=runtime,
         sources=runtime_builder.call_args.args[0],
     )
@@ -102,7 +99,6 @@ async def test_execution_resources_close_owned_runtime_resources() -> None:
     await resources.close()
 
     assert not resources.is_service_linked()
-    owned.event_reporting.close.assert_awaited_once_with()
     resources.external_mcp.close.assert_awaited_once_with()
 
 

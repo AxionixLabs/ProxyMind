@@ -12,10 +12,7 @@ from collections.abc import (
 from protocol.schema.stream_events import StreamEvent
 from protocol.schema.turn_inputs import TurnInput
 from .mcp_session import McpSessionPort
-from .turns import (
-    EventReportPort,
-    TurnInputEventHandler,
-)
+from .turns import TurnInputEventHandler
 
 SkillsProvider: typing.TypeAlias = Callable[[], list[dict[str, str]]]
 
@@ -55,7 +52,6 @@ class SubagentExecutionPort(typing.Protocol):
         execution: "TurnExecution",
         session: McpSessionPort,
         tools: list[dict[str, typing.Any]],
-        event_report: EventReportPort | None,
         on_turn_input_event: (
             typing.Callable[[StreamEvent], TurnInput | None] | None
         ) = None,
@@ -74,7 +70,6 @@ class SubagentStreamPort(typing.Protocol):
         tools: list[dict[str, typing.Any]],
         *,
         turn_execution: "TurnExecution",
-        event_report: EventReportPort | None,
         skills: list[dict[str, str]],
         on_turn_input_event: TurnInputEventHandler | None = None,
     ) -> "RunResult":
@@ -97,7 +92,6 @@ class SubagentOperation(typing.Protocol[SubagentResultValue]):
         execution: "TurnExecution",
         session: McpSessionPort,
         tools: list[dict[str, typing.Any]],
-        event_report: EventReportPort | None,
     ) -> SubagentResultValue:
         """执行子轮次并返回稳定结果。"""
         ...
@@ -111,8 +105,6 @@ class SubagentTurnRunner(typing.Protocol):
         pref_config: dict[str, typing.Any],
         execution: "TurnExecution",
         operation: SubagentOperation["RunResult"],
-        *,
-        event_report: EventReportPort | None = None,
     ) -> "RunResult":
         """运行固定子轮次并返回结果。"""
         ...

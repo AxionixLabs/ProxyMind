@@ -30,7 +30,6 @@ from agent.harness.execution import root_runner as root_turns
 from agent.application.turns.transcript import build_turn_input_payload
 from agent.harness.execution.turn_runner import execute_turn
 from agent.harness.process_lifecycle import ProcessLifecycle
-from protocol.client.reports import EventReportRuntimeOwner
 from infrastructure.persistence.transcripts import (
     ConversationTranscriptStore,
     TranscriptReader,
@@ -38,22 +37,9 @@ from infrastructure.persistence.transcripts import (
 from agent.domain.policies import preset_permissions
 
 
-class _Report(object):
-    def __init__(self) -> None:
-        self.opened = 0
-        self.closed = []
-
-    async def open(self) -> None:
-        self.opened += 1
-
-    async def close(self, *, drain: bool = True) -> None:
-        self.closed.append(drain)
-
-
 class _ExecutionController(object):
-    def __init__(self, *, event_reporting=None) -> None:
+    def __init__(self) -> None:
         self.sessions = []
-        self.event_reporting = event_reporting
 
     async def with_mcp_session(self, pref_config, function):
         self.sessions.append(pref_config)
@@ -105,31 +91,6 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     assert run_root_turn.await_args.kwargs["kernel"].runtime is controller.local_sessions.runtime
     assert "protocol_client" not in run_root_turn.await_args.kwargs
     assert "approval_ledger" not in run_root_turn.await_args.kwargs
-
-
-class _ReportPool(object):
-    def __init__(self, report: _Report) -> None:
-        self.report = report
-        self.acquired = []
-        self.closed = []
-
-    async def acquire(self, cid, sid):
-        self.acquired.append((cid, sid))
-        return self.report
-
-    async def close_session(self, cid, sid, *, drain=True) -> None:
-        self.closed.append((cid, sid, drain))
-
-
-def _event_reporting(
-    report: _Report,
-    *,
-    pool: _ReportPool | None = None,
-) -> EventReportRuntimeOwner:
-    return EventReportRuntimeOwner(
-        pool=pool,
-        report_factory=lambda _cid, _sid: report,
-    )
 
 
 def _empty_hook_scope(context: TurnContext) -> HookExecutionScope:
@@ -266,11 +227,10 @@ def test_turn_execution_rejects_hook_scope_from_another_turn() -> None:
 async def test_execute_turn_does_not_require_root_conversation_or_frontend() -> None:
     host = _ExecutionController()
     execution = _root_execution()
-    report = _Report()
     received = []
 
-    async def operation(prepared, session, tools, event_report):
-        received.append((prepared, session, tools, event_report))
+    async def operation(prepared, session, tools):
+        received.append((prepared, session, tools))
         return RunResult(status="completed", assistant_text="done")
 
     result = await execute_turn(
@@ -278,7 +238,6 @@ async def test_execute_turn_does_not_require_root_conversation_or_frontend() -> 
         {"primary": {"model": "test-model"}},
         execution,
         operation,
-        event_report=report,
     )
 
     assert result.status == "completed"
@@ -287,10 +246,7 @@ async def test_execute_turn_does_not_require_root_conversation_or_frontend() -> 
         execution,
         "session",
         [{"name": "tool", "meta": {"domain": "coding"}}],
-        report,
     )]
-    assert report.opened == 0
-    assert report.closed == []
     assert not hasattr(host, "conversation")
     assert not hasattr(host, "frontend")
 
@@ -330,7 +286,7 @@ async def test_execute_turn_applies_explicit_tool_filter_policy() -> None:
             {"name": "external_tool", "meta": {"external": True}},
         ])
 
-    async def operation(_prepared, _session, tools, _event_report):
+    async def operation(_prepared, _session, tools):
         received.extend(tools)
         return RunResult(status="completed")
 
@@ -341,7 +297,6 @@ async def test_execute_turn_applies_explicit_tool_filter_policy() -> None:
         {},
         _root_execution(),
         operation,
-        event_report=_Report(),
         tool_filter_mode="api",
     )
 
@@ -382,7 +337,7 @@ async def test_execute_turn_preserves_explicit_unfiltered_snapshot() -> None:
     async def with_mcp_session(_pref_config, function):
         return await function("session", tools)
 
-    async def operation(_prepared, _session, visible, _event_report):
+    async def operation(_prepared, _session, visible):
         received.extend(visible)
         return RunResult(status="completed")
 
@@ -393,7 +348,6 @@ async def test_execute_turn_preserves_explicit_unfiltered_snapshot() -> None:
         {},
         _root_execution(),
         operation,
-        event_report=_Report(),
         tool_filter_mode=None,
     )
 
@@ -424,7 +378,7 @@ async def test_execute_turn_uses_linked_tool_service_profile() -> None:
             },
         ])
 
-    async def operation(_prepared, _session, tools, _event_report):
+    async def operation(_prepared, _session, tools):
         received.extend(tools)
         return RunResult(status="completed")
 
@@ -435,7 +389,6 @@ async def test_execute_turn_uses_linked_tool_service_profile() -> None:
         {},
         _root_execution(),
         operation,
-        event_report=_Report(),
     )
 
     assert [tool["name"] for tool in received] == [
@@ -473,7 +426,7 @@ async def test_concurrent_turn_executions_keep_contexts_isolated() -> None:
     release = asyncio.Event()
     captured = []
 
-    async def operation(prepared, _session, _tools, _report):
+    async def operation(prepared, _session, _tools):
         started.append(prepared.context.turn_id)
         if len(started) == 2:
             release.set()
@@ -485,8 +438,8 @@ async def test_concurrent_turn_executions_keep_contexts_isolated() -> None:
         return RunResult(status="completed")
 
     results = await asyncio.gather(
-        execute_turn(host, {}, first, operation, event_report=_Report()),
-        execute_turn(host, {}, second, operation, event_report=_Report()),
+        execute_turn(host, {}, first, operation),
+        execute_turn(host, {}, second, operation),
     )
 
     assert [result.status for result in results] == ["completed", "completed"]
@@ -498,114 +451,6 @@ async def test_concurrent_turn_executions_keep_contexts_isolated() -> None:
         "sid_child",
         "sid_review",
     }
-
-
-@pytest.mark.anyio
-async def test_execute_turn_opens_and_closes_owned_report() -> None:
-    report = _Report()
-
-    async def operation(*_args):
-        return RunResult(status="completed")
-
-    result = await execute_turn(
-        _ExecutionController(event_reporting=_event_reporting(report)),
-        {},
-        _child_execution(),
-        operation,
-    )
-
-    assert result.status == "completed"
-    assert report.opened == 1
-    assert report.closed == [True]
-
-
-@pytest.mark.anyio
-async def test_execute_turn_reuses_session_report_without_turn_close() -> None:
-    report = _Report()
-    pool = _ReportPool(report)
-    host = _ExecutionController(
-        event_reporting=_event_reporting(report, pool=pool)
-    )
-
-    async def operation(*_args):
-        return RunResult(status="completed")
-
-    execution = _root_execution()
-    await execute_turn(host, {}, execution, operation)
-    await execute_turn(host, {}, execution, operation)
-
-    assert pool.acquired == [
-        ("cid_child", "sid_child"),
-        ("cid_child", "sid_child"),
-    ]
-    assert pool.closed == []
-    assert report.opened == 0
-    assert report.closed == []
-
-
-@pytest.mark.anyio
-async def test_execute_turn_discards_pooled_report_after_cancellation() -> None:
-    report = _Report()
-    pool = _ReportPool(report)
-    host = _ExecutionController(
-        event_reporting=_event_reporting(report, pool=pool)
-    )
-
-    async def operation(*_args):
-        raise asyncio.CancelledError()
-
-    execution = _root_execution()
-    with pytest.raises(asyncio.CancelledError):
-        await execute_turn(host, {}, execution, operation)
-
-    assert pool.closed == [("cid_child", "sid_child", False)]
-
-
-@pytest.mark.anyio
-async def test_execute_turn_keeps_child_reports_turn_scoped() -> None:
-    report = _Report()
-    pool = _ReportPool(_Report())
-    host = _ExecutionController(
-        event_reporting=_event_reporting(report, pool=pool)
-    )
-
-    async def operation(*_args):
-        return RunResult(status="completed")
-
-    await execute_turn(host, {}, _child_execution(), operation)
-
-    assert pool.acquired == []
-    assert report.opened == 1
-    assert report.closed == [True]
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("failure", "expected_drain"),
-    [
-        (RuntimeError("failed"), True),
-        (asyncio.CancelledError(), False),
-    ],
-)
-async def test_execute_turn_closes_owned_report_for_failure_and_cancellation(
-    failure,
-    expected_drain,
-) -> None:
-    report = _Report()
-
-    async def operation(*_args):
-        raise failure
-
-    with pytest.raises(type(failure)):
-        await execute_turn(
-            _ExecutionController(event_reporting=_event_reporting(report)),
-            {},
-            _child_execution(),
-            operation,
-        )
-
-    assert report.opened == 1
-    assert report.closed == [expected_drain]
 
 
 @pytest.mark.anyio
@@ -659,7 +504,6 @@ async def test_execute_turn_records_input_when_session_setup_stops(
             {},
             execution,
             operation,
-            event_report=_Report(),
         )
 
     entries = TranscriptReader(path).read()
@@ -688,7 +532,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
         begin_terminal_progress=Mock(),
         end_terminal_progress=Mock(),
     )
-    report = _Report()
     captured = []
     resolved_scopes = []
 
@@ -734,7 +577,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
             system_message="queued system",
         )),
         with_mcp_session=with_mcp_session,
-        event_reporting=None,
         frontend=SimpleNamespace(runtime=runtime, application=Mock()),
         hook_scope_provider=SimpleNamespace(
             hook_scope=Mock(side_effect=hook_scope),
@@ -796,7 +638,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     assert "turn_context" not in captured[0]
     assert "hook_scope" not in captured[0]
     assert "ev_report" not in captured[0]
-    assert report.closed == []
     runtime.begin_terminal_progress.assert_called_once_with()
     runtime.end_terminal_progress.assert_called_once_with()
     activity.start_wait.assert_awaited_once_with()

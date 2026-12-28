@@ -273,10 +273,6 @@ from .transcript import (
     TranscriptSink,
 )
 from .turns import (
-    EventReportLifetime,
-    EventReportPort,
-    TurnEventReportHandle,
-    TurnEventReportingPort,
     TurnExecutionRuntimePort,
     TurnStartResultPort,
     RootTurnSessionPort,
@@ -428,10 +424,6 @@ __all__ = (
     "SubagentResultValue",
     "SubagentTurnRunner",
     "TurnInputEventHandler",
-    "EventReportPort",
-    "EventReportLifetime",
-    "TurnEventReportHandle",
-    "TurnEventReportingPort",
     "TurnExecutionRuntimePort",
     "TurnStartResultPort",
     "RootTurnSessionPort",

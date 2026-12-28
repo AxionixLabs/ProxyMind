@@ -137,13 +137,11 @@ def test_prepare_stream_turn_separates_request_and_continuation_options() -> Non
     ))
     input_context = Mock()
     input_event = Mock()
-    event_report = Mock()
     execution = _execution()
     options = {
         "exec_env": _exec_env_snapshot(),
         "skills": [{"name": "test"}],
         "session_factory": session_factory,
-        "ev_report": event_report,
         "on_turn_input_context": input_context,
         "on_turn_input_event": input_event,
         "extras": {"trace": "preserved"},
@@ -162,7 +160,6 @@ def test_prepare_stream_turn_separates_request_and_continuation_options() -> Non
     assert prepared.output_session.context.turn_id == "turn_test"
     assert prepared.output_session.context.agent_id == "root"
     assert prepared.output_session.context.surface_id.startswith("surface_")
-    assert prepared.event_report is event_report
     assert prepared.request_kwargs == {
         "exec_env": _exec_env_snapshot(),
         "skills": [{"name": "test"}],
@@ -180,7 +177,6 @@ def test_prepare_stream_turn_separates_request_and_continuation_options() -> Non
     assert prepared.continuation_kwargs == options
     assert "turn_id" not in prepared.continuation_kwargs
     input_context.assert_called_once_with(execution.context)
-    event_report.begin_turn.assert_called_once_with("turn_test")
     session_factory.assert_called_once_with(
         "output.jsonl",
         context=prepared.output_session.context,

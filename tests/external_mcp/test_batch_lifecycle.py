@@ -214,7 +214,6 @@ def make_resources(runtime):
         has_tool=lambda _name: False,
     )
     return ExecutionResources(
-        event_reporting=SimpleNamespace(close=AsyncMock()),
         tool_runtime_builder=CompositeToolRuntime,
         client_registry_factory=lambda: registry,
         builtin_registry_factory=lambda: registry,
@@ -251,7 +250,7 @@ async def test_turn_and_subscription_scopes_freeze_catalog_and_hold_gate(control
     execution = make_execution(config.workspace, source)
     runner = TurnRunner(resources)
 
-    async def operation(prepared, session, tools, _report):
+    async def operation(prepared, session, tools):
         names = {item["name"] for item in tools}
         assert names == {"mcp__a__ping", "mcp__a__block"}
         descriptor = session.mcp_approval_descriptor("mcp__a__ping", {})
@@ -266,7 +265,7 @@ async def test_turn_and_subscription_scopes_freeze_catalog_and_hold_gate(control
         return RunResult(status="completed")
 
     async def run_bound(_host=None, **_kwargs):
-        return await runner({}, execution, operation, event_report=SimpleNamespace())
+        return await runner({}, execution, operation)
 
     subscription = None
     if source == "subscription":

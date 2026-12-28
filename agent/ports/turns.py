@@ -28,50 +28,15 @@ __all__ = (
     "ExecutionKernel",
     "TurnInputEventHandler",
     "TurnCleanupPort",
-    "TurnEventReportHandle",
-    "TurnEventReportingPort",
     "TurnExecutionRuntimePort",
     "TurnStartResultPort",
     "RootTurnSessionPort",
     "TurnOperation",
-    "EventReportPort",
-    "EventReportLifetime",
     "TurnSessionContextPort",
     "TurnSessionStatePort",
     "TurnResultPort",
     "TurnResultValue",
 )
-
-
-EventReportLifetime: typing.TypeAlias = typing.Literal[
-    "turn",
-    "session",
-]
-
-
-class EventReportPort(typing.Protocol):
-    """定义单轮事件报告的最小传输边界及调用方生命周期约束。"""
-
-    def begin_turn(
-        self,
-        turn_id: str | None = None,
-        *,
-        round_no: int | None = None,
-    ) -> str:
-        """绑定新的逻辑轮次身份并返回最终 Turn ID。"""
-        ...
-
-    def bind_event(self, event: StreamEvent) -> None:
-        """同步权威事件携带的协议与模型轮次元数据。"""
-        ...
-
-    def emit(self, event: dict[str, typing.Any]) -> None:
-        """按当前报告上下文登记一条待发送事件。"""
-        ...
-
-    async def flush(self) -> None:
-        """等待当前已登记事件完成发送。"""
-        ...
 
 
 class TurnResultPort(typing.Protocol):
@@ -110,7 +75,6 @@ class TurnOperation(typing.Protocol[TurnResultValue]):
         execution: "TurnExecution",
         session: McpSessionPort,
         tools: list[dict[str, typing.Any]],
-        event_report: EventReportPort | None,
     ) -> TurnResultValue:
         """执行模型轮次并返回稳定结果。"""
         ...
@@ -133,44 +97,6 @@ class TurnCleanupPort(typing.Protocol):
         ...
 
 
-class TurnEventReportHandle(typing.Protocol):
-    """定义单轮事件报告租约的最小释放接口。"""
-
-    report: EventReportPort
-
-    async def release(self, *, interrupted: bool) -> None:
-        """释放报告租约并按中断状态收束输出。"""
-        ...
-
-
-class TurnEventReportingPort(typing.Protocol):
-    """定义应用生命周期内事件报告租约的获取与释放端口。"""
-
-    async def acquire(
-        self,
-        cid: str,
-        sid: str,
-        *,
-        lifetime: EventReportLifetime,
-    ) -> TurnEventReportHandle:
-        """获取当前轮次使用的事件报告租约。"""
-        ...
-
-    async def close_session(
-        self,
-        cid: str,
-        sid: str,
-        *,
-        drain: bool = True,
-    ) -> None:
-        """关闭指定根会话持有的报告资源。"""
-        ...
-
-    async def close(self) -> None:
-        """关闭所有报告资源并阻止后续租约创建。"""
-        ...
-
-
 TurnSessionCallback: typing.TypeAlias = Callable[
     [McpSessionPort, list[dict[str, typing.Any]]],
     Awaitable[typing.Any],
@@ -178,9 +104,8 @@ TurnSessionCallback: typing.TypeAlias = Callable[
 
 
 class TurnExecutionRuntimePort(typing.Protocol):
-    """定义执行器访问模型会话和报告生命周期的运行时端口。"""
+    """定义执行器访问工具会话生命周期的运行时端口。"""
 
-    event_reporting: TurnEventReportingPort | None
 
     async def with_mcp_session(
         self,

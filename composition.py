@@ -328,7 +328,6 @@ class ApplicationHost:
             else None
         )
         self.execution = ExecutionResources(
-            event_reporting=None,
             tool_runtime_builder=runtime_services.create_tool_runtime,
             client_registry_factory=(
                 lambda: runtime_services.create_client_tool_registry(

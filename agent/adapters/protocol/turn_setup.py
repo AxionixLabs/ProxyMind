@@ -11,7 +11,6 @@ from agent.application.turns.execution import TurnExecution
 from agent.harness.hooks.presentation import HookPresentationAdapter
 from agent.harness.hooks.scope import HookExecutionScope
 from agent.ports import (
-    EventReportPort,
     ModelRequestFrozenCallback,
     OutputSession,
     OutputSessionFactory,
@@ -94,7 +93,6 @@ class PreparedStreamTurn:
     started_at: float
     request_kwargs: dict[str, typing.Any]
     continuation_kwargs: dict[str, typing.Any]
-    event_report: EventReportPort | None
     output_session: OutputSession
 
 
@@ -109,7 +107,6 @@ def prepare_stream_turn(
     callbacks = StreamTurnCallbacks.take_from(request_kwargs)
     continuation_kwargs = callbacks.continuation_kwargs(request_kwargs)
     started_at = time.perf_counter()
-    event_report: EventReportPort | None = request_kwargs.pop("ev_report", None)
 
     if not isinstance(execution, TurnExecution):
         raise TypeError("turn_execution is required")
@@ -136,9 +133,6 @@ def prepare_stream_turn(
         )
     if execution.system_message:
         request_kwargs["system_message"] = execution.system_message
-
-    if event_report:
-        event_report.begin_turn(context.turn_id)
 
     if "exec_env" in request_kwargs:
         raw_exec_env = request_kwargs.get("exec_env")
@@ -205,7 +199,6 @@ def prepare_stream_turn(
         started_at=started_at,
         request_kwargs=request_kwargs,
         continuation_kwargs=continuation_kwargs,
-        event_report=event_report,
         output_session=output_session,
     )
 

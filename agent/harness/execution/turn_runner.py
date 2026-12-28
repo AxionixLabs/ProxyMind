@@ -15,10 +15,8 @@ from agent.domain.tool_policy import (
     filter_mode_tools
 )
 from agent.ports import (
-    EventReportPort,
     TurnOperation,
     TurnResultValue,
-    TurnEventReportHandle,
     TurnExecutionRuntimePort,
 )
 from observability import (
@@ -65,12 +63,11 @@ async def execute_turn(
     execution: TurnExecution,
     operation: TurnOperation[TurnResultValue],
     *,
-    event_report: EventReportPort | None = None,
     tool_filter_mode: (
         ToolFilterMode | None | _UnspecifiedToolFilterMode
     ) = _UNSPECIFIED_TOOL_FILTER_MODE,
 ) -> TurnResultValue:
-    """在独立工具和报告生命周期中执行显式模型轮次。"""
+    """在独立工具会话中执行显式模型轮次。"""
     context = execution.context
     started_at = time.perf_counter()
 
@@ -85,23 +82,6 @@ async def execute_turn(
         approval_policy=context.permissions.approval_policy,
     )
 
-    report = event_report
-
-    report_handle: TurnEventReportHandle | None = None
-
-    if report is None and runtime.event_reporting is not None:
-        lifetime = (
-            "session"
-            if context.agent.depth == 0
-            else "turn"
-        )
-        report_handle = await runtime.event_reporting.acquire(
-            context.cid,
-            context.sid,
-            lifetime=lifetime,
-        )
-        report = report_handle.report
-
     operation_started = asyncio.Event()
 
     async def run_with_session(
@@ -114,14 +94,11 @@ async def execute_turn(
 
         operation_started.set()
 
-        return await operation(execution, session, visible_tools, report)
-
-    interrupted: bool = False
+        return await operation(execution, session, visible_tools)
 
     try:
         result = await runtime.with_mcp_session(pref_config, run_with_session)
     except asyncio.CancelledError:
-        interrupted = True
         if not operation_started.is_set():
             _record_session_setup_failure(
                 execution,
@@ -160,11 +137,6 @@ async def execute_turn(
             elapsed_ms=int((time.perf_counter() - started_at) * 1000),
         )
         return result
-    finally:
-        if report_handle is not None:
-            await runtime.await_cleanup(
-                report_handle.release(interrupted=interrupted)
-            )
 
 
 class TurnRunner:
@@ -179,8 +151,6 @@ class TurnRunner:
         pref_config: dict[str, typing.Any],
         execution: TurnExecution,
         operation: TurnOperation[TurnResultValue],
-        *,
-        event_report: EventReportPort | None = None,
     ) -> TurnResultValue:
         """在绑定运行时中执行一次显式模型轮次。"""
         return await execute_turn(
@@ -188,7 +158,6 @@ class TurnRunner:
             pref_config,
             execution,
             operation,
-            event_report=event_report,
         )
 
 

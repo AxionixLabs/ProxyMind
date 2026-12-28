@@ -226,10 +226,7 @@ def test_turn_and_subagent_execution_ports_are_owned_by_agent_ports() -> None:
     targets = {
             PROJECT_ROOT / "agent" / "ports" / "turns.py": {
                 "ExecutionKernel",
-                "EventReportPort",
                 "TurnCleanupPort",
-                "TurnEventReportHandle",
-                "TurnEventReportingPort",
                 "TurnExecutionRuntimePort",
                 "TurnStartResultPort",
                 "RootTurnSessionPort",

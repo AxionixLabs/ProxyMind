@@ -49,7 +49,6 @@ from agent.harness.execution.turn_continuation import (
 )
 from agent.harness.hooks.turn_lifecycle import TurnHookEvents
 from agent.ports import (
-    EventReportPort,
     McpSessionPort,
     OutputSession,
     OutputSessionFactory,
@@ -250,7 +249,7 @@ class NativeKernel:
 
     async def __call__(
         self, session: McpSessionPort, pref_config: Payload, tools: list[Payload], *,
-        turn_execution: TurnExecution, event_report: EventReportPort | None,
+        turn_execution: TurnExecution,
         skills: list[dict[str, str]], on_turn_input_event: TurnInputEventHandler | None = None,
     ) -> RunResult:
         """在子会话的独立输出表面执行同一个本地内核。"""

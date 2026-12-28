@@ -19,7 +19,6 @@ from agent.harness.agents.delivery import (
     AgentDeliveryRegistry,
 )
 from agent.ports import (
-    EventReportPort,
     AgentMessageDeliveryPort,
     ApprovalCoordinatorPort,
     ApprovalLedger,
@@ -183,7 +182,6 @@ class SubagentSubmissionExecutor:
                 prepared: TurnExecution,
                 session: McpSessionPort,
                 tools: list[dict[str, typing.Any]],
-                event_report: EventReportPort,
             ) -> RunResult:
                 """通过运行时装配的执行端口运行固定子轮次。"""
                 active = AgentActiveTurn(
@@ -198,7 +196,6 @@ class SubagentSubmissionExecutor:
                         execution=prepared,
                         session=session,
                         tools=tools,
-                        event_report=event_report,
                         on_turn_input_event=active.handle_event,
                     )
                 finally:

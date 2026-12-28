@@ -617,14 +617,7 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
         "\n".join(adapter_violations)
     )
 
-    presentation_path = (
-        PROJECT_ROOT / "agent" / "application" / "turns" / "presentation.py"
-    )
-    assert presentation_path.is_file()
-    presentation_source = presentation_path.read_text(encoding="utf-8-sig")
-    assert "protocol.transport" not in presentation_source
-    assert "protocol.client" not in presentation_source
-    assert "infrastructure" not in presentation_source
+    assert not (PROJECT_ROOT / "agent" / "application" / "turns" / "presentation.py").exists()
 
     local_policy_path = (
         PROJECT_ROOT
@@ -667,7 +660,7 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
     for path in report_port_consumers:
         source = path.read_text(encoding="utf-8-sig")
         assert "protocol.transport.events" not in source
-        assert "EventReportPort" in source
+        assert "EventReportPort" not in source
 
 
 def test_tui_contracts_are_owned_by_frontends() -> None:

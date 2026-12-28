@@ -21,7 +21,6 @@ from agent.application.hooks.context import HookExecutionContext
 from agent.harness.hooks.scope import HookExecutionScope
 from agent.harness.agents.runtime import SubagentRuntime
 from agent.harness.execution.turn_runner import execute_turn
-from protocol.client.reports import EventReportRuntimeOwner
 from agent.application.config.settings import (
     AgentSettings,
     FeatureSettings,
@@ -38,9 +37,6 @@ class _Controller:
         self.subagent_turn_runner = self._run_subagent_turn
         self.subagent_cleanup = self
         self.config_session = SimpleNamespace(load=lambda: {})
-        self.event_reporting = EventReportRuntimeOwner(
-            report_factory=lambda _cid, _sid: _EventReport(),
-        )
 
     def hook_scope(self, context):
         return HookExecutionScope.empty(context)
@@ -54,15 +50,12 @@ class _Controller:
         pref_config,
         execution,
         operation,
-        *,
-        event_report=None,
     ):
         return await execute_turn(
             self,
             pref_config,
             execution,
             operation,
-            event_report=event_report,
         )
 
     async def with_mcp_session(self, pref_config, function):
@@ -98,7 +91,6 @@ class _SubagentExecution:
         execution,
         session,
         tools,
-        event_report,
         on_turn_input_event=None,
     ):
         return await self._controller.run_stream_turn(
@@ -106,19 +98,10 @@ class _SubagentExecution:
             pref_config=pref_config,
             tools=tools,
             turn_execution=execution,
-            event_report=event_report,
             skills=skills,
             session_factory=create_silent_output_session,
             on_turn_input_event=on_turn_input_event,
         )
-
-
-class _EventReport:
-    async def open(self) -> None:
-        return None
-
-    async def close(self, *, drain: bool = True) -> None:
-        return None
 
 
 def _root_turn() -> TurnContext:

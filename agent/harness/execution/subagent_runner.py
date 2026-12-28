@@ -13,7 +13,6 @@ from agent.application.turns.execution import (
 )
 from agent.application.turns.run_result import RunResult
 from agent.ports import (
-    EventReportPort,
     SubagentCleanupPort,
     McpSessionPort,
     SubagentOperation,
@@ -52,8 +51,6 @@ class SubagentRunner:
         pref_config: dict[str, typing.Any],
         execution: TurnExecution,
         operation: SubagentOperation[RunResult],
-        *,
-        event_report: EventReportPort | None = None
     ) -> RunResult:
         """执行子轮次并应用开始上下文与停止继续决定。"""
         if execution.context.agent.depth == 0:
@@ -65,14 +62,12 @@ class SubagentRunner:
             turn_execution: TurnExecution,
             session: "McpSessionPort",
             tools: list[dict[str, typing.Any]],
-            report: EventReportPort | None
         ) -> RunResult:
             """执行使用固定轮次上下文的子轮次操作。"""
             return await operation(
                 turn_execution,
                 session,
                 tools,
-                report,
             )
 
         current_execution = execution
@@ -100,7 +95,6 @@ class SubagentRunner:
                     pref_config,
                     current_execution,
                     run_child_turn,
-                    event_report=event_report,
                 )
             except asyncio.CancelledError:
                 await self._dispatch_stop(

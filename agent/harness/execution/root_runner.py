@@ -16,7 +16,6 @@ from agent.domain.policies import PermissionSettings
 from agent.harness.execution.turn_runner import execute_turn
 from agent.harness.hooks.scope import resolve_hook_scope
 from agent.ports import (
-    EventReportPort,
     ApprovalCoordinatorPort,
     ApprovalLedger,
     ExecutionPolicy,
@@ -172,7 +171,7 @@ async def run_root_turn(
     )
     async def execute_prepared_turn(
         prepared: TurnExecution, session: "McpSessionPort",
-        tools: list[dict[str, typing.Any]], event_report: EventReportPort | None,
+        tools: list[dict[str, typing.Any]],
     ) -> RunResult:
         """只通过已注入的执行内核运行冻结输入，不创建远端模型流。"""
         if lifecycle is None:

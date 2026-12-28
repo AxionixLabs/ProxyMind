@@ -26,10 +26,6 @@ from infrastructure.platform.hook_command import HookCommandOutput
 from agent.domain.policies import preset_permissions
 
 
-class _Report:
-    pass
-
-
 class _CommandRunner:
     def __init__(self, timeline, *, outputs=None, errors=None) -> None:
         self.timeline = timeline
@@ -75,15 +71,12 @@ def _runner(controller: _Controller) -> SubagentRunner:
         pref_config,
         execution,
         operation: SubagentOperation,
-        *,
-        event_report=None,
     ):
         return await execute_turn(
             controller,
             pref_config,
             execution,
             operation,
-            event_report=event_report,
         )
 
     return SubagentRunner(
@@ -183,13 +176,12 @@ async def test_subagent_runner_dispatches_fixed_lifecycle_scope() -> None:
     execution = _execution(dispatcher=runtime)
     controller = _Controller()
 
-    async def operation(prepared, session, tools, report):
+    async def operation(prepared, session, tools):
         timeline.append("operation")
         assert prepared is execution
         assert prepared.hook_scope.dispatcher is runtime
         assert session == "session"
         assert tools == [{"name": "tool", "meta": {"domain": "coding"}}]
-        assert isinstance(report, _Report)
         return RunResult(
             status="completed",
             assistant_text="done",
@@ -200,7 +192,6 @@ async def test_subagent_runner_dispatches_fixed_lifecycle_scope() -> None:
         {"primary": {"model": "test-model"}},
         execution,
         operation,
-        event_report=_Report(),
     )
 
     assert result.status == "completed"
@@ -257,7 +248,6 @@ async def test_subagent_runner_skips_non_matching_hooks() -> None:
         {},
         execution,
         operation,
-        event_report=_Report(),
     )
 
     assert result.status == "completed"
@@ -300,13 +290,11 @@ async def test_subagent_start_injects_ordered_context_only_for_first_turn() -> N
         {},
         _execution(dispatcher=runtime),
         operation,
-        event_report=_Report(),
     )
     await _runner(_Controller()).run(
         {},
         _execution(dispatcher=runtime, session_started=False),
         operation,
-        event_report=_Report(),
     )
 
     assert prepared_turns[0].additional_context == (
@@ -405,7 +393,6 @@ async def test_subagent_stop_continuation_has_hard_limit() -> None:
         {},
         _execution(dispatcher=runtime),
         operation,
-        event_report=_Report(),
     )
 
     assert result.assistant_text == "reply 4"
@@ -476,7 +463,6 @@ async def test_subagent_hook_command_failures_do_not_replace_result() -> None:
         {},
         execution,
         operation,
-        event_report=_Report(),
     )
 
     assert result.assistant_text == "done"
@@ -503,7 +489,6 @@ async def test_subagent_runner_reports_failed_result() -> None:
         {},
         execution,
         operation,
-        event_report=_Report(),
     )
 
     assert result.status == "failed"
@@ -534,7 +519,6 @@ async def test_subagent_runner_preserves_operation_failure() -> None:
             {},
             execution,
             operation,
-            event_report=_Report(),
         )
 
     assert timeline == ["SubagentStart", "operation", "SubagentStop"]
@@ -563,7 +547,6 @@ async def test_subagent_runner_dispatches_stop_after_cancellation() -> None:
             {},
             execution,
             operation,
-            event_report=_Report(),
         )
 
     assert timeline == ["SubagentStart", "operation", "SubagentStop"]
@@ -587,7 +570,6 @@ async def test_subagent_runner_rejects_root_turn_before_side_effects() -> None:
             {},
             _root_execution(),
             operation,
-            event_report=_Report(),
         )
 
     assert operation_calls == []
@@ -614,7 +596,6 @@ async def test_subagent_runner_rejects_empty_task_before_side_effects() -> None:
             {},
             execution,
             operation,
-            event_report=_Report(),
         )
 
     assert operation_calls == []

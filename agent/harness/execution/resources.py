@@ -18,7 +18,6 @@ from agent.ports import (
     ToolRuntimeBuilder,
     ToolRuntimePort,
     ToolRuntimeSources,
-    TurnEventReportingPort,
 )
 from observability import observe
 
@@ -59,7 +58,6 @@ class ExecutionResources:
     def __init__(
         self,
         *,
-        event_reporting: TurnEventReportingPort | None,
         tool_runtime_builder: ToolRuntimeBuilder,
         client_registry_factory: RegistryFactory,
         builtin_registry_factory: RegistryFactory,
@@ -76,7 +74,6 @@ class ExecutionResources:
         if not callable(await_cleanup):
             raise TypeError("cleanup waiter is required")
 
-        self.event_reporting = event_reporting
         self.external_mcp = McpRuntimeOwner(
             runtime_factory=(
                 external_runtime_factory
@@ -215,10 +212,8 @@ class ExecutionResources:
         return await self._await_cleanup(awaitable)
 
     async def close(self) -> None:
-        """关闭事件报告与外部 MCP，并清除非持久服务链接状态。"""
+        """关闭外部 MCP，并清除非持久服务链接状态。"""
         self.unlink_service()
-        if self.event_reporting is not None:
-            await self.event_reporting.close()
         await self.external_mcp.close()
 
 

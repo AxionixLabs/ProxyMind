@@ -72,7 +72,6 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "application/turns/projections.py",
         "application/turns/run_result.py",
         "application/turns/lifecycle.py",
-        "application/turns/presentation.py",
         "application/turns/stream_boundaries.py",
         "application/turns/stream_outcome.py",
         "application/turns/transcript.py",
