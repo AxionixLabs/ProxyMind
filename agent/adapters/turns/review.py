@@ -5,7 +5,7 @@ import typing
 
 from agent.application.turns.run_result import RunResult
 from agent.protocol import (
-    ReviewStreamRequest,
+    ReviewIntent,
     RunCommand,
     SubmitReviewCommand,
 )
@@ -21,7 +21,7 @@ class _ReviewTurnOperation(typing.Protocol):
 
     async def __call__(
         self,
-        request: ReviewStreamRequest,
+        request: ReviewIntent,
         environment_snapshot: dict[str, ThawedJsonValue] | None,
     ) -> RunResult:
         """提交或观察冻结请求并返回权威终态结果。"""

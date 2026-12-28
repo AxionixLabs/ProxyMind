@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+import json
+import sqlite3
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -12,67 +14,38 @@ from agent.application.turns.run_result import RunResult
 from agent.harness.sessions.owner import SessionRuntimeOwner
 from agent.ports import (
     ModelCapabilityError,
-    ProtocolCommandError,
     RunPersistenceConflict,
 )
 from agent.ports.conversation import LocalSessionsPort
 from agent.protocol import (
-    ReviewStreamRequest,
+    ReviewIntent,
     RunEvent,
     SubmitReviewCommand,
     parse_run_command,
 )
+from agent.protocol.commands import command_fingerprint
 from agent.stores import SQLiteRunStore
-from protocol.schema.review import (
-    ClientReviewWorkspace,
-    ReviewRequest,
-    ReviewCustomTarget,
-    ReviewExecutionOptions,
-)
+from protocol.schema.review import ReviewCustomTarget
 
 CID = "cid_demo_12345678"
 SID = "sid_demo_x_abcdef"
 TURN_ID = "turn_review_01"
-REQUEST_ID = "review_request_01"
 
 
-def _tools() -> tuple[dict, ...]:
-    """构造最小严格只读工具目录。"""
-    return ({
-        "name": "exec_command",
-        "description": "Run a command in the review sandbox.",
-        "inputSchema": {"type": "object"},
-        "annotations": {"readOnlyHint": True},
-    },)
-
-
-def _request(
-    *,
-    patch: str = "diff --git a/a.py b/a.py\n",
-) -> ReviewStreamRequest:
-    """构造经过 wire 契约校验的本地 Review 请求。"""
-    wire_request = ReviewRequest(
+def _request() -> ReviewIntent:
+    return ReviewIntent(
         session_mode="existing",
-        request_id=REQUEST_ID,
         cid=CID,
         sid=SID,
         turn_id=TURN_ID,
-        target=ReviewCustomTarget("Review the current changes."),
-        workspace=ClientReviewWorkspace.create(patch=patch),
-        execution=ReviewExecutionOptions(
-            llm_conf={"primary": {"model": "test-model"}},
-            tools=_tools(),
-            metadata={"cid": CID, "sid": SID},
-        ),
+        target=ReviewCustomTarget("Review the current changes.").request_payload(),
     )
-    return ReviewStreamRequest.from_dict(wire_request.request_payload())
 
 
 def _command(
     *,
     command_id: str = "command-review",
     idempotency_key: str = "intent-review",
-    patch: str = "diff --git a/a.py b/a.py\n",
 ) -> SubmitReviewCommand:
     """构造具有稳定本地身份的 Review Run 命令。"""
     return SubmitReviewCommand.create(
@@ -80,7 +53,7 @@ def _command(
         session_id="session-review",
         run_id="run-review",
         idempotency_key=idempotency_key,
-        request=_request(patch=patch),
+        request=_request(),
         environment_snapshot={
             "snapshot_id": "envsnap-review",
             "workspace": {"root": "D:/workspace"},
@@ -120,6 +93,39 @@ async def _append_started(
     )
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("corrupt", [False, True])
+async def test_upgrade_preserves_review_identity_and_rolls_back_on_conflict(tmp_path, corrupt):
+    path = tmp_path / "runtime.db"
+    command = _command()
+    store = SQLiteRunStore(path)
+    await _append_started(store, command)
+    legacy = command.to_dict()
+    legacy["payload"]["request"].update({
+        "delivery": "inline", "request_id": "review_old",
+        "workspace": {"source": "client", "patch": "", "files": []},
+        "execution": {"tools": [], "llm_conf": {"primary": {"model": "old-model"}}},
+    })
+    old_stamp = command_fingerprint(legacy)
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA user_version=6")
+        db.execute("UPDATE run_snapshots SET command_json=?, fingerprint=?", (json.dumps(legacy), old_stamp))
+        db.execute("UPDATE run_outbox SET fingerprint=?", ("invalid" if corrupt else old_stamp,))
+        receipt = db.execute("SELECT effect_id, status, attempt_count FROM run_outbox").fetchone()
+    if corrupt:
+        with pytest.raises(RunPersistenceConflict, match="outbox mismatch"):
+            await store.recover_session(command.session_id)
+    else:
+        (snapshot,) = await store.recover_session(command.session_id)
+        assert snapshot.command == command
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == (6 if corrupt else 7)
+        data, stamp = db.execute("SELECT command_json, fingerprint FROM run_snapshots").fetchone()
+        assert json.loads(data) == (legacy if corrupt else command.to_dict())
+        assert stamp == (old_stamp if corrupt else command.fingerprint())
+        assert db.execute("SELECT effect_id, status, attempt_count FROM run_outbox").fetchone() == receipt
+
+
 def test_review_command_freezes_round_trips_and_keeps_fingerprint() -> None:
     """确保 Review 命令的请求与环境可精确恢复。"""
     environment = {
@@ -150,7 +156,7 @@ def test_review_command_freezes_round_trips_and_keeps_fingerprint() -> None:
 async def test_review_executor_persists_command_before_local_operation(
     tmp_path: Path,
 ) -> None:
-    """确保 Review 远端操作只在冻结请求入账后开始。"""
+    """确保 Review 审查操作只在冻结请求入账后开始。"""
     store = SQLiteRunStore(tmp_path / "runtime.db")
     application: TurnApplication[RunResult] = TurnApplication(
         store,
@@ -212,7 +218,6 @@ async def test_review_unknown_submission_survives_restart_for_recovery(
     restarted = SQLiteRunStore(db_path)
     recoveries = await restarted.recover_session(command.session_id)
 
-
     assert len(recoveries) == 1
     assert recoveries[0].status.value == "reconciliation_required"
     assert recoveries[0].command == command
@@ -223,7 +228,7 @@ async def test_review_unknown_submission_survives_restart_for_recovery(
 async def test_review_client_exit_preserves_frozen_recovery_after_restart(
     tmp_path: Path,
 ) -> None:
-    """确保远端登记后的客户端退出不会丢失 Review 恢复身份。"""
+    """确保内核启动后的客户端退出不会丢失 Review 恢复身份。"""
     db_path = tmp_path / "runtime.db"
     store = SQLiteRunStore(db_path)
     application: TurnApplication[RunResult] = TurnApplication(
@@ -231,10 +236,10 @@ async def test_review_client_exit_preserves_frozen_recovery_after_restart(
         runtime_factory=SessionRuntimeOwner,
     )
     command = _command()
-    remote_started = asyncio.Event()
+    kernel_started = asyncio.Event()
 
     async def operation(_request, _environment_snapshot) -> RunResult:
-        remote_started.set()
+        kernel_started.set()
         await asyncio.Future()
         raise AssertionError("unreachable")
 
@@ -244,7 +249,7 @@ async def test_review_client_exit_preserves_frozen_recovery_after_restart(
             operation,
         ),
     ))
-    await remote_started.wait()
+    await kernel_started.wait()
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
@@ -253,52 +258,10 @@ async def test_review_client_exit_preserves_frozen_recovery_after_restart(
     restarted = SQLiteRunStore(db_path)
     recoveries = await restarted.recover_session(command.session_id)
 
-
     assert len(recoveries) == 1
     assert recoveries[0].status.value == "reconciliation_required"
     assert recoveries[0].command == command
     assert recoveries[0].command.request == command.request
-
-
-@pytest.mark.anyio
-async def test_review_requeue_is_serialized_by_the_session_owner(
-    tmp_path: Path,
-) -> None:
-    """确保恢复重派只能由 Session 单写者提交一次。"""
-    store = SQLiteRunStore(tmp_path / "runtime.db")
-    command = _command()
-    await _append_started(store, command)
-    await store.append_event(
-        command,
-        _event(
-            command,
-            3,
-            "run_reconciliation_required",
-            "reconciliation_required",
-        ),
-    )
-    snapshot = (await store.recover_session(command.session_id))[0]
-    owner: SessionRuntimeOwner[RunResult] = SessionRuntimeOwner(store)
-
-    await owner.requeue_recovery(snapshot, authority="remote_turn_status_404")
-
-    with pytest.raises(
-        RunPersistenceConflict,
-        match="recovery snapshot cannot be requeued",
-    ):
-        await owner.requeue_recovery(
-            snapshot,
-            authority="remote_turn_status_404",
-        )
-
-    events = await store.load_events(command.run_id)
-    assert [event.kind for event in events] == [
-        "run_queued",
-        "run_started",
-        "run_reconciliation_required",
-        "run_redispatch_queued",
-    ]
-    await owner.close()
 
 
 @pytest.mark.anyio
@@ -330,7 +293,7 @@ async def test_review_session_deduplicates_repeated_command() -> None:
 async def test_queued_review_recovery_preserves_exact_command_for_redispatch(
     tmp_path: Path,
 ) -> None:
-    """确保网络前退出不会把冻结 Review 降级成普通输入草稿。"""
+    """确保执行前退出不会把冻结 Review 降级成普通输入草稿。"""
     store = SQLiteRunStore(tmp_path / "runtime.db")
     command = _command()
     await store.append_event(

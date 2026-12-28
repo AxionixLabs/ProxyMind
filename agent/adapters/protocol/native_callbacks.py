@@ -39,7 +39,7 @@ class HostCallbacks:
     """绑定单轮工具快照和交互端口，拒绝未声明的请求。"""
 
     context: TurnContext
-    session: McpSessionPort
+    session: McpSessionPort | None
     tools: dict[str, Payload]
     preferences: Payload
     elicitation: McpElicitationHandler | None
@@ -109,6 +109,8 @@ class HostCallbacks:
         """按本轮清单和现有审批策略执行一次动态工具调用。"""
         name, args, call = params.get("tool"), params.get("arguments"), params.get("callId")
         denied: Payload = {"success": False, "contentItems": [{"type": "inputText", "text": "Tool call denied"}]}
+        if self.session is None:
+            return denied
         if not isinstance(name, str) or name not in self.tools or not isinstance(args, dict) or not isinstance(call, str) or not call:
             return denied
         descriptor = self.session.mcp_approval_descriptor(name, args)

@@ -170,7 +170,7 @@ async def run_root_turn(
         session_state=session_state,
     )
     async def execute_prepared_turn(
-        prepared: TurnExecution, session: "McpSessionPort",
+        prepared: TurnExecution, session: "McpSessionPort | None",
         tools: list[dict[str, typing.Any]],
     ) -> RunResult:
         """只通过已注入的执行内核运行冻结输入，不创建远端模型流。"""
@@ -180,6 +180,8 @@ async def run_root_turn(
             lifecycle, kernel.run, prepared, pref_config, session, tools, kwargs, session_factory,
         )
 
+    if kernel.review:
+        return await execute_prepared_turn(execution, None, [])
     return await execute_turn(execution_runtime, pref_config, execution, execute_prepared_turn)
 
 

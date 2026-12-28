@@ -361,7 +361,7 @@ class NativeKernel:
         )
 
     async def run(
-        self, execution: TurnExecution, preferences: Payload, session: McpSessionPort,
+        self, execution: TurnExecution, preferences: Payload, session: McpSessionPort | None,
         tools: list[Payload], options: typing.Mapping[str, ThawedJsonValue],
         factory: OutputSessionFactory | None,
         *, child_input: TurnInputEventHandler | None = None,

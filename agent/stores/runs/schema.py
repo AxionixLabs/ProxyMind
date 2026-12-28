@@ -5,7 +5,7 @@ import typing
 
 from agent.stores.sessions.retirement import key_guard_sql
 
-RUN_STORE_SCHEMA_VERSION: typing.Final = 6
+RUN_STORE_SCHEMA_VERSION: typing.Final = 7
 RUN_SNAPSHOT_VERSION: typing.Final = 1
 
 RUN_STORE_SCHEMA_SQL = """

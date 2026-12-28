@@ -38,7 +38,7 @@ from agent.ports import (
     HookRegistryPort,
     HookStatusPort,
 )
-from agent.protocol import ReviewStreamRequest
+from agent.protocol import ReviewIntent
 from agent.protocol.json_value import (
     ThawedJsonValue,
     thaw_json,
@@ -162,15 +162,12 @@ class BoundRootTurnRunner:
         controller: ApplicationHost,
         pref_config: dict[str, typing.Any],
         *,
-        request: ReviewStreamRequest,
+        request: ReviewIntent,
         environment_snapshot: typing.Mapping[str, ThawedJsonValue] | None,
         hint: str,
         callbacks: TurnObservationCallbacks | None = None,
-        replay_target_seq: int | None = None,
     ) -> RunResult:
         """执行绑定进程级能力的只读 Review Turn。"""
-        if replay_target_seq is not None:
-            return RunResult(status="reconciliation_required", error="远端审查不可在本地重放")
         target = json.dumps(thaw_json(request.target), ensure_ascii=False)
         return await self(
             controller, pref_config,

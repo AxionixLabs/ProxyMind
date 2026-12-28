@@ -24,13 +24,13 @@ from .items import (
 )
 from .model import (
     ModelStreamEndReason,
-    ReviewStreamRequest,
+    ReviewIntent,
 )
 
 __all__ = (
     "ContextUsageRecord",
     "RunEvent",
-    "ReviewStreamRequest",
+    "ReviewIntent",
     "ModelStreamEndReason",
     "CanonicalItem",
     "AssistantReplySnapshot",

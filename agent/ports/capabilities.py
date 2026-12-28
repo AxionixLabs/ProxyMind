@@ -4,8 +4,6 @@
 import typing
 from collections.abc import (
     AsyncIterator,
-    Awaitable,
-    Callable,
     Mapping,
 )
 from dataclasses import dataclass, field

@@ -9,7 +9,7 @@ from agent.domain.policies import PermissionSettings
 from agent.ports import RunRecoveryRequired
 from agent.application.turns.observation import TurnObservationCallbacks
 from agent.application.turns.run_result import RunResult
-from agent.protocol import ReviewStreamRequest
+from agent.protocol import ReviewIntent
 from agent.protocol.json_value import ThawedJsonValue
 from agent.ports.presentation import (
     ApplicationSink,
@@ -56,11 +56,10 @@ class TuiReviewTurnRunner(typing.Protocol):
         self,
         pref_config: dict[str, typing.Any],
         *,
-        request: ReviewStreamRequest,
+        request: ReviewIntent,
         environment_snapshot: Mapping[str, ThawedJsonValue] | None,
         hint: str,
         callbacks: TurnObservationCallbacks | None = None,
-        replay_target_seq: int | None = None,
     ) -> "RunResult":
         """提交或观察一次身份和工具集合均已冻结的 Review。"""
         ...

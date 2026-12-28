@@ -597,8 +597,21 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
         PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py",
     )
     assert all(path.is_file() for path in adapter_paths)
-    for name in ("turn_stream", "client", "review_stream", "subagent_stream", "tool_events"):
+    for name in ("turn_stream", "client", "review_stream", "subagent_stream", "tool_events", "model_request"):
         assert not (adapter_paths[0].parent / f"{name}.py").exists()
+    for relative_path in (
+        "agent/ports/persistence.py",
+        "agent/ports/capabilities.py",
+        "agent/adapters/turns/root.py",
+        "agent/stores/runs/store.py",
+        "agent/application/turns/reviews.py",
+    ):
+        source = (PROJECT_ROOT / relative_path).read_text(encoding="utf-8-sig")
+        for obsolete in (
+            "save_remote_request", "load_remote_request", "on_model_request_frozen",
+            "ReviewExecutionOptions", "ReviewStreamRequest", "ModelStreamRequest",
+        ):
+            assert obsolete not in source, f"{relative_path} still exposes {obsolete}"
     turn_stream_path = adapter_paths[-1]
     assert len(turn_stream_path.read_text(encoding="utf-8-sig").splitlines()) <= 800
     adapter_violations = _forbidden_imports(

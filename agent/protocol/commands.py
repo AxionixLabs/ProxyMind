@@ -18,7 +18,7 @@ from .json_value import (
     thaw_json,
     thaw_object,
 )
-from .model import ReviewStreamRequest
+from .model import ReviewIntent
 
 TurnControlStatus: typing.TypeAlias = typing.Literal[
     "accepted",
@@ -374,7 +374,7 @@ class SubmitTurnCommand:
 
     def fingerprint(self) -> str:
         """返回忽略 command_id 的 SHA-256 意图指纹。"""
-        return _command_fingerprint(self.to_dict())
+        return command_fingerprint(self.to_dict())
 
     def attachment_values(self) -> list[dict[str, ThawedJsonValue]]:
         """返回旧 Turn adapter 可消费的独立附件副本。"""
@@ -409,12 +409,12 @@ class SubmitTurnCommand:
 
 @dataclass(frozen=True, slots=True)
 class SubmitReviewCommand:
-    """描述一次本地 Review 提交及其完整冻结远端意图。"""
+    """描述一次本地 Review 提交及其冻结目标。"""
 
     command_id: str
     session_id: str
     run_id: str
-    request: ReviewStreamRequest
+    request: ReviewIntent
     environment_snapshot: Mapping[str, JsonValue] | None = None
     idempotency_key: str = ""
     causation_id: str | None = None
@@ -431,7 +431,7 @@ class SubmitReviewCommand:
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field_name} is required")
             object.__setattr__(self, field_name, value.strip())
-        if not isinstance(self.request, ReviewStreamRequest):
+        if not isinstance(self.request, ReviewIntent):
             raise TypeError("review request is required")
 
         environment = _optional_frozen_object(
@@ -457,7 +457,7 @@ class SubmitReviewCommand:
     def create(
         cls,
         *,
-        request: ReviewStreamRequest,
+        request: ReviewIntent,
         environment_snapshot: Mapping[str, JsonValue] | None = None,
         session_id: str | None = None,
         run_id: str | None = None,
@@ -531,7 +531,7 @@ class SubmitReviewCommand:
             command_id=command_id,
             session_id=session_id,
             run_id=run_id,
-            request=ReviewStreamRequest.from_dict(request),
+            request=ReviewIntent.from_dict(request),
             environment_snapshot=environment,
             idempotency_key=idempotency_key,
             causation_id=causation_id,
@@ -560,7 +560,7 @@ class SubmitReviewCommand:
 
     def fingerprint(self) -> str:
         """返回忽略 command_id 的 SHA-256 Review 意图指纹。"""
-        return _command_fingerprint(self.to_dict())
+        return command_fingerprint(self.to_dict())
 
     def environment_snapshot_value(
         self,
@@ -591,7 +591,7 @@ def parse_run_command(
     raise ValueError("unsupported command kind")
 
 
-def _command_fingerprint(value: dict[str, ThawedJsonValue]) -> str:
+def command_fingerprint(value: dict[str, ThawedJsonValue]) -> str:
     """计算忽略投递身份的稳定命令意图指纹。"""
     material = dict(value)
     material.pop("command_id")

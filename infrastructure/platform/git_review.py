@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from protocol.schema.review import (
-    ClientReviewWorkspace,
     ReviewBaseBranchTarget,
     ReviewTarget,
 )
@@ -63,14 +62,6 @@ class ReviewCommitEntry:
     sha: str
     timestamp: int
     subject: str
-
-
-@dataclass(frozen=True, slots=True)
-class ResolvedReviewInput:
-    """保存一次 Review 的冻结目标派生事实和规范空工作区。"""
-
-    target: ReviewTarget
-    workspace: ClientReviewWorkspace
 
 
 class WorkspaceReviewGitService:
@@ -167,8 +158,8 @@ class WorkspaceReviewGitService:
         self,
         cwd: str | os.PathLike[str],
         target: ReviewTarget,
-    ) -> ResolvedReviewInput:
-        """冻结 target 派生事实；仓库内容由 Review 命令工具按需观察。"""
+    ) -> ReviewTarget:
+        """解析目标的合并基点，仓库内容由本地内核只读访问。"""
         workdir = await self._repository(cwd)
         resolved_target = target
         if isinstance(target, ReviewBaseBranchTarget):
@@ -179,10 +170,7 @@ class WorkspaceReviewGitService:
                     target.branch,
                 ),
             )
-        return ResolvedReviewInput(
-            target=resolved_target,
-            workspace=ClientReviewWorkspace.create(),
-        )
+        return resolved_target
 
     async def _merge_base_with_head(
         self,

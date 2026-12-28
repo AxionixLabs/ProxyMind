@@ -5,7 +5,6 @@ import asyncio
 import enum
 import typing
 from collections.abc import Coroutine
-from dataclasses import dataclass
 
 from frontends.tui.contracts.menu import (
     CLOSE_MENU_FOOTER_HINT,
@@ -20,7 +19,6 @@ from frontends.tui.contracts.menu import (
 )
 from frontends.tui.contracts.views import ViewIdentity
 from protocol.schema.review import (
-    ClientReviewWorkspace,
     ReviewBaseBranchTarget,
     ReviewCommitTarget,
     ReviewCustomTarget,
@@ -73,16 +71,9 @@ class WorkspaceReviewPreparationPort(typing.Protocol):
         self,
         cwd: str,
         target: ReviewTarget,
-    ) -> "ResolvedReviewInputValue":
-        """返回完整校验后的目标派生事实与客户端工作区。"""
+    ) -> ReviewTarget:
+        """返回完整校验后的审查目标。"""
         ...
-
-
-class ResolvedReviewInputValue(typing.Protocol):
-    """描述 Review 准备边界返回的稳定冻结值。"""
-
-    target: ReviewTarget
-    workspace: ClientReviewWorkspace
 
 
 ReviewMenuResult: typing.TypeAlias = ReviewTarget | None
@@ -123,14 +114,6 @@ class _ReviewNavigation(enum.Enum):
     BASE_BRANCH = "base_branch"
     COMMIT = "commit"
     CUSTOM = "custom"
-
-
-@dataclass(frozen=True, slots=True)
-class PreparedReview:
-    """保存菜单完成后、远端身份创建前的冻结 Review 输入。"""
-
-    target: ReviewTarget
-    workspace: ClientReviewWorkspace
 
 
 class ReviewMenuController:

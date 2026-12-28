@@ -16,7 +16,6 @@ from infrastructure.platform.workspace import (
     WorkspaceCommandOutput,
 )
 from protocol.schema.review import (
-    ClientReviewWorkspace,
     ReviewBaseBranchTarget,
     ReviewCommitTarget,
     ReviewCustomTarget,
@@ -119,9 +118,8 @@ async def test_freeze_resolves_base_and_uses_empty_workspace_for_all_targets(
         for target in targets
     ])
 
-    assert results[0].target == ReviewBaseBranchTarget("main", initial_sha)
-    assert tuple(item.target for item in results[1:]) == targets[1:]
-    assert all(item.workspace == ClientReviewWorkspace.create() for item in results)
+    assert results[0] == ReviewBaseBranchTarget("main", initial_sha)
+    assert results[1:] == targets[1:]
 
 
 @pytest.mark.anyio
@@ -137,9 +135,9 @@ async def test_clean_main_and_empty_commit_remain_valid_review_targets(
     commit = await service.freeze(repo, ReviewCommitTarget(empty_sha, "empty commit"))
     uncommitted = await service.freeze(repo, ReviewUncommittedTarget())
 
-    assert base.target == ReviewBaseBranchTarget("main", empty_sha)
-    assert commit.target == ReviewCommitTarget(empty_sha, "empty commit")
-    assert uncommitted.workspace == ClientReviewWorkspace.create()
+    assert base == ReviewBaseBranchTarget("main", empty_sha)
+    assert commit == ReviewCommitTarget(empty_sha, "empty commit")
+    assert uncommitted == ReviewUncommittedTarget()
 
 
 @pytest.mark.anyio
@@ -151,7 +149,7 @@ async def test_missing_branch_and_unborn_head_freeze_null_merge_base(
         repo,
         ReviewBaseBranchTarget("missing"),
     )
-    assert missing.target == ReviewBaseBranchTarget("missing", None)
+    assert missing == ReviewBaseBranchTarget("missing", None)
 
     unborn = tmp_path / "unborn"
     unborn.mkdir()
@@ -160,7 +158,7 @@ async def test_missing_branch_and_unborn_head_freeze_null_merge_base(
         unborn,
         ReviewBaseBranchTarget("main"),
     )
-    assert result.target == ReviewBaseBranchTarget("main", None)
+    assert result == ReviewBaseBranchTarget("main", None)
 
 
 @pytest.mark.anyio
@@ -193,7 +191,7 @@ async def test_base_branch_prefers_upstream_sha_when_remote_is_ahead(
         ReviewBaseBranchTarget("main"),
     )
 
-    assert result.target == ReviewBaseBranchTarget("main", merge_base)
+    assert result == ReviewBaseBranchTarget("main", merge_base)
     merge_base_command = runner.commands[6]
     assert merge_base_command.argv[-3:] == (
         "merge-base",

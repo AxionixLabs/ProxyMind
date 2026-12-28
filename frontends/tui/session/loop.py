@@ -20,7 +20,6 @@ from agent.application.turns.observation import TurnObservationCallbacks
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.reviews import (
     create_review_command,
-    discover_review_tools,
     review_request_hint,
     review_target_hint,
 )
@@ -34,7 +33,7 @@ from agent.ports.presentation import (
     ApplicationView,
 )
 from agent.protocol import (
-    ReviewStreamRequest,
+    ReviewIntent,
     SubmitReviewCommand,
     SubmitTurnCommand,
 )
@@ -675,23 +674,16 @@ async def _execute_tui_review_turn(
             "tui",
             remote_session,
         )
-        tools = await discover_review_tools(
-            host.execution,
-            state.pref_config,
-        )
         command = create_review_command(
             local_session_id=resolved_local_session_id,
             cid=remote_session["cid"],
             sid=remote_session["sid"],
             turn_id=turn_id,
-            target=prepared.target,
+            target=prepared,
             session_mode=(
                 "existing" if host.conversation.fork_source_available else "create"
             ),
-            workspace=prepared.workspace,
-            pref_config=state.pref_config,
             environment_snapshot=capture_active_turn_environment(host),
-            tools=tools,
         )
     except (OSError, RuntimeError, TypeError, ValueError) as error:
         dispatcher.application.emit(build_review_failed_view(
@@ -706,7 +698,7 @@ async def _execute_tui_review_turn(
         turn_application,
         protocol_client,
         command,
-        hint=review_target_hint(prepared.target),
+        hint=review_target_hint(prepared),
         dispatcher=dispatcher,
         review_turn_runner=review_turn_runner,
     )
@@ -753,7 +745,7 @@ async def _execute_tui_review_command(
         )
 
         async def execute_review(
-            request: ReviewStreamRequest,
+            request: ReviewIntent,
             environment_snapshot: Mapping[str, ThawedJsonValue] | None,
         ) -> RunResult:
             """把持久化 Review Command 适配到 Review 能力。"""

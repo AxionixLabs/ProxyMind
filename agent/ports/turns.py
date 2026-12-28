@@ -58,9 +58,14 @@ TurnResultValue = typing.TypeVar(
 class ExecutionKernel(typing.Protocol[TurnResultValue]):
     """执行一次已冻结的任务，宿主持有工具和输出会话，内核负责进程和提交回执。"""
 
+    @property
+    def review(self) -> bool:
+        """只读审查跳过宿主工具会话的创建和注册。"""
+        ...
+
     async def run(
         self, execution: "TurnExecution", preferences: dict[str, "ThawedJsonValue"],
-        session: McpSessionPort, tools: list[dict[str, "ThawedJsonValue"]],
+        session: McpSessionPort | None, tools: list[dict[str, "ThawedJsonValue"]],
         options: typing.Mapping[str, "ThawedJsonValue"], factory: "OutputSessionFactory | None",
     ) -> TurnResultValue:
         """等待终态或取消清理，不把未确认的调用交给其他执行器重试。"""

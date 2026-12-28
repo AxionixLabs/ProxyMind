@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from unittest.mock import Mock
 
 import pytest

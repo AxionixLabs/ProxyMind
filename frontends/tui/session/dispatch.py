@@ -27,6 +27,7 @@ from frontends.tui.contracts.resume import (
 from infrastructure.config.store import ConfigStoreError
 from infrastructure.platform.file_assist import FileAssist
 from infrastructure.platform.git_review import WorkspaceReviewGitService
+from protocol.schema.review import ReviewTarget
 from infrastructure.services.runtime_setup import service_runtime_asset_missing
 from metadata import const
 from protocol.schema.identifiers import (
@@ -127,7 +128,6 @@ from ..features.processes import (
     stop_all_exec_sessions
 )
 from ..features.review import (
-    PreparedReview,
     ReviewMenuController,
     WorkspaceReviewCatalogPort,
     WorkspaceReviewPreparationPort,
@@ -235,12 +235,12 @@ class TuiCommandDispatcher(object):
         self.review_preparation = review_preparation or review_git
         self.application = host.frontend.application
         self.mailbox = TuiMailboxFeature(runtime, host)
-        self._prepared_review: PreparedReview | None = None
+        self._prepared_review: ReviewTarget | None = None
         self._local_tasks: dict[str, asyncio.Task[None]] = {}
         self._stream_action_resolvers = self._build_stream_action_resolvers()
         self._validate_stream_action_resolvers()
 
-    def take_prepared_review(self) -> PreparedReview:
+    def take_prepared_review(self) -> ReviewTarget:
         """取出一次命令分派已冻结且尚未执行的 Review。"""
         prepared = self._prepared_review
         if prepared is None:
@@ -500,10 +500,7 @@ class TuiCommandDispatcher(object):
             return False
         if self._prepared_review is not None:
             raise RuntimeError("a prepared Review is already pending")
-        self._prepared_review = PreparedReview(
-            target=resolved.target,
-            workspace=resolved.workspace,
-        )
+        self._prepared_review = resolved
         return True
 
     def _apply_raw_command(self, value: str) -> None:

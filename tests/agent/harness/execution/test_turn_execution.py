@@ -524,8 +524,9 @@ async def test_execute_turn_records_input_when_session_setup_stops(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("review", [False, True])
 async def test_root_calling_composes_conversation_and_terminal_lifecycle(
-    monkeypatch,
+    monkeypatch, review,
 ) -> None:
     permissions = preset_permissions("auto")
     runtime = SimpleNamespace(
@@ -536,12 +537,15 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     resolved_scopes = []
 
     async def stream_turn(execution, _prefs, _session, _tools, options, _factory):
+        assert _session == (None if review else "session")
+        assert _tools == []
         captured.append({"turn_execution": execution, **options})
         return RunResult(status="completed", assistant_text="done")
 
-    kernel = SimpleNamespace(run=stream_turn)
+    kernel = SimpleNamespace(run=stream_turn, review=review)
 
     async def with_mcp_session(_pref_config, function):
+        assert not review, "read-only reviews must not connect to MCP servers"
         return await function("session", [])
 
     def hook_scope(context):

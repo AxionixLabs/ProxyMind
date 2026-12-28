@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 import asyncio
-import hashlib
 import json
 import sqlite3
 import typing
@@ -28,6 +27,10 @@ from agent.ports import (
 from agent.protocol import (
     RunCommand,
     RunEvent,
+)
+from agent.protocol.commands import (
+    SubmitReviewCommand,
+    command_fingerprint,
 )
 from agent.protocol.json_value import (
     ThawedJsonValue,
@@ -218,12 +221,48 @@ class SQLiteRunStore:
                     connection.execute("BEGIN IMMEDIATE")
                     current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
                     if current_version < RUN_STORE_SCHEMA_VERSION:
+                        self._upgrade_commands(connection)
                         connection.execute("DROP TABLE IF EXISTS run_remote_requests")
                         connection.execute(f"PRAGMA user_version={RUN_STORE_SCHEMA_VERSION}")
         except BaseException:
             connection.close()
             raise
         return connection
+
+    @staticmethod
+    def _upgrade_commands(connection: sqlite3.Connection) -> None:
+        """在升级事务中移除旧审查请求的执行参数，保留投递身份和回执。"""
+        rows = connection.execute(
+            "SELECT run_id, command_json, fingerprint FROM run_snapshots "
+            "WHERE json_extract(command_json, '$.kind') = 'submit_review'"
+        ).fetchall()
+        for row in rows:
+            value = json.loads(row["command_json"])
+            if not isinstance(value, dict) or command_fingerprint(value) != row["fingerprint"]:
+                raise RunPersistenceConflict("review command fingerprint mismatch")
+            payload = value.get("payload")
+            if not isinstance(payload, dict):
+                raise RunPersistenceConflict("invalid stored review payload")
+            request = payload.get("request")
+            if not isinstance(request, dict):
+                raise RunPersistenceConflict("invalid stored review command")
+            payload["request"] = {
+                name: request[name] for name in ("cid", "sid", "turn_id", "session_mode", "target")
+            }
+            command = SubmitReviewCommand.from_dict(value)
+            if command.run_id != row["run_id"]:
+                raise RunPersistenceConflict("review run identity mismatch")
+            fingerprint = command.fingerprint()
+            updated = connection.execute(
+                "UPDATE run_outbox SET fingerprint = ? WHERE run_id = ? AND fingerprint = ?",
+                (fingerprint, command.run_id, row["fingerprint"]),
+            )
+            if updated.rowcount != 1:
+                raise RunPersistenceConflict("review outbox mismatch")
+            connection.execute(
+                "UPDATE run_snapshots SET command_json = ?, fingerprint = ? WHERE run_id = ?",
+                (encode_json(command.to_dict()), fingerprint, command.run_id),
+            )
 
     def _append_event(
         self,

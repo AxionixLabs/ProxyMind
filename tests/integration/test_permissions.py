@@ -24,7 +24,6 @@ from agent.application.approvals.local_policy import (
 from infrastructure.config.execution_policy import PolicyParser
 from infrastructure.config.execution_policy_manager import ExecPolicyManager
 from agent.application.tools.coding import coding_tools
-from agent.application.turns.reviews import review_wire_tools
 from agent.application.turns.context import (
     AgentContext,
     ToolInvocation,
@@ -39,11 +38,7 @@ from agent.domain.policies import (
     resolve_permissions,
 )
 from metadata import const
-from protocol.schema.stream_events import (
-    ToolApprovalRequiredEvent,
-    ToolCallEvent,
-    parse_stream_event,
-)
+from protocol.schema.stream_events import ToolApprovalRequiredEvent
 
 
 def test_approval_from_snapshot_matches_event_shape() -> None:
@@ -116,22 +111,9 @@ def _coding_stub() -> SimpleNamespace:
 async def test_review_uses_native_commands_with_read_only_context() -> None:
     coding = _coding_stub()
     definitions = {tool.name: tool for tool in coding_tools(coding)}
-    catalog = [
-        {
-            "name": tool.name,
-            "description": tool.description,
-            "inputSchema": dict(tool.input_schema),
-            "meta": {**tool.meta, "client_builtin": True},
-        }
-        for tool in definitions.values()
-    ]
-
-    frozen = review_wire_tools(catalog)
-
-    assert [tool["name"] for tool in frozen] == ["exec_command", "write_stdin"]
+    assert {"exec_command", "write_stdin"} <= definitions.keys()
     assert not {"read_file", "read_repository"}.intersection(definitions)
-    for tool in frozen:
-        assert tool["inputSchema"] == definitions[tool["name"]].input_schema
+
 
     runtime = _client_runtime(PermissionSettings(
         sandbox_mode="read-only",

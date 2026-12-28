@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agent.ports import (
-    ProtocolCommandError,
     RunPersistence,
     RunPersistenceConflict,
     RunRecoveryRequired,
@@ -135,7 +134,7 @@ async def test_run_store_commits_event_snapshot_outbox_and_final_facts(
     assert outbox[0:2] == ("committed", 1)
     assert len(outbox[2]) == 64
     assert outbox[3] == "manual"
-    assert schema_version == 6
+    assert schema_version == 7
 
 
 @pytest.mark.anyio
@@ -157,11 +156,12 @@ async def test_upgrade_discards_request_cache_and_preserves_running_turn(tmp_pat
     (snapshot,) = await reopened.recover_session(command.session_id)
     assert snapshot.command == command
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (6,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (7,)
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name='run_remote_requests'"
         ).fetchone() is None
         assert connection.execute("SELECT run_id FROM run_outbox").fetchone() == (command.run_id,)
+
 
 @pytest.mark.anyio
 async def test_queued_run_is_safely_redispatched_after_restart(tmp_path: Path) -> None:

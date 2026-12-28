@@ -42,7 +42,6 @@ from infrastructure.platform.git_review import (
     ReviewGitErrorCode,
 )
 from protocol.schema.review import (
-    ClientReviewWorkspace,
     ReviewBaseBranchTarget,
     ReviewCommitTarget,
     ReviewCustomTarget,
@@ -439,11 +438,7 @@ def test_review_target_hint_uses_the_same_typed_source() -> None:
 @pytest.mark.anyio
 async def test_inline_review_dispatch_freezes_typed_input_without_menu() -> None:
     views = []
-    workspace = ClientReviewWorkspace.create()
-    resolved = SimpleNamespace(
-        target=ReviewCustomTarget("focus on races"),
-        workspace=workspace,
-    )
+    resolved = ReviewCustomTarget("focus on races")
     snapshot = AsyncMock(return_value=resolved)
     host = SimpleNamespace(
         frontend=SimpleNamespace(
@@ -465,8 +460,7 @@ async def test_inline_review_dispatch_freezes_typed_input_without_menu() -> None
     prepared = dispatcher.take_prepared_review()
 
     assert action is DispatchAction.REVIEW_TURN
-    assert prepared.target == ReviewCustomTarget("focus on races")
-    assert prepared.workspace == workspace
+    assert prepared == ReviewCustomTarget("focus on races")
     snapshot.assert_awaited_once_with(
         "D:/workspace",
         ReviewCustomTarget("focus on races"),

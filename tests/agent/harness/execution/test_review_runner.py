@@ -9,20 +9,14 @@ from unittest.mock import (
 import pytest
 
 import main as application_composition
-from agent.application.turns.reviews import (
-    create_review_command,
-    review_wire_tools,
-)
+from agent.application.turns.reviews import create_review_command
 from agent.application.turns.run_result import RunResult
 from agent.ports.presentation import (
     ApplicationSink,
     ApplicationView,
     Viewport,
 )
-from protocol.schema.review import (
-    ClientReviewWorkspace,
-    ReviewCustomTarget,
-)
+from protocol.schema.review import ReviewCustomTarget
 
 CID = "cid_demo_12345678"
 SID = "sid_demo_x_abcdef"
@@ -71,28 +65,7 @@ class _Lifecycle:
         await awaitable
 
 
-def _catalog() -> list[dict]:
-    return [
-        {
-            "name": name,
-            "description": name,
-            "inputSchema": {"type": "object"},
-            "meta": {
-                "client_builtin": True,
-                "domain": "coding",
-                "class": "shell",
-            },
-        }
-        for name in (
-            "exec_command",
-            "write_stdin",
-            "apply_patch",
-        )
-    ]
-
-
 def _command(session_mode="existing"):
-    tools = review_wire_tools(_catalog())
     return create_review_command(
         session_mode=session_mode,
         local_session_id="review_harness_session",
@@ -100,10 +73,7 @@ def _command(session_mode="existing"):
         sid=SID,
         turn_id=TURN_ID,
         target=ReviewCustomTarget("Focus on lifecycle correctness."),
-        workspace=ClientReviewWorkspace.create(),
-        pref_config={"primary": {"model": "test-model"}},
         environment_snapshot={"PATH": "D:/tools"},
-        tools=tools,
     )
 
 

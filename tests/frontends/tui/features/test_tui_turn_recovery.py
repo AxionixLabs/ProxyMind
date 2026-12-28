@@ -9,31 +9,13 @@ import pytest
 
 from agent.application.turns.commands import SessionRecoveryResult
 from agent.application.turns.reviews import create_review_command
-from agent.application.turns.run_result import RunResult
 from agent.domain import RecoveryAction
 from agent.domain import RunStatus
 from agent.ports.conversation import LocalSessionsPort
 from agent.ports import RunSnapshot
-from agent.protocol import (
-    SubmitTurnCommand,
-)
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.session import loop as session_loop
-from protocol.schema.review import (
-    ClientReviewWorkspace,
-    ReviewCustomTarget,
-)
-from protocol.schema.stream_events import TurnCompletedEvent
-
-
-def _review_tools():
-    """返回恢复测试使用的冻结只读工具目录。"""
-    return tuple({
-        "name": name,
-        "description": f"Run the frozen read-only {name} tool.",
-        "inputSchema": {"type": "object"},
-        "annotations": {"readOnlyHint": True},
-    } for name in ("exec_command", "write_stdin"))
+from protocol.schema.review import ReviewCustomTarget
 
 
 class _RecoveryRuntime:
@@ -67,7 +49,7 @@ async def test_permanent_delivery_failure_does_not_start_automatic_attach(monkey
 async def test_queued_review_recovery_redispatches_exact_frozen_command(
     monkeypatch,
 ) -> None:
-    """确保网络前退出后由原 Review Command 继续执行。"""
+    """确保执行前退出后由原 Review Command 继续执行。"""
     command = create_review_command(
         session_mode="existing",
         local_session_id="tui_review_session_0001",
@@ -75,10 +57,7 @@ async def test_queued_review_recovery_redispatches_exact_frozen_command(
         sid="sid_demo_x_abcdef",
         turn_id="turn_review_01",
         target=ReviewCustomTarget("Focus on lifecycle correctness."),
-        workspace=ClientReviewWorkspace.create(),
-        pref_config={},
         environment_snapshot=None,
-        tools=_review_tools(),
     )
     pending = RunSnapshot(
         command=command,

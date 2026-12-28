@@ -224,7 +224,7 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
 
     async def run_turn(host, **kwargs):
         return await root_runner_module.run_root_turn(
-            host.conversation, kernel=SimpleNamespace(),
+            host.conversation, kernel=SimpleNamespace(review=False),
             execution_runtime=SimpleNamespace(), **kwargs,
         )
 
