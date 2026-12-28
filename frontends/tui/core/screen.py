@@ -1175,7 +1175,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         application_input = input_obj or (DummyInput() if dummy_io else None)
         application_output = output_obj or (DummyOutput() if dummy_io else None)
 
-        self.application: Application[None] = TerminalApplication(
+        self.application = TerminalApplication(
             layout=Layout(self.root, focused_element=self.input),
             key_bindings=merge_key_bindings([
                 self.input_model.key_bindings,
@@ -1203,6 +1203,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             output=application_output,
         )
 
+        self.application.resize_frame = self._resize_frame
         self._reserved_output_columns = output_reserved_right_columns(self.application.output)
         self.hyperlinks_enabled = bool(
             _supports_terminal_hyperlinks(terminal_capabilities.identity)
@@ -1693,6 +1694,16 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
     def clear_terminal_for_resize_replay(self) -> None:
         """在尺寸重排事务中清除可见画面和原生滚屏。"""
         _clear_terminal_for_resize_replay(self.application.output)
+
+    @contextlib.contextmanager
+    def _resize_frame(self) -> typing.Iterator[None]:
+        """与滚屏重排共享同步输出深度，确保重绘异常后也能释放终端。"""
+        synchronized = self.begin_synchronized_output()
+        try:
+            yield
+        finally:
+            if synchronized:
+                self.end_synchronized_output()
 
     def begin_synchronized_output(self) -> bool:
         """开始终端同步输出更新并返回是否已启用。"""

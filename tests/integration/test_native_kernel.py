@@ -30,6 +30,7 @@ from mcp.client.stdio import stdio_client
 from agent.adapters.protocol.native import (
     NativeCompaction,
     NativeKernel,
+    NativeOutput,
     ThreadBinding,
     _skill_context,
 )
@@ -255,6 +256,41 @@ def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
         assert "AGENT_EXEC_SERVER_URL" not in config.env
         assert 'model_providers.host.wire_api="chat"' in config.config_overrides
         assert config.server_url is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["command", "dynamic", "files"])
+async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_path, case):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    payload = {
+        "command": {
+            "type": "commandExecution", "command": "exit 7", "commandActions": [], "cwd": str(tmp_path),
+            "status": "failed", "aggregatedOutput": "failed command", "exitCode": 7,
+        },
+        "dynamic": {
+            "type": "dynamicToolCall", "tool": "test_tool", "arguments": {"q": "query"},
+            "status": "completed", "success": True, "contentItems": [{"type": "inputText", "text": "found"}],
+        },
+        "files": {
+            "type": "fileChange", "status": "completed",
+            "changes": [{"kind": {"type": "add"}, "path": "example.txt", "diff": "+hello"}],
+        },
+    }[case]
+    item = api.ThreadItem.model_validate({**payload, "id": "call-1"})
+    output = SimpleNamespace(presentation=AsyncMock())
+    transcript = Mock()
+    sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set())
+    for completed in (False, False, True, True):
+        await sink.tool_item(item, completed=completed)
+    started, finished = transcript.append.call_args_list
+    assert started.args == ("tool.started",)
+    assert finished.args == ("tool.failed" if case == "command" else "tool.completed",)
+    assert finished.kwargs["payload"]["result"]["text"] == {
+        "command": "failed command", "dynamic": "found", "files": "example.txt\n+hello",
+    }[case]
+    start, result = output.presentation.emit.await_args_list
+    assert start.args[0].call_id == result.args[0].call_id == "call-1"
+    assert result.args[0].ok == (case != "command")
 
 
 @pytest.mark.anyio

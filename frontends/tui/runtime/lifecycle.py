@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import asyncio
+import contextlib
 import typing
 
 from prompt_toolkit.application import Application
@@ -21,6 +22,13 @@ class TerminalApplication(Application[None]):
 
     prompt_toolkit 修复首次轮询丢失尺寸变化后，可移除此覆盖并直接使用 Application。
     """
+
+    resize_frame: typing.Callable[[], contextlib.AbstractContextManager[None]] = contextlib.nullcontext
+
+    def _on_resize(self) -> None:
+        """把尺寸变化触发的擦除、光标定位和重绘放到同一次终端提交中。"""
+        with self.resize_frame():
+            super()._on_resize()
 
     async def _poll_output_size(self) -> None:
         """从本次运行的首帧尺寸开始检查，避免首次等待吞掉缩放。"""

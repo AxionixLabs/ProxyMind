@@ -11,6 +11,7 @@ import sqlite3
 import typing
 from dataclasses import (
     dataclass,
+    field,
     replace,
 )
 from pathlib import Path
@@ -42,6 +43,11 @@ from agent.application.views.builders.run import (
     build_run_completed_view,
     build_run_started_view,
 )
+from agent.application.views.builders.tools import (
+    build_generic_tool_result_view,
+    build_native_tool_result_view,
+    build_tool_start_view,
+)
 from agent.domain.transcripts import TranscriptReplay
 from agent.harness.execution.turn_continuation import (
     MAX_STOP_CONTINUATIONS,
@@ -67,7 +73,11 @@ from agent.protocol.context_usage import (
     SessionTokenUsageRecord,
 )
 from agent.protocol.commands import SteerTurnInput
-from agent.protocol.json_value import ThawedJsonValue
+from agent.protocol.json_value import (
+    ThawedJsonValue,
+    freeze_json,
+    thaw_object,
+)
 from protocol.schema.stream_events import (
     MarkerEvent,
     TurnInputAcceptedEvent,
@@ -78,7 +88,10 @@ if typing.TYPE_CHECKING:
         AsyncAgentRuntimeClient,
         ReceiptStore,
     )
-    from agent_runtime.generated.v2_all import Turn
+    from agent_runtime.generated.v2_all import (
+        ThreadItem,
+        Turn,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +163,86 @@ class NativeOutput:
     total: SessionTokenUsageRecord | None = None
     window: int | None = None
     input_event: TurnInputEventHandler | None = None
+    tool_starts: set[str] = field(default_factory=set)
+    tool_results: set[str] = field(default_factory=set)
+
+    async def tool_item(self, event: ThreadItem, *, completed: bool) -> None:
+        """将工具生命周期按调用身份投影到前端和转录，保留失败状态与可读结果。"""
+        from agent_runtime.generated.v2_all import (
+            CommandExecutionThreadItem,
+            DynamicToolCallThreadItem,
+            FileChangeThreadItem,
+            InputTextDynamicToolCallOutputContentItem,
+            McpToolCallThreadItem,
+        )
+
+        item = event.root
+        arguments: Payload = {}
+        data: Payload = {}
+        text = ""
+        duration = None
+        if isinstance(item, CommandExecutionThreadItem):
+            name = "exec_command"
+            arguments = {"cmd": item.command, "workdir": str(item.cwd)}
+            duration = item.duration_ms
+            text = item.aggregated_output or ""
+            data = {"output": text, "exit_code": item.exit_code}
+        elif isinstance(item, FileChangeThreadItem):
+            # 内核只提供差异，不能用它构造要求完整文件原文的宿主补丁预览。
+            name = "file_change"
+            arguments = {"paths": [change.path for change in item.changes]}
+            text = "\n".join(f"{change.path}\n{change.diff}" for change in item.changes)
+        elif isinstance(item, (DynamicToolCallThreadItem, McpToolCallThreadItem)):
+            name = item.tool
+            duration = item.duration_ms
+            if isinstance(item.arguments, dict):
+                arguments = thaw_object(freeze_json(item.arguments, field_name="arguments"), field_name="arguments")
+            if isinstance(item, DynamicToolCallThreadItem):
+                text = "\n".join(
+                    part.root.text for part in item.content_items or ()
+                    if isinstance(part.root, InputTextDynamicToolCallOutputContentItem)
+                )
+            elif item.error:
+                text = item.error.message
+            elif item.result:
+                text = "\n".join(
+                    block["text"] for block in item.result.content
+                    if isinstance(block, dict) and isinstance(block.get("text"), str)
+                )
+        else:
+            return
+        if item.id in self.tool_results:
+            return
+        payload: Payload = {"name": name, "arguments": arguments, "call_id": item.id}
+        if item.id not in self.tool_starts:
+            self.tool_starts.add(item.id)
+            await self.activity.tool_started(item.id, "builtin", name=name)
+            self.transcript.append("tool.started", actor="tool", payload=dict(payload))
+            await self.output.presentation.emit(build_tool_start_view(name, arguments, call_id=item.id))
+        if not completed:
+            return
+        self.tool_results.add(item.id)
+        ok = item.status.value == "completed"
+        if isinstance(item, DynamicToolCallThreadItem) and item.success is False:
+            ok = False
+        if isinstance(item, CommandExecutionThreadItem) and item.exit_code not in (None, 0):
+            ok = False
+        payload.update({
+            "ok": ok, "status": item.status.value, "duration_ms": duration,
+            "result": {"ok": ok, "text": text, "data": data, "attachments": []},
+        })
+        self.transcript.append("tool.completed" if ok else "tool.failed", actor="tool", payload=payload)
+        if isinstance(item, CommandExecutionThreadItem):
+            view = build_native_tool_result_view(
+                name, arguments, ok=ok, data=data, cost_ms=duration, call_id=item.id, text=text,
+            )
+        else:
+            view = build_generic_tool_result_view(
+                name, text, ok=ok, call_id=item.id, arguments=arguments,
+                status="declined" if item.status.value == "declined" else None,
+            )
+        await self.output.presentation.emit(view)
+        await self.activity.tool_completed_and_wait(item.id, "builtin", name=name)
 
     async def buffer(self, item_id: str) -> None:
         """正文上屏前先向当前终端表面登记消息身份。"""
@@ -187,12 +280,8 @@ class NativeOutput:
         from agent_runtime.generated.v2_all import (
             AgentMessageDeltaNotification,
             AgentMessageThreadItem,
-            CommandExecutionThreadItem,
-            DynamicToolCallThreadItem,
-            FileChangeThreadItem,
             ItemCompletedNotification,
             ItemStartedNotification,
-            McpToolCallThreadItem,
             ThreadTokenUsageUpdatedNotification,
             TurnCompletedNotification,
         )
@@ -208,21 +297,7 @@ class NativeOutput:
                     if isinstance(event, ItemCompletedNotification):
                         await self.finish_item(item.id, item.text)
                     continue
-                if isinstance(item, (DynamicToolCallThreadItem, McpToolCallThreadItem)):
-                    name = item.tool
-                elif isinstance(item, CommandExecutionThreadItem):
-                    name = "exec_command"
-                elif isinstance(item, FileChangeThreadItem):
-                    name = "apply_patch"
-                else:
-                    continue
-                if isinstance(event, ItemStartedNotification):
-                    await self.activity.tool_started(item.id, "builtin", name=name)
-                else:
-                    await self.activity.tool_completed_and_wait(item.id, "builtin", name=name)
-                    self.transcript.append("tool.completed", actor="tool", payload={
-                        "name": name, "call_id": item.id, "status": item.status.value,
-                    })
+                await self.tool_item(event.item, completed=isinstance(event, ItemCompletedNotification))
             elif isinstance(event, ThreadTokenUsageUpdatedNotification):
                 usage = event.token_usage.last
                 self.usage.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, total_tokens=usage.total_tokens)
