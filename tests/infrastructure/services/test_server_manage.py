@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from infrastructure.services import server_manager
+from infrastructure.services.runtime_setup import resolve_service_runtime
 from infrastructure.services.server_manager import ServerManage
 
 
@@ -25,14 +27,18 @@ async def test_spawn_uses_configured_working_directory(
         create_subprocess,
     )
 
-    server = ServerManage(
-        ["python", "-m", "backend.helix"],
-        cwd=tmp_path,
+    spec = resolve_service_runtime(
+        platform="darwin",
+        supports=str(tmp_path / "supports"),
+        level="INFO",
+        packaged=False,
+        application_root=str(tmp_path),
     )
+    server = ServerManage(spec.launch_command, cwd=spec.working_directory)
     try:
         await server.spawn()
     finally:
         await server.close()
 
-    assert calls[0][0] == ("python", "-m", "backend.helix")
+    assert calls[0][0] == (sys.executable, "-m", "backend.service", "--level", "INFO")
     assert calls[0][1]["cwd"] == str(tmp_path)

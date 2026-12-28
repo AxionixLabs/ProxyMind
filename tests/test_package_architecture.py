@@ -142,14 +142,12 @@ def test_python_sources_start_with_canonical_header() -> None:
 
 
 def test_source_names_and_docstrings_are_brand_neutral() -> None:
-    """检查源码文件名、定义和说明文字，允许保留旧协议断言及真实启动命令。"""
+    """检查源码、资源文件名和代码定义及其文档，不为入口文件保留例外。"""
     brands = ("mind", "helix", "代理思维", "双螺旋")
     violations: list[str] = []
     for path in _all_python_sources():
         relative = path.relative_to(PROJECT_ROOT)
-        if relative.as_posix() != "backend/helix.py" and any(
-            brand in path.stem.casefold() for brand in brands
-        ):
+        if any(brand in path.stem.casefold() for brand in brands):
             violations.append(str(relative))
         for node in ast.walk(_parsed_source(path)):
             if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -158,6 +156,9 @@ def test_source_names_and_docstrings_are_brand_neutral() -> None:
             doc = ast.get_docstring(node, clean=False) or ""
             if any(brand in name.casefold() or brand in doc.casefold() for brand in brands):
                 violations.append(f"{relative} {name}")
+    for path in (PROJECT_ROOT / "schematic" / "resources").rglob("*"):
+        if path.is_file() and any(brand in path.stem.casefold() for brand in brands):
+            violations.append(str(path.relative_to(PROJECT_ROOT)))
     assert not violations, violations
 
 

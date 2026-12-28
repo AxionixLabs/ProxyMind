@@ -7,7 +7,6 @@ from pathlib import Path
 from backend.utilities import const
 
 APP_ENTRY_NAMES = {const.APP_NAME, f"{const.APP_NAME}.exe"}
-SCRIPT_ENTRY_NAMES = {f"{const.APP_NAME}.py"}
 
 
 def app_root() -> Path:
@@ -17,10 +16,7 @@ def app_root() -> Path:
     if software in APP_ENTRY_NAMES:
         return Path(sys.argv[0]).resolve().parent
 
-    if software in SCRIPT_ENTRY_NAMES:
-        return Path(__file__).resolve().parents[2]
-
-    return Path.cwd()
+    return Path(__file__).resolve().parents[2]
 
 
 def resource_path(*parts: str) -> Path:

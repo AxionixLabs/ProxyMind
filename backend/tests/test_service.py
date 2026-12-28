@@ -85,4 +85,30 @@ def test_package_display_name_preserves_entry_and_bundle_identity() -> None:
     assert "--product-name=North & South" in windows
     assert "--macos-app-name=North & South" in macos
     assert "--macos-signed-app-name=Helix" in macos
-    assert windows[-1] == macos[-1] == "backend/helix.py"
+    assert windows[-1] == macos[-1] == "backend/service.py"
+    root = Path(__file__).resolve().parents[2]
+    assert (root / windows[-1]).is_file()
+    for command, option in (
+        (windows, "--windows-icon-from-ico="),
+        (macos, "--macos-app-icon="),
+    ):
+        assert "--output-filename=helix" in command
+        assert "--output-folder-name=helix" in command
+        icon, = (arg.removeprefix(option) for arg in command if arg.startswith(option))
+        assert (root / icon).is_file()
+
+
+def test_module_command_displays_service_help(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-m", "backend.service", "--help"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root), "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+        check=True,
+    )
+    assert const.APP_DESC in result.stdout
+    assert "python -m backend.service" in result.stdout
+    assert "--level" in result.stdout

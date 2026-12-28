@@ -49,7 +49,7 @@ def resolve_service_runtime(
     launch_command = (
         [executable, "--level", level]
         if packaged
-        else [sys.executable, "-m", "backend.helix", "--level", level]
+        else [sys.executable, "-m", "backend.service", "--level", level]
     )
 
     return ServiceRuntimeSpec(

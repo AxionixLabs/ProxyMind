@@ -8,8 +8,9 @@
 | macOS | `bash backend/compile.sh` | `schematic/supports/macos/helix.app` |
 
 安装包显示名和版本取自 `backend/utilities/const.py` 的 `APP_DESC`、`APP_VERSION`。
-入口文件、可执行文件名、macOS 包标识和 MCP 注册名是既有技术标识，修改显示名时保持不变。
+源码启动和打包构建共用 `backend/service.py`。构建脚本通过 `APP_NAME` 指定可执行文件和分发目录的名称。
+修改显示名时保留已发布的运行库路径、macOS 包标识和 MCP 注册名。
 
-开发时可用 `python -m backend.helix --help` 检查独立入口。
+开发时在仓库根目录运行 `python -m backend.service`，用 `python -m backend.service --help` 查看参数。
 服务默认使用 `~/.helix/storage/` 存放日志，工具默认输出写入其 `outputs/` 子目录。
 `HELIX_STORAGE_ROOT` 优先于 `HELIX_HOME`，两者均可覆盖默认根目录。

@@ -2,46 +2,34 @@
 # Notes: Licensed runtime only — keep it private.
 
 import argparse
-import textwrap
+import sys
 import typing
+from pathlib import Path
 
 from backend.utilities import const
+from backend.utilities.paths import APP_ENTRY_NAMES
 
 
-class Cli(object):
-    """Cli class."""
+class ServiceCommandLine:
+    """定义本地工具服务可接受的启动参数。"""
 
-    __parse_engine: typing.Optional["argparse.ArgumentParser"] = None
-
-    def __init__(self):
-        custom_made_usage = f"""\
-        --------------------------------------------
-        \033[1;35m{const.APP_NAME}\033[0m --level DEBUG / INFO / WARN / ERROR / CRITICAL
-        """
-        self.__parse_engine = argparse.ArgumentParser(
-            const.APP_NAME,
-            usage=f" \033[1;35m{const.APP_NAME}\033[0m [-h] [--help] View help documentation\n" + custom_made_usage,
-            description=textwrap.dedent(f'''\
-                \033[1;32m{const.APP_DESC} · {const.APP_CN}\033[0m
-                \033[1m-----------------------------\033[0m
-                \033[1;32mCommand Line Arguments {const.APP_DESC}\033[0m
-            '''),
-            formatter_class=argparse.RawTextHelpFormatter
+    def __init__(self) -> None:
+        """配置帮助文案和日志级别选项。"""
+        entry = Path(sys.argv[0]).name
+        self._parser = argparse.ArgumentParser(
+            prog=entry if entry.lower() in APP_ENTRY_NAMES else "python -m backend.service",
+            description=f"{const.APP_DESC} · {const.APP_CN}",
         )
 
-        self.__parse_engine.add_argument(
+        self._parser.add_argument(
             "--level", default="INFO", type=str,
             choices=["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"],
             help="level: DEBUG / INFO / WARN / ERROR / CRITICAL"
         )
 
-    @property
-    def parse_cmd(self) -> "argparse.Namespace":
-        return self.__parse_engine.parse_args()
-
-    @property
-    def parse_engine(self) -> typing.Optional["argparse.ArgumentParser"]:
-        return self.__parse_engine
+    def parse_args(self, args: typing.Sequence[str] | None = None) -> argparse.Namespace:
+        """解析传入的参数，默认读取当前进程的命令行。"""
+        return self._parser.parse_args(args)
 
 
 if __name__ == '__main__':
