@@ -231,24 +231,24 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
         ),
     ),
     TuiCommandSpec(
-        "tool_service_link", "/helix-link", "Connect local MCP",
+        "tool_service_link", f"/{const.TOOL_SERVICE_COMPONENT}-link", "Connect local MCP",
         surface_on_bare=True,
         stream_policy="background_barrier",
     ),
     TuiCommandSpec(
-        "tool_service_mode", "/helix-mode", "Set local tool mode",
+        "tool_service_mode", f"/{const.TOOL_SERVICE_COMPONENT}-mode", "Set local tool mode",
         surface_on_bare=True,
         stream_policy="settings_settlement",
     ),
     TuiCommandSpec(
-        "tool_service_unlink", "/helix-unlink", "Unlink local MCP",
+        "tool_service_unlink", f"/{const.TOOL_SERVICE_COMPONENT}-unlink", "Unlink local MCP",
     ),
     TuiCommandSpec(
-        "tool_service_home", "/helix-home", "Open tool service home",
+        "tool_service_home", f"/{const.TOOL_SERVICE_COMPONENT}-home", "Open tool service home",
         stream_policy="background_barrier",
     ),
     TuiCommandSpec(
-        "tool_service_stop", "/helix-stop", "Stop local tool service",
+        "tool_service_stop", f"/{const.TOOL_SERVICE_COMPONENT}-stop", "Stop local tool service",
     ),
     TuiCommandSpec(
         "skills", "/skills", "Open skills",

@@ -29,7 +29,7 @@ async def test_spawn_uses_configured_working_directory(
 
     spec = resolve_service_runtime(
         platform="darwin",
-        supports=str(tmp_path / "supports"),
+        cache_root=tmp_path / "runtimes",
         level="INFO",
         packaged=False,
         application_root=str(tmp_path),

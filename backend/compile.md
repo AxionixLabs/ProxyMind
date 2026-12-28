@@ -7,6 +7,10 @@
 | Windows | `backend\compile.bat` | `schematic/supports/windows/helix.dist/helix.exe` |
 | macOS | `bash backend/compile.sh` | `schematic/supports/macos/helix.app` |
 
+表中路径是独立发布的构建产物。客户端构建会排除这些目录，npm 平台包也不包含服务。
+发布后通过客户端确认下载或运行 `mind upgrade helix` 安装到用户状态根下的
+`runtimes/tool-service/<平台>/<版本>-<摘要前16位>/`。
+
 安装包显示名和版本取自 `backend/utilities/const.py` 的 `APP_DESC`、`APP_VERSION`。
 源码启动和打包构建共用 `backend/service.py`。构建脚本通过 `APP_NAME` 指定可执行文件和分发目录的名称。
 修改显示名时保留已发布的运行库路径、macOS 包标识和 MCP 注册名。

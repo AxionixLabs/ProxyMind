@@ -11,7 +11,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "prepublishOnly": "node ../../scripts/require-runtime.js win32"
+    "prepack": "node ../../scripts/require-runtime.js win32"
   },
   "license": "UNLICENSED",
   "private": false

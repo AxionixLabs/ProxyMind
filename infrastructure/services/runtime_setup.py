@@ -1,16 +1,13 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import asyncio
 import os
 import stat
-import sys
 from pathlib import Path
 
 from infrastructure.errors import AppError
-from infrastructure.platform.terminal import Terminal
 from infrastructure.services.server_manager import ServerManage
-from observability import observe
+from infrastructure.update.assets import ToolServiceInstaller
 from .runtime_context import (
     ServiceRuntimeContext,
     ServiceRuntimeSpec,
@@ -27,36 +24,19 @@ def runtime_status(server_manager: ServerManage | None) -> str:
 def resolve_service_runtime(
     *,
     platform: str,
-    supports: str,
+    cache_root: Path,
     level: str,
     packaged: bool,
     application_root: str | None = None,
 ) -> ServiceRuntimeSpec:
     """根据平台和运行形态解析本地服务运行时。"""
-    if platform == "win32":
-        executable = os.path.join(supports, "helix.dist", "helix.exe")
-    elif platform == "darwin":
-        executable = os.path.join(
-            supports,
-            "helix.app",
-            "Contents",
-            "MacOS",
-            "helix",
-        )
-    else:
+    if platform not in {"win32", "darwin"}:
         raise AppError(f"unsupported platform: {platform}")
 
-    launch_command = (
-        [executable, "--level", level]
-        if packaged
-        else [sys.executable, "-m", "backend.service", "--level", level]
-    )
-
     return ServiceRuntimeSpec(
-        supports=supports,
-        executable=executable,
-        launch_command=launch_command,
-        path_entries=(os.path.dirname(executable),),
+        installer=ToolServiceInstaller(cache_root / "tool-service", platform=platform),
+        level=level,
+        packaged=packaged,
         working_directory=(None if packaged else application_root),
     )
 
@@ -101,9 +81,9 @@ def verify_runtime_paths(
     if not packaged:
         return None
 
-    target_name = os.path.basename(spec.executable)
-    if not Path(spec.executable).is_file():
-        raise AppError(f"{app_desc} missing files {target_name}")
+    entry = spec.installer.selected
+    if entry is None or not entry.is_file():
+        raise AppError(f"{app_desc} missing tool service runtime")
 
 
 async def authorize_runtime_files(
@@ -111,37 +91,18 @@ async def authorize_runtime_files(
     *,
     platform: str,
 ) -> None:
-    """在需要时补齐运行时文件执行权限。"""
+    """只验证已发布入口权限，不修改已固定的版本目录。"""
     if platform != "darwin":
         return None
 
-    targets = [
-        item
-        for item in [spec.executable]
-        if Path(item).exists()
-    ]
-    pending = [
-        item
-        for item in targets
-        if not (Path(item).stat().st_mode & stat.S_IXUSR)
-    ]
-
-    if not pending:
-        return None
-
-    for item in pending:
-        observe("tool_service.authorize.start", path=item)
-
-    for result in await asyncio.gather(
-        *(Terminal.cmd_line(["chmod", "+x", item]) for item in pending),
-        return_exceptions=True,
-    ):
-        observe("tool_service.authorize.complete", result=result)
+    entry = spec.installer.selected
+    if entry is not None and not entry.stat().st_mode & stat.S_IXUSR:
+        raise AppError("Tool service executable is not executable")
 
 
 def service_runtime_asset_missing(context: ServiceRuntimeContext) -> bool:
     """判断服务运行时资产是否缺失。"""
-    return context.packaged and not Path(context.spec.executable).exists()
+    return context.packaged and context.spec.executable is None
 
 
 async def ensure_runtime_started(server_manager: ServerManage | None) -> None:

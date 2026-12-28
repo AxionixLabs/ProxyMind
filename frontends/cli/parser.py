@@ -181,7 +181,7 @@ def _normalize_tool_service_arguments(
             profile = arguments[index + 1]
             index += 1
 
-        normalized.append(f"--helix={profile}")
+        normalized.append(f"{TOOL_SERVICE_FLAGS[1]}={profile}")
         index += 1
 
     return tuple(normalized)
@@ -376,7 +376,7 @@ def _parse_cli_command(
             tool_service_profile=_selected_tool_service_profile(parser, values),
         )
 
-    if command == "upgrade" and values.get("upgrade_component") == "helix":
+    if command == "upgrade" and values.get("upgrade_component") == const.TOOL_SERVICE_COMPONENT:
         return RuntimeUpgradeCommand()
 
     if command == "doctor":

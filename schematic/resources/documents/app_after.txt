@@ -4,8 +4,8 @@ Congratulations! {name} has been successfully installed.
 在开始之前，请注意以下事项：
 Before you get started, please read the following:
 
-1. 启动方式：请在命令行中执行 `mind` 命令以启动程序。
-   Launch: Open a terminal and run the `mind` command to start the program.
+1. 启动方式：请在命令行中执行 `{command}` 命令以启动程序。
+   Launch: Open a terminal and run the `{command}` command to start the program.
 
 2. 推荐终端：为获得最佳显示效果，建议使用支持富文本的终端，如 Windows Terminal 或 iTerm2。
    Recommended Terminal: For optimal visual experience, use a rich-text terminal such as Windows Terminal or iTerm2.

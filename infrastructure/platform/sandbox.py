@@ -142,9 +142,10 @@ _PLATFORM_DIRECTORIES = {
     "darwin": "macos",
 }
 
-_EXECUTABLE_NAMES = {
-    "win32": ("mind_sandbox_server.exe",),
-    "darwin": ("mind_sandbox_server",),
+SANDBOX_SERVER = "mind_sandbox_server"
+SANDBOX_RUNTIME_ASSETS = {
+    "win32": (f"{SANDBOX_SERVER}.exe", "mind-command-runner.exe", "mind-windows-sandbox-setup.exe"),
+    "darwin": (SANDBOX_SERVER,),
 }
 
 _TTY_INTERRUPT_INPUT = b"\x03"
@@ -180,10 +181,7 @@ def sandbox_backend_name(platform: str | None = None) -> str:
 
 def sandbox_executable_path(layout: ApplicationLayout) -> Path:
     """根据应用布局返回当前平台唯一的 Sandbox Sidecar 路径。"""
-    names = _EXECUTABLE_NAMES.get(
-        layout.platform,
-        ("mind_sandbox_server",),
-    )
+    names = SANDBOX_RUNTIME_ASSETS.get(layout.platform, (SANDBOX_SERVER,))
     return (
         layout.root
         / "schematic"

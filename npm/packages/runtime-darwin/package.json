@@ -11,7 +11,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "prepublishOnly": "node ../../scripts/require-runtime.js darwin"
+    "prepack": "node ../../scripts/require-runtime.js darwin"
   },
   "license": "UNLICENSED",
   "private": false

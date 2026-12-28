@@ -23,6 +23,7 @@ def test_runtime_directories_are_owned_by_state_home(
     state_root = tmp_path / "state"
     monkeypatch.setattr(runtime_paths, "state_home", lambda: state_root)
 
+    assert runtime_paths.runtimes_dir() == state_root / "runtimes"
     assert runtime_paths.reports_dir() == state_root / "reports"
     assert runtime_paths.sessions_dir() == state_root / "sessions"
     assert runtime_paths.history_dir() == state_root / "history"

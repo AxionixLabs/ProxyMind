@@ -24,7 +24,6 @@ from infrastructure.services.runtime_setup import (
     verify_runtime_paths,
 )
 from infrastructure.services.server_manager import ServerManage
-from infrastructure.update.assets import ensure_asset
 from infrastructure.update.runtime import UpgradeProgress
 from observability import (
     observe,
@@ -98,13 +97,9 @@ async def ensure_runtime_asset(
     progress: UpgradeProgress,
 ) -> bool:
     """复用入口升级流程确认运行时资产。"""
-    return await ensure_asset(
-        asset=spec.executable,
-        supports=spec.supports,
-        packaged=packaged,
-        explicit_upgrade=explicit_upgrade,
-        progress=progress,
-    )
+    if not packaged and not explicit_upgrade:
+        return False
+    return await spec.installer.prepare(explicit_upgrade=explicit_upgrade, progress=progress)
 
 
 async def ensure_service_runtime_asset(

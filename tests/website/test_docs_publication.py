@@ -21,8 +21,8 @@ def publication(tmp_path: Path) -> tuple[Path, Path, list[sync_docs.DocEntry]]:
     (source_root / "docs").mkdir(parents=True)
     (source_root / "metadata").mkdir()
     (source_root / "metadata" / "const.py").write_text(
-        'APP_DESC = "Sample"\nAPP_CN = "示例客户端"\nAPP_YEAR = "2026"\nAUTHOR = "Sample Author"\n'
-        'DOCS_ORIGIN = "https://docs.example.org"\n',
+        'APP_NAME = "sample"\nAPP_DESC = "Sample"\nAPP_CN = "示例客户端"\nAPP_YEAR = "2026"\nAUTHOR = "Sample Author"\n'
+        'DOCS_ORIGIN = "https://docs.example.org"\nTOOL_SERVICE_COMPONENT = "tools"\n',
         encoding="utf-8",
     )
     site_root.mkdir()
@@ -191,6 +191,18 @@ def test_manifest_requires_navigation_and_typed_metadata(publication) -> None:
     )
     with pytest.raises(ValueError, match="manifest field must be a string: label"):
         sync_docs.load_manifest(site_root)
+
+
+def test_command_audit_resolves_public_identifiers_without_imports(publication) -> None:
+    source_root, _, _ = publication
+    cli = source_root / check_docs.CLI_SOURCE
+    tui = source_root / check_docs.SLASH_SOURCE
+    cli.parent.mkdir(parents=True)
+    tui.parent.mkdir(parents=True)
+    cli.write_text('command_parsers = {("upgrade", const.TOOL_SERVICE_COMPONENT): parser}', encoding="utf-8")
+    tui.write_text('TUI_COMMANDS = (Spec("link", f"/{const.TOOL_SERVICE_COMPONENT}-link"),)', encoding="utf-8")
+    assert check_docs._cli_command_paths(source_root) == ("sample upgrade tools",)
+    assert check_docs._slash_command_names(source_root) == ("/tools-link",)
 
 
 def test_publication_preserves_heading_text_and_explicit_route(publication) -> None:

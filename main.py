@@ -71,6 +71,7 @@ from infrastructure.config.preferences import Preferences
 from infrastructure.config.runtime_paths import (
     application_config_path,
     effect_journal_db_path,
+    runtimes_dir,
     state_home,
 )
 from infrastructure.config.session import ConfigSession
@@ -257,7 +258,7 @@ def create_application_host(
         application_layout=application_layout,
     )
     desktop = DesktopRuntime(DesktopSidecarFactory(
-        state_home() / "runtimes" / "cua",
+        runtimes_dir() / "cua",
         progress=RuntimeDownloadProgress(frontend.runtime),
     ))
     return ApplicationHost(

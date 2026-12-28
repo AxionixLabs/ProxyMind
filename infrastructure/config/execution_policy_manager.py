@@ -660,7 +660,7 @@ class ExecPolicyManager:
             add_directory(ancestor / f".{const.APP_NAME}" / "rules")
 
         requirement_value = (
-            os.environ.get("MIND_REQUIREMENTS_RULES")
+            os.environ.get(f"{const.APP_NAME.upper()}_REQUIREMENTS_RULES")
             or ""
         )
         requirement_files: list[Path] = []

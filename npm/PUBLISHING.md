@@ -42,6 +42,7 @@ npm run check
 `applications/Client.app`。安装后的启动器无需 Python。
 Windows 的 `applications/Structure` 和 macOS 应用包的 `Contents/Structure`
 只包含空的 `Workspace`。运行报告保存在用户状态目录的 `reports/`，不随应用分发。
+客户端构建、同步与打包均排除独立工具服务。同步或打包遇到含服务的旧产物时，请重新构建客户端。
 工作区的三个目录为 `packages/launcher`、`packages/runtime-win32` 和
 `packages/runtime-darwin`。使用 `npm run dry:launcher` 检查启动器发布内容。
 
@@ -61,30 +62,25 @@ Set-Location .\npm; npm pkg get version --workspaces
 npm run sync:applications
 ```
 
-```shell
-$target = "packages\runtime-win32\applications\ClientRuntime\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop }
-```
-
-```shell
-$target = "packages\runtime-win32\applications\ClientRuntime\schematic\supports\windows\helix.dist"; if (Test-Path -LiteralPath $target) { throw "$target still exists" }
-```
-
 ### 🪟 Dry Run
 
 ```shell
-npm publish -w @craftline/mind-win32 --dry-run --access public; if ($LASTEXITCODE -eq 0) { npm publish -w @craftline/mind --dry-run --access public }
+npm publish -w ./packages/runtime-win32 --dry-run --access public; if ($LASTEXITCODE -eq 0) { npm publish -w ./packages/launcher --dry-run --access public }
 ```
 
 ### 🪟 发布前本地安装测试
 
 ```shell
-npm pack -w @craftline/mind-win32; if ($LASTEXITCODE -eq 0) { npm pack -w @craftline/mind }
+$runtime = npm pack --silent -w ./packages/runtime-win32
+if ($LASTEXITCODE -ne 0) { throw "Runtime pack failed" }
+$launcher = npm pack --silent -w ./packages/launcher
+if ($LASTEXITCODE -ne 0) { throw "Launcher pack failed" }
 ```
 
 ### 🪟 安装本地 tarball：
 
 ```shell
-npm install -g craftline-mind-win32-1.3.2.tgz craftline-mind-1.3.2.tgz
+npm install -g ".\$runtime" ".\$launcher"
 ```
 
 ### 🪟 验证命令入口：
@@ -96,16 +92,16 @@ mind
 ### 🪟 卸载测试包：
 
 ```shell
-Get-NetTCPConnection -LocalPort 3333 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }; npm uninstall -g @craftline/mind @craftline/mind-win32
+npm uninstall -g @craftline/mind @craftline/mind-win32
 ```
 
 ### 🪟 发布
 ```shell
-npm publish -w @craftline/mind-win32 --access public
+npm publish -w ./packages/runtime-win32 --access public
 ```
 
 ```shell
-npm publish -w @craftline/mind --access public
+npm publish -w ./packages/launcher --access public
 ```
 
 ---
@@ -124,30 +120,22 @@ cd npm && npm pkg get version --workspaces
 npm run sync:applications
 ```
 
-```bash
-target="packages/runtime-darwin/applications/Client.app/Contents/MacOS/schematic/supports/macos/helix.app"; rm -rf "$target"
-```
-
-```bash
-target="packages/runtime-darwin/applications/Client.app/Contents/MacOS/schematic/supports/macos/helix.app"; test ! -e "$target" || { echo "$target still exists" >&2; exit 1; }
-```
-
 ### 🍎 Dry Run
 
 ```bash
-npm publish -w @craftline/mind-darwin --dry-run --access public && npm publish -w @craftline/mind --dry-run --access public
+npm publish -w ./packages/runtime-darwin --dry-run --access public && npm publish -w ./packages/launcher --dry-run --access public
 ```
 
 ### 🍎 发布前本地安装测试
 
 ```bash
-npm pack -w @craftline/mind-darwin && npm pack -w @craftline/mind
+runtime=$(npm pack --silent -w ./packages/runtime-darwin) && launcher=$(npm pack --silent -w ./packages/launcher)
 ```
 
 ### 🍎 安装本地 tarball：
 
 ```bash
-npm install -g craftline-mind-darwin-1.3.2.tgz craftline-mind-1.3.2.tgz
+npm install -g "./$runtime" "./$launcher"
 ```
 
 ### 🍎 验证命令入口：
@@ -159,15 +147,15 @@ mind
 ### 🍎 卸载测试包：
 
 ```bash
-lsof -ti tcp:3333 | while read -r pid; do kill -9 "$pid"; done; npm uninstall -g @craftline/mind @craftline/mind-darwin
+npm uninstall -g @craftline/mind @craftline/mind-darwin
 ```
 
 ### 🍎 发布
 
 ```bash
-npm publish -w @craftline/mind-darwin --access public
+npm publish -w ./packages/runtime-darwin --access public
 ```
 
 ```bash
-npm publish -w @craftline/mind --access public
+npm publish -w ./packages/launcher --access public
 ```

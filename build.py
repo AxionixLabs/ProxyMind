@@ -26,6 +26,7 @@ from rich.text import Text
 from infrastructure.config.paths import SOURCE_ENTRY_NAME
 from infrastructure.errors import AppError
 from infrastructure.platform.macos_security import remove_macos_quarantine_tree
+from infrastructure.platform.sandbox import SANDBOX_RUNTIME_ASSETS
 from infrastructure.platform.shell_tools import SHELL_TOOL_LAYOUT
 from infrastructure.platform.terminal import Terminal
 from metadata import const
@@ -345,16 +346,6 @@ async def report_binary_info(command: list[str]) -> None:
     compile_log(result)
 
 
-SANDBOX_RUNTIME_ASSETS = {
-    "win32": (
-        "mind_sandbox_server.exe",
-        "mind-command-runner.exe",
-        "mind-windows-sandbox-setup.exe",
-    ),
-    "darwin": ("mind_sandbox_server",),
-}
-
-
 def macos_bundle_executables(
     target: Path,
     launcher: Path,
@@ -372,7 +363,6 @@ def macos_bundle_executables(
         target / launcher.name,
         *shell_tools,
         supports / "ast-grep" / "sg",
-        supports / "helix.app" / "Contents" / "MacOS" / "helix",
         sandbox / SANDBOX_RUNTIME_ASSETS["darwin"][0],
     )
 
@@ -419,7 +409,7 @@ def write_windows_installer(root: Path) -> None:
         filename = f"app_{stage}.txt"
         source = (documents / filename).read_text(encoding="utf-8-sig")
         (target / filename).write_text(
-            source.format(name=const.APP_DESC, name_zh=const.APP_CN, url=const.APP_URL),
+            source.format(name=const.APP_DESC, name_zh=const.APP_CN, url=const.APP_URL, command=const.APP_NAME),
             encoding="utf-8-sig",
         )
 
@@ -520,6 +510,18 @@ async def packaging() -> tuple[
     return ops, app, site_packages, target, rename, compile_cmd, launch, arch_info, support
 
 
+def copy_supports(source: Path, destination: Path) -> None:
+    """复制内置命令，排除单独发布的工具服务及编译中间目录。"""
+    component = const.TOOL_SERVICE_COMPONENT
+    excluded = {f"{component}.{suffix}" for suffix in ("app", "dist", "build", "onefile-build")}
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        """只在平台目录根层过滤独立产物。"""
+        return excluded.intersection(names) if Path(directory) == source else set()
+
+    shutil.copytree(source, destination, dirs_exist_ok=True, ignore=ignore)
+
+
 def prepare_workspace(ops: str, runtime: Path) -> None:
     """在发行目录建立空工作区，运行报告由用户状态目录持有。"""
     parent = runtime / "Contents" if ops == "darwin" else runtime.parent
@@ -580,10 +582,13 @@ async def post_build() -> None:
 
             task = progress.add_task(description="Dependencies", total=len(done_list))
             for src, dst in done_list:
-                if src.is_file():
+                if src == s:
+                    copy_supports(src, dst)
+                elif src.is_file():
                     dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(
-                    src, dst, dirs_exist_ok=True) if src.is_dir() else shutil.copy2(src, dst)
+                    shutil.copy2(src, dst)
+                else:
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
                 progress.advance(task)
 
         await prepare_macos_bundle_assets(

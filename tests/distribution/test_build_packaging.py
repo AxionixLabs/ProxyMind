@@ -112,7 +112,7 @@ def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
     assert supports / "ast-grep" / "sg" in executable_paths
     assert (
         supports / published.MACOS_SERVICE_BUNDLE / "Contents" / "MacOS" / published.SERVICE_COMPONENT
-    ) in executable_paths
+    ) not in executable_paths
     assert (
         target
         / const.SCHEMATIC
@@ -172,7 +172,7 @@ def test_macos_sandbox_runtime_rejects_missing_sidecar(tmp_path) -> None:
 
 
 @pytest.mark.anyio
-async def test_extensions_are_normalized_before_provider_bundle_is_copied(
+async def test_extensions_are_normalized_without_bundling_service(
         monkeypatch,
         tmp_path,
 ) -> None:
@@ -236,10 +236,24 @@ async def test_extensions_are_normalized_before_provider_bundle_is_copied(
 
     await build.post_build()
 
-    copied_provider_root = provider_copy / "Contents" / "MacOS"
     assert observations == [False]
     assert (target / f"{const.APP_NAME}.sh").is_file()
     assert not compiled_extension.exists()
     assert (target / "module.so").read_bytes() == b"application"
-    assert (copied_provider_root / provider_extension.name).read_bytes() == b"provider-versioned"
-    assert (copied_provider_root / provider_destination.name).read_bytes() == b"provider-stable"
+    assert not provider_copy.exists()
+    assert provider_extension.read_bytes() == b"provider-versioned"
+    assert provider_destination.read_bytes() == b"provider-stable"
+
+
+@pytest.mark.parametrize("bundle", [published.MACOS_SERVICE_BUNDLE, published.WINDOWS_SERVICE_DIRECTORY])
+@pytest.mark.parametrize("present", [True, False])
+def test_copy_supports_keeps_only_bundled_tools(tmp_path: Path, bundle: str, present: bool) -> None:
+    source = tmp_path / "supports"
+    source.mkdir()
+    (source / "tool").write_bytes(b"bundled")
+    if present:
+        (source / bundle).mkdir()
+    target = tmp_path / "target"
+    build.copy_supports(source, target)
+    assert list(target.iterdir()) == [target / "tool"]
+    assert (source / bundle).exists() == present

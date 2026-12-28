@@ -53,6 +53,7 @@ from infrastructure.config.runtime_paths import (
     ensure_config_readable,
     ensure_state_home,
     reports_dir,
+    runtimes_dir,
     process_env,
 )
 from infrastructure.config.schema import ConfigOverride
@@ -357,7 +358,7 @@ async def _run_application(
     if platform in {"win32", "darwin"}:
         runtime_spec = resolve_service_runtime(
             platform=platform,
-            supports=supports,
+            cache_root=runtimes_dir(),
             level=const.SHOW_LEVEL,
             packaged=packaged,
             application_root=str(app_layout.root),
@@ -624,7 +625,7 @@ async def _run_controller(
             )
 
         server = ServerManage(
-            runtime_spec.launch_command,
+            lambda: runtime_spec.launch_command,
             env=process_env(),
             cwd=runtime_spec.working_directory,
         )

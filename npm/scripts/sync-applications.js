@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { syncProduct } from "./product.js";
-import { checkWorkspace } from "./require-runtime.js";
+import { checkRuntimeLayout } from "./require-runtime.js";
 
 const workspaceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const sourceApplications = path.join(path.dirname(workspaceRoot), "applications");
@@ -40,7 +40,7 @@ for (const { platform, structure, entries } of syncTargets) {
     continue;
   }
 
-  checkWorkspace(path.join(sourceApplications, structure), product.workspace);
+  checkRuntimeLayout(path.join(sourceApplications, structure), platform, product);
   const destination = path.join(workspaceRoot, "packages", `runtime-${platform}`, "applications");
   rmSync(destination, { recursive: true, force: true });
   mkdirSync(destination, { recursive: true });

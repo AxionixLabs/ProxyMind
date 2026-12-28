@@ -13,7 +13,7 @@ from frontends.cli.doctor import (
     DoctorReport,
     diagnose,
 )
-from infrastructure.services.runtime_context import ServiceRuntimeSpec
+from infrastructure.services.runtime_setup import resolve_service_runtime
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.hooks.discovery import HOOKS_FILE_NAME
 from infrastructure.config.store import ConfigStore
@@ -23,11 +23,12 @@ from infrastructure.config.layers import PROJECT_CONFIG_DIR
 def _doctor_context(tmp_path, *, packaged: bool = False) -> DoctorContext:
     config_home = tmp_path / "config"
     state_home = tmp_path / "state"
-    runtime_spec = ServiceRuntimeSpec(
-        supports=str(tmp_path / "supports"),
-        executable=str(tmp_path / "supports" / "runtime.exe"),
-        launch_command=["python", "-m", "backend.service"],
-        path_entries=(),
+    runtime_spec = resolve_service_runtime(
+        cache_root=tmp_path / "runtimes",
+        platform="win32",
+        level="INFO",
+        packaged=packaged,
+        application_root=str(tmp_path),
     )
     return DoctorContext(
         platform="win32",
@@ -236,11 +237,12 @@ def test_doctor_entry_skips_runtime_bootstrap(monkeypatch, tmp_path) -> None:
     frontend = SimpleNamespace(
         application=SimpleNamespace(emit=emitted.append),
     )
-    runtime_spec = ServiceRuntimeSpec(
-        supports=str(tmp_path / "supports"),
-        executable=str(tmp_path / "runtime.exe"),
-        launch_command=["python", "-m", "backend.service"],
-        path_entries=(),
+    runtime_spec = resolve_service_runtime(
+        cache_root=tmp_path / "runtimes",
+        platform="win32",
+        level="INFO",
+        packaged=False,
+        application_root=str(tmp_path),
     )
     report = DoctorReport(checks=(
         DoctorCheck("platform", "Platform", "pass", "win32 is supported"),

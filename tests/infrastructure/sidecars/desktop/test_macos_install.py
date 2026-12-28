@@ -78,7 +78,7 @@ def manifest_for(body: bytes) -> RuntimeManifest:
 async def test_mac_install_restores_entry_mode_and_revalidates_cached_signature(tmp_path: Path) -> None:
     body = macos_archive()
     client = httpx.AsyncClient
-    with (patch("infrastructure.sidecars.desktop.install.fetch_manifest", new_callable=AsyncMock, return_value=manifest_for(body)) as fetch,
+    with (patch("infrastructure.update.installer.fetch_manifest", new_callable=AsyncMock, return_value=manifest_for(body)) as fetch,
           patch("infrastructure.update.runtime.httpx.AsyncClient", side_effect=lambda **kwargs: client(
               transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body)), **kwargs)),
           patch("infrastructure.sidecars.desktop.install._verify_macos_signature") as verify):
@@ -104,7 +104,7 @@ async def test_mac_invalid_bundle_never_publishes(tmp_path: Path, invalid: str) 
                          minimum=0x000F0000 if invalid == "deployment" else 0x000E0200,
                          identifier="changed.identity" if invalid == "identity" else "com.axionixlabs.desktop-sidecar")
     client = httpx.AsyncClient
-    with (patch("infrastructure.sidecars.desktop.install.fetch_manifest", new_callable=AsyncMock, return_value=manifest_for(body)),
+    with (patch("infrastructure.update.installer.fetch_manifest", new_callable=AsyncMock, return_value=manifest_for(body)),
           patch("infrastructure.update.runtime.httpx.AsyncClient", side_effect=lambda **kwargs: client(
               transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body)), **kwargs)),
           patch("infrastructure.sidecars.desktop.install._verify_macos_signature", side_effect=ValueError("invalid signature") if invalid == "signature" else None)):

@@ -30,7 +30,7 @@ class ServerManage(object):
 
     def __init__(
         self,
-        cmd: list[str],
+        cmd: list[str] | typing.Callable[[], list[str]],
         timeout: float = 0.6,
         env: typing.Optional[dict[str, str]] = None,
         cwd: str | os.PathLike[str] | None = None
@@ -295,7 +295,8 @@ class ServerManage(object):
             kwargs["start_new_session"] = True
 
         try:
-            process = await asyncio.create_subprocess_exec(*self.cmd, **kwargs)
+            command = self.cmd() if callable(self.cmd) else self.cmd
+            process = await asyncio.create_subprocess_exec(*command, **kwargs)
         except Exception as e:
             observe_exception("server.spawn.failed", e, port=self.port)
             raise AppError(f"Spawn failed: {type(e).__name__}: {e}") from e

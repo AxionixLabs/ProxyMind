@@ -186,7 +186,9 @@ async def download_animation(
     spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
     agen = frames()
 
-    first = await agen.__anext__()
+    first = await anext(agen, None)
+    if first is None:
+        return
     with Live(first, console=console, refresh_per_second=18, transient=True) as live:
         async for frame in agen:
             live.update(frame)

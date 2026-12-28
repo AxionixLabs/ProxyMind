@@ -24,6 +24,7 @@ from infrastructure.config.paths import (
 )
 from infrastructure.config.runtime_paths import (
     application_config_path,
+    runtimes_dir,
     state_home,
 )
 from infrastructure.config.schema import ConfigOverride
@@ -385,8 +386,8 @@ def _tool_service_check(context: DoctorContext) -> DoctorCheck:
             " ".join(spec.launch_command),
         )
 
-    executable = Path(spec.executable)
-    if executable.is_file():
+    executable = spec.executable
+    if executable is not None and Path(executable).is_file():
         return DoctorCheck(
             "tool_service",
             "Local tool runtime",
@@ -398,7 +399,7 @@ def _tool_service_check(context: DoctorContext) -> DoctorCheck:
         "Local tool runtime",
         "warn",
         "runtime asset is not installed",
-        str(executable),
+        str(spec.installer.root),
     )
 
 
@@ -545,7 +546,7 @@ def run_doctor_command(
     if layout.platform in {"win32", "darwin"}:
         runtime_spec = resolve_service_runtime(
             platform=layout.platform,
-            supports=str(layout.supports),
+            cache_root=runtimes_dir(),
             level=const.SHOW_LEVEL,
             packaged=layout.packaged,
             application_root=str(layout.root),

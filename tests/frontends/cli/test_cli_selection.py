@@ -1317,9 +1317,9 @@ async def test_agent_listen_owns_config_service_lifecycle(
         confirm_tool_service.assert_awaited_once_with(controller)
     else:
         confirm_tool_service.assert_not_awaited()
-    assert server_calls == [
-        (([],), {"env": {}, "cwd": str(tmp_path)}),
-    ]
+    ((resolve_command,), options), = server_calls
+    assert resolve_command() == []
+    assert options == {"env": {}, "cwd": str(tmp_path)}
     report.close.assert_called_once_with()
 
 

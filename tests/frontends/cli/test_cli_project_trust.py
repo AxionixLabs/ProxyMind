@@ -23,7 +23,7 @@ from frontends.output.application import (
 )
 from agent.ports.presentation import ApplicationView
 from agent.ports import ProtocolCommandClient
-from infrastructure.services.runtime_context import ServiceRuntimeSpec
+from infrastructure.services.runtime_setup import resolve_service_runtime
 from agent.harness.hooks.registry import HookRegistry
 from frontends.tui.adapters.hooks import TuiHookStatusAdapter
 from frontends.tui.core.runtime import TuiRuntime
@@ -90,12 +90,12 @@ def _patch_application_bootstrap(
         root=tmp_path,
         supports=tmp_path / "supports",
     )
-    runtime_spec = ServiceRuntimeSpec(
-        supports=str(app_layout.supports),
-        executable=str(tmp_path / "service"),
-        launch_command=[],
-        path_entries=(),
-        working_directory=str(tmp_path),
+    runtime_spec = resolve_service_runtime(
+        cache_root=tmp_path / "runtimes",
+        platform="darwin",
+        level="INFO",
+        packaged=False,
+        application_root=str(tmp_path),
     )
 
     monkeypatch.setattr(bootstrap, "resolve_cli_frontend", lambda _mode: frontend)

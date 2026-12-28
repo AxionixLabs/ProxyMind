@@ -21,8 +21,8 @@ from infrastructure.config.store import (
 from infrastructure.errors import AppError
 from metadata import const
 
-TOOL_SERVICE_HOME_ENV = "HELIX_HOME"
-TOOL_SERVICE_STORAGE_ROOT_ENV = "HELIX_STORAGE_ROOT"
+TOOL_SERVICE_HOME_ENV = f"{const.TOOL_SERVICE_COMPONENT.upper()}_HOME"
+TOOL_SERVICE_STORAGE_ROOT_ENV = f"{const.TOOL_SERVICE_COMPONENT.upper()}_STORAGE_ROOT"
 
 
 def config_home(
@@ -52,12 +52,17 @@ def tool_service_home(
     source = os.environ if environment is None else environment
     if root := source.get(TOOL_SERVICE_HOME_ENV):
         return Path(root).expanduser()
-    return (Path.home() if user_home is None else user_home) / ".helix"
+    return (Path.home() if user_home is None else user_home) / f".{const.TOOL_SERVICE_COMPONENT}"
 
 
 def application_config_path() -> Path:
     """返回应用主配置文件路径。"""
     return default_config_path()
+
+
+def runtimes_dir() -> Path:
+    """返回客户端可选组件共用的安装根目录。"""
+    return state_home() / "runtimes"
 
 
 def reports_dir() -> Path:

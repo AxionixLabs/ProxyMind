@@ -23,12 +23,13 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from frontends.terminal.identity import TerminalIdentity
 from frontends.terminal.identity import TerminalKind
 from frontends.tui.contracts.keyboard import enhanced_key_token
+from metadata import const
 from .terminal_context import in_terminal
 
 _MAX_CSI_SEQUENCE_LENGTH: typing.Final[int] = 96
 
 _DISABLE_ENV_VAR: typing.Final[str] = (
-    "MIND_TUI_DISABLE_KEYBOARD_ENHANCEMENT"
+    f"{const.APP_NAME.upper()}_TUI_DISABLE_KEYBOARD_ENHANCEMENT"
 )
 
 _CSI_NAMED_KEYS: typing.Final[typing.Mapping[str, str]] = {

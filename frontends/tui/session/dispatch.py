@@ -1100,7 +1100,7 @@ class TuiCommandDispatcher(object):
             )
             return None
         if await self._download_missing_tool_service_runtime(
-            "/helix-mode",
+            command_spec("tool_service_mode").command,
             wait_for_completion=wait_for_download,
             present_on_cancel=present_on_cancel,
         ):
@@ -1137,7 +1137,7 @@ class TuiCommandDispatcher(object):
             )
             return None
         if await self._download_missing_tool_service_runtime(
-            "/helix-home",
+            command_spec("tool_service_home").command,
             wait_for_completion=wait_for_completion,
             present_on_cancel=wait_for_completion,
         ):

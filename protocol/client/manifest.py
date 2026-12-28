@@ -34,7 +34,10 @@ async def fetch_manifest(
         raise ValueError("Runtime platform is unavailable")
     machine = (arch or platform.machine()).lower()
     selected_arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
-    headers = build_service_headers()
+    try:
+        headers = build_service_headers()
+    except RuntimeError as error:
+        raise ValueError(f"Runtime manifest signing unavailable: {error}") from error
     params = build_service_query() | {
         "station": selected_station,
         "arch": selected_arch,

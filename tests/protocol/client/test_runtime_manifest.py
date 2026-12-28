@@ -20,8 +20,21 @@ def wire_manifest():
 
 
 @pytest.mark.anyio
+async def test_missing_signing_configuration_rejects_manifest_without_download():
+    with (
+        patch("protocol.client.manifest.build_service_headers", side_effect=RuntimeError("missing configuration")),
+        patch("protocol.client.manifest.open_http_client") as open_client,
+        pytest.raises(ValueError, match="manifest signing unavailable: missing configuration"),
+    ):
+        await fetch_manifest(published.SERVICE_COMPONENT, station="darwin", arch="arm64")
+    open_client.assert_not_called()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("machine", ["AMD64", "x86_64", "x64"])
-async def test_manifest_selects_component_and_normalizes_architecture(wire_manifest, machine):
+@pytest.mark.parametrize("service", ["cua", published.SERVICE_COMPONENT])
+async def test_manifest_selects_component_and_normalizes_architecture(wire_manifest, machine, service):
+    wire_manifest["data"]["service"] = service
     requests = []
 
     def handle(request):
@@ -30,9 +43,10 @@ async def test_manifest_selects_component_and_normalizes_architecture(wire_manif
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
     with patch("protocol.client.manifest.httpx.AsyncClient", return_value=client):
-        result = await fetch_manifest("cua", station="win32", arch=machine)
+        result = await fetch_manifest(service, station="win32", arch=machine)
     assert result.package.hash == "a" * 64
-    assert requests[0].url.params["service"] == "cua" and requests[0].url.params["arch"] == "x64"
+    assert requests[0].url.path == "/v1/runtime/manifest"
+    assert requests[0].url.params["service"] == service and requests[0].url.params["arch"] == "x64"
     assert client.is_closed
 
 

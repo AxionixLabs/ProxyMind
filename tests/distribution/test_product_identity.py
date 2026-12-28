@@ -124,11 +124,13 @@ for platform in ("win32", "darwin"):
     for stage in ("before", "after"):
         text = (output / f"app_{stage}.txt").read_text(encoding="utf-8-sig")
         assert "North & South :: 南北" in text
+        if stage == "after":
+            assert f"`{published.COMMAND}`" in text
     render_site_metadata(renamed_product, renamed_product / "website")
     data = renamed_product / "website/src/generated/product.json"
     assert json.loads(data.read_text(encoding="utf-8")) == {
         "name": "North & South", "nameZh": "南北", "year": const.APP_YEAR, "author": const.AUTHOR,
-        "origin": const.DOCS_ORIGIN,
+        "origin": const.DOCS_ORIGIN, "command": published.COMMAND,
     }
 
 
@@ -182,6 +184,16 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         subprocess.run(verify, cwd=package, check=True, timeout=30)
         runtime = package / "applications"
         root = runtime / "Client.app/Contents" if platform == "darwin" else runtime
+        optional = (
+            root / "MacOS/schematic/supports/macos" / published.MACOS_SERVICE_BUNDLE
+            if platform == "darwin"
+            else root / "ClientRuntime/schematic/supports/windows" / published.WINDOWS_SERVICE_DIRECTORY
+        )
+        optional.mkdir(parents=True)
+        result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0
+        assert "Optional service must not be bundled" in result.stderr
+        optional.rmdir()
         extra = "Structure/Reports" if platform == "win32" else "Structure/Workspace/local"
         (root / extra).mkdir()
         result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)

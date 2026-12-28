@@ -50,7 +50,7 @@ def manifest(archive_bytes: bytes) -> RuntimeManifest:
 
 @pytest.fixture
 def manifest_fetch(manifest: RuntimeManifest):
-    with patch("infrastructure.sidecars.desktop.install.fetch_manifest", new_callable=AsyncMock,
+    with patch("infrastructure.update.installer.fetch_manifest", new_callable=AsyncMock,
                return_value=manifest) as fetch:
         yield fetch
 
@@ -165,7 +165,7 @@ async def test_current_record_write_failure_recovers_without_redownload(tmp_path
             raise OSError("disk full")
         return replace(source, target)
 
-    with patch("infrastructure.sidecars.desktop.install.os.replace", side_effect=fail_current):
+    with patch("infrastructure.update.installer.os.replace", side_effect=fail_current):
         with pytest.raises(OSError, match="disk full"):
             await DesktopRuntimeInstaller(tmp_path).ensure()
     assert not (tmp_path / "win-x64/current.json").exists()
@@ -176,7 +176,7 @@ async def test_current_record_write_failure_recovers_without_redownload(tmp_path
 
 @pytest.mark.anyio
 async def test_permission_denied_does_not_spin_until_timeout(tmp_path, manifest_fetch):
-    with patch("infrastructure.sidecars.desktop.install.FileLease", side_effect=PermissionError("denied")) as lease:
+    with patch("infrastructure.update.installer.FileLease", side_effect=PermissionError("denied")) as lease:
         with pytest.raises(PermissionError):
             await DesktopRuntimeInstaller(tmp_path).ensure()
         lease.assert_called_once()
@@ -282,7 +282,7 @@ async def test_cancel_waits_for_extraction_then_cleans_without_publish(tmp_path,
         assert release.wait(3)
         prepare(*args)
 
-    with patch.object(DesktopRuntimeInstaller, "_prepare", side_effect=delayed):
+    with patch.object(DesktopRuntimeInstaller, "_prepare", autospec=True, side_effect=delayed):
         task = asyncio.create_task(DesktopRuntimeInstaller(tmp_path).ensure())
         assert await asyncio.to_thread(started.wait, 2)
         task.cancel()

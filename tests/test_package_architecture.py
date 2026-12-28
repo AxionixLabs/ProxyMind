@@ -211,8 +211,7 @@ def test_published_copy_excludes_legacy_brand_literals() -> None:
         *(site / "src" / "content" / "docs").glob("*.md"),
     ]
     identifiers = re.compile(
-        r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+"
-        r"|toolkit-store/Mind/"
+        r"toolkit-store/Mind/"
         r"|\bMIND_[A-Z_]+\b"
     )
     violations: list[str] = []

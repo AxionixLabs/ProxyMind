@@ -8,7 +8,7 @@ from pathlib import Path
 
 from backend.utilities import const
 
-SERVICE_HOME_ENV = "HELIX_HOME"
+SERVICE_HOME_ENV = f"{const.APP_NAME.upper()}_HOME"
 
 DATA_STORAGE_DIR = r"storage"
 DATA_OUTPUT_DIR = r"outputs"
@@ -24,7 +24,7 @@ def tool_service_home(
     source = os.environ if environment is None else environment
     if root := source.get(STORAGE_ENV_NAME) or source.get(SERVICE_HOME_ENV):
         return Path(root).expanduser()
-    return (Path.home() if user_home is None else user_home) / ".helix"
+    return (Path.home() if user_home is None else user_home) / f".{const.APP_NAME}"
 
 
 def ensure_writable_dir(path: Path) -> Path:

@@ -31,7 +31,7 @@ OPTION_HELP = "Print help (see a summary with '-h')"
 
 IMAGE_FLAGS = ("-i", "--image")
 MODEL_FLAGS = ("-m", "--model")
-TOOL_SERVICE_FLAGS = ("-H", "--helix")
+TOOL_SERVICE_FLAGS = ("-H", f"--{const.TOOL_SERVICE_COMPONENT}")
 
 PROMPT_VALUE_OPTIONS = frozenset((*IMAGE_FLAGS, *MODEL_FLAGS))
 PROMPT_VALUE_PREFIXES = ("--image=", "--model=")
@@ -289,8 +289,8 @@ def create_cli_parser() -> CliArgumentParser:
         required=True,
     )
     upgrade_tool_service_parser = upgrade_subparsers.add_parser(
-        "helix",
-        prog=f"{const.APP_NAME} upgrade helix",
+        const.TOOL_SERVICE_COMPONENT,
+        prog=f"{const.APP_NAME} upgrade {const.TOOL_SERVICE_COMPONENT}",
         help=UPGRADE_TOOL_SERVICE_HELP,
         description=(
             "Download or update local tool service components for this platform."
@@ -751,7 +751,7 @@ def create_cli_parser() -> CliArgumentParser:
         ("agent",): agent_parser,
         ("agent", "listen"): listen_parser,
         ("upgrade",): upgrade_parser,
-        ("upgrade", "helix"): upgrade_tool_service_parser,
+        ("upgrade", const.TOOL_SERVICE_COMPONENT): upgrade_tool_service_parser,
         ("doctor",): doctor_parser,
         ("mcp",): mcp_parser,
         ("mcp", "list"): mcp_list_parser,
