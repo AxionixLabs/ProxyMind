@@ -298,7 +298,8 @@ def _config_check(context: DoctorContext) -> DoctorCheck:
     model_name = str(primary.get("model") or "").strip()
     enabled = bool(primary.get("enabled"))
 
-    model_ready = enabled and bool(provider) and bool(model_name)
+    missing = [field for field in ("model", "base_url") if not str(primary.get(field) or "").strip()]
+    model_ready = enabled and bool(provider) and not missing
     if model_ready and not resolution.startup_warnings:
         return DoctorCheck(
             "config",
@@ -308,7 +309,11 @@ def _config_check(context: DoctorContext) -> DoctorCheck:
             detail,
         )
     issues: list[str] = []
-    if not model_ready:
+    if not provider:
+        issues.append("model_provider is not set")
+    elif missing:
+        issues.append(f"[model_providers.{provider}] missing {', '.join(missing)}")
+    elif not model_ready:
         issues.append("primary model is disabled or incomplete")
     if resolution.startup_warnings:
         issues.append("project config contains ignored user-level settings")

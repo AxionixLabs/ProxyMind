@@ -428,7 +428,8 @@ class NativeCompaction:
         yield CompactEvent("started", cid=cid, sid=sid)
         try:
             with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
-                async with AsyncAgentRuntimeClient(self.runtime.configure(self.cwd, pref_config, store, management=True)) as client:
+                config = self.runtime.configure(self.cwd, pref_config, store, operation="compact")
+                async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
                     resumed = await client.thread_resume(tid, {"sandbox": "read-only", "approvalPolicy": "never"})
                     known = {turn.id for turn in resumed.thread.turns}

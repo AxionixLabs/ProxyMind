@@ -210,6 +210,19 @@ def test_doctor_reports_disabled_project_config_layer(
     assert "disabled_layers=1" in check.detail
 
 
+@pytest.mark.parametrize("model, missing", [("", "model, base_url"), ("local-model", "base_url")])
+def test_doctor_names_missing_model_settings(tmp_path, model, missing):
+    context = _doctor_context(tmp_path)
+    ConfigStore(context.config_path).update({
+        ("model_provider",): "custom",
+        ("model_providers", "custom", "model"): model,
+    })
+    check = doctor._config_check(context)
+    assert check.status == "warn"
+    assert check.summary == f"[model_providers.custom] missing {missing}"
+    assert str(context.config_path) in check.detail
+
+
 def test_doctor_does_not_report_hook_warning_as_project_config_issue(
     monkeypatch,
     tmp_path,
@@ -218,6 +231,7 @@ def test_doctor_does_not_report_hook_warning_as_project_config_issue(
     ConfigStore(context.config_path).update({
         ("model_provider",): "openai-main",
         ("model_providers", "openai-main", "model"): "test-model",
+        ("model_providers", "openai-main", "base_url"): "http://127.0.0.1:1234/v1",
     })
     (context.config_path.parent / HOOKS_FILE_NAME).write_text(
         "{broken",

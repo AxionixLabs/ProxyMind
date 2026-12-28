@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 import threading
+import tomllib
 from http.server import (
     BaseHTTPRequestHandler,
     ThreadingHTTPServer,
@@ -89,6 +90,25 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     }) == {"answers": {"q": {"answers": ["yes"]}}}
 
 
+def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path):
+    sdk = pytest.importorskip("agent_runtime")
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    primary = {"provider": "local-main", "enabled": False, "route": "chat_completions"}
+    with sdk.ReceiptStore() as store:
+        with pytest.raises(ValueError, match=r"\[model_providers.local-main\].*model.*base_url"):
+            runtime.configure(str(tmp_path), {"primary": primary}, store)
+        primary["base_url"] = "http://127.0.0.1:1234/v1"
+        with pytest.raises(ValueError, match=r"\[model_providers.local-main\].*model"):
+            runtime.configure(str(tmp_path), {"primary": primary}, store)
+        primary.update(enabled=True, model="local.2", model_context_window=5000000,
+                       model_auto_compact_token_limit=200000)
+        config = runtime.configure(str(tmp_path), {"primary": primary}, store)
+        settings = tomllib.loads("\n".join(config.config_overrides))
+        assert settings["model_providers"]["host"]["models"]["local.2"]["context_window"] == 5000000
+        assert settings["model_auto_compact_token_limit"] == 200000
+        assert "AGENT_MODEL_KEY" not in config.env
+
+
 def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
@@ -100,6 +120,13 @@ def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
         config = runtime.configure(str(tmp_path), {"primary": primary}, store)
         assert "test-key" not in str(config.config_overrides)
         assert config.env["AGENT_MODEL_KEY"] == "test-key"
+        compact = runtime.configure(str(tmp_path), {"primary": primary}, store, operation="compact")
+        assert compact.config_overrides == config.config_overrides
+        assert compact.env["AGENT_MODEL_KEY"] == "test-key"
+        assert compact.tool_capabilities is None
+        management = runtime.configure(str(tmp_path), {"primary": primary}, store, operation="management")
+        assert "AGENT_MODEL_KEY" not in management.env
+        assert management.tool_capabilities is None
         assert "AGENT_EXEC_SERVER_URL" not in config.env
         assert 'model_providers.host.wire_api="chat"' in config.config_overrides
         assert config.server_url is None
@@ -200,7 +227,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                 events = [event async for event in compact.stream(cid=cid, sid=sid, pref_config={
                     "primary": {"enabled": True, "base_url": endpoint, "model": "local-test", "route": "responses"},
                 })]
-                assert [event.status for event in events] == ["started", "completed"]
+                assert [event.status for event in events] == ["started", "completed"], events[-1].message
                 sessions = NativeSessions(runtime, Mock(), lambda: cwd, Mock(), Mock())
                 request = RemoteDeletionRequest("test", RemoteDeletionTarget(cid, sid))
                 assert await sessions.delete(request) == await sessions.recover(request)

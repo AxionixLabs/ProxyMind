@@ -67,7 +67,7 @@ class NativeSessions:
         with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
             if store.turn(row[0], turn_id) is None:
                 return None
-            config = self.runtime.configure(self.workspace(), {}, store, management=True)
+            config = self.runtime.configure(self.workspace(), {}, store, operation="management")
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
@@ -140,7 +140,7 @@ class NativeSessions:
         from agent_runtime.generated.v2_all import ThreadDeleteResponse
 
         with ReceiptStore() as store:
-            config = self.runtime.configure(self.workspace(), {}, store, management=True)
+            config = self.runtime.configure(self.workspace(), {}, store, operation="management")
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()

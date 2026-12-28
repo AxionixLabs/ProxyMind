@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from protocol.schema.model_config import parse_model_context_config
+
 if typing.TYPE_CHECKING:
     from agent_runtime import (
         AgentRuntimeConfig,
@@ -47,7 +49,7 @@ class NativeRuntime:
         preferences: typing.Mapping[str, ThawedJsonValue],
         receipts: ReceiptStore,
         *,
-        management: bool = False,
+        operation: typing.Literal["turn", "compact", "management"] = "turn",
     ) -> AgentRuntimeConfig:
         """按轮冻结模型配置，模型密钥仅通过子进程环境传递。"""
         from agent_runtime import AgentRuntimeConfig
@@ -67,10 +69,16 @@ class NativeRuntime:
             "analytics.enabled=false", "check_for_update_on_startup=false", "feedback.enabled=false",
             "tools.update_plan.enabled=true",
         ]
-        primary = preferences.get("primary")
-        if isinstance(primary, dict) and primary.get("enabled"):
-            model = str(primary.get("model") or "").strip()
-            endpoint = str(primary.get("base_url") or "").strip()
+        selected = preferences.get("primary")
+        primary = selected if isinstance(selected, dict) else {}
+        provider = str(primary.get("provider") or "").strip()
+        section = f"[model_providers.{provider}]" if provider else "model_provider"
+        model = str(primary.get("model") or "").strip()
+        endpoint = str(primary.get("base_url") or "").strip()
+        needs_model = operation != "management"
+        if needs_model and (endpoint or primary.get("apikey")) and not model:
+            raise ValueError(f"请在客户端 config.toml 的 {section} 中填写 model")
+        if needs_model and primary.get("enabled"):
             if model:
                 overrides.append("model=" + json.dumps(model, ensure_ascii=False))
             if endpoint:
@@ -89,24 +97,33 @@ class NativeRuntime:
                     prefix + "wire_api=" + json.dumps(wire),
                     prefix + "requires_openai_auth=false",
                 ))
+                limits = parse_model_context_config(primary)
+                if "model_context_window" in limits:
+                    # 内核全局窗口只可收窄。按模型声明容量，并保留带点的完整模型标识。
+                    slug = json.dumps(model, ensure_ascii=False)
+                    window = limits["model_context_window"]
+                    overrides.append(prefix + f"models={{ {slug} = {{ context_window = {window} }} }}")
+                if "model_auto_compact_token_limit" in limits:
+                    overrides.append(f"model_auto_compact_token_limit={limits['model_auto_compact_token_limit']}")
                 if primary.get("apikey"):
                     env["AGENT_MODEL_KEY"] = str(primary["apikey"])
                     overrides.append(prefix + 'env_key="AGENT_MODEL_KEY"')
             elif primary.get("apikey"):
-                raise ValueError("使用模型密钥时必须配置对应的模型服务地址")
+                raise ValueError(f"请在客户端 config.toml 的 {section} 中填写密钥对应的模型服务地址 base_url")
             effort = primary.get("reasoning_effort")
             if effort in ("minimal", "low", "medium", "high", "xhigh"):
                 overrides.append("model_reasoning_effort=" + json.dumps(effort))
-        if not management and not any(item.startswith("model_provider=") for item in overrides):
+        if needs_model and not any(item.startswith("model_provider=") for item in overrides):
             if not (self.home / "config.toml").is_file():
-                raise ValueError(f"请先配置模型地址和模型名，或在 {self.home / 'config.toml'} 配置本地模型")
+                fields = "base_url" if model else "model 和 base_url"
+                raise ValueError(f"请在客户端 config.toml 的 {section} 中填写 {fields}，运行 doctor 可查看配置路径")
             if key := os.environ.get("AGENT_MODEL_KEY"):
                 env["AGENT_MODEL_KEY"] = key
         return AgentRuntimeConfig(
             server_bin=str(self.binary), home=str(self.home), cwd=cwd,
             config_overrides=tuple(overrides), env=env, expected_version="0.1.0",
-            required_capabilities=() if management else ("approvals", "userInput", "thread/tools/replace"),
-            tool_capabilities=None if management else {"dynamicTools": True, "userInput": True, "approvals": True},
+            required_capabilities=("approvals", "userInput", "thread/tools/replace") if operation == "turn" else (),
+            tool_capabilities={"dynamicTools": True, "userInput": True, "approvals": True} if operation == "turn" else None,
             receipts=receipts,
         )
 
