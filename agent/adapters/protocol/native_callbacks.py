@@ -1,8 +1,14 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
+from __future__ import annotations
+
+import asyncio
 import typing
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    field,
+)
 from pathlib import Path
 
 from agent.application.approvals.mcp import authorize_mcp_tool_call
@@ -26,6 +32,9 @@ from agent.ports import McpSessionPort
 from agent.ports.approval_core import ApprovalActionCoordinatorPort
 from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.protocol.json_value import ThawedJsonValue
+
+if typing.TYPE_CHECKING:
+    from agent_runtime.generated.v2_all import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
 
@@ -129,6 +138,47 @@ class HostCallbacks:
     preferences: Payload
     elicitation: McpElicitationHandler | None
     javascript: ClientToolCallRunner | None = None
+    _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
+    _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
+
+    async def file_change(
+        self, thread_id: str, turn_id: str, item: FileChangeThreadItem, *, completed: bool,
+    ) -> None:
+        """只在文件操作存续期间保留内核发布的变更，以线程、轮次和操作三项定位。"""
+        key = (thread_id, turn_id, item.id)
+        async with self._changed:
+            if completed:
+                self._changes.pop(key, None)
+            else:
+                self._changes[key] = item
+                self._changed.notify_all()
+
+    async def _patch_details(self, params: Payload, item_id: str) -> Payload | None:
+        """审批回调与通知在不同队列，等待匹配的差异，缺失时拒绝盲批。"""
+        thread_id, turn_id = params.get("threadId"), params.get("turnId")
+        if not isinstance(thread_id, str) or not thread_id or not isinstance(turn_id, str) or not turn_id:
+            return None
+        key = (thread_id, turn_id, item_id)
+        try:
+            async with asyncio.timeout(5), self._changed:
+                await self._changed.wait_for(lambda: key in self._changes)
+                changes = self._changes[key].changes
+        except TimeoutError:
+            return None
+        paths: list[ThawedJsonValue] = []
+        lines: list[str] = []
+        for change in changes:
+            kind = change.kind.root
+            paths.append(change.path)
+            if kind.type == "update":
+                if kind.move_path:
+                    paths.append(kind.move_path)
+                lines.extend((f"*** Update File: {change.path}", change.diff))
+            else:
+                action, prefix = ("Add", "+") if kind.type == "add" else ("Delete", "-")
+                lines.append(f"*** {action} File: {change.path}")
+                lines.extend(prefix + line for line in change.diff.splitlines())
+        return {"files": paths, "patch": "\n".join(lines)} if paths else None
 
     async def answer(self, method: str, params: Payload) -> Payload:
         """在当前事件循环等待工具、用户输入和最小范围的一次性审批。"""
@@ -148,7 +198,7 @@ class HostCallbacks:
             return {"decision": "decline"}
         patch = method == "item/fileChange/requestApproval"
         key = f"{self.context.turn_id}-{item}"
-        outcome = await coordinator.request_outcome({
+        approval: Payload = {
             "id": key, "request_id": key, "call_id": item,
             "tool": "apply_patch" if patch else "exec_command",
             "arguments": dict(params), "category": "patch" if patch else "exec",
@@ -156,7 +206,13 @@ class HostCallbacks:
             "reason": str(params.get("reason") or "本地执行请求额外权限"),
             "cwd": str(params.get("cwd") or self.context.cwd),
             "risk": "local_policy", "environment": "host",
-        })
+        }
+        if patch:
+            details = await self._patch_details(params, item)
+            if details is None:
+                return {"decision": "decline"}
+            approval.update(details)
+        outcome = await coordinator.request_outcome(approval)
         decision = outcome.decision
         return {"decision": decision if decision in ("accept", "acceptForSession", "cancel") else "decline"}
 

@@ -4,6 +4,7 @@
 import asyncio
 import json
 import os
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -349,6 +350,9 @@ def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
         primary = {"enabled": True, "apikey": "test-key", "route": "chat_completions", "model": "local"}
         with pytest.raises(ValueError, match="地址"):
             runtime.configure(str(tmp_path), {"primary": primary}, store)
+        primary["base_url"] = "https://:password@example.org/v1"
+        with pytest.raises(ValueError, match="地址"):
+            runtime.configure(str(tmp_path), {"primary": primary}, store)
         primary["base_url"] = "http://127.0.0.1:8080/v1"
         config = runtime.configure(str(tmp_path), {"primary": primary}, store)
         assert "test-key" not in str(config.config_overrides)
@@ -686,6 +690,10 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
         pytest.skip("Requires the native host binary")
     pytest.importorskip("agent_runtime")
     requests = []
+    # 拒绝信息也可能包含原始命令。随机文件内容只会在命令实际执行时返回。
+    marker = "启动输出-local-execution-ok-" + secrets.token_hex(6)
+    (tmp_path / "probe.txt").write_text(marker, encoding="utf-8-sig")
+    read_command = "Get-Content -LiteralPath probe.txt" if sys.platform == "win32" else "cat probe.txt"
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -707,7 +715,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
             if index == "1":
                 item = {"id": "fc_1", "type": "function_call", "name": "exec_command", "call_id": "probe", "arguments": ""}
                 emit("response.output_item.added", output_index=0, item=item)
-                item["arguments"] = json.dumps({"cmd": "echo 启动输出-local-execution-ok"})
+                item["arguments"] = json.dumps({"cmd": read_command})
                 emit("response.function_call_arguments.delta", output_index=0, item_id=item["id"], delta=item["arguments"])
                 emit("response.function_call_arguments.done", output_index=0, item_id=item["id"], arguments=item["arguments"])
             else:
@@ -759,7 +767,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                         if item.get("type") == "function_call_output" and item.get("call_id") == "probe"
                     ]
                     assert len(outputs) == 1
-                    assert outputs[0].count("启动输出-local-execution-ok") == 1
+                    assert outputs[0].count(marker) == 1
                     sid = first["session_id"]
                     second = (await client.call_tool("agent_execute", {"prompt": "second", "session_id": sid})).structuredContent
                     assert second["assistant_text"] == "reply-3"

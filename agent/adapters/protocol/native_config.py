@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import tomllib
 import typing
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,6 +94,15 @@ class NativeRuntime:
                 rules.append({"path": skill.path.root, "enabled": False})
         return {"skills.config": rules} if rules else {}
 
+    def _windows_sandbox_configured(self) -> bool:
+        """保留内核状态目录里显式配置的 Windows 沙箱后端。"""
+        path = self.home / "config.toml"
+        if not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            windows = tomllib.load(stream).get("windows")
+        return isinstance(windows, dict) and "sandbox" in windows
+
     def configure(
         self,
         cwd: str,
@@ -116,7 +126,6 @@ class NativeRuntime:
                 "COMSPEC", "PATHEXT", "AGENT_CA_CERTIFICATE",
             }
         }
-        # 不继承远程执行地址。内核用缺省值启用本地沙箱，显式 none 会连本地执行一起禁用。
         interactive = operation == "turn"
         overrides = [
             "analytics.enabled=false", "check_for_update_on_startup=false", "feedback.enabled=false",
@@ -129,6 +138,9 @@ class NativeRuntime:
             f"features.request_permissions_tool={str(interactive and features.request_permissions_tool).lower()}",
             f"features.exec_permission_approvals={str(interactive and features.exec_permission_approvals).lower()}",
         ]
+        # Windows 的读写策略与执行后端独立。缺少后端时，即使只读命令也会被拒绝。
+        if sys.platform == "win32" and not self._windows_sandbox_configured():
+            overrides.append('windows.sandbox="unelevated"')
         selected = preferences.get("primary")
         primary = selected if isinstance(selected, dict) else {}
         provider = str(primary.get("provider") or "").strip()
@@ -143,7 +155,7 @@ class NativeRuntime:
                 overrides.append("model=" + json.dumps(model, ensure_ascii=False))
             if endpoint:
                 url = urlsplit(endpoint)
-                if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.query or url.fragment:
+                if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.query or url.fragment:
                     raise ValueError("请配置不含凭据的模型服务根地址")
                 route = primary.get("route") or "responses"
                 wire = {"responses": "responses", "chat_completions": "chat", "messages": "anthropic"}.get(str(route))

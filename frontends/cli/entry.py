@@ -17,6 +17,7 @@ from infrastructure.config.schema import ConfigOverride
 from infrastructure.errors import AppError
 from observability import reset_sinks
 from .commands import (
+    AgentListenCommand,
     CompletionCommand,
     DoctorCommand,
     ExecCommand,
@@ -193,6 +194,11 @@ async def main(
     mcp_oauth_factory: typing.Callable[[Path], McpOAuthService] | None = None,
 ) -> int:
     """把已解析命令路由到对应的应用组合根。"""
+    if isinstance(command, AgentListenCommand) and (
+        runtime_services is None or runtime_services.create_subscription_runtime is None
+    ):
+        raise AppError("本地执行模式未启用云端订阅")
+
     if isinstance(command, McpServerCommand):
         if runtime_services is None:
             raise AppError("Agent runtime services are required")

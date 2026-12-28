@@ -170,6 +170,7 @@ class NativeOutput:
     submission_result: RunResult | None = None
     tool_starts: set[str] = field(default_factory=set)
     tool_results: set[str] = field(default_factory=set)
+    host: HostCallbacks | None = None
     last_plan: PlanUpdateView | None = None
     proposed_plans: set[str] = field(default_factory=set)
     review_summary: tuple[str, str] | None = None
@@ -388,6 +389,7 @@ class NativeOutput:
         from agent_runtime.generated.v2_all import (
             AgentMessageDeltaNotification,
             AgentMessageThreadItem,
+            FileChangeThreadItem,
             ItemCompletedNotification,
             ItemStartedNotification,
             ThreadTokenUsageUpdatedNotification,
@@ -406,7 +408,10 @@ class NativeOutput:
                     if isinstance(event, ItemCompletedNotification):
                         await self.finish_item(item.id, item.text)
                     continue
-                await self.project_item(event.item, completed=isinstance(event, ItemCompletedNotification))
+                completed = isinstance(event, ItemCompletedNotification)
+                if isinstance(item, FileChangeThreadItem) and self.host is not None:
+                    await self.host.file_change(event.thread_id, event.turn_id, item, completed=completed)
+                await self.project_item(event.item, completed=completed)
             elif isinstance(event, TurnPlanUpdatedNotification):
                 await self.project_plan({
                     "explanation": event.explanation or "",
@@ -480,6 +485,7 @@ class NativeKernel:
                 )
                 exported = {} if self.review else host_tools(tools)
                 callbacks = HostCallbacks(ctx, session, exported, preferences, self.elicitation)
+                sink.host = callbacks
                 if JS_REPL_TOOL_NAMES.intersection(exported):
                     if session is None or self.tool_execution is None or self.effect_journal is None:
                         raise RuntimeError("缺少本轮脚本工具执行端口")

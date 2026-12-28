@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import functools
 import os
 import sys
@@ -161,6 +162,7 @@ class SandboxProcess:
         self.pid = process_id
         self.returncode: int | None = None
         self.execution_outcome_unknown = False
+        self.timed_out = False
         self.stdout = asyncio.StreamReader()
         self.stderr = asyncio.StreamReader()
         self._exit = asyncio.Event()
@@ -207,7 +209,7 @@ class SandboxClient:
         self.workspace_root = Path(workspace_root).resolve()
         self.executable = executable
         self.platform = platform
-        self._connections: dict[str, AgentRuntimeClient] = {}
+        self._connections: dict[str, tuple[AgentRuntimeClient, SandboxProcess, float]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._closed = False
 
@@ -288,11 +290,25 @@ class SandboxClient:
                 AgentRuntimeConfig,
                 AgentRuntimeClient,
             )
+            from agent_runtime.errors import InternalRpcError
             from agent_runtime.generated.v2_all import CommandExecResponse
 
             overrides = ('windows.sandbox="unelevated"',) if self.platform == "win32" else ()
             environment = _command_environment(os.environ)
-            with tempfile.TemporaryDirectory(prefix="command-") as home:
+            with contextlib.ExitStack() as directories:
+                home = directories.enter_context(tempfile.TemporaryDirectory(prefix="command-"))
+                policy = params["sandboxPolicy"]
+                if self.platform == "win32" and isinstance(policy, dict) and policy["type"] == "workspaceWrite":
+                    # PowerShell 启动和工具缓存需要可写的临时目录。只在本轮已授权的工作区内分配。
+                    scratch = directories.enter_context(
+                        tempfile.TemporaryDirectory(dir=self.workspace_root, prefix=".command-")
+                    )
+                    command_env = params["env"]
+                    if isinstance(command_env, dict):
+                        params["env"] = {
+                            **{k: v for k, v in command_env.items() if k.upper() not in {"TEMP", "TMP", "TMPDIR"}},
+                            "TEMP": scratch, "TMP": scratch, "TMPDIR": scratch,
+                        }
                 config = AgentRuntimeConfig(
                     server_bin=str(self.executable), home=home, cwd=str(self.workspace_root),
                     env=environment, expected_version="0.1.0", request_timeout=timeout_ms / 1000 + 10,
@@ -311,14 +327,24 @@ class SandboxClient:
                         await startup
                         raise
                     await loop.run_in_executor(pool, connection.initialize)
-                    self._connections[process.pid] = connection
+                    deadline = loop.time() + timeout_ms / 1000
+                    self._connections[process.pid] = (connection, process, deadline)
                     request = functools.partial(
                         connection.request, "command/exec", params, response_model=CommandExecResponse,
                     )
                     response = loop.run_in_executor(pool, request)
                     reader = asyncio.create_task(process.read_output(connection, pool))
                     ready.set_result(None)
-                    result = await response
+                    try:
+                        result = await response
+                    except InternalRpcError as error:
+                        # Windows 受限命令以 RPC 错误返回超时，连接丢失仍是结果未知。
+                        if self.platform != "win32" or error.message != "exec failed: sandbox error: command timed out":
+                            raise
+                        process.timed_out = True
+                        unknown = False
+                        process.stderr.feed_data(error.message.encode())
+                        return
                     if result.stdout:
                         process.stdout.feed_data(result.stdout.encode())
                     if result.stderr:
@@ -357,14 +383,23 @@ class SandboxClient:
             CommandExecWriteResponse,
         )
 
-        connection = self._connections.get(process_id)
-        if connection is None:
+        active = self._connections.get(process_id)
+        if active is None:
             if action in {"terminate", "kill"}:
                 return
             raise SandboxProtocolError("process_exited", stage="control")
+        connection, process, deadline = active
         params: JsonObject = {"processId": process_id}
         try:
             async with asyncio.timeout(5):
+                # Windows 由内核按 timeoutMs 终止进程，不支持 command/exec/terminate。
+                # 到期时命令调用方和会话清理器共用原请求的终态。
+                if (
+                    self.platform == "win32" and action in {"terminate", "kill"}
+                    and asyncio.get_running_loop().time() >= deadline
+                ):
+                    await process.wait()
+                    return
                 if action in {"terminate", "kill"} or (action == "interrupt" and not tty):
                     await asyncio.to_thread(connection.request, "command/exec/terminate", params, response_model=CommandExecTerminateResponse)
                 elif action == "resize" and size is not None:

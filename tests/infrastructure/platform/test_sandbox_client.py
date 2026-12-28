@@ -1,8 +1,12 @@
 import asyncio
+from pathlib import Path
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+    patch,
+)
 
 import pytest
-
-from unittest.mock import AsyncMock
 
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.capabilities import InMemoryProcessCapability
@@ -29,6 +33,50 @@ from infrastructure.platform.process_sessions import (
 from main import create_workspace_coding
 from main import create_workspace_runtime
 from tests.fixtures import public_identifiers as published
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("writable", [False, True])
+async def test_windows_command_scratch_scope_and_terminal_error(tmp_path, writable):
+    sdk = pytest.importorskip("agent_runtime")
+    errors = pytest.importorskip("agent_runtime.errors")
+    runtime = Mock()
+    runtime.next_notification.side_effect = errors.TransportClosedError()
+    observed = []
+
+    def request(method, params, **kwargs):
+        assert method == "command/exec"
+        env = params["env"]
+        if writable:
+            scratch = Path(env["TEMP"])
+            assert scratch.parent == tmp_path.resolve() and scratch.is_dir()
+            assert env["TMP"] == env["TMPDIR"] == str(scratch)
+            assert "Temp" not in env
+            assert params["sandboxPolicy"]["excludeTmpdirEnvVar"] is True
+            (scratch / "artifact").touch()
+            observed.append(scratch)
+            raise errors.InternalRpcError(-32603, "exec failed: sandbox error: command timed out")
+        assert env == {"Temp": "original"}
+        assert not list(tmp_path.iterdir())
+        observed.append(None)
+        raise errors.InternalRpcError(-32603, "exec failed: lost response")
+
+    runtime.request.side_effect = request
+    client = SandboxClient(workspace_root=tmp_path, executable=Path(__file__), platform="win32")
+    with patch.object(sdk, "AgentRuntimeClient", return_value=runtime):
+        try:
+            process = await client.spawn(
+                argv=("pwsh",), cwd=tmp_path, env={"Temp": "original"}, stdin_open=False,
+                sandbox_mode="workspace-write" if writable else "workspace-read",
+            )
+            assert await process.wait() != 0
+        finally:
+            await client.close()
+    assert len(observed) == 1
+    assert process.timed_out is writable
+    assert process.execution_outcome_unknown is not writable
+    assert not list(tmp_path.iterdir())
+    runtime.request.assert_called_once()
 
 
 def test_native_coding_reuses_application_layout_for_sandbox_paths(tmp_path) -> None:

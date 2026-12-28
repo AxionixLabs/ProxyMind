@@ -298,7 +298,7 @@ def _shell_command_error_context_lines(
     """生成 shell_command 失败输出的上下文行。"""
     stderr_lines = shell_output_lines(data.get("stderr"))
     stdout_lines = shell_output_lines(data.get("stdout"))
-    stream_lines = stderr_lines or stdout_lines
+    stream_lines = stderr_lines or stdout_lines or shell_output_lines(data.get("output"))
 
     if not stream_lines:
         return _summary_lines(

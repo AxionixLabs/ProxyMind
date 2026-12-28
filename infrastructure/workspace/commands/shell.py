@@ -601,6 +601,8 @@ class ShellCommandExecutor(WorkspaceComponent):
 
             await self._sessions.finalize_if_exited(session)
             output = await self._sessions.byte_output_snapshot(session)
+            if isinstance(session.process, SandboxProcess) and session.process.timed_out:
+                timed_out = True
 
             exit_code = session.process.returncode
             if exit_code is None:
