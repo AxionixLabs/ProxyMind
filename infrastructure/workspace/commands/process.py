@@ -575,7 +575,9 @@ class ProcessCommandExecutor(WorkspaceComponent):
 
         exit_code = session.process.returncode
         status = "running" if exit_code is None else "exited"
-        timed_out = session.termination_reason == "expired"
+        timed_out = session.termination_reason == "expired" or (
+            isinstance(session.process, SandboxProcess) and session.process.timed_out
+        )
         if time.monotonic() >= session.expires_monotonic and exit_code is None:
             session.termination_reason = "expired"
             timed_out = True

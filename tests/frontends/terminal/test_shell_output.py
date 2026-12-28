@@ -12,8 +12,16 @@ from frontends.terminal.shell_output import (
     project_output_row_parts,
     shell_output_line_parts,
 )
+from frontends.terminal.traces.native import render_tool_result_preview
 
 BASE = TextStyle()
+
+
+def test_kernel_failure_preview_includes_merged_output() -> None:
+    output = "Set-Content: Access to the path '保护.txt' is denied."
+    preview = render_tool_result_preview("exec_command", {"output": output, "exit_code": 1}, ok=False)
+    assert "保护.txt" in preview.screen
+    assert "stderr empty" not in preview.full
 
 
 @pytest.mark.parametrize(("lines", "expected"), (
