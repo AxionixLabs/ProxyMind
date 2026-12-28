@@ -17,7 +17,6 @@ from agent.application.views import (
     LifecycleView,
     NativeToolResultView,
     PatchView,
-    PlanStepsStartView,
     PlanUpdateView,
     ProgressView,
     RunCompletedView,
@@ -65,7 +64,6 @@ _WIDTH_AWARE_VIEWS = (
     NativeToolResultView,
     PatchView,
     PlanUpdateView,
-    PlanStepsStartView,
     HookRunView,
     FailureView,
     RunIncompleteView
@@ -78,7 +76,7 @@ def _presentation_block_kind(view: PresentationView) -> TuiBlockKind:
     """把共享展示类型映射为 TUI 正文语义。"""
     if isinstance(view, (ApprovalView, ApprovalReviewView)):
         return "approval"
-    if isinstance(view, (PlanUpdateView, PlanStepsStartView)):
+    if isinstance(view, PlanUpdateView):
         return "plan"
     if isinstance(view, _OPERATION_VIEWS):
         return "operation"

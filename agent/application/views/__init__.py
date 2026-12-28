@@ -32,7 +32,6 @@ from .patch import (
 from .plan import (
     PlanItemView,
     PlanStatus,
-    PlanStepsStartView,
     PlanUpdateView,
 )
 from .progress import (
@@ -98,7 +97,6 @@ __all__ = (
     "PatchView",
     "PlanItemView",
     "PlanStatus",
-    "PlanStepsStartView",
     "PlanUpdateView",
     "ProgressSource",
     "ProgressView",

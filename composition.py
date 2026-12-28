@@ -4,9 +4,7 @@
 import typing
 from pathlib import Path
 
-from agent.adapters.agents.execution import StreamSubagentExecution
-from agent.adapters.agents.messages import SteeringMessageDelivery
-from agent.adapters.protocol.native import NativeKernel
+from agent.adapters.protocol.native_agents import NativeAgents
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.application import RuntimeServices
@@ -21,9 +19,7 @@ from agent.application.config.settings import (
 )
 from agent.application.turns.foreground import ApplicationTurnForegroundLifecycle
 from agent.domain.policies import PermissionSettings
-from agent.harness.agents.runtime import SubagentRuntime
 from agent.harness.execution.resources import ExecutionResources
-from agent.harness.execution.turn_runner import TurnRunner
 from agent.harness.hooks.session_lifecycle import SessionLifecycleGateway
 from agent.harness.hooks.tool_lifecycle import CommandHookSessionStore
 from agent.harness.process_resources import ProcessResourceOwner
@@ -42,10 +38,8 @@ from agent.ports import (
     JavaScriptExecutionPort,
     JavaScriptSessionLifecyclePort,
     McpRuntimeContext,
-    OutputSessionFactory,
     ProcessLifecyclePort,
     ProcessResourcePort,
-    SkillsProvider,
     SubscriptionHost,
     SubscriptionRuntime,
     TurnCompletionPresenterPort,
@@ -54,7 +48,7 @@ from agent.ports.desktop import (
     DesktopExecutionPort,
     DesktopSessionLifecyclePort,
 )
-from agent.stores import AgentGraphStore
+from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.effects.journal import LocalEffectJournal
 from agent.stores.runs.store import SQLiteRunStore
 from agent.stores.approvals.ledger import ApprovalCallLedger
@@ -177,7 +171,6 @@ class ApplicationHost:
         report: RunReport,
         attachment_state: AttachmentStatePort,
         approval_presenter: ApprovalPresenterPort,
-        subagent_session_factory: OutputSessionFactory,
         turn_completion_presenter: TurnCompletionPresenterPort,
         hook_startup_warnings: tuple[str, ...] = (),
         hook_status: HookStatusPort | None = None,
@@ -212,6 +205,7 @@ class ApplicationHost:
         self.attach = attachment_state
         self.hook_startup_warnings = tuple(hook_startup_warnings)
         self.features = feature_settings or FeatureSettings()
+        self.agent_settings = agent_settings or AgentSettings()
 
         self.settings = SettingsSession(
             config_session,
@@ -219,12 +213,6 @@ class ApplicationHost:
             permissions,
         )
         self.configuration_service = configuration_service
-        skills_provider_factory = runtime_services.create_skills_provider
-        self._skills_provider: SkillsProvider | None = (
-            skills_provider_factory(self.settings.config.load, lambda: Path(self.history_workspace))
-            if skills_provider_factory is not None
-            else None
-        )
 
         self.hooks = HookManager(
             self.settings.config,
@@ -336,15 +324,7 @@ class ApplicationHost:
                     desktop=self.desktop_execution,
                     image_reader=self.workspace_runtime.image_reader,
                     execution_policy=self.workspace_runtime.execution_policy,
-                    subagent_runtime=self.subagents,
                     approval_coordinator=self.approval_coordinator,
-                    features=self.features,
-                )
-            ),
-            builtin_registry_factory=(
-                lambda: runtime_services.create_builtin_tool_registry(
-                    approval_coordinator=self.approval_coordinator,
-                    permission_grants=self.permission_grants,
                     features=self.features,
                 )
             ),
@@ -361,14 +341,9 @@ class ApplicationHost:
             existing_transcript_path_for=transcripts.existing_path_for_session,
             transcript_entries_for=lambda path: transcripts.reader(path).read(),
         )
-        graph_store = AgentGraphStore(
-            agent_graph_db_path(),
-            ttl_ms=history_store.ttl_ms,
-            max_items=history_store.max_items,
-        )
         deletion_store = SQLiteSessionDeletionStore(
             history=history_store,
-            graphs=graph_store,
+            graphs=HistoricalAgentIndex(agent_graph_db_path()),
             runs=SQLiteRunStore(agent_runtime_db_path()),
             effects=LocalEffectJournal(
                 effect_journal_db_path(),
@@ -380,7 +355,10 @@ class ApplicationHost:
         )
         root = application_layout.root if application_layout else Path(__file__).resolve().parent
         self.local_sessions = NativeSessions(
-            NativeRuntime.discover(root, state_home(), active_preferences=self.settings.preference_config),
+            NativeRuntime.discover(
+                root, state_home(), active_preferences=self.settings.preference_config,
+                skill_settings=lambda: self.settings.config.load().get("skills"),
+            ),
             history, lambda: self.history_workspace,
             transcripts.writer, transcripts.path_for_session,
         )
@@ -403,7 +381,6 @@ class ApplicationHost:
             transcript_path_for=transcripts.path_for_session,
             hook_scope_provider=self.hooks,
             session_lifecycle=self.session_lifecycle,
-            subagent_shutdown=lambda sid: self.subagents.shutdown_root(sid),
             hook_session_cleanup=self.hooks.cleanup_session,
             javascript_session_cleanup=self.javascript_lifecycle.close_session,
             desktop_session_cleanup=self.desktop_lifecycle.close_session,
@@ -413,40 +390,7 @@ class ApplicationHost:
             session_deletion_store=deletion_store,
             thread_deletion=self.local_sessions,
         )
-        self.subagent_execution = StreamSubagentExecution(
-            NativeKernel(
-                self.local_sessions.runtime, history, self.elicitation,
-                sessions=self.local_sessions, child_output=subagent_session_factory,
-                tool_execution=runtime_services.tool_execution,
-                effect_journal=runtime_services.create_effect_journal,
-            )
-        )
-        self.subagent_turn_runner = TurnRunner(self.execution)
-        self.subagent_cleanup = self.conversation
-        self.subagents = SubagentRuntime(
-            self,
-            workspace_root=self.history_workspace,
-            enabled=self.features.subagents,
-            message_delivery=SteeringMessageDelivery(self.local_sessions),
-            settings=agent_settings or AgentSettings(),
-            execution_policy=self.workspace_runtime.execution_policy,
-            approval_coordinator=self.approval_coordinator,
-            permission_grants=self.permission_grants,
-            approval_ledger=(
-                self.approval_call_ledger
-                if isinstance(self.approval_call_ledger, ApprovalLedger)
-                else None
-            ),
-            transcript_factory=self.conversation.transcript_factory,
-            cleanup=self.conversation,
-            patch_preview=self.workspace_runtime.coding.preview_patch,
-            skills_provider=self._skills_provider,
-            transcript_path_for=self.conversation.transcript_path_for_session,
-            transcript_entries_for=lambda path: transcripts.reader(path).read(),
-            javascript_session_cleanup=self.javascript_lifecycle.close_session,
-            desktop_session_cleanup=self.desktop_lifecycle.close_session,
-            graph_store=graph_store,
-        )
+        self.subagents = NativeAgents(self.local_sessions)
         self.service_runtime = ServiceRuntimeOwner()
 
         self.subscription = SubscriptionRuntimeOwner(
@@ -459,7 +403,6 @@ class ApplicationHost:
         self.resources: ProcessResourcePort = ProcessResourceOwner(
             close_subscription=self.subscription.close,
             cancel_service_startup=self.service_runtime.cancel_startup,
-            shutdown_subagents=self.subagents.shutdown,
             close_approvals=self.approval_coordinator.close,
             clear_command_hooks=self.command_hook_sessions.clear,
             close_hooks=self.hooks.close,
@@ -507,7 +450,7 @@ class ApplicationHost:
 
     @property
     def hook_scope_provider(self) -> HookScopeProviderPort:
-        """返回根轮次和子 Agent 共享的 Hook 作用域提供器。"""
+        """返回根轮次的 Hook 作用域提供器。"""
         return self.hooks
 
     def capture_environment(
@@ -552,13 +495,7 @@ class ApplicationHost:
                 desktop=self.desktop_execution,
                 image_reader=resources.image_reader,
                 execution_policy=resources.execution_policy,
-                subagent_runtime=self.subagents,
                 approval_coordinator=self.approval_coordinator,
-                features=features,
-            )
-            builtin = self.runtime_services.create_builtin_tool_registry(
-                approval_coordinator=self.approval_coordinator,
-                permission_grants=self.permission_grants,
                 features=features,
             )
         except BaseException:
@@ -570,16 +507,10 @@ class ApplicationHost:
             settings.commit()
             self.history_workspace = normalized
             self.features = features
+            self.agent_settings = agents
             self.hook_startup_warnings = resolution.hook_warnings
-            self.subagents.bind_workspace(
-                settings=agents,
-                enabled=features.subagents,
-                execution_policy=resources.execution_policy,
-                patch_preview=resources.coding.preview_patch,
-                workspace_root=normalized,
-            )
             self.command_hook_sessions.clear()
-            self.execution.activate_registries(client, builtin)
+            self.execution.activate_client_registry(client)
 
         return WorkspaceChange(
             self.workspace_runtime,
@@ -587,12 +518,6 @@ class ApplicationHost:
             publish=publish,
             external_mcp=self.execution.external_mcp,
         )
-
-    def skills_payload(self) -> list[dict[str, typing.Any]]:
-        """返回当前配置对应的模型可见 skills 快照。"""
-        if self._skills_provider is None:
-            return []
-        return list(self._skills_provider())
 
 
 if __name__ == '__main__':

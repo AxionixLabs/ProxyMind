@@ -231,28 +231,8 @@ class TuiSubagentPort(typing.Protocol):
         """返回根会话全部执行线程快照。"""
         ...
 
-    async def interrupt(
-        self,
-        root_session_id: str,
-        target: str,
-    ) -> AgentSnapshot:
-        """中断目标执行线程。"""
-        ...
-
-    async def resume(
-        self,
-        root_session_id: str,
-        target: str,
-    ) -> AgentSnapshot:
-        """恢复目标执行线程。"""
-        ...
-
-    async def close(
-        self,
-        root_session_id: str,
-        target: str,
-    ) -> AgentSnapshot:
-        """关闭目标执行线程。"""
+    async def interrupt(self, root_session_id: str, target: str) -> None:
+        """只向内核请求中断当前根线程下仍在执行的子轮次。"""
         ...
 
 

@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 from .models import SkillSpec
-from .payload import skills_payload
 from .registry import (
     available_skills,
     bundled_skills,
@@ -14,5 +13,4 @@ __all__ = [
     "available_skills",
     "bundled_skills",
     "configured_skills",
-    "skills_payload"
 ]

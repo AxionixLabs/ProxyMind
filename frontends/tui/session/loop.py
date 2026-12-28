@@ -545,8 +545,6 @@ async def _run_tui_loop(
             raise
         application.emit(ApplicationView(type="tui.gap"))
 
-        host.workspace_runtime.coding.reset_patch_diff()
-
         turn_id = short_uid(12)
 
         turn_input_control = TuiTurnInputControl(

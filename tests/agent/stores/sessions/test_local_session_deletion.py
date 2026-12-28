@@ -1,7 +1,6 @@
 import asyncio
 import json
 import sqlite3
-import time
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -15,7 +14,6 @@ from agent.ports.session_deletion import (
 )
 from agent.ports.persistence import RunPersistenceConflict
 from agent.protocol import RunEvent
-from agent.stores.agents.graph import AgentGraphCheckpoint
 from agent.stores.effects.journal import LocalEffectJournal
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
 from tests.agent.stores.sessions.deletion_fixture import (
@@ -45,7 +43,7 @@ def test_deletes_complete_target_set_and_preserves_control(tmp_path):
     assert transcripts.reader(transcripts.existing_path_for_session(control.sid)).read()
     for owner in plan.targets:
         assert backend.history.find_session(owner.sid) is None
-        assert backend.graphs.load(owner.sid) is None
+        assert not backend.historical_children(owner.sid)
         assert transcripts.existing_path_for_session(owner.sid) == ""
         assert transcripts.path_for_session(owner.sid) == ""
 
@@ -78,7 +76,6 @@ def test_late_store_and_transcript_writes_are_rejected(tmp_path):
     for write in (
         lambda: backend.history.touch_session(cid=owner.cid, sid=owner.sid),
         lambda: backend.history.get_or_create_fork_request(cid=owner.cid, sid=owner.sid, request_id="fork_late"),
-        lambda: backend.graphs.save(AgentGraphCheckpoint(owner.sid, 2, time.time_ns() // 1_000_000)),
         lambda: asyncio.run(backend.approvals.record_requested(approval(owner))),
         lambda: asyncio.run(backend.effects.begin(effect(owner, suffix="_late"))),
         lambda: asyncio.run(backend.effects.save_tool_result(owner.cid, owner.sid, "late", {}, {})),
@@ -178,6 +175,7 @@ def test_missing_target_is_idempotent_and_cannot_be_created_later(tmp_path):
     plan = LocalDeletionPlan("delete_missing_session", (owner,), owner)
     backend.delete(plan)
     backend.delete(plan)
+    assert not backend.graphs.db_path.exists()
     assert set(rows(tmp_path).values()) == {0}
     assert ConversationTranscriptStore(tmp_path / "sessions").path_for_session(owner.sid) == ""
 
@@ -268,13 +266,12 @@ def test_graph_rejects_omitted_child_without_removing_relationships(tmp_path):
     backend = store(tmp_path, plan.targets[0])
     with pytest.raises(SessionDeletionConflict, match="undeleted child"):
         backend.graphs.delete_sessions((plan.targets[0],))
-    checkpoint = backend.graphs.load(plan.targets[0].sid)
-    assert checkpoint is not None
-    assert checkpoint.records[0].thread.sid == plan.targets[1].sid
-    assert checkpoint.mailbox.events[0].message == "isolated child mailbox"
-    assert backend.graphs.load(control.sid) is not None
+    (child,) = backend.historical_children(plan.root.sid)
+    assert child.sid == plan.targets[1].sid
+    with sqlite3.connect(backend.graphs.db_path) as db:
+        assert db.execute("SELECT count(*) FROM agent_graph_checkpoints WHERE root_session_id=?", (control.sid,)).fetchone() == (1,)
     backend.delete(plan)
-    assert backend.graphs.load(plan.targets[0].sid) is None
+    assert not backend.historical_children(plan.root.sid)
 
 
 def test_run_mapping_cannot_delete_an_unrelated_remote_session(tmp_path):

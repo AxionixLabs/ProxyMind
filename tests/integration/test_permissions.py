@@ -23,7 +23,7 @@ from agent.application.approvals.local_policy import (
 )
 from infrastructure.config.execution_policy import PolicyParser
 from infrastructure.config.execution_policy_manager import ExecPolicyManager
-from agent.application.tools.coding import coding_tools
+from agent.application.tools.processes import process_tools
 from agent.application.turns.context import (
     AgentContext,
     ToolInvocation,
@@ -110,7 +110,7 @@ def _coding_stub() -> SimpleNamespace:
 @pytest.mark.anyio
 async def test_review_uses_native_commands_with_read_only_context() -> None:
     coding = _coding_stub()
-    definitions = {tool.name: tool for tool in coding_tools(coding)}
+    definitions = {tool.name: tool for tool in process_tools(coding)}
     assert {"exec_command", "write_stdin"} <= definitions.keys()
     assert not {"read_file", "read_repository"}.intersection(definitions)
 
@@ -176,23 +176,6 @@ def test_permission_defaults_follow_entry_type() -> None:
         {"network_access": "enabled"},
         interactive=True,
     ).network_access == "enabled"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("tool_name", ["apply_patch"])
-async def test_read_only_sandbox_rejects_local_mutating_capabilities(
-    tool_name,
-    tmp_path,
-) -> None:
-    coding = create_workspace_coding(root=tmp_path, application_layout=None)
-    tool = next(tool for tool in coding_tools(coding) if tool.name == tool_name)
-    runtime = _client_runtime(preset_permissions("read-only"))
-
-    arguments = {"patch": "*** Begin Patch\n*** End Patch"}
-    result = await tool.handler(arguments, runtime)
-
-    assert result.ok is False
-    assert result.data["reason"] == "sandbox_read_only"
 
 
 @pytest.mark.anyio
@@ -268,7 +251,7 @@ async def test_hook_updated_input_reaches_native_shell_handler(
     expected,
 ) -> None:
     coding = _coding_stub()
-    tool = next(item for item in coding_tools(coding) if item.name == tool_name)
+    tool = next(item for item in process_tools(coding) if item.name == tool_name)
     runtime = _client_runtime(preset_permissions("full-access"))
     invocation = ToolInvocation(
         turn=runtime.turn_context,
@@ -335,7 +318,7 @@ async def test_native_shell_handler_accepts_client_arguments_without_remote_gran
     arguments,
 ) -> None:
     coding = _coding_stub()
-    tool = next(item for item in coding_tools(coding) if item.name == tool_name)
+    tool = next(item for item in process_tools(coding) if item.name == tool_name)
     runtime = _client_runtime(preset_permissions("full-access"))
 
     result = await tool.handler(arguments, runtime)
@@ -348,13 +331,13 @@ async def test_native_shell_handler_accepts_client_arguments_without_remote_gran
 def test_justification_is_only_exposed_by_process_start_tools() -> None:
     schemas = {
         tool.name: tool.input_schema
-        for tool in coding_tools(_coding_stub())
+        for tool in process_tools(_coding_stub())
     }
 
     assert "justification" in schemas["shell_command"]["properties"]
     assert "justification" in schemas["exec_command"]["properties"]
     assert "justification" not in schemas["write_stdin"]["properties"]
-    assert "justification" not in schemas["apply_patch"]["properties"]
+    assert "apply_patch" not in schemas
 
 
 @pytest.mark.anyio
@@ -373,7 +356,7 @@ async def test_command_justification_is_not_passed_to_native_executor(
     justification: str,
 ) -> None:
     coding = _coding_stub()
-    tool = next(item for item in coding_tools(coding) if item.name == tool_name)
+    tool = next(item for item in process_tools(coding) if item.name == tool_name)
     runtime = _client_runtime(permissions)
     expected_arguments = {"command": "echo ready"}
     if sandbox_permissions is not None:
@@ -469,7 +452,7 @@ async def test_full_access_justification_preserves_permission_argument_validatio
 ) -> None:
     coding = _coding_stub()
     tool = next(
-        item for item in coding_tools(coding, exec_permission_approvals_enabled=True)
+        item for item in process_tools(coding, exec_permission_approvals_enabled=True)
         if item.name == tool_name
     )
     result = await tool.handler(
@@ -491,7 +474,7 @@ async def test_full_access_justification_preserves_permission_argument_validatio
 @pytest.mark.anyio
 async def test_exec_command_tty_reaches_native_executor_after_policy() -> None:
     coding = _coding_stub()
-    tool = next(item for item in coding_tools(coding) if item.name == "exec_command")
+    tool = next(item for item in process_tools(coding) if item.name == "exec_command")
     runtime = _client_runtime(preset_permissions("full-access"))
 
     result = await tool.handler(

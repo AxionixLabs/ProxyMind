@@ -17,11 +17,7 @@ from agent.application.tools.context import (
     TURN_INTERRUPT_META_KEY,
     ToolHandlerContext,
 )
-from agent.application.tools.definitions import (
-    BuiltinTool,
-    ClientTool,
-    LocalToolDefinition,
-)
+from agent.application.tools.definitions import ClientTool
 from agent.application.tools.results import (
     LocalToolResult,
     LocalToolSource,
@@ -39,40 +35,27 @@ __all__ = (
 )
 
 
-def _definition_source(definition: LocalToolDefinition) -> LocalToolSource:
-    """返回工具定义对应的注册表来源。"""
-    if isinstance(definition, ClientTool):
-        return LocalToolSource.CLIENT
-    if isinstance(definition, BuiltinTool):
-        return LocalToolSource.BUILTIN
-    raise TypeError("local tool definition is required")
-
-
 class ToolRegistry:
     """注册并分发同一来源的本地工具，并适配 MCP 工具模型。"""
 
     def __init__(
         self,
-        tools: Iterable[LocalToolDefinition] | None = None,
+        tools: Iterable[ClientTool] | None = None,
     ) -> None:
-        self._tools: dict[str, LocalToolDefinition] = {}
-        self._source: LocalToolSource | None = None
+        self._tools: dict[str, ClientTool] = {}
         for tool in tools or ():
             self.register(tool)
 
-    def register(self, tool: LocalToolDefinition) -> None:
+    def register(self, tool: ClientTool) -> None:
         """注册一个本地工具，并拒绝来源混用或名称冲突。"""
-        source = _definition_source(tool)
-        if self._source is not None and self._source is not source:
-            raise ValueError("local tool registry cannot mix tool sources")
-
+        if not isinstance(tool, ClientTool):
+            raise TypeError("client tool definition is required")
         name = str(tool.name or "").strip()
         if not name:
-            raise ValueError(f"{source.value} tool name is required")
+            raise ValueError("client tool name is required")
         if name in self._tools:
-            raise ValueError(f"duplicate {source.value} tool: {name}")
+            raise ValueError(f"duplicate client tool: {name}")
 
-        self._source = source
         self._tools[name] = tool
 
     def has_tool(self, name: str) -> bool:
@@ -80,12 +63,9 @@ class ToolRegistry:
         return str(name or "").strip() in self._tools
 
     @staticmethod
-    def _to_mcp_tool(tool: LocalToolDefinition) -> mcp_types.Tool:
+    def _to_mcp_tool(tool: ClientTool) -> mcp_types.Tool:
         """在 MCP adapter 边界生成模型侧工具描述。"""
-        source = _definition_source(tool)
-        marker = "client_builtin" if source is LocalToolSource.CLIENT else "builtin"
-        meta = dict(tool.meta)
-        meta[marker] = True
+        meta = {**tool.meta, "client_builtin": True}
         return mcp_types.Tool.model_validate({
             "name": tool.name,
             "description": tool.description,
@@ -133,13 +113,12 @@ class ToolRegistry:
     ) -> mcp_types.CallToolResult:
         """创建调用级上下文并分发一个本地工具。"""
         tool = self._tools.get(str(name or "").strip())
-        source = self._source.value if self._source is not None else "local"
         if tool is None:
-            raise KeyError(f"unknown {source} tool: {name}")
+            raise KeyError(f"unknown client tool: {name}")
         if not isinstance(turn_context, TurnContext):
-            raise TypeError(f"{source} tool turn context is required")
+            raise TypeError("client tool turn context is required")
         if not isinstance(pref_config, Mapping):
-            raise TypeError(f"{source} tool preference config is required")
+            raise TypeError(f"client tool preference config is required")
 
         runtime_meta = dict(meta or {})
         nested_dispatch = runtime_meta.pop(NESTED_TOOL_DISPATCH_META_KEY, None)
@@ -167,8 +146,7 @@ class ToolRegistry:
         result = await tool.handler(dict(arguments or {}), context)
         if not isinstance(result, LocalToolResult):
             raise TypeError("local tool handler must return LocalToolResult")
-        expected_source = _definition_source(tool)
-        if result.tool != tool.name or result.source is not expected_source:
+        if result.tool != tool.name or result.source is not LocalToolSource.CLIENT:
             raise ValueError("local tool result identity does not match definition")
         return self._to_mcp_result(result)
 

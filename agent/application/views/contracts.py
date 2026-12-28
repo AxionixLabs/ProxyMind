@@ -10,7 +10,6 @@ from .approval import (
 from .hooks import HookRunView
 from .patch import PatchView
 from .plan import (
-    PlanStepsStartView,
     PlanUpdateView,
 )
 from .progress import ProgressView
@@ -40,7 +39,6 @@ PresentationView: typing.TypeAlias = (
     | NativeToolResultView
     | PatchView
     | PlanUpdateView
-    | PlanStepsStartView
     | FailureView
     | ContextCompactionView
     | LifecycleView

@@ -5,9 +5,6 @@ from main import (
     create_javascript_provider,
     create_workspace_coding,
 )
-from infrastructure.mcp.local_tool_registry import ToolRegistry
-from agent.application.tools.permissions import permission_tools
-from agent.stores.approvals.permissions import PermissionGrantStore
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.config.schema import (
     ConfigValidationError,
@@ -34,14 +31,19 @@ def test_feature_settings_use_normalized_defaults() -> None:
     assert FeatureSettings.from_config(config) == FeatureSettings()
 
 
-def test_default_registry_exposes_computer_and_javascript_lazily(tmp_path) -> None:
+@pytest.mark.parametrize("settings", [FeatureSettings(), FeatureSettings(
+    subagents=True, request_permissions_tool=True, exec_permission_approvals=True,
+)])
+def test_registry_exposes_only_host_extensions_and_javascript_dependencies(tmp_path, settings) -> None:
     desktop = Mock(spec=DesktopExecutionPort)
     tools = build_client_tool_registry(
         create_workspace_coding(root=tmp_path, application_layout=None),
         javascript=create_javascript_provider(workspace_root=tmp_path, application_layout=None),
-        desktop=desktop, image_reader=FileImageReader(tmp_path),
+        desktop=desktop, image_reader=FileImageReader(tmp_path), features=settings,
     ).list_tools().tools
-    assert {"computer", "js_repl", "js_repl_reset"}.issubset(tool.name for tool in tools)
+    assert {tool.name for tool in tools} == {
+        "computer", "js_repl", "js_repl_reset", "exec_command", "shell_command", "write_stdin", "view_image",
+    }
     desktop.execute.assert_not_called()
 
 
@@ -107,7 +109,7 @@ def test_js_repl_feature_removes_both_repl_tools(tmp_path) -> None:
 
     assert "js_repl" not in names
     assert "js_repl_reset" not in names
-    assert "shell_command" in names
+    assert not names
 
 
 def test_permission_features_control_tool_surface(tmp_path) -> None:
@@ -171,11 +173,6 @@ def test_permission_features_can_be_enabled_explicitly(tmp_path) -> None:
     assert "with_additional_permissions" in by_name["shell_command"].inputSchema[
         "properties"
     ]["sandbox_permissions"]["enum"]
-
-    builtin_tools = ToolRegistry(
-        permission_tools(None, PermissionGrantStore())
-    ).list_tools().tools
-    assert [tool.name for tool in builtin_tools] == ["request_permissions"]
 
 
 @pytest.mark.parametrize(("feature", "enabled"), [("js_repl", False), ("computer", False)])

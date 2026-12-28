@@ -21,7 +21,7 @@ import pytest
 from mcp import types as mcp_types
 
 from agent.application.approvals.models import ApprovalOutcome
-from agent.application.tools.coding import coding_tools
+from agent.application.tools.processes import process_tools
 from agent.application.tools.javascript import (
     _authorize_nested_tool,
     _js_repl_arguments,
@@ -1119,7 +1119,7 @@ async def test_js_repl_full_access_nested_command_accepts_justification(
             approval_coordinator=coordinator,
             execution_policy=manager,
         ),
-        *coding_tools(coding),
+        *process_tools(coding),
     ])
     session = CompositeToolSession(client_registry=registry)
     turn = TurnContext.create(
@@ -1202,7 +1202,7 @@ async def test_js_repl_nested_shell_uses_local_approval(tmp_path: Path) -> None:
             approval_coordinator=coordinator,
             execution_policy=exec_policy_manager,
         ),
-        *coding_tools(coding),
+        *process_tools(coding),
     ])
     session = CompositeToolSession(client_registry=registry)
     turn = TurnContext.create(
@@ -1363,7 +1363,7 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
             approval_coordinator=Approval(),
             execution_policy=exec_policy_manager,
         ),
-        *coding_tools(coding),
+        *process_tools(coding),
     ])
     session = CompositeToolSession(client_registry=registry)
     turn = TurnContext.create(
@@ -1516,7 +1516,7 @@ async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
     )
     registry = ToolRegistry([
         *javascript_tools(javascript),
-        *coding_tools(coding),
+        *process_tools(coding),
     ])
     session = CompositeToolSession(
         service_session=ServiceSession(),

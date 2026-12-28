@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import json
 import sqlite3
 import typing
 from dataclasses import (
@@ -14,7 +13,6 @@ from dataclasses import (
     field,
     replace,
 )
-from pathlib import Path
 
 from agent.adapters.protocol.activity_events import (
     TurnActivityProjector,
@@ -27,8 +25,15 @@ from agent.adapters.protocol.native_callbacks import (
     javascript_catalog,
 )
 from agent.adapters.protocol.native_config import NativeRuntime
-from agent.adapters.protocol.native_sessions import NativeSessions
+from agent.adapters.protocol.native_sessions import (
+    NativeSessions,
+    ThreadBinding,
+)
 from agent.adapters.protocol.turn_setup import prepare_stream_turn
+from agent.application.config.settings import (
+    AgentSettings,
+    FeatureSettings,
+)
 from agent.application.tools.execution import ToolExecutionAdapter
 from agent.application.tools.javascript import JS_REPL_TOOL_NAMES
 from agent.application.turns.compact_result import CompactEvent
@@ -82,10 +87,17 @@ from agent.protocol.context_usage import (
     SessionTokenUsageRecord,
 )
 from agent.protocol.commands import SteerTurnInput
+from agent.protocol import ReviewIntent
 from agent.protocol.json_value import (
     ThawedJsonValue,
     freeze_json,
     thaw_object,
+)
+from protocol.schema.review import (
+    ReviewBaseBranchTarget,
+    ReviewCommitTarget,
+    ReviewCustomTarget,
+    parse_review_target,
 )
 from protocol.schema.stream_events import (
     ContextCompactionEvent,
@@ -94,10 +106,7 @@ from protocol.schema.stream_events import (
 )
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import (
-        AsyncAgentRuntimeClient,
-        ReceiptStore,
-    )
+    from agent_runtime import AsyncAgentRuntimeClient
     from agent_runtime.generated.v2_all import (
         ContextCompactionThreadItem,
         ThreadItem,
@@ -105,41 +114,16 @@ if typing.TYPE_CHECKING:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class ThreadBinding:
-    """在同一宿主状态目录持久关联工作区、会话和内核线程。"""
-
-    home: Path
-    cwd: str
-    cid: str
-    sid: str
-
-    def resolve(self, candidate: str | None = None) -> str | None:
-        """首次绑定采用唯一约束，竞争失败的调用不能向另一线程提交。"""
-        with contextlib.closing(sqlite3.connect(self.home / "threads.sqlite3")) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS threads (cwd TEXT, cid TEXT, sid TEXT, tid TEXT NOT NULL, PRIMARY KEY(cwd,cid,sid))")
-            key = (self.cwd, self.cid, self.sid)
-            if candidate:
-                db.execute("INSERT INTO threads VALUES (?,?,?,?)", (*key, candidate))
-            row = db.execute("SELECT tid FROM threads WHERE cwd=? AND cid=? AND sid=?", key).fetchone()
-            return str(row[0]) if row else None
-
-
-def _skill_context(skills: ThawedJsonValue) -> tuple[str, ...]:
-    """只传递本轮允许使用的技能清单，正文按需在工作区读取。"""
-    if not isinstance(skills, list):
-        return ()
-    catalog = []
-    for item in skills:
-        if not isinstance(item, dict):
-            continue
-        if not all(isinstance(item.get(key), str) and item[key].strip() for key in ("name", "path")):
-            continue
-        catalog.append({key: item[key] for key in ("name", "path", "description", "scope") if isinstance(item.get(key), str)})
-    if not catalog:
-        return ()
-    return ("以下为宿主提供的技能索引。按任务需要读取对应的技能文件，描述仅作检索使用。\n"
-            + json.dumps(catalog, ensure_ascii=False),)
+def _review_target(request: ReviewIntent) -> Payload:
+    """把审查意图转换为内核的目标类型，优先使用冻结的分支基线。"""
+    target = parse_review_target(request.to_dict()["target"])
+    if isinstance(target, ReviewBaseBranchTarget):
+        return {"type": "baseBranch", "branch": target.merge_base_sha or target.branch}
+    if isinstance(target, ReviewCommitTarget):
+        return {"type": "commit", "sha": target.sha, "title": target.title}
+    if isinstance(target, ReviewCustomTarget):
+        return {"type": "custom", "instructions": target.instructions}
+    return {"type": "uncommittedChanges"}
 
 
 def _inputs(execution: TurnExecution) -> list[Payload]:
@@ -188,6 +172,7 @@ class NativeOutput:
     tool_results: set[str] = field(default_factory=set)
     last_plan: PlanUpdateView | None = None
     proposed_plans: set[str] = field(default_factory=set)
+    review_summary: tuple[str, str] | None = None
 
     async def project_plan(self, data: Payload, *, item_id: str | None = None) -> None:
         """保留步骤状态变化与完整计划正文，合并重复通知和终态重放。"""
@@ -212,13 +197,19 @@ class NativeOutput:
             CommandExecutionThreadItem,
             ContextCompactionThreadItem,
             DynamicToolCallThreadItem,
+            ExitedReviewModeThreadItem,
             FileChangeThreadItem,
             InputTextDynamicToolCallOutputContentItem,
             McpToolCallThreadItem,
             PlanThreadItem,
+            SubAgentActivityThreadItem,
         )
 
         item = event.root
+        if isinstance(item, ExitedReviewModeThreadItem):
+            if completed and item.review:
+                self.review_summary = (item.id, item.review)
+            return
         if isinstance(item, PlanThreadItem):
             if completed and item.text.strip():
                 await self.project_plan({"explanation": item.text, "plan": [], "item_id": item.id}, item_id=item.id)
@@ -250,6 +241,18 @@ class NativeOutput:
             duration = item.duration_ms
             text = item.aggregated_output or ""
             data = {"output": text, "exit_code": item.exit_code}
+        elif isinstance(item, SubAgentActivityThreadItem):
+            name, agent_status = {
+                "started": ("spawn_agent", "running"),
+                "interacted": ("agent_interaction", "interacted"),
+                "interrupted": ("interrupt_agent", "interrupted"),
+                "completed": ("agent_completed", "completed"),
+            }[item.kind.value]
+            arguments = {"targets": [item.agent_thread_id], "task_name": item.agent_path}
+            if item.model:
+                arguments["model"] = item.model
+            data = {"agents": {item.agent_thread_id: {"status": agent_status, "path": item.agent_path}}}
+            text = f"{item.agent_path} · {agent_status}"
         elif isinstance(item, CollabAgentToolCallThreadItem):
             name = "wait_agent" if item.tool.name == "wait" else item.tool.name
             arguments = {"targets": list(item.receiver_thread_ids)}
@@ -305,13 +308,14 @@ class NativeOutput:
         if not completed:
             return
         self.tool_results.add(item.id)
-        ok = item.status.value == "completed"
+        status = "completed" if isinstance(item, SubAgentActivityThreadItem) else item.status.value
+        ok = status == "completed"
         if isinstance(item, DynamicToolCallThreadItem) and item.success is False:
             ok = False
         if isinstance(item, CommandExecutionThreadItem) and item.exit_code not in (None, 0):
             ok = False
         payload.update({
-            "ok": ok, "status": item.status.value, "duration_ms": duration,
+            "ok": ok, "status": status, "duration_ms": duration,
             "result": {"ok": ok, "text": text, "data": data, "attachments": []},
         })
         self.transcript.append("tool.completed" if ok else "tool.failed", actor="tool", payload=payload)
@@ -322,7 +326,7 @@ class NativeOutput:
         else:
             view = build_generic_tool_result_view(
                 name, text, ok=ok, call_id=item.id, arguments=arguments,
-                status="declined" if item.status.value == "declined" else None,
+                status="declined" if status == "declined" else None,
             )
         await self.output.presentation.emit(view)
         await self.activity.tool_completed_and_wait(item.id, "builtin", name=name)
@@ -350,9 +354,11 @@ class NativeOutput:
             CollabAgentToolCallThreadItem,
             CommandExecutionThreadItem,
             DynamicToolCallThreadItem,
+            ExitedReviewModeThreadItem,
             FileChangeThreadItem,
             McpToolCallThreadItem,
             PlanThreadItem,
+            SubAgentActivityThreadItem,
         )
 
         if turn is None or turn.status.value == "inProgress":
@@ -360,13 +366,17 @@ class NativeOutput:
         for item in turn.items:
             if isinstance(item.root, AgentMessageThreadItem):
                 await self.finish_item(item.root.id, item.root.text)
-            elif isinstance(item.root, PlanThreadItem):
+            elif isinstance(item.root, (PlanThreadItem, SubAgentActivityThreadItem, ExitedReviewModeThreadItem)):
                 await self.project_item(item, completed=True)
             elif isinstance(item.root, (
                 CollabAgentToolCallThreadItem, CommandExecutionThreadItem, DynamicToolCallThreadItem,
                 FileChangeThreadItem, McpToolCallThreadItem,
             )) and item.root.status.value != "inProgress":
                 await self.project_item(item, completed=True)
+        if self.review_summary is not None:
+            review_id, text = self.review_summary
+            if text not in self.segments.values() and text != "\n".join(self.segments.values()):
+                await self.finish_item(review_id, text)
         return RunResult(
             status="completed" if turn.status.value == "completed" else "interrupted" if turn.status.value == "interrupted" else "failed",
             assistant_text="\n".join(self.segments.values()), usage=self.usage,
@@ -422,30 +432,22 @@ class NativeKernel:
     runtime: NativeRuntime
     history: ConversationHistoryPort
     elicitation: McpElicitationHandler | None = None
-    review: bool = False
+    review_request: ReviewIntent | None = None
+    features: FeatureSettings = FeatureSettings()
+    agents: AgentSettings = AgentSettings()
     sessions: NativeSessions | None = None
-    child_output: OutputSessionFactory | None = None
     tool_execution: ToolExecutionAdapter | None = None
     effect_journal: EffectJournalFactory | None = None
 
-    async def __call__(
-        self, session: McpSessionPort, pref_config: Payload, tools: list[Payload], *,
-        turn_execution: TurnExecution,
-        skills: list[dict[str, str]], on_turn_input_event: TurnInputEventHandler | None = None,
-    ) -> RunResult:
-        """在子会话的独立输出表面执行同一个本地内核。"""
-        if self.child_output is None or turn_execution.context.agent.depth == 0:
-            raise ValueError("子轮次需要独立输出会话")
-        return await self.run(
-            turn_execution, pref_config, session, tools, {"skills": [dict(skill) for skill in skills]},
-            self.child_output, child_input=on_turn_input_event,
-        )
+    @property
+    def review(self) -> bool:
+        """审查轮次仅使用内核的只读审查入口。"""
+        return self.review_request is not None
 
     async def run(
         self, execution: TurnExecution, preferences: Payload, session: McpSessionPort | None,
         tools: list[Payload], options: typing.Mapping[str, ThawedJsonValue],
         factory: OutputSessionFactory | None,
-        *, child_input: TurnInputEventHandler | None = None,
     ) -> RunResult:
         """沿用当前轮次的输出、转录和取消生命周期。"""
         prepared = prepare_stream_turn(execution, options, session_factory=factory)
@@ -467,7 +469,7 @@ class NativeKernel:
                 workdir=ctx.cwd, permissions=ctx.permissions, turn_id=ctx.turn_id,
             ))
             record_turn_started(transcript, execution)
-            sink.input_event = child_input or prepared.callbacks.input_event
+            sink.input_event = prepared.callbacks.input_event
             try:
                 decision = await hooks.begin(execution.message)
                 if decision.message != execution.message:
@@ -492,10 +494,7 @@ class NativeKernel:
                         tool_call_coordinator=coordinator, tool_execution=self.tool_execution,
                         activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),
                     )
-                skills = _skill_context(prepared.skills)
-                result = await self._execute(
-                    replace(execution, additional_context=(*execution.additional_context, *skills)), callbacks, sink,
-                )
+                result = await self._execute(execution, callbacks, sink)
                 count = turn_continuation_count(execution)
                 stop = await hooks.stop(
                     outcome=result.status, error=result.error, usage=result.usage,
@@ -558,7 +557,10 @@ class NativeKernel:
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         binding = ThreadBinding(self.runtime.home, ctx.cwd, ctx.cid, ctx.sid)
         with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as receipts:
-            config = self.runtime.configure(ctx.cwd, host.preferences, receipts)
+            config = self.runtime.configure(
+                ctx.cwd, host.preferences, receipts,
+                features=FeatureSettings() if self.review else self.features, agents=self.agents,
+            )
             params: Payload = {
                 "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
                 "approvalPolicy": ctx.permissions.approval_policy,
@@ -571,6 +573,7 @@ class NativeKernel:
             try:
                 async with AsyncAgentRuntimeClient(config, approval_handler=host.answer) as client:
                     await client.initialize()
+                    params["config"] = await self.runtime.skills_config(client, ctx.cwd)
                     if tid:
                         await client.thread_resume(tid, params)
                         await client.replace_tools(tid, specs)
@@ -586,45 +589,43 @@ class NativeKernel:
                         if messages:
                             await client.import_history(tid, messages)
                         binding.resolve(tid)
-                    return await self._submit(client, tid, receipts, execution, sink)
+                    return await self._submit(client, tid, execution, sink)
             except (AgentRuntimeError, OSError, TimeoutError) as exc:
                 if tid and receipts.turn(tid, ctx.turn_id):
                     return RunResult(status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}")
                 return RunResult(status="failed", error=str(exc))
 
     async def _submit(
-        self, client: AsyncAgentRuntimeClient, tid: str, receipts: ReceiptStore,
+        self, client: AsyncAgentRuntimeClient, tid: str,
         execution: TurnExecution, sink: NativeOutput,
     ) -> RunResult:
         """在发送前原子占用幂等键，重复请求只读历史，不重放副作用。"""
         key = execution.context.turn_id
-        token = ("turn", tid, key)
-        inputs = _inputs(execution)
-        previous = receipts.claim(token, {"threadId": tid, "input": inputs})
         ctx = execution.context
         state = ctx.session_state
         sink.submission_result = RunResult(status="reconciliation_required", error="内核执行结果待确认")
         if state is not None:
             state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=False)
         try:
-            if previous is not None:
+            if self.review_request is not None:
+                submission = await client.review_once(tid, key, _review_target(self.review_request))
+            else:
+                submission = await client.submit_once(tid, key, _inputs(execution))
+            if not submission.submitted or submission.turn_id is None:
                 sink.submission_result = await sink.finish(await client.reconcile_turn(tid, key))
             else:
-                sink.submission_result = await self._start(client, tid, receipts, execution, sink, inputs)
+                sink.submission_result = await self._stream_turn(client, tid, submission.turn_id, execution, sink)
             return sink.submission_result
         finally:
             if state is not None and sink.submission_result is not None and sink.submission_result.status in {"completed", "failed", "interrupted"}:
                 state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=True)
 
-    async def _start(
-        self, client: AsyncAgentRuntimeClient, tid: str, receipts: ReceiptStore,
-        execution: TurnExecution, sink: NativeOutput, inputs: list[Payload],
+    async def _stream_turn(
+        self, client: AsyncAgentRuntimeClient, tid: str, turn_id: str,
+        execution: TurnExecution, sink: NativeOutput,
     ) -> RunResult:
-        """启动首次提交，绑定活动轮次控制并在取消时核验内核结果。"""
+        """绑定活动轮次控制并在取消时核验内核结果。"""
         key = execution.context.turn_id
-        started = await client.turn_start(tid, inputs)
-        turn_id = started.turn.id
-        receipts.record(("turn", tid, key), "accepted", turn_id, {"turnId": turn_id})
         from agent_runtime import AgentRuntimeError
 
         accepted: dict[str, bool | None] = {}
@@ -650,8 +651,10 @@ class NativeKernel:
             return True
 
         scope = (execution.context.cid, execution.context.sid, key)
+        active = (tid, client)
         if self.sessions is not None and not self.review:
             self.sessions.controls[scope] = steer
+            self.sessions.active_threads[scope[1]] = active
         try:
             if sink.input_event is not None:
                 sink.input_event(MarkerEvent(type="turn.started", cid=scope[0], sid=scope[1], turn_id=key))
@@ -665,6 +668,8 @@ class NativeKernel:
         finally:
             if self.sessions is not None and self.sessions.controls.get(scope) is steer:
                 del self.sessions.controls[scope]
+                if self.sessions.active_threads.get(scope[1]) is active:
+                    del self.sessions.active_threads[scope[1]]
 
 
 @dataclass(frozen=True, slots=True)

@@ -33,10 +33,8 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "application/approvals/presentation.py",
         "application/approvals/presenter.py",
         "application/approvals/summary.py",
-        "application/agents/fork_context.py",
-        "application/agents/messages.py",
-        "application/agents/thread.py",
         "application/agents/views.py",
+        "adapters/protocol/native_agents.py",
         "application/config/session_identity.py",
         "application/config/settings.py",
         "application/hooks/catalog.py",
@@ -56,13 +54,8 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "application/tools/execution_results.py",
         "application/tools/execution.py",
         "application/tools/media.py",
-        "application/tools/patching.py",
         "application/tools/processes.py",
-        "application/tools/permissions.py",
-        "application/tools/planning.py",
-        "application/tools/plan_update.py",
         "application/tools/results.py",
-        "application/tools/subagents.py",
         "application/turns/commands.py",
         "application/turns/compact_result.py",
         "application/turns/context.py",
@@ -95,13 +88,7 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "ports/process_tools.py",
         "ports/process_lifecycle.py",
         "ports/process_resources.py",
-        "harness/agents/control.py",
-        "harness/agents/delivery.py",
-        "harness/agents/registry.py",
-        "harness/agents/runtime.py",
         "harness/execution/actor.py",
-        "harness/execution/subagent_runner.py",
-        "harness/execution/subagent_submission.py",
         "harness/hooks/tool_lifecycle.py",
         "harness/hooks/compaction.py",
         "harness/hooks/presentation.py",
@@ -111,15 +98,12 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "harness/process_resources.py",
         "harness/tools/__init__.py",
         "harness/tools/client_calls.py",
-        "harness/tools/plan_calls.py",
-        "harness/tools/plan_execution.py",
         "harness/subscription/owner.py",
         "harness/sessions/conversation.py",
         "harness/sessions/loop.py",
         "harness/sessions/owner.py",
         "harness/sessions/root.py",
         "stores/agents/graph.py",
-        "stores/agents/mailbox.py",
         "stores/approvals/ledger.py",
         "stores/approvals/permissions.py",
         "stores/effects/journal.py",
@@ -128,9 +112,6 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "stores/runs/records.py",
         "stores/runs/schema.py",
         "stores/runs/store.py",
-        "adapters/agents/execution.py",
-        "adapters/agents/fork_context.py",
-        "adapters/agents/messages.py",
         "adapters/protocol/native.py",
         "adapters/protocol/native_callbacks.py",
         "adapters/protocol/native_sessions.py",
@@ -206,25 +187,6 @@ def test_transcript_shared_values_are_owned_by_domain() -> None:
         "TranscriptWriter",
         "ConversationTranscriptStore",
     }
-
-
-def test_subagent_fork_context_adapter_uses_explicit_transcript_reader() -> None:
-    """确保 fork 上下文 adapter 不实例化具体文件存储。"""
-    target_path = PROJECT_ROOT / "agent" / "adapters" / "agents" / "fork_context.py"
-    legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "subagents" / "context.py"
-    assert target_path.is_file(), "fork context adapter is missing"
-    assert not legacy_path.exists(), "legacy fork context adapter remains"
-
-    violations = _forbidden_imports(
-        "agent/adapters/agents",
-        {"infrastructure", LEGACY_APP, LEGACY_CORE, "engine", "server"},
-    )
-    assert not violations, "fork adapter owns a concrete transcript store:\n" + (
-        "\n".join(violations)
-    )
-
-    source = target_path.read_text(encoding="utf-8-sig")
-    assert "transcript_entries_for" in source
 
 
 def test_session_history_store_is_owned_by_stores() -> None:

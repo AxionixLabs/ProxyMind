@@ -606,9 +606,8 @@ async def test_model_turn_keeps_external_tool_snapshot_from_session_start(
         service_session,
         external_group,
         client_registry,
-        builtin_registry,
     ):
-        _ = (service_session, client_registry, builtin_registry)
+        _ = (service_session, client_registry)
         captured_groups.append(external_group)
         build_started.set()
         await release_build.wait()
@@ -621,7 +620,6 @@ async def test_model_turn_keeps_external_tool_snapshot_from_session_start(
 
     runtime = CompositeToolRuntime(ToolRuntimeSources(
         client_registry=lambda: host.client_tools,
-        builtin_registry=lambda: None,
         external_tools=lambda _server: nullcontext(initial_runtime.group),
         service_linked=host.is_service_mcp_linked,
     ))

@@ -7,10 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from prompt_toolkit.utils import get_cwidth
 
-from infrastructure.persistence.transcripts import TranscriptWriter
-from agent.application.turns.context import AgentContext
 from agent.application.agents.views import AgentSnapshot
-from agent.application.agents.thread import AgentThreadContext
 from frontends.tui.core.models import (
     FragmentBlock,
     MenuDescriptionLayout,
@@ -23,8 +20,6 @@ from frontends.tui.features.agents import (
     agent_snapshot_block,
     manage_agents,
 )
-from agent.domain.policies import preset_permissions
-from protocol.schema.identifiers import new_cid, new_sid
 
 
 def _snapshot(
@@ -33,42 +28,13 @@ def _snapshot(
     agent_id="agent_review",
     agent_type="review",
     turn_count=1,
-    queued_count=0,
-    result=None,
-    error="",
     parent_agent_id=None,
-    transcript_path="",
+    activity=(),
 ):
-    cid = new_cid()
-    root = AgentContext.root("sid_root")
-    parent = (
-        root.child("parent", "parent", agent_id=parent_agent_id)
-        if parent_agent_id
-        else root
-    )
-    thread = AgentThreadContext(
-        agent=parent.child(
-            agent_type,
-            agent_type.replace("-", "_") or "child",
-            agent_id=agent_id,
-        ),
-        cid=cid,
-        sid=new_sid(cid),
-        source="subagent",
-        cwd="D:/workspace",
-        permissions=preset_permissions("auto"),
-        pref_config={},
-        spawn_turn_id="turn_root",
-        transcript_path=transcript_path,
-    )
+    prefix = "/root/parent" if parent_agent_id else "/root"
     return AgentSnapshot(
-        thread=thread,
-        status=status,
-        submission_id="submission",
-        turn_count=turn_count,
-        queued_count=queued_count,
-        result=result,
-        error=error,
+        agent_id, prefix + "/" + agent_type.replace("-", "_"), status, parent_agent_id,
+        turn_count=turn_count, interruptible=status == "running", activity=activity,
     )
 
 
@@ -89,9 +55,9 @@ async def _wait_for_calls(mock: AsyncMock) -> None:
     raise AssertionError("background menu action did not run")
 
 
-def test_agent_list_menu_displays_status_and_queue_counts() -> None:
+def test_agent_list_menu_displays_kernel_status() -> None:
     snapshots = (
-        _snapshot("running", queued_count=2),
+        _snapshot("running"),
         _snapshot(
             "completed",
             agent_id="agent_test",
@@ -124,7 +90,7 @@ def test_agent_list_menu_displays_status_and_queue_counts() -> None:
 
 
 def test_failed_agent_uses_existing_list_dot_and_square_in_bare_details() -> None:
-    failed = _snapshot("failed", error="boom")
+    failed = _snapshot("failed")
 
     listing = agent_list_menu((failed,), root_session_id="sid_root")
     detail = agent_detail_menu(failed)
@@ -138,7 +104,7 @@ def test_failed_agent_uses_existing_list_dot_and_square_in_bare_details() -> Non
     assert "".join(text for _style, text in snapshot.fragments) == (
         "/agent\n\n"
         "Sub-agents\n\n"
-        "  • /root/review · failed · turns=1 queued=0"
+        "  • /root/review · failed · turns=1"
     )
 
 
@@ -174,26 +140,24 @@ def test_agent_detail_menu_exposes_state_specific_actions() -> None:
         "Show",
         "Back",
         "Interrupt",
-        "Close",
     ]
     assert [option.label for option in closed.options] == [
         "Show",
         "Back",
-        "Resume",
     ]
     assert running.body == ()
     assert closed.body == ()
 
 
 @pytest.mark.anyio
-async def test_manage_agents_closes_selected_thread_and_returns_to_input() -> None:
+async def test_manage_agents_interrupts_selected_thread_and_returns_to_input() -> None:
     running = _snapshot("running")
     closed = _snapshot("closed")
     runtime = TuiRuntime()
     views = []
     subagents = SimpleNamespace(
         snapshots=AsyncMock(return_value=(running,)),
-        close=AsyncMock(return_value=running),
+        interrupt=AsyncMock(return_value=None),
         get=AsyncMock(return_value=closed),
     )
     host = SimpleNamespace(
@@ -208,17 +172,17 @@ async def test_manage_agents_closes_selected_thread_and_returns_to_input() -> No
     await _wait_for_menu(runtime, "Sub-agents")
     runtime.screen.menu._choose_index(1)
     await _wait_for_menu(runtime, "Agent actions")
-    close_index = next(
+    interrupt_index = next(
         index
         for index, option in enumerate(
             runtime.screen.menu.state.request.options
         )
-        if option.label == "Close"
+        if option.label == "Interrupt"
     )
-    runtime.screen.menu._choose_index(close_index)
-    await _wait_for_calls(subagents.close)
+    runtime.screen.menu._choose_index(interrupt_index)
+    await _wait_for_calls(subagents.interrupt)
 
-    subagents.close.assert_awaited_once_with("sid_root", running.agent_id)
+    subagents.interrupt.assert_awaited_once_with("sid_root", running.agent_id)
     subagents.get.assert_not_awaited()
     assert views == []
     await asyncio.wait_for(task, timeout=1.0)
@@ -251,7 +215,7 @@ async def test_manage_agents_back_returns_to_agent_list() -> None:
 @pytest.mark.anyio
 async def test_manage_agents_show_appends_only_the_refreshed_snapshot() -> None:
     listed = _snapshot("running", turn_count=1)
-    current = _snapshot("running", turn_count=2, queued_count=1)
+    current = _snapshot("running", turn_count=2)
     runtime = TuiRuntime()
 
     subagents = SimpleNamespace(
@@ -274,7 +238,7 @@ async def test_manage_agents_show_appends_only_the_refreshed_snapshot() -> None:
     text = "".join(
         text for _style, text in runtime.document.fragments(width=80)
     )
-    assert "running · turns=2 queued=1" in "".join(
+    assert "running · turns=2" in "".join(
         text for _style, text in runtime.document.fragments(width=80)
     )
 
@@ -306,40 +270,11 @@ async def test_manage_agents_without_root_session_has_no_side_effects() -> None:
     await task
 
 
-def test_agent_snapshot_block_shows_recent_shell_activity(tmp_path) -> None:
-    path = tmp_path / "agent.jsonl"
-    running = _snapshot("running", transcript_path=str(path))
-    writer = TranscriptWriter(
-        path,
-        session_id=running.thread.sid,
-        turn_id="turn_child",
-    )
-    writer.open()
-    writer.append(
-        "tool.started",
-        actor="tool",
-        payload={
-            "call_id": "call_1",
-            "name": "shell_command",
-            "arguments": {"command": "rg -n auth src"},
-        },
-    )
-    writer.append(
-        "tool.started",
-        actor="tool",
-        payload={
-            "call_id": "call_2",
-            "name": "shell_command",
-            "arguments": {
-                "command": (
-                    "rg --files -g '!venv/**' -g '!.git/**' "
-                    "| Select-Object -First 200"
-                ),
-            },
-        },
-    )
-    writer.close()
-
+def test_agent_snapshot_block_shows_recent_shell_activity() -> None:
+    running = _snapshot("running", activity=(
+        "$ rg -n auth src",
+        "$ rg --files -g '!venv/**' -g '!.git/**' | Select-Object -First 200",
+    ))
     block = agent_snapshot_block(running)
 
     text = "".join(
@@ -348,7 +283,7 @@ def test_agent_snapshot_block_shows_recent_shell_activity(tmp_path) -> None:
     assert text.startswith(
         "/agent\n\n"
         "Sub-agents\n\n"
-        "  • /root/review · running · turns=1 queued=0\n"
+        "  • /root/review · running · turns=1\n"
         "    ↳ $ rg -n auth src"
     )
     assert "      $ rg --files -g '!venv/**' -g '!.git/**' | Select-Object -First 200" in text
@@ -378,14 +313,14 @@ def test_agent_snapshot_block_is_visible_while_assistant_is_streaming() -> None:
     )
     assert text.startswith(
         "streaming\n\n/agent\n\nSub-agents\n\n"
-        "  • /root/review · running · turns=1 queued=0"
+        "  • /root/review · running · turns=1"
     )
     assert len(runtime.document.blocks) == 0
 
 
 def test_agent_snapshot_block_clips_rows_to_terminal_width() -> None:
     block = agent_snapshot_block(
-        _snapshot("completed", transcript_path=""),
+        _snapshot("completed"),
         terminal_width=24,
     )
 

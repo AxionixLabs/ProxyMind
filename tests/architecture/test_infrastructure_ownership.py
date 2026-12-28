@@ -828,7 +828,7 @@ def test_tool_runtime_is_composed_at_process_root() -> None:
     assert "def create_tool_runtime(" in composition
     assert "create_tool_runtime=create_tool_runtime" in composition
     assert "create_client_tool_registry=build_client_tool_registry" in composition
-    assert "create_builtin_tool_registry=build_builtin_tool_registry" in composition
+    assert "create_builtin_tool_registry" not in composition
     assert "ToolRuntimeSources(" in resources
     assert "ToolRuntimeSources(" not in host
     assert "CompositeToolRuntime" not in host

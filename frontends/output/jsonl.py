@@ -16,7 +16,6 @@ from agent.application.views import (
     LifecycleView,
     NativeToolResultView,
     PatchView,
-    PlanStepsStartView,
     PlanUpdateView,
     ProgressView,
     RunCompletedView,
@@ -628,15 +627,6 @@ class JsonPresentationSink(PresentationSink):
             return None
 
         if isinstance(view, HookRunView):
-            return None
-
-        if isinstance(view, PlanStepsStartView):
-            self._item_completed("", {
-                "type": "todo_list",
-                "step_count": view.step_count,
-                "tools": list(view.tools),
-                "status": "in_progress",
-            })
             return None
 
         if isinstance(view, PlanUpdateView):

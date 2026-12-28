@@ -69,6 +69,8 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     conversation = SimpleNamespace(transcript_factory=Mock(), history=Mock())
     controller = SimpleNamespace(
         local_sessions=Mock(),
+        features=application_composition.FeatureSettings(),
+        agent_settings=application_composition.AgentSettings(),
         runtime_services=SimpleNamespace(tool_execution=Mock(), create_effect_journal=Mock()),
         elicitation=None,
         conversation=conversation,

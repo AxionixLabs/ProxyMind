@@ -13,7 +13,6 @@ from agent.application.views import (
     LifecycleView,
     NativeToolResultView,
     PatchView,
-    PlanStepsStartView,
     PlanUpdateView,
     ProgressView,
     RunCompletedView,
@@ -46,7 +45,6 @@ from .patch import (
     render_patch_view,
 )
 from .plan import (
-    render_plan_steps_start_view,
     render_plan_update_view
 )
 from .progress import render_progress_view
@@ -203,12 +201,6 @@ def _render_presentation_view(
         ),)
     if isinstance(view, PlanUpdateView):
         return (render_plan_update_view(
-            view,
-            terminal_width=terminal_width,
-            measure_width=measure_width,
-        ),)
-    if isinstance(view, PlanStepsStartView):
-        return (render_plan_steps_start_view(
             view,
             terminal_width=terminal_width,
             measure_width=measure_width,

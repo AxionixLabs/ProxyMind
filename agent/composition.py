@@ -6,13 +6,10 @@ import typing
 from pathlib import Path
 
 from agent.application.services import (
-    BuiltinToolRegistryBuilder,
     ClientToolRegistryBuilder,
     RuntimeServices,
-    SkillsWorkspaceProvider,
     SubscriptionRuntimeBuilder,
 )
-from agent.application.services import SkillsConfigReader
 from agent.application.tools.execution import ToolExecutionAdapter
 from agent.application.turns.commands import TurnApplication
 from agent.capabilities import (
@@ -22,7 +19,6 @@ from agent.capabilities import (
 from agent.harness.sessions.owner import SessionRuntimeOwner
 from agent.ports import (
     InteractiveProcessCapability,
-    SkillsProvider,
     TurnExecutorResult,
 )
 from agent.ports import EnvironmentSnapshotCapability
@@ -37,14 +33,8 @@ from agent.stores import (
     LocalEffectJournal,
     SQLiteRunStore,
 )
-from observability import observe_exception
 
 ResultValue = typing.TypeVar("ResultValue", bound=TurnExecutorResult)
-SkillsPayloadBuilder: typing.TypeAlias = typing.Callable[
-    [dict[str, typing.Any], Path],
-    list[dict[str, str]],
-]
-
 
 def open_turn_application(
     db_path: str | Path,
@@ -71,50 +61,19 @@ def open_process_capability() -> LocalProcessCapability:
     return LocalProcessCapability()
 
 
-def open_skills_provider(
-    config_reader: SkillsConfigReader,
-    workspace: SkillsWorkspaceProvider,
-    *,
-    payload_builder: SkillsPayloadBuilder,
-) -> SkillsProvider:
-    """在组合根绑定配置读取器并返回稳定的 skills 快照提供器。"""
-    if not callable(config_reader):
-        raise TypeError("skills config reader must be callable")
-    if not callable(payload_builder):
-        raise TypeError("skills payload builder must be callable")
-
-    def provide() -> list[dict[str, str]]:
-        """读取当前配置并转换为模型可见的 skills 描述。"""
-        try:
-            return payload_builder(config_reader(), workspace())
-        except (OSError, TypeError, ValueError) as error:
-            observe_exception(
-                "subagent.skills.resolve_failed",
-                error,
-                level="WARNING",
-            )
-            return []
-
-    return provide
-
-
 def create_runtime_services(
     *,
     effect_journal_path: str | Path,
     create_hook_registry: HookRegistryFactory,
     create_client_tool_registry: ClientToolRegistryBuilder,
-    create_builtin_tool_registry: BuiltinToolRegistryBuilder,
     create_tool_runtime: ToolRuntimeBuilder,
     tool_execution: ToolExecutionAdapter,
     create_mcp_runtime: McpRuntimeBuilder | None = None,
     create_subscription_runtime: SubscriptionRuntimeBuilder | None = None,
-    skills_payload_builder: SkillsPayloadBuilder,
     create_workspace_runtime: WorkspaceRuntimeFactory | None = None,
     interactive_process_capability: InteractiveProcessCapability | None = None,
 ) -> RuntimeServices:
     """创建供单个进程入口共享的 Agent Harness 依赖。"""
-    if not callable(skills_payload_builder):
-        raise TypeError("skills payload builder must be callable")
     return RuntimeServices(
         environment_capability=open_environment_capability(),
         create_turn_application=open_turn_application,
@@ -125,20 +84,12 @@ def create_runtime_services(
         tool_execution=tool_execution,
         create_hook_registry=create_hook_registry,
         create_client_tool_registry=create_client_tool_registry,
-        create_builtin_tool_registry=create_builtin_tool_registry,
         create_tool_runtime=create_tool_runtime,
         create_mcp_runtime=create_mcp_runtime,
         create_subscription_runtime=create_subscription_runtime,
         create_workspace_runtime=create_workspace_runtime,
         process_capability=open_process_capability(),
         interactive_process_capability=interactive_process_capability,
-        create_skills_provider=(
-            lambda reader, workspace: open_skills_provider(
-                reader,
-                workspace,
-                payload_builder=skills_payload_builder,
-            )
-        ),
     )
 
 

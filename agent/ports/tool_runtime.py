@@ -137,7 +137,6 @@ class ToolRuntimeSources:
     """
 
     client_registry: Callable[[], ToolRegistryPort]
-    builtin_registry: Callable[[], ToolRegistryPort | None]
     external_tools: ExternalToolScope
     service_linked: Callable[[], bool]
 
@@ -145,7 +144,6 @@ class ToolRuntimeSources:
         """在组合边界拒绝缺失或不可调用的 provider。"""
         providers = (
             self.client_registry,
-            self.builtin_registry,
             self.external_tools,
             self.service_linked,
         )

@@ -2,7 +2,6 @@
 
 import pytest
 
-from agent.application.tools.coding import coding_tools
 from main import create_workspace_coding
 from agent.domain.patches.parsing import PatchParser
 
@@ -16,11 +15,12 @@ def test_strict_patch_create_remains_supported(tmp_path) -> None:
         "*** End Patch\n"
     )
 
-    result = coding.apply_patch(patch=patch)
+    result = coding.preview_patch(patch=patch)
 
     assert result["ok"]
-    assert (tmp_path / "strict.txt").read_text(encoding="utf-8") == "strict\n"
-    assert result["data"]["created_files"][0]["path"] == "strict.txt"
+    assert not (tmp_path / "strict.txt").exists()
+    assert result["data"]["delta"]["changes"][0]["new_content"] == "strict\n"
+    assert result["data"]["files"][0]["path"] == "strict.txt"
 
 
 def test_preview_patch_returns_exact_delta_without_writing(tmp_path) -> None:
@@ -82,11 +82,13 @@ def test_strict_patch_modify_and_delete_remain_supported(tmp_path) -> None:
         "*** End Patch\n"
     )
 
-    result = coding.apply_patch(patch=patch)
+    result = coding.preview_patch(patch=patch)
 
     assert result["ok"]
-    assert (tmp_path / "keep.txt").read_text(encoding="utf-8") == "new\n"
-    assert not (tmp_path / "gone.txt").exists()
+    assert (tmp_path / "keep.txt").read_text(encoding="utf-8") == "old\n"
+    assert result["data"]["delta"]["changes"][0]["new_content"] == "new\n"
+    assert (tmp_path / "gone.txt").exists()
+    assert result["data"]["delta"]["changes"][1]["action"] == "delete"
 
 
 def test_strict_patch_rename_preserves_missing_final_newline(tmp_path) -> None:
@@ -104,11 +106,12 @@ def test_strict_patch_rename_preserves_missing_final_newline(tmp_path) -> None:
         "*** End Patch\n"
     )
 
-    result = coding.apply_patch(patch=patch)
+    result = coding.preview_patch(patch=patch)
 
     assert result["ok"]
-    assert not (tmp_path / "source.txt").exists()
-    assert (tmp_path / "renamed.txt").read_bytes() == b"new"
+    assert (tmp_path / "source.txt").read_bytes() == b"old"
+    assert not (tmp_path / "renamed.txt").exists()
+    assert result["data"]["delta"]["changes"][0]["new_content"] == "new"
 
 
 def test_git_diff_creates_file_and_preserves_missing_final_newline(tmp_path) -> None:
@@ -125,10 +128,11 @@ def test_git_diff_creates_file_and_preserves_missing_final_newline(tmp_path) -> 
         "\\ No newline at end of file\n"
     )
 
-    result = coding.apply_patch(patch=patch)
+    result = coding.preview_patch(patch=patch)
 
     assert result["ok"]
-    assert (tmp_path / "nested" / "hello.txt").read_bytes() == b"hello\nworld"
+    assert not (tmp_path / "nested").exists()
+    assert result["data"]["delta"]["changes"][0]["new_content"] == "hello\nworld"
     assert result["data"]["added_lines"] == 2
 
 
@@ -150,14 +154,16 @@ def test_plain_unified_diff_modifies_and_deletes_multiple_files(tmp_path) -> Non
         "-remove\n"
     )
 
-    result = coding.apply_patch(patch=patch)
+    result = coding.preview_patch(patch=patch)
 
     assert result["ok"]
-    assert (tmp_path / "sample.txt").read_text(encoding="utf-8") == "alpha\nBETA\ngamma\n"
-    assert not (tmp_path / "gone.txt").exists()
+    assert (tmp_path / "sample.txt").read_text(encoding="utf-8") == "alpha\nbeta\ngamma\n"
+    assert result["data"]["delta"]["changes"][0]["new_content"] == "alpha\nBETA\ngamma\n"
+    assert (tmp_path / "gone.txt").exists()
+    assert result["data"]["delta"]["changes"][1]["action"] == "delete"
     assert result["data"]["file_count"] == 2
-    assert result["data"]["updated_files"][0]["path"] == "sample.txt"
-    assert result["data"]["deleted_files"][0]["path"] == "gone.txt"
+    assert result["data"]["files"][0]["path"] == "sample.txt"
+    assert result["data"]["files"][1]["path"] == "gone.txt"
 
 
 def test_git_diff_uses_declared_hunk_position(tmp_path) -> None:
@@ -175,10 +181,11 @@ def test_git_diff_uses_declared_hunk_position(tmp_path) -> None:
         "+updated\n"
     )
 
-    result = coding.apply_patch(patch=patch)
+    result = coding.preview_patch(patch=patch)
 
     assert result["ok"]
-    assert target.read_text(encoding="utf-8") == "one\ntarget\none\nupdated\n"
+    assert target.read_text(encoding="utf-8") == "one\ntarget\none\ntarget\n"
+    assert result["data"]["delta"]["changes"][0]["new_content"] == "one\ntarget\none\nupdated\n"
 
 
 def test_unified_diff_rejects_bad_hunk_counts() -> None:
@@ -231,19 +238,8 @@ def test_unified_diff_keeps_workspace_path_guard(tmp_path) -> None:
         "+outside\n"
     )
 
-    result = coding.apply_patch(patch=patch)
+    result = coding.preview_patch(patch=patch)
 
     assert not result["ok"]
     assert result["data"]["reason"] == "path_outside_workspace"
     assert not (tmp_path.parent / "outside.txt").exists()
-
-
-def test_apply_patch_tool_exposes_patch_shape_and_formats(tmp_path) -> None:
-    coding = create_workspace_coding(root=tmp_path, application_layout=None)
-    tool = next(item for item in coding_tools(coding) if item.name == "apply_patch")
-    patch_schema = tool.input_schema["properties"]["patch"]
-
-    assert tool.input_schema["required"] == ["patch"]
-    assert "unified diff" in patch_schema["description"]
-    assert "git diff" in patch_schema["description"]
-    assert '{"patch": "补丁文本"}' in tool.description

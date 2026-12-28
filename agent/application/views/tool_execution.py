@@ -3,9 +3,7 @@
 
 import typing
 
-from agent.application.tools.plan_update import UPDATE_PLAN_TOOL
 from agent.application.views import ProgressSource
-from agent.application.views.builders.plan import build_plan_update_view
 from agent.application.views.builders.progress import build_progress_view
 from agent.application.views.builders.tools import (
     build_generic_tool_result_view,
@@ -38,7 +36,7 @@ async def show_tool_start(
     """发送普通工具开始执行的结构化展示数据。"""
     if is_approval_only_tool(name):
         return None
-    if name in {UPDATE_PLAN_TOOL, "write_stdin"}:
+    if name == "write_stdin":
         return None
     if name == "apply_patch" and not isinstance(patch_preview, dict):
         return None
@@ -73,12 +71,6 @@ async def show_tool_result(
         return None
     display_ok = tool_run.ok if ok is None else ok
     display_text = tool_run.text if text is None else str(text or "")
-
-    if name == UPDATE_PLAN_TOOL and display_ok:
-        view = build_plan_update_view(tool_run.data)
-        if view is not None:
-            await presentation.emit(view)
-            return None
 
     if use_coding_trace:
         await presentation.emit(

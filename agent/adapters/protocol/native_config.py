@@ -12,12 +12,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from agent.application.config.settings import (
+    AgentSettings,
+    FeatureSettings,
+)
 from metadata import const
 from protocol.schema.model_config import parse_model_context_config
 
 if typing.TYPE_CHECKING:
     from agent_runtime import (
         AgentRuntimeConfig,
+        AsyncAgentRuntimeClient,
         ReceiptStore,
     )
     from agent.protocol.json_value import ThawedJsonValue
@@ -30,11 +35,14 @@ class NativeRuntime:
     binary: Path
     home: Path
     active_preferences: typing.Callable[[], typing.Mapping[str, ThawedJsonValue]] | None = None
+    bundled_skills: Path | None = None
+    skill_settings: typing.Callable[[], ThawedJsonValue] | None = None
 
     @classmethod
     def discover(
         cls, root: Path, state: Path, *,
         active_preferences: typing.Callable[[], typing.Mapping[str, ThawedJsonValue]] | None = None,
+        skill_settings: typing.Callable[[], ThawedJsonValue] | None = None,
     ) -> NativeRuntime:
         """优先使用显式路径，其次使用安装包内核和开发环境程序。"""
         platform = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
@@ -47,7 +55,43 @@ class NativeRuntime:
         if not configured and not bundled.is_file():
             binary = Path(shutil.which(name) or bundled)
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
-        return cls(binary, home, active_preferences)
+        return cls(binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled", skill_settings)
+
+    async def skills_config(self, client: AsyncAgentRuntimeClient, cwd: str) -> dict[str, ThawedJsonValue]:
+        """注册产品内置目录，按内核实际发现的技能应用用户选择，正文及索引由内核加载。"""
+        from agent_runtime.generated.v2_all import (
+            SkillsExtraRootsSetResponse,
+            SkillsListResponse,
+        )
+
+        if self.bundled_skills and self.bundled_skills.is_dir():
+            await client.request(
+                "skills/extraRoots/set", {"extraRoots": [str(self.bundled_skills.resolve())]},
+                response_model=SkillsExtraRootsSetResponse,
+            )
+        settings = self.skill_settings() if self.skill_settings else None
+        if not isinstance(settings, dict):
+            return {}
+
+        def names(key: str) -> set[str]:
+            """采用与选择界面相同的名称匹配方式。"""
+            values = settings.get(key)
+            if not isinstance(values, list):
+                return set()
+            return {item.strip().lower() for item in values if isinstance(item, str) and item.strip()}
+
+        enabled, disabled = names("enabled"), names("disabled")
+        if not enabled and not disabled:
+            return {}
+        catalog = await client.request("skills/list", {"cwds": [cwd]}, response_model=SkillsListResponse)
+        if len(catalog.data) != 1:
+            raise ValueError("无法核对当前工作区的技能目录")
+        rules: list[ThawedJsonValue] = []
+        for skill in catalog.data[0].skills:
+            name = skill.name.strip().lower()
+            if name in disabled or (enabled and name not in enabled):
+                rules.append({"path": skill.path.root, "enabled": False})
+        return {"skills.config": rules} if rules else {}
 
     def configure(
         self,
@@ -55,7 +99,9 @@ class NativeRuntime:
         preferences: typing.Mapping[str, ThawedJsonValue],
         receipts: ReceiptStore,
         *,
-        operation: typing.Literal["turn", "compact", "management"] = "turn",
+        operation: typing.Literal["turn", "compact", "fork", "management"] = "turn",
+        features: FeatureSettings = FeatureSettings(),
+        agents: AgentSettings = AgentSettings(),
     ) -> AgentRuntimeConfig:
         """按轮冻结模型配置，模型密钥仅通过子进程环境传递。"""
         from agent_runtime import AgentRuntimeConfig
@@ -71,9 +117,17 @@ class NativeRuntime:
             }
         }
         # 不继承远程执行地址。内核用缺省值启用本地沙箱，显式 none 会连本地执行一起禁用。
+        interactive = operation == "turn"
         overrides = [
             "analytics.enabled=false", "check_for_update_on_startup=false", "feedback.enabled=false",
             "tools.update_plan.enabled=true",
+            "skills.bundled.enabled=false",
+            f"agents.enabled={str(interactive and features.subagents).lower()}",
+            f"features.multi_agent_v2.enabled={str(interactive and features.subagents).lower()}",
+            f"agents.max_concurrent_threads_per_session={agents.max_concurrent_threads_per_session}",
+            f"agents.max_depth={agents.max_depth}",
+            f"features.request_permissions_tool={str(interactive and features.request_permissions_tool).lower()}",
+            f"features.exec_permission_approvals={str(interactive and features.exec_permission_approvals).lower()}",
         ]
         selected = preferences.get("primary")
         primary = selected if isinstance(selected, dict) else {}
@@ -104,11 +158,16 @@ class NativeRuntime:
                     prefix + "requires_openai_auth=false",
                 ))
                 limits = parse_model_context_config(primary)
+                capabilities: list[str] = []
+                if wire in {"chat", "anthropic"}:
+                    capabilities.append("apply_patch = true")
+                    if interactive and features.subagents:
+                        overrides.append("features.multi_agent_v2.use_tool_namespace=false")
                 if "model_context_window" in limits:
-                    # 内核全局窗口只可收窄。按模型声明容量，并保留带点的完整模型标识。
+                    capabilities.append(f"context_window = {limits['model_context_window']}")
+                if capabilities:
                     slug = json.dumps(model, ensure_ascii=False)
-                    window = limits["model_context_window"]
-                    overrides.append(prefix + f"models={{ {slug} = {{ context_window = {window} }} }}")
+                    overrides.append(prefix + f"models={{ {slug} = {{ {', '.join(capabilities)} }} }}")
                 if "model_auto_compact_token_limit" in limits:
                     overrides.append(f"model_auto_compact_token_limit={limits['model_auto_compact_token_limit']}")
                 key = primary.get("apikey")

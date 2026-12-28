@@ -151,6 +151,10 @@ class TranscriptDeletionStore(typing.Protocol):
 class SessionDeletionStore(typing.Protocol):
     """持久化本地清理意图并幂等完成清理，阻塞操作由调用方调度到工作线程。"""
 
+    def historical_children(self, sid: str) -> tuple[ThreadDeletionTarget, ...]:
+        """由存储实现返回旧版会话的本地子线程，内核子线程由内核级联删除。"""
+        ...
+
     def delete(self, plan: LocalDeletionPlan) -> None:
         """仅在所有本地资源清理完成后返回，失败保留原计划以供重试。"""
         ...

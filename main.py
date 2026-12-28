@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 import functools
-import json
 import os
 import typing
 from pathlib import Path
@@ -40,10 +39,7 @@ from agent.ports import (
     HookStatusPort,
 )
 from agent.protocol import ReviewIntent
-from agent.protocol.json_value import (
-    ThawedJsonValue,
-    thaw_json,
-)
+from agent.protocol.json_value import ThawedJsonValue
 from agent.ports import (
     McpRuntime,
     McpRuntimeContext,
@@ -60,7 +56,6 @@ from composition import ApplicationHost
 from frontends.cli.entry import run
 from frontends.interaction.attachments import Attach
 from frontends.mcp.server import run_mcp_server
-from frontends.output.silent import create_silent_output_session
 from frontends.runtime import (
     FrontendActivity,
     RuntimeDownloadProgress,
@@ -79,10 +74,7 @@ from infrastructure.config.runtime_paths import (
 )
 from infrastructure.config.session import ConfigSession
 from infrastructure.mcp.external_runtime import ExternalMcpRuntime
-from infrastructure.mcp.local_tool_factory import (
-    build_builtin_tool_registry,
-    build_client_tool_registry,
-)
+from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.mcp.oauth_adapter import McpOAuthAdapter
 from infrastructure.mcp.oauth_credentials import SystemMcpCredentialStore
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
@@ -107,7 +99,6 @@ from infrastructure.services.turn_environment import (
 from infrastructure.services.configuration_host import ConfigServiceRuntime
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
 from infrastructure.sidecars.desktop.factory import DesktopSidecarFactory
-from infrastructure.skills import skills_payload
 from infrastructure.workspace.runtime import WorkspaceCoding
 from observability.reporting import RunReport
 
@@ -131,7 +122,7 @@ class BoundRootTurnRunner:
         pref_config: dict[str, typing.Any] | None = None,
         *,
         message: str,
-        native_review: bool = False,
+        native_review: ReviewIntent | None = None,
         **kwargs: typing.Any,
     ) -> RunResult:
         """执行绑定进程级能力的根轮次。"""
@@ -141,7 +132,9 @@ class BoundRootTurnRunner:
             message=message,
             kernel=NativeKernel(
                 controller.local_sessions.runtime, controller.conversation.history, controller.elicitation,
-                review=native_review,
+                review_request=native_review,
+                features=controller.features,
+                agents=controller.agent_settings,
                 tool_execution=None if native_review else controller.runtime_services.tool_execution,
                 effect_journal=None if native_review else controller.runtime_services.create_effect_journal,
                 sessions=controller.local_sessions,
@@ -170,11 +163,10 @@ class BoundRootTurnRunner:
         callbacks: TurnObservationCallbacks | None = None,
     ) -> RunResult:
         """执行绑定进程级能力的只读 Review Turn。"""
-        target = json.dumps(thaw_json(request.target), ensure_ascii=False)
         return await self(
             controller, pref_config,
-            message=f"请只读审查以下目标，报告具体文件、行号、风险和修改建议。\n{target}\n{hint}",
-            native_review=True, permissions=PermissionSettings("read-only", "never"),
+            message=hint,
+            native_review=request, permissions=PermissionSettings("read-only", "never"),
             source="review", metadata={"cid": request.cid, "sid": request.sid},
             turn_id=request.turn_id, session_mode=request.session_mode,
             on_turn_input_context=callbacks.input_context if callbacks else None,
@@ -254,7 +246,6 @@ def create_application_host(
         report=report,
         approval_presenter=frontend.interaction,
         attachment_state=Attach(),
-        subagent_session_factory=create_silent_output_session,
         turn_completion_presenter=emit_worked_footer,
         hook_startup_warnings=hook_startup_warnings,
         hook_status=hook_status,
@@ -425,11 +416,9 @@ if __name__ == "__main__":
         effect_journal_path=effect_journal_db_path(),
         create_hook_registry=create_hook_registry,
         create_client_tool_registry=build_client_tool_registry,
-        create_builtin_tool_registry=build_builtin_tool_registry,
         create_tool_runtime=create_tool_runtime,
         tool_execution=McpToolExecutionAdapter(),
         create_mcp_runtime=create_mcp_runtime,
-        skills_payload_builder=skills_payload,
         create_workspace_runtime=create_workspace_runtime,
         interactive_process_capability=LocalInteractiveProcessCapability(),
     )

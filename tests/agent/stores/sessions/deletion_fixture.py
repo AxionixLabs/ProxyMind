@@ -1,12 +1,11 @@
 import asyncio
+import json
 import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from agent.application.config.session_identity import derive_local_session_id
-from agent.application.agents.thread import AgentThreadContext
-from agent.application.turns.context import AgentContext
 from agent.composition import open_turn_application
 from agent.domain.approvals import (
     ActionFingerprint,
@@ -14,7 +13,6 @@ from agent.domain.approvals import (
     CommandApprovalAction,
     ExecutionIdentity,
 )
-from agent.domain.policies import preset_permissions
 from agent.ports.session_deletion import (
     LocalDeletionPlan,
     LocalDeletionTarget,
@@ -28,12 +26,7 @@ from agent.protocol.context_usage import (
     SessionTokenUsageRecord,
 )
 from agent.protocol.json_value import ThawedJsonValue
-from agent.stores.agents.graph import (
-    AgentGraphCheckpoint,
-    AgentGraphRecord,
-    AgentGraphStore,
-)
-from agent.stores.agents.mailbox import AgentMailboxStore
+from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
 from agent.stores.effects.journal import LocalEffectJournal
 from agent.stores.runs.store import SQLiteRunStore
@@ -47,6 +40,17 @@ from protocol.schema.identifiers import (
 from protocol.schema.stream_events import ExecutionEffect
 
 
+def _seed_snapshot(directory: Path, owner: LocalDeletionTarget, child: LocalDeletionTarget | None = None) -> None:
+    """写入旧版会话关系样本，生产代码不再生成该表。"""
+    records = [{"thread": {"cid": child.cid, "sid": child.sid, "source": "subagent",
+                            "agent": {"root_session_id": owner.sid}}}] if child else []
+    payload = {"root_session_id": owner.sid, "records": records, "mailbox": {"events": [{"message": "isolated child mailbox"}]}}
+    with sqlite3.connect(directory / "agents.db") as db:
+        db.execute("CREATE TABLE IF NOT EXISTS agent_graph_checkpoints (root_session_id TEXT PRIMARY KEY, revision INTEGER, updated_at_ms INTEGER, payload TEXT)")
+        db.execute("INSERT OR REPLACE INTO agent_graph_checkpoints VALUES (?,?,?,?)",
+                   (owner.sid, 2 if child else 1, time.time_ns() // 1_000_000, json.dumps(payload)))
+
+
 def target() -> LocalDeletionTarget:
     """创建本轮隔离数据使用的合法会话坐标。"""
     cid = new_cid()
@@ -57,7 +61,7 @@ def store(directory: Path, owner: LocalDeletionTarget) -> SQLiteSessionDeletionS
     """在显式验收目录组合全部真实存储。"""
     return SQLiteSessionDeletionStore(
         history=ConversationHistoryStore(directory / "history.db"),
-        graphs=AgentGraphStore(directory / "agents.db"),
+        graphs=HistoricalAgentIndex(directory / "agents.db"),
         runs=SQLiteRunStore(directory / "runtime.db"),
         effects=LocalEffectJournal(directory / "effects.db", cid=owner.cid, sid=owner.sid),
         approvals=SQLiteApprovalFactStore(directory / "approvals.db"),
@@ -113,7 +117,7 @@ async def seed(directory: Path, owner: LocalDeletionTarget) -> None:
         owner.cid, owner.sid, "turn_" + owner.sid, 1, 1, 32000, 12,
         SessionTokenUsageRecord(12, 10, 5, 0, 2, None, 1, 0), "provider", "test-model", "test-route",
     ))
-    backend.graphs.save(AgentGraphCheckpoint(owner.sid, 1, time.time_ns() // 1_000_000))
+    _seed_snapshot(directory, owner)
     await backend.approvals.record_requested(approval(owner))
     await backend.effects.begin(effect(owner))
     await backend.effects.commit(effect(owner), {"answer": "isolated effect"})
@@ -149,6 +153,9 @@ def rows(directory: Path) -> dict[str, int]:
     }
     counts: dict[str, int] = {}
     for database, names in tables.items():
+        if database == "agents" and not (directory / "agents.db").exists():
+            counts["agent_graph_checkpoints"] = 0
+            continue
         with sqlite3.connect(directory / f"{database}.db") as connection:
             for table in names:
                 counts[table] = connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
@@ -164,16 +171,5 @@ def seeded(directory: Path) -> tuple[LocalDeletionPlan, LocalDeletionTarget]:
     for owner in (*targets, control):
         asyncio.run(seed(directory, owner))
     root, child = targets
-    thread = AgentThreadContext(
-        agent=AgentContext.root(root.sid).child("worker", "worker", agent_id="acceptance_worker"),
-        cid=child.cid, sid=child.sid, source="subagent", cwd=str(directory),
-        permissions=preset_permissions("auto"), pref_config={"primary": {"model": "fixture"}},
-        spawn_turn_id="turn_" + root.sid,
-    )
-    mailbox = AgentMailboxStore()
-    mailbox.publish("message", AgentContext.root(root.sid), recipient=thread.agent, message="isolated child mailbox")
-    store(directory, root).graphs.save(AgentGraphCheckpoint(
-        root.sid, 2, time.time_ns() // 1_000_000,
-        records=(AgentGraphRecord(thread=thread, status="completed"),), mailbox=mailbox.snapshot(),
-    ))
+    _seed_snapshot(directory, root, child)
     return LocalDeletionPlan("delete_storage_acceptance", targets, targets[0]), control

@@ -16,9 +16,6 @@ from agent.ports import (
     JavaScriptExecutionPort,
     McpRuntimeBuilder,
     ProcessCapability,
-    PermissionGrantPort,
-    SkillsProvider,
-    SubagentControlPort,
     SubscriptionHost,
     SubscriptionRuntime,
     ToolRegistryPort,
@@ -38,13 +35,6 @@ from .turns.commands import TurnApplication
 TurnApplicationFactory: typing.TypeAlias = Callable[
     [str | Path],
     TurnApplication[typing.Any],
-]
-
-SkillsConfigReader: typing.TypeAlias = Callable[[], dict[str, typing.Any]]
-
-SkillsWorkspaceProvider: typing.TypeAlias = Callable[[], Path]
-SkillsProviderFactory: typing.TypeAlias = Callable[
-    [SkillsConfigReader, SkillsWorkspaceProvider], SkillsProvider,
 ]
 
 
@@ -75,25 +65,10 @@ class ClientToolRegistryBuilder(typing.Protocol):
         image_reader: ImageReaderPort,
         desktop: DesktopExecutionPort,
         execution_policy: ExecutionPolicy | None,
-        subagent_runtime: SubagentControlPort | None,
         approval_coordinator: ApprovalCoordinatorPort | None,
         features: FeatureSettings | None,
     ) -> ToolRegistryPort:
         """使用已组合能力创建一个新的客户端工具注册表。"""
-        ...
-
-
-class BuiltinToolRegistryBuilder(typing.Protocol):
-    """定义组合根创建 Harness 内置工具注册表的工厂。"""
-
-    def __call__(
-        self,
-        *,
-        approval_coordinator: ApprovalCoordinatorPort | None,
-        permission_grants: PermissionGrantPort,
-        features: FeatureSettings,
-    ) -> ToolRegistryPort:
-        """使用已组合能力创建一个新的内置工具注册表。"""
         ...
 
 
@@ -111,7 +86,6 @@ class RuntimeServices:
     tool_execution: ToolExecutionAdapter
     create_hook_registry: HookRegistryFactory
     create_client_tool_registry: ClientToolRegistryBuilder
-    create_builtin_tool_registry: BuiltinToolRegistryBuilder
     create_tool_runtime: ToolRuntimeBuilder
     create_mcp_runtime: McpRuntimeBuilder | None = None
     create_subscription_runtime: SubscriptionRuntimeBuilder | None = None
@@ -119,7 +93,6 @@ class RuntimeServices:
     process_capability: ProcessCapability | None = None
     interactive_process_capability: InteractiveProcessCapability | None = None
     tool_service_capability: ToolServiceCapability | None = None
-    create_skills_provider: SkillsProviderFactory | None = None
 
     def __post_init__(self) -> None:
         """拒绝缺失能力，确保组合错误在启动边界暴露。"""
@@ -141,8 +114,6 @@ class RuntimeServices:
             raise TypeError("hook registry factory must be callable")
         if not callable(self.create_client_tool_registry):
             raise TypeError("client tool registry factory must be callable")
-        if not callable(self.create_builtin_tool_registry):
-            raise TypeError("builtin tool registry factory must be callable")
         if not callable(self.create_tool_runtime):
             raise TypeError("tool runtime factory must be callable")
         if (
@@ -155,11 +126,6 @@ class RuntimeServices:
             and not callable(self.create_subscription_runtime)
         ):
             raise TypeError("subscription runtime factory must be callable")
-        if (
-            self.create_skills_provider is not None
-            and not callable(self.create_skills_provider)
-        ):
-            raise TypeError("skills provider factory must be callable")
         if (
             self.create_workspace_runtime is not None
             and not callable(self.create_workspace_runtime)

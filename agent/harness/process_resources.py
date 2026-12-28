@@ -35,7 +35,6 @@ class ProcessResourceOwner:
         *,
         close_subscription: AsyncClose,
         cancel_service_startup: AsyncClose,
-        shutdown_subagents: AsyncClose,
         close_approvals: AsyncClose,
         clear_command_hooks: SyncClose,
         close_hooks: AsyncClose,
@@ -54,7 +53,6 @@ class ProcessResourceOwner:
         self._steps = (
             _CloseStep("subscription", close_subscription),
             _CloseStep("service_startup", cancel_service_startup),
-            _CloseStep("subagents", shutdown_subagents),
             _CloseStep("approvals", close_approvals),
             _CloseStep("command_hooks", clear_command_hook_sessions),
             _CloseStep("hooks", close_hooks),

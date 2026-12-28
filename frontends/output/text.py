@@ -15,7 +15,6 @@ from agent.application.views import (
     LifecycleView,
     NativeToolResultView,
     PatchView,
-    PlanStepsStartView,
     PlanUpdateView,
     ProgressView,
     RunCompletedView,
@@ -515,9 +514,6 @@ class TextPresentationSink(PresentationSink):
                 else view.status.capitalize()
             )
             self.state.hook(view.event, status=status)
-            return None
-        if isinstance(view, PlanStepsStartView):
-            self.state.process(f"todo: {view.step_count} steps\n")
             return None
         if isinstance(view, PlanUpdateView):
             lines = [view.explanation] if view.explanation else []

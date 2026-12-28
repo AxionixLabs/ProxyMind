@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
-from agent.application.agents.views import AgentSnapshot
 from agent.application.config.session_identity import derive_local_session_id
 from agent.application.hooks.context import HookExecutionContext
 from agent.composition import open_turn_application
@@ -119,11 +118,6 @@ async def run(directory: Path, mode: str) -> int:
         """返回隔离场景的固定模型标签。"""
         return {"primary": {"model": "isolated-test"}}
 
-    async def shutdown(sid: str) -> tuple[AgentSnapshot, ...]:
-        """读取已完成的真实子代理图；不存在活动子任务可供终止。"""
-        graph = backend.graphs.load(sid)
-        return tuple(AgentSnapshot(record.thread, record.status) for record in graph.records) if graph else ()
-
     hooks = EmptyHooks()
     session = RootConversationSession(
         history,
@@ -133,7 +127,7 @@ async def run(directory: Path, mode: str) -> int:
         transcript_factory=transcripts.writer, transcript_path_for=transcripts.path_for_session,
         hook_scope_provider=hooks,
         session_lifecycle=SessionLifecycleGateway(scope_factory=hooks.hook_scope, cleanup_session=cleanup),
-        subagent_shutdown=shutdown, hook_session_cleanup=cleanup, javascript_session_cleanup=cleanup,
+        hook_session_cleanup=cleanup, javascript_session_cleanup=cleanup,
         desktop_session_cleanup=cleanup,
         command_hook_cleanup=lambda _sid: None, event_session_close=cleanup,
         await_cleanup=lifecycle.await_cleanup,

@@ -13,7 +13,6 @@ from agent.ports import (
     OutputSurfaceContext,
 )
 from agent.ports import TurnSessionContextPort
-from agent.protocol.json_value import ThawedJsonValue
 from protocol.schema.identifiers import short_uid
 
 Callback = typing.Callable[..., typing.Any]
@@ -60,7 +59,6 @@ class PreparedStreamTurn:
 
     hook_scope: HookExecutionScope
     callbacks: StreamTurnCallbacks
-    skills: ThawedJsonValue
     output_session: OutputSession
 
 
@@ -88,9 +86,6 @@ def prepare_stream_turn(
     if callbacks.input_context is not None:
         callbacks.input_context(context)
 
-    skills = options.get("skills")
-    if skills is None and isinstance(session_context, TurnSessionContextPort):
-        skills = session_context.skills_payload()
 
     session_factory_value = options.get("session_factory")
     if session_factory_value is None:
@@ -125,7 +120,6 @@ def prepare_stream_turn(
     return PreparedStreamTurn(
         hook_scope=hook_scope,
         callbacks=callbacks,
-        skills=skills,
         output_session=output_session,
     )
 

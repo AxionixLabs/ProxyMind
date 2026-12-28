@@ -3,6 +3,7 @@
 
 import typing
 from dataclasses import dataclass
+from pathlib import Path
 
 from agent.application.approvals.mcp import authorize_mcp_tool_call
 from agent.application.tools.catalog import meta_for_tool
@@ -65,6 +66,59 @@ def javascript_catalog(tools: list[Payload], exported: dict[str, Payload]) -> li
     return allowed
 
 
+def _permission_profiles(raw: ThawedJsonValue) -> tuple[Payload, Payload] | None:
+    """从同一组绝对路径生成审批展示与内核授权，拒绝不能完整展示的规则。"""
+    if not isinstance(raw, dict) or raw.keys() - {"network", "fileSystem"}:
+        return None
+    display: Payload = {}
+    grant: Payload = {}
+    network = raw.get("network")
+    if network is not None:
+        if not isinstance(network, dict) or set(network) != {"enabled"} or network["enabled"] is not True:
+            return None
+        display["network"] = {"enabled": True}
+        grant["network"] = {"enabled": True}
+    files = raw.get("fileSystem")
+    if files is not None:
+        if not isinstance(files, dict) or files.keys() - {"entries", "read", "write", "globScanMaxDepth"}:
+            return None
+        if files.get("globScanMaxDepth") is not None:
+            return None
+        # 与内核反序列化规则一致，entries 存在时忽略冗余的 read/write 根目录。
+        entries = files.get("entries")
+        if entries is None:
+            entries = []
+            for access in ("read", "write"):
+                paths = files.get(access)
+                if paths is None:
+                    continue
+                if not isinstance(paths, list):
+                    return None
+                for path in paths:
+                    entries.append({"access": access, "path": {"type": "path", "path": path}})
+        if not isinstance(entries, list):
+            return None
+        visible: list[ThawedJsonValue] = []
+        validated: list[ThawedJsonValue] = []
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) != {"access", "path"}:
+                return None
+            access, target = entry["access"], entry["path"]
+            if access not in ("read", "write") or not isinstance(target, dict):
+                return None
+            if set(target) != {"type", "path"} or target["type"] != "path":
+                return None
+            path = target["path"]
+            if not isinstance(path, str) or not path.isprintable() or path != path.strip() or not Path(path).is_absolute():
+                return None
+            visible.append({"access": access, "path": path})
+            validated.append({"access": access, "path": {"type": "path", "path": path}})
+        if visible:
+            display["file_system"] = {"entries": visible}
+            grant["fileSystem"] = {"entries": validated}
+    return (display, grant) if grant else None
+
+
 @dataclass(slots=True)
 class HostCallbacks:
     """绑定单轮工具快照和交互端口，拒绝未声明的请求。"""
@@ -83,7 +137,7 @@ class HostCallbacks:
         if method == "item/tool/requestUserInput":
             return await self._ask(params)
         if method == "item/permissions/requestApproval":
-            return {"permissions": {}, "scope": "turn"}
+            return await self._permissions(params)
         coordinator = self.context.approval_coordinator
         item = params.get("itemId")
         if (
@@ -105,6 +159,39 @@ class HostCallbacks:
         })
         decision = outcome.decision
         return {"decision": decision if decision in ("accept", "acceptForSession", "cancel") else "decline"}
+
+    async def _permissions(self, params: Payload) -> Payload:
+        """只回传用户明确批准的范围，授权状态和过期由内核管理。"""
+        denied: Payload = {"permissions": {}, "scope": "turn"}
+        coordinator = self.context.approval_coordinator
+        item = params.get("itemId")
+        if (
+            coordinator is None or self.context.permissions.approval_policy == "never"
+            or not isinstance(item, str) or not item.strip()
+        ):
+            return denied
+        profiles = _permission_profiles(params.get("permissions"))
+        if profiles is None:
+            return denied
+        display, grant = profiles
+        key = f"{self.context.turn_id}-{item}"
+        environment = str(params.get("environmentId") or "")
+        reason = str(params.get("reason") or "")
+        outcome = await coordinator.request_outcome({
+            "id": key, "request_id": key, "call_id": item, "turn_id": self.context.turn_id,
+            "kind": "request_permissions", "tool": "request_permissions",
+            "arguments": {"permissions": display, "reason": reason, "environment_id": environment},
+            "permissions": display, "reason": reason, "environment_id": environment,
+            "cwd": str(params.get("cwd") or self.context.cwd),
+            "available_decisions": ["grantForTurn", "grantForTurnWithStrictAutoReview", "grantForSession", "decline"],
+        })
+        decision = outcome.decision
+        if decision not in ("grantForTurn", "grantForTurnWithStrictAutoReview", "grantForSession"):
+            return denied
+        return {
+            "permissions": grant, "scope": "session" if decision == "grantForSession" else "turn",
+            "strictAutoReview": decision == "grantForTurnWithStrictAutoReview",
+        }
 
     async def _ask(self, params: Payload) -> Payload:
         """将内核问题投递到宿主交互队列，取消或非交互执行时不代答。"""

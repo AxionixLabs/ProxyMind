@@ -50,14 +50,12 @@ async def build_tool_context(
     service_session: McpSessionPort | None = None,
     external_group: ExternalToolGroupPort | None = None,
     client_registry: ToolRegistryPort | None = None,
-    builtin_registry: ToolRegistryPort | None = None,
 ) -> McpToolContext:
     """合并可用工具来源，并生成模型调用上下文。"""
     active_session = CompositeToolSession(
         service_session=service_session,
         external_group=external_group,
         client_registry=client_registry,
-        builtin_registry=builtin_registry,
     )
 
     list_tools = await active_session.list_tools()

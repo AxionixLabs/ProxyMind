@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import (
     AsyncMock,
     Mock,
+    patch,
 )
 
 import pytest
@@ -31,16 +32,19 @@ from agent.adapters.protocol.native import (
     NativeCompaction,
     NativeKernel,
     NativeOutput,
-    ThreadBinding,
-    _skill_context,
+    _review_target,
 )
+from agent.adapters.protocol.native_agents import NativeAgents
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
     host_tools,
     javascript_catalog,
 )
 from agent.adapters.protocol.native_config import NativeRuntime
-from agent.adapters.protocol.native_sessions import NativeSessions
+from agent.adapters.protocol.native_sessions import (
+    NativeSessions,
+    ThreadBinding,
+)
 from agent.application.turns.run_result import RunResult
 from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.domain.transcripts import TranscriptEntry
@@ -49,6 +53,7 @@ from agent.ports.session_deletion import (
     ThreadDeletionRequest,
     ThreadDeletionTarget,
 )
+from agent.protocol import ReviewIntent
 from agent.protocol.commands import (
     SteerTurnInput,
     SubmitTurnCommand,
@@ -57,13 +62,55 @@ from infrastructure.config.paths import STATE_HOME_ENV
 from metadata import const
 
 
-def test_skill_catalog_only_contains_resolved_metadata():
-    items = [{"name": "audit", "path": "/project/SKILL.md", "scope": "repo", "extra": "private"}, {}]
-    (context,) = _skill_context(items)
-    assert json.loads(context.split("\n", 1)[1]) == [
-        {"name": "audit", "path": "/project/SKILL.md", "scope": "repo"},
+@pytest.mark.parametrize(("target", "wire"), [
+    ({"type": "uncommitted_changes"}, {"type": "uncommittedChanges"}),
+    (
+        {"type": "base_branch", "branch": "main", "merge_base_sha": "a" * 40},
+        {"type": "baseBranch", "branch": "a" * 40},
+    ),
+    ({"type": "commit", "sha": "b" * 40}, {"type": "commit", "sha": "b" * 40, "title": None}),
+    ({"type": "custom", "instructions": "  Check changes  "}, {"type": "custom", "instructions": "Check changes"}),
+])
+def test_review_targets_follow_kernel_contract(target, wire):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    payload = _review_target(ReviewIntent("cid", "sid", "turn", target, "existing"))
+    assert payload == wire
+    api.ReviewTarget.model_validate(payload)
+
+
+@pytest.mark.anyio
+async def test_child_control_requires_current_parent_and_live_turn(tmp_path):
+    pytest.importorskip("agent_runtime")
+    history = Mock()
+    data = {"agents": {
+        "child": {"path": "/root/check", "status": "running"},
+        "nested": {"path": "/root/check/deep", "status": "running"},
+    }}
+    history.read_transcript.return_value = [
+        TranscriptEntry("t", "tool.completed", "sid", "id", "tool", {"name": name, "result": {"data": payload}})
+        for name, payload in (("spawn_agent", data), ("extension", {"agents": {"fake": {"status": "running"}}}))
     ]
-    assert not _skill_context(None)
+    sessions = NativeSessions(NativeRuntime(Path(sys.executable), tmp_path), history, str, Mock(), Mock())
+    agents = NativeAgents(sessions)
+    assert (await agents.get("sid", "child")).status == "unknown"
+    client = AsyncMock()
+    sessions.active_threads["sid"] = ("root", client)
+    child, nested = await agents.snapshots("sid")
+    assert child.interruptible and not nested.interruptible and nested.parent_agent_id == "child"
+    turn = SimpleNamespace(id="active", status=SimpleNamespace(value="inProgress"))
+    thread = SimpleNamespace(id="child", parent_thread_id="other", turns=[turn])
+    client.thread_read.return_value = SimpleNamespace(thread=thread)
+    with pytest.raises(ValueError, match="不属于"):
+        await agents.interrupt("sid", "child")
+    thread.parent_thread_id = "root"
+    await agents.interrupt("sid", "child")
+    turn.status.value = "completed"
+    with pytest.raises(ValueError, match="未执行"):
+        await agents.interrupt("sid", "child")
+    sessions.active_threads.clear()
+    with pytest.raises(ValueError, match="没有"):
+        await agents.interrupt("sid", "child")
+    client.turn_interrupt.assert_awaited_once_with("child", "active")
 
 
 @pytest.mark.anyio
@@ -76,7 +123,7 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
     ctx = SimpleNamespace(cid="c", sid="s", turn_id="t", session_state=Mock())
     execution = SimpleNamespace(context=ctx, message="start", input_payload={})
     client = AsyncMock()
-    client.turn_start.return_value = SimpleNamespace(turn=SimpleNamespace(id="native-turn"))
+    client.submit_once.return_value = sdk.TurnSubmission("native-turn", True)
     sink = Mock()
     events = []
     sink.input_event = events.append
@@ -99,18 +146,34 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
         return RunResult(status="completed")
 
     sink.stream = stream
-    with sdk.ReceiptStore() as store:
-        if cancel:
-            with pytest.raises(asyncio.CancelledError):
-                await kernel._submit(client, "thread", store, execution, sink)
-            client.turn_interrupt.assert_awaited_once_with("thread", "native-turn")
-        else:
-            assert (await kernel._submit(client, "thread", store, execution, sink)).ok
-            client.turn_interrupt.assert_not_awaited()
+    if cancel:
+        with pytest.raises(asyncio.CancelledError):
+            await kernel._submit(client, "thread", execution, sink)
+        client.turn_interrupt.assert_awaited_once_with("thread", "native-turn")
+    else:
+        assert (await kernel._submit(client, "thread", execution, sink)).ok
+        client.turn_interrupt.assert_not_awaited()
+    client.submit_once.assert_awaited_once()
     assert [call.kwargs["terminal"] for call in ctx.session_state.observe_kernel_turn.call_args_list] == ([False, True] if confirmed else [False])
     client.turn_steer.assert_awaited_once_with("thread", "native-turn", "more")
     sink.transcript.append.assert_called_once()
-    assert not sessions.controls
+    assert not sessions.controls and not sessions.active_threads
+
+
+@pytest.mark.anyio
+async def test_fork_unknown_result_is_never_resubmitted(tmp_path):
+    history, writer = Mock(), Mock()
+    history.read_transcript.return_value = ()
+    sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), history, str, writer, str)
+    ThreadBinding(tmp_path, "", "c", "s").resolve("thread")
+    args = dict(cid="c", sid="s", request_id="fork", prompt_source="none")
+    with patch.object(NativeSessions, "_fork_thread", side_effect=TimeoutError) as submit:
+        with pytest.raises(TimeoutError):
+            await sessions.fork_session(**args)
+        with pytest.raises(RuntimeError, match="阻止重复创建"):
+            await sessions.fork_session(**args)
+        submit.assert_awaited_once()
+    writer.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -218,6 +281,44 @@ def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path
         assert settings["model_providers"]["host"]["models"]["local.2"]["context_window"] == 5000000
         assert settings["model_auto_compact_token_limit"] == 200000
         assert "AGENT_MODEL_KEY" not in config.env
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("decision", "scope", "strict"), [
+    ("grantForTurn", "turn", False),
+    ("grantForSession", "session", False),
+    ("grantForTurnWithStrictAutoReview", "turn", True),
+])
+async def test_native_permission_request_only_returns_displayed_entries(tmp_path, decision, scope, strict):
+    coordinator = AsyncMock()
+    coordinator.request_outcome.return_value = SimpleNamespace(decision=decision)
+    context = SimpleNamespace(
+        approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
+        turn_id="turn", cwd=str(tmp_path),
+    )
+    host = HostCallbacks(context, None, {}, {}, None)
+    method = "item/permissions/requestApproval"
+    entry = {"path": {"type": "path", "path": str(tmp_path)}, "access": "read"}
+    params = {"itemId": "p", "permissions": {
+        "fileSystem": {"entries": [entry], "write": [str(tmp_path.parent)]}, "network": {"enabled": True},
+    }}
+    assert await host.answer(method, params) == {
+        "permissions": {"network": {"enabled": True}, "fileSystem": {"entries": [entry]}},
+        "scope": scope, "strictAutoReview": strict,
+    }
+    assert coordinator.request_outcome.await_args.args[0]["permissions"] == {
+        "network": {"enabled": True}, "file_system": {"entries": [{"access": "read", "path": str(tmp_path)}]},
+    }
+    denied = {"permissions": {}, "scope": "turn"}
+    for invalid in ({"fileSystem": {"write": ["relative"]}}, {"network": {"enabled": True}, "unknown": True},
+                    {"fileSystem": {"entries": [{"path": {"type": "special"}, "access": "write"}]}}):
+        assert await host.answer(method, {**params, "permissions": invalid}) == denied
+    context.permissions.approval_policy = "never"
+    assert await host.answer(method, params) == denied
+    coordinator.request_outcome.assert_awaited_once()
+    context.permissions.approval_policy = "on-request"
+    coordinator.request_outcome.return_value = SimpleNamespace(decision="decline")
+    assert await host.answer(method, params) == denied
 
 
 def test_durable_preferences_resolve_credentials_only_for_the_selected_profile(tmp_path):
@@ -344,6 +445,30 @@ async def test_kernel_plan_and_collaboration_survive_duplicate_notifications_and
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("kind", "status"), [
+    ("started", "running"), ("completed", "completed"),
+    ("interacted", "interacted"), ("interrupted", "interrupted"),
+])
+async def test_v2_activity_is_distinct_from_tool_completion_and_not_replayed_twice(kind, status):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    output = SimpleNamespace(presentation=AsyncMock(), context=SimpleNamespace(cid="c", sid="s", turn_id="t"))
+    transcript = Mock()
+    sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set())
+    item = api.ThreadItem.model_validate({
+        "id": "activity", "type": "subAgentActivity", "agentThreadId": "child",
+        "agentPath": "/root/verify", "kind": kind,
+    })
+    await sink.project_item(item, completed=False)
+    turn = SimpleNamespace(items=[item], status=api.TurnStatus.completed, error=None, id="t")
+    await sink.finish(turn)
+    await sink.project_item(item, completed=True)
+    assert [call.args[0] for call in transcript.append.call_args_list] == ["tool.started", "tool.completed"]
+    assert output.presentation.emit.await_count == 2
+    payload = transcript.append.call_args_list[-1].kwargs["payload"]
+    assert payload["result"]["data"]["agents"]["child"] == {"path": "/root/verify", "status": status}
+
+
+@pytest.mark.anyio
 async def test_native_compaction_records_only_one_confirmed_completion():
     api = pytest.importorskip("agent_runtime.generated.v2_all")
     output = SimpleNamespace(presentation=AsyncMock(), context=SimpleNamespace(cid="c", sid="s", turn_id="t"))
@@ -432,9 +557,9 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
     client.reconcile_turn.return_value = None
     sink = AsyncMock()
     sink.finish.return_value = RunResult(status="reconciliation_required")
-    with sdk.ReceiptStore(str(tmp_path / "receipts.db")) as store:
-        store.claim(("turn", "tid", "key"), {"threadId": "tid", "input": [{"type": "text", "text": "hello"}]})
-        await kernel._submit(client, "tid", store, execution, sink)
+    client.submit_once.return_value = sdk.TurnSubmission(None, False)
+    await kernel._submit(client, "tid", execution, sink)
+    client.submit_once.assert_awaited_once_with("tid", "key", [{"type": "text", "text": "hello"}])
     execution.context.session_state.observe_kernel_turn.assert_called_once_with("c", "s", "key", terminal=False)
     client.turn_start.assert_not_awaited()
     client.reconcile_turn.assert_awaited_once_with("tid", "key")
@@ -506,6 +631,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         (tmp_path / "config.toml").write_text(
             'sandbox_mode = "read-only"\napproval_policy = "never"\n'
             f'model_provider = "profile"\n[features]\njs_repl = {str(javascript).lower()}\n'
+            f'subagents = {str(javascript).lower()}\nrequest_permissions_tool = {str(javascript).lower()}\n'
             '[model_providers.profile]\nkind = "openai_compatible"\n'
             'model = "original"\nroute = "chat_completions"\napi_key = "credential-sentinel"\n'
             f'base_url = "{endpoint}"\n', encoding="utf-8",
@@ -531,6 +657,9 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
     assert result.returncode == 0, (result.stdout[-400:], result.stderr[-400:])
     assert catalogs
     for names in catalogs:
+        assert ("spawn_agent" in names) == javascript, ", ".join(sorted(names))
+        assert {"apply_patch", "update_plan"} <= names
+        assert "request_permissions" not in names
         assert names.intersection({"js_repl", "js_repl_reset"}) == ({"js_repl", "js_repl_reset"} if javascript else set())
     if javascript:
         assert len(outputs) == 1 and "56088" in outputs[0] and "nested-ok" in outputs[0], outputs
@@ -595,9 +724,16 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
         thread = threading.Thread(target=model.serve_forever, daemon=True)
         thread.start()
         endpoint = f"http://127.0.0.1:{model.server_port}/v1"
+        for name in ("allowed-example", "hidden-example"):
+            directory = tmp_path / ".agents" / "skills" / name
+            directory.mkdir(parents=True)
+            (directory / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: {name} description\n---\nSample.\n", encoding="utf-8",
+            )
         (tmp_path / "config.toml").write_text(
             'model_provider = "local"\n[model_providers.local]\nkind = "openai"\n'
-            f'model = "local-test"\nroute = "responses"\nbase_url = "{endpoint}"\n', encoding="utf-8",
+            f'model = "local-test"\nroute = "responses"\nbase_url = "{endpoint}"\n'
+            '[skills]\nenabled = ["allowed-example", "hidden-example"]\ndisabled = ["hidden-example"]\n', encoding="utf-8",
         )
         env = {
             **os.environ, f"{const.APP_NAME.upper()}_HOME": str(tmp_path), STATE_HOME_ENV: str(tmp_path),
@@ -613,6 +749,10 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                     await client.initialize()
                     first = (await client.call_tool("agent_execute", {"prompt": "first"})).structuredContent
                     assert first["assistant_text"] == "reply-2"
+                    prompt = json.dumps(requests[0])
+                    assert "allowed-example description" in prompt
+                    assert "hidden-example description" not in prompt
+                    assert "webapp-testing" not in prompt
                     assert "exec_command" in {spec.get("name") for spec in requests[0]["tools"]}
                     outputs = [
                         str(item["output"]) for item in requests[1]["input"]
@@ -627,6 +767,53 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                     assert "reply-2" in json.dumps(requests[2])
                 with sqlite3.connect(runtime.home / "threads.sqlite3") as db:
                     [(cwd, cid)] = db.execute("SELECT cwd,cid FROM threads WHERE sid=?", (sid,)).fetchall()
+                from agent_runtime import (
+                    AsyncAgentRuntimeClient,
+                    ReceiptStore,
+                )
+
+                preferences = {"primary": {
+                    "enabled": True, "base_url": endpoint, "model": "local-test", "route": "responses",
+                }}
+                runtime = NativeRuntime(runtime.binary, runtime.home, lambda: preferences)
+                source = ThreadBinding(runtime.home, cwd, cid, sid).resolve()
+                with sqlite3.connect(runtime.home / "receipts.sqlite3") as db:
+                    keys = db.execute(
+                        "SELECT token,turn FROM receipts WHERE kind='turn' AND thread=? ORDER BY rowid",
+                        (source,),
+                    ).fetchall()
+                (first_key, first_turn), (second_key, _) = keys
+                history = Mock()
+                history.read_transcript.return_value = [
+                    TranscriptEntry("t", "message.created", sid, key, "user", {"content": message})
+                    for key, message in ((first_key, "first"), (second_key, "second"))
+                ]
+                sessions = NativeSessions(runtime, history, lambda: cwd, Mock(), str)
+                args = dict(cid=cid, sid=sid, request_id="branch", before_turn_id=second_key, prompt_source="server")
+                fork = await sessions.fork_session(**args)
+                assert await sessions.fork_session(**args) == fork
+                child = ThreadBinding(runtime.home, cwd, fork.cid, fork.sid).resolve()
+                assert child and child != source and fork.prompt.message == "second"
+                with ReceiptStore(str(runtime.home / "receipts.sqlite3")) as store:
+                    config = runtime.configure(cwd, preferences, store, operation="fork")
+                    async with AsyncAgentRuntimeClient(config) as kernel:
+                        await kernel.initialize()
+                        turns = (await kernel.thread_read(child, include_turns=True)).thread.turns
+                        assert [turn.id for turn in turns] == [first_turn]
+                        assert any(item.root.type == "commandExecution" for item in turns[0].items)
+                        assert len(requests) == 3
+                        await kernel.thread_resume(child, {"cwd": cwd, "sandbox": "read-only"})
+                        target = {"type": "custom", "instructions": "Review the last change"}
+                        ticket = await kernel.review_once(child, "audit", target)
+                        output = SimpleNamespace(presentation=AsyncMock(), content=AsyncMock())
+                        sink = NativeOutput(output, Mock(), Mock(), {}, {}, AsyncMock(), set())
+                        result = await sink.stream(kernel, ticket.turn_id)
+                        assert result.ok and result.assistant_text == "reply-4"
+                        assert not (await kernel.review_once(child, "audit", target)).submitted
+                        assert len(requests) == 4
+                await sessions.delete(ThreadDeletionRequest("delete-fork", ThreadDeletionTarget(fork.cid, fork.sid)))
+                with sqlite3.connect(runtime.home / "forks.sqlite3") as db:
+                    assert db.execute("SELECT * FROM lineage").fetchall() == []
                 compact = NativeCompaction(runtime, cwd)
                 events = [event async for event in compact.stream(cid=cid, sid=sid, pref_config={
                     "primary": {"enabled": True, "base_url": endpoint, "model": "local-test", "route": "responses"},

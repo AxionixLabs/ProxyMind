@@ -443,7 +443,7 @@ def test_tool_execution_projection_has_application_ownership() -> None:
 
 
 def test_tool_execution_orchestration_is_harness_owned() -> None:
-    """确保工具、计划和 Hook 生命周期通过稳定适配器归入 Harness。"""
+    """确保宿主负责扩展工具和 Hook 生命周期，计划执行由内核负责。"""
     legacy_root = PROJECT_ROOT / LEGACY_APP / "runtime" / "tools"
     legacy_hook = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "tool.py"
     assert not any(legacy_root.rglob("*.py"))
@@ -453,9 +453,10 @@ def test_tool_execution_orchestration_is_harness_owned() -> None:
         PROJECT_ROOT / "agent" / "application" / "tools" / "execution.py",
         PROJECT_ROOT / "agent" / "harness" / "hooks" / "tool_lifecycle.py",
         PROJECT_ROOT / "agent" / "harness" / "tools" / "client_calls.py",
-        PROJECT_ROOT / "agent" / "harness" / "tools" / "plan_calls.py",
-        PROJECT_ROOT / "agent" / "harness" / "tools" / "plan_execution.py",
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py",
     )
+    for name in ("plan_calls.py", "plan_execution.py"):
+        assert not (PROJECT_ROOT / "agent" / "harness" / "tools" / name).exists()
     assert all(path.is_file() for path in target_paths)
 
     violations = _forbidden_imports(
@@ -671,13 +672,7 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
 
     report_port_consumers = (
         PROJECT_ROOT / "agent" / "ports" / "turns.py",
-        PROJECT_ROOT / "agent" / "ports" / "subagents.py",
-        PROJECT_ROOT / "agent" / "harness" / "execution" / "subagent_runner.py",
-        PROJECT_ROOT
-        / "agent"
-        / "harness"
-        / "execution"
-        / "subagent_submission.py",
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native_agents.py",
     )
     for path in report_port_consumers:
         source = path.read_text(encoding="utf-8-sig")

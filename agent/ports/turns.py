@@ -39,6 +39,8 @@ __all__ = (
 )
 
 
+
+
 class TurnResultPort(typing.Protocol):
     """定义模型轮次结果必须提供的稳定状态。"""
 
@@ -237,10 +239,6 @@ class TurnSessionContextPort(typing.Protocol):
         workspace_root: str,
     ) -> dict[str, typing.Any] | None:
         """捕获当前轮次使用的客户端环境快照。"""
-        ...
-
-    def skills_payload(self) -> list[dict[str, typing.Any]]:
-        """返回当前配置的 skills 请求 payload。"""
         ...
 
 

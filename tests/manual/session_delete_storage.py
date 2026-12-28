@@ -122,8 +122,6 @@ def child(mode: str, directory: Path) -> None:
                 return
         raise AssertionError("competing writer never observed the deletion fence")
     elif mode == "late":
-        checkpoint = backend.graphs.load(owner.sid)
-        assert checkpoint is not None
         old = sqlite3.connect(directory / "history.db")
         row = old.execute("SELECT * FROM conversation_session_cursors WHERE cid = ? AND sid = ?",
                           (owner.cid, owner.sid)).fetchone()
@@ -146,7 +144,6 @@ def child(mode: str, directory: Path) -> None:
         finally:
             old.close()
         operations = {
-            "queued-agent-snapshot": lambda: backend.graphs.save(checkpoint),
             "pending-fork": lambda: backend.history.get_or_create_fork_request(
                 cid=owner.cid, sid=owner.sid, request_id="fork_late_process",
             ),
@@ -167,14 +164,14 @@ def child(mode: str, directory: Path) -> None:
         writer.append("session.ended", payload={"reason": "exit"})
         writer.close()
         assert not Path(path).exists()
-        assert len(rejected) == 7
+        assert len(rejected) == 6
         emit("late-writes-rejected", rejected=rejected, transcript_absent=True)
     elif mode == "verify":
         actual = rows(directory)
         assert actual == {name: value // 3 for name, value in data["before"].items()}
         for target in plan.targets:
             assert backend.history.find_session(target.sid) is None
-            assert backend.graphs.load(target.sid) is None
+            assert not backend.historical_children(target.sid)
             assert transcripts.existing_path_for_session(target.sid) == ""
             assert asyncio.run(backend.runs.load_events(command(target).run_id)) == ()
         control_sid = data["control"]["sid"]

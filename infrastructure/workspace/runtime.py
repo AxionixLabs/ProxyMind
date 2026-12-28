@@ -22,7 +22,6 @@ from infrastructure.workspace.patches.applier import PatchApplier
 from infrastructure.workspace.patches.diagnostics import PatchDiagnostics
 from infrastructure.workspace.patches.operations import TextPatchOperations
 from infrastructure.workspace.patches.planner import PatchPlanner
-from infrastructure.workspace.patches.tracker import WorkspaceDiffTracker
 
 
 class WorkspaceCoding(WorkspaceContext):
@@ -65,7 +64,6 @@ class WorkspaceCoding(WorkspaceContext):
         )
         self._command_policy = CommandExecutionProfile(self)
         self._file_audit = WorkspaceFileAudit(self)
-        self._turn_diff = WorkspaceDiffTracker()
 
         self._shell_command = ShellCommandExecutor(
             self,
@@ -318,20 +316,6 @@ class WorkspaceCoding(WorkspaceContext):
         """关闭全部本地进程会话。"""
         await self._process_sessions.close()
 
-    def apply_patch(
-        self,
-        *,
-        patch: str,
-        expected_sha256: dict[str, str] | None = None,
-        force: bool = False,
-    ) -> dict[str, typing.Any]:
-        """应用受支持的文本补丁。"""
-        return self._patches.apply_patch(
-            patch=patch,
-            expected_sha256=expected_sha256,
-            force=force,
-        )
-
     def preview_patch(
         self,
         *,
@@ -345,21 +329,6 @@ class WorkspaceCoding(WorkspaceContext):
             expected_sha256=expected_sha256,
             force=force,
         )
-
-    def reset_patch_diff(self) -> None:
-        """清空本轮 apply_patch 差异记录。"""
-        self._turn_diff = WorkspaceDiffTracker()
-
-    def track_patch_delta(self, delta: dict[str, typing.Any]) -> str:
-        """记录一次 apply_patch delta 并返回当前净差异。"""
-        return self._turn_diff.track_delta(delta)
-
-    def patch_diff_snapshot(self) -> dict[str, typing.Any]:
-        """返回当前 apply_patch 净差异快照。"""
-        return {
-            "invalidated": self._turn_diff.invalidated,
-            "diff": self._turn_diff.unified_diff
-        }
 
 
 if __name__ == '__main__':

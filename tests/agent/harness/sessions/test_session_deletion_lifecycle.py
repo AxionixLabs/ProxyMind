@@ -8,23 +8,17 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agent.harness.sessions.conversation import ConversationState
-from agent.harness.agents.runtime import SubagentRuntime
-from agent.application.turns.run_result import RunResult
 from agent.ports.session_deletion import (
     LocalDeletionRecord,
     LocalDeletionPlan,
     LocalDeletionTarget,
     ThreadDeletionReceipt,
+    ThreadDeletionTarget,
     ThreadDeletionError,
     SessionDeletionResult,
     SessionDeletionConflict,
 )
 from tests.composition.test_controller_runtime_cleanup import _root_session
-from tests.agent.harness.agents.test_subagent_runtime_service import (
-    _Controller,
-    _parent_turn,
-)
-from tests.agent.stores.sessions.deletion_fixture import store as deletion_store
 
 
 class _Remote:
@@ -58,6 +52,9 @@ class _Store:
         self.deleted = []
         self.pending_plans = []
         self.fail_delete = False
+
+    def historical_children(self, sid):
+        return ()
 
     def prepare(self, plan) -> None:
         self.prepared.append(plan)
@@ -96,7 +93,6 @@ def _bound_session():
             fork_source_available=True,
         )
     )
-    resources.shutdown_root.return_value = ()
     return session, resources
 
 
@@ -353,54 +349,13 @@ async def test_partial_receipt_preserves_full_scope_and_blocks_cleanup() -> None
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("finish_before_delete", (True, False))
-async def test_real_subagent_completion_and_shutdown_flush_before_deletion(tmp_path, finish_before_delete) -> None:
-    parent = _parent_turn()
-    target = LocalDeletionTarget(parent.cid, parent.sid, ())
-    backend = deletion_store(tmp_path, target)
-    controller = _Controller()
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def complete_during_shutdown(**_kwargs):
-        entered.set()
-        try:
-            await release.wait()
-        except asyncio.CancelledError:
-            pass
-        return RunResult(status="completed")
-
-    controller.stream_handler = complete_during_shutdown
-    runtime = SubagentRuntime(controller, graph_store=backend.graphs)
-    session, _ = _root_session(ConversationState(cid=parent.cid, sid=parent.sid, fork_source_available=True))
-    session._subagent_shutdown = runtime.shutdown_root
-    session._session_deletion_store = backend
+async def test_historical_children_are_frozen_before_kernel_deletion() -> None:
+    session, _ = _bound_session()
+    store = _Store()
     remote = _Remote()
-
-    async def confirm_after_flush(request):
-        checkpoint = backend.graphs.load(parent.sid)
-        assert checkpoint is not None
-        assert all(record.status == "closed" for record in checkpoint.records)
-        remote.requests.append(request)
-        return ThreadDeletionReceipt(request.request_id, request.root, request.targets)
-
-    remote.delete = confirm_after_flush
-    session._thread_deletion = remote
-    try:
-        child = await runtime.spawn(parent, "inspect", {}, agent_type="review", task_name="inspect", agent_id="agent_delete_race")
-        await asyncio.wait_for(entered.wait(), timeout=2)
-        if finish_before_delete:
-            release.set()
-            await runtime.wait(parent.sid, [child.agent_id], timeout_sec=1)
-        result = await session.delete_current("delete_child_completion")
-        assert result.complete and len(remote.requests) == 1
-        assert {(target.cid, target.sid) for target in remote.requests[0].targets} == {
-            (parent.cid, parent.sid), (child.thread.cid, child.thread.sid),
-        }
-    finally:
-        await runtime.shutdown()
-    assert backend.graphs.load(parent.sid) is None
-    assert backend.pending() == ()
-
-
-if __name__ == '__main__':
-    pass
+    session._thread_deletion, session._session_deletion_store = remote, store
+    child = ThreadDeletionTarget("cid_aaaa_12345678", "sid_aaaa_1_abcdef")
+    store.historical_children = lambda sid: (child,)
+    assert (await session.delete_current("delete_child_completion")).complete
+    assert remote.requests[0].descendants == (child,)
+    assert {t.sid for t in store.deleted[0].targets} == {child.sid, "sid_test_1_abcdef"}

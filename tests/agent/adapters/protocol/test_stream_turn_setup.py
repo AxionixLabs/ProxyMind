@@ -37,7 +37,6 @@ class _SessionContext:
 
     def __init__(self, snapshot: dict | None = None) -> None:
         self.capture_mock = Mock(return_value=snapshot)
-        self.skills_mock = Mock(return_value=[{"name": "resolved"}])
 
     @property
     def animate(self) -> bool:
@@ -57,9 +56,6 @@ class _SessionContext:
 
     def capture_environment(self, **kwargs) -> dict | None:
         return self.capture_mock(**kwargs)
-
-    def skills_payload(self) -> list[dict]:
-        return self.skills_mock()
 
 
 def _execution(*, session_context=None) -> TurnExecution:
@@ -129,7 +125,7 @@ def _session_context(
     )
 
 
-def test_prepare_stream_turn_binds_callbacks_and_skills_without_mutating_options() -> None:
+def test_prepare_stream_turn_binds_callbacks_without_mutating_options() -> None:
     session_factory = Mock(side_effect=lambda _path, *, context, animate: (
         _output_session(context)
     ))
@@ -138,7 +134,6 @@ def test_prepare_stream_turn_binds_callbacks_and_skills_without_mutating_options
     execution = _execution()
     options = {
         "exec_env": _exec_env_snapshot(),
-        "skills": [{"name": "test"}],
         "session_factory": session_factory,
         "on_turn_input_context": input_context,
         "on_turn_input_event": input_event,
@@ -156,7 +151,6 @@ def test_prepare_stream_turn_binds_callbacks_and_skills_without_mutating_options
     assert prepared.output_session.context.turn_id == "turn_test"
     assert prepared.output_session.context.agent_id == "root"
     assert prepared.output_session.context.surface_id.startswith("surface_")
-    assert prepared.skills == [{"name": "test"}]
     assert prepared.callbacks.input_event is input_event
     input_context.assert_called_once_with(execution.context)
     session_factory.assert_called_once_with(
@@ -180,9 +174,7 @@ def test_prepare_stream_turn_resolves_missing_request_capabilities() -> None:
         {"session_factory": session_factory},
     )
 
-    assert prepared.skills == [{"name": "resolved"}]
     session_context.capture_mock.assert_not_called()
-    assert session_context.skills_mock.call_count == 1
 
 
 def test_prepare_stream_turn_rejects_missing_session_factory() -> None:
@@ -194,7 +186,6 @@ def test_prepare_stream_turn_rejects_missing_session_factory() -> None:
             _execution(),
             {
                 "exec_env": _exec_env_snapshot(),
-                "skills": [],
             },
         )
 
@@ -210,7 +201,6 @@ def test_prepare_stream_turn_rejects_non_callable_callback() -> None:
             _execution(),
             {
                 "exec_env": _exec_env_snapshot(),
-                "skills": [],
                 "on_turn_input_event": "invalid",
             },
         )

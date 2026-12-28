@@ -10,10 +10,11 @@ from agent.ports.session_deletion import (
     LocalDeletionPlan,
     LocalDeletionRecord,
     LocalDeletionTarget,
+    ThreadDeletionTarget,
     SessionDeletionConflict,
     TranscriptDeletionStore,
 )
-from agent.stores.agents.graph import AgentGraphStore
+from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
 from agent.stores.effects.journal import LocalEffectJournal
 from agent.stores.runs.store import SQLiteRunStore
@@ -38,7 +39,7 @@ class SQLiteSessionDeletionStore:
     """在历史库保存不可变清理计划，协调既有 Store；不控制运行期资源或远端状态。"""
 
     def __init__(
-        self, *, history: ConversationHistoryStore, graphs: AgentGraphStore,
+        self, *, history: ConversationHistoryStore, graphs: HistoricalAgentIndex,
         runs: SQLiteRunStore, effects: LocalEffectJournal, approvals: SQLiteApprovalFactStore,
         transcripts: TranscriptDeletionStore,
     ) -> None:
@@ -49,6 +50,10 @@ class SQLiteSessionDeletionStore:
         self.effects = effects
         self.approvals = approvals
         self.transcripts = transcripts
+
+    def historical_children(self, sid: str) -> tuple[ThreadDeletionTarget, ...]:
+        """旧版会话的子线程以独立本地身份保存，删除前冻结这些坐标。"""
+        return self.graphs.descendants(sid)
 
     def delete(self, plan: LocalDeletionPlan) -> None:
         """保存意图后逐项幂等清理，全部成功才持久标记完成。"""

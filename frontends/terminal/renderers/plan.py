@@ -3,10 +3,7 @@
 
 import typing
 
-from agent.application.views import (
-    PlanStepsStartView,
-    PlanUpdateView,
-)
+from agent.application.views import PlanUpdateView
 from agent.ports.presentation import (
     StyledBlock,
     TextSpan,
@@ -22,7 +19,6 @@ from frontends.terminal.text_layout import (
     text_display_width,
 )
 from ..styles import (
-    COMMAND_HEAD_STYLE,
     PREVIEW_MORE_STYLE,
     PREVIEW_TEXT_STYLE,
     SUCCESS_DOT_STYLE,
@@ -87,63 +83,6 @@ def render_plan_update_view(
                 terminal_width=terminal_width,
                 measure_width=measure_width,
             )
-
-    return StyledBlock(
-        plain_text="".join(span.text for span in spans),
-        spans=tuple(spans),
-        preserve_spans=True,
-    )
-
-
-def render_plan_steps_start_view(
-    view: PlanStepsStartView,
-    *,
-    terminal_width: int | None = None,
-    measure_width: typing.Callable[[str], int] | None = None,
-) -> StyledBlock:
-    """把计划步骤开始视图转换为中立展示块。"""
-    summary = (
-        f"loops={view.loops} · steps={view.step_count} · "
-        f"stop_on_fail={str(view.stop_on_fail).lower()}"
-    )
-
-    spans = [
-        TextSpan("•", SUCCESS_DOT_STYLE),
-        TextSpan(" Plan Steps", TITLE_STYLE),
-    ]
-    _append_layout_line(
-        spans,
-        [TextSpan(summary, PREVIEW_MORE_STYLE)],
-        first_prefix=TextSpan("  └ ", PREVIEW_MORE_STYLE),
-        continuation_prefix=TextSpan("    ", PREVIEW_MORE_STYLE),
-        terminal_width=terminal_width,
-        measure_width=measure_width,
-    )
-
-    for tool in view.tools:
-        for line_index, line in enumerate(_content_lines(tool)):
-            _append_layout_line(
-                spans,
-                [TextSpan(line, COMMAND_HEAD_STYLE)],
-                first_prefix=TextSpan(
-                    "    - " if line_index == 0 else "      ",
-                    PREVIEW_TEXT_STYLE,
-                ),
-                continuation_prefix=TextSpan("      ", PREVIEW_TEXT_STYLE),
-                terminal_width=terminal_width,
-                measure_width=measure_width,
-            )
-
-    if view.omitted_steps:
-        more = f"... {view.omitted_steps} more"
-        _append_layout_line(
-            spans,
-            [TextSpan(more, PREVIEW_MORE_STYLE)],
-            first_prefix=TextSpan("    ", PREVIEW_MORE_STYLE),
-            continuation_prefix=TextSpan("    ", PREVIEW_MORE_STYLE),
-            terminal_width=terminal_width,
-            measure_width=measure_width,
-        )
 
     return StyledBlock(
         plain_text="".join(span.text for span in spans),

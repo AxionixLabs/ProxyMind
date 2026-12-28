@@ -3,13 +3,9 @@
 from agent.ports.presentation import TextSpan
 from agent.application.views import (
     PlanItemView,
-    PlanStepsStartView,
     PlanUpdateView,
 )
-from frontends.terminal.renderers.plan import (
-    render_plan_steps_start_view,
-    render_plan_update_view,
-)
+from frontends.terminal.renderers.plan import render_plan_update_view
 from frontends.terminal.text_layout import layout_styled_line
 from prompt_toolkit.utils import get_cwidth
 
@@ -34,24 +30,6 @@ def test_plan_update_without_explanation_branches_to_first_item() -> None:
     assert item_text.style.foreground == "ansicyan"
 
 
-def test_plan_steps_branches_from_title_column() -> None:
-    block = render_plan_steps_start_view(PlanStepsStartView(
-        loops=1,
-        stop_on_fail=True,
-        step_count=2,
-        tools=("shell_command", "jq"),
-        omitted_steps=0,
-    ))
-
-    assert block.plain_text == (
-        "• Plan Steps\n"
-        "  └ loops=1 · steps=2 · stop_on_fail=true\n"
-        "    - shell_command\n"
-        "    - jq"
-    )
-    assert "".join(span.text for span in block.spans) == block.plain_text
-
-
 def test_plan_update_wraps_explanation_and_steps_with_hanging_indent() -> None:
     block = render_plan_update_view(
         PlanUpdateView(
@@ -69,28 +47,6 @@ def test_plan_update_wraps_explanation_and_steps_with_hanging_indent() -> None:
     assert all(get_cwidth(line) <= 20 for line in lines)
     assert lines[1].startswith("  └ ")
     assert all(line.startswith("    ") for line in lines[2:])
-
-
-def test_plan_steps_wraps_tool_names_below_list_marker() -> None:
-    block = render_plan_steps_start_view(
-        PlanStepsStartView(
-            loops=100,
-            stop_on_fail=True,
-            step_count=20,
-            tools=("tool-name-" * 12,),
-            omitted_steps=12,
-        ),
-        terminal_width=20,
-        measure_width=get_cwidth,
-    )
-    lines = block.plain_text.splitlines()
-
-    assert all(get_cwidth(line) <= 20 for line in lines)
-    tool_index = next(
-        index for index, line in enumerate(lines)
-        if line.startswith("    - ")
-    )
-    assert lines[tool_index + 1].startswith("      ")
 
 
 def test_styled_layout_does_not_split_combined_display_units() -> None:

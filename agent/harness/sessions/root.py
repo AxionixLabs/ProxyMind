@@ -13,7 +13,6 @@ from collections.abc import (
 from pathlib import Path
 
 from agent.application.config.session_identity import derive_local_session_id
-from agent.application.agents.views import AgentSnapshot
 from agent.application.turns.compact_result import CompactEvent
 from agent.application.turns.context_usage import ContextUsageProjection
 from agent.application.views.context_usage import SessionExitSnapshot
@@ -67,10 +66,6 @@ FreshPreferenceProvider: typing.TypeAlias = Callable[
     Awaitable[dict[str, typing.Any]],
 ]
 TranscriptPathProvider: typing.TypeAlias = Callable[[str], str]
-SubagentShutdown: typing.TypeAlias = Callable[
-    [str],
-    Awaitable[tuple[AgentSnapshot, ...]],
-]
 SessionCleanup: typing.TypeAlias = Callable[[str], Awaitable[None]]
 SessionRuntimeClose: typing.TypeAlias = Callable[[str, str], Awaitable[None]]
 CommandHookCleanup: typing.TypeAlias = Callable[[str], None]
@@ -146,7 +141,6 @@ class RootConversationSession:
         transcript_path_for: TranscriptPathProvider,
         hook_scope_provider: HookScopeProviderPort,
         session_lifecycle: SessionLifecycleGateway,
-        subagent_shutdown: SubagentShutdown,
         hook_session_cleanup: SessionCleanup,
         javascript_session_cleanup: SessionCleanup,
         desktop_session_cleanup: SessionCleanup,
@@ -170,7 +164,6 @@ class RootConversationSession:
         self._transcript_path_for = transcript_path_for
         self._hook_scope_provider = hook_scope_provider
         self._session_lifecycle = session_lifecycle
-        self._subagent_shutdown = subagent_shutdown
         self._hook_session_cleanup = hook_session_cleanup
         self._javascript_session_cleanup = javascript_session_cleanup
         self._desktop_session_cleanup = desktop_session_cleanup
@@ -322,15 +315,9 @@ class RootConversationSession:
         request_id: str,
         cid: str,
         sid: str,
-        snapshots: tuple[AgentSnapshot, ...],
+        descendants: tuple[ThreadDeletionTarget, ...],
     ) -> ThreadDeletionRequest:
-        """从已关闭子任务快照冻结正式线上删除范围。"""
-        descendants = tuple(
-            ThreadDeletionTarget(snapshot.thread.cid, snapshot.thread.sid)
-            for snapshot in snapshots
-            if valid_session_ids(snapshot.thread.cid, snapshot.thread.sid)
-            and (snapshot.thread.cid, snapshot.thread.sid) != (cid, sid)
-        )
+        """冻结本地历史身份，原生子线程由内核级联删除。"""
         return ThreadDeletionRequest(
             request_id=request_id,
             root=ThreadDeletionTarget(cid, sid),
@@ -340,7 +327,6 @@ class RootConversationSession:
     @staticmethod
     def _deletion_plan(
         request: ThreadDeletionRequest,
-        snapshots: tuple[AgentSnapshot, ...],
     ) -> LocalDeletionPlan:
         """把线程范围映射成已确认的本地身份集合。"""
         targets: list[LocalDeletionTarget] = []
@@ -352,15 +338,10 @@ class RootConversationSession:
                 })
                 for source in ("cli", "tui")
             }
-            for snapshot in snapshots:
-                if (snapshot.thread.cid, snapshot.thread.sid) == (
-                    thread_target.cid,
-                    thread_target.sid,
-                ):
-                    local_ids.add(derive_local_session_id(
-                        snapshot.thread.source,
-                        {"cid": thread_target.cid, "sid": thread_target.sid},
-                    ))
+            if thread_target != request.root:
+                local_ids.add(derive_local_session_id("subagent", {
+                    "cid": thread_target.cid, "sid": thread_target.sid,
+                }))
             targets.append(LocalDeletionTarget(
                 thread_target.cid,
                 thread_target.sid,
@@ -495,7 +476,7 @@ class RootConversationSession:
         sid: str,
         transcript_path: str,
         transcript: TranscriptSessionPort,
-        subagent_snapshots: tuple[AgentSnapshot, ...],
+        child_sessions: tuple[str, ...] = (),
     ) -> None:
         """在已收束子任务后写入终态 Hook 并释放会话资源。"""
 
@@ -511,9 +492,9 @@ class RootConversationSession:
             finally:
                 transcript.close()
 
-        for snapshot in subagent_snapshots:
-            await self._hook_session_cleanup(snapshot.thread.sid)
-        for cleanup_sid in (*[snapshot.thread.sid for snapshot in subagent_snapshots], sid):
+        for child in child_sessions:
+            await self._hook_session_cleanup(child)
+        for cleanup_sid in (*child_sessions, sid):
             try:
                 await self._desktop_session_cleanup(cleanup_sid)
             finally:
@@ -818,14 +799,12 @@ class RootConversationSession:
             session_id=sid,
         )
 
-        subagent_snapshots = await self._subagent_shutdown(sid)
         await self._finish_end(
             reason=reason,
             cid=cid,
             sid=sid,
             transcript_path=transcript_path,
             transcript=transcript,
-            subagent_snapshots=subagent_snapshots,
         )
         if reason == "archive":
             self._context_usage.close()
@@ -857,10 +836,10 @@ class RootConversationSession:
                 return SessionDeletionResult(
                     "unknown", request_id=existing.plan.request_id, code="recovery_required",
                 )
-            snapshots = await self._subagent_shutdown(sid)
-            request = self._deletion_request(request_id, cid, sid, snapshots)
-            plan = self._deletion_plan(request, snapshots)
             try:
+                descendants = await asyncio.to_thread(store.historical_children, sid)
+                request = self._deletion_request(request_id, cid, sid, descendants)
+                plan = self._deletion_plan(request)
                 # 先落盘再发请求；取消、断连及进程崩溃都只能恢复同一身份。
                 await self._await_cleanup(asyncio.to_thread(store.prepare, plan))
             except Exception as error:
@@ -873,7 +852,7 @@ class RootConversationSession:
                 if error.outcome == "rejected":
                     await self._await_cleanup(asyncio.to_thread(store.rejected, plan))
                 return SessionDeletionResult(error.outcome, request_id=request_id, code=error.code)
-            return await self._complete_deletion(plan, snapshots=snapshots)
+            return await self._complete_deletion(plan)
 
     async def recover_delete(self, request_id: str) -> SessionDeletionResult:
         """查询尚未确定的原请求，并在完成后继续本地清理。"""
@@ -908,7 +887,7 @@ class RootConversationSession:
         return await self._complete_deletion(plan)
 
     async def _complete_deletion(
-        self, plan: LocalDeletionPlan, *, snapshots: tuple[AgentSnapshot, ...] | None = None,
+        self, plan: LocalDeletionPlan,
     ) -> SessionDeletionResult:
         """内核确认后收束目标资源并幂等清理，失败保留完整意图。"""
         store = self._session_deletion_store
@@ -925,11 +904,6 @@ class RootConversationSession:
                 )
             self._deleted_identity = (cid, sid)
         try:
-            if snapshots is None:
-                snapshots = await self._subagent_shutdown(sid)
-            expected = {(target.cid, target.sid) for target in plan.targets}
-            if any((snapshot.thread.cid, snapshot.thread.sid) not in expected for snapshot in snapshots):
-                raise SessionDeletionConflict("deletion scope changed during recovery")
             if self._session_runtime_close is not None:
                 await self._session_runtime_close(cid, sid)
             if is_current:
@@ -942,7 +916,7 @@ class RootConversationSession:
                 await self._finish_end(
                     reason="deleted", cid=cid, sid=sid, transcript_path=path,
                     transcript=self._transcript_factory(path, session_id=sid),
-                    subagent_snapshots=snapshots,
+                    child_sessions=tuple(target.sid for target in plan.targets if target != plan.root),
                 )
             else:
                 for target in plan.targets:

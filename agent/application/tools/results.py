@@ -28,7 +28,6 @@ class LocalToolSource(enum.StrEnum):
     """标识本地工具结果的执行来源。"""
 
     CLIENT = "client"
-    BUILTIN = "builtin"
 
 
 def _freeze_object(

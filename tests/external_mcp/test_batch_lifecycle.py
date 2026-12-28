@@ -216,7 +216,6 @@ def make_resources(runtime):
     return ExecutionResources(
         tool_runtime_builder=CompositeToolRuntime,
         client_registry_factory=lambda: registry,
-        builtin_registry_factory=lambda: registry,
         external_runtime_factory=lambda: runtime,
         await_cleanup=cleanup,
     )

@@ -18,9 +18,6 @@ def _resources(
     client_registry = SimpleNamespace(
         list_tools=lambda: SimpleNamespace(tools=("one", "two")),
     )
-    builtin_registry = SimpleNamespace(
-        list_tools=lambda: SimpleNamespace(tools=()),
-    )
     client_factory = client_registry_factory or Mock(
         return_value=client_registry,
     )
@@ -33,7 +30,6 @@ def _resources(
     resources = ExecutionResources(
         tool_runtime_builder=runtime_builder,
         client_registry_factory=client_factory,
-        builtin_registry_factory=Mock(return_value=builtin_registry),
         external_runtime_factory=None,
         await_cleanup=await_cleanup,
     )

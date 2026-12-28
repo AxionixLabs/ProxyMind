@@ -40,7 +40,6 @@ def record():
 
 async def resumed(record):
     session, resources = _root_session()
-    resources.shutdown_root.return_value = ()
     resources.store.load_context_usage.return_value = record
     await session.bind(record.cid, record.sid)
     return session, resources
@@ -73,7 +72,6 @@ async def test_cold_resume_uses_transcript_even_without_token_counts(record, ter
         for name in ("turn.started", terminal)
     )
     session, resources = _root_session(transcript_entries=entries)
-    resources.shutdown_root.return_value = ()
     await session.bind(record.cid, record.sid)
     await session.end(reason="exit")
     snapshot = session.take_exit_snapshot()
@@ -98,7 +96,6 @@ async def test_only_matching_kernel_terminal_can_confirm_stop(record, interrupte
 @pytest.mark.anyio
 async def test_unbound_and_never_confirmed_new_session_have_no_resume():
     session, resources = _root_session()
-    resources.shutdown_root.return_value = ()
     await session.end(reason="exit")
     assert session.take_exit_snapshot() is None
     await session.reset()
@@ -196,7 +193,6 @@ async def test_cancelled_delete_keeps_intent_for_exit(record):
 @pytest.mark.anyio
 async def test_pending_delete_without_confirmed_remote_usage_still_has_recovery_identity():
     session, resources = _root_session()
-    resources.shutdown_root.return_value = ()
     await session.begin_turn()
     session._session_deletion_store = _Store()
     session._thread_deletion = _Remote(error=ThreadDeletionError(outcome="unknown", code="timeout"))

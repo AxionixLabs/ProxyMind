@@ -56,9 +56,6 @@ def _root_session(
         unarchive_session=Mock(return_value={"status": "active"}),
     )
     lifecycle = SimpleNamespace(end=AsyncMock(return_value=True))
-    shutdown_root = AsyncMock(return_value=(SimpleNamespace(
-        thread=SimpleNamespace(sid="sid_child"),
-    ),))
     hook_cleanup = AsyncMock()
     javascript_cleanup = AsyncMock()
     desktop_cleanup = AsyncMock()
@@ -91,7 +88,6 @@ def _root_session(
         transcript_path_for=lambda _sid: "D:/sessions/session.jsonl",
         hook_scope_provider=SimpleNamespace(),
         session_lifecycle=lifecycle,
-        subagent_shutdown=shutdown_root,
         hook_session_cleanup=hook_cleanup,
         javascript_session_cleanup=javascript_cleanup,
         desktop_session_cleanup=desktop_cleanup,
@@ -105,7 +101,6 @@ def _root_session(
         transcript=transcript,
         store=store,
         lifecycle=lifecycle,
-        shutdown_root=shutdown_root,
         hook_cleanup=hook_cleanup,
         javascript_cleanup=javascript_cleanup,
         desktop_cleanup=desktop_cleanup,
@@ -118,7 +113,6 @@ def _root_session(
 @pytest.mark.parametrize("status", ["completed", "failed", "unknown"])
 async def test_manual_compaction_tracks_kernel_status_without_stream_cursor(status):
     session, resources = _root_session()
-    resources.shutdown_root.return_value = ()
     cid, sid = "cid_test_12345678", "sid_test_1_abcdef"
     await session.bind(cid, sid)
     session.observe_kernel_turn(cid, sid, "turn", terminal=True)
@@ -261,7 +255,6 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     host = ApplicationHost.__new__(ApplicationHost)
     host.history_workspace = normalize_workspace(launch)
     host.settings = SettingsSession(config, Preferences(config), preset_permissions("auto"))
-    host.subagents = SimpleNamespace(bind_workspace=Mock())
     host.command_hook_sessions = SimpleNamespace(clear=Mock())
     host.javascript_execution = SimpleNamespace()
     host.desktop_execution = SimpleNamespace()
@@ -269,10 +262,9 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     host.permission_grants = SimpleNamespace()
     host.runtime_services = SimpleNamespace(
         create_client_tool_registry=Mock(side_effect=ValueError("bad registry") if fail_preparation else None),
-        create_builtin_tool_registry=Mock(),
     )
     host.execution = SimpleNamespace(
-        activate_registries=Mock(), external_mcp=McpRuntimeOwner(runtime_factory=Mock()),
+        activate_client_registry=Mock(), external_mcp=McpRuntimeOwner(runtime_factory=Mock()),
     )
     codings = []
 
@@ -312,7 +304,6 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
             assert config.workspace == launch
             assert conversation.sid == "sid_test_1_abcdef"
             root_resources.lifecycle.end.assert_not_awaited()
-            host.subagents.bind_workspace.assert_not_called()
             runtime.replace_transcript.assert_not_called()
             codings[1].close.assert_awaited_once()
             codings[0].close.assert_not_awaited()
@@ -324,12 +315,8 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
             assert host.settings.permissions.approval_policy == "never"
             assert host.features.subagents
             assert host.workspace_runtime.coding is codings[1]
-            binding = host.subagents.bind_workspace.call_args.kwargs
-            assert binding["execution_policy"] is host.workspace_runtime.execution_policy
-            assert binding["patch_preview"] is codings[1].preview_patch
-            assert binding["settings"].max_depth == 3
-            assert binding["enabled"]
-            host.execution.activate_registries.assert_called_once()
+            assert host.agent_settings.max_depth == 3
+            host.execution.activate_client_registry.assert_called_once()
             assert root_resources.lifecycle.end.call_args.args[1].cwd == normalize_workspace(launch)
             assert root_resources.store.touch_session.call_args.kwargs["workspace"] == normalize_workspace(target)
             runtime.replace_transcript.assert_called_once()
@@ -391,7 +378,7 @@ def test_controller_keeps_workspace_when_runtime_replacement_fails(
 
 
 @pytest.mark.anyio
-async def test_controller_stops_subagents_before_shared_resources() -> None:
+async def test_controller_closes_shared_resources_in_order() -> None:
     timeline = []
     async def step(name):
         timeline.append(name)
@@ -399,7 +386,6 @@ async def test_controller_stops_subagents_before_shared_resources() -> None:
     resources = ProcessResourceOwner(
         close_subscription=lambda: step("subscription"),
         cancel_service_startup=lambda: step("service_startup"),
-        shutdown_subagents=lambda: step("subagents"),
         close_approvals=lambda: step("approvals"),
         clear_command_hooks=lambda: timeline.append("command_hooks"),
         close_hooks=lambda: step("hooks"),
@@ -416,7 +402,6 @@ async def test_controller_stops_subagents_before_shared_resources() -> None:
     assert timeline == [
         "subscription",
         "service_startup",
-        "subagents",
         "approvals",
         "command_hooks",
         "hooks",
@@ -446,7 +431,6 @@ async def test_process_resources_resume_at_failed_step() -> None:
     resources = ProcessResourceOwner(
         close_subscription=lambda: step("subscription"),
         cancel_service_startup=cancel_startup,
-        shutdown_subagents=lambda: step("subagents"),
         close_approvals=lambda: step("approvals"),
         clear_command_hooks=lambda: timeline.append("command_hooks"),
         close_hooks=lambda: step("hooks"),
@@ -470,7 +454,6 @@ async def test_process_resources_resume_at_failed_step() -> None:
         "subscription",
         "service_startup",
         "service_startup",
-        "subagents",
         "approvals",
         "command_hooks",
         "hooks",
@@ -511,18 +494,15 @@ async def test_root_session_end_uses_current_snapshot(
     snapshot = session.assistant_reply_snapshot()
     assert snapshot is not None
     assert snapshot.source == "  final answer\r\n"
-    resources.shutdown_root.assert_awaited_once_with(
-        "sid_test_1_abcdef"
-    )
-    resources.hook_cleanup.assert_awaited_once_with("sid_child")
+    resources.hook_cleanup.assert_not_awaited()
     assert [
         item.args[0]
         for item in resources.javascript_cleanup.await_args_list
-    ] == ["sid_child", "sid_test_1_abcdef"]
+    ] == ["sid_test_1_abcdef"]
     assert [
         item.args[0]
         for item in resources.desktop_cleanup.await_args_list
-    ] == ["sid_child", "sid_test_1_abcdef"]
+    ] == ["sid_test_1_abcdef"]
     resources.command_cleanup.assert_called_once_with(
         "sid_test_1_abcdef"
     )

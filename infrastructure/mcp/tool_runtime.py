@@ -62,7 +62,6 @@ class CompositeToolRuntime(ToolRuntimePort):
                 service_session=service_session,
                 external_group=external_tools,
                 client_registry=self._sources.client_registry(),
-                builtin_registry=self._sources.builtin_registry(),
             )
 
             await self.run_before_user_flow(before_user_flow)

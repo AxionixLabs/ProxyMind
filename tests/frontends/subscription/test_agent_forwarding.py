@@ -212,7 +212,6 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
         turn_count=3, fork_source_available=True,
     )
     session, resources = _root_session(state)
-    resources.shutdown_root.return_value = ()
     session.hook_scope_provider.hook_scope = HookExecutionScope.empty
     requests: list[TurnContext] = []
 

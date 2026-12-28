@@ -6,10 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from mcp import types as mcp_types
 
-from agent.application.tools.definitions import (
-    BuiltinTool,
-    ClientTool,
-)
+from agent.application.tools.definitions import ClientTool
 from agent.application.tools.results import (
     LocalToolResult,
     LocalToolSource,
@@ -70,23 +67,6 @@ def _client_tool(name: str = "inspect_context") -> ClientTool:
         input_schema={"type": "object"},
         handler=handler,
     )
-
-
-def _builtin_tool(name: str = "request_permissions") -> BuiltinTool:
-    async def handler(arguments, runtime):
-        return _local_result(name, LocalToolSource.BUILTIN)
-
-    return BuiltinTool(
-        name=name,
-        description="test",
-        input_schema={"type": "object"},
-        handler=handler,
-    )
-
-
-def test_local_tool_registry_rejects_mixed_sources() -> None:
-    with pytest.raises(ValueError, match="cannot mix tool sources"):
-        ToolRegistry([_client_tool(), _builtin_tool()])
 
 
 def test_local_tool_registry_rejects_duplicate_names() -> None:
@@ -215,42 +195,6 @@ async def test_client_tool_rejects_missing_turn_context() -> None:
         )
 
     handler.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_builtin_tool_uses_separate_registry_and_wire_metadata() -> None:
-    received = []
-
-    async def handler(arguments, runtime):
-        received.append((arguments, runtime))
-        return _local_result(
-            "request_permissions",
-            LocalToolSource.BUILTIN,
-        )
-
-    registry = ToolRegistry([BuiltinTool(
-        name="request_permissions",
-        description="test",
-        input_schema={"type": "object"},
-        handler=handler,
-    )])
-    session = CompositeToolSession(builtin_registry=registry)
-
-    listed = await session.list_tools()
-    assert listed.tools[0].name == "request_permissions"
-    assert listed.tools[0].meta["builtin"] is True
-
-    result = await session.call_tool(
-        "request_permissions",
-        {"permissions": {}},
-        call_id="call_builtin",
-        turn_context=_child_turn(),
-        pref_config={"primary": {"model": "test-model"}},
-    )
-
-    assert result.isError is False
-    assert received[0][0] == {"permissions": {}}
-    assert received[0][1].call_id == "call_builtin"
 
 
 @pytest.mark.anyio

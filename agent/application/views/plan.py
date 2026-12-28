@@ -27,16 +27,5 @@ class PlanUpdateView:
     items: tuple[PlanItemView, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class PlanStepsStartView:
-    """描述计划步骤开始执行时的展示数据。"""
-
-    loops: int
-    stop_on_fail: bool
-    step_count: int
-    tools: tuple[str, ...]
-    omitted_steps: int
-
-
 if __name__ == '__main__':
     pass

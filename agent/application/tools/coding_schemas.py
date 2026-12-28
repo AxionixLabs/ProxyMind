@@ -4,10 +4,43 @@
 import copy
 import typing
 
-from agent.application.tools.permissions import PERMISSION_PROFILE_SCHEMA
 from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_YIELD_MS
 from agent.ports.process_tools import WRITE_STDIN_DEFAULT_WAIT_MS
 from agent.ports.process_tools import WRITE_STDIN_EMPTY_MAX_WAIT_MS
+
+PERMISSION_PROFILE_SCHEMA: dict[str, typing.Any] = {
+    "type": "object",
+    "properties": {
+        "network": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean",
+                    "description": "是否请求网络访问。",
+                },
+            },
+            "additionalProperties": False,
+        },
+        "file_system": {
+            "type": "object",
+            "properties": {
+                "read": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "请求读取的路径列表。",
+                },
+                "write": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "请求写入的路径列表。",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    "additionalProperties": False,
+    "description": "要申请的文件系统或网络权限。",
+}
 
 JS_REPL_INPUT_SCHEMA: dict[str, typing.Any] = {
     "type": "object",

@@ -31,13 +31,11 @@ class CompositeToolSession(McpSessionPort):
         service_session: McpSessionPort | None = None,
         external_group: ExternalToolGroupPort | None = None,
         client_registry: ToolRegistryPort | None = None,
-        builtin_registry: ToolRegistryPort | None = None,
     ) -> None:
         """保存可选服务会话、外部工具分组及两类本地工具。"""
         self.service_session = service_session
         self.external_group = external_group
         self.client_registry = client_registry
-        self.builtin_registry = builtin_registry
 
     def display_name_for_tool(self, name: str) -> str:
         """把外部工具限定名投影为服务声明的原始名称。"""
@@ -70,11 +68,6 @@ class CompositeToolSession(McpSessionPort):
         """返回全部可用工具合并后的工具列表。"""
         client_names: set[str] = set()
         tools: list[mcp_types.Tool] = []
-
-        if self.builtin_registry is not None:
-            builtin_result = self.builtin_registry.list_tools()
-            tools.extend(builtin_result.tools)
-            client_names.update(tool.name for tool in builtin_result.tools)
 
         if self.client_registry is not None:
             client_result = self.client_registry.list_tools()
@@ -155,19 +148,6 @@ class CompositeToolSession(McpSessionPort):
     ) -> mcp_types.CallToolResult:
         """根据工具名称选择外部会话或本地会话执行调用。"""
         payload = arguments if args is None else args
-
-        if self.builtin_registry is not None and self.builtin_registry.has_tool(name):
-            return await self.builtin_registry.call_tool(
-                self,
-                name,
-                payload,
-                read_timeout_seconds=read_timeout_seconds,
-                progress_callback=progress_callback,
-                meta=meta,
-                call_id=call_id,
-                turn_context=turn_context,
-                pref_config=pref_config,
-            )
 
         if self.client_registry is not None and self.client_registry.has_tool(name):
             return await self.client_registry.call_tool(

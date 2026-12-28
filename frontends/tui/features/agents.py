@@ -1,20 +1,13 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import json
 import typing
 
 from prompt_toolkit.utils import get_cwidth
 
 from agent.application.agents.views import AgentSnapshot
-from agent.domain.transcripts import (
-    TranscriptEntry,
-    TranscriptReplay,
-)
-from agent.harness.agents.control import AgentNotFoundError
 from agent.ports.presentation import TextSpan
 from frontends.terminal.text import sanitize_terminal_text
-from infrastructure.persistence.transcripts import TranscriptReader
 from ..core.models import (
     CLOSE_MENU_FOOTER_HINT,
     FragmentBlock,
@@ -41,13 +34,6 @@ _MAIN_ACTION = object()
 _BACK_ACTION = object()
 _SHOW_ACTION = object()
 _INTERRUPT_ACTION = object()
-_RESUME_ACTION = object()
-_CLOSE_ACTION = object()
-
-_ACTIVE_STATUSES = frozenset({
-    "pending",
-    "running"
-})
 
 
 async def manage_agents(
@@ -139,10 +125,6 @@ async def _run_agent_action(
             return None
         if action is _INTERRUPT_ACTION:
             await host.subagents.interrupt(root_session_id, snapshot.agent_id)
-        elif action is _RESUME_ACTION:
-            await host.subagents.resume(root_session_id, snapshot.agent_id)
-        elif action is _CLOSE_ACTION:
-            await host.subagents.close(root_session_id, snapshot.agent_id)
         else:
             return None
 
@@ -161,10 +143,7 @@ async def _agent_snapshots(host: "TuiApplicationHost", root_session_id: str) -> 
     if not root_session_id:
         return ()
 
-    try:
-        return await host.subagents.snapshots(root_session_id)
-    except AgentNotFoundError:
-        return ()
+    return await host.subagents.snapshots(root_session_id)
 
 
 def current_agent_root_session_id(host: "TuiApplicationHost") -> str:
@@ -192,8 +171,8 @@ def agent_list_menu(
         options.append(MenuOption(
             value=snapshot.agent_id,
             label=(
-                f"{'  ' * max(0, snapshot.context.depth - 1)}"
-                f"• {snapshot.context.task_path}"
+                f"{'  ' * max(0, snapshot.task_path.count('/') - 2)}"
+                f"• {snapshot.task_path}"
             ),
             detail=f"{snapshot.agent_id} · {snapshot.status}",
             on_select=(
@@ -222,8 +201,8 @@ def agent_snapshot_block(
 ) -> FragmentBlock:
     """生成单个执行线程写入正文的当前状态快照。"""
     summary = _agent_snapshot_line(
-        f"{snapshot.context.task_path} · {snapshot.status} · "
-        f"turns={snapshot.turn_count} queued={snapshot.queued_count}",
+        f"{snapshot.task_path} · {snapshot.status}"
+        + (f" · turns={snapshot.turn_count}" if snapshot.turn_count is not None else ""),
         prefix="  • ",
         terminal_width=terminal_width,
     )
@@ -243,7 +222,7 @@ def agent_snapshot_block(
             TextSpan(status, TERMINAL_DIM_STYLE),
         ))
 
-    for index, line in enumerate(_agent_activity(snapshot)):
+    for index, line in enumerate(snapshot.activity):
         prefix = "    ↳ " if index == 0 else "      "
         parts.extend((
             "\n",
@@ -298,7 +277,7 @@ def agent_detail_menu(
             detail="return to agent list",
         ),
     ]
-    if snapshot.status in _ACTIVE_STATUSES:
+    if snapshot.interruptible:
         actions.append(MenuOption(
             value=_INTERRUPT_ACTION,
             label="Interrupt",
@@ -309,29 +288,6 @@ def agent_detail_menu(
                 else None
             ),
         ))
-    if snapshot.status == "closed":
-        actions.append(MenuOption(
-            value=_RESUME_ACTION,
-            label="Resume",
-            detail="reopen this thread for future input",
-            on_select=(
-                lambda: on_action(_RESUME_ACTION)
-                if on_action is not None
-                else None
-            ),
-        ))
-    else:
-        actions.append(MenuOption(
-            value=_CLOSE_ACTION,
-            label="Close",
-            detail="close this thread and its descendants",
-            on_select=(
-                lambda: on_action(_CLOSE_ACTION)
-                if on_action is not None
-                else None
-            ),
-        ))
-
     return MenuRequest(
         title="Agent actions",
         view_id=_agent_detail_view_id(root_session_id, snapshot.agent_id),
@@ -352,7 +308,7 @@ def agent_failure_panel(
     return MenuRequest(
         title="Agent operation",
         view_id=f"agents:failure:{snapshot.agent_id}",
-        status=snapshot.context.task_path,
+        status=snapshot.task_path,
         body=(f"■ Failed: {_inline_text(message)}",),
         help_text="",
         footer_hint=CLOSE_MENU_FOOTER_HINT,
@@ -378,7 +334,7 @@ def _tree_ordered_snapshots(
     roots: list[AgentSnapshot] = []
 
     for snapshot in snapshots:
-        parent_id_value = snapshot.context.parent_agent_id
+        parent_id_value = snapshot.parent_agent_id
         if not isinstance(parent_id_value, str) or parent_id_value not in known_ids:
             roots.append(snapshot)
             continue
@@ -399,51 +355,6 @@ def _tree_ordered_snapshots(
     for root in roots:
         append_subtree(root)
     return tuple(ordered)
-
-
-def _agent_activity(snapshot: AgentSnapshot) -> tuple[str, ...]:
-    """读取子执行线程最近的有界消息和工具活动。"""
-    path = str(snapshot.thread.transcript_path or "").strip()
-    if path:
-        entries = TranscriptReplay(
-            TranscriptReader(path).read_tail(40)
-        ).build()
-        activity = tuple(
-            text
-            for entry in reversed(entries)
-            for text in [_activity_text(entry)]
-            if text
-        )[:2]
-        if activity:
-            return tuple(reversed(activity))
-
-    if snapshot.status == "pending":
-        return ("Waiting to start",)
-    return ()
-
-
-def _activity_text(entry: TranscriptEntry) -> str:
-    """把一项持久事件转换为单行活动摘要。"""
-    if entry.event in {"tool.started", "tool.completed", "tool.failed"}:
-        name = str(entry.payload.get("name") or "tool").strip() or "tool"
-        arguments = entry.payload.get("arguments")
-        if name == "shell_command" and isinstance(arguments, dict):
-            command = _inline_text(arguments.get("command"), limit=160)
-            return f"$ {command}" if command else "$ shell_command"
-        if isinstance(arguments, dict) and arguments:
-            serialized = json.dumps(
-                arguments,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                default=str,
-            )
-            return _inline_text(f"$ {name} {serialized}", limit=160)
-        return f"$ {name}"
-
-    if entry.event == "message.created" and entry.actor == "assistant":
-        return _inline_text(entry.payload.get("content"), limit=160)
-
-    return ""
 
 
 def _inline_text(value: typing.Any, limit: int = 240) -> str:
