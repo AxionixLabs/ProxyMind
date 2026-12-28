@@ -20,7 +20,6 @@ from agent.ports.session_deletion import (
     LocalDeletionTarget,
 )
 from agent.protocol import (
-    ModelStreamRequest,
     SubmitTurnCommand,
 )
 from agent.protocol.context_usage import (
@@ -122,10 +121,6 @@ async def seed(directory: Path, owner: LocalDeletionTarget) -> None:
     request = command(owner)
 
     async def execute(submitted: SubmitTurnCommand) -> _Result:
-        await backend.runs.save_remote_request(submitted, ModelStreamRequest(
-            cid=owner.cid, sid=owner.sid, turn_id="turn_" + owner.sid,
-            pref_config={"primary": {"model": "test-model"}}, message="isolated acceptance", tools=(),
-        ))
         return _Result()
 
     try:
@@ -148,7 +143,7 @@ def rows(directory: Path) -> dict[str, int]:
         "history": ("conversation_session_cursors", "conversation_context_usage", "conversation_pending_forks"),
         "agents": ("agent_graph_checkpoints",),
         "effects": ("local_effects", "local_tool_results"),
-        "runtime": ("run_events", "run_snapshots", "run_remote_requests", "run_outbox", "run_facts"),
+        "runtime": ("run_events", "run_snapshots", "run_outbox", "run_facts"),
         "approvals": ("approval_facts",),
     }
     counts: dict[str, int] = {}

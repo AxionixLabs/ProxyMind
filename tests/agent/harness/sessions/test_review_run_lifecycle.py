@@ -17,7 +17,6 @@ from agent.ports import (
 )
 from agent.ports.conversation import LocalSessionsPort
 from agent.protocol import (
-    ModelStreamRequest,
     ReviewStreamRequest,
     RunEvent,
     SubmitReviewCommand,
@@ -300,41 +299,6 @@ async def test_review_requeue_is_serialized_by_the_session_owner(
         "run_redispatch_queued",
     ]
     await owner.close()
-
-
-@pytest.mark.anyio
-async def test_review_store_reuses_exact_request_and_rejects_conflict(
-    tmp_path: Path,
-) -> None:
-    """确保重复冻结幂等且变更过的快照被拒绝。"""
-    store = SQLiteRunStore(tmp_path / "runtime.db")
-    command = _command()
-    await _append_started(store, command)
-
-    first = await store.save_remote_request(command, command.request)
-    duplicate = await store.save_remote_request(command, command.request)
-
-    assert duplicate == first
-    with pytest.raises(
-        RunPersistenceConflict,
-        match="does not match frozen command",
-    ):
-        await store.save_remote_request(
-            command,
-            _request(patch="diff --git a/b.py b/b.py\n"),
-        )
-    with pytest.raises(TypeError, match="requires a review request"):
-        await store.save_remote_request(
-            command,
-            ModelStreamRequest(
-                cid=CID,
-                sid=SID,
-                turn_id=TURN_ID,
-                pref_config={},
-                message="review",
-                tools=(),
-            ),
-        )
 
 
 @pytest.mark.anyio

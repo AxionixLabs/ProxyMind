@@ -8,10 +8,9 @@ import pytest
 
 import agent.harness.execution.root_runner as root_runner_module
 import frontends.subscription.forwarding as forwarding_module
-from agent.adapters.protocol.model_request import build_model_stream_request
 from agent.harness.hooks.scope import HookExecutionScope
 from agent.harness.sessions.conversation import ConversationState
-from agent.protocol import ModelStreamRequest
+from agent.application.turns.context import TurnContext
 from protocol.schema.identifiers import (
     new_cid,
     new_sid,
@@ -176,7 +175,6 @@ async def test_agent_executor_runs_message_and_sends_completion() -> None:
         exec_env={"snapshot_id": "envsnap_subscription"},
         session_mode="create",
         turn_id="turn_remote",
-        on_model_request_frozen=ANY,
         metadata={
             "origin": "server",
             "cid": "cid-1",
@@ -216,13 +214,10 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
     session, resources = _root_session(state)
     resources.shutdown_root.return_value = ()
     session.hook_scope_provider.hook_scope = HookExecutionScope.empty
-    requests: list[ModelStreamRequest] = []
+    requests: list[TurnContext] = []
 
     async def capture_request(_runtime, preferences, execution, _operation, **_kwargs):
-        request = build_model_stream_request(
-            execution.context, pref_config=preferences,
-            message=execution.message, tools=[], options={},
-        )
+        request = execution.context
         requests.append(request)
         session.observe_remote_turn(request.cid, request.sid, request.turn_id, terminal=True)
         return RunResult(status="completed")
@@ -251,7 +246,7 @@ async def test_forwarded_new_session_after_history_creates_then_continues(
                     payload={"message": "inspect", "session_mode": mode, "turn_id": f"turn_remote_{index}"},
                 ),
             )
-            assert requests[-1].options["session_mode"] == mode
+            assert requests[-1].session_mode == mode
             assert (requests[-1].cid, requests[-1].sid, requests[-1].turn_id) == (cid, sid, f"turn_remote_{index}")
             if mode == "create":
                 resources.context_recovery.load.assert_not_awaited()

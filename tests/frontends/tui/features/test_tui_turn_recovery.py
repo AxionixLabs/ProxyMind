@@ -15,7 +15,6 @@ from agent.domain import RunStatus
 from agent.ports.conversation import LocalSessionsPort
 from agent.ports import RunSnapshot
 from agent.protocol import (
-    ModelStreamRequest,
     SubmitTurnCommand,
 )
 from frontends.tui.core.runtime import TuiRuntime

@@ -16,7 +16,6 @@ from agent.domain.execution_policy import SandboxPermission
 from agent.protocol import (
     McpToolDefinition,
     McpToolResult,
-    ModelStreamRequest,
     RunCommand,
     TurnControlReceipt,
 )
@@ -32,10 +31,6 @@ TransportRecoveryPhase: typing.TypeAlias = typing.Literal[
     "replaying",
     "caught_up",
     "closed",
-]
-ModelRequestFrozenCallback: typing.TypeAlias = Callable[
-    [ModelStreamRequest],
-    Awaitable[None],
 ]
 ToolServiceState: typing.TypeAlias = typing.Literal[
     "stopped",

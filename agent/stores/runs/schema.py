@@ -3,12 +3,9 @@
 
 import typing
 
-from agent.stores.sessions.retirement import (
-    coordinate_guard_sql,
-    key_guard_sql,
-)
+from agent.stores.sessions.retirement import key_guard_sql
 
-RUN_STORE_SCHEMA_VERSION: typing.Final = 5
+RUN_STORE_SCHEMA_VERSION: typing.Final = 6
 RUN_SNAPSHOT_VERSION: typing.Final = 1
 
 RUN_STORE_SCHEMA_SQL = """
@@ -45,23 +42,6 @@ CREATE TABLE IF NOT EXISTS run_snapshots (
 CREATE INDEX IF NOT EXISTS idx_run_snapshots_recovery
     ON run_snapshots (session_id, status, updated_at);
 
-CREATE TABLE IF NOT EXISTS run_remote_requests (
-    run_id TEXT PRIMARY KEY,
-    request_kind TEXT NOT NULL,
-    cid TEXT NOT NULL,
-    sid TEXT NOT NULL,
-    turn_id TEXT NOT NULL,
-    request_json TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    FOREIGN KEY (run_id) REFERENCES run_snapshots(run_id)
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_run_remote_requests_turn
-    ON run_remote_requests (cid, sid, turn_id);
-
 CREATE TABLE IF NOT EXISTS run_outbox (
     effect_id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL UNIQUE,
@@ -94,9 +74,8 @@ CREATE TABLE IF NOT EXISTS run_facts (
 RUN_STORE_SCHEMA_SQL += "".join(key_guard_sql(table, "session_id", "local_session")
                               for table in ("run_events", "run_snapshots", "run_outbox"))
 RUN_STORE_SCHEMA_SQL += "".join(key_guard_sql(table, "run_id", "run") for table in (
-    "run_events", "run_snapshots", "run_outbox", "run_facts", "run_remote_requests",
+    "run_events", "run_snapshots", "run_outbox", "run_facts",
 ))
-RUN_STORE_SCHEMA_SQL += coordinate_guard_sql("run_remote_requests")
 
 
 if __name__ == '__main__':

@@ -19,7 +19,6 @@ from agent.ports import (
     remote_turn_binding,
 )
 from agent.protocol import (
-    RemoteStreamRequest,
     RunCommand,
     RunEvent,
     SubmitReviewCommand,
@@ -129,16 +128,6 @@ class TurnApplication(typing.Generic[ResultValue]):
             result_payload=result_payload,
             error=error,
         )
-
-    async def record_remote_request(
-        self,
-        command: RunCommand,
-        request: RemoteStreamRequest,
-    ) -> None:
-        """在远端提交前持久化当前 Run 的完整冻结请求。"""
-        if self._persistence is None:
-            raise RuntimeError("run persistence is unavailable")
-        await self._persistence.save_remote_request(command, request)
 
     async def reconcile_local_session(
         self, session_id: str, sessions: LocalSessionsPort,

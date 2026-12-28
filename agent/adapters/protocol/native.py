@@ -396,7 +396,7 @@ class NativeKernel:
                     additional_context=(*execution.additional_context, *decision.additional_context),
                 )
                 callbacks = HostCallbacks(ctx, session, {} if self.review else host_tools(tools), preferences, self.elicitation)
-                skills = _skill_context(prepared.request_kwargs.get("skills"))
+                skills = _skill_context(prepared.skills)
                 result = await self._execute(
                     replace(execution, additional_context=(*execution.additional_context, *skills)), callbacks, sink,
                 )

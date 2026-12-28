@@ -10,7 +10,6 @@ from agent.domain import (
     RunStatus,
 )
 from agent.protocol import (
-    RemoteStreamRequest,
     RunCommand,
     RunEvent,
     SubmitReviewCommand,
@@ -67,19 +66,8 @@ class RunRecoveryResolutionRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class RemoteTurnExecutionSnapshot:
-    """描述一个本地 Run 最新一次可安全恢复的冻结远端请求。"""
-
-    run_id: str
-    request: RemoteStreamRequest
-    revision: int
-    created_at: str
-    updated_at: str
-
-
-@dataclass(frozen=True, slots=True)
 class RemoteTurnBinding:
-    """描述本地 Run 对应的服务端 Session/Turn 坐标。"""
+    """描述本地 Run 对应的会话和轮次 坐标。"""
 
     cid: str
     sid: str
@@ -89,7 +77,7 @@ class RemoteTurnBinding:
 def remote_turn_binding(
     command: RunCommand,
 ) -> RemoteTurnBinding | None:
-    """从已持久化命令中读取严格的远端轮次绑定。"""
+    """从已持久化命令中读取轮次坐标。"""
     if isinstance(command, SubmitReviewCommand):
         return RemoteTurnBinding(
             cid=command.request.cid,
@@ -200,21 +188,6 @@ class RunPersistence(typing.Protocol):
         """幂等记录权威恢复决议并解除对应 Run 的恢复门禁。"""
         ...
 
-    async def save_remote_request(
-        self,
-        command: RunCommand,
-        request: RemoteStreamRequest,
-    ) -> RemoteTurnExecutionSnapshot:
-        """在首次网络提交前保存 Run 当前使用的完整冻结请求。"""
-        ...
-
-    async def load_remote_request(
-        self,
-        run_id: str,
-    ) -> RemoteTurnExecutionSnapshot | None:
-        """读取 Run 最新一次已经持久化的冻结远端请求。"""
-        ...
-
     async def load_events(
         self,
         run_id: str,
@@ -231,19 +204,6 @@ class RunPersistence(typing.Protocol):
         kind: str | None = None,
     ) -> tuple[RunFact, ...]:
         """读取最终消息、工具结果、审批决定和证据引用。"""
-        ...
-
-
-@typing.runtime_checkable
-class RemoteTurnRequestRecorder(typing.Protocol):
-    """接收已经冻结且即将首次提交网络的远端 Turn 请求。"""
-
-    async def record_remote_request(
-        self,
-        command: RunCommand,
-        request: RemoteStreamRequest,
-    ) -> None:
-        """在网络提交前把请求绑定到对应本地 Run。"""
         ...
 
 

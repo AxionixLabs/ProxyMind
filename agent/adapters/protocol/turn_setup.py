@@ -1,23 +1,19 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import copy
-import time
 import typing
 from dataclasses import dataclass
 
-from agent.application.turns.context import TurnContext
 from agent.application.turns.execution import TurnExecution
 from agent.harness.hooks.presentation import HookPresentationAdapter
 from agent.harness.hooks.scope import HookExecutionScope
 from agent.ports import (
-    ModelRequestFrozenCallback,
     OutputSession,
     OutputSessionFactory,
     OutputSurfaceContext,
 )
 from agent.ports import TurnSessionContextPort
-from protocol.schema.environment import normalize_client_environment_snapshot
+from agent.protocol.json_value import ThawedJsonValue
 from protocol.schema.identifiers import short_uid
 
 Callback = typing.Callable[..., typing.Any]
@@ -31,68 +27,40 @@ class StreamTurnCallbacks:
     input_event: Callback | None = None
     stream_end: Callback | None = None
     interrupted: Callback | None = None
-    request_frozen: ModelRequestFrozenCallback | None = None
 
     @classmethod
-    def take_from(
+    def from_options(
         cls,
-        options: dict[str, typing.Any],
+        options: typing.Mapping[str, typing.Any],
     ) -> "StreamTurnCallbacks":
-        """从请求参数移出并校验生命周期回调。"""
+        """读取并校验生命周期回调。"""
         return cls(
             input_context=_optional_callback(
-                options.pop("on_turn_input_context", None),
+                options.get("on_turn_input_context", None),
                 name="on_turn_input_context",
             ),
             input_event=_optional_callback(
-                options.pop("on_turn_input_event", None),
+                options.get("on_turn_input_event", None),
                 name="on_turn_input_event",
             ),
             stream_end=_optional_callback(
-                options.pop("on_turn_stream_end", None),
+                options.get("on_turn_stream_end", None),
                 name="on_turn_stream_end",
             ),
             interrupted=_optional_callback(
-                options.pop("on_turn_interrupted", None),
+                options.get("on_turn_interrupted", None),
                 name="on_turn_interrupted",
-            ),
-            request_frozen=_optional_callback(
-                options.pop("on_model_request_frozen", None),
-                name="on_model_request_frozen",
             ),
         )
 
-    def continuation_kwargs(
-        self,
-        options: typing.Mapping[str, typing.Any],
-    ) -> dict[str, typing.Any]:
-        """恢复停止 Hook 续跑时仍需继承的回调参数。"""
-        continuation = dict(options)
-        callbacks = {
-            "on_turn_input_context": self.input_context,
-            "on_turn_input_event": self.input_event,
-            "on_turn_stream_end": self.stream_end,
-            "on_turn_interrupted": self.interrupted,
-            "on_model_request_frozen": self.request_frozen,
-        }
-        continuation.update({
-            name: callback
-            for name, callback in callbacks.items()
-            if callback is not None
-        })
-        return continuation
 
 @dataclass(frozen=True, slots=True)
 class PreparedStreamTurn:
-    """固定单轮请求、续跑参数和输出生命周期的准备结果。"""
+    """固定本轮输出、回调和已解析技能。"""
 
-    context: TurnContext
     hook_scope: HookExecutionScope
-    message: str
     callbacks: StreamTurnCallbacks
-    started_at: float
-    request_kwargs: dict[str, typing.Any]
-    continuation_kwargs: dict[str, typing.Any]
+    skills: ThawedJsonValue
     output_session: OutputSession
 
 
@@ -103,10 +71,7 @@ def prepare_stream_turn(
     session_factory: OutputSessionFactory | None = None,
 ) -> PreparedStreamTurn:
     """解析并固定一次流式模型执行所需的输入与输出边界。"""
-    request_kwargs = dict(options)
-    callbacks = StreamTurnCallbacks.take_from(request_kwargs)
-    continuation_kwargs = callbacks.continuation_kwargs(request_kwargs)
-    started_at = time.perf_counter()
+    callbacks = StreamTurnCallbacks.from_options(options)
 
     if not isinstance(execution, TurnExecution):
         raise TypeError("turn_execution is required")
@@ -123,48 +88,14 @@ def prepare_stream_turn(
     if callbacks.input_context is not None:
         callbacks.input_context(context)
 
-    request_kwargs["turn_id"] = context.turn_id
-    request_kwargs["permissions"] = context.permissions
-    request_kwargs["metadata"] = dict(execution.metadata)
+    skills = options.get("skills")
+    if skills is None and isinstance(session_context, TurnSessionContextPort):
+        skills = session_context.skills_payload()
 
-    if execution.additional_context:
-        request_kwargs["additional_context"] = list(
-            execution.additional_context
-        )
-    if execution.system_message:
-        request_kwargs["system_message"] = execution.system_message
-
-    if "exec_env" in request_kwargs:
-        raw_exec_env = request_kwargs.get("exec_env")
-        if raw_exec_env is None:
-            del request_kwargs["exec_env"]
-        else:
-            request_kwargs["exec_env"] = normalize_client_environment_snapshot(
-                raw_exec_env
-            )
-    else:
-        if isinstance(session_context, TurnSessionContextPort):
-            environment_snapshot = session_context.capture_environment(
-                cwd=context.cwd,
-                workspace_root=context.cwd,
-            )
-            if environment_snapshot is not None:
-                request_kwargs["exec_env"] = environment_snapshot
-
-    if "exec_env" in request_kwargs:
-        continuation_kwargs["exec_env"] = copy.deepcopy(
-            request_kwargs["exec_env"]
-        )
-
-    if request_kwargs.get("skills") is None:
-        if isinstance(session_context, TurnSessionContextPort):
-            request_kwargs["skills"] = session_context.skills_payload()
-
-    session_factory_value = request_kwargs.pop("session_factory", None)
+    session_factory_value = options.get("session_factory")
     if session_factory_value is None:
         session_factory_value = session_factory
     session_factory = _resolve_output_session_factory(session_factory_value)
-    continuation_kwargs["session_factory"] = session_factory
 
     surface_context = OutputSurfaceContext(
         surface_id=f"surface_{short_uid(20)}",
@@ -192,13 +123,9 @@ def prepare_stream_turn(
         )
 
     return PreparedStreamTurn(
-        context=context,
         hook_scope=hook_scope,
-        message=execution.message,
         callbacks=callbacks,
-        started_at=started_at,
-        request_kwargs=request_kwargs,
-        continuation_kwargs=continuation_kwargs,
+        skills=skills,
         output_session=output_session,
     )
 
@@ -217,7 +144,7 @@ def _optional_callback(
 
 
 def _resolve_output_session_factory(value: typing.Any) -> OutputSessionFactory:
-    """解析单轮输出工厂并校验续跑边界传入值。"""
+    """解析单轮输出工厂并校验传入值。"""
     if value is None:
         raise RuntimeError("stream output session factory is required")
     if not callable(value):

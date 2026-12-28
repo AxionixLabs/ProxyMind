@@ -302,7 +302,7 @@ def test_corrupt_recovery_plan_is_rejected_without_deleting_anything(tmp_path):
     assert rows(tmp_path) == before
 
 
-def test_queued_run_binding_is_deleted_before_remote_request_exists(tmp_path):
+def test_queued_run_is_deleted_by_command_binding(tmp_path):
     owner = target()
     backend = store(tmp_path, owner)
     request = command(owner, local_session_id="custom-mcp-session")

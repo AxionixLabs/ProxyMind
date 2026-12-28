@@ -390,9 +390,6 @@ async def test_mcp_server_runtime_submits_typed_command_to_application(
             self.command = None
             self.closed = False
 
-        async def record_remote_request(self, _command, _request) -> None:
-            return None
-
         async def submit(self, command, executor):
             self.command = command
             value = await executor(command)

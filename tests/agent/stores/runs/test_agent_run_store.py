@@ -18,7 +18,6 @@ from agent.composition import open_turn_application
 from agent.domain import RecoveryAction
 from agent.harness.sessions.loop import SessionLoop
 from agent.protocol import (
-    ModelStreamRequest,
     RunEvent,
     SubmitTurnCommand,
 )
@@ -94,30 +93,6 @@ async def _append_started(
     await store.append_event(command, _event(command, 2, "run_started", "running"))
 
 
-def _model_request(
-    *,
-    turn_id: str = "turn_remote",
-    message: str = "inspect",
-) -> ModelStreamRequest:
-    """创建可在进程重启后重新观察的完整冻结请求。"""
-    return ModelStreamRequest(
-        cid="cid_test",
-        sid="sid_test",
-        turn_id=turn_id,
-        pref_config={"primary": {"model": "gpt-test"}},
-        message=message,
-        tools=({"name": "read_file", "type": "function"},),
-        options={
-            "permissions": {
-                "sandbox_mode": "workspace-write",
-                "approval_policy": "on-request",
-                "approvals_reviewer": "user",
-                "network_access": "restricted",
-            },
-        },
-    )
-
-
 @pytest.mark.anyio
 async def test_run_store_commits_event_snapshot_outbox_and_final_facts(
     tmp_path: Path,
@@ -160,163 +135,33 @@ async def test_run_store_commits_event_snapshot_outbox_and_final_facts(
     assert outbox[0:2] == ("committed", 1)
     assert len(outbox[2]) == 64
     assert outbox[3] == "manual"
-    assert schema_version == 5
+    assert schema_version == 6
 
 
 @pytest.mark.anyio
-async def test_run_store_persists_latest_frozen_remote_request(
-    tmp_path: Path,
-) -> None:
-    """确保恢复快照幂等保存首个请求并推进到最新 continuation。"""
-    store = SQLiteRunStore(tmp_path / "runtime.db")
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_remote",
-        },
-    })
-    await _append_started(store, command)
-    first = await store.save_remote_request(command, _model_request())
-    duplicate = await store.save_remote_request(command, _model_request())
-    continuation = await store.save_remote_request(
-        command,
-        _model_request(turn_id="turn_continuation"),
-    )
-    loaded = await store.load_remote_request(command.run_id)
-
-    assert first.revision == 1
-    assert duplicate.revision == 1
-    assert continuation.revision == 2
-    assert loaded == continuation
-    assert continuation.request.turn_id == "turn_continuation"
-
-
-@pytest.mark.anyio
-async def test_run_store_upgrades_v1_database_with_remote_request_table(
-    tmp_path: Path,
-) -> None:
-    """确保已有用户的 runtime.db 可原位增加冻结请求恢复事实。"""
-    db_path = tmp_path / "runtime.db"
-    store = SQLiteRunStore(db_path)
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_remote",
-        },
-    })
-    await _append_started(store, command)
-    with sqlite3.connect(db_path) as connection:
-        connection.execute("DROP TABLE run_remote_requests")
-        connection.execute("PRAGMA user_version=1")
-
-    snapshot = await store.save_remote_request(command, _model_request())
-
-    assert snapshot.revision == 1
-    with sqlite3.connect(db_path) as connection:
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        table = connection.execute(
-            "SELECT name FROM sqlite_master WHERE name='run_remote_requests'"
-        ).fetchone()
-    assert version == 5
-    assert table == ("run_remote_requests",)
-
-
-@pytest.mark.anyio
-async def test_run_store_upgrades_v2_remote_request_discriminator(
-    tmp_path: Path,
-) -> None:
-    """确保 v2 的 runtime.v1 请求按正式判别值原位迁移。"""
-    db_path = tmp_path / "runtime.db"
-    store = SQLiteRunStore(db_path)
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_remote",
-        },
-    })
-    await _append_started(store, command)
-    with sqlite3.connect(db_path) as connection:
-        connection.execute(
-            "ALTER TABLE run_remote_requests DROP COLUMN request_kind"
-        )
-        connection.execute("PRAGMA user_version=2")
-
-    snapshot = await store.save_remote_request(command, _model_request())
-
-    assert snapshot.request == _model_request()
-    with sqlite3.connect(db_path) as connection:
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        columns = {
-            str(row[1])
-            for row in connection.execute(
-                "PRAGMA table_info(run_remote_requests)"
-            ).fetchall()
-        }
-        request_kind = connection.execute(
-            "SELECT request_kind FROM run_remote_requests"
-        ).fetchone()
-    assert version == 5
-    assert "request_kind" in columns
-    assert request_kind == ("conversation",)
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("corrupt", [False, True])
-async def test_v5_reindexes_frozen_requests_atomically(tmp_path: Path, corrupt: bool) -> None:
-    path = tmp_path / "runs.db"
+@pytest.mark.parametrize("version", [1, 2, 5])
+async def test_upgrade_discards_request_cache_and_preserves_running_turn(tmp_path, version):
+    path = tmp_path / "runtime.db"
     store = SQLiteRunStore(path)
-    command = _command(trace_context={"remote_turn": {
-        "cid": "cid_test", "sid": "sid_test", "turn_id": "turn_remote"
-    }})
+    command = _command()
     await _append_started(store, command)
-    frozen = await store.save_remote_request(command, _model_request())
-    with sqlite3.connect(path) as db:
-        db.execute("PRAGMA user_version=4")
-        db.execute("UPDATE run_remote_requests SET request_kind='invalid_kind'")
-        if corrupt:
-            db.execute("UPDATE run_remote_requests SET fingerprint='invalid'")
-        before = db.execute("SELECT request_json, fingerprint, revision FROM run_remote_requests").fetchone()
-    if corrupt:
-        with pytest.raises(RunPersistenceConflict, match="fingerprint"):
-            await store.load_remote_request(command.run_id)
-    else:
-        assert await store.load_remote_request(command.run_id) == frozen
-    with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == (4 if corrupt else 5)
-        assert db.execute("SELECT request_kind FROM run_remote_requests").fetchone()[0] == (
-            "invalid_kind" if corrupt else "conversation"
-        )
-        assert db.execute("SELECT request_json, fingerprint, revision FROM run_remote_requests").fetchone() == before
+    before = await store.load_events(command.run_id)
+    with sqlite3.connect(path) as connection:
+        if version > 1:
+            connection.execute("CREATE TABLE run_remote_requests(request_json TEXT)")
+            connection.execute("INSERT INTO run_remote_requests VALUES ('obsolete')")
+        connection.execute(f"PRAGMA user_version={version}")
 
-
-@pytest.mark.anyio
-async def test_run_store_rejects_conflicting_frozen_remote_request(
-    tmp_path: Path,
-) -> None:
-    """确保同一远端 Turn 不能被另一份请求语义覆盖。"""
-    store = SQLiteRunStore(tmp_path / "runtime.db")
-    command = _command(trace_context={
-        "remote_turn": {
-            "cid": "cid_test",
-            "sid": "sid_test",
-            "turn_id": "turn_remote",
-        },
-    })
-    await _append_started(store, command)
-    await store.save_remote_request(command, _model_request())
-
-    with pytest.raises(
-        RunPersistenceConflict,
-        match="conflicts with persisted snapshot",
-    ):
-        await store.save_remote_request(
-            command,
-            _model_request(message="changed after freeze"),
-        )
-
+    reopened = SQLiteRunStore(path)
+    assert await reopened.load_events(command.run_id) == before
+    (snapshot,) = await reopened.recover_session(command.session_id)
+    assert snapshot.command == command
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (6,)
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='run_remote_requests'"
+        ).fetchone() is None
+        assert connection.execute("SELECT run_id FROM run_outbox").fetchone() == (command.run_id,)
 
 @pytest.mark.anyio
 async def test_queued_run_is_safely_redispatched_after_restart(tmp_path: Path) -> None:

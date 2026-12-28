@@ -19,7 +19,6 @@ from agent.domain import (
 )
 from agent.ports import (
     RecoveryResolution,
-    RemoteTurnExecutionSnapshot,
     RunFact,
     RunPersistenceConflict,
     RunRecoveryResolutionRecord,
@@ -27,15 +26,8 @@ from agent.ports import (
     remote_turn_binding,
 )
 from agent.protocol import (
-    ModelStreamRequest,
-    RemoteStreamRequest,
-    ReviewStreamRequest,
     RunCommand,
     RunEvent,
-    SubmitReviewCommand,
-    SubmitTurnCommand,
-    remote_request_from_dict,
-    remote_request_kind,
 )
 from agent.protocol.json_value import (
     ThawedJsonValue,
@@ -138,41 +130,6 @@ class SQLiteRunStore:
             normalized_error,
         )
 
-    async def save_remote_request(
-        self,
-        command: RunCommand,
-        request: RemoteStreamRequest,
-    ) -> RemoteTurnExecutionSnapshot:
-        """在线程内保存或推进 Run 最新的冻结远端请求。"""
-        if not isinstance(command, (SubmitTurnCommand, SubmitReviewCommand)):
-            raise TypeError("remote request command is invalid")
-        if not isinstance(request, (ModelStreamRequest, ReviewStreamRequest)):
-            raise TypeError("remote model request is invalid")
-        if isinstance(command, SubmitReviewCommand):
-            if not isinstance(request, ReviewStreamRequest):
-                raise TypeError("review command requires a review request")
-            if request != command.request:
-                raise RunPersistenceConflict(
-                    "review request does not match frozen command"
-                )
-        elif not isinstance(request, ModelStreamRequest):
-            raise TypeError("turn command requires a model request")
-        return await asyncio.to_thread(
-            self._save_remote_request,
-            command,
-            request,
-        )
-
-    async def load_remote_request(
-        self,
-        run_id: str,
-    ) -> RemoteTurnExecutionSnapshot | None:
-        """在线程内读取 Run 最新的冻结远端请求。"""
-        normalized = str(run_id or "").strip()
-        if not normalized:
-            raise ValueError("run_id is required")
-        return await asyncio.to_thread(self._load_remote_request, normalized)
-
     async def load_events(
         self,
         run_id: str,
@@ -209,7 +166,7 @@ class SQLiteRunStore:
         )
 
     def delete_sessions(self, targets: tuple[LocalDeletionTarget, ...]) -> None:
-        """在同一事务中捕获远端映射、封锁身份并按外键顺序清理 Run。"""
+        """在同一事务中解析会话映射、封锁身份并按外键顺序清理 Run。"""
         connection = self._connect()
         try:
             with connection:
@@ -223,11 +180,6 @@ class SQLiteRunStore:
                     binding = remote_turn_binding(command)
                     if binding is not None:
                         bindings.setdefault(command.session_id, set()).add((binding.cid, binding.sid))
-                for row in connection.execute(
-                    "SELECT s.session_id, r.cid, r.sid FROM run_snapshots s "
-                    "JOIN run_remote_requests r ON r.run_id = s.run_id",
-                ):
-                    bindings.setdefault(str(row[0]), set()).add((str(row[1]), str(row[2])))
                 identities.update(identity for identity, owners in bindings.items() if owners & coordinates)
                 for identity in identities:
                     if bindings.get(identity, set()) - coordinates:
@@ -238,7 +190,7 @@ class SQLiteRunStore:
                         "SELECT run_id FROM run_snapshots WHERE session_id = ?", (identity,),
                     ))
                     retire_keys(connection, "run", run_ids)
-                    for table in ("run_remote_requests", "run_outbox", "run_facts", "run_events", "run_snapshots"):
+                    for table in ("run_outbox", "run_facts", "run_events", "run_snapshots"):
                         connection.executemany(f"DELETE FROM {table} WHERE run_id = ?",
                                                ((run_id,) for run_id in run_ids))
                     connection.execute("DELETE FROM run_events WHERE session_id = ?", (identity,))
@@ -266,47 +218,12 @@ class SQLiteRunStore:
                     connection.execute("BEGIN IMMEDIATE")
                     current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
                     if current_version < RUN_STORE_SCHEMA_VERSION:
-                        self._migrate_schema(connection, current_version)
+                        connection.execute("DROP TABLE IF EXISTS run_remote_requests")
                         connection.execute(f"PRAGMA user_version={RUN_STORE_SCHEMA_VERSION}")
         except BaseException:
             connection.close()
             raise
         return connection
-
-    @staticmethod
-    def _migrate_schema(
-        connection: sqlite3.Connection,
-        current_version: int,
-    ) -> None:
-        """一次性从冻结请求重建本地类型索引，保留请求正文、指纹与恢复水位。"""
-        if current_version < 3:
-            columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(run_remote_requests)")}
-            if "request_kind" not in columns:
-                connection.execute(
-                    "ALTER TABLE run_remote_requests "
-                    "ADD COLUMN request_kind TEXT NOT NULL DEFAULT 'conversation'"
-                )
-        rows = connection.execute(
-            "SELECT run_id, cid, sid, turn_id, request_json, fingerprint FROM run_remote_requests"
-        )
-        for row in rows:
-            body = str(row["request_json"])
-            if hashlib.sha256(body.encode("utf-8")).hexdigest() != row["fingerprint"]:
-                raise RunPersistenceConflict("persisted remote request fingerprint is invalid")
-            try:
-                value = json.loads(body)
-                if not isinstance(value, dict):
-                    raise ValueError("request must be an object")
-                request = (ReviewStreamRequest.from_dict(value) if "target" in value
-                           else ModelStreamRequest.from_dict(value))
-            except (ValueError, TypeError) as error:
-                raise RunPersistenceConflict("persisted remote request snapshot is malformed") from error
-            if (request.cid, request.sid, request.turn_id) != (row["cid"], row["sid"], row["turn_id"]):
-                raise RunPersistenceConflict("persisted remote request coordinates are inconsistent")
-            connection.execute(
-                "UPDATE run_remote_requests SET request_kind = ? WHERE run_id = ?",
-                (remote_request_kind(request), row["run_id"]),
-            )
 
     def _append_event(
         self,
@@ -388,126 +305,6 @@ class SQLiteRunStore:
         except BaseException:
             connection.rollback()
             raise
-        finally:
-            connection.close()
-
-    def _save_remote_request(
-        self,
-        command: RunCommand,
-        request: RemoteStreamRequest,
-    ) -> RemoteTurnExecutionSnapshot:
-        """在一个立即事务中保存首个请求或推进 continuation 请求。"""
-        binding = remote_turn_binding(command)
-        if binding is None:
-            raise RunPersistenceConflict(
-                "remote request command has no turn binding"
-            )
-        if request.cid != binding.cid or request.sid != binding.sid:
-            raise RunPersistenceConflict(
-                "remote request session does not match command binding"
-            )
-        encoded_request = encode_json(request.to_dict())
-        fingerprint = hashlib.sha256(
-            encoded_request.encode("utf-8")
-        ).hexdigest()
-        now = datetime.now(timezone.utc).isoformat()
-        connection = self._connect()
-        try:
-            connection.execute("BEGIN IMMEDIATE")
-            run_row = connection.execute(
-                "SELECT command_json FROM run_snapshots WHERE run_id = ?",
-                (command.run_id,),
-            ).fetchone()
-            if run_row is None:
-                raise RunPersistenceConflict(
-                    "remote request run has not been persisted"
-                )
-            if str(run_row["command_json"]) != encode_json(command.to_dict()):
-                raise RunPersistenceConflict(
-                    "remote request command conflicts with persisted run"
-                )
-
-            row = connection.execute(
-                "SELECT * FROM run_remote_requests WHERE run_id = ?",
-                (command.run_id,),
-            ).fetchone()
-            if row is None:
-                if request.turn_id != binding.turn_id:
-                    raise RunPersistenceConflict(
-                        "initial remote request turn does not match command binding"
-                    )
-                connection.execute(
-                    """
-                    INSERT INTO run_remote_requests (
-                        run_id, request_kind, cid, sid, turn_id, request_json,
-                        fingerprint, revision, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-                    """,
-                    (
-                        command.run_id,
-                        remote_request_kind(request),
-                        request.cid,
-                        request.sid,
-                        request.turn_id,
-                        encoded_request,
-                        fingerprint,
-                        now,
-                        now,
-                    ),
-                )
-            elif str(row["turn_id"]) == request.turn_id:
-                if str(row["fingerprint"]) != fingerprint:
-                    raise RunPersistenceConflict(
-                        "remote request turn conflicts with persisted snapshot"
-                    )
-            else:
-                connection.execute(
-                    """
-                    UPDATE run_remote_requests
-                       SET request_kind = ?, turn_id = ?, request_json = ?, fingerprint = ?,
-                           revision = revision + 1, updated_at = ?
-                     WHERE run_id = ?
-                    """,
-                    (
-                        remote_request_kind(request),
-                        request.turn_id,
-                        encoded_request,
-                        fingerprint,
-                        now,
-                        command.run_id,
-                    ),
-                )
-            persisted = connection.execute(
-                "SELECT * FROM run_remote_requests WHERE run_id = ?",
-                (command.run_id,),
-            ).fetchone()
-            connection.commit()
-            if persisted is None:
-                raise RuntimeError("remote request snapshot was not persisted")
-            return _remote_request_snapshot(persisted)
-        except sqlite3.IntegrityError as error:
-            connection.rollback()
-            raise RunPersistenceConflict(
-                "remote request identity conflicts with persisted snapshot"
-            ) from error
-        except BaseException:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
-
-    def _load_remote_request(
-        self,
-        run_id: str,
-    ) -> RemoteTurnExecutionSnapshot | None:
-        """同步读取并重新校验 Run 的最新冻结请求。"""
-        connection = self._connect()
-        try:
-            row = connection.execute(
-                "SELECT * FROM run_remote_requests WHERE run_id = ?",
-                (run_id,),
-            ).fetchone()
-            return _remote_request_snapshot(row) if row is not None else None
         finally:
             connection.close()
 
@@ -971,42 +768,6 @@ class SQLiteRunStore:
             )
         finally:
             connection.close()
-
-
-def _remote_request_snapshot(
-    row: sqlite3.Row,
-) -> RemoteTurnExecutionSnapshot:
-    """把数据库行还原为经过完整校验的冻结远端请求。"""
-    request_value = json.loads(str(row["request_json"]))
-    if not isinstance(request_value, dict):
-        raise RunPersistenceConflict(
-            "persisted remote request snapshot is malformed"
-        )
-    raw_kind = str(row["request_kind"])
-    if raw_kind == "conversation":
-        request_kind = "conversation"
-    elif raw_kind == "review":
-        request_kind = "review"
-    else:
-        raise RunPersistenceConflict(
-            "persisted remote request kind is invalid"
-        )
-    request = remote_request_from_dict(request_kind, request_value)
-    if (
-        request.cid != str(row["cid"])
-        or request.sid != str(row["sid"])
-        or request.turn_id != str(row["turn_id"])
-    ):
-        raise RunPersistenceConflict(
-            "persisted remote request coordinates are inconsistent"
-        )
-    return RemoteTurnExecutionSnapshot(
-        run_id=str(row["run_id"]),
-        request=request,
-        revision=int(row["revision"]),
-        created_at=str(row["created_at"]),
-        updated_at=str(row["updated_at"]),
-    )
 
 
 if __name__ == '__main__':

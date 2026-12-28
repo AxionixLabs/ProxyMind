@@ -131,7 +131,7 @@ def _session_context(
     )
 
 
-def test_prepare_stream_turn_separates_request_and_continuation_options() -> None:
+def test_prepare_stream_turn_binds_callbacks_and_skills_without_mutating_options() -> None:
     session_factory = Mock(side_effect=lambda _path, *, context, animate: (
         _output_session(context)
     ))
@@ -153,29 +153,13 @@ def test_prepare_stream_turn_separates_request_and_continuation_options() -> Non
     )
 
     assert options["session_factory"] is session_factory
-    assert prepared.context is execution.context
-    assert prepared.message == "hello"
     assert prepared.output_session.context.cid == "cid_test"
     assert prepared.output_session.context.sid == "sid_test"
     assert prepared.output_session.context.turn_id == "turn_test"
     assert prepared.output_session.context.agent_id == "root"
     assert prepared.output_session.context.surface_id.startswith("surface_")
-    assert prepared.request_kwargs == {
-        "exec_env": _exec_env_snapshot(),
-        "skills": [{"name": "test"}],
-        "extras": {"trace": "preserved"},
-        "turn_id": "turn_test",
-        "permissions": execution.context.permissions,
-        "metadata": {
-            "origin": "test",
-            "cid": "cid_test",
-            "sid": "sid_test",
-        },
-        "additional_context": ["project context"],
-        "system_message": "system context",
-    }
-    assert prepared.continuation_kwargs == options
-    assert "turn_id" not in prepared.continuation_kwargs
+    assert prepared.skills == [{"name": "test"}]
+    assert prepared.callbacks.input_event is input_event
     input_context.assert_called_once_with(execution.context)
     session_factory.assert_called_once_with(
         "output.jsonl",
@@ -198,17 +182,8 @@ def test_prepare_stream_turn_resolves_missing_request_capabilities() -> None:
         {"session_factory": session_factory},
     )
 
-    assert prepared.request_kwargs["exec_env"] == snapshot
-    assert prepared.request_kwargs["skills"] == [{"name": "resolved"}]
-    assert prepared.continuation_kwargs == {
-        "exec_env": snapshot,
-        "session_factory": session_factory,
-    }
-    session_context.skills_mock.assert_called_once_with()
-    session_context.capture_mock.assert_called_once_with(
-        cwd=".",
-        workspace_root=".",
-    )
+    assert prepared.skills == [{"name": "resolved"}]
+    session_context.capture_mock.assert_not_called()
     assert session_context.skills_mock.call_count == 1
 
 
