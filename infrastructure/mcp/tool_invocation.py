@@ -54,17 +54,6 @@ async def _emit_tool_progress(
     )
 
 
-def is_hosted_tool(
-    tools: list[dict[str, typing.Any]],
-    name: str,
-    meta: dict[str, typing.Any] | None = None,
-) -> bool:
-    """判断工具是否由服务端注入，而非本地 MCP 注册。"""
-    if has_tool(tools, name):
-        return False
-    return isinstance(meta, dict) and bool(meta)
-
-
 async def execute_tool(
     session: McpSessionPort,
     *,
@@ -76,11 +65,6 @@ async def execute_tool(
 ) -> CallToolResult:
     """统一工具执行入口。"""
     if not has_tool(tools, invocation.name):
-        if is_hosted_tool(tools, invocation.name, meta=invocation.meta):
-            raise RuntimeError(
-                "Hosted tool is not configured for local execution: "
-                f"{invocation.name}"
-            )
         raise RuntimeError(
             f"tool is unavailable in this turn: {invocation.name}"
         )

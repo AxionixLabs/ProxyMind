@@ -29,7 +29,10 @@ from agent.application.tools.javascript import (
     javascript_tools,
 )
 from agent.application.tools.coding_schemas import JS_REPL_INPUT_SCHEMA
-from agent.application.tools.context import ToolHandlerContext
+from agent.application.tools.context import (
+    NESTED_TOOL_DISPATCH_META_KEY,
+    ToolHandlerContext,
+)
 from agent.application.tools.authorization import ToolTurnInterrupted
 from infrastructure.mcp.local_tool_registry import ToolRegistry
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
@@ -63,6 +66,9 @@ from agent.application.hooks.models import (
     HookVisibleToolResult,
     ToolCallRunResult,
 )
+from agent.application.hooks.context import HookExecutionContext
+from agent.harness.hooks.scope import HookExecutionScope
+from agent.harness.hooks.tool_lifecycle import ToolCallCoordinator
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
 from infrastructure.mcp.nested_tool_results import nested_tool_output
@@ -1022,6 +1028,28 @@ async def test_js_repl_kernel_exit_waits_for_started_tool_calls(tmp_path: Path) 
         await pool.close()
 
 
+def _nested_dispatch_meta(session, turn, *names):
+    scope = HookExecutionScope.empty(HookExecutionContext.from_turn(turn))
+    runner = ClientToolCallRunner(
+        session=session,
+        output_control=AsyncMock(),
+        presentation=AsyncMock(),
+        tools=[{"name": name} for name in names],
+        pref_config={},
+        tool_call_coordinator=ToolCallCoordinator(scope),
+        tool_execution=McpToolExecutionAdapter(),
+        activity=AsyncMock(),
+        effect_journal=AsyncMock(),
+    )
+
+    async def dispatch(tool_name, arguments, call_id):
+        return await runner._execute_nested_tool(
+            turn, tool_name=tool_name, arguments=arguments, call_id=call_id,
+        )
+
+    return {NESTED_TOOL_DISPATCH_META_KEY: dispatch}
+
+
 @pytest.mark.anyio
 async def test_js_repl_client_tool_executes_without_shell_metadata(
     tmp_path: Path,
@@ -1064,6 +1092,7 @@ async def test_js_repl_client_tool_executes_without_shell_metadata(
             "js_repl",
             arguments,
             call_id="call_js_repl",
+            meta=_nested_dispatch_meta(session, turn, "view_image"),
             turn_context=turn,
             pref_config={},
         )
@@ -1147,6 +1176,7 @@ async def test_js_repl_full_access_nested_command_accepts_justification(
             "js_repl",
             {"code": code, "timeout_ms": 30_000},
             call_id="call_justification",
+            meta=_nested_dispatch_meta(session, turn, tool_name),
             turn_context=turn,
             pref_config={},
         )
@@ -1532,7 +1562,17 @@ async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
         permissions=preset_permissions("full-access"),
         turn_id="turn_mcp_image",
     )
+    meta = _nested_dispatch_meta(session, turn, "mixed_mcp", "image_mcp")
     try:
+        with_no_dispatch = await session.call_tool(
+            "js_repl",
+            {"code": "await host.tool('mixed_mcp', {});", "timeout_ms": 5000},
+            call_id="call_without_dispatch",
+            turn_context=turn,
+            pref_config={},
+        )
+        assert with_no_dispatch.isError
+        assert "nested tool dispatch is unavailable" in str(with_no_dispatch.structuredContent)
         mixed = await session.call_tool(
             "js_repl",
             {
@@ -1545,6 +1585,7 @@ async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
                 "timeout_ms": 5000,
             },
             call_id="call_mixed_mcp",
+            meta=meta,
             turn_context=turn,
             pref_config={},
         )
@@ -1555,6 +1596,7 @@ async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
                 "timeout_ms": 5000,
             },
             call_id="call_image_mcp",
+            meta=meta,
             turn_context=turn,
             pref_config={},
         )

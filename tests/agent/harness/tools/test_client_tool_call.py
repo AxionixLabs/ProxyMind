@@ -739,6 +739,12 @@ async def test_js_repl_emits_start_trace_without_status_side_channel(monkeypatch
         "_nested_tool_dispatch"
     ]
     assert callable(nested_dispatch)
+    for name in ("not_registered", " js_repl "):
+        with pytest.raises(RuntimeError, match="tool is unavailable in this turn"):
+            await nested_dispatch(name, {}, "nested-unknown")
+    coordinator.run_invocation.assert_awaited_once()
+    runner.activity.tool_started.assert_not_awaited()
+    run_tool_step.assert_awaited_once()
 
 
 @pytest.mark.anyio

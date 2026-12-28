@@ -24,7 +24,7 @@ if typing.TYPE_CHECKING:
 
 
 class CompositeToolSession(McpSessionPort):
-    """合并内置、客户端、外部和服务 MCP 会话，并按工具来源分发调用。"""
+    """合并本地扩展、外部 MCP 和业务服务，按实际连接确定工具来源。"""
 
     def __init__(
         self,
@@ -32,7 +32,7 @@ class CompositeToolSession(McpSessionPort):
         external_group: ExternalToolGroupPort | None = None,
         client_registry: ToolRegistryPort | None = None,
     ) -> None:
-        """保存可选服务会话、外部工具分组及两类本地工具。"""
+        """保存当前工具目录使用的会话和本地注册表。"""
         self.service_session = service_session
         self.external_group = external_group
         self.client_registry = client_registry
@@ -47,7 +47,7 @@ class CompositeToolSession(McpSessionPort):
         return str(tool.name or name).strip() or name
 
     @staticmethod
-    def tool_for_openai(
+    def _external_tool(
         tool: mcp_types.Tool,
         *,
         display_name: str,
@@ -77,11 +77,15 @@ class CompositeToolSession(McpSessionPort):
         if self.service_session is not None:
             local_result = await self.service_session.list_tools()
 
-            tools.extend(
-                tool.model_copy(update={"meta": {**(tool.meta or {}), "service": True}})
-                for tool in local_result.tools
-                if tool.name not in client_names
-            )
+            for tool in local_result.tools:
+                if tool.name in client_names or tool.name.startswith("mcp__"):
+                    continue
+                # 来源决定模式过滤和审批路径，不能由服务提供的元数据声明。
+                meta = {
+                    key: value for key, value in (tool.meta or {}).items()
+                    if key not in {"client_builtin", "external", "server"}
+                }
+                tools.append(tool.model_copy(update={"meta": {**meta, "service": True}}))
 
         if self.external_group is not None:
             try:
@@ -92,7 +96,10 @@ class CompositeToolSession(McpSessionPort):
                         else "external"
                     )
 
-                    meta = dict(tool.meta or {})
+                    meta = {
+                        key: value for key, value in (tool.meta or {}).items()
+                        if key not in {"client_builtin", "service"}
+                    }
                     meta["external"] = True
                     meta["server"] = alias
                     meta["transport"] = str(meta.get("transport") or "external").strip().lower()
@@ -102,7 +109,7 @@ class CompositeToolSession(McpSessionPort):
                     full_description = f"{prefix} {description}".strip() if description else prefix
 
                     tools.append(
-                        self.tool_for_openai(
+                        self._external_tool(
                             tool,
                             display_name=display_name,
                             description=full_description,

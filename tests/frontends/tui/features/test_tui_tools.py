@@ -119,23 +119,23 @@ def test_tools_summary_uses_supplied_catalog_without_implicit_filtering() -> Non
     )
     tools = [
         {
-            "name": "apply_patch",
+            "name": "js_repl",
             "meta": {"client_builtin": True, "domain": "coding"},
         },
         {
-            "name": "plan_steps",
+            "name": "computer",
             "meta": {
                 "client_builtin": True,
                 "domain": "client",
-                "class": "loop",
+                "class": "action",
             },
         },
         {
-            "name": "update_plan",
+            "name": "view_image",
             "meta": {
                 "client_builtin": True,
                 "domain": "client",
-                "class": "plan",
+                "class": "view",
             },
         },
     ]
@@ -151,9 +151,9 @@ def test_tools_summary_uses_supplied_catalog_without_implicit_filtering() -> Non
 
     assert "🔌  Tools" in text
     assert f"  • {const.APP_DESC} Native" in text
-    assert "apply_patch" in text
-    assert "update_plan" in text
-    assert "plan_steps" in text
+    assert "js_repl" in text
+    assert "view_image" in text
+    assert "computer" in text
 
 
 def test_tools_summary_renders_empty_state_in_codex_layout() -> None:

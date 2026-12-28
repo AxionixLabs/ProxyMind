@@ -17,7 +17,10 @@ from agent.application.approvals.mcp import (
     McpApprovalAuthorization,
     authorize_mcp_tool_call,
 )
-from agent.application.tools.catalog import meta_for_tool
+from agent.application.tools.catalog import (
+    find_tool,
+    item_meta,
+)
 from agent.application.tools.authorization import ToolTurnInterrupted
 from agent.application.tools.context import (
     NESTED_TOOL_DISPATCH_META_KEY,
@@ -608,7 +611,10 @@ class ClientToolCallRunner:
         arguments: dict[str, typing.Any],
         call_id: str,
     ) -> NestedToolOutput:
-        """通过普通工具生命周期执行内核发起的嵌套调用。"""
+        """在触发活动、Hook 和审批前按本轮目录核对嵌套调用。"""
+        tool = find_tool(self.tools, tool_name)
+        if tool is None or tool.get("name") != tool_name or not call_id.strip():
+            raise RuntimeError(f"tool is unavailable in this turn: {tool_name}")
         await self.activity.tool_started(
             call_id,
             "nested",
@@ -621,7 +627,7 @@ class ClientToolCallRunner:
                     call_id=call_id,
                     name=tool_name,
                     arguments=arguments,
-                    meta=meta_for_tool(self.tools, tool_name),
+                    meta=item_meta(tool),
                 ),
                 use_coding_trace=uses_native_tool_view(tool_name),
                 display=False,

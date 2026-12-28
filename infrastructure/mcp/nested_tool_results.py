@@ -2,19 +2,10 @@
 # Notes: ==== Runtime ====
 
 import typing
-from collections.abc import (
-    Mapping,
-)
-from datetime import timedelta
 
 from mcp import types as mcp_types
-from mcp.shared.session import ProgressFnT
 
-from agent.application.turns.context import TurnContext
-from agent.ports.javascript import (
-    NestedToolDispatch,
-    NestedToolOutput,
-)
+from agent.ports.javascript import NestedToolOutput
 from agent.ports.mcp_session import McpSessionPort
 from agent.protocol.json_value import (
     freeze_json,
@@ -24,50 +15,8 @@ from infrastructure.mcp.composite_session import CompositeToolSession
 from infrastructure.mcp.tool_results import normalize_call_tool_result
 
 __all__ = (
-    "create_nested_tool_dispatch",
     "nested_tool_output",
 )
-
-
-def create_nested_tool_dispatch(
-    *,
-    session: McpSessionPort,
-    nested_dispatch: NestedToolDispatch | None,
-    read_timeout_seconds: timedelta | None,
-    progress_callback: ProgressFnT | None,
-    turn_context: TurnContext,
-    pref_config: Mapping[str, typing.Any],
-) -> NestedToolDispatch:
-    """建立把 SDK 工具结果转换为 REPL 稳定 JSON 输出的调用边界。"""
-
-    async def dispatch(
-        tool_name: str,
-        arguments: dict[str, typing.Any],
-        call_id: str,
-    ) -> NestedToolOutput:
-        """执行一次嵌套工具调用并剥离 MCP SDK 对象。"""
-        if nested_dispatch is not None:
-            return _validated_output(
-                await nested_dispatch(tool_name, arguments, call_id)
-            )
-        result = await session.call_tool(
-            tool_name,
-            arguments,
-            read_timeout_seconds=read_timeout_seconds,
-            progress_callback=progress_callback,
-            call_id=call_id,
-            turn_context=turn_context,
-            pref_config=pref_config,
-        )
-        if not isinstance(result, mcp_types.CallToolResult):
-            raise TypeError("nested tool dispatch must return CallToolResult")
-        return _nested_tool_response(
-            result,
-            call_id=call_id,
-            mcp_result=_nested_tool_returns_mcp(session, tool_name),
-        )
-
-    return dispatch
 
 
 def nested_tool_output(

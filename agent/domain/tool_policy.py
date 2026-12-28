@@ -87,7 +87,7 @@ def filter_mode_tools(
             continue
 
         allow_rules = policy["allow"]
-        if not _is_allowed(mode, name, meta, allow_rules):
+        if not _is_allowed(name, meta, allow_rules):
             continue
 
         output.append(tool_with_effective_meta(item, meta))
@@ -146,46 +146,14 @@ def _policy_for_mode(mode: ToolFilterMode | None) -> ModeToolPolicy:
 
 
 def _is_allowed(
-    mode: ToolFilterMode | None,
     name: str,
     meta: dict[str, typing.Any],
     allow_rules: tuple[Rule, ...] | None
 ) -> bool:
     """按工具来源和能力规则判断工具是否可见。"""
-    if mode is None:
-        return not _is_plan_steps(meta)
-
-    if (
-        bool(meta.get("client_builtin", False))
-        and not bool(meta.get("external", False))
-    ):
-        return _allows_client_builtin(mode, meta)
-
-    if allow_rules is None:
+    if allow_rules is None or meta.get("client_builtin") is True:
         return True
     return _matches_any_rule(name, meta, allow_rules)
-
-
-def _allows_client_builtin(
-    mode: ToolFilterMode,
-    meta: dict[str, typing.Any]
-) -> bool:
-    """保留客户端内置工具，并处理需要限制范围的控制能力。"""
-    if meta.get("domain") != "client":
-        return True
-
-    if _is_plan_steps(meta):
-        return mode == "app"
-    return True
-
-
-def _is_plan_steps(meta: dict[str, typing.Any]) -> bool:
-    """判断工具是否为仅供应用自动化使用的步骤规划能力。"""
-    return (
-        bool(meta.get("client_builtin", False))
-        and meta.get("domain") == "client"
-        and meta.get("class") == "loop"
-    )
 
 
 def _matches_any_rule(

@@ -275,19 +275,11 @@ async def test_execute_turn_applies_explicit_tool_filter_policy() -> None:
                 "meta": {"domain": "bench", "class": "nexus"},
             },
             {
-                "name": "plan_steps",
+                "name": "computer",
                 "meta": {
                     "client_builtin": True,
                     "domain": "client",
-                    "class": "loop",
-                },
-            },
-            {
-                "name": "spawn_agent",
-                "meta": {
-                    "client_builtin": True,
-                    "domain": "client",
-                    "class": "agent",
+                    "class": "action",
                 },
             },
             {"name": "external_tool", "meta": {"external": True}},
@@ -317,11 +309,11 @@ async def test_execute_turn_applies_explicit_tool_filter_policy() -> None:
             "meta": {"domain": "bench", "class": "nexus"},
         },
         {
-            "name": "spawn_agent",
+            "name": "computer",
             "meta": {
                 "client_builtin": True,
                 "domain": "client",
-                "class": "agent",
+                "class": "action",
             },
         },
         {"name": "external_tool", "meta": {"external": True}},
@@ -376,11 +368,11 @@ async def test_execute_turn_uses_linked_tool_service_profile() -> None:
                 "meta": {"domain": "bench", "class": "nexus"},
             },
             {
-                "name": "plan_steps",
+                "name": "computer",
                 "meta": {
                     "client_builtin": True,
                     "domain": "client",
-                    "class": "loop",
+                    "class": "action",
                 },
             },
         ])
@@ -400,7 +392,7 @@ async def test_execute_turn_uses_linked_tool_service_profile() -> None:
 
     assert [tool["name"] for tool in received] == [
         "device_info",
-        "plan_steps",
+        "computer",
     ]
     host.tool_profile_for_turn.assert_called_once_with()
 

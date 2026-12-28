@@ -28,7 +28,6 @@ from agent.protocol.json_value import (
     thaw_json,
     thaw_object,
 )
-from infrastructure.mcp.nested_tool_results import create_nested_tool_dispatch
 
 __all__ = (
     "ToolRegistry",
@@ -131,16 +130,7 @@ class ToolRegistry:
             progress_callback=progress_callback,
             meta=runtime_meta or None,
             call_id=call_id,
-            nested_tool_dispatch=create_nested_tool_dispatch(
-                session=session,
-                nested_dispatch=(
-                    nested_dispatch if callable(nested_dispatch) else None
-                ),
-                read_timeout_seconds=read_timeout_seconds,
-                progress_callback=progress_callback,
-                turn_context=turn_context,
-                pref_config=pref_config,
-            ),
+            nested_tool_dispatch=nested_dispatch if callable(nested_dispatch) else None,
             interrupt_turn=(turn_interrupt if callable(turn_interrupt) else None),
         )
         result = await tool.handler(dict(arguments or {}), context)

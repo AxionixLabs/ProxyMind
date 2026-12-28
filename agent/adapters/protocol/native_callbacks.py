@@ -5,14 +5,20 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import typing
+import uuid
 from dataclasses import (
     dataclass,
     field,
 )
 from pathlib import Path
 
+from agent.application.mcp.elicitation import (
+    elicitation_form,
+    elicitation_text,
+)
 from agent.application.tools.catalog import meta_for_tool
 from agent.application.tools.javascript import (
     JS_REPL_TOOL_NAMES,
@@ -36,6 +42,16 @@ if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
+_HOST_ENTRY_TOOLS = JS_REPL_TOOL_NAMES | {"computer"}
+_NESTED_ONLY_TOOLS = NESTED_PROCESS_TOOLS | {VIEW_IMAGE_TOOL}
+
+
+def _local_tool(meta: ThawedJsonValue) -> bool:
+    """只允许本地注册表提供桌面、脚本及其嵌套能力。"""
+    return (
+        isinstance(meta, dict) and meta.get("client_builtin") is True
+        and not meta.get("external") and not meta.get("service")
+    )
 
 
 def _function_name(name: str) -> str:
@@ -52,15 +68,14 @@ def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
     result: dict[str, Payload] = {}
     for tool in tools:
         name, schema, meta = tool.get("name"), tool.get("inputSchema"), tool.get("meta")
-        if not isinstance(name, str) or not name or not isinstance(schema, dict):
+        if not isinstance(name, str) or not name or name != name.strip() or not isinstance(schema, dict):
             continue
-        if name in JS_REPL_TOOL_NAMES:
-            if (
-                not isinstance(meta, dict) or meta.get("client_builtin") is not True
-                or meta.get("external") or meta.get("service")
-            ):
+        if name in _NESTED_ONLY_TOOLS:
+            continue
+        if name in _HOST_ENTRY_TOOLS:
+            if not _local_tool(meta):
                 continue
-        elif name != "computer" and not (isinstance(meta, dict) and (meta.get("external") or meta.get("service"))):
+        elif not isinstance(meta, dict) or not (meta.get("external") is True or meta.get("service") is True):
             continue
         if name in result:
             raise ValueError(f"重复的宿主工具 {name}")
@@ -77,12 +92,9 @@ def host_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Pay
     nested = "js_repl" in exported
     for tool in tools:
         name, meta = tool.get("name"), tool.get("meta")
-        if not isinstance(name, str):
+        if not isinstance(name, str) or (name in _HOST_ENTRY_TOOLS and not _local_tool(meta)):
             continue
-        if name in exported or (
-            nested and (name in NESTED_PROCESS_TOOLS or name == VIEW_IMAGE_TOOL)
-            and isinstance(meta, dict) and meta.get("client_builtin") is True and not meta.get("external")
-        ):
+        if name in exported or (nested and name in _NESTED_ONLY_TOOLS and _local_tool(meta)):
             allowed.append(tool)
     return allowed
 
@@ -149,6 +161,7 @@ class HostCallbacks:
     preferences: Payload
     elicitation: McpElicitationHandler | None
     runner: ClientToolCallRunner | None = None
+    active_turn: tuple[str, str] | None = field(default=None, init=False)
     _names: dict[str, str] = field(default_factory=dict, init=False)
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
@@ -210,6 +223,8 @@ class HostCallbacks:
             return await self._call(params)
         if method == "item/tool/requestUserInput":
             return await self._ask(params)
+        if method == "mcpServer/elicitation/request":
+            return await self._mcp_form(params)
         if method == "item/permissions/requestApproval":
             return await self._permissions(params)
         coordinator = self.context.approval_coordinator
@@ -273,6 +288,50 @@ class HostCallbacks:
             "strictAutoReview": decision == "grantForTurnWithStrictAutoReview",
         }
 
+    async def _mcp_form(self, params: Payload) -> Payload:
+        """只为当前内核轮次展示普通 MCP 表单，拒绝身份不明和迟到的输入。"""
+        declined: Payload = {"action": "decline", "content": None, "_meta": None}
+        active = self.active_turn
+        schema = params.get("requestedSchema")
+        if (
+            self.elicitation is None or active is None
+            or active != (params.get("threadId"), params.get("turnId"))
+            or params.get("mode") != "form" or not isinstance(schema, dict)
+            or params.get("_meta") or params.get("task") is not None
+        ):
+            return declined
+        try:
+            if len(json.dumps(params, ensure_ascii=False).encode("utf-8")) > 65536:
+                return declined
+            server = elicitation_text(params.get("serverName"), limit=256)
+            if not server.strip() or not server.isprintable():
+                return declined
+            environment = params.get("environmentId")
+            if environment is not None:
+                label = elicitation_text(environment, limit=256)
+                if not label.strip() or not label.isprintable():
+                    return declined
+                server = f"{server} ({label})"
+            ctx = self.context
+            identity = f"mcp-input-{uuid.uuid4().hex}"
+            request = elicitation_form(
+                schema, message=params.get("message"),
+                request_id=identity, server=server,
+                invocation=McpInvocation(ctx.sid, ctx.turn_id, identity, ctx.agent.agent_id),
+            )
+            response = await self.elicitation.request_elicitation(request)
+            if self.active_turn is not active:
+                return {"action": "cancel", "content": None, "_meta": None}
+            request.validate_response(response)
+        except ValueError:
+            return declined
+        if response.action != "accept":
+            return {**declined, "action": response.action}
+        content: Payload = {}
+        for key, value in response.content:
+            content[key] = list(value) if isinstance(value, tuple) else value
+        return {"action": "accept", "content": content, "_meta": None}
+
     async def _ask(self, params: Payload) -> Payload:
         """将内核问题投递到宿主交互队列，取消或非交互执行时不代答。"""
         questions = params.get("questions")
@@ -311,7 +370,7 @@ class HostCallbacks:
         if self.runner is None or not isinstance(function, str):
             return denied
         name = self._names.get(function)
-        if name is None or not isinstance(args, dict) or not isinstance(call, str) or not call:
+        if name is None or not isinstance(args, dict) or not isinstance(call, str) or not call.strip():
             return denied
         invocation = ToolInvocation(
             turn=self.context, call_id=call, name=name, arguments=args,

@@ -112,6 +112,8 @@ def javascript_tools(
             call_id: str,
         ) -> NestedToolOutput:
             """在当前 Turn 的工具生命周期内执行嵌套调用。"""
+            if runtime.nested_tool_dispatch is None:
+                raise RuntimeError("nested tool dispatch is unavailable")
             await _authorize_nested_tool(
                 runtime,
                 tool=tool_name,
@@ -120,8 +122,6 @@ def javascript_tools(
                 execution_policy=execution_policy,
                 call_id=call_id,
             )
-            if runtime.nested_tool_dispatch is None:
-                raise RuntimeError("nested tool dispatch is unavailable")
             return await runtime.nested_tool_dispatch(
                 tool_name,
                 tool_arguments,

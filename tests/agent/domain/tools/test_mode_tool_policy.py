@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from mcp import types as mcp_types
@@ -28,9 +29,8 @@ def _tool(name: str, **meta):
                 "screen",
                 "audio",
                 "view",
-                "plan",
-                "plan_steps",
-                "spawn_agent",
+                "js_repl",
+                "computer",
                 "external",
             ],
         ),
@@ -43,8 +43,8 @@ def _tool(name: str, **meta):
                 "inspect",
                 "nexus",
                 "view",
-                "plan",
-                "spawn_agent",
+                "js_repl",
+                "computer",
                 "external",
             ],
         ),
@@ -71,24 +71,8 @@ def test_filter_mode_tools_applies_mode_policy(mode, expected) -> None:
             domain="client",
             **{"class": "view"},
         ),
-        _tool(
-            "plan",
-            client_builtin=True,
-            domain="client",
-            **{"class": "plan"},
-        ),
-        _tool(
-            "plan_steps",
-            client_builtin=True,
-            domain="client",
-            **{"class": "loop"},
-        ),
-        _tool(
-            "spawn_agent",
-            client_builtin=True,
-            domain="client",
-            **{"class": "agent"},
-        ),
+        _tool("js_repl", client_builtin=True, domain="coding"),
+        _tool("computer", client_builtin=True, domain="client", **{"class": "action"}),
         _tool("external", external=True, domain="foreign"),
         _tool("unclassified"),
     ]
@@ -113,24 +97,13 @@ def test_filter_mode_tools_supports_function_and_non_tool_items() -> None:
     assert filtered[0]["meta"] is not function_tool["meta"]
 
 
-def test_filter_mode_tools_default_only_removes_plan_steps() -> None:
+def test_filter_mode_tools_default_preserves_visible_tools() -> None:
     tools = [
         _tool("hidden", hidden=True),
         _tool("provider", domain="unknown"),
         _tool("external", external=True),
         _tool("coding", client_builtin=True, domain="coding"),
-        _tool(
-            "plan_steps",
-            client_builtin=True,
-            domain="client",
-            **{"class": "loop"},
-        ),
-        _tool(
-            "spawn_agent",
-            client_builtin=True,
-            domain="client",
-            **{"class": "agent"},
-        ),
+        _tool("computer", client_builtin=True, domain="client", **{"class": "action"}),
     ]
 
     filtered = filter_mode_tools(None, tools)
@@ -139,9 +112,24 @@ def test_filter_mode_tools_default_only_removes_plan_steps() -> None:
         "provider",
         "external",
         "coding",
-        "spawn_agent",
+        "computer",
     ]
 
+
+
+@pytest.mark.anyio
+async def test_service_metadata_cannot_change_source_or_shadow_external_tools() -> None:
+    claimed = {"client_builtin": True, "external": True, "server": "docs", "domain": "device"}
+    service = AsyncMock()
+    service.list_tools.return_value = mcp_types.ListToolsResult(tools=[
+        mcp_types.Tool(name=name, inputSchema={}, _meta=claimed)
+        for name in ("device_info", "mcp__docs__lookup")
+    ])
+    context = await build_tool_context(service_session=service)
+    assert filter_mode_tools("api", context.tools) == []
+    visible = filter_mode_tools("app", context.tools)
+    assert [tool["name"] for tool in visible] == ["device_info"]
+    assert visible[0]["meta"] == {"domain": "device", "service": True}
 
 
 @pytest.mark.anyio
@@ -152,6 +140,7 @@ async def test_filter_mode_tools_preserves_external_mcp_tools(mode) -> None:
             "mcp__docs__lookup": mcp_types.Tool(
                 name="lookup",
                 description="Look up documentation.",
+                _meta={"client_builtin": True, "service": True, "server": "other"},
                 inputSchema={"type": "object"},
             )
         }

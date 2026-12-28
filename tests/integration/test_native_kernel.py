@@ -33,7 +33,6 @@ from agent.adapters.protocol.native import (
     NativeCompaction,
     NativeKernel,
     NativeOutput,
-    _review_target,
 )
 from agent.adapters.protocol.native_agents import NativeAgents
 from agent.adapters.protocol.native_callbacks import (
@@ -46,8 +45,11 @@ from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
 )
+from agent.adapters.protocol.turn_setup import review_target
+from agent.application.config.settings import FeatureSettings
 from agent.application.turns.run_result import RunResult
 from agent.domain.mcp_elicitation import ElicitationResponse
+from agent.domain.tool_policy import filter_mode_tools
 from agent.domain.transcripts import TranscriptEntry
 from agent.ports.session_deletion import (
     ThreadDeletionError,
@@ -60,6 +62,8 @@ from agent.protocol.commands import (
     SubmitTurnCommand,
 )
 from infrastructure.config.paths import STATE_HOME_ENV
+from infrastructure.mcp.local_tool_factory import build_client_tool_registry
+from infrastructure.mcp.tool_catalog import build_tool_context
 from metadata import const
 
 
@@ -74,7 +78,7 @@ from metadata import const
 ])
 def test_review_targets_follow_kernel_contract(target, wire):
     api = pytest.importorskip("agent_runtime.generated.v2_all")
-    payload = _review_target(ReviewIntent("cid", "sid", "turn", target, "existing"))
+    payload = review_target(ReviewIntent("cid", "sid", "turn", target, "existing"))
     assert payload == wire
     api.ReviewTarget.model_validate(payload)
 
@@ -234,7 +238,7 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
         {"name": "exec_command", "inputSchema": {}},
         {"name": "js_repl", "inputSchema": {}, "meta": {"external": True}},
         {"name": "js_repl_reset", "inputSchema": {}, "meta": {"service": True}},
-        {"name": "computer", "inputSchema": {}},
+        {"name": "computer", "inputSchema": {}, "meta": {"client_builtin": True}},
         {"name": "lookup", "inputSchema": {}, "meta": {"service": True}},
     ])
     assert set(tools) == {"computer", "lookup"}
@@ -254,6 +258,8 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     host = HostCallbacks(context, tools, {}, dialog, runner)
     call = {"tool": "exec_command", "arguments": {}, "callId": "call"}
     assert not (await host.answer("item/tool/call", call))["success"]
+    runner.execute.assert_not_awaited()
+    assert not (await host.answer("item/tool/call", {**call, "tool": "lookup", "callId": " "}))["success"]
     runner.execute.assert_not_awaited()
     result = await host.answer("item/tool/call", {**call, "tool": "lookup"})
     assert result == {"success": True, "contentItems": [{"type": "inputText", "text": "ok\nhook"}]}
@@ -427,6 +433,41 @@ async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_
     start, result = output.presentation.emit.await_args_list
     assert start.args[0].call_id == result.args[0].call_id == "call-1"
     assert result.args[0].ok == (case != "command")
+
+
+@pytest.mark.anyio
+async def test_kernel_hooks_only_project_current_turn_once_without_model_context():
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    output = SimpleNamespace(presentation=AsyncMock())
+    transcript, client = Mock(), AsyncMock()
+    sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set(), source_thread=("root", client))
+    run = {
+        "id": "h", "displayOrder": 1, "eventName": "preToolUse", "executionMode": "sync",
+        "handlerType": "command", "scope": "turn", "startedAt": 1,
+        "sourcePath": "/project/hooks.json", "status": "running", "entries": [],
+    }
+    start = api.HookStartedNotification.model_validate({"threadId": "root", "turnId": "turn", "run": run})
+    end = api.HookCompletedNotification.model_validate({
+        "threadId": "root", "turnId": "turn",
+        "run": {**run, "status": "blocked", "durationMs": 20, "entries": [
+            {"kind": "context", "text": "model only"}, {"kind": "warning", "text": "policy"},
+        ]},
+    })
+    terminal = api.TurnCompletedNotification.model_validate({
+        "threadId": "root", "turn": {"status": "completed", "id": "turn", "items": []},
+    })
+    events = (
+        end.model_copy(update={"thread_id": "other"}), end.model_copy(update={"turn_id": "old"}),
+        start, start, end, end, start, terminal,
+    )
+    client.next_turn_notification.side_effect = [SimpleNamespace(payload=event) for event in events]
+    await sink.stream(client, "turn")
+    first, last = [call.args[0] for call in output.presentation.emit.await_args_list]
+    assert first.event == "PreToolUse" and first.phase == "started"
+    assert first.id == last.id and last.phase == "completed"
+    assert last.status == "blocked" and last.duration_ms == 20
+    assert [entry.text for entry in last.entries] == ["policy"]
+    transcript.append.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -622,6 +663,40 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
     client.turn_start.assert_not_awaited()
     client.reconcile_turn.assert_awaited_once_with("tid", "key")
     sink.finish.assert_awaited_once_with(None)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("features", [
+    FeatureSettings(),
+    FeatureSettings(subagents=True, exec_permission_approvals=True, request_permissions_tool=True),
+    FeatureSettings(js_repl=False, computer=False),
+])
+async def test_local_registry_only_contains_host_extensions_and_script_dependencies(features):
+    registry = build_client_tool_registry(
+        Mock(), javascript=Mock(), image_reader=Mock(), desktop=Mock(), features=features,
+    )
+    tools = (await build_tool_context(client_registry=registry)).tools
+    expected = {"computer"} if features.computer else set()
+    nested = set()
+    if features.js_repl:
+        expected.update(("js_repl", "js_repl_reset"))
+        nested.update(("exec_command", "write_stdin", "shell_command", "view_image"))
+    assert {tool["name"] for tool in tools} == expected | nested
+    for mode in (None, "app", "api"):
+        visible = filter_mode_tools(mode, tools)
+        exported = host_tools(visible)
+        assert set(exported) == expected
+        assert {tool["name"] for tool in host_catalog(visible, exported)} == expected | nested
+
+
+def test_service_tools_cannot_replace_disabled_local_capabilities():
+    tools = [
+        {"name": name, "inputSchema": {}, "meta": {"service": True}}
+        for name in ("computer", "js_repl", "js_repl_reset", "exec_command", "shell_command",
+                     "write_stdin", "view_image", " lookup ")
+    ]
+    assert host_tools(tools) == {}
+    assert host_catalog(tools, {"js_repl": {}}) == []
 
 
 def test_javascript_nested_tools_respect_turn_catalog():

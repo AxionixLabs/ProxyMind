@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import typing
 from collections.abc import Mapping
 from dataclasses import (
@@ -14,7 +15,40 @@ from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.application.agents.views import AgentSnapshot
 
 if typing.TYPE_CHECKING:
+    from agent_runtime import AsyncAgentRuntimeClient
     from agent_runtime.generated.v2_all import Thread
+
+
+async def verified_child_reply(
+    source_thread: tuple[str, AsyncAgentRuntimeClient] | None,
+    target: str,
+    completed_at_ms: int | None,
+) -> str:
+    """内核完成通知只携带线程身份，按父子关系核对末轮可展示的回复。"""
+    from agent_runtime import AgentRuntimeError
+    from agent_runtime.generated.v2_all import AgentMessageThreadItem
+
+    if source_thread is None:
+        return ""
+    parent, client = source_thread
+    if not target or parent == target:
+        return ""
+    try:
+        async with asyncio.timeout(2):
+            thread = (await client.thread_read(target, include_turns=True)).thread
+    except (AgentRuntimeError, OSError, TimeoutError):
+        return ""
+    if thread.id != target or thread.parent_thread_id != parent or not thread.turns:
+        return ""
+    turn = thread.turns[-1]
+    if turn.status.value != "completed":
+        return ""
+    if completed_at_ms is not None and turn.completed_at is not None and turn.completed_at > completed_at_ms // 1000:
+        return ""
+    for item in reversed(turn.items):
+        if isinstance(item.root, AgentMessageThreadItem):
+            return item.root.text
+    return ""
 
 
 @dataclass(frozen=True, slots=True)

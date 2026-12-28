@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import sqlite3
 import typing
@@ -18,6 +17,7 @@ from agent.adapters.protocol.activity_events import (
     TurnActivityProjector,
     normalize_turn_terminal_status,
 )
+from agent.adapters.protocol.native_agents import verified_child_reply
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
     Payload,
@@ -29,7 +29,11 @@ from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
 )
-from agent.adapters.protocol.turn_setup import prepare_stream_turn
+from agent.adapters.protocol.turn_setup import (
+    prepare_stream_turn,
+    review_target,
+    turn_inputs,
+)
 from agent.application.config.settings import (
     AgentSettings,
     FeatureSettings,
@@ -56,6 +60,10 @@ from agent.application.views.builders.tools import (
     build_generic_tool_result_view,
     build_native_tool_result_view,
     build_tool_start_view,
+)
+from agent.application.views.hooks import (
+    HookOutputView,
+    HookRunView,
 )
 from agent.application.views.plan import PlanUpdateView
 from agent.domain.transcripts import TranscriptReplay
@@ -92,12 +100,6 @@ from agent.protocol.json_value import (
     freeze_json,
     thaw_object,
 )
-from protocol.schema.review import (
-    ReviewBaseBranchTarget,
-    ReviewCommitTarget,
-    ReviewCustomTarget,
-    parse_review_target,
-)
 from protocol.schema.stream_events import (
     ContextCompactionEvent,
     MarkerEvent,
@@ -108,39 +110,10 @@ if typing.TYPE_CHECKING:
     from agent_runtime import AsyncAgentRuntimeClient
     from agent_runtime.generated.v2_all import (
         ContextCompactionThreadItem,
+        HookRunSummary,
         ThreadItem,
         Turn,
     )
-
-
-def _review_target(request: ReviewIntent) -> Payload:
-    """把审查意图转换为内核的目标类型，优先使用冻结的分支基线。"""
-    target = parse_review_target(request.to_dict()["target"])
-    if isinstance(target, ReviewBaseBranchTarget):
-        return {"type": "baseBranch", "branch": target.merge_base_sha or target.branch}
-    if isinstance(target, ReviewCommitTarget):
-        return {"type": "commit", "sha": target.sha, "title": target.title}
-    if isinstance(target, ReviewCustomTarget):
-        return {"type": "custom", "instructions": target.instructions}
-    return {"type": "uncommittedChanges"}
-
-
-def _inputs(execution: TurnExecution) -> list[Payload]:
-    """将冻结的用户内容、图片和文本文件转换为内核输入。"""
-    items: list[Payload] = [{"type": "text", "text": execution.message}]
-    for file in execution.input_payload.get("attachments", ()):
-        data = file.get("data_url")
-        if not isinstance(data, str) or ";base64," not in data:
-            raise ValueError("无效的附件")
-        if data.startswith("data:image/"):
-            items.append({"type": "image", "url": data})
-        else:
-            try:
-                text = base64.b64decode(data.split(",", 1)[1], validate=True).decode("utf-8")
-            except ValueError as exc:
-                raise ValueError("请使用图片或 UTF-8 文本附件") from exc
-            items.append({"type": "text", "text": f"{file.get('filename')}\n{text}"})
-    return items
 
 
 def _compaction_latency(item: ContextCompactionThreadItem) -> int | None:
@@ -174,33 +147,26 @@ class NativeOutput:
     proposed_plans: set[str] = field(default_factory=set)
     review_summary: tuple[str, str] | None = None
     source_thread: tuple[str, AsyncAgentRuntimeClient] | None = None
+    hook_runs: dict[str, bool] = field(default_factory=dict)
 
-    async def _child_reply(self, target: str, completed_at_ms: int | None) -> str:
-        """内核完成通知只携带线程身份，按父子关系核对末轮可展示的回复。"""
-        from agent_runtime import AgentRuntimeError
-        from agent_runtime.generated.v2_all import AgentMessageThreadItem
-
-        if self.source_thread is None:
-            return ""
-        parent, client = self.source_thread
-        if not target or parent == target:
-            return ""
-        try:
-            async with asyncio.timeout(2):
-                thread = (await client.thread_read(target, include_turns=True)).thread
-        except (AgentRuntimeError, OSError, TimeoutError):
-            return ""
-        if thread.id != target or thread.parent_thread_id != parent or not thread.turns:
-            return ""
-        turn = thread.turns[-1]
-        if turn.status.value != "completed":
-            return ""
-        if completed_at_ms is not None and turn.completed_at is not None and turn.completed_at > completed_at_ms // 1000:
-            return ""
-        for item in reversed(turn.items):
-            if isinstance(item.root, AgentMessageThreadItem):
-                return item.root.text
-        return ""
+    async def project_hook(self, run: HookRunSummary, *, completed: bool) -> None:
+        """按内核运行标识合并 Hook 通知，只投影用户可见信息。"""
+        if self.hook_runs.get(run.id) or (not completed and run.id in self.hook_runs):
+            return
+        self.hook_runs[run.id] = completed
+        identity = f"kernel:{run.id}"
+        event = run.event_name.value
+        await self.output.presentation.emit(HookRunView(
+            id=identity, hook_key=identity, event=event[0].upper() + event[1:],
+            phase="completed" if completed else "started", status=run.status.value,
+            status_message=run.status_message or "", duration_ms=run.duration_ms,
+            entries=tuple(
+                HookOutputView(entry.kind.value, entry.text)
+                for entry in run.entries if entry.kind.value != "context"
+            ),
+            handler_type=run.handler_type.name, execution_mode=run.execution_mode.value,
+            scope=run.scope.value, source="kernel", display_order=run.display_order,
+        ))
 
     async def project_plan(self, data: Payload, *, item_id: str | None = None) -> None:
         """保留步骤状态变化与完整计划正文，合并重复通知和终态重放。"""
@@ -283,7 +249,7 @@ class NativeOutput:
             data = {"agents": {item.agent_thread_id: state}}
             text = f"{item.agent_path} · {agent_status}"
             if completed and agent_status == "completed" and item.id not in self.tool_results:
-                reply = await self._child_reply(item.agent_thread_id, item.completed_at_ms)
+                reply = await verified_child_reply(self.source_thread, item.agent_thread_id, item.completed_at_ms)
                 if reply:
                     state["message"] = reply
                     text += f"\n{reply}"
@@ -425,6 +391,8 @@ class NativeOutput:
             AgentMessageDeltaNotification,
             AgentMessageThreadItem,
             FileChangeThreadItem,
+            HookCompletedNotification,
+            HookStartedNotification,
             ItemCompletedNotification,
             ItemStartedNotification,
             ThreadTokenUsageUpdatedNotification,
@@ -447,6 +415,12 @@ class NativeOutput:
                 if isinstance(item, FileChangeThreadItem) and self.host is not None:
                     await self.host.file_change(event.thread_id, event.turn_id, item, completed=completed)
                 await self.project_item(event.item, completed=completed)
+            elif isinstance(event, (HookStartedNotification, HookCompletedNotification)):
+                if (
+                    event.turn_id == turn_id and self.source_thread is not None
+                    and event.thread_id == self.source_thread[0]
+                ):
+                    await self.project_hook(event.run, completed=isinstance(event, HookCompletedNotification))
             elif isinstance(event, TurnPlanUpdatedNotification):
                 await self.project_plan({
                     "explanation": event.explanation or "",
@@ -650,9 +624,9 @@ class NativeKernel:
             state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=False)
         try:
             if self.review_request is not None:
-                submission = await client.review_once(tid, key, _review_target(self.review_request))
+                submission = await client.review_once(tid, key, review_target(self.review_request))
             else:
-                submission = await client.submit_once(tid, key, _inputs(execution))
+                submission = await client.submit_once(tid, key, turn_inputs(execution))
             if not submission.submitted or submission.turn_id is None:
                 sink.submission_result = await sink.finish(await client.reconcile_turn(tid, key))
             else:
@@ -694,6 +668,8 @@ class NativeKernel:
 
         scope = (execution.context.cid, execution.context.sid, key)
         active = (tid, client)
+        if sink.host is not None and not self.review:
+            sink.host.active_turn = (tid, turn_id)
         if self.sessions is not None and not self.review:
             self.sessions.controls[scope] = steer
             self.sessions.active_threads[scope[1]] = active
@@ -702,12 +678,16 @@ class NativeKernel:
                 sink.input_event(MarkerEvent(type="turn.started", cid=scope[0], sid=scope[1], turn_id=key))
             return await sink.stream(client, turn_id)
         except asyncio.CancelledError:
+            if sink.host is not None:
+                sink.host.active_turn = None
             with contextlib.suppress(AgentRuntimeError, OSError, TimeoutError):
                 async with asyncio.timeout(3):
                     await client.turn_interrupt(tid, turn_id)
                     sink.submission_result = await sink.finish(await client.reconcile_turn(tid, key))
             raise
         finally:
+            if sink.host is not None:
+                sink.host.active_turn = None
             if self.sessions is not None and self.sessions.controls.get(scope) is steer:
                 del self.sessions.controls[scope]
                 if self.sessions.active_threads.get(scope[1]) is active:
