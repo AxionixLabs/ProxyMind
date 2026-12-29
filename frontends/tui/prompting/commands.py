@@ -151,7 +151,7 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
         "compact", "/compact", "Compact context",
     ),
     TuiCommandSpec(
-        "tools", "/tools", "View MCP tools",
+        "tools", "/tools", "View host and MCP tools",
         stream_policy="local_snapshot",
     ),
     TuiCommandSpec(

@@ -153,7 +153,7 @@ def render_tools_summary(
     limit: int = GROUP_DISPLAY_LIMIT,
     services: tuple[McpServiceSnapshot, ...] = (),
 ) -> None:
-    """打印当前会话可见工具摘要。"""
+    """展示宿主与 MCP 目录，内核内建工具由内核按轮次决定。"""
     groups = summarize_tool_groups(tools)
     services_by_alias = {service.tool_prefix[5:-2]: service for service in services}
     displayed = {group["label"] for group in groups if group["source"] == "external"}
@@ -165,13 +165,13 @@ def render_tools_summary(
     parts = [
         TextSpan("/tools", TOOLS_COMMAND_STYLE),
         TextSpan("\n\n", TOOLS_TEXT_STYLE),
-        TextSpan("🔌  Tools", TOOLS_HEADING_STYLE),
+        TextSpan("🔌  Host and MCP tools", TOOLS_HEADING_STYLE),
         TextSpan("\n\n", TOOLS_TEXT_STYLE),
     ]
 
     if not groups:
         parts.append(TextSpan(
-            "  • No tools available.",
+            "  • No host or MCP tools.",
             TOOLS_EMPTY_STYLE,
         ))
     else:

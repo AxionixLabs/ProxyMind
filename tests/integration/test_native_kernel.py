@@ -1234,6 +1234,81 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
             thread.join()
 
 
+@requires_desktop_cli
+@pytest.mark.pty_acceptance
+def test_goal_budget_stop_is_one_notice_with_settled_usage(tmp_path, repository_root):
+    from tests.fixtures import public_identifiers as published
+    from tests.pty import (
+        PtyKey,
+        spawn_terminal,
+    )
+
+    root = tmp_path.resolve()
+    workspace = root / "workspace"
+    workspace.mkdir()
+    runtime = NativeRuntime.discover(repository_root, root)
+    if not runtime.binary.is_file():
+        pytest.skip("Requires the native host binary")
+    pytest.importorskip("agent_runtime")
+    requests = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            response = {"id": f"resp_{len(requests)}"}
+            item = {
+                "id": f"msg_{len(requests)}", "type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": "goal step"}],
+            }
+            usage = {"input_tokens": 8, "output_tokens": 2, "total_tokens": 10}
+            for event in (
+                {"type": "response.created", "response": response},
+                {"type": "response.output_item.done", "item": item},
+                {"type": "response.completed", "response": {**response, "usage": usage}},
+            ):
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+    env = {k: v for k, v in os.environ.items() if k.upper() in {
+        "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
+    }}
+    env.update({
+        "HOME": str(root), "USERPROFILE": str(root), published.CONFIG_HOME_ENV: str(root),
+        STATE_HOME_ENV: str(root / "state"), published.DISABLE_UPDATE_ENV: "1",
+        "EIDOS_SERVER_BIN": str(runtime.binary), "EIDOS_HOME": str(root / "kernel"),
+    })
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        (root / "config.toml").write_text(
+            'model_provider = "local"\n[model_providers.local]\nkind = "openai"\n'
+            'model = "budget-check"\nroute = "responses"\napi_key = "unused"\n'
+            f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n'
+            '[features]\ncomputer = false\njs_repl = false\n', encoding="utf-8",
+        )
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with spawn_terminal([sys.executable, str(repository_root / "main.py")], cwd=workspace, env=env) as term:
+                term.wait_for_screen_text("Press enter to continue", timeout=20)
+                term.send_key(PtyKey.ENTER)
+                term.wait_for_screen_text("budget-check", timeout=20)
+                term.write_user_text("/goal run 20 verify")
+                term.send_key(PtyKey.ENTER)
+                term.wait_for_screen_text("budgetLimited", timeout=20)
+                term.write_user_text("/quit")
+                term.send_key(PtyKey.ENTER)
+                assert term.wait_for_exit(timeout=15) == 0
+                screen = term.screen.snapshot().visible_text
+                assert screen.count("budgetLimited") == 1
+                assert "turn.failed" not in screen and "Conversation interrupted" not in screen
+                assert "Token usage: total=20" in screen and "Work may still be running" not in screen
+        finally:
+            server.shutdown()
+            worker.join()
+    assert len(requests) == 2
+
+
 async def _verify_goal(runtime, sessions, history, preferences, cwd, cid, sid, requests):
     kernel = NativeKernel(runtime, history, sessions=sessions)
     tasks = NativeTasks(sessions)

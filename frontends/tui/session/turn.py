@@ -5,6 +5,7 @@ import asyncio
 import typing
 from collections.abc import Mapping
 
+from agent.application import SubmitTurnResult
 from agent.domain.policies import PermissionSettings
 from agent.ports import RunRecoveryRequired
 from agent.application.turns.observation import TurnObservationCallbacks
@@ -17,6 +18,7 @@ from agent.ports.presentation import (
     ApplicationView,
 )
 from agent.ports.presentation import TextSpan
+from frontends.terminal.text import sanitize_terminal_line
 from metadata import const
 from observability import observe
 from .turn_input import TuiTurnInputControl
@@ -82,8 +84,15 @@ def emit_tui_interrupt_notice(
     application: ApplicationSink,
     *,
     submit_pending_steers: bool = False,
+    detail: str = "",
 ) -> None:
     """提交一条与终端交互约定一致的会话中断提示。"""
+    if detail:
+        application.emit(ApplicationView(
+            type="tui.interrupted",
+            renderable=fragment_block(TextSpan("• ", BODY_STYLE), TextSpan(detail, MUTED_STYLE)),
+        ))
+        return
     if submit_pending_steers:
         application.emit(ApplicationView(
             type="tui.interrupted",
@@ -318,7 +327,8 @@ async def execute_tui_model_turn(
         raise fatal_error
 
     if interrupted and not interrupt_state.notice_emitted and show_interrupt_notice():
-        emit_tui_interrupt_notice(application)
+        detail = result.projection.result.get("error") if isinstance(result, SubmitTurnResult) else None
+        emit_tui_interrupt_notice(application, detail=sanitize_terminal_line(detail) if isinstance(detail, str) else "")
 
     return result
 

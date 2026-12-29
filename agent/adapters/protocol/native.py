@@ -587,18 +587,19 @@ class NativeKernel:
                 result = RunResult(status="failed", error=f"请安装内核交付包中的本地执行 SDK (agent-runtime-sdk) · {exc}")
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result = RunResult(status="failed", error=str(exc))
+            # 目标因预算停止时，已结束的内核轮次仍有确定的累计用量。
+            if ctx.session_state is not None and sink.total and result.status in {"completed", "interrupted"}:
+                previous = self.history.load_context_usage(ctx.cid, ctx.sid)
+                ctx.session_state.record_context_usage(ContextUsageRecord(
+                    ctx.cid, ctx.sid, ctx.turn_id, previous.event_seq + 1 if previous else 1,
+                    1, sink.window, sink.usage.get("total_tokens"), sink.total, "provider",
+                    ctx.model or "local", "local",
+                ))
             if result.ok:
                 if ctx.session_state is not None:
                     ctx.session_state.remember_assistant_reply(result.assistant_text)
-                    if sink.total:
-                        previous = self.history.load_context_usage(ctx.cid, ctx.sid)
-                        ctx.session_state.record_context_usage(ContextUsageRecord(
-                            ctx.cid, ctx.sid, ctx.turn_id, previous.event_seq + 1 if previous else 1,
-                            1, sink.window, sink.usage.get("total_tokens"), sink.total, "provider",
-                            ctx.model or "local", "local",
-                        ))
                 await output.presentation.emit(build_run_completed_view(result.usage))
-            elif result.error:
+            elif result.error and result.status not in {"interrupted", "cancelled"}:
                 await output.presentation.emit(build_failure_view("turn.failed", result.error))
         except asyncio.CancelledError:
             if prepared.callbacks.interrupted:

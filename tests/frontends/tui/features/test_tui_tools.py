@@ -95,7 +95,7 @@ def test_tools_summary_renders_as_one_compact_block() -> None:
     assert summary.type == "tui.tools.summary"
     assert text == (
         "/tools\n\n"
-        "🔌  Tools\n\n"
+        "🔌  Host and MCP tools\n\n"
         f"  • {const.APP_DESC} Native\n"
         "    • Auth: N/A\n"
         "    • Transport: in-process\n"
@@ -108,7 +108,7 @@ def test_tools_summary_renders_as_one_compact_block() -> None:
         "    • Tools: external_search"
     )
     assert summary.renderable.fragments[0] == ("class:terminal.brand", "/tools")
-    assert ("bold", "🔌  Tools") in summary.renderable.fragments
+    assert ("bold", "🔌  Host and MCP tools") in summary.renderable.fragments
     assert gap.type == "tui.gap"
 
 
@@ -149,7 +149,7 @@ def test_tools_summary_uses_supplied_catalog_without_implicit_filtering() -> Non
     summary = application.emit.call_args_list[0].args[0]
     text = "".join(value for _style, value in summary.renderable.fragments)
 
-    assert "🔌  Tools" in text
+    assert "🔌  Host and MCP tools" in text
     assert f"  • {const.APP_DESC} Native" in text
     assert "js_repl" in text
     assert "view_image" in text
@@ -173,8 +173,8 @@ def test_tools_summary_renders_empty_state_in_codex_layout() -> None:
 
     assert text == (
         "/tools\n\n"
-        "🔌  Tools\n\n"
-        "  • No tools available."
+        "🔌  Host and MCP tools\n\n"
+        "  • No host or MCP tools."
     )
 
 
