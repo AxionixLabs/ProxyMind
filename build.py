@@ -428,7 +428,7 @@ def verify_kernel_files(bundle: KernelManifest, directory: Path, assets: dict[st
     for name, destination in assets.items():
         entry = directory / destination
         spec = bundle.files.get(name)
-        if spec is None or not entry.is_file() or entry.is_symlink():
+        if spec is None or not entry.is_file() or entry.is_symlink() or entry.parent.is_symlink():
             raise AppError(f"Invalid local runtime asset {name}")
         with entry.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -441,6 +441,11 @@ def install_kernel(source: Path, checksum: str, target: Path) -> None:
     manifest = (source / "manifest.json").read_bytes()
     if hashlib.sha256(manifest).hexdigest() != checksum.lower():
         raise AppError("Runtime manifest checksum mismatch")
+    install_kernel_bundle(source, manifest, target)
+
+
+def install_kernel_bundle(source: Path, manifest: bytes, target: Path) -> None:
+    """先核对暂存副本，再安装配套 SDK 并替换平台文件。"""
     bundle = parse_kernel_manifest(manifest)
     wheel = bundle.wheel
     assets = kernel_assets(sys.platform)
@@ -500,6 +505,47 @@ def validate_kernel_assets(ops: str, kernel: Path) -> None:
         raise AppError("Installed agent-runtime-sdk wheel does not match the kernel manifest")
 
 
+def prepare_kernel(root: Path) -> None:
+    """优先同步同级仓库的可信交付包，缺少清单时允许离线复用已验证的安装。"""
+    ops = sys.platform
+    assets = kernel_assets(ops)
+    target = root / const.SCHEMATIC / const.KERNEL / ("windows" if ops == "win32" else "macos")
+    if target.resolve() != target:
+        raise AppError(f"自动安装不接受重定向的内核目录 {target}")
+    source = root.parent / "Eidos" / "dist"
+    manifest = source / "manifest.json"
+    if source.parent.is_symlink() or source.is_symlink() or manifest.is_symlink():
+        raise AppError(f"自动安装不接受符号链接，请将交付包解压到实际目录 {source}")
+    if not manifest.exists():
+        try:
+            validate_kernel_assets(ops, target)
+        except AppError as error:
+            raise AppError(
+                f"未找到 {manifest}，本机内核也不可用。请先构建或解压 Eidos 宿主交付包到 {source}，"
+                f"或执行 python build.py kernel <目录> --sha256 <清单摘要>。{error}"
+            ) from error
+        compile_log(f"未找到 {manifest}，复用已校验的本机内核 {target}")
+        return
+    if not manifest.is_file():
+        raise AppError(f"Invalid runtime manifest: {manifest}")
+    data = manifest.read_bytes()
+    installed = target / "manifest.json"
+    if installed.is_file() and not installed.is_symlink() and installed.read_bytes() == data:
+        bundle = parse_kernel_manifest(data)
+        files = [*assets, "sdk/" + bundle.wheel]
+        verify_kernel_files(bundle, source, {name: name for name in files})
+        try:
+            validate_kernel_assets(ops, target)
+        except AppError as error:
+            compile_log(f"本机内核或 SDK 需要重新安装 {error}")
+        else:
+            compile_log(f"内核及 SDK 已与 {source} 一致")
+            return
+    compile_log(f"从 {source} 安装内核及 SDK，清单 SHA-256 {hashlib.sha256(data).hexdigest()}")
+    install_kernel_bundle(source, data, target)
+    validate_kernel_assets(ops, target)
+
+
 def write_windows_installer(root: Path) -> None:
     """生成与当前可执行文件一致的安装包定义和向导正文。"""
     target = root / "build" / "installer"
@@ -547,7 +593,7 @@ async def packaging() -> tuple[
         import nuitka
     except ImportError as error:
         raise AppError(f"Use Nuitka {nuitka_version} for stable builds") from error
-    validate_kernel_assets(sys.platform, Path(const.SCHEMATIC) / const.KERNEL / ("windows" if sys.platform == "win32" else "macos"))
+    prepare_kernel(Path(__file__).resolve().parent)
     if (app := Path("artifacts/client")).exists():
         shutil.rmtree(app)
     app.mkdir(parents=True, exist_ok=True)
@@ -793,6 +839,7 @@ async def post_build() -> None:
 if __name__ == "__main__":
     try:
         if len(sys.argv) == 1:
+            os.chdir(Path(__file__).resolve().parent)
             asyncio.run(post_build())
         elif sys.argv[1] == "kernel":
             parser = argparse.ArgumentParser(prog="build.py kernel")

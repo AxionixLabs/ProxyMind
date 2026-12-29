@@ -75,7 +75,7 @@ for platform in ("win32", "darwin"):
     system = SimpleNamespace(platform=platform, executable=sys.executable)
     with (
         patch.object(build, "sys", system),
-        patch.object(build, "validate_kernel_assets"),
+        patch.object(build, "prepare_kernel") as prepare_kernel,
         patch.object(build, "find_site_packages", return_value=Path.cwd()),
         patch.object(build, "check_architecture"),
         patch.object(build, "find_vcvars64", return_value="vcvars64.bat"),
@@ -83,6 +83,7 @@ for platform in ("win32", "darwin"):
         patch.object(build.Terminal, "cmd_line", return_value=""),
     ):
         result = asyncio.run(build.packaging())
+        prepare_kernel.assert_called_once_with(Path(build.__file__).resolve().parent)
     rename, flags = result[4:6]
     build.prepare_workspace(platform, rename[1])
     parent = rename[1] / "Contents" if platform == "darwin" else rename[1].parent

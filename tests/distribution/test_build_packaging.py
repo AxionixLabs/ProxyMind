@@ -16,6 +16,23 @@ from metadata import const
 from tests.fixtures import public_identifiers as published
 
 
+def _write_bundle(source, ops, version, revision, wheel_data=b"sdk"):
+    wheel = f"agent_runtime_sdk-{version}-py3-none-any.whl"
+    files = {}
+    for name in (*build.kernel_assets(ops), "sdk/" + wheel):
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = wheel_data if name == "sdk/" + wheel else name.encode()
+        path.write_bytes(data)
+        files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+    manifest = json.dumps({
+        "protocolVersion": 1, "version": version,
+        "revision": revision, "files": files,
+    }).encode()
+    (source / "manifest.json").write_bytes(manifest)
+    return manifest
+
+
 @pytest.mark.parametrize(("version", "revision"), [
     ("0.1.0", "a" * 40),
     ("1.2.3", "b" * 40),
@@ -26,19 +43,8 @@ def test_kernel_install_checks_all_files_before_replacement(tmp_path, version, r
     target.mkdir(parents=True)
     binary = target / "eidos-server"
     binary.write_bytes(b"previous")
+    manifest = _write_bundle(source, "darwin", version, revision)
     wheel = f"agent_runtime_sdk-{version}-py3-none-any.whl"
-    files = {}
-    for name in ("macos-arm64/eidos-server", "LICENSE", "NOTICE", "sdk/" + wheel):
-        path = source / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = name.encode()
-        path.write_bytes(data)
-        files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
-    manifest = json.dumps({
-        "protocolVersion": 1, "version": version,
-        "revision": revision, "files": files,
-    }).encode()
-    (source / "manifest.json").write_bytes(manifest)
     checksum = hashlib.sha256(manifest).hexdigest()
     with patch.object(build.sys, "platform", "darwin"), patch.object(build.subprocess, "run") as install:
         with pytest.raises(build.AppError, match="checksum"):
@@ -60,7 +66,7 @@ def test_kernel_install_checks_all_files_before_replacement(tmp_path, version, r
     with patch.object(build.importlib.metadata, "distribution") as distribution:
         sdk = distribution.return_value
         sdk.version = version
-        digest = files["sdk/" + wheel]["sha256"]
+        digest = hashlib.sha256((source / "sdk" / wheel).read_bytes()).hexdigest()
         sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": digest}}})
         build.validate_kernel_assets("darwin", target)
         build.validate_kernel_assets("darwin", target)
@@ -71,6 +77,80 @@ def test_kernel_install_checks_all_files_before_replacement(tmp_path, version, r
         with pytest.raises(build.AppError, match="integrity"):
             build.validate_kernel_assets("darwin", target)
     install.assert_called_once()
+
+
+@pytest.mark.parametrize(("ops", "platform_dir"), [("win32", "windows"), ("darwin", "macos")])
+def test_prepare_kernel_syncs_sibling_and_reuses_verified_install(tmp_path, ops, platform_dir):
+    root = tmp_path / "client"
+    source = tmp_path / "Eidos" / "dist"
+    target = root / const.SCHEMATIC / const.KERNEL / platform_dir
+    first = _write_bundle(source, ops, "1.2.3", "a" * 40)
+    with (
+        patch.object(build, "sys", SimpleNamespace(platform=ops, executable="python")),
+        patch.object(build.importlib.metadata, "distribution") as distribution,
+        patch.object(build.subprocess, "run") as pip,
+    ):
+        sdk = distribution.return_value
+        sdk.version = "1.2.3"
+
+        def install(command, *, check):
+            digest = hashlib.sha256(Path(command[-1]).read_bytes()).hexdigest()
+            sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": digest}}})
+
+        pip.side_effect = install
+        build.prepare_kernel(root)
+        assert (target / "manifest.json").read_bytes() == first
+        for name in build.kernel_programs(ops):
+            assert (target / name).is_file()
+        build.prepare_kernel(root)
+        pip.assert_called_once()
+
+        second = _write_bundle(source, ops, "1.2.3", "b" * 40, b"new sdk")
+        build.prepare_kernel(root)
+        assert (target / "manifest.json").read_bytes() == second
+        assert pip.call_count == 2
+        sdk.read_text.return_value = "{}"
+        build.prepare_kernel(root)
+        assert pip.call_count == 3
+
+        (source / "NOTICE").write_bytes(b"corrupt")
+        with pytest.raises(build.AppError, match="integrity"):
+            build.prepare_kernel(root)
+        (source / "manifest.json").write_bytes(b"bad json")
+        with pytest.raises(build.AppError, match="Invalid runtime manifest"):
+            build.prepare_kernel(root)
+        assert (target / "manifest.json").read_bytes() == second
+        source.rename(tmp_path / "offline")
+        build.prepare_kernel(root)
+        assert pip.call_count == 3
+
+
+def test_prepare_kernel_explains_missing_bundle_and_install(tmp_path):
+    with patch.object(build, "sys", SimpleNamespace(platform="darwin")):
+        with pytest.raises(build.AppError, match="python build.py kernel") as error:
+            build.prepare_kernel(tmp_path / "client")
+    assert str(tmp_path / "Eidos" / "dist" / "manifest.json") in str(error.value)
+
+
+def test_prepare_kernel_rejects_redirected_install_before_pip(tmp_path):
+    root = tmp_path.resolve() / "client"
+    _write_bundle(root.parent / "Eidos" / "dist", "darwin", "1.2.3", "a" * 40)
+    schematic = root / const.SCHEMATIC
+    schematic.mkdir(parents=True)
+    outside = root.parent / "outside"
+    outside.mkdir()
+    try:
+        (schematic / const.KERNEL).symlink_to(outside, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"Cannot create directory symlink: {error}")
+    with (
+        patch.object(build, "sys", SimpleNamespace(platform="darwin")),
+        patch.object(build.subprocess, "run") as pip,
+        pytest.raises(build.AppError, match="内核目录"),
+    ):
+        build.prepare_kernel(root)
+    pip.assert_not_called()
+    assert not list(outside.iterdir())
 
 
 @pytest.mark.parametrize(("change", "error"), [
