@@ -14,16 +14,42 @@ import pytest
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
+from mcp.server.fastmcp import FastMCP
 
 from sidecars.helix import service
 from sidecars.helix.compile import build_command
+from sidecars.helix.mcp_hub.hub_manage import DeviceManage
 from sidecars.helix.middlewares.mid_auth import (
     ServiceTokenVerifier,
     derive_hs256_secret,
 )
+from sidecars.helix.register import register_all_tools
 from sidecars.helix.routers import register_routers
 from sidecars.helix.utilities import const
 from sidecars.helix.utilities.paths import resource_path
+from sidecars.helix.utilities.runtime import (
+    Idle,
+    app_ctx,
+)
+from sidecars.helix.utilities.runtime.exec_env import exec_env
+
+
+@pytest.mark.anyio
+async def test_service_starts_without_external_utilities_and_checks_adb_only_on_use() -> None:
+    server = FastMCP("test")
+    devices = DeviceManage()
+    original = os.environ.get("PATH")
+    with patch("shutil.which", return_value=None) as which:
+        register_all_tools(server, devices, Idle(ttl_sec=60), app_ctx)
+        assert os.environ.get("PATH") == original
+        names = {tool.name for tool in await server.list_tools()}
+        assert "sleep" in names
+        assert not names.intersection({"adb", "ffmpeg", "ffprobe", "k6", "runtime_capabilities"})
+        assert set(exec_env()["tools"]) == {"framix", "memrix"}
+        assert all(call.args[0] != "adb" for call in which.call_args_list)
+        with pytest.raises(RuntimeError, match="Android SDK Platform-Tools"):
+            await devices.connect()
+        which.assert_called_with("adb")
 
 
 @pytest.mark.anyio
@@ -145,8 +171,9 @@ def test_package_display_name_preserves_entry_and_bundle_identity() -> None:
     assert "--macos-app-name=North & South" in macos
     assert "--macos-signed-app-name=Helix" in macos
     assert windows[-1] == macos[-1] == "sidecars/helix/service.py"
-    assert "--include-raw-dir=sidecars/helix/requires/windows=requires/windows" in windows
-    assert "--include-raw-dir=sidecars/helix/requires/macos=requires/macos" in macos
+    for command in (windows, macos):
+        assert "--include-data-dir=sidecars/helix/web=web" in command
+        assert all("requires" not in argument for argument in command)
     root = Path(__file__).resolve().parents[3]
     assert (root / windows[-1]).is_file()
     for command, option in (

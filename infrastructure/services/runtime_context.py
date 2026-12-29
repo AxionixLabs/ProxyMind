@@ -33,12 +33,6 @@ class ServiceRuntimeSpec:
             raise AppError("Tool service runtime has not been verified")
         return [str(entry), "--level", self.level]
 
-    @property
-    def path_entries(self) -> tuple[str, ...]:
-        """仅将已验证的服务入口目录加入环境。"""
-        entry = self.installer.selected
-        return (str(entry.parent),) if entry else ()
-
 
 @dataclass(frozen=True, slots=True)
 class ServiceRuntimeContext:
@@ -47,7 +41,6 @@ class ServiceRuntimeContext:
     spec: ServiceRuntimeSpec
     platform: str
     packaged: bool
-    env_symbol: str
     app_desc: str
 
 

@@ -19,7 +19,6 @@ from infrastructure.services.runtime_context import (
 )
 from infrastructure.services.runtime_setup import (
     authorize_runtime_files,
-    prepend_runtime_paths,
     service_runtime_asset_missing,
     verify_runtime_paths,
 )
@@ -122,7 +121,7 @@ async def prepare_service_runtime(
     *,
     progress: UpgradeProgress,
 ) -> bool:
-    """准备服务运行时资产、环境变量和执行权限。"""
+    """准备服务运行时资产和入口执行权限。"""
     await ensure_service_runtime_asset(
         context,
         explicit_upgrade=False,
@@ -130,7 +129,6 @@ async def prepare_service_runtime(
     )
 
     if context.packaged:
-        prepend_runtime_paths(context.spec, env_symbol=context.env_symbol)
         verify_runtime_paths(
             context.spec,
             packaged=True,

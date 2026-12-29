@@ -11,7 +11,6 @@ from sidecars.helix.utilities import const
 def build_command(platform: str, output: Path) -> list[str]:
     """生成当前平台的编译命令，分离包显示名与稳定的程序标识。"""
     if platform == "darwin":
-        target = "macos"
         options = [
             "--macos-create-app-bundle",
             f"--macos-app-name={const.APP_DESC}",
@@ -20,7 +19,6 @@ def build_command(platform: str, output: Path) -> list[str]:
             "--macos-app-icon=schematic/resources/images/macos/service_macos_icn.png",
         ]
     elif platform == "win32":
-        target = "windows"
         options = [
             "--mode=standalone",
             f"--product-name={const.APP_DESC}",
@@ -39,7 +37,6 @@ def build_command(platform: str, output: Path) -> list[str]:
         f"--output-folder-name={const.APP_NAME}",
         "--remove-output",
         "--include-data-dir=sidecars/helix/web=web",
-        f"--include-raw-dir=sidecars/helix/requires/{target}=requires/{target}",
         "--show-progress",
         f"--output-dir={output}",
         "sidecars/helix/service.py",

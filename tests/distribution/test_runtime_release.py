@@ -86,8 +86,7 @@ def test_local_rebuild_replaces_only_validated_output(tool):
     def compile_service(command, **kwargs):
         assert kwargs["cwd"] == release.ROOT and kwargs["check"]
         assert not any(key.startswith(("RUNTIME_R2_", "PUBLIC_RUNTIME_")) for key in kwargs["env"])
-        if command == [sys.executable, "-m", "sidecars.helix.dependencies"]:
-            return
+        assert command[1:3] == ["-m", "nuitka"]
         assert command[-1] == "sidecars/helix/service.py"
         output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output-dir="))
         root = Path(output) / "helix.dist"
@@ -97,24 +96,26 @@ def test_local_rebuild_replaces_only_validated_output(tool):
 
     with patch.object(release.subprocess, "run", side_effect=compile_service) as run:
         current = release.build(target, "-", None)
-    assert run.call_count == 2
-    assert run.call_args_list[0].args[0] == [sys.executable, "-m", "sidecars.helix.dependencies"]
+    run.assert_called_once()
     assert current.hash != previous.hash
     assert not old_archive.exists()
     assert release.validate(target, target.folder) == current
     assert list(target.folder.parent.iterdir()) == [target.folder]
 
 
-def test_failed_tool_preparation_stops_before_compiling(tool):
+@pytest.mark.parametrize("relative", ["requires/windows/extra.dll", "tools/ADB.EXE", "ffmpeg", "ffprobe.exe", "k6"])
+def test_service_rejects_bundled_utilities(tool, relative):
     target, previous = tool
-    with (
-        patch.object(release.subprocess, "run", side_effect=OSError("download failed")) as run,
-        pytest.raises(OSError, match="download failed"),
-    ):
-        release.build(target, "-", None)
-    run.assert_called_once()
-    assert run.call_args.args[0] == [sys.executable, "-m", "sidecars.helix.dependencies"]
+    file = target.folder / "runtime" / f"{target.name}.dist" / relative
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(b"old program")
+    with pytest.raises(ValueError, match="Unexpected bundled tool"):
+        release.package(target, target.folder)
     assert release.validate(target, target.folder) == previous
+    with patch.object(release, "verify_service_contents"):
+        release.package(target, target.folder)
+    with pytest.raises(ValueError, match="Unexpected bundled tool"):
+        release.validate(target, target.folder)
 
 
 def test_failed_rebuild_keeps_previous_release(tool):
