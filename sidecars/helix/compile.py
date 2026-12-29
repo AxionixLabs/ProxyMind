@@ -24,7 +24,6 @@ def build_command(platform: str, output: Path) -> list[str]:
             f"--product-name={const.APP_DESC}",
             f"--product-version={const.APP_VERSION}",
             "--windows-icon-from-ico=schematic/resources/icons/service_windows_icn.ico",
-            "--show-memory",
         ]
     else:
         raise ValueError(f"Unsupported build platform: {platform}")
@@ -37,7 +36,9 @@ def build_command(platform: str, output: Path) -> list[str]:
         f"--output-folder-name={const.APP_NAME}",
         "--remove-output",
         "--include-data-dir=sidecars/helix/web=web",
-        "--show-progress",
+        "--nofollow-import-to=boto3",
+        "--nofollow-import-to=botocore",
+        "--nofollow-import-to=s3transfer",
         f"--output-dir={output}",
         "sidecars/helix/service.py",
     ]

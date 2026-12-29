@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 
-import base64
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 from unittest.mock import (
     Mock,
@@ -11,6 +11,7 @@ from unittest.mock import (
 )
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import build
 from infrastructure.errors import AppError
@@ -21,15 +22,24 @@ from tools import client_release as release
 from tools import runtime_feed as feed
 
 
-@pytest.mark.parametrize("args", [["--pub"], ["--launcher-only"], ["--publish", "--launcher-only", "--installer"]])
-def test_no_implicit_publish(args):
+BASE = "https://downloads.invalid"
+
+
+@pytest.fixture(autouse=True)
+def public_metadata():
+    with patch.object(release.runtime_export, "read_public", return_value=None) as get:
+        yield get
+
+
+@pytest.mark.parametrize("args", [["release"], ["--publish"], ["release", "--publish"], ["runtimes", "--upload"]])
+def test_removed_delivery_modes_never_publish(args):
     with patch.object(release, "release") as execute, pytest.raises(SystemExit):
-        release.main(args)
+        build.main(args)
     execute.assert_not_called()
 
 
 @pytest.mark.parametrize("base", [
-    "", "http://download.invalid", release.PREVIEW, "https://token@download.invalid",
+    "", "http://download.invalid", "http://127.0.0.1:48761", "https://token@download.invalid",
     "https://download.invalid/../file", "https://download.invalid/path?key=secret",
 ])
 def test_production_needs_public_base(base):
@@ -38,77 +48,45 @@ def test_production_needs_public_base(base):
 
 
 @pytest.mark.parametrize(("ops", "machine"), [("win32", "AMD64"), ("darwin", "arm64")])
-def test_preview_never_uses_remote_publishing(tmp_path, ops, machine):
+def test_default_build_produces_complete_manual_release(tmp_path, ops, machine):
+    kernel = build.KernelSource(tmp_path / "kernel", Mock())
+    installer = tmp_path / "zyra"
+    runtime = release.Runtime(installer, ())
     with (
         patch.object(release, "ROOT", tmp_path),
+        patch.object(release.sys, "platform", ops),
+        patch.object(release.platform, "machine", return_value=machine),
+        patch.object(release.runtime_export, "local_publisher") as publisher,
         patch.object(release, "run") as run,
-        patch.object(release, "pack"),
+        patch.object(release, "prepare_kernel", return_value=kernel) as prepare_kernel,
+        patch.object(release, "check_server"),
+        patch.object(release, "prepare_script", return_value=tmp_path / "sky"),
+        patch.object(release.runtime_rg, "prepare", return_value=tmp_path / "rg"),
+        patch.object(release, "prepare_installer", return_value=runtime) as prepare,
+        patch.object(release, "verify_installer", return_value="digest") as verify_installer,
+        patch.object(release, "post_build") as compile_client,
+        patch.object(release, "client_files"),
         patch.object(release, "digest"),
-        patch.object(release, "build_platform", return_value=(Mock(), Mock())) as stage,
-        patch.object(release, "remote_integrity") as remote,
-        patch.object(release, "upload") as upload,
-        patch.object(release, "publish_package") as publish,
+        patch.object(release, "pack") as pack,
+        patch.object(release.runtime_export, "export") as export,
     ):
-        release.release(ops, machine, publish=False, launcher_only=False, installer=False)
-    stage.assert_called_once()
+        build.main([])
+    prepare_kernel.assert_called_once_with(tmp_path)
+    verify_installer.assert_called_once_with(ops, kernel.bundle, runtime.installer)
+    assert set(prepare.call_args.args[1]) == {"kernel", "sky", "rg"}
+    assert prepare.call_args.args[3] is publisher.return_value
+    compile_client.assert_awaited_once_with(build.KernelBuild(kernel.source, kernel.bundle, installer, "digest"))
+    assert [call.args[2] for call in pack.call_args_list] == [f"{release.LAUNCHER}-{ops}", release.LAUNCHER]
     assert all("publish" not in entry.args and "whoami" not in entry.args for entry in run.call_args_list)
-    remote.assert_not_called()
-    upload.assert_not_called()
-    publish.assert_not_called()
-
-
-def test_cross_platform_launcher_barrier(tmp_path):
-    with (
-        patch.object(release, "remote_integrity", side_effect=["ok", None, None, "ok", "ok"]),
-        patch.object(release, "publish_package") as publish,
-    ):
-        release.finish_launcher(tmp_path, require_both=False)
-        with pytest.raises(AppError):
-            release.finish_launcher(tmp_path, require_both=True)
-        publish.assert_not_called()
-        release.finish_launcher(tmp_path, require_both=True)
-        publish.assert_called_once_with(release.LAUNCHER, tmp_path)
-
-
-def test_failed_public_download_never_publishes_npm(tmp_path):
-    with (
-        patch.object(release, "ROOT", tmp_path),
-        patch.object(release, "run"),
-        patch.object(release, "pack"),
-        patch.object(release, "digest"),
-        patch.object(release, "ReleaseBucket"),
-        patch.object(feed.Publisher, "production"),
-        patch.object(release, "build_platform", return_value=(Mock(), Mock())),
-        patch.object(release, "remote_integrity", return_value=None),
-        patch.object(release, "upload", side_effect=AppError("download failed")),
-        patch.object(release, "publish_package") as publish,
-        pytest.raises(AppError, match="download failed"),
-    ):
-        release.release("win32", "AMD64", publish=True, launcher_only=False, installer=False)
-    publish.assert_not_called()
-
-
-def test_publish_uses_checked_tarball_and_remote_hash(tmp_path):
-    archive = tmp_path / "local.tgz"
-    archive.write_bytes(b"fixture")
-    expected = "sha512-" + base64.b64encode(hashlib.sha512(b"fixture").digest()).decode()
-    with (
-        patch.object(release, "run") as run,
-        patch.object(release, "remote_integrity", side_effect=[None, expected, expected, "different"]),
-    ):
-        release.publish_package("example", archive)
-        release.publish_package("example", archive)
-        with pytest.raises(AppError, match="integrity"):
-            release.publish_package("example", archive)
-        run.assert_called_once()
-        assert run.call_args.args[1:4] == ("npm", "publish", str(archive))
+    assert any(call.args[1] == ("ISCC.exe" if ops == "win32" else "bash") for call in run.call_args_list)
+    export.assert_called_once_with(tmp_path / "artifacts/r2", publisher.return_value, runtime.artifacts)
 
 
 def test_worker_entry_must_be_pinned_before_packing(tmp_path):
     receipt = sky_receipt(tmp_path)
     dist = release.prepare_script(tmp_path, receipt["root"])
-    channel = feed.Channel(feed.PREVIEW, "sky", receipt["target"])
-    publisher = feed.Publisher(feed.PREVIEW, release.Ed25519PrivateKey.generate())
+    channel = feed.Channel(BASE, "sky", receipt["target"])
+    publisher = feed.Publisher(BASE, Ed25519PrivateKey.generate())
     installer = tmp_path / "zyra"
     archive = b"archive"
     digest = hashlib.sha256(archive).hexdigest()
@@ -120,21 +98,23 @@ def test_worker_entry_must_be_pinned_before_packing(tmp_path):
                           manifestSha256=receipt["manifestSha256"], url=channel.directory + "/" + name)],
     }))
     with patch.object(release, "run") as pack:
-        asset = release.prepare_object(installer, dist, tmp_path, publisher, channel, None)
+        asset = release.prepare_object(installer, dist, tmp_path, publisher, channel)
         assert asset.entry.manifestSha256 == receipt["manifestSha256"]
         pack.assert_called_once_with(release.ROOT, str(installer), "pack", str(dist), str(tmp_path), channel.directory)
         (dist / WORKER).write_bytes(b"tampered")
         with pytest.raises(AppError, match="integrity"):
-            release.prepare_object(installer, dist, tmp_path, publisher, channel, None)
+            release.prepare_object(installer, dist, tmp_path, publisher, channel)
         invalid = sky_receipt(tmp_path, extra_worker_field=True)
         with pytest.raises(AppError, match="protocol"):
-            release.prepare_object(installer, Path(invalid["root"]), tmp_path, publisher, channel, None)
+            release.prepare_object(installer, Path(invalid["root"]), tmp_path, publisher, channel)
         assert pack.call_count == 1
 
 
 @pytest.mark.parametrize("ops", ["darwin", "win32"])
 @pytest.mark.skipif(not shutil.which("npm"), reason="npm not installed")
 def test_real_workspace_pack_uses_verified_binaries(tmp_path, repository_root, ops):
+    if ops == "darwin" and sys.platform == "win32":
+        pytest.skip("macOS package verification requires POSIX executable modes")
     npm = tmp_path / "npm"
     shutil.copytree(repository_root / "npm", npm,
                     ignore=shutil.ignore_patterns("node_modules", "applications", "*.tgz"))
@@ -150,12 +130,10 @@ def test_real_workspace_pack_uses_verified_binaries(tmp_path, repository_root, o
     (dist / "manifest.json").write_text(json.dumps({
         "protocolVersion": 1, "version": "1.0.0", "revision": "a" * 40, "files": files,
     }))
-    stage = tmp_path / "kernel"
-    with patch.object(release, "run", return_value="eidos-server 1.0.0"):
-        bundle = release.prepare_host(ops, host, stage)
-    assert {p.name for p in (stage / release.TARGETS[ops]).iterdir()} == set(build.kernel_programs(ops))
+    with patch.object(build, "sys", platform=ops):
+        bundle = build.read_kernel(dist)
     with patch.object(release, "run", return_value="eidos-server 1.0.1"), pytest.raises(AppError, match="differ"):
-        release.prepare_host(ops, host, tmp_path / "wrong")
+        release.check_server(ops, dist, bundle.version)
     client = tmp_path / "artifacts/client"
     root = client if ops == "win32" else client / f"{const.APP_DESC}.app/Contents"
     binary = root / (const.WINDOWS_ENGINE if ops == "win32" else "MacOS")
@@ -166,7 +144,11 @@ def test_real_workspace_pack_uses_verified_binaries(tmp_path, repository_root, o
     suffix = ".exe" if ops == "win32" else ""
     installer = binary / ("zyra" + suffix)
     installer.write_bytes(b"installer")
-    (binary / (const.APP_NAME + suffix)).write_bytes(b"client")
+    program = binary / (const.APP_NAME + suffix)
+    program.write_bytes(b"client")
+    if ops == "darwin":
+        installer.chmod(0o755)
+        program.chmod(0o755)
     if ops == "win32":
         (client / (const.APP_NAME + ".bat")).write_bytes(b"launch")
     with patch.object(release, "ROOT", tmp_path):
@@ -174,12 +156,19 @@ def test_real_workspace_pack_uses_verified_binaries(tmp_path, repository_root, o
         expected = release.client_files(ops, bundle, installer)
         name = f"{release.LAUNCHER}-{ops}"
         archive = release.pack(tmp_path, "runtime-" + ops, name, expected)
+        if ops == "darwin":
+            packaged = npm / "packages/runtime-darwin/applications" / const.WINDOWS_ENGINE / installer.name
+            packaged.chmod(0o644)
+            with pytest.raises(AppError, match="executable permissions"):
+                release.pack(tmp_path, "runtime-" + ops, name, expected)
+            packaged.chmod(0o755)
+            archive = release.pack(tmp_path, "runtime-" + ops, name, expected)
         expected[next(iter(expected))] = "0" * 64
         with pytest.raises(AppError, match="integrity"):
             release.check_package(archive, name, expected)
     (dist / "NOTICE").write_bytes(b"tampered")
-    with pytest.raises(AppError, match="integrity"):
-        release.prepare_host(ops, host, tmp_path / "unused")
+    with patch.object(build, "sys", platform=ops), pytest.raises(AppError, match="integrity"):
+        build.read_kernel(dist)
 
 
 @pytest.mark.parametrize("ops", ["darwin", "win32"])
@@ -214,37 +203,6 @@ def test_source_build_uses_platform_sdk_and_verified_manifest(tmp_path, ops):
     assert set(bundle.files) == {*build.kernel_assets(ops), "sdk/" + bundle.wheel}
 
 
-def test_release_upload_uses_new_install_root_and_compares_receipt(tmp_path):
-    archive = tmp_path / "sky.zip"
-    archive.write_bytes(b"archive")
-    entry = release.CatalogEntry(
-        url="https://cdn.invalid/sky/sky.zip", version="1.2.3", bytes=7,
-        sha256=release.digest(archive), manifestSha256="a" * 64,
-    )
-    channel = feed.Channel("https://cdn.invalid", "sky", "win32-x64")
-    asset = release.Prepared(archive, entry, channel, "old", b"proof", 77)
-    runtime = release.Runtime(tmp_path / "zyra", (asset,))
-    check = json.dumps({"component": "sky", "target": channel.target, "sequence": 77,
-                        "latestManifestSha256": entry.manifestSha256})
-    receipt = json.dumps({"component": "sky", "target": channel.target, "version": "1.2.3", "manifestSha256": entry.manifestSha256})
-    with (
-        patch("tools.runtime_storage.verify_public"),
-        patch.object(release, "switch") as activate,
-        patch.object(release, "run", side_effect=[check, receipt, receipt, "{}", check, receipt, "{}"]) as run,
-    ):
-        bucket = Mock()
-        release.upload(runtime, bucket)
-        assert bucket.ensure_archive.call_args.args[:2] == ("sky/sky.zip", archive)
-        activate.assert_called_once_with(bucket, channel, "old", b"proof")
-        calls = run.call_args_list
-        assert [call.args[2] for call in calls] == ["check", "ensure", "verify"]
-        assert calls[0].kwargs["extra"] == calls[1].kwargs["extra"] == calls[2].kwargs["extra"]
-        assert not Path(calls[0].kwargs["extra"]["ZYRA_INSTALL_ROOT"]).exists()
-        for _ in range(2):
-            with pytest.raises(AppError, match="verification failed"):
-                release.upload(runtime, bucket)
-
-
 @pytest.mark.parametrize("ops", ["win32", "darwin"])
 def test_kernel_archive_must_match_group_from_sdk_batch(tmp_path, ops):
     stage = tmp_path / "kernel"
@@ -256,8 +214,8 @@ def test_kernel_archive_must_match_group_from_sdk_batch(tmp_path, ops):
     raw = json.dumps({"protocolVersion": 1, "revision": "c" * 40, "files": files, "version": "1.2.3"}).encode()
     (stage / "manifest.json").write_bytes(raw)
     expected = build.kernel_digest(ops, build.parse_kernel_manifest(raw))
-    publisher = feed.Publisher(feed.PREVIEW, release.Ed25519PrivateKey.generate())
-    channel = feed.Channel(feed.PREVIEW, "kernel", feed.TARGETS[ops])
+    publisher = feed.Publisher(BASE, Ed25519PrivateKey.generate())
+    channel = feed.Channel(BASE, "kernel", feed.TARGETS[ops])
     out = tmp_path / "public"
     out.mkdir()
     data = b"archive"
@@ -274,58 +232,26 @@ def test_kernel_archive_must_match_group_from_sdk_batch(tmp_path, ops):
         with patch.object(release, "sys", platform=ops), patch.object(release, "run") as pack:
             if pin != expected:
                 with pytest.raises(AppError, match="disagree"):
-                    release.prepare_object(installer, stage, out, publisher, channel, None)
+                    release.prepare_object(installer, stage, out, publisher, channel)
                 assert not (out / channel.key).exists()
             else:
-                asset = release.prepare_object(installer, stage, out, publisher, channel, None)
+                asset = release.prepare_object(installer, stage, out, publisher, channel)
                 assert publisher.authenticate(channel, asset.signed).catalog.releases[0].manifestSha256 == expected
                 assert asset.archive.read_bytes() == data
             pack.assert_called_once_with(release.ROOT, str(installer), "pack-native", "kernel", "1.2.3",
                                          str(stage / release.TARGETS[ops]), str(out), channel.directory)
 
 
-@pytest.mark.parametrize("publish", [False, True])
-@pytest.mark.parametrize("only", ["rg", "sky"])
-def test_standalone_does_not_touch_client_or_npm(tmp_path, publish, only):
-    with (
-        patch.object(release, "ROOT", tmp_path),
-        patch.object(release, "run") as run,
-        patch.object(release, "build_platform") as platform,
-        patch.object(release, "build_runtime") as runtime,
-        patch.object(release, "ReleaseBucket") as bucket,
-        patch.object(feed.Publisher, "production") as signer,
-        patch.object(release, "upload") as upload,
-        patch.object(release, "remote_integrity") as registry,
-    ):
-        release.release("darwin", "arm64", publish=publish, installer=False, launcher_only=False, only=only)
-    runtime.assert_called_once()
-    assert runtime.call_args.kwargs["only"] == only
-    assert signer.called == bucket.called == upload.called == publish
-    run.assert_not_called()
-    registry.assert_not_called()
-    platform.assert_not_called()
-
-
-@pytest.mark.parametrize("args", [
-    ["--sky-only", "--installer"], ["--sky-only", "--launcher-only", "--publish"],
-    ["--preview-sidecars", "--publish"],
-])
-def test_reject_incompatible_modes(args):
-    with patch.object(release, "release") as execute, pytest.raises(SystemExit):
-        release.main(args)
-    execute.assert_not_called()
-
-
 def test_bundled_feeds_only_contain_pinned_public_parameters(tmp_path):
-    issuer = feed.Publisher(feed.PREVIEW, release.Ed25519PrivateKey.generate())
+    issuer = feed.Publisher(BASE, Ed25519PrivateKey.generate())
     env = release.feed_configuration(
-        issuer, "darwin-arm64", tmp_path, None, preview_sidecars=False, standalone=False, minima={"sky": 42},
+        issuer, "darwin-arm64", tmp_path, minima={"sky": 42},
     )
     assert set(env) == {"ZYRA_SKY_FEED", "ZYRA_CUA_FEED", "ZYRA_HELIX_FEED", "ZYRA_RG_FEED", "ZYRA_KERNEL_FEED"}
     for component in feed.LIMITS:
         cfg = json.loads(Path(env[f"ZYRA_{component.upper()}_FEED"]).read_bytes())
         assert cfg == {
-            "url": f"{feed.PREVIEW}/{component}/darwin-arm64/stable.signed.json",
+            "url": f"{BASE}/{component}/darwin-arm64/stable.signed.json",
             "publicKey": issuer.public_key, "minSequence": 42 if component == "sky" else 1,
         }
 
@@ -337,18 +263,4 @@ def test_signing_credentials_do_not_reach_build_tools(tmp_path):
         patch.object(release.subprocess, "run") as run,
     ):
         release.run(tmp_path, "tool")
-    assert run.call_args.kwargs["env"] == {}
-
-
-@pytest.mark.parametrize("only", [None, "sky", "rg"])
-def test_runtime_inputs_are_independent_and_the_client_gets_pinned_kernel(tmp_path, only):
-    with (
-        patch.object(release, "prepare_script", return_value=tmp_path / "worker") as sky,
-        patch.object(release.runtime_rg, "prepare", return_value=tmp_path / "search") as search,
-        patch.object(release, "prepare_installer") as prepare,
-    ):
-        release.build_runtime("win32", tmp_path, Mock(), None, only=only, preview_sidecars=False)
-    assert sky.called == (only != "rg")
-    assert search.called == (only != "sky")
-    assert set(prepare.call_args.args[1]) == ({only} if only else {"kernel", "rg", "sky"})
-    assert prepare.call_args.args[4] == "win32-x64"
+    assert set(run.call_args.kwargs["env"]) <= {"PATH"}

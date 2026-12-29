@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import argparse
 import asyncio
 import errno
 import hashlib
@@ -44,6 +43,7 @@ from infrastructure.update.kernel_manifest import (
     verify_local_group,
 )
 from metadata import const
+from tools.runtime_export import build_environment
 from tools.runtime_feed import (
     TARGETS,
     Catalog,
@@ -359,27 +359,25 @@ async def report_binary_info(command: list[str]) -> None:
     compile_log(result)
 
 
-def macos_bundle_executables(
-    target: Path,
-    launcher: Path,
-    *,
-    managed: bool = True,
-) -> tuple[Path, ...]:
+def macos_bundle_executables(target: Path, launcher: Path) -> tuple[Path, ...]:
     """返回 macOS 应用中必须具备执行权限的固定入口。"""
-    entries = (target / const.APP_NAME, target / launcher.name)
-    if managed:
-        return (*entries, target / "zyra")
-    group = target / const.SCHEMATIC / const.KERNEL / kernel_platform("darwin")
-    return (*entries, *(group / name for name in kernel_programs("darwin")))
+    return target / const.APP_NAME, target / launcher.name, target / "zyra"
 
 
-class KernelBuild(typing.NamedTuple):
-    """本地构建使用已核验的程序组，发行构建改为携带受信安装器。"""
+class KernelSource(typing.NamedTuple):
+    """经过完整性校验的本机内核与配套 SDK。"""
 
     source: Path
     bundle: KernelManifest
-    installer: Path | None = None
-    installer_sha256: str | None = None
+
+
+class KernelBuild(typing.NamedTuple):
+    """宿主只携带匹配本批内核的安装器与许可。"""
+
+    source: Path
+    bundle: KernelManifest
+    installer: Path
+    installer_sha256: str
 
 
 KERNEL_NOTICES = {"LICENSE": "kernel.LICENSE", "NOTICE": "kernel.NOTICE"}
@@ -396,8 +394,6 @@ def seal_macos_bundle(app: Path) -> None:
         for path in directory.rglob("*") if path.is_file() and not path.is_symlink()
     )
     resources.extend(notices / name for name in KERNEL_NOTICES.values())
-    if (notices / "manifest.json").is_file():
-        resources.append(notices / "manifest.json")
 
     codesign = "/usr/bin/codesign"
     sign = [codesign, "--force", "--sign", "-", "--timestamp=none"]
@@ -416,16 +412,10 @@ def verify_packaged_kernel(binary: Path, ops: str, kernel: KernelBuild) -> None:
     """对最终产物复核原生程序、清单及许可，避免签名等步骤改变交付内容。"""
     notices = binary / const.SCHEMATIC / const.KERNEL
     expected = set(KERNEL_NOTICES.values())
-    if kernel.installer is None:
-        expected.update(("manifest.json", kernel_platform(ops)))
-        if parse_kernel_manifest(read_manifest(notices)) != kernel.bundle:
-            raise AppError("Local kernel manifest changed during client build")
-        verify_local_group(notices, ops, kernel.bundle)
-    else:
-        installer = binary / ("zyra.exe" if ops == "win32" else "zyra")
-        with installer.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != kernel.installer_sha256:
-                raise AppError("Installer changed during client build")
+    installer = binary / ("zyra.exe" if ops == "win32" else "zyra")
+    with installer.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != kernel.installer_sha256:
+            raise AppError("Installer changed during client build")
     if {path.name for path in notices.iterdir()} != expected:
         raise AppError("Unexpected native files in client kernel directory")
     verify_kernel_files(kernel.bundle, notices, KERNEL_NOTICES)
@@ -490,42 +480,19 @@ def prepare_sdk(source: Path, bundle: KernelManifest) -> None:
         validate_sdk(bundle)
 
 
-def read_kernel(source: Path, *, checksum: str | None = None, cached: bool = False) -> tuple[KernelManifest, bytes]:
-    """完整交付包先验清单和所有平台文件，离线开发记录仅持有清单和两份许可。"""
-    data = read_manifest(source)
-    if checksum is not None and hashlib.sha256(data).hexdigest() != checksum.lower():
-        raise AppError("Runtime manifest checksum mismatch")
-    bundle = parse_kernel_manifest(data)
-    paths = list(KERNEL_NOTICES)
-    if not cached:
-        verify_local_group(source, sys.platform, bundle)
-        paths.append("sdk/" + bundle.wheel)
+def read_kernel(source: Path) -> KernelManifest:
+    """依次校验原生程序组、SDK 和许可，禁止把未核验的内核交给安装器。"""
+    bundle = parse_kernel_manifest(read_manifest(source))
+    verify_local_group(source, sys.platform, bundle)
+    paths = [*KERNEL_NOTICES, "sdk/" + bundle.wheel]
     verify_kernel_files(bundle, source, {name: name for name in paths})
-    return bundle, data
+    return bundle
 
 
-def install_kernel(source: Path, checksum: str, target: Path) -> None:
-    """开发准备仅安装 SDK，并原子更新清单与许可，不复制平台程序。"""
-    bundle, data = read_kernel(source, checksum=checksum)
-    if any(folder.is_symlink() for folder in (target, target.parent, target.parent.parent)):
-        raise AppError(f"Redirected SDK cache: {target}")
-    target.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
-        stage = Path(temporary)
-        for name in KERNEL_NOTICES:
-            shutil.copyfile(source / name, stage / name)
-        verify_kernel_files(bundle, stage, {name: name for name in KERNEL_NOTICES})
-        (stage / "manifest.json").write_bytes(data)
-        prepare_sdk(source, bundle)
-        for name in (*KERNEL_NOTICES, "manifest.json"):
-            (stage / name).replace(target / name)
-
-
-def verify_installer(ops: str, bundle: KernelManifest, configured: str | None) -> tuple[Path, str]:
+def verify_installer(ops: str, bundle: KernelManifest, installer: Path) -> str:
     """只核对可信安装器的内嵌目录，不联网或安装原生组件。"""
-    installer = Path(configured or "")
     if not installer.is_absolute() or installer.is_symlink() or not installer.is_file() or not installer.stat().st_size:
-        raise AppError("Expected an absolute ZYRA_BIN pointing to the trusted installer")
+        raise AppError(f"Invalid release installer: {installer}")
     with installer.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     try:
@@ -534,13 +501,13 @@ def verify_installer(ops: str, bundle: KernelManifest, configured: str | None) -
         )
         catalog = Catalog.model_validate_json(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        raise AppError("Missing or invalid embedded kernel catalog in ZYRA_BIN") from error
+        raise AppError("Missing or invalid embedded kernel catalog in release installer") from error
     if catalog.component != "kernel" or catalog.target != TARGETS[ops]:
         raise AppError("Unexpected embedded kernel catalog target")
     release = catalog.releases[0]
     if release.version != bundle.version or release.manifestSha256 != kernel_digest(ops, bundle):
         raise AppError("Embedded kernel catalog and SDK distribution disagree")
-    return installer, digest
+    return digest
 
 
 def prepare_local_cache(root: Path, ops: str) -> Path:
@@ -556,12 +523,11 @@ def prepare_local_cache(root: Path, ops: str) -> Path:
         raise AppError("Redirected kernel build directory")
     if cache.exists():
         current = parse_kernel_manifest(read_manifest(cache))
-        if not (source / ".git").exists() or run(source, "git", "rev-parse", "HEAD", capture=True) == current.revision:
+        if (source / ".git").exists() and run(source, "git", "rev-parse", "HEAD", capture=True) == current.revision:
             return cache
     if not (source / "tools/host_bundle.py").is_file():
         raise AppError(
             f"未找到 {source / 'dist/manifest.json'}。请将 Eidos 放到项目同级目录。"
-            "使用发行安装器时也可执行 python build.py kernel <目录> --sha256 <清单摘要>。"
         )
     cache.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache.parent) as temporary:
@@ -580,33 +546,20 @@ def prepare_local_cache(root: Path, ops: str) -> Path:
     return cache
 
 
-def prepare_kernel(root: Path, *, environment: typing.Mapping[str, str] | None = None) -> KernelBuild:
-    """默认离线装配本地程序组，指定安装器的发行构建仍严格核对独立清单。"""
+def prepare_kernel(root: Path, *, environment: typing.Mapping[str, str] | None = None) -> KernelSource:
+    """准备运行库的内核输入和宿主 SDK，未提供交付包时按源码版本复用构建缓存。"""
     env = os.environ if environment is None else environment
     configured = env.get("EIDOS_BUILD_DIST")
     source = Path(configured) if configured is not None else root.parent / "Eidos" / "dist"
     if not source.is_absolute():
         raise AppError("EIDOS_BUILD_DIST must be absolute")
     manifest = source / "manifest.json"
-    cached = configured is None and not manifest.exists() and not manifest.is_symlink()
-    if "ZYRA_BIN" not in env:
-        if cached:
-            source = prepare_local_cache(root, sys.platform)
-        bundle, _ = read_kernel(source)
-        prepare_sdk(source, bundle)
-        compile_log(f"已核验本地执行内核 {bundle.version} ({bundle.revision[:8]}) {source}")
-        return KernelBuild(source, bundle)
-    if cached:
-        source = root / ".cache/kernel" / sys.platform
-        if not (source / "manifest.json").is_file():
-            raise AppError(f"未找到 {manifest}。请执行 python build.py kernel <目录> --sha256 <清单摘要>。")
-    bundle, _ = read_kernel(source, cached=cached)
-    installer, digest = verify_installer(sys.platform, bundle, env.get("ZYRA_BIN"))
-    if cached:
-        validate_sdk(bundle)
-    else:
-        prepare_sdk(source, bundle)
-    return KernelBuild(source, bundle, installer, digest)
+    if configured is None and not manifest.exists() and not manifest.is_symlink():
+        source = prepare_local_cache(root, sys.platform)
+    bundle = read_kernel(source)
+    prepare_sdk(source, bundle)
+    compile_log(f"已核验执行内核 {bundle.version} ({bundle.revision[:8]}) {source}")
+    return KernelSource(source, bundle)
 
 
 def write_windows_installer(root: Path) -> None:
@@ -647,16 +600,14 @@ async def packaging() -> tuple[
     list[str],
     tuple[Path, Path],
     list[str],
-    KernelBuild,
 ]:
     """
-    构建独立应用的打包编译命令与目录结构信息。
+    构建客户端的编译命令与目录结构。
     """
     try:
         import nuitka
     except ImportError as error:
         raise AppError(f"Use Nuitka {nuitka_version} for stable builds") from error
-    kernel = prepare_kernel(Path(__file__).resolve().parent)
     if (app := Path("artifacts/client")).exists():
         shutil.rmtree(app)
     app.mkdir(parents=True, exist_ok=True)
@@ -710,7 +661,11 @@ async def packaging() -> tuple[
     ]
 
     compile_cmd += [
-        f"--assume-yes-for-downloads", f"--show-progress", f"--show-memory",
+        "--assume-yes-for-downloads",
+        # 旧虚拟环境中的可选云存储依赖会被配置库间接引入。
+        "--nofollow-import-to=boto3",
+        "--nofollow-import-to=botocore",
+        "--nofollow-import-to=s3transfer",
         f"--include-package=pygments",
         "--include-package=agent_runtime",
         # 生成的协议类型集中在一个大型模块中，逐条优化会显著拖慢构建。
@@ -735,10 +690,10 @@ async def packaging() -> tuple[
             raise AppError(f"Use Nuitka {nuitka_version} for stable builds")
         compile_log(f"writer={writer}")
 
-    return ops, app, site_packages, target, rename, compile_cmd, launch, arch_info, kernel
+    return ops, app, site_packages, target, rename, compile_cmd, launch, arch_info
 
 
-async def post_build() -> None:
+async def post_build(kernel: KernelBuild) -> None:
     """
     应用打包后的自动依赖检查与部署流程。
     """
@@ -802,7 +757,7 @@ async def post_build() -> None:
         await prepare_macos_bundle_assets(
             ops,
             target.parent.parent,
-            macos_bundle_executables(target, launch[1], managed=kernel.installer is not None),
+            macos_bundle_executables(target, launch[1]),
         )
 
         await rename_sensitive(*rename)
@@ -836,7 +791,6 @@ async def post_build() -> None:
         compile_cmd,
         launch,
         arch_info,
-        kernel,
     ) = await packaging()
 
     done_list, fail_list = [], []
@@ -854,14 +808,7 @@ async def post_build() -> None:
         launch,
         *((kernel.source / name, notices / destination) for name, destination in KERNEL_NOTICES.items()),
     ]
-    if kernel.installer is not None:
-        local_file.append((kernel.installer, installer))
-    else:
-        platform = kernel_platform(ops)
-        local_file.append((kernel.source / "manifest.json", notices / "manifest.json"))
-        local_file.extend(
-            (kernel.source / platform / name, notices / platform / name) for name in kernel_programs(ops)
-        )
+    local_file.append((kernel.installer, installer))
 
     dependencies = {
         "本地模块": local_pack,
@@ -872,7 +819,7 @@ async def post_build() -> None:
     await examine_dependencies()
 
     # Notes: ==== Start compiling ====
-    transports = await Terminal.cmd_link(compile_cmd)
+    transports = await Terminal.cmd_link_exec(compile_cmd, env=build_environment(os.environ))
     await asyncio.gather(
         *(asyncio.create_task(task()) for task in [input_stream, error_stream])
     )
@@ -884,25 +831,23 @@ async def post_build() -> None:
     compile_log(f"TimeCost={(time.time() - build_start_time) / 60:.2f} m")
 
 
+def main(argv: list[str]) -> None:
+    """无参数构建本机正式发行包，运行库命令单独生成手动上传目录。"""
+    from tools import (
+        client_release,
+        runtime_release,
+    )
+
+    if argv:
+        runtime_release.main(argv)
+    else:
+        client_release.main()
+
+
 if __name__ == "__main__":
     try:
-        if len(sys.argv) == 1:
-            os.chdir(Path(__file__).resolve().parent)
-            asyncio.run(post_build())
-        elif sys.argv[1] == "release":
-            from tools.client_release import main
-
-            main(sys.argv[2:])
-        elif sys.argv[1] == "kernel":
-            parser = argparse.ArgumentParser(prog="build.py kernel")
-            parser.add_argument("source", type=Path)
-            parser.add_argument("--sha256", required=True)
-            args = parser.parse_args(sys.argv[2:])
-            install_kernel(args.source, args.sha256, Path(__file__).resolve().parent / ".cache/kernel" / sys.platform)
-        else:
-            from tools.runtime_release import main
-
-            main()
+        os.chdir(Path(__file__).resolve().parent)
+        main(sys.argv[1:])
     except AppError as _e:
         compile_log(_e)
         show_build_result("Fail", "#FF4444")

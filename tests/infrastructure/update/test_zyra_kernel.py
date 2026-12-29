@@ -186,22 +186,19 @@ def _local_group(root: Path, ops: str) -> Path:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("ops", ["darwin", "win32"])
-@pytest.mark.parametrize("location", ["sibling", "cache", "packaged"])
+@pytest.mark.parametrize("location", ["sibling", "cache"])
 async def test_offline_kernel_is_bound_to_application_and_rechecked(tmp_path, ops, location):
     app = tmp_path / "client"
-    packaged = location == "packaged"
-    layout = ApplicationLayout("packaged" if packaged else "source", ops, app / "entry", app)
+    layout = ApplicationLayout("source", ops, app / "entry", app)
     directory = {
         "sibling": tmp_path / "Eidos/dist",
         "cache": local_kernel_cache(app, ops),
-        "packaged": app / const.SCHEMATIC / const.KERNEL,
     }[location]
     expected = _local_group(directory, ops)
-    env = {"ZYRA_BIN": "/foreign", "EIDOS_SERVER_BIN": "/foreign"} if packaged else {}
     with (
         patch.object(kernel, "sys", SimpleNamespace(platform=ops)),
         patch.object(zyra, "sys", SimpleNamespace(platform=ops, modules=sys.modules, executable=sys.executable)),
-        patch.object(kernel.os, "environ", env),
+        patch.object(kernel.os, "environ", {}),
         patch.object(kernel, "version", return_value="0.1.0"),
         patch.object(kernel, "native_target", return_value="darwin-arm64" if ops == "darwin" else "win32-x64"),
         patch.object(kernel, "macos_path_has_quarantine", return_value=False),
@@ -242,10 +239,12 @@ async def test_invalid_sibling_manifest_never_falls_back_to_cached_files(tmp_pat
 
 
 @pytest.mark.anyio
-async def test_managed_installation_failure_never_selects_a_local_group(tmp_path):
+@pytest.mark.parametrize("present", [True, False])
+async def test_managed_installation_failure_never_selects_a_local_group(tmp_path, present):
     layout = ApplicationLayout("packaged", "darwin", tmp_path / "entry", tmp_path)
     _local_group(tmp_path / const.SCHEMATIC / const.KERNEL, "darwin")
-    (tmp_path / zyra.INSTALLER).touch()
+    if present:
+        (tmp_path / zyra.INSTALLER).touch()
     with (
         patch.object(kernel, "version", return_value="0.1.0"),
         patch.object(kernel, "_local_entry") as local,

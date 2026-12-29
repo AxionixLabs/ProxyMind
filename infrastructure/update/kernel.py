@@ -34,7 +34,6 @@ from infrastructure.update.zyra import (
     native_target,
     packaged_process,
 )
-from metadata import const
 
 
 def _validate_kernel(receipt: Receipt) -> None:
@@ -115,13 +114,10 @@ class KernelResolver:
 
 
 def kernel_resolver(layout: ApplicationLayout | None) -> KernelResolver | None:
-    """发行安装器优先且失败不降级，本地应用只读取自身资源目录。"""
+    """发行包固定使用随包安装器，仅源码运行可以选择本地程序组。"""
     compiled = packaged_process()
     if compiled or (layout and layout.packaged):
         installer = installer_path(None) if compiled or layout is None else layout.root / INSTALLER
-        local = installer.parent / const.SCHEMATIC / const.KERNEL
-        if not installer.exists() and not installer.is_symlink() and (local / "manifest.json").exists():
-            return KernelResolver(installer, True, local)
         return KernelResolver(installer, True)
     if os.environ.get("EIDOS_SERVER_BIN"):
         return None

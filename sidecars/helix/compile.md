@@ -19,8 +19,9 @@ python build.py helix
 | macOS | `bash sidecars/helix/compile.sh` | `artifacts/runtimes/helix/macos-arm64/<版本>/runtime/helix.app` |
 
 两个入口均调用 `python build.py helix`，归档与发布见[维护指南](../../docs/maintainer-guide.md#可选运行库发布)。客户端构建会排除这些目录，npm 平台包也不包含服务。
+macOS 保留应用的标准启动入口，运行文件位于应用内部的 `Contents/Resources/runtime/`。打包时本地签名，并在 ZIP 解压后复核程序和应用签名。
 本地可反复执行该命令，新包通过校验后替换同版本目录。正式发布的同平台同版本只接受相同的 ZIP 内容。
-重发原包使用 `python build.py helix --upload-only`，发布内容变化时先修改版本号。
+用原包重新生成手动上传目录使用 `python build.py helix --export-only`，发布内容变化时先修改版本号。
 发布后通过客户端确认下载或运行 `mind upgrade helix` 安装到 Zyra 客户端根下的
 `runtimes/helix/<平台>/<完整摘要>/`。
 

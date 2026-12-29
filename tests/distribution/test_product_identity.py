@@ -74,7 +74,6 @@ for platform in ("win32", "darwin"):
     system = SimpleNamespace(platform=platform, executable=sys.executable)
     with (
         patch.object(build, "sys", system),
-        patch.object(build, "prepare_kernel") as prepare_kernel,
         patch.object(build, "find_site_packages", return_value=Path.cwd()),
         patch.object(build, "check_architecture"),
         patch.object(build, "find_vcvars64", return_value="vcvars64.bat"),
@@ -82,7 +81,6 @@ for platform in ("win32", "darwin"):
         patch.object(build.Terminal, "cmd_line", return_value=""),
     ):
         result = asyncio.run(build.packaging())
-        prepare_kernel.assert_called_once_with(Path(build.__file__).resolve().parent)
     rename, flags = result[4:6]
     if platform == "win32":
         assert rename[1].name == "ClientRuntime"
@@ -96,6 +94,7 @@ for platform in ("win32", "darwin"):
     assert flags[-1] == "main.py"
     assert f"--output-folder-name={published.COMMAND}" in flags
     assert f"--output-filename={published.COMMAND}" in flags
+    assert all(f"--nofollow-import-to={module}" in flags for module in ("boto3", "botocore", "s3transfer"))
     assert result[6][0].stem == "launch"
     assert result[6][1].stem == published.COMMAND
 """
@@ -146,6 +145,7 @@ def test_renamed_platform_packages_preserve_launcher_layout(
     windows_runtime = Path("ClientRuntime") / published.WINDOWS_EXECUTABLE
     for entry in (
         Path("North & South.app/Contents/MacOS") / published.COMMAND,
+        Path("North & South.app/Contents/MacOS") / f"{published.COMMAND}.sh",
         windows_runtime,
         published.WINDOWS_LAUNCHER,
     ):
@@ -174,7 +174,7 @@ def test_renamed_platform_packages_preserve_launcher_layout(
     assert launcher["description"] == "Command-line launcher for the desktop client."
     assert launcher["version"] == "9.8.7"
     for platform, target in (
-        ("darwin", Path("Client.app/Contents/MacOS") / published.COMMAND),
+        ("darwin", Path("ClientRuntime") / published.COMMAND),
         ("win32", windows_runtime),
     ):
         package = packages / f"runtime-{platform}"
@@ -186,10 +186,12 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         assert (package / "applications" / target).is_file()
         verify = ["node", "../../scripts/require-runtime.js", platform]
         subprocess.run(verify, cwd=package, check=True, timeout=30)
-        runtime = package / "applications"
-        root = runtime / "Client.app/Contents" if platform == "darwin" else runtime
+        root = package / "applications"
+        if platform == "darwin":
+            assert list(root.iterdir()) == [root / "ClientRuntime"]
+            assert not (root / "ClientRuntime" / f"{published.COMMAND}.sh").exists()
         optional = (
-            root / "MacOS/schematic/supports/macos" / published.MACOS_SERVICE_BUNDLE
+            root / "ClientRuntime/schematic/supports/macos" / published.MACOS_SERVICE_BUNDLE
             if platform == "darwin"
             else root / "ClientRuntime/schematic/supports/windows" / published.WINDOWS_SERVICE_DIRECTORY
         )
@@ -198,7 +200,7 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         assert result.returncode != 0
         assert "External tools must not be bundled" in result.stderr
         shutil.rmtree(optional.parents[1])
-        binary = runtime / target.parent
+        binary = root / target.parent
         kernel = binary / "schematic/kernel"
         extra_kernel = kernel / ("windows" if platform == "win32" else "macos")
         extra_kernel.mkdir()

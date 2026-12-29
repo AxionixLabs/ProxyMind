@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""生成和校验安装器的公开发行清单。只有显式发布进程可持有签发密钥。"""
+"""生成和校验安装器的公开发行清单。"""
 
 import base64
 import json
@@ -21,14 +21,12 @@ from pydantic import (
     Field,
 )
 
-PREVIEW = "http://127.0.0.1:48761"
 TARGETS = {"darwin": "darwin-arm64", "win32": "win32-x64"}
 LIMITS = {
     "kernel": 512 * 1024**2, "sky": 512 * 1024**2, "rg": 512 * 1024**2,
     "helix": 2 * 1024**3, "cua": 256 * 1024**2,
 }
 LIFETIME = 90 * 86400
-RENEW_BEFORE = 30 * 86400
 
 
 class CatalogEntry(BaseModel):
@@ -142,7 +140,7 @@ class Channel:
 
 @dataclass(frozen=True)
 class Publisher:
-    """签发和复核公开清单，预演使用一次性内存密钥。"""
+    """用本平台长期签名密钥签发和复核公开清单。"""
 
     base: str
     key: Ed25519PrivateKey

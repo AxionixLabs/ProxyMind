@@ -14,13 +14,13 @@ function checkEntries(root, allowed) {
   }
 }
 
-export function checkRuntimeLayout(root, platform, { engine }) {
+export function checkBundleLayout(root) {
+  checkEntries(root, ["Contents"]);
+  checkEntries(path.join(root, "Contents"), ["Info.plist", "MacOS", "Resources", "Frameworks", "_CodeSignature"]);
+}
+
+export function checkRuntimeLayout(runtime, platform) {
   const windows = platform === "win32";
-  if (!windows) {
-    checkEntries(root, ["Contents"]);
-    checkEntries(path.join(root, "Contents"), ["Info.plist", "MacOS", "Resources", "Frameworks", "_CodeSignature"]);
-  }
-  const runtime = windows ? path.join(root, engine) : path.join(root, "Contents", "MacOS");
   const supports = path.join(runtime, "schematic", "supports");
   if (lstatSync(supports, { throwIfNoEntry: false })) {
     throw new Error(`External tools must not be bundled: ${supports}. Rebuild before publishing.`);
@@ -45,17 +45,17 @@ export function checkRuntimeLayout(root, platform, { engine }) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const product = syncProduct(true);
   const root = "applications";
-  const mac = path.join(root, "Client.app");
+  const runtime = path.join(root, product.engine);
   const windows = process.argv[2] === "win32";
   if (!windows && process.argv[2] !== "darwin") throw new Error("Unsupported runtime platform");
   const files = windows
-    ? [path.join(root, product.engine, `${product.command}.exe`), path.join(root, `${product.command}.bat`)]
-    : [path.join(mac, "Contents", "MacOS", product.command)];
+    ? [path.join(runtime, `${product.command}.exe`), path.join(root, `${product.command}.bat`)]
+    : [path.join(runtime, product.command)];
   for (const file of files) {
     if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
       throw new Error(`Required runtime file not found: ${file}`);
     }
   }
-  checkEntries(root, windows ? [product.engine, `${product.command}.bat`] : ["Client.app"]);
-  checkRuntimeLayout(windows ? root : mac, process.argv[2], product);
+  checkEntries(root, windows ? [product.engine, `${product.command}.bat`] : [product.engine]);
+  checkRuntimeLayout(runtime, process.argv[2]);
 }

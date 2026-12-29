@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""可选运行库的本机构建、归档验收与显式发布入口。"""
+"""可选运行库的本机构建、归档验收与手动发布目录生成。"""
 
 import argparse
 import hashlib
@@ -24,6 +24,7 @@ from pydantic import (
     Field,
 )
 
+from infrastructure.errors import AppError
 from infrastructure.sidecars.assets import (
     MACOS_DESKTOP_EXECUTABLE,
     desktop_runtime_files,
@@ -31,6 +32,11 @@ from infrastructure.sidecars.assets import (
 from infrastructure.update.runtime import Upgrade
 from sidecars.helix.compile import build_command
 from sidecars.helix.utilities import const as service
+from tools import runtime_export
+from tools.runtime_feed import (
+    TARGETS,
+    Channel,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "artifacts/runtimes"
@@ -55,7 +61,7 @@ class Target:
 
     @property
     def platform(self) -> str:
-        """返回对象存储和本地共用的平台目录。"""
+        """返回本地原生构建的平台目录。"""
         return PLATFORMS[self.station]
 
     @property
@@ -121,6 +127,33 @@ def verify_service_contents(files: dict[str, Member]) -> None:
         parts = name.replace("\\", "/").casefold().split("/")
         if "requires" in parts or parts[-1].removesuffix(".exe") in {"adb", "ffmpeg", "ffprobe", "k6"}:
             raise ValueError(f"Unexpected bundled tool in service archive: {name}")
+
+
+def seal_macos_service(bundle: Path) -> None:
+    """让应用签名覆盖资源内容，避免普通 ZIP 丢失嵌套数据文件的签名扩展属性。"""
+    contents = bundle / "Contents"
+    commands = contents / "MacOS"
+    payload = contents / "Resources/runtime"
+    commands.rename(payload)
+    commands.mkdir()
+    entry = commands / service.APP_NAME
+    shutil.copyfile(ROOT / "sidecars/helix/launch.sh", entry)
+    entry.chmod(0o755)
+    # 原程序曾作为应用主入口签名，迁移后独立签名。启动脚本通过 exec 保留原进程号。
+    for path in (payload / service.APP_NAME, bundle):
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(path)], check=True)
+
+
+def verify_macos_service(root: Path, source: zipfile.ZipFile, artifact: Artifact) -> None:
+    """复核解压后的服务运行程序与外层应用，禁止丢失可执行权限的归档。"""
+    bundle = f"{service.APP_NAME}.app"
+    native = f"{bundle}/Contents/Resources/runtime/{service.APP_NAME}"
+    if native not in artifact.files or (source.getinfo(native).external_attr >> 16) & 0o111 != 0o111:
+        raise ValueError("Missing macOS service executable or permissions")
+    (root / native).chmod(0o755)
+    if sys.platform == "darwin":
+        for path in (root / native, root / bundle):
+            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "--deep", str(path)], check=True)
 
 
 def package(target: Target, folder: Path) -> None:
@@ -192,9 +225,11 @@ def validate(target: Target, folder: Path) -> Artifact:
                 raise ValueError("Missing macOS executable")
             with zipfile.ZipFile(archive) as source:
                 archive_entry_mode = source.getinfo(entry).external_attr >> 16
-            if archive_entry_mode & 0o111 != 0o111:
-                raise ValueError("Missing macOS executable permissions")
-            (root / entry).chmod(0o755)
+                if archive_entry_mode & 0o111 != 0o111:
+                    raise ValueError("Missing macOS executable permissions")
+                (root / entry).chmod(0o755)
+                if not desktop:
+                    verify_macos_service(root, source, artifact)
             info = plistlib.loads((root / entry).parents[1].joinpath("Info.plist").read_bytes())
             if not isinstance(info, dict) or info.get("CFBundleShortVersionString") != target.version:
                 raise ValueError("Bundle version mismatch")
@@ -218,13 +253,13 @@ def validate(target: Target, folder: Path) -> Artifact:
     return artifact
 
 
-def commit_build(target: Target, work: Path, *, replace_existing: bool) -> None:
+def commit_build(target: Target, work: Path) -> None:
     """仅替换已识别的本地构建目录，切换失败时还原上一次构建。"""
     folder = target.folder
     if not folder.exists():
         work.rename(folder)
         return
-    if not replace_existing or folder.is_symlink() or folder.resolve() != folder.parent.resolve() / folder.name:
+    if folder.is_symlink() or folder.resolve() != folder.parent.resolve() / folder.name:
         raise FileExistsError(f"Refusing to replace {folder}")
     manifest = folder / "artifact.json"
     if not manifest.is_file() or manifest.is_symlink():
@@ -245,16 +280,13 @@ def commit_build(target: Target, work: Path, *, replace_existing: bool) -> None:
     shutil.rmtree(backup)
 
 
-def build(target: Target, identity: str, notary_profile: str | None, *, replace_existing: bool = True) -> Artifact:
+def build(target: Target, identity: str, notary_profile: str | None) -> Artifact:
     """在同卷暂存区构建，完成归档验收后才切换本地版本目录。"""
     folder = target.folder
-    if folder.is_symlink() or (not replace_existing and folder.exists()):
-        raise FileExistsError(f"{folder} already exists. Use --upload-only or select a new version.")
+    if folder.is_symlink():
+        raise FileExistsError(f"Refusing to replace {folder}")
     folder.parent.mkdir(parents=True, exist_ok=True)
-    environment = {
-        k: v for k, v in os.environ.items()
-        if not k.upper().startswith(("PUBLIC_RUNTIME_", "RUNTIME_R2_", "SKY_R2_", "NPM_TOKEN", "NODE_AUTH_TOKEN"))
-    }
+    environment = runtime_export.build_environment(os.environ)
     with tempfile.TemporaryDirectory(prefix=".build-", dir=folder.parent) as scratch:
         work = Path(scratch) / "release"
         runtime = work / "runtime"
@@ -272,57 +304,63 @@ def build(target: Target, identity: str, notary_profile: str | None, *, replace_
                 subprocess.run(command, cwd=ROOT / "sidecars/cua_windows", env=environment, check=True)
             else:
                 subprocess.run(build_command(target.station, runtime), cwd=ROOT, env=environment, check=True)
-                staging = runtime / f"{target.name}.dist"
-                if target.station == "darwin" and staging.is_dir() and not any(staging.iterdir()):
-                    staging.rmdir()
+                if target.station == "darwin":
+                    staging = runtime / f"{target.name}.dist"
+                    if staging.is_dir() and not any(staging.iterdir()):
+                        staging.rmdir()
+                    seal_macos_service(runtime / f"{target.name}.app")
             package(target, work)
         artifact = validate(target, work)
-        commit_build(target, work, replace_existing=replace_existing)
+        commit_build(target, work)
     return artifact
 
 
-def main() -> None:
-    """只在显式请求上传时加载发布依赖和专用凭据。"""
-    parser = argparse.ArgumentParser(description=__doc__)
+def manifest_digest(artifact: Artifact) -> str:
+    """按安装器规范对解压文件列表计算摘要。"""
+    digest = hashlib.sha256()
+    for name, file in sorted(artifact.files.items()):
+        if any(ord(character) < 32 or 127 <= ord(character) <= 159 for character in name):
+            raise ValueError("Invalid control character in runtime path")
+        digest.update(f"{file.hash}  {name}\n".encode())
+    return digest.hexdigest()
+
+
+def main(argv: list[str]) -> None:
+    """打包同平台组件，全部验收后只生成手动上传目录。"""
+    parser = argparse.ArgumentParser(
+        prog="python build.py", allow_abbrev=False,
+        usage="%(prog)s [runtimes | helix | cua] [options]",
+        description="无参数打包正式客户端、系统安装包和 npm 包。runtimes 打包两个可选组件。两种构建均生成 R2 手动上传目录。",
+    )
     parser.add_argument("component", choices=(service.APP_NAME, "cua", "runtimes"))
-    actions = parser.add_mutually_exclusive_group()
-    actions.add_argument("--upload", action="store_true", help="Build and publish validated artifacts")
-    actions.add_argument("--upload-only", action="store_true", help="Validate and publish existing artifacts")
-    parser.add_argument("--station", choices=tuple(PLATFORMS), default=sys.platform)
-    parser.add_argument("--cua-version", default=CUA_VERSION, help=f"Desktop version (default {CUA_VERSION})")
-    parser.add_argument("--helix-version", default=service.APP_VERSION, help="Existing version for --upload-only")
+    parser.add_argument("--export-only", action="store_true", help="用现有归档重新签发，不编译")
+    parser.add_argument("--cua-version", default=CUA_VERSION, help="本次桌面组件版本")
     parser.add_argument("--identity", default="-")
     parser.add_argument("--notary-profile")
-    args = parser.parse_args()
-    if not args.upload_only:
-        machines = {"darwin": {"arm64", "aarch64"}, "win32": {"amd64", "x86_64"}}
-        if args.station != sys.platform or platform.machine().lower() not in machines.get(sys.platform, set()):
-            parser.error("Build on macOS ARM64 or Windows x64, or use --upload-only --station")
-        if args.helix_version != service.APP_VERSION:
-            parser.error("The tool service build version is defined in sidecars/helix/utilities/const.py")
+    args = parser.parse_args(argv)
+    machines = {"darwin": {"arm64", "aarch64"}, "win32": {"amd64", "x86_64"}}
+    station = sys.platform
+    if platform.machine().lower() not in machines.get(station, set()):
+        parser.error("Build on macOS ARM64 or Windows x64")
     if (args.identity != "-" or args.notary_profile) and (
-        args.upload_only or args.component == service.APP_NAME or args.station != "darwin"
+        args.export_only or args.component == service.APP_NAME or station != "darwin"
     ):
         parser.error("Signing options require a macOS desktop build")
     names = (service.APP_NAME, "cua") if args.component == "runtimes" else (args.component,)
-    if args.station not in PLATFORMS:
-        parser.error("Select --station win32 or darwin for an existing release")
-    targets = [Target(name, args.station, args.cua_version if name == "cua" else args.helix_version) for name in names]
-    if args.upload:
-        for target in targets:
-            if target.folder.exists():
-                parser.error(f"{target.folder} already exists. Use --upload-only or select a new version.")
-    releases: list[tuple[Target, Artifact]] = []
-    for target in targets:
-        artifact = validate(target, target.folder) if args.upload_only else build(
-            target, args.identity, args.notary_profile, replace_existing=not args.upload,
-        )
-        releases.append((target, artifact))
-        print(target.folder / artifact.filename, flush=True)
-    if args.upload or args.upload_only:
-        from tools.runtime_storage import publish
-
-        publish(releases)
+    try:
+        publisher = runtime_export.local_publisher(station, os.environ)
+        assets = []
+        for name in names:
+            target = Target(name, station, args.cua_version if name == "cua" else service.APP_VERSION)
+            artifact = validate(target, target.folder) if args.export_only else build(
+                target, args.identity, args.notary_profile,
+            )
+            channel = Channel(publisher.base, name, TARGETS[station])
+            entry = channel.entry(target.version, artifact.size, artifact.hash, manifest_digest(artifact))
+            assets.append(runtime_export.prepare(publisher, channel, entry, target.folder / artifact.filename))
+        runtime_export.export(OUTPUT.parent / "r2", publisher, tuple(assets))
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        raise AppError(f"运行库打包失败 {error}") from error
 
 
 if __name__ == '__main__':

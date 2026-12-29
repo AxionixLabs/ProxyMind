@@ -47,9 +47,8 @@ function resolveBinary() {
     };
   }
 
-  const binary = process.platform === "win32"
-    ? path.join(runtimeRoot, "applications", "ClientRuntime", `${command}.exe`)
-    : path.join(runtimeRoot, "applications", "Client.app", "Contents", "MacOS", command);
+  const executable = process.platform === "win32" ? `${command}.exe` : command;
+  const binary = path.join(runtimeRoot, "applications", "ClientRuntime", executable);
 
   if (existsSync(binary)) {
     return {
