@@ -116,6 +116,23 @@ TUI_MENU_STYLE = Style.from_dict({
 })
 
 
+def _input_prefix(text: str, remaining: int | None) -> str:
+    """只接收剩余容量能容纳的完整文本单元，避免截断已有内容。"""
+    if remaining is None or len(text) <= remaining:
+        return text
+    if remaining <= 0:
+        return ""
+    for start, end, _unit in iter_text_unit_ranges(text):
+        if end > remaining:
+            return text[:start]
+    return text
+
+
+def _is_text_key(data: str) -> bool:
+    """允许组合表情的零宽连接符，同时保留按键控制字符过滤。"""
+    return bool(data) and all(char.isprintable() or char == "\u200d" for char in data)
+
+
 class TuiMenu(object):
     """管理主 TUI Application 内的无边框选择菜单。"""
 
@@ -292,15 +309,11 @@ class TuiMenu(object):
             )
         ):
             return False
-        pasted = (
-            sanitize_terminal_text(text)
-            if current.request.text_input_mode is MenuTextInputMode.MULTILINE
-            else sanitize_terminal_line(text)
-        )
+        if self._has_text_input(current.request):
+            return self._insert_query_text(current, text)
+        pasted = sanitize_terminal_line(text)
         if not pasted:
             return False
-        if self._has_text_input(current.request):
-            return self._insert_query_text(current, pasted)
         self._update_query(current.query + pasted)
         return True
 
@@ -324,11 +337,8 @@ class TuiMenu(object):
         if session_id is None:
             self._session_generation += 1
             session_id = self._session_generation
-        initial_query = (
-            request.initial_query if self._has_text_input(request) else ""
-        )
-        if request.text_input_max_length is not None:
-            initial_query = initial_query[:request.text_input_max_length]
+        initial = request.initial_query if self._has_text_input(request) else ""
+        initial_query = _input_prefix(initial, request.text_input_max_length)
         state = MenuState(
             request=request,
             future=future,
@@ -339,6 +349,7 @@ class TuiMenu(object):
             result=None,
             query=initial_query,
             query_cursor=len(initial_query),
+            input_clipped=initial_query != initial,
             base_footer_hint=base_footer_hint,
             scroll_top=0,
         )
@@ -573,6 +584,8 @@ class TuiMenu(object):
     def cancel(self) -> None:
         """取消当前菜单并回到父菜单或输入区。"""
         state = self.state
+        if state is not None and self._has_text_input(state.request) and self._toggle_editor(state, state.selected):
+            return
         if state is not None and state.request.cancel_value is not None:
             self.finish(state.request.cancel_value)
         else:
@@ -601,10 +614,12 @@ class TuiMenu(object):
         state: MenuState,
         query: str,
         cursor: int,
+        *,
+        clipped: bool = False,
     ) -> None:
         """替换可编辑查询并把光标限制在有效边界。"""
-        if state.request.text_input_max_length is not None:
-            query = query[:state.request.text_input_max_length]
+        if clipped or state.query != query:
+            state.input_clipped = clipped
         state.query = query
         state.query_cursor = max(0, min(int(cursor), len(query)))
         self._normalize_filtered_state(state)
@@ -620,10 +635,16 @@ class TuiMenu(object):
         if not value:
             return False
         cursor = state.query_cursor
+        limit = state.request.text_input_max_length
+        remaining = None if limit is None else limit - len(state.query)
+        inserted = _input_prefix(value, remaining)
+        if remaining is not None and len(inserted) == remaining and inserted.endswith("\u200d"):
+            inserted = inserted[:-1]
         self._replace_query(
             state,
-            f"{state.query[:cursor]}{value}{state.query[cursor:]}",
-            cursor + len(value),
+            f"{state.query[:cursor]}{inserted}{state.query[cursor:]}",
+            cursor + len(inserted),
+            clipped=inserted != value,
         )
         return True
 
@@ -841,11 +862,7 @@ class TuiMenu(object):
             return True
         if key in (Keys.BracketedPaste,):
             return self.handle_paste(data, state)
-        if (
-            len(sequence) == 1
-            and data
-            and data.isprintable()
-        ):
+        if len(sequence) == 1 and _is_text_key(data):
             return self._insert_query_text(state, data)
         return False
 
@@ -870,8 +887,7 @@ class TuiMenu(object):
             for key_press in key_sequence
         ) or ((data,) if data else (key,))
 
-        if key == Keys.ControlI and state.request.tab_result_factory is not None:
-            self.finish(state.request.tab_result_factory(state.selected))
+        if key == Keys.ControlI and self._toggle_editor(state, state.selected):
             return True
         text_input_result = self._handle_text_input_sequence(
             state,
@@ -975,26 +991,43 @@ class TuiMenu(object):
             return False
         return True
 
+    def _toggle_editor(self, state: MenuState, index: int) -> bool:
+        """在原视图内切换编辑状态，同批到达的后续按键交给新页面。"""
+        page = state.request.page
+        if page is None or page.edit is None:
+            return False
+        self._show_page(state, page.edit(index))
+        return True
+
     def _switch_tab(self, step: int) -> None:
         """按方向切换页签并重置查询和选中项。"""
         state = self.state
         if state is None:
             return None
-        if state.request.page_request_factory is not None:
-            # 在当前视图内同步翻页，避免一批连续方向键落在两个异步视图之间。
-            page = state.request.page_request_factory(step, state.selected)
-            request = self._prepare_request(replace(page, view_id=state.request.view_id))
-            state.base_footer_hint = request.footer_hint
-        else:
-            request = switched_tab_request(
-                state.request,
-                step=step,
-                base_footer_hint=state.base_footer_hint,
-            )
-        if request is None:
-            return None
+        page = state.request.page
+        if page is not None and page.move is not None:
+            self._show_page(state, page.move(step, state.selected))
+            return
+        request = switched_tab_request(
+            state.request,
+            step=step,
+            base_footer_hint=state.base_footer_hint,
+        )
+        if request is not None:
+            self._reset_page(state, request)
+
+    def _show_page(self, state: MenuState, page: MenuRequest) -> None:
+        """原地装配新页面，保留所属菜单视图和等待结果。"""
+        request = self._prepare_request(replace(page, view_id=state.request.view_id))
+        state.base_footer_hint = request.footer_hint
+        self._reset_page(state, request)
+
+    def _reset_page(self, state: MenuState, request: MenuRequest) -> None:
+        """切换至已清理的页面并同步重置输入、滚动和选中项。"""
         state.request = request
-        state.query = request.initial_query if self._has_text_input(request) else ""
+        initial = request.initial_query if self._has_text_input(request) else ""
+        state.query = _input_prefix(initial, request.text_input_max_length)
+        state.input_clipped = state.query != initial
         state.query_cursor = len(state.query)
         state.selected = initial_selection(request.options, request.selected)
         state.scroll_top = 0
@@ -1196,6 +1229,14 @@ class TuiMenu(object):
         if state is None or self.state is not state:
             return None
 
+        page = state.request.page
+        if (
+            completion is ViewCompletion.ACCEPTED
+            and page is not None and page.advance is not None
+            and isinstance(value, str)
+        ):
+            self._show_page(state, page.advance(value))
+            return
         self._settle_current(value, completion)
 
         if completion is ViewCompletion.ACCEPTED:
@@ -1300,6 +1341,8 @@ class TuiMenu(object):
         option = state.request.options[index]
         if option_is_disabled(option):
             return None
+        if option.edit_on_select and self._toggle_editor(state, index):
+            return
         if option.on_select is not None:
             option.on_select()
         if option.dismiss_on_select and self.state is state:
@@ -1341,12 +1384,13 @@ class TuiMenu(object):
         )
 
         @bindings.add(Keys.ControlI, filter=Condition(
-            lambda: self.state is not None and self.state.request.tab_result_factory is not None
+            lambda: self.state is not None and self.state.request.page is not None
+            and self.state.request.page.edit is not None
         ))
         def _(_event) -> None:
             state = self.state
-            if state is not None and state.request.tab_result_factory is not None:
-                self.finish(state.request.tab_result_factory(state.selected))
+            if state is not None:
+                self._toggle_editor(state, state.selected)
 
         @bind_key_action(bindings, self.keymap.accept)
         def _(_event) -> None:
@@ -1777,8 +1821,7 @@ class TuiMenu(object):
                     state.request.searchable
                     or self._has_text_input(state.request)
                 )
-                and data
-                and data.isprintable()
+                and _is_text_key(data)
             ):
                 if self._has_text_input(state.request):
                     self._insert_query_text(state, data)

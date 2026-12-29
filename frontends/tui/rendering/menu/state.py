@@ -67,6 +67,7 @@ class MenuState(object):
         "result",
         "query",
         "query_cursor",
+        "input_clipped",
         "base_footer_hint",
         "scroll_top",
     )
@@ -80,6 +81,7 @@ class MenuState(object):
     result: typing.Any
     query: str
     query_cursor: int
+    input_clipped: bool
     base_footer_hint: MenuFooterValue
     scroll_top: int
 

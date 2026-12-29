@@ -127,6 +127,7 @@ class MenuOption(object):
     selected_body_line_limits: tuple[int | None, ...] = ()
     category: str = ""
     category_style: str = ""
+    edit_on_select: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +149,17 @@ class MenuAction(object):
 
 
 @dataclass(frozen=True, slots=True)
+class MenuPage:
+    """描述逐题菜单的紧凑文案和原地翻页动作。回调只在当前视图内同步执行，末页不设 advance。"""
+
+    compact_title: str
+    compact_footer_hint: str
+    edit: typing.Callable[[int], "MenuRequest"] | None = None
+    move: typing.Callable[[int, int], "MenuRequest"] | None = None
+    advance: typing.Callable[[str], "MenuRequest"] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class MenuRequest(object):
     """描述运行期内嵌菜单及生命周期回调；标题可使用按宽度换行的样式片段。"""
     title: str | FormattedLine
@@ -165,8 +177,7 @@ class MenuRequest(object):
     text_input_allow_empty: bool = False
     text_input_preserve_whitespace: bool = False
     text_input_result_factory: typing.Callable[[str], Hashable] | None = None
-    tab_result_factory: typing.Callable[[int], Hashable | None] | None = None
-    page_request_factory: typing.Callable[[int, int], "MenuRequest"] | None = None
+    page: MenuPage | None = None
     initial_query: str = ""
     text_input_gutter: str = ""
     text_input_gutter_style: str = ""

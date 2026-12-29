@@ -5,7 +5,16 @@
 from itertools import product
 
 import pytest
+from prompt_toolkit.utils import get_cwidth
 
+from frontends.tui.contracts.menu import (
+    MenuOption,
+    MenuPage,
+    MenuRequest,
+    MenuTextInputMode,
+)
+from frontends.tui.core.menu import TuiMenu
+from frontends.tui.rendering.fragments import fragments_text
 from frontends.tui.rendering.screen.layout import (
     allocate_approval_view_layout,
     allocate_auxiliary_pane_layout,
@@ -76,6 +85,102 @@ def test_normal_window_preserves_existing_spatial_rhythm() -> None:
     )
     assert auxiliary.interaction_gap_height == 1
 
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("width", "height"), [(20, 1), (24, 3), (32, 6), (40, 8), (88, 14)])
+async def test_question_panel_keeps_distinct_labels_and_marker_in_view(width: int, height: int) -> None:
+    menu = TuiMenu(
+        invalidate=lambda: None, focus_menu=lambda: None, focus_input=lambda: None,
+        get_width=lambda: width, get_render_height=lambda: height,
+    )
+    common = "路径" + "e\u0301" * 100
+    options = tuple(
+        MenuOption(index, common + suffix, "说明" * (index * 20))
+        for index, suffix in enumerate("甲乙丙丁")
+    )
+    menu.push(MenuRequest(
+        title="Question 1/3 (3 unanswered)",
+        body=("题干" * 80,), body_wrap=True, options=options,
+        page=MenuPage("Question 1/3", "tab note | enter | ←/→ | esc"),
+        footer_hint="tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to cancel",
+    ))
+    state = menu.state
+    assert state is not None
+    natural = menu.content_height_for_state(state, width=width)
+    for index, suffix in enumerate("甲乙丙丁"):
+        state.selected = index
+        lines = fragments_text(menu.surface_fragments_for_state(state)).splitlines()
+        assert len(lines) <= height
+        assert all(get_cwidth(line) <= width for line in lines)
+        assert menu.content_height_for_state(state, width=width) == natural
+        marker, = (line for line in lines if line.startswith("›"))
+        assert marker.startswith(f"› {index + 1}. 路径") and marker.endswith(suffix)
+        assert "…" in marker and "…\u0301" not in marker
+        if height >= 3:
+            assert lines[0].strip().startswith("Question 1/3")
+            assert "题干" in lines[1]
+    assert state.request.options[-1].label == common + "丁"
+    if width <= 40:
+        assert menu.footer_height_for_state(state, width=width) == 1
+    menu.cancel()
+
+
+@pytest.mark.anyio
+async def test_question_window_scroll_does_not_shrink_on_last_wrapped_option() -> None:
+    menu = TuiMenu(
+        invalidate=lambda: None, focus_menu=lambda: None, focus_input=lambda: None,
+        get_width=lambda: 44, get_render_height=lambda: 8,
+    )
+    menu.push(MenuRequest(
+        title="Question 1/3 (3 unanswered)", body=("这次先检查搜索面板的哪部分体验？",),
+        body_wrap=True, page=MenuPage("Question 1/3", "enter | esc"),
+        options=(
+            MenuOption("files", "文件搜索", "核对路径匹配和结果排序"),
+            MenuOption("narrow", "窄屏布局", "检查中文截断、光标位置和快捷键提示"),
+            MenuOption("keys", "键盘操作", "检查选择、插入和退出"),
+            MenuOption("other", "None of the above", "Enter your own answer"),
+        ),
+    ))
+    state = menu.state
+    assert state is not None
+    for index in (0, 1, 2, 3, 2, 1, 0):
+        state.selected = index
+        lines = fragments_text(menu.surface_fragments_for_state(state)).splitlines()
+        assert len(lines) == 8
+        assert any(line.startswith(f"› {index + 1}. ") for line in lines)
+        if index == 0:
+            assert lines[-1].endswith("…")
+    menu.cancel()
+
+
+@pytest.mark.anyio
+async def test_question_notes_preserve_title_choice_and_visible_cursor_after_resize() -> None:
+    width, height = 88, 14
+    menu = TuiMenu(
+        invalidate=lambda: None, focus_menu=lambda: None, focus_input=lambda: None,
+        get_width=lambda: width, get_render_height=lambda: height,
+    )
+    note = "第一行\n" + "备注" * 100 + "\n最后一行"
+    menu.push(MenuRequest(
+        title="Question 1/3 (3 unanswered)", page=MenuPage("Question 1/3", "enter save"),
+        body=("请选择版本", "› 发布" + "候选" * 50 + "乙"), body_wrap=True,
+        text_input_mode=MenuTextInputMode.MULTILINE, text_input_max_rows=4,
+        search_prompt_prefix="› ", initial_query=note,
+    ))
+    state = menu.state
+    assert state is not None
+    for width, height in ((88, 14), (32, 6), (24, 4), (20, 1), (88, 14)):
+        surface = menu.surface_fragments_for_state(state)
+        lines = fragments_text(surface).splitlines()
+        assert len(lines) <= height
+        assert sum(style == "[SetCursorPosition]" for style, _ in surface) == 1
+        assert lines[-1].strip() == "› 最后一行"
+        if height >= 4:
+            assert lines[0].strip().startswith("Question 1/3")
+            assert lines[1].strip() == "请选择版本"
+            assert lines[2].strip().startswith("› 发布") and lines[2].endswith("乙")
+    assert state.query == note
+    menu.cancel()
 
 
 def test_auxiliary_budget_reserves_visible_entry_for_each_surface() -> None:

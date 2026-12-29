@@ -3,18 +3,20 @@
 
 from dataclasses import (
     dataclass,
-    replace
+    replace,
 )
 
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.utils import get_cwidth
 
+from frontends.terminal.text_layout import clip_display_text
 from frontends.tui.contracts.menu import (
     MenuFooterHint,
     MenuFooterTone,
     MenuFooterValue,
     MenuOption,
     MenuRequest,
+    MenuRowDisplay,
     MenuTextInputMode,
 )
 from .layout import (
@@ -34,7 +36,8 @@ from .renderer import (
 from .rows import (
     enabled_number_width,
     option_fragments,
-    option_prefix, row_layout
+    option_prefix,
+    row_layout,
 )
 from .selection import (
     filtered_indices,
@@ -50,6 +53,9 @@ from ..fragments import (
     wrap_formatted_lines,
 )
 
+_QUESTION_COLUMNS_MIN_WIDTH = 42
+_OptionRowGroups = tuple[tuple[int, tuple[StyleAndTextTuples, ...]], ...]
+
 
 @dataclass(frozen=True, slots=True)
 class MenuRenderConfig(object):
@@ -61,6 +67,38 @@ class MenuRenderConfig(object):
     max_detail_reserve: int
 
 
+def _question_label(label: str, width: int) -> str:
+    """从中间缩短过长的选项，保留同前缀名称的末尾差异。"""
+    if get_cwidth(label) <= width:
+        return label
+    tail = clip_display_text(
+        label, width=width // 2 + 1, measure_width=get_cwidth, keep_end=True,
+    )
+    head = clip_text(label, width=width - get_cwidth(tail) + 1)
+    return head.removesuffix("…") + tail
+
+
+def _question_header(request: MenuRequest, *, width: int, height: int | None) -> MenuRequest:
+    """为选中项或编辑光标留行，长题干收起后仍保留当前选项。"""
+    title = request.title
+    if request.page is not None and isinstance(title, str) and get_cwidth(title) > width:
+        title = request.page.compact_title
+    body = request.body
+    if len(body) > 1:
+        body = (body[0], _question_label(body[1], width))
+    if height is None:
+        return replace(request, title=title, body=body)
+    reserve = max(1, min(len(request.options), height // 2))
+    body_rows = max(0, height - 1 - reserve)
+    body = body[:body_rows]
+    return replace(
+        request,
+        title=title if height >= 2 else "",
+        body=body,
+        body_line_limits=(max(1, body_rows - len(body) + 1), 1),
+    )
+
+
 def _option_row_groups(
     state: MenuState,
     *,
@@ -69,8 +107,9 @@ def _option_row_groups(
     available_rows_width: int,
     surface_inset: int,
     config: MenuRenderConfig,
-) -> tuple[tuple[int, tuple[StyleAndTextTuples, ...]], ...]:
-    """生成一段候选窗口，并保留每个选项对应的物理行。"""
+    row_budget: int | None,
+) -> tuple[_OptionRowGroups, bool]:
+    """生成候选窗口的物理行，并标记是否将选项说明移到列表下方。"""
     number_width = enabled_number_width(state)
     row_prefix_width, label_width = row_layout(
         request,
@@ -82,9 +121,24 @@ def _option_row_groups(
         min_detail_width=config.min_detail_width,
         max_detail_reserve=config.max_detail_reserve,
     )
+    label_space = max(1, available_rows_width - row_prefix_width)
+    detail_space = label_space - (label_width or 0) - get_cwidth(request.description_separator)
+    compact = request.page is not None and (
+        available_rows_width < _QUESTION_COLUMNS_MIN_WIDTH
+        or (row_budget is not None and row_budget < len(request.options))
+        or any(
+            get_cwidth(option.label) > (label_width or label_space)
+            or get_cwidth(option.detail) > 3 * detail_space
+            for option in request.options
+        )
+    )
+    if compact:
+        request = replace(request, row_display=MenuRowDisplay.CLIPPED)
     groups: list[tuple[int, tuple[StyleAndTextTuples, ...]]] = []
     for index in indices:
         option = request.options[index]
+        if compact:
+            option = replace(option, label=_question_label(option.label, label_space), detail="")
         active = index == state.selected and not option_is_disabled(option)
         index_style = (
             "class:tui-menu.index.disabled"
@@ -112,11 +166,11 @@ def _option_row_groups(
             prefix=prefix,
         )
         groups.append((index, tuple(rows)))
-    return tuple(groups)
+    return tuple(groups), compact
 
 
 def _selected_visible_in_groups(
-    groups: tuple[tuple[int, tuple[StyleAndTextTuples, ...]], ...],
+    groups: _OptionRowGroups,
     *,
     selected: int,
     row_budget: int,
@@ -243,6 +297,7 @@ def _multiline_text_input_fragments(
     query_style: str,
     placeholder_style: str,
     width: int,
+    max_rows: int,
 ) -> StyleAndTextTuples:
     """生成保持光标可见且每行带 gutter 的多行编辑表面。"""
     request = state.request
@@ -251,7 +306,7 @@ def _multiline_text_input_fragments(
         return [
             (gutter_style, gutter),
             ("[SetCursorPosition]", ""),
-            (placeholder_style, request.search_placeholder or " "),
+            (placeholder_style, clip_text(request.search_placeholder, width=available) or " "),
             ("", "\n"),
         ]
 
@@ -263,7 +318,7 @@ def _multiline_text_input_fragments(
         if start <= cursor <= end
     )
     cursor_row = cursor_rows[-1] if cursor_rows else len(rows) - 1
-    max_rows = max(1, request.text_input_max_rows)
+    max_rows = max(1, max_rows)
     window_start = max(0, cursor_row - max_rows + 1)
     visible = rows[window_start:window_start + max_rows]
 
@@ -303,6 +358,10 @@ def surface_fragments(
         width,
         inset=surface_inset,
     )
+    if request.page is not None:
+        if max_height is not None and max_height <= 0:
+            return []
+        request = _question_header(request, width=content_width, height=max_height)
     header: StyleAndTextTuples = (
         header_fragments(request, width=content_width)
         if request.title or request.status
@@ -376,6 +435,9 @@ def surface_fragments(
             content_width - get_cwidth(prompt_prefix),
         )
         if request.text_input_mode is MenuTextInputMode.MULTILINE:
+            max_rows = request.text_input_max_rows
+            if request.page is not None and max_height is not None:
+                max_rows = min(max_rows, max_height - line_count(header))
             header.extend(_multiline_text_input_fragments(
                 state,
                 gutter=prompt_prefix,
@@ -385,6 +447,7 @@ def surface_fragments(
                 ),
                 placeholder_style="class:tui-menu.search.placeholder",
                 width=content_width,
+                max_rows=max_rows,
             ))
             query_fragments = []
         elif request.text_input_mode is MenuTextInputMode.SINGLE_LINE:
@@ -413,6 +476,8 @@ def surface_fragments(
         and not (request.searchable or text_input)
     )
     inset_header = surface_inset_fragments(header, inset=surface_inset)
+    if request.page is not None and max_height is not None:
+        separate = separate and max_height - line_count(inset_header) > len(request.options)
     row_budget = _option_row_budget(
         inset_header,
         max_height=max_height,
@@ -428,6 +493,7 @@ def surface_fragments(
         state,
         visible_rows=max_items,
     )
+    window_start = start
     selected_position = (
         indices.index(state.selected)
         if state.selected in indices
@@ -436,13 +502,14 @@ def surface_fragments(
 
     while True:
         visible_indices = indices[start:start + max_items]
-        groups = _option_row_groups(
+        groups, compact = _option_row_groups(
             state,
             indices=visible_indices,
             request=request,
             available_rows_width=available_rows_width,
             surface_inset=surface_inset,
             config=config,
+            row_budget=row_budget,
         )
         if (
             row_budget is None
@@ -468,12 +535,20 @@ def surface_fragments(
         if remaining <= 0:
             break
         visible_rows = rows[:remaining]
-        for row in visible_rows:
-            rows_out.extend(clip_fragments(row, width=available_rows_width))
+        for offset, row in enumerate(visible_rows):
+            clipped = request.page is not None and offset + 1 == remaining < len(rows)
+            rows_out.extend(clip_fragments(row, width=available_rows_width - int(clipped)))
+            if clipped:
+                rows_out.append(("class:tui-menu.detail", "…"))
             rows_out.append(("", "\n"))
         used_rows += len(visible_rows)
         if len(visible_rows) < len(rows):
             break
+
+    if request.page is not None and start > window_start and row_budget is not None:
+        # 整组选项滚出后，末页可能少一行。保留被释放的行，避免底部卡片跳高。
+        for _ in range(row_budget - used_rows):
+            rows_out.extend([("class:tui-menu.surface", " "), ("", "\n")])
 
     if (
         request.searchable
@@ -491,6 +566,17 @@ def surface_fragments(
         ])
 
     selected = _selected_option(state)
+    if (
+        compact and selected is not None
+        and (row_budget is None or used_rows < row_budget)
+        and any(option.detail for option in request.options)
+    ):
+        # 选中项没有说明时也保留这一行，避免切换选项引起面板上下移动。
+        detail = clip_text(selected.detail, width=content_width)
+        rows_out.extend([
+            ("class:tui-menu.detail-selected", " " * surface_inset + detail),
+            ("", "\n"),
+        ])
     if selected is not None and (
         selected.selected_body or selected.selected_body_fragments
     ):
@@ -574,8 +660,12 @@ def menu_fragments(
 
 
 def _request_with_selected_footer(state: MenuState) -> MenuRequest:
-    """返回应用选中项 footer 覆盖后的请求。"""
+    """优先提示编辑限额，其次应用选中项的页脚说明。"""
     request = state.request
+    if state.input_clipped:
+        warning = f"Limit {request.text_input_max_length} · text clipped"
+        page = replace(request.page, compact_footer_hint=warning) if request.page is not None else None
+        return replace(request, footer_hint=warning, page=page)
     selected = _selected_option(state)
     if selected is None or not selected.selected_footer_hint:
         return request
@@ -591,6 +681,11 @@ def _request_footer_fragments(
     out: StyleAndTextTuples = []
 
     inner_width = max(1, int(width))
+    if request.page is not None and inner_width < _QUESTION_COLUMNS_MIN_WIDTH:
+        hint = request.page.compact_footer_hint
+        while " | " in hint and get_cwidth(hint) > inner_width:
+            hint = hint.rsplit(" | ", 1)[0]
+        request = replace(request, footer_hint=clip_text(hint, width=inner_width))
 
     if request.footer_note:
         out.extend(wrapped_text_fragments(

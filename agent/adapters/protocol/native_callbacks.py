@@ -32,6 +32,7 @@ from agent.application.turns.context import (
 )
 from agent.domain.identifiers import derive_stable_id
 from agent.domain.mcp_elicitation import (
+    ELICITATION_TEXT_LIMIT,
     ElicitationField,
     ElicitationRequest,
     McpInvocation,
@@ -41,6 +42,7 @@ from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.protocol.json_value import ThawedJsonValue
 from observability import observe
+from protocol.schema.turn_inputs import MAX_USER_INPUT_TEXT_CHARS
 
 if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import FileChangeThreadItem
@@ -275,6 +277,14 @@ def _cancel_mcp_tool(reason: typing.Literal["user", "interrupted", "non_interact
     }
 
 
+def _option_preview(text: str) -> str:
+    """仅缩短超长的展示副本，保留首尾以区分具有相同前缀的选项。"""
+    if len(text) <= ELICITATION_TEXT_LIMIT:
+        return text
+    half = ELICITATION_TEXT_LIMIT // 2
+    return text[:half] + "…" + text[-(half - 1):]
+
+
 def _question_field(question: ThawedJsonValue) -> ElicitationField:
     """保留提问选项和描述，额外允许自填不会取消原有选项。"""
     if not isinstance(question, dict) or question.get("isSecret", False) is not False:
@@ -293,13 +303,15 @@ def _question_field(question: ThawedJsonValue) -> ElicitationField:
         for option in options:
             if not isinstance(option, dict):
                 raise ValueError("无效的提问选项")
-            label = elicitation_text(option.get("label"))
+            # 原始选项采用宿主单次文本预算。先检查全部字符，不能让省略部分绕过安全校验。
+            label = elicitation_text(option.get("label"), limit=MAX_USER_INPUT_TEXT_CHARS)
             if not label.strip() or label in descriptions:
                 raise ValueError("选项名称为空或重复")
-            descriptions[label] = elicitation_text(option.get("description", ""))
+            description = elicitation_text(option.get("description", ""), limit=MAX_USER_INPUT_TEXT_CHARS)
+            descriptions[label] = _option_preview(description)
     return ElicitationField(
         name, prompt, header, "string", False, min_length=1,
-        choices=tuple((label, label) for label in descriptions),
+        choices=tuple((label, _option_preview(label)) for label in descriptions),
         choice_descriptions=tuple(descriptions.items()), allow_other=other,
     )
 

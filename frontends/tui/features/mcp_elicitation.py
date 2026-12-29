@@ -16,6 +16,7 @@ from agent.domain.mcp_elicitation import (
 from frontends.tui.contracts.menu import (
     MenuEmptyAcceptAction,
     MenuOption,
+    MenuPage,
     MenuRequest,
     MenuTextInputMode,
 )
@@ -135,6 +136,7 @@ async def _confirm_partial(count: int, select: SelectMenu) -> bool:
     summary = f"{count} unanswered question{'s' if count != 1 else ''}"
     return await select(MenuRequest(
         title="Submit with unanswered questions?", body=(summary,),
+        page=MenuPage("Submit anyway?", "enter confirm | esc back"),
         options=(
             MenuOption("submit", "Proceed", f"Submit with {summary}"),
             MenuOption("back", "Go back", "Return to the first unanswered question"),
@@ -143,15 +145,24 @@ async def _confirm_partial(count: int, select: SelectMenu) -> bool:
     )) == "submit"
 
 
+@dataclass(frozen=True, slots=True)
+class _QuestionAnswer:
+    """保留已确认答案的来源，自填文字可以与预设选项同名。"""
+
+    value: str
+    choice_index: int | None = None
+    note: str = ""
+
+
 @dataclass(slots=True)
 class _Questions:
     """持有当前提问的高亮位置与已提交答案，切换问题不会自动勾选。"""
 
     fields: tuple[ElicitationField, ...]
     page: int = 0
+    edit_index: int | None = None
     positions: dict[str, int] = field(default_factory=dict)
-    values: dict[str, str] = field(default_factory=dict)
-    notes: dict[str, str] = field(default_factory=dict)
+    answers: dict[str, _QuestionAnswer] = field(default_factory=dict)
 
     def move(self, step: int, selected: int) -> MenuRequest:
         """保留每题的光标，在同一个菜单中直接切换页面。"""
@@ -159,27 +170,48 @@ class _Questions:
         self.page = (self.page + step) % len(self.fields)
         return self.menu()
 
-    def menu(self, *, edit: bool = False, choice: str | None = None) -> MenuRequest:
+    def advance(self, answer: str) -> MenuRequest:
+        """确认当前答案并直接接管下一题的按键，末题仍需单独处理漏答确认。"""
+        self._record(answer)
+        self.page += 1
+        return self.menu()
+
+    def menu(self, edit_index: int | None = None) -> MenuRequest:
         """把问题和选项描述按终端宽度折行，编辑备注时标出所选项。"""
         question = self.fields[self.page]
         key = question.name
+        self.edit_index = edit_index
         count = len(self.fields)
-        title = f"Question {self.page + 1}/{count} ({count - len(self.values)} unanswered)"
+        advance = self.advance if self.page + 1 < count else None
+        compact_title = f"Question {self.page + 1}/{count}"
+        title = f"{compact_title} ({count - len(self.answers)} unanswered)"
         submit = "enter to submit all" if count > 1 and self.page == count - 1 else "enter to submit answer"
-        if edit or not question.choices:
-            previous = self.values.get(key, "")
-            if choice is None:
-                initial = "" if previous in dict(question.choices) else previous
-            else:
-                initial = self.notes.get(key, "") if previous == choice else ""
+        if edit_index is not None or not question.choices:
+            body = (question.title,)
+            previous = self.answers.get(key)
+            initial = previous.value if previous is not None and previous.choice_index is None else ""
+            placeholder = "Type your answer (optional)"
+            if edit_index is not None:
+                self.positions[key] = edit_index
+                if edit_index < len(question.choices):
+                    label = question.choices[edit_index][1]
+                    body += (f"› {label}",)
+                    placeholder = "Add notes"
+                    initial = previous.note if previous is not None and previous.choice_index == edit_index else ""
             return MenuRequest(
-                title=title, body=(question.title,) if choice is None else (question.title, f"› {choice}"),
+                title=title, body=body,
                 body_wrap=True, text_input_mode=MenuTextInputMode.MULTILINE, text_input_max_length=question.max_length,
                 text_input_max_rows=4, text_input_allow_empty=True, text_input_preserve_whitespace=True,
                 empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY, initial_query=initial,
-                search_placeholder="Add notes" if choice is not None else "Type your answer (optional)",
-                search_prompt_prefix="› ", tab_result_factory=(lambda _: None) if edit else None,
-                footer_hint=f"tab or esc to go back | {submit}" if edit else f"{submit} | esc to cancel",
+                search_placeholder=placeholder,
+                search_prompt_prefix="› ",
+                page=MenuPage(
+                    compact_title,
+                    "enter save | esc back" if edit_index is not None else "enter save | esc cancel",
+                    edit=(lambda _: self.menu()) if edit_index is not None else None,
+                    advance=advance,
+                ),
+                footer_hint=f"tab or esc to go back | {submit}" if edit_index is not None else f"{submit} | esc to cancel",
             )
         descriptions = dict(question.choice_descriptions)
         options = tuple(
@@ -187,14 +219,40 @@ class _Questions:
             for i, (value, label) in enumerate(question.choices)
         )
         if question.allow_other:
-            options += (MenuOption("other", "None of the above", "Enter your own answer"),)
+            options += (MenuOption("other", "None of the above", "Enter your own answer", edit_on_select=True),)
         navigate = " | ←/→ to navigate questions" if count > 1 else ""
         return MenuRequest(
             title=title, body=(question.title,), body_wrap=True, options=options,
-            selected=self.positions.get(key, 0), tab_result_factory=lambda i: f"note:{i}",
-            page_request_factory=self.move if count > 1 else None,
+            selected=self.positions.get(key, 0),
+            page=MenuPage(
+                compact_title,
+                "tab note | enter | ←/→ | esc" if count > 1 else "tab note | enter | esc",
+                edit=self.menu, move=self.move if count > 1 else None, advance=advance,
+            ),
             footer_hint=f"tab to add notes | {submit}{navigate} | esc to cancel",
         )
+
+    def _record(self, result: str) -> None:
+        """按提交时的页面区分选项、备注与自填文本，重新确认同一项时保留备注。"""
+        question = self.fields[self.page]
+        key = question.name
+        index = self.edit_index
+        if not question.choices or index == len(question.choices):
+            if result.strip():
+                self.answers[key] = _QuestionAnswer(result)
+            else:
+                self.answers.pop(key, None)
+            return
+        if index is None:
+            index = int(result.removeprefix("choice:"))
+            self.positions[key] = index
+            previous = self.answers.get(key)
+            if previous is not None and previous.choice_index == index:
+                return
+            note = ""
+        else:
+            note = result.strip()
+        self.answers[key] = _QuestionAnswer(question.choices[index][0], index, note)
 
     async def ask(self, select: SelectMenu) -> ElicitationResponse:
         """记录本题答案后进入下一题，末题提交时再次确认未答项。"""
@@ -202,37 +260,16 @@ class _Questions:
             answer = await select(self.menu())
             if answer is None:
                 return ElicitationResponse("cancel")
-            question = self.fields[self.page]
-            key = question.name
-            if question.choices:
-                action, _, raw_index = answer.partition(":")
-                position = len(question.choices) if action == "other" else int(raw_index)
-                self.positions[key] = position
-                choice = question.choices[position][0] if position < len(question.choices) else None
-                if action == "note" or choice is None:
-                    text = await select(self.menu(edit=True, choice=choice))
-                    if text is None:
-                        continue
-                    self.notes.pop(key, None)
-                    if choice is not None and text.strip():
-                        self.notes[key] = text.strip()
-                    answer = text if choice is None else choice
-                else:
-                    if self.values.get(key) != choice:
-                        self.notes.pop(key, None)
-                    answer = choice
-            if answer.strip():
-                self.values[key] = answer
-            else:
-                self.values.pop(key, None)
-            if self.page < len(self.fields) - 1:
-                self.page += 1
-                continue
-            missing = [i for i, item in enumerate(self.fields) if item.name not in self.values]
+            self._record(answer)
+            missing = [i for i, item in enumerate(self.fields) if item.name not in self.answers]
             if missing and not await _confirm_partial(len(missing), select):
                 self.page = missing[0]
                 continue
-            return ElicitationResponse("accept", tuple(self.values.items()), tuple(self.notes.items()))
+            return ElicitationResponse(
+                "accept",
+                tuple((key, saved.value) for key, saved in self.answers.items()),
+                tuple((key, saved.note) for key, saved in self.answers.items() if saved.note),
+            )
         return ElicitationResponse("cancel")
 
 

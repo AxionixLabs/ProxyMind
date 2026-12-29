@@ -328,6 +328,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
         self._synchronized_output_depth: int = 0
         self._synchronized_frame_pending: bool = False
+        self._menu_cursor_after_joiner = False
         self._synchronized_frame_active: bool = False
 
         self._frame_geometry: FrameGeometry | None = None
@@ -1877,6 +1878,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
         try:
             self._capture_frame_geometry(application)
+            self._align_menu_cursor(application)
             if self._clear_for_viewport_change_pending:
                 self._clear_for_viewport_change_pending = False
                 self.application.renderer.clear()
@@ -1888,6 +1890,18 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         except BaseException:
             self._finish_synchronized_frame()
             raise
+
+    def _align_menu_cursor(self, application: Application[None]) -> None:
+        """离开含组合表情的输入段时从行首重新定位，避免把列宽偏差带到下一题。"""
+        state = self.menu.state
+        after_joiner = state is not None and "\u200d" in state.query[:state.query_cursor]
+        if self._menu_cursor_after_joiner and not after_joiner:
+            renderer = application.renderer
+            # 终端可能将整个组合显示为两列，prompt_toolkit 却按各码点累加列宽。
+            if renderer._cursor_pos.x and renderer.last_rendered_screen is not None:
+                renderer.output.write("\r")
+                renderer._cursor_pos = Point(x=0, y=renderer._cursor_pos.y)
+        self._menu_cursor_after_joiner = after_joiner
 
     def _finish_frame_render(self, application: Application[None]) -> None:
         """完成帧状态记录并释放本次终端同步更新。"""

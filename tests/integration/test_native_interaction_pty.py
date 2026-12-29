@@ -66,6 +66,7 @@ def _visible(term, *fragments):
 
 def _finish(term):
     screen = _visible(term, "interaction-done", "› 保留草稿")
+    assert "› 保留草稿" in (line.rstrip() for line in screen.splitlines())
     assert "Question " not in screen and "Field 1/1" not in screen
     for _ in "保留草稿":
         term.send_key(PtyKey.BACKSPACE)
@@ -133,6 +134,81 @@ def test_native_questions_navigate_notes_and_partial_submission(tmp_path, reposi
     assert [json.loads(reply) for reply in replies] == [{"answers": {
         "target": {"answers": ["预发布", "user_note: 仅供测试使用"]},
         "region": {"answers": []}, "branch": {"answers": ["main"]},
+    }}]
+
+
+@pytest.mark.parametrize(("burst", "answers"), [
+    pytest.param("\t验证👩‍💻排版\r", ["窄屏布局", "user_note: 验证👩‍💻排版"], id="notes"),
+    pytest.param("\t验证👩‍💻排版", ["窄屏布局", "user_note: 验证👩‍💻排版"], id="notes-after-render"),
+    pytest.param("4自定义答案\r", ["自定义答案"], id="other"),
+    pytest.param("\t\x1b[200~第一行\n第二行\x1b[201~\r", ["窄屏布局", "user_note: 第一行\n第二行"], id="paste"),
+])
+def test_native_question_accepts_text_in_same_pty_write(tmp_path, repository_root, burst, answers):
+    ready, release, replies = threading.Event(), threading.Event(), []
+    questions = [{
+        "id": key, "header": title, "question": title,
+        "options": [{"label": label, "description": label} for label in labels],
+    } for key, title, labels in (
+        ("target", "选择验证重点", ("逐题导航", "窄屏布局", "添加备注")),
+        ("region", "选择区域", ("华北", "华南")),
+        ("branch", "选择分支", ("main", "beta")),
+    )]
+    handler = _model("request_user_input", {"questions": questions}, ready, release, replies)
+    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
+        term.resize(TerminalSize(columns=52, rows=16))
+        _start(term, ready, release)
+        _visible(term, "Question 1/3", "4. None of the above")
+        term.write_user(b"\x1b[B")
+        _visible(term, "› 2. 窄屏布局")
+        term.write_user_text(burst)
+        if not burst.endswith("\r"):
+            # 等待组合字符实际绘制，下一帧必须从正确的列更新题号。
+            _visible(term, "› 验证")
+            term.send_key(PtyKey.ENTER)
+        _visible(term, "Question 2/3 (2 unanswered)", "› 1. 华北")
+        assert not replies
+        term.write_user(b"\x1b[B\r")
+        _visible(term, "Question 3/3 (1 unanswered)", "› 1. main")
+        term.send_key(PtyKey.ENTER)
+        _finish(term)
+    assert [json.loads(reply) for reply in replies] == [{"answers": {
+        "target": {"answers": answers}, "region": {"answers": ["华南"]}, "branch": {"answers": ["main"]},
+    }}]
+
+
+def test_native_questions_keep_selection_and_full_note_across_resizes(tmp_path, repository_root):
+    ready, release, replies = threading.Event(), threading.Event(), []
+    prefix = "a" * 4096
+    questions = [{
+        "id": "target", "header": "版本", "question": "这次先检查搜索面板的哪部分体验？",
+        "options": [{"label": prefix + suffix, "description": "版本"} for suffix in ("甲", "乙")],
+    }, {
+        "id": "region", "header": "区域", "question": "选择区域",
+        "options": [{"label": name, "description": name} for name in ("华北", "华南")],
+    }]
+    note = "b" * 4093 + "END"
+    handler = _model("request_user_input", {"questions": questions}, ready, release, replies)
+    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
+        term.resize(TerminalSize(columns=88, rows=18))
+        _start(term, ready, release)
+        _visible(term, "Question 1/2", "› 1.", "甲", "乙")
+        term.resize(TerminalSize(columns=32, rows=10))
+        _visible(term, "tab note | enter", "› 1.")
+        for key, marker, suffix in [(b"\x1b[B", "› 2.", "乙"), (b"\x1b[A", "› 1.", "甲")] * 3:
+            term.write_user(key)
+            screen = _visible(term, marker, "Question 1/2")
+            selected, = (line for line in screen.splitlines() if line.startswith("›"))
+            assert selected.rstrip().endswith(suffix)
+        term.write_user_text("\x1b[B\t\x1b[200~" + note + "\x1b[201~")
+        _visible(term, "END")
+        term.write_user(b"\x1b[D" * 3 + b"X")
+        _visible(term, "Limit 4096", "END")
+        term.resize(TerminalSize(columns=88, rows=18))
+        _visible(term, "Limit 4096", "END", "乙")
+        term.write_user(b"\r2")
+        _finish(term)
+    assert [json.loads(reply) for reply in replies] == [{"answers": {
+        "target": {"answers": [prefix + "乙", "user_note: " + note]}, "region": {"answers": ["华南"]},
     }}]
 
 

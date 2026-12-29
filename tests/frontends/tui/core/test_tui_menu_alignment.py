@@ -1861,6 +1861,59 @@ def _fragments_text(parts) -> str:
 
 
 @pytest.mark.anyio
+async def test_menu_input_limit_preserves_suffix_warns_and_never_splits_pasted_units() -> None:
+    menu = TuiMenu(
+        invalidate=lambda: None,
+        focus_menu=lambda: None,
+        focus_input=lambda: None,
+        get_width=lambda: 52,
+    )
+    future = menu.push(MenuRequest(
+        title="Note", body=("Choose",),
+        text_input_mode=MenuTextInputMode.MULTILINE, text_input_max_length=6,
+        initial_query="END", empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY,
+        footer_hint="enter to submit answer",
+    ))
+    state = menu.state
+    assert state is not None
+    assert menu.handle_key_event(SimpleNamespace(key=Keys.Home))
+    assert menu.handle_paste("X👩‍💻")
+    assert (state.query, state.query_cursor) == ("XEND", 1)
+    assert "Limit 6" in _fragments_text(menu.footer_fragments())
+    assert menu.handle_paste("YZ")
+    assert "enter to submit" in _fragments_text(menu.footer_fragments())
+    assert menu.handle_key_event(SimpleNamespace(key="A", data="A"))
+    assert (state.query, state.query_cursor) == ("XYZEND", 3)
+    assert "Limit 6" in _fragments_text(menu.footer_fragments())
+    assert menu.handle_key_event(SimpleNamespace(key=Keys.ControlH))
+    assert "Limit" not in _fragments_text(menu.footer_fragments())
+    assert menu.handle_key_event(SimpleNamespace(key=Keys.Enter))
+    assert await future == "XYEND"
+
+
+@pytest.mark.anyio
+async def test_menu_direct_input_preserves_joiners_and_deletes_whole_emoji() -> None:
+    menu = TuiMenu(
+        invalidate=lambda: None,
+        focus_menu=lambda: None,
+        focus_input=lambda: None,
+        get_width=lambda: 52,
+    )
+    future = menu.push(MenuRequest(
+        title="Note", body=("Choose",), text_input_mode=MenuTextInputMode.MULTILINE,
+        empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY,
+    ))
+    for char in "甲👩‍💻乙":
+        assert menu.handle_key_event(SimpleNamespace(key=char, data=char))
+    assert not menu.handle_key_event(SimpleNamespace(key="\x00", data="\x00"))
+    assert menu.state is not None and menu.state.query == "甲👩‍💻乙"
+    assert menu.handle_key_event(SimpleNamespace(key=Keys.Left))
+    assert menu.handle_key_event(SimpleNamespace(key=Keys.ControlH))
+    assert menu.handle_key_event(SimpleNamespace(key=Keys.Enter))
+    assert await future == "甲乙"
+
+
+@pytest.mark.anyio
 async def test_text_input_menu_prefills_edits_and_submits_filename() -> None:
     menu = TuiMenu(
         invalidate=lambda: None,

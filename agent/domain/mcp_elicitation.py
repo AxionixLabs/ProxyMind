@@ -5,12 +5,16 @@ import datetime
 import math
 import re
 import typing
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    replace,
+)
 from urllib.parse import urlsplit
 
 FormValue: typing.TypeAlias = str | int | float | bool | tuple[str, ...]
 ElicitationAction: typing.TypeAlias = typing.Literal["accept", "decline", "cancel"]
 FieldKind: typing.TypeAlias = typing.Literal["string", "integer", "number", "boolean", "array"]
+ELICITATION_TEXT_LIMIT = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +47,7 @@ class ElicitationField:
     minimum: float | None = None
     maximum: float | None = None
     min_length: int = 0
-    max_length: int = 4096
+    max_length: int = ELICITATION_TEXT_LIMIT
     min_items: int = 0
     max_items: int = 64
     format: str | None = None
@@ -124,12 +128,19 @@ class ElicitationRequest:
                     raise ValueError("A required field is missing")
             else:
                 value = values[field.name]
-                field.validate(value)
+                # 预设选项按内核原值回传，用户自填、备注和 MCP 表单仍受各自的输入上限约束。
+                selected = (
+                    value if self.origin == "user_input" and isinstance(value, str) and value in dict(field.choices)
+                    else None
+                )
+                if selected is not None and len(selected) > field.max_length:
+                    replace(field, max_length=len(selected)).validate(selected)
+                else:
+                    field.validate(value)
                 if field.name in notes:
                     note = notes[field.name]
                     if (
-                        not isinstance(value, str) or value not in dict(field.choices)
-                        or not isinstance(note, str) or not note.strip() or len(note) > 4096
+                        selected is None or not isinstance(note, str) or not note.strip() or len(note) > ELICITATION_TEXT_LIMIT
                     ):
                         raise ValueError("Invalid note for the selected option")
 

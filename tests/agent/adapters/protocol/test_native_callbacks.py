@@ -42,6 +42,8 @@ def kernel_form():
     {"question": "\x1b[1m"},
     {"options": [{"label": "A"}, {"label": "A"}]},
     {"options": [{"label": "A", "description": 1}]},
+    {"options": [{"label": "a" * 2500 + "\x1b" + "z" * 2500}]},
+    {"options": [{"label": "A", "description": "a" * 2500 + "\u202e" + "z" * 2500}]},
 ])
 async def test_kernel_questions_reject_unsupported_input_before_display(kernel_form, change):
     host, _ = kernel_form
@@ -49,6 +51,51 @@ async def test_kernel_questions_reject_unsupported_input_before_display(kernel_f
     result = await host.answer("item/tool/requestUserInput", {"itemId": "ask", "questions": [question]})
     assert result == {"answers": {}}
     host.elicitation.request_elicitation.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_kernel_questions_keep_long_choice_identity_separate_from_display_and_notes(kernel_form):
+    host, _ = kernel_form
+    shared = "a" * 4096
+    labels = (shared + "甲", shared + "乙")
+    questions = [
+        {"id": "target", "question": "Choose", "isOther": True, "options": [
+            {"label": label, "description": "d" * 4096 + "!"} for label in labels
+        ]},
+        {"id": "region", "question": "Select", "options": [{"label": "North"}]},
+    ]
+    handler = host.elicitation.request_elicitation
+    handler.return_value = ElicitationResponse(
+        "accept", (("target", labels[1]), ("region", "North")), (("target", "verify"),),
+    )
+    result = await host.answer("item/tool/requestUserInput", {"itemId": "ask", "questions": questions})
+    field = handler.await_args.args[0].fields[0]
+    assert field.max_length == 4096
+    assert tuple(value for value, _ in field.choices) == labels
+    for value, display in field.choices:
+        assert len(display) <= 4096 and "…" in display and display.endswith(value[-1])
+        detail = dict(field.choice_descriptions)[value]
+        assert len(detail) <= 4096 and "…" in detail and detail.endswith("!")
+    assert result == {"answers": {
+        "target": {"answers": [labels[1], "user_note: verify"]},
+        "region": {"answers": ["North"]},
+    }}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("invalid_note", [False, True])
+async def test_long_preset_does_not_expand_the_free_form_or_note_budget(kernel_form, invalid_note):
+    host, _ = kernel_form
+    label = "a" * 4097
+    question = {"id": "target", "question": "Choose", "isOther": True, "options": [{"label": label}]}
+    handler = host.elicitation.request_elicitation
+    handler.return_value = ElicitationResponse(
+        "accept", (("target", label if invalid_note else "b" * 4097),),
+        (("target", label),) if invalid_note else (),
+    )
+    result = await host.answer("item/tool/requestUserInput", {"itemId": "ask", "questions": [question]})
+    handler.assert_awaited_once()
+    assert result == {"answers": {}}
 
 
 @pytest.mark.anyio
@@ -179,11 +226,25 @@ async def test_kernel_mcp_form_uses_existing_input_queue(kernel_form, response, 
 
 
 @pytest.mark.anyio
+async def test_mcp_enum_still_respects_the_schema_length_limit(kernel_form):
+    host, params = kernel_form
+    params["requestedSchema"] = {
+        "type": "object", "properties": {"region": {"type": "string", "enum": ["North"], "maxLength": 4}},
+    }
+    handler = host.elicitation.request_elicitation
+    handler.return_value = ElicitationResponse("accept", (("region", "North"),))
+    result = await host.answer("mcpServer/elicitation/request", params)
+    handler.assert_awaited_once()
+    assert result == {"action": "decline", "content": None, "_meta": None}
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("change", [
     {"turnId": None}, {"threadId": "other"}, {"turnId": "other"},
     {"serverName": "docs\nother"}, {"mode": "url"}, {"mode": "openai/userVerification"},
     {"_meta": {"approval": True}},
     {"requestedSchema": {"type": "object", "properties": {"password": {"type": "string"}}}},
+    {"requestedSchema": {"type": "object", "properties": {"region": {"type": "string", "enum": ["x" * 4097]}}}},
 ])
 async def test_kernel_mcp_form_rejects_unbound_or_unsupported_requests(kernel_form, change):
     host, params = kernel_form

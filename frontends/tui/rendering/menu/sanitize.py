@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import typing
+from dataclasses import replace
 
 from frontends.terminal.text import (
     sanitize_terminal_line,
@@ -56,8 +57,11 @@ def sanitize_menu_request(request: MenuRequest) -> MenuRequest:
         text_input_allow_empty=request.text_input_allow_empty,
         text_input_preserve_whitespace=request.text_input_preserve_whitespace,
         text_input_result_factory=request.text_input_result_factory,
-        tab_result_factory=request.tab_result_factory,
-        page_request_factory=request.page_request_factory,
+        page=replace(
+            request.page,
+            compact_title=sanitize_terminal_line(request.page.compact_title),
+            compact_footer_hint=sanitize_terminal_line(request.page.compact_footer_hint),
+        ) if request.page is not None else None,
         initial_query=(
             sanitize_terminal_text(request.initial_query)
             if request.text_input_mode is MenuTextInputMode.MULTILINE
@@ -212,6 +216,7 @@ def sanitize_menu_option(option: MenuOption) -> MenuOption:
         label=sanitize_terminal_line(option.label),
         detail=sanitize_terminal_line(option.detail),
         on_select=option.on_select,
+        edit_on_select=option.edit_on_select,
         dismiss_on_select=option.dismiss_on_select,
         dismiss_parent_on_child_accept=option.dismiss_parent_on_child_accept,
         disabled=option.disabled,

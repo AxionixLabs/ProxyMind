@@ -24,12 +24,12 @@ def form(fields):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("actions", "answer"), [
-    (["choice:0"], "A"),
-    (["other", "Custom"], "Custom"),
-    (["other", None, "choice:1"], "B"),
+@pytest.mark.parametrize(("action", "answer"), [
+    ("choice:0", "A"),
+    ("custom", "Custom"),
+    ("back", "B"),
 ])
-async def test_agent_questions_keep_choices_descriptions_and_custom_answer(actions, answer):
+async def test_agent_questions_keep_choices_descriptions_and_custom_answer(action, answer):
     field = ElicitationField(
         "q", "Choose", "Target", "string", True, choices=(("A", "A"), ("B", "B")),
         choice_descriptions=(("A", "First"), ("B", "Second")), allow_other=True,
@@ -38,14 +38,23 @@ async def test_agent_questions_keep_choices_descriptions_and_custom_answer(actio
         "input", "local", McpInvocation("s", "t", "c", "root"), "Select a target",
         fields=(field,), origin="user_input",
     )
-    select = AsyncMock(side_effect=actions)
+    async def select(choices):
+        assert choices.title == "Question 1/1 (1 unanswered)" and choices.body == ("Choose",)
+        assert [(item.label, item.detail) for item in choices.options] == [
+            ("A", "First"), ("B", "Second"), ("None of the above", "Enter your own answer"),
+        ]
+        if action == "choice:0":
+            return choices.options[0].value
+        assert choices.options[2].edit_on_select
+        editor = choices.page.edit(2)
+        if action == "custom":
+            return "Custom"
+        restored = editor.page.edit(0)
+        assert restored.selected == 2
+        return restored.options[1].value
+
     response = await present_elicitation(request, select)
     assert response.content == (("q", answer),)
-    choices = select.await_args_list[0].args[0]
-    assert choices.title == "Question 1/1 (1 unanswered)" and choices.body == ("Choose",)
-    assert [(item.label, item.detail) for item in choices.options] == [
-        ("A", "First"), ("B", "Second"), ("None of the above", "Enter your own answer"),
-    ]
 
 
 @pytest.mark.anyio
@@ -57,22 +66,23 @@ async def test_question_notes_survive_navigation_and_stale_notes_are_dropped_aft
             for name in ("source", "target", "region")
         ), origin="user_input",
     )
-    actions = iter(["note:1", "  Only in staging  ", "note:0", "Local", "note:0", None, "choice:1", "choice:0"])
-    menus = []
-
     async def select(menu):
-        if len(menus) == 4:
-            assert "Question 3/3" in menu.title
-            menu = menu.page_request_factory(-1, 0)
-            assert "Question 2/3" in menu.title
-        menus.append(menu)
-        return next(actions)
+        second = menu.page.edit(1).page.advance("  Only in staging  ")
+        third = second.page.edit(0).page.advance("Local")
+        assert "Question 3/3" in third.title
+        previous = third.page.move(-1, 0)
+        assert "Question 2/3" in previous.title
+        editor = previous.page.edit(0)
+        assert editor.initial_query == "Local"
+        restored = editor.page.edit(0)
+        assert restored.selected == 0
+        last = restored.page.advance(restored.options[1].value)
+        assert last.page.advance is None
+        return last.options[0].value
 
     response = await present_elicitation(request, select)
     assert response.content == (("source", "B"), ("target", "B"), ("region", "A"))
     assert response.notes == (("source", "Only in staging"),)
-    assert menus[5].initial_query == "Local"
-    assert menus[6].selected == 0
 
 
 @pytest.mark.anyio
@@ -84,7 +94,12 @@ async def test_cancel_questions_never_sends_previous_answers_or_notes():
             ElicitationField("branch", "Branch", "", "string", False),
         ), origin="user_input",
     )
-    response = await present_elicitation(request, AsyncMock(side_effect=["note:0", "discard", None]))
+    async def select(menu):
+        second = menu.page.edit(0).page.advance("discard")
+        assert "Question 2/2" in second.title
+        return None
+
+    response = await present_elicitation(request, select)
     assert response.action == "cancel" and not response.content and not response.notes
 
 
@@ -95,10 +110,42 @@ async def test_text_questions_allow_return_to_first_unanswered_and_edit():
         fields=tuple(ElicitationField(name, name.title(), "", "string", False) for name in ("one", "two")),
         origin="user_input",
     )
-    select = AsyncMock(side_effect=["", "Second", "back", "First", "Updated"])
+    async def select(menu):
+        if menu.title == "Submit with unanswered questions?":
+            return "back"
+        if "2 unanswered" in menu.title:
+            menu.page.advance("")
+            return "Second"
+        last = menu.page.advance("First")
+        assert last.initial_query == "Second"
+        return "Updated"
+
     result = await present_elicitation(request, select)
     assert dict(result.content) == {"one": "First", "two": "Updated"}
-    assert select.await_args_list[-1].args[0].initial_query == "Second"
+
+
+@pytest.mark.anyio
+async def test_custom_answer_equal_to_option_can_be_reopened_and_edited():
+    request = ElicitationRequest(
+        "input", "local", McpInvocation("s", "t", "c", "root"), "Choose",
+        fields=tuple(
+            ElicitationField(key, key, "", "string", False, choices=(("A", "A"),), allow_other=True)
+            for key in ("target", "region")
+        ), origin="user_input",
+    )
+
+    async def select(menu):
+        second = menu.page.edit(1).page.advance("A")
+        first = second.page.move(-1, 0)
+        assert first.selected == 1
+        editor = first.page.edit(first.selected)
+        assert editor.initial_query == "A"
+        second = editor.page.advance(editor.initial_query + "B")
+        return second.options[0].value
+
+    response = await present_elicitation(request, select)
+    assert response.content == (("target", "AB"), ("region", "A"))
+    assert not response.notes
 
 
 @pytest.mark.anyio
