@@ -11,15 +11,11 @@ from unittest.mock import AsyncMock
 
 from prompt_toolkit.output.plain_text import PlainTextOutput
 
-from agent.adapters.protocol.context_usage import context_usage_record
 from agent.ports.session_deletion import LocalDeletionTarget
 from frontends.cli.bootstrap import finalize_application
 from frontends.tui.core.runtime import TuiRuntime
 from infrastructure.persistence.conversation_history import LocalConversationHistory
-from protocol.schema.stream_events import (
-    ContextUsageUpdatedEvent,
-    parse_stream_event,
-)
+from tests.agent.usage_fixture import usage_record
 from tests.agent.harness.sessions.test_session_deletion_lifecycle import _Remote
 from tests.agent.stores.sessions.deletion_fixture import store
 from tests.composition.test_controller_runtime_cleanup import _root_session
@@ -33,9 +29,7 @@ async def run(directory: Path, action: str, fixtures: Path) -> None:
     payload["context_usage"]["total_token_usage"] = json.loads(
         (fixtures / "session_token_usage.json").read_text(encoding="utf-8"),
     )["complete"]
-    event = parse_stream_event(payload)
-    assert isinstance(event, ContextUsageUpdatedEvent)
-    record = context_usage_record(event)
+    record = usage_record(payload)
     owner = LocalDeletionTarget(record.cid, record.sid, ())
     backend = store(directory, owner)
     if action == "seed":

@@ -25,6 +25,7 @@ from agent.application.views import (
     FailureView,
     HookOutputView,
     HookRunView,
+    ProgressView,
     RunCompletedView,
     RunIncompleteView,
     RunStartedView,
@@ -549,3 +550,18 @@ async def test_json_hook_lifecycle_does_not_reserve_item_ids() -> None:
 
     assert stdout.getvalue() == ""
     assert state.item_id() == "item_1"
+
+
+@pytest.mark.anyio
+async def test_tool_progress_has_stable_identity_and_is_not_assistant_content():
+    stream = io.StringIO()
+    state = JsonOutputState(_RecordWriter(), stream)
+    sink = JsonPresentationSink(state)
+    for text in ("first", "second"):
+        await sink.emit(ProgressView(text, "tool", "exec_command", "call"))
+    assert [json.loads(line) for line in stream.getvalue().splitlines()] == [
+        {"type": "item.updated", "item": {
+            "id": "call", "type": "progress", "name": "exec_command", "text": text,
+        }}
+        for text in ("first", "second")
+    ]

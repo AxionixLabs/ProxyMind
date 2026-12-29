@@ -4,7 +4,7 @@ import pytest
 
 from agent.application.approvals.summary import approval_review_action_summary
 from agent.application.views import ApprovalReviewView
-from agent.application.views.builders.approval import build_approval_view
+from tests.fixtures.approval import build_approval_view
 from agent.ports.presentation import TextSpan
 from agent.ports.presentation import TextStyle
 from frontends.terminal.renderers.dispatch import render_presentation_view

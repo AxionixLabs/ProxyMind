@@ -165,7 +165,7 @@ class NativeRuntime:
         self,
         cwd: str,
         preferences: typing.Mapping[str, ThawedJsonValue],
-        receipts: ReceiptStore,
+        receipts: ReceiptStore | None,
         *,
         operation: typing.Literal["turn", "compact", "fork", "management"] = "turn",
         features: FeatureSettings = FeatureSettings(),

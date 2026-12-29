@@ -26,7 +26,7 @@ from frontends.tui.adapters.session import create_tui_output_session
 from frontends.tui.core.render import fragments_text
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.features.history import _notice_block
-from protocol.schema.stream_events import parse_stream_event
+from protocol.schema.stream_events import ContextCompactionEvent
 from agent.application.views.builders.tools import build_native_tool_result_view
 
 
@@ -49,13 +49,13 @@ async def test_automatic_compaction_reaches_only_its_bound_activity_surface() ->
     )
     session = create_tui_output_session("", context=context, runtime=runtime)
     await session.activity.open()
-    event = parse_stream_event({
-        "type": "context.compaction.started", "proto": "runtime.v1",
-        "cid": "cid_test", "sid": "sid_test", "turn_id": "turn_test",
-        "event_seq": 1, "presentation_epoch": 1, "item_id": "compaction_test",
-        "item_kind": "context_compaction", "item_status": "in_progress",
-        "phase": "pre_turn", "trigger": "automatic", "reason": "context_limit",
-    })
+    event = ContextCompactionEvent(
+        type="context.compaction.started", proto="runtime.v1",
+        cid="cid_test", sid="sid_test", turn_id="turn_test",
+        event_seq=1, presentation_epoch=1, item_id="compaction_test",
+        item_kind="context_compaction", item_status="in_progress",
+        phase="pre_turn", trigger="automatic", reason="context_limit",
+    )
     projector = TurnActivityProjector(context, session.activity)
     try:
         await projector.context_compaction(event)
@@ -97,25 +97,25 @@ def _view(
 async def test_compaction_event_uses_shared_lifecycle_projection() -> None:
     presentation = AsyncMock()
     transcript = Mock()
-    event = parse_stream_event({
-        "type": "context.compaction.completed",
-        "proto": "runtime.v1",
-        "cid": "cid_test",
-        "sid": "sid_test",
-        "turn_id": "turn_test",
-        "event_seq": 3,
-        "presentation_epoch": 1,
-        "item_id": "compaction_test",
-        "item_kind": "context_compaction",
-        "item_status": "completed",
-        "phase": "mid_turn",
-        "trigger": "automatic",
-        "reason": "context_limit",
-        "before_items": 18,
-        "after_items": 7,
-        "replacement_version": 4,
-        "latency_ms": 86420,
-    })
+    event = ContextCompactionEvent(
+        type="context.compaction.completed",
+        proto="runtime.v1",
+        cid="cid_test",
+        sid="sid_test",
+        turn_id="turn_test",
+        event_seq=3,
+        presentation_epoch=1,
+        item_id="compaction_test",
+        item_kind="context_compaction",
+        item_status="completed",
+        phase="mid_turn",
+        trigger="automatic",
+        reason="context_limit",
+        before_items=18,
+        after_items=7,
+        replacement_version=4,
+        latency_ms=86420,
+    )
 
     assert await handle_lifecycle_event(
         event,

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from prompt_toolkit.application import Application
 
 from agent.domain.policies import preset_permissions
-from agent.application.views.builders.approval import build_approval_view
+from tests.fixtures.approval import build_approval_view
 from agent.application.views.builders.tools import build_generic_tool_result_view
 from agent.application.views.builders.tools import build_native_tool_result_view
 from agent.application.views.builders.tools import build_tool_start_view

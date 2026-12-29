@@ -66,11 +66,11 @@ async def test_direct_and_nested_calls_share_escape_and_turn_cleanup(tmp_path: P
     async with computer_harness(tmp_path, AsyncMock(return_value=session)) as harness:
         direct = ToolInvocation(turn=harness.turn, name="computer", call_id="call_direct",
                                 arguments={"action": "list_windows"})
-        assert (await harness.runner.execute(direct, use_coding_trace=True)).result.ok
+        assert (await harness.runner.execute(direct)).result.ok
         session.list_windows.side_effect = DesktopError("input_stopped", "Esc")
         failed = await harness.execute("await host.tool('computer', {action:'list_windows'});", "call_escaped")
         assert not failed.result.ok
-        assert not (await harness.runner.execute(replace(direct, call_id="call_blocked"), use_coding_trace=True)).result.ok
+        assert not (await harness.runner.execute(replace(direct, call_id="call_blocked"))).result.ok
         assert harness.interaction.present_approval.await_count == 2
         assert session.list_windows.await_count == 2
         session.end_activity.assert_not_called()
@@ -174,7 +174,7 @@ async def test_approval_wait_does_not_consume_js_budget_and_cancel_retires_card(
         harness.interaction.present_approval.side_effect = decide
         call = ToolInvocation(turn=harness.turn, name="js_repl", call_id="call_wait_approval",
             arguments={"code": "await host.tool('computer', {action:'list_windows'});", "timeout_ms": 400})
-        pending = asyncio.create_task(harness.runner.execute(call, use_coding_trace=True))
+        pending = asyncio.create_task(harness.runner.execute(call))
         await asyncio.wait_for(entered.wait(), 5)
         await asyncio.sleep(0.6)
         assert not pending.done()

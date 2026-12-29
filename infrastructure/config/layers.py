@@ -121,7 +121,7 @@ class ConfigResolver(object):
         workspace: Path | None = None
     ) -> ConfigResolution:
         """解析配置层并返回有效配置。"""
-        user = _read_config(self.store, create=create)
+        user = self.store.read_raw(create=create)
         return self.resolve_user_config(user, workspace=workspace)
 
     def resolve_user_config(
@@ -131,13 +131,12 @@ class ConfigResolver(object):
         workspace: Path | None = None
     ) -> ConfigResolution:
         """基于候选用户配置解析全部配置层。"""
-        validate_config(user)
-
-        merged = copy.deepcopy(user)
+        startup_warnings: list[str] = []
+        merged = _effective_layer(user, startup_warnings)
+        validate_config(merged)
         hook_states = _effective_hook_states(user, self.overrides)
 
         hook_warnings: list[str] = []
-        startup_warnings: list[str] = []
         project_trust_warnings: list[str] = []
         visited_hook_directories: set[str] = set()
 
@@ -165,10 +164,8 @@ class ConfigResolver(object):
                 self.store.path.parent / f"{self.profile}.config.toml"
             )
             try:
-                profile = _read_config(
-                    profile_store,
-                    create=False,
-                )
+                profile = _effective_layer(profile_store.read_raw(create=False), startup_warnings)
+                validate_config(profile)
             except ConfigStoreError as error:
                 raise ConfigStoreError(
                     f"config profile is unavailable: {self.profile}"
@@ -393,15 +390,22 @@ def _resolve_layer_hooks(
     return *file_source.definitions, *inline_source.definitions
 
 
-def _read_config(
-    store: ConfigStore,
-    *,
-    create: bool
-) -> dict[str, typing.Any]:
-    """读取并校验一个配置文档。"""
-    raw = store.read_raw(create=create)
-    validate_config(raw)
-    return raw
+def _effective_layer(raw: dict[str, typing.Any], warnings: list[str]) -> dict[str, typing.Any]:
+    """在文档边界报告退役字段，原始文件和候选文档保持不变。"""
+    layer = copy.deepcopy(raw)
+    agents = layer.get("agents")
+    if isinstance(agents, dict):
+        for key in ("default_fork_turns", "max_fork_context_chars"):
+            if key in agents:
+                del agents[key]
+                warnings.append(f"agents.{key} 已停用，请删除该项。分支上下文由内核管理。")
+    servers = layer.get("mcp_servers")
+    if isinstance(servers, dict):
+        for name, spec in servers.items():
+            if isinstance(spec, dict) and "optional_startup_wait_sec" in spec:
+                del spec["optional_startup_wait_sec"]
+                warnings.append(f"mcp_servers.{name}.optional_startup_wait_sec 已停用，请删除该项。")
+    return layer
 
 
 def _merge_config(

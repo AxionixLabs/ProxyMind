@@ -217,7 +217,9 @@ def _default_footer_fragments(
             if index not in (2, 5) or available < 4:
                 continue
             # 模型和工作区可以明确标注省略；权限和计数不得被部分截断。
-            label = clip_display_text(label, width=available, measure_width=get_cwidth)
+            label = clip_display_text(
+                label, width=available, measure_width=get_cwidth, keep_end=index == 5,
+            )
         selected[index] = label
         remaining = available - get_cwidth(label)
 

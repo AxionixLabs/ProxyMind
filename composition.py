@@ -351,7 +351,7 @@ class ApplicationHost:
             transcript_path_for=transcripts.path_for_session,
             javascript_session_cleanup=self.javascript_lifecycle.close_session,
             desktop_session_cleanup=self.desktop_lifecycle.close_session,
-            event_session_close=None,
+            event_session_close=self.local_sessions.close_session,
             await_cleanup=self.lifecycle.await_cleanup,
             session_deletion_store=deletion_store,
             thread_deletion=self.local_sessions,
@@ -373,7 +373,7 @@ class ApplicationHost:
             close_javascript=self.javascript_lifecycle.close,
             close_desktop=self.desktop_lifecycle.close,
             close_workspace=self.workspace_runtime.close,
-            close_execution=self.execution.close,
+            close_execution=self._close_execution,
             close_service=self._close_services,
             observe_failure=_observe_resource_close_failure,
         )
@@ -385,6 +385,13 @@ class ApplicationHost:
             animate=self.activity.enabled,
             client_tools=self.execution.client_tool_count(),
         )
+
+    async def _close_execution(self) -> None:
+        """先停用内核回调，再释放宿主扩展。"""
+        try:
+            await self.local_sessions.close()
+        finally:
+            await self.execution.close()
 
     async def _close_services(self) -> None:
         """按组合根顺序关闭内置配置宿主和工具服务。"""

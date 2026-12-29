@@ -14,7 +14,6 @@ from agent.ports import (
     ApprovalLedger,
     ExecutionPolicy,
     PermissionGrantReader,
-    PatchPreviewPort,
     TurnSessionContextPort,
     TurnSessionStatePort,
     TurnCleanupPort,
@@ -177,7 +176,6 @@ class TurnContext:
     approval_ledger: ApprovalLedger | None = None
     transcript_factory: TranscriptFactory | None = None
     cleanup: TurnCleanupPort | None = None
-    patch_preview: PatchPreviewPort | None = None
     session_context: TurnSessionContextPort | None = None
     session_state: TurnSessionStatePort | None = None
     output_record_path: str = ""
@@ -204,7 +202,6 @@ class TurnContext:
         approval_ledger: ApprovalLedger | None = None,
         transcript_factory: TranscriptFactory | None = None,
         cleanup: TurnCleanupPort | None = None,
-        patch_preview: PatchPreviewPort | None = None,
         session_context: TurnSessionContextPort | None = None,
         session_state: TurnSessionStatePort | None = None,
         output_record_path: str = "",
@@ -248,7 +245,6 @@ class TurnContext:
             approval_ledger=approval_ledger,
             transcript_factory=transcript_factory,
             cleanup=cleanup,
-            patch_preview=patch_preview,
             session_context=session_context,
             session_state=session_state,
             output_record_path=str(output_record_path or "").strip(),

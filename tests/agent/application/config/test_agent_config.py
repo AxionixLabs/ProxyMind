@@ -12,8 +12,6 @@ def test_agent_settings_use_normalized_defaults() -> None:
     assert config["agents"] == {
         "max_concurrent_threads_per_session": 4,
         "max_depth": 1,
-        "default_fork_turns": 5,
-        "max_fork_context_chars": 40000,
     }
     assert AgentSettings.from_config(config) == AgentSettings()
 
@@ -23,16 +21,12 @@ def test_agent_settings_read_explicit_config() -> None:
         "agents": {
             "max_concurrent_threads_per_session": 8,
             "max_depth": 2,
-            "default_fork_turns": 3,
-            "max_fork_context_chars": 12000,
         },
     })
 
     assert AgentSettings.from_config(config) == AgentSettings(
         max_concurrent_threads_per_session=8,
         max_depth=2,
-        default_fork_turns=3,
-        max_fork_context_chars=12000,
     )
 
 
@@ -44,8 +38,8 @@ def test_agent_settings_read_explicit_config() -> None:
             "must be a positive integer",
         ),
         ({"max_depth": -1}, "must be a non-negative integer"),
-        ({"default_fork_turns": 0}, "must be a positive integer"),
-        ({"max_fork_context_chars": 0}, "must be a positive integer"),
+        ({"default_fork_turns": 3}, "unknown agents key"),
+        ({"max_fork_context_chars": 2000}, "unknown agents key"),
         ({"unknown": True}, "unknown agents key"),
     ],
 )

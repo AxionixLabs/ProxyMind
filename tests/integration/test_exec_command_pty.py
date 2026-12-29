@@ -97,6 +97,20 @@ def _python_command(script: Path) -> tuple[str, str]:
     return shlex.join(argv), os.environ.get("SHELL", "/bin/sh")
 
 
+async def _wait_for_pty_output(coding, started, marker: str) -> None:
+    data = started["data"]
+    output = data["output"]
+    async with asyncio.timeout(15):
+        while marker not in output:
+            assert data["status"] == "running", output
+            update = await coding.write_stdin(
+                session_id=data["session_id"], wait_ms=1000, cid="cid_test", sid="sid_test",
+            )
+            assert update["ok"], update
+            data = update["data"]
+            output += data["output"]
+
+
 def _sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
     """返回当前平台的真实 sandbox 布局，产物缺失时跳过。"""
     layout = resolve_application_layout(
@@ -255,7 +269,7 @@ async def test_exec_command_pty_supports_input_resize_and_cursor(tmp_path) -> No
             10_000 if os.name == "nt" else 250
         )
         assert started["data"]["stderr"] == ""
-        assert "ISATTY=True:True:True" in started["data"]["output"]
+        await _wait_for_pty_output(coding, started, "ISATTY=True:True:True")
         session_id = started["data"]["session_id"]
         running = await coding.running_exec_sessions()
         assert running["items"][0]["pty"] is True
@@ -591,7 +605,7 @@ async def test_sandboxed_exec_command_uses_kernel_pty(
         assert started["data"]["status"] == "running"
         assert started["data"]["pty"] is True
         assert started["data"]["pty_fallback"] is False
-        assert "ISATTY=True:True:True" in started["data"]["output"]
+        await _wait_for_pty_output(coding, started, "ISATTY=True:True:True")
         assert started["data"]["stderr"] == ""
         session_id = started["data"]["session_id"]
 
@@ -695,8 +709,8 @@ async def test_sandboxed_pty_interrupt_keeps_process_interactive(
     else:
         script.write_text(
             "import time\n"
-            "print('SANDBOX-WAITING', flush=True)\n"
             "try:\n"
+            "    print('SANDBOX-WAITING', flush=True)\n"
             "    while True:\n"
             "        time.sleep(1)\n"
             "except KeyboardInterrupt:\n"
@@ -721,6 +735,7 @@ async def test_sandboxed_pty_interrupt_keeps_process_interactive(
             cid="cid_test",
             sid="sid_test",
         )
+        await _wait_for_pty_output(coding, started, "SANDBOX-WAITING")
         completed = await coding.write_stdin(
             session_id=started["data"]["session_id"],
             control="interrupt",
@@ -762,8 +777,8 @@ async def test_exec_command_pty_interrupt_keeps_process_interactive(tmp_path) ->
     else:
         script.write_text(
             "import time\n"
-            "print('WAITING', flush=True)\n"
             "try:\n"
+            "    print('WAITING', flush=True)\n"
             "    while True:\n"
             "        time.sleep(1)\n"
             "except KeyboardInterrupt:\n"
@@ -792,6 +807,7 @@ async def test_exec_command_pty_interrupt_keeps_process_interactive(tmp_path) ->
         )
         assert started["data"]["status"] == "running"
 
+        await _wait_for_pty_output(coding, started, "WAITING")
         interrupted_result = await coding.write_stdin(
             session_id=started["data"]["session_id"],
             control="interrupt",

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from protocol.schema.context_usage import parse_context_usage
+from agent.protocol.context_usage import SessionTokenUsageRecord
 
 
 @pytest.fixture
@@ -18,14 +18,7 @@ def samples(fixtures_root: Path):
 
 
 def parse_usage(usage):
-    return parse_context_usage({
-        "model_context_window": 100000,
-        "last_token_usage": {"total_tokens": 20000},
-        "total_token_usage": usage,
-        "usage_source": "provider",
-        "model": "test-model",
-        "route": "responses",
-    }).total_token_usage
+    return None if usage is None else SessionTokenUsageRecord(**usage)
 
 
 @pytest.mark.parametrize("name, complete", [
@@ -66,7 +59,7 @@ def test_usage_rejects_invalid_counter_types(samples, field, value):
 def test_usage_requires_even_nullable_fields(samples, field):
     payload = samples["complete"]
     del payload[field]
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         parse_usage(payload)
 
 
@@ -77,11 +70,16 @@ def test_usage_requires_even_nullable_fields(samples, field):
     {"input_tokens": None, "output_tokens": 17678},
     {"input_tokens": None, "cache_write_input_tokens": 3000},
     {"output_tokens": None, "reasoning_output_tokens": 15},
-    {"reported_calls": 0}, {"extra": 0},
+    {"reported_calls": 0},
 ])
 def test_usage_rejects_inconsistent_or_undeclared_values(samples, changes):
     with pytest.raises(ValueError):
         parse_usage({**samples["complete"], **changes})
+
+
+def test_usage_rejects_undeclared_fields(samples):
+    with pytest.raises(TypeError):
+        parse_usage({**samples["complete"], "extra": 0})
 
 
 def test_optional_details_do_not_hide_complete_core_counts(samples):

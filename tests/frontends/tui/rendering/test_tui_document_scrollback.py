@@ -26,7 +26,7 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.utils import get_cwidth
 from agent.application.approvals.coordinator import ApprovalCoordinator
 from frontends.interaction.contracts import PromptContext
-from agent.application.views.builders.approval import build_approval_view
+from tests.fixtures.approval import build_approval_view
 from frontends.terminal.text import sanitize_terminal_text
 from agent.application.views.builders.tools import (
     build_generic_tool_result_view,

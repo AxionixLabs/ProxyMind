@@ -366,7 +366,7 @@ def macos_bundle_executables(
     )
 
 
-KERNEL_REVISION = "1437cfb1ae9a74c8f18d9b67f3722cfb151b4dda"
+KERNEL_REVISION = "c3c97d8d82bd5bde7c3f34bbd771314c66ba5e06"
 KERNEL_VERSION = "0.1.0"
 
 
@@ -382,7 +382,7 @@ def kernel_assets(ops: str) -> dict[str, str]:
     }
 
 
-def verify_kernel_files(manifest: bytes, directory: Path, assets: dict[str, str]) -> None:
+def verify_kernel_files(manifest: bytes, directory: Path, assets: dict[str, str]) -> str:
     """按锁定版本和交付清单核对实际将使用的文件。"""
     try:
         index = json.loads(manifest)
@@ -404,6 +404,11 @@ def verify_kernel_files(manifest: bytes, directory: Path, assets: dict[str, str]
         size = entry.stat().st_size
         if not size or size != spec.get("bytes") or digest != spec.get("sha256"):
             raise AppError(f"Runtime integrity check failed for {name}")
+    wheel = index["files"].get(f"sdk/agent_runtime_sdk-{KERNEL_VERSION}-py3-none-any.whl")
+    digest = wheel.get("sha256") if isinstance(wheel, dict) else None
+    if not isinstance(digest, str) or len(digest) != 64:
+        raise AppError("Missing agent-runtime-sdk wheel digest")
+    return digest
 
 
 def install_kernel(source: Path, checksum: str, target: Path) -> None:
@@ -450,13 +455,21 @@ def validate_kernel_assets(ops: str, kernel: Path) -> None:
     manifest = kernel / "manifest.json"
     if not manifest.is_file() or manifest.is_symlink():
         raise AppError(f"Install the kernel bundle before building: {manifest}")
-    verify_kernel_files(manifest.read_bytes(), kernel, kernel_assets(ops))
+    wheel_hash = verify_kernel_files(manifest.read_bytes(), kernel, kernel_assets(ops))
     try:
-        version = importlib.metadata.version("agent-runtime-sdk")
+        sdk = importlib.metadata.distribution("agent-runtime-sdk")
     except importlib.metadata.PackageNotFoundError as exc:
         raise AppError("Install the local agent-runtime-sdk wheel before building") from exc
-    if version != KERNEL_VERSION:
-        raise AppError("Expected agent-runtime-sdk 0.1.0")
+    if sdk.version != KERNEL_VERSION:
+        raise AppError(f"Expected agent-runtime-sdk {KERNEL_VERSION}")
+    try:
+        origin = json.loads(sdk.read_text("direct_url.json") or "{}")
+    except ValueError as error:
+        raise AppError("Invalid agent-runtime-sdk installation metadata") from error
+    archive = origin.get("archive_info") if isinstance(origin, dict) else None
+    hashes = archive.get("hashes") if isinstance(archive, dict) else None
+    if not isinstance(hashes, dict) or hashes.get("sha256") != wheel_hash:
+        raise AppError("Installed agent-runtime-sdk wheel does not match the kernel manifest")
 
 
 def write_windows_installer(root: Path) -> None:

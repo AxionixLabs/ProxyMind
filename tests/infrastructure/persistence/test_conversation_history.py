@@ -12,7 +12,6 @@ from unittest.mock import Mock
 import pytest
 
 from agent.domain.transcripts import TranscriptEntry
-from agent.adapters.protocol.context_usage import context_usage_record
 from agent.protocol.context_usage import (
     ContextUsageRecord,
     SessionTokenUsageRecord,
@@ -22,10 +21,7 @@ from infrastructure.persistence.conversation_history import (
     ConversationForkPersistenceError,
     LocalConversationHistory,
 )
-from protocol.schema.stream_events import (
-    ContextUsageUpdatedEvent,
-    parse_stream_event,
-)
+from tests.agent.usage_fixture import usage_record
 
 
 def test_local_conversation_history_composes_cursor_and_transcript_storage(
@@ -173,9 +169,7 @@ def test_wire_details_survive_sqlite_and_do_not_recover_missing_values(tmp_path,
     event_payload = json.loads((fixtures_root / "protocol/context_usage.json").read_text(encoding="utf-8"))["event"]
     sample = json.loads((fixtures_root / "protocol/session_token_usage.json").read_text(encoding="utf-8"))[name]
     event_payload["context_usage"]["total_token_usage"] = sample
-    event = parse_stream_event(event_payload)
-    assert isinstance(event, ContextUsageUpdatedEvent)
-    record = context_usage_record(event)
+    record = usage_record(event_payload)
     path = tmp_path / "history.db"
     store = ConversationHistoryStore(path)
     store.touch_session(cid=record.cid, sid=record.sid)

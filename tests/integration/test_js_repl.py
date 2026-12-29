@@ -59,8 +59,6 @@ from infrastructure.sidecars.javascript.process import (
 from infrastructure.sidecars.javascript.protocol import FRAME_MAX_BYTES
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
 from infrastructure.platform.images import FileImageReader
-from agent.application.views import NativeToolResultView, ToolStartView
-from frontends.terminal.traces.native import render_tool_result_entries
 from agent.application.turns.context import AgentContext, ToolInvocation, TurnContext
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
@@ -1024,7 +1022,6 @@ async def test_js_repl_kernel_exit_waits_for_started_tool_calls(tmp_path: Path) 
 def _nested_dispatch_meta(session, turn, *names):
     runner = ClientToolCallRunner(
         session=session,
-        output_control=AsyncMock(),
         presentation=AsyncMock(),
         tools=[{"name": name} for name in names],
         pref_config={},
@@ -1345,11 +1342,6 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
         async def emit(self, view):
             events.append(("view", view))
 
-    class Output:
-        def record_tool_arguments(self, name, arguments, *, call_id=None):
-            events.append(("arguments", name))
-
-
     coding = create_workspace_coding(root=tmp_path, application_layout=None)
     javascript = create_javascript_provider(
         workspace_root=tmp_path,
@@ -1388,7 +1380,6 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
     )
     runner = ClientToolCallRunner(
         session=session,
-        output_control=Output(),
         presentation=Presentation(),
         tools=[
             {"name": "js_repl", "meta": {"client_builtin": True}},
@@ -1419,45 +1410,12 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
                     "timeout_ms": 5000,
                 },
             ),
-            use_coding_trace=True,
         )
     finally:
         await javascript.close()
         await coding.close()
 
-    assert events[0] == ("arguments", "js_repl")
-    assert isinstance(events[1][1], ToolStartView)
-    assert events[1][1].name == "js_repl"
-    assert events[2] == (
-        "approval",
-        "echo nested",
-    )
-    assert [event for event in events if event[0] == "arguments"] == [
-        ("arguments", "js_repl"),
-    ]
-    views = [value for kind, value in events if kind == "view"]
-    assert [view.name for view in views if isinstance(view, ToolStartView)] == [
-        "js_repl",
-    ]
-    native_views = [
-        view for view in views if isinstance(view, NativeToolResultView)
-    ]
-    assert [view.name for view in native_views] == [
-        "js_repl",
-    ]
-    titles = [
-        entry.title
-        for view in native_views
-        for entry in render_tool_result_entries(
-            view.name,
-            view.arguments,
-            ok=view.ok,
-            data=view.data,
-            cost_ms=view.cost_ms,
-        )
-    ]
-    assert all("Running" not in title for title in titles)
-    assert all("Ran" not in title for title in titles)
+    assert events == [("approval", "echo nested")]
     coding.shell_command.assert_awaited_once()
     assert outcome.result.fields["data"]["output"] == ""
 

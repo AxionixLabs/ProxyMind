@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import (
     AsyncMock,
     patch,
@@ -52,9 +53,16 @@ def test_kernel_install_checks_all_files_before_replacement(tmp_path):
     assert (target / "kernel.NOTICE").read_bytes() == b"NOTICE"
     assert (target / "kernel.LICENSE").read_bytes() == b"LICENSE"
     assert (target / "manifest.json").read_bytes() == manifest
-    with patch.object(build.importlib.metadata, "version", return_value=build.KERNEL_VERSION):
+    with patch.object(build.importlib.metadata, "distribution") as distribution:
+        sdk = distribution.return_value
+        sdk.version = build.KERNEL_VERSION
+        digest = files["sdk/" + wheel]["sha256"]
+        sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": digest}}})
         build.validate_kernel_assets("darwin", target)
         build.validate_kernel_assets("darwin", target)
+        sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": "0" * 64}}})
+        with pytest.raises(build.AppError, match="wheel does not match"):
+            build.validate_kernel_assets("darwin", target)
         with patch.object(build, "KERNEL_REVISION", "0" * 40), pytest.raises(build.AppError, match="revision"):
             build.validate_kernel_assets("darwin", target)
         binary.write_bytes(b"corrupt")
@@ -172,7 +180,6 @@ def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
 
 
 def test_local_runtime_requires_matching_sdk_and_binary(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(build.importlib.metadata, "version", lambda name: "0.1.0")
     with pytest.raises(build.AppError, match="eidos-server"):
         build.validate_kernel_assets("darwin", tmp_path)
     (tmp_path / "eidos-server").write_bytes(b"host")
@@ -182,11 +189,12 @@ def test_local_runtime_requires_matching_sdk_and_binary(tmp_path, monkeypatch) -
     for name, filename in build.kernel_assets("darwin").items():
         (tmp_path / filename).write_bytes(b"host")
         files[name] = {"bytes": 4, "sha256": hashlib.sha256(b"host").hexdigest()}
+    files[f"sdk/agent_runtime_sdk-{build.KERNEL_VERSION}-py3-none-any.whl"] = {"sha256": "0" * 64}
     (tmp_path / "manifest.json").write_text(json.dumps({
         "protocolVersion": 1, "version": build.KERNEL_VERSION,
         "revision": build.KERNEL_REVISION, "files": files,
     }))
-    monkeypatch.setattr(build.importlib.metadata, "version", lambda name: "0.2.0")
+    monkeypatch.setattr(build.importlib.metadata, "distribution", lambda name: SimpleNamespace(version="0.2.0"))
     with pytest.raises(build.AppError, match="agent-runtime-sdk"):
         build.validate_kernel_assets("darwin", tmp_path)
 

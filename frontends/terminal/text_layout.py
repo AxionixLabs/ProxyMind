@@ -21,7 +21,8 @@ def clip_display_text(
     text: str,
     *,
     width: int,
-    measure_width: typing.Callable[[str], int] | None = None
+    measure_width: typing.Callable[[str], int] | None = None,
+    keep_end: bool = False,
 ) -> str:
     """按终端显示宽度裁剪单行文本并保留组合字符边界。"""
     value = str(text or "")
@@ -44,13 +45,16 @@ def clip_display_text(
     used: int = 0
 
     units: list[str] = []
-    for unit in _display_text_units(value):
+    source = _display_text_units(value)
+    for unit in reversed(list(source)) if keep_end else source:
         unit_width = max(0, width_of(unit))
         if used + unit_width > target:
             break
         units.append(unit)
         used += unit_width
 
+    if keep_end:
+        return ellipsis_text + "".join(reversed(units)).lstrip()
     return f"{''.join(units).rstrip()}{ellipsis_text}"
 
 

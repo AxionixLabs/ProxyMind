@@ -2,7 +2,6 @@
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from pathlib import Path
 
 import pytest
 
@@ -10,22 +9,12 @@ from agent.application.tools.context import ToolHandlerContext
 from agent.application.approvals.policy import (
     approval_decisions,
     approval_decision_label,
-    approval_from_event,
-    approval_from_snapshot,
     approval_prompt,
     approval_reason,
 )
-from agent.application.approvals.local_policy import (
-    apply_local_patch_approval,
-    local_exec_policy_requirement,
-    local_patch_approval,
-)
-from infrastructure.config.execution_policy import PolicyParser
-from infrastructure.config.execution_policy_manager import ExecPolicyManager
 from agent.application.tools.processes import process_tools
 from agent.application.turns.context import (
     AgentContext,
-    ToolInvocation,
     TurnContext,
 )
 from agent.domain.policies import (
@@ -35,36 +24,6 @@ from agent.domain.policies import (
     resolve_permissions,
 )
 from metadata import const
-from protocol.schema.stream_events import ToolApprovalRequiredEvent
-
-
-def test_approval_from_snapshot_matches_event_shape() -> None:
-    approval = approval_from_snapshot({
-        "type": "tool.approval_required",
-        "approval_id": "approval_1",
-        "turn_id": "turn_1",
-        "call_id": "call_1",
-        "kind": "apply_patch",
-        "environment_id": "workspace-write",
-        "patch": "*** Update File: a.txt\n+ok\n",
-        "files": ["a.txt"],
-        "cwd": ".",
-        "cwd_raw": ".",
-        "permissions_preapproved": False,
-        "available_decisions": ["accept", "decline", "cancel"],
-        "status": "pending",
-        "ack": None,
-        "reason": "需要修改文件",
-    })
-
-    assert approval["id"] == "approval_1"
-    assert approval["tool"] == "apply_patch"
-    assert approval["arguments"] == {
-        "patch": "*** Update File: a.txt\n+ok\n",
-        "cwd": str(Path(".").resolve()),
-    }
-    assert approval["reason"] == "需要修改文件"
-    assert "justification" not in approval
 
 
 def _client_runtime(
@@ -279,62 +238,6 @@ async def test_command_justification_is_not_passed_to_native_executor(
     assert arguments == {**expected_arguments, "justification": justification}
 
 
-@pytest.mark.parametrize("tool_name", ("shell_command", "exec_command"))
-@pytest.mark.parametrize(
-    ("permissions", "command", "sandbox_permissions", "state"),
-    [
-        (preset_permissions("full-access"), "git status", None, "skip"),
-        (preset_permissions("full-access"), "git status", "use_default", "skip"),
-        (preset_permissions("full-access"), "echo blocked", "use_default", "forbidden"),
-        (preset_permissions("full-access"), "git push", "use_default", "forbidden"),
-        (preset_permissions("auto"), "git push", "use_default", "needs_approval"),
-        (preset_permissions("read-only"), "echo blocked", "use_default", "forbidden"),
-        (preset_permissions("read-only"), "git status", "require_escalated", "needs_approval"),
-        (PermissionSettings("read-only", "never"), "git status", "require_escalated", "forbidden"),
-    ],
-)
-def test_command_justification_preserves_local_policy(
-    tmp_path: Path,
-    tool_name: str,
-    permissions: PermissionSettings,
-    command: str,
-    sandbox_permissions: str | None,
-    state: str,
-) -> None:
-    manager = ExecPolicyManager(
-        workspace_root=tmp_path,
-        rules_paths=(),
-        policy=PolicyParser.new(
-            'prefix_rule(pattern=["echo"], decision="forbidden")\n'
-            'prefix_rule(pattern=["git", "push"], decision="prompt")\n'
-        ).build(),
-    )
-    runtime = _client_runtime(permissions)
-    assert runtime.call_id is not None
-    arguments = {"command": command, "cwd": str(tmp_path)}
-    if sandbox_permissions is not None:
-        arguments["sandbox_permissions"] = sandbox_permissions
-    expected = local_exec_policy_requirement(
-        manager,
-        runtime.turn_context,
-        tool=tool_name,
-        arguments=arguments,
-        call_id=runtime.call_id,
-    )
-
-    actual = local_exec_policy_requirement(
-        manager,
-        runtime.turn_context,
-        tool=tool_name,
-        arguments={**arguments, "justification": "需要运行诊断命令"},
-        call_id=runtime.call_id,
-    )
-
-    assert actual is not None
-    assert actual.state == state
-    assert actual == expected
-
-
 @pytest.mark.anyio
 @pytest.mark.parametrize("tool_name", ("shell_command", "exec_command"))
 @pytest.mark.parametrize(
@@ -470,169 +373,6 @@ def test_invalid_amendment_keeps_session_option(proposal) -> None:
     assert approval_decisions(approval) == [
         "accept", "acceptForSession", "decline"
     ]
-
-
-def test_approval_from_event_uses_direct_command_fields() -> None:
-    approval = approval_from_event(ToolApprovalRequiredEvent(
-        type="tool.approval_required",
-        call_id="call-1",
-        approval_id="approval-1",
-        kind="command",
-        command="pytest -q",
-        cwd=".",
-        reason="需要检查命令输出",
-    ))
-
-    assert approval["id"] == "approval-1"
-    assert approval["call_id"] == "call-1"
-    assert approval["tool"] == "exec_command"
-    assert approval["command"] == "pytest -q"
-    assert approval["cwd"] == str(Path(".").resolve())
-    assert approval["cwd_raw"] == "."
-    assert approval["turn_id"] == ""
-    assert approval["reason"] == "需要检查命令输出"
-    assert "justification" not in approval
-
-
-def test_approval_from_event_preserves_network_permissions_and_mcp_fields() -> None:
-    network = approval_from_event(ToolApprovalRequiredEvent(
-        type="tool.approval_required",
-        call_id="call-network",
-        approval_id="approval-network",
-        kind="network_access",
-        target="https://api.example.com/v1",
-        host="api.example.com",
-        protocol="https",
-        port=443,
-        command=["curl", "https://api.example.com/v1"],
-        proposed_network_policy_amendment={
-            "host": "api.example.com",
-            "action": "allow",
-        },
-        available_decisions=(
-            "accept", "applyNetworkPolicyAmendment", "decline"
-        ),
-    ))
-    mcp = approval_from_event(ToolApprovalRequiredEvent(
-        type="tool.approval_required",
-        call_id="call-mcp",
-        approval_id="approval-mcp",
-        kind="mcp_tool_call",
-        server="github",
-        tool_name="create_issue",
-        arguments={"title": "Bug"},
-        mcp_request_id="mcp-request-1",
-        annotations={"read_only_hint": False},
-        available_decisions=("accept", "decline"),
-    ))
-
-    assert network["tool"] == "exec_command"
-    assert network["host"] == "api.example.com"
-    assert network["proposed_network_policy_amendment"]["action"] == "allow"
-    assert mcp["tool"] == ""
-    assert mcp["server"] == "github"
-    assert mcp["arguments"] == {"title": "Bug"}
-
-
-def test_patch_approval_uses_patch_operation_and_dedicated_prompt(tmp_path) -> None:
-    coding = SimpleNamespace(
-        preview_patch=lambda **_kwargs: {
-            "ok": True,
-            "data": {"files": [{"path": "src/app.py"}]},
-        }
-    )
-    runtime = _client_runtime(preset_permissions("read-only"))
-    invocation = ToolInvocation(
-        turn=runtime.turn_context,
-        call_id="call-patch",
-        name="apply_patch",
-        arguments={"patch": "*** Begin Patch", "cwd": str(tmp_path)},
-        reason="需要更新实现",
-    )
-
-    approval = local_patch_approval(
-        coding.preview_patch,
-        invocation,
-    )
-
-    assert approval["kind"] == "apply_patch"
-    assert approval["tool"] == "apply_patch"
-    assert approval["approval_id"] == "local-patch-call-patch"
-    assert approval["turn_id"] == runtime.turn_context.turn_id
-    assert approval["started_at_ms"] >= 0
-    assert approval["patch_scope"] == ["src/app.py"]
-    assert approval["available_decisions"] == [
-        "accept",
-        "acceptForSession",
-        "decline",
-    ]
-    assert approval["reason"] == "需要更新实现"
-    assert "justification" not in approval
-    assert approval_prompt(approval) == "Would you like to make the following edits?"
-    assert approval_decisions(approval) == [
-        "accept",
-        "acceptForSession",
-        "decline",
-    ]
-
-
-def test_patch_session_approval_updates_file_cache(tmp_path) -> None:
-    manager = ExecPolicyManager(workspace_root=tmp_path, rules_paths=())
-    approval = {
-        "patch_scope": ["src/app.py", "src/lib.py"],
-        "cwd": str(tmp_path),
-        "environment_id": "env-a",
-    }
-
-    assert apply_local_patch_approval(
-        manager,
-        approval=approval,
-        decision="acceptForSession",
-    ) is None
-    assert manager.patch_scope_approved_for_session(
-        ["src/app.py"],
-        cwd=tmp_path,
-        environment_id="env-a",
-    ) is True
-
-
-def test_approval_event_preserves_identity_and_environment_fields() -> None:
-    approval = approval_from_event(ToolApprovalRequiredEvent(
-        type="tool.approval_required",
-        proto="runtime.v1",
-        cid="conversation-1",
-        sid="session-1",
-        turn_id="turn-1",
-        call_id="call-1",
-        approval_id="approval-1",
-        environment_id="workspace-write",
-        started_at_ms=42,
-        plugin_id="plugin-1",
-        script_path="scripts/check.ps1",
-        tty=True,
-        additional_permissions={"network": ["example.com"]},
-        policy_fingerprint="policy-a",
-        patch_scope=("src/app.py",),
-        kind="command",
-        command=["pwsh", "-Command", "Get-Date"],
-        cwd=".",
-        cwd_raw="C:/workspace",
-        reason="需要确认执行环境",
-    ))
-
-    assert approval["turn_id"] == "turn-1"
-    assert approval["environment_id"] == "workspace-write"
-    assert approval["started_at_ms"] == 42
-    assert approval["plugin_id"] == "plugin-1"
-    assert approval["script_path"] == "scripts/check.ps1"
-    assert approval["tty"] is True
-    assert approval["additional_permissions"] == {"network": ["example.com"]}
-    assert approval["policy_fingerprint"] == "policy-a"
-    assert approval["patch_scope"] == ["src/app.py"]
-    assert approval["cwd"] == str(Path("C:/workspace").resolve())
-    assert approval["cwd_raw"] == "C:/workspace"
-    assert approval["command"] == ["pwsh", "-Command", "Get-Date"]
-    assert approval["arguments"]["command"] == ["pwsh", "-Command", "Get-Date"]
 
 
 def test_approval_reason_uses_retry_then_approval_then_justification() -> None:

@@ -17,7 +17,10 @@ from infrastructure.config.store import (
     ConfigStore,
     ConfigStoreError,
 )
-from infrastructure.config.layers import PROJECT_CONFIG_DIR
+from infrastructure.config.layers import (
+    PROJECT_CONFIG_DIR,
+    ConfigResolver,
+)
 from infrastructure.hooks.discovery import HOOKS_FILE_NAME
 from agent.domain.hooks import HOOK_EVENT_CONFIG_SPECS
 
@@ -189,3 +192,23 @@ def test_permission_update_reports_cli_shadow_before_write(tmp_path) -> None:
         )
 
     assert store.read_raw().get("sandbox_mode") != "workspace-write"
+
+
+def test_retired_settings_are_reported_without_rewriting_user_config(tmp_path):
+    store = ConfigStore(tmp_path / "config.toml")
+    store.ensure()
+    assert set(store.read_raw()["agents"]) == {"max_depth", "max_concurrent_threads_per_session"}
+    old = """[agents]
+max_depth = 2
+default_fork_turns = 5
+max_fork_context_chars = 40000
+[mcp_servers.example]
+command = "sample"
+optional_startup_wait_sec = 0
+"""
+    store.path.write_text(old, encoding="utf-8")
+    resolution = ConfigResolver(store).resolve()
+    assert resolution.config["agents"] == {"max_depth": 2, "max_concurrent_threads_per_session": 4}
+    assert resolution.config["mcp_servers"]["example"] == {"command": "sample"}
+    assert len(resolution.startup_warnings) == 3
+    assert store.path.read_text(encoding="utf-8") == old

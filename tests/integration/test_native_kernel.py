@@ -42,8 +42,10 @@ from agent.adapters.protocol.native_callbacks import (
 )
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import (
+    NativeConnection,
     NativeSessions,
     ThreadBinding,
+    connect_thread,
 )
 from agent.adapters.protocol.turn_setup import review_target
 from agent.application.config.settings import FeatureSettings
@@ -539,7 +541,37 @@ async def test_v2_activity_is_distinct_from_tool_completion_and_not_replayed_twi
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("case", ["verified", "unrelated", "superseded", "unavailable"])
+async def test_native_progress_is_bounded_scoped_and_never_an_assistant_reply():
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    client = AsyncMock()
+    output = SimpleNamespace(presentation=AsyncMock())
+    sink = NativeOutput(output, Mock(), Mock(), {}, {}, AsyncMock(), set(), source_thread=("root", client))
+    ids = dict(thread_id="root", turn_id="t", item_id="i")
+    command = api.CommandExecutionOutputDeltaNotification(**ids, delta="x" * 900)
+    events = [
+        command.model_copy(update={"thread_id": "foreign", "item_id": "other"}),
+        command.model_copy(update={"turn_id": "old", "item_id": "old"}),
+        command, command,
+        api.McpToolCallProgressNotification(**ids, message="50%"),
+        api.PlanDeltaNotification(**ids, delta="step"),
+        api.FileChangeOutputDeltaNotification(**ids, delta="patch"),
+        api.TurnDiffUpdatedNotification(thread_id="root", turn_id="t", diff="diff"),
+        api.TurnCompletedNotification(thread_id="root", turn=api.Turn(id="t", status="completed", items=[])),
+    ]
+    client.next_turn_notification.side_effect = [SimpleNamespace(payload=event) for event in events]
+    result = await sink.stream(client, "t")
+    assert not result.assistant_text
+    assert [call.args[0].text for call in output.presentation.emit.await_args_list] == [
+        "x" * 512, "50%", "step", "patch", "diff",
+    ]
+    sink.transcript.append.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", [
+    "verified", "unrelated", "superseded", "unavailable", "same_second",
+    "retry", "failed", "missing", "duplicate", "commentary", "partial_answer",
+])
 async def test_completed_child_reads_only_verified_reply_once(case):
     api = pytest.importorskip("agent_runtime.generated.v2_all")
     client = AsyncMock()
@@ -547,24 +579,43 @@ async def test_completed_child_reads_only_verified_reply_once(case):
     sink = NativeOutput(SimpleNamespace(presentation=AsyncMock()), transcript, Mock(), {}, {}, AsyncMock(), set())
     sink.source_thread = ("root", client)
     activity = api.ThreadItem.model_validate({
-        "id": "activity", "type": "subAgentActivity", "agentThreadId": "child",
+        "id": "opaque-item", "type": "subAgentActivity", "agentThreadId": "child",
+        "agentTurnId": None if case == "missing" else "t",
         "agentPath": "/root/verify", "kind": "completed", "completedAtMs": 5000,
     })
     turn = api.Turn.model_validate({
-        "status": "completed", "id": "t", "completedAt": 6 if case == "superseded" else 5,
-        "items": [{"type": "agentMessage", "id": "m", "text": "child-only"}],
+        "status": "failed" if case == "failed" else "completed",
+        "id": "newer" if case == "superseded" else "t", "completedAt": 5,
+        "items": [{
+            "type": "agentMessage", "id": "m", "text": "child-only",
+            "phase": case if case in {"commentary", "partial_answer"} else "final_answer",
+        }],
     })
     client.thread_read.return_value.thread = SimpleNamespace(
         id="child", parent_thread_id="other" if case == "unrelated" else "root", turns=[turn],
     )
+    if case == "duplicate":
+        client.thread_read.return_value.thread.turns.append(turn)
+    if case == "same_second":
+        client.thread_read.return_value.thread.turns.append(api.Turn.model_validate({
+            "id": "later", "status": "completed", "completedAt": 5,
+            "items": [{"type": "agentMessage", "id": "next", "text": "wrong"}],
+        }))
     if case == "unavailable":
         client.thread_read.side_effect = TimeoutError
+    if case == "retry":
+        client.thread_read.side_effect = [TimeoutError, client.thread_read.return_value]
     await sink.project_item(activity, completed=True)
     await sink.project_item(activity, completed=True)
-    client.thread_read.assert_awaited_once_with("child", include_turns=True)
+    if case == "missing":
+        client.thread_read.assert_not_awaited()
+    else:
+        client.thread_read.assert_awaited_with("child", include_turns=True)
+        assert client.thread_read.await_count == (2 if case in {"unavailable", "superseded", "retry"} else 1)
+    verified = case in {"verified", "same_second", "retry"}
     result = transcript.append.call_args.kwargs["payload"]["result"]
-    assert result["data"]["agents"]["child"].get("message") == ("child-only" if case == "verified" else None)
-    assert ("child-only" in result["text"]) == (case == "verified")
+    assert result["data"]["agents"]["child"].get("message") == ("child-only" if verified else None)
+    assert ("child-only" in result["text"]) == verified
 
 
 @pytest.mark.anyio
@@ -786,6 +837,12 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             if collaboration:
                 response = peer_reply(body["messages"])
                 stop = "tool_calls" if "tool_calls" in response else "stop"
+            elif external and len(observed) == 1 and "mcp__sample__ping" in names:
+                response = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "call_ping", "type": "function",
+                    "function": {"name": "mcp__sample__ping", "arguments": json.dumps({"value": "mcp-roundtrip"})},
+                }]}
+                stop = "tool_calls"
             elif javascript and len(observed) == 1 and "js_repl" in names:
                 code = (
                     'const nested = await host.tool("shell_command", {command: "echo nested-ok"});'
@@ -869,9 +926,10 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
     if external:
         assert "mcp__sample__ping" in catalogs[0]
         assert "无法向模型提供 MCP".encode() not in result.stderr + result.stdout
-        assert not any(fact.event == "tool.started" for fact in read_facts(fixture.facts_path))
+        assert len(outputs) == 1 and "mcp-roundtrip" in outputs[0], outputs
+        assert sum(fact.event == "tool.started" for fact in read_facts(fixture.facts_path)) == 1
     if not collaboration:
-        assert len(observed) == (2 if javascript else 1)
+        assert len(observed) == (2 if javascript or external else 1)
     assert set(observed) == {("/v1/chat/completions", "Bearer credential-sentinel", "override")}
     assert b"local-chat-ok" in result.stdout
     assert b"credential-sentinel" not in result.stdout + result.stderr
@@ -992,8 +1050,10 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                     first = (await client.call_tool("agent_execute", {"prompt": "first"})).structuredContent
                     assert first["assistant_text"] == "reply-2"
                     prompt = json.dumps(requests[0])
-                    assert "allowed-example description" in prompt
-                    assert "hidden-example description" not in prompt
+                    # 内核可按提示预算省略描述，目录仍须包含唯一的可选技能及其入口。
+                    assert prompt.count("- allowed-example:") == 1
+                    assert "allowed-example/SKILL.md" in prompt.replace("\\", "/").replace("//", "/")
+                    assert "hidden-example" not in prompt
                     assert "webapp-testing" not in prompt
                     assert "exec_command" in {spec.get("name") for spec in requests[0]["tools"]}
                     outputs = [
@@ -1056,12 +1116,14 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                 await sessions.delete(ThreadDeletionRequest("delete-fork", ThreadDeletionTarget(fork.cid, fork.sid)))
                 with sqlite3.connect(runtime.home / "forks.sqlite3") as db:
                     assert db.execute("SELECT * FROM lineage").fetchall() == []
-                compact = NativeCompaction(runtime, cwd)
+                await _verify_connection_lifecycle(runtime, sessions, history, preferences, cwd, cid, sid)
+                compact = NativeCompaction(runtime, cwd, sessions)
                 events = [event async for event in compact.stream(cid=cid, sid=sid, pref_config={
                     "primary": {"enabled": True, "base_url": endpoint, "model": "local-test", "route": "responses"},
                 })]
                 assert [event.status for event in events] == ["started", "completed"], events[-1].message
                 assert events[-1].turn_id and events[-1].item_id
+                assert not sessions.connections
                 sessions = NativeSessions(runtime, Mock(), lambda: cwd, Mock(), Mock())
                 request = ThreadDeletionRequest("test", ThreadDeletionTarget(cid, sid))
                 assert await sessions.delete(request) == await sessions.recover(request)
@@ -1069,3 +1131,80 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
         finally:
             model.shutdown()
             thread.join()
+
+
+async def _verify_connection_lifecycle(runtime, sessions, history, preferences, cwd, cid, sid):
+    kernel = NativeKernel(runtime, history, sessions=sessions)
+
+    async def execute(key, policy):
+        context = SimpleNamespace(
+            cwd=cwd, cid=cid, sid=sid, session_state=None, turn_id=key,
+            permissions=SimpleNamespace(sandbox_mode="read-only", approval_policy=policy),
+        )
+        host = HostCallbacks(context, {}, preferences, None)
+        sink = NativeOutput(
+            SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
+            {}, {}, AsyncMock(), set(), host=host,
+        )
+        execution = SimpleNamespace(
+            context=context, message=key, system_message="", additional_context=(), input_payload={},
+        )
+        result = await kernel._execute(execution, host, sink)
+        assert result.ok, result.error
+        connection = sessions.connections[cid, sid]
+        assert connection.host is None
+        return connection
+
+    first = await execute("reuse-1", "never")
+    second = await execute("reuse-2", "never")
+    assert first is second
+    changed = await execute("changed", "on-request")
+    assert changed is not second and changed.tid == second.tid
+    await changed.client.close()
+    recovered = await execute("recovered", "on-request")
+    assert recovered is not changed and recovered.tid == changed.tid
+
+
+@pytest.mark.anyio
+async def test_replacing_connection_reserves_session_until_shutdown(tmp_path):
+    pytest.importorskip("agent_runtime")
+    runtime = NativeRuntime(tmp_path / "runtime", tmp_path)
+    sessions = NativeSessions(runtime, Mock(), str, Mock(), str)
+    ctx = SimpleNamespace(cwd=str(tmp_path), cid="cid", sid="sid")
+    scope = (ctx.cid, ctx.sid)
+    old = NativeConnection(Mock(), {})
+    sessions.connections[scope] = old
+
+    def borrow():
+        host = HostCallbacks(ctx, {}, {}, None)
+        return connect_thread(runtime, sessions, host, Mock(), {}, {}, sessions.history, review=False)
+
+    async def on_close():
+        assert sessions.connections[scope] is not old
+        with pytest.raises(RuntimeError, match="活动轮次"):
+            async with borrow():
+                pytest.fail("shared a connection during shutdown")
+        await sessions.close_session(*scope)
+
+    old.resources.push_async_callback(on_close)
+    with patch.object(NativeConnection, "open", new_callable=AsyncMock) as start:
+        with pytest.raises(RuntimeError, match="会话已关闭"):
+            async with borrow():
+                pytest.fail("reopened a closed session")
+        start.assert_not_awaited()
+    assert not sessions.connections
+
+
+@pytest.mark.anyio
+async def test_idle_and_late_callbacks_never_reach_the_next_turn():
+    host = SimpleNamespace(active_turn=("thread", "new"), answer=AsyncMock(return_value={"decision": "accept"}))
+    connection = NativeConnection(Mock(), {})
+    params = {"threadId": "thread", "turnId": "old"}
+    with pytest.raises(RuntimeError):
+        await connection.answer("item/commandExecution/requestApproval", params)
+    connection.host = host
+    with pytest.raises(RuntimeError):
+        await connection.answer("item/commandExecution/requestApproval", params)
+    host.answer.assert_not_awaited()
+    params["turnId"] = "new"
+    assert await connection.answer("item/commandExecution/requestApproval", params) == {"decision": "accept"}

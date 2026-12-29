@@ -33,6 +33,7 @@ from agent.adapters.protocol.native_extensions import (
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
+    connect_thread,
 )
 from agent.adapters.protocol.turn_setup import (
     prepare_stream_turn,
@@ -65,12 +66,12 @@ from agent.application.views.builders.tools import (
     build_native_tool_result_view,
     build_tool_start_view,
 )
+from agent.application.views.progress import ProgressView
 from agent.application.views.hooks import (
     HookOutputView,
     HookRunView,
 )
 from agent.application.views.plan import PlanUpdateView
-from agent.domain.transcripts import TranscriptReplay
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports import (
     EffectJournalFactory,
@@ -146,6 +147,23 @@ class NativeOutput:
     review_summary: tuple[str, str] | None = None
     source_thread: tuple[str, AsyncAgentRuntimeClient] | None = None
     hook_runs: dict[str, bool] = field(default_factory=dict)
+
+    progress: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict)
+
+    async def project_progress(self, item_id: str, name: str, delta: str) -> None:
+        """限频展示最近的可打印片段，完整结果只由条目终态写入转录。"""
+        if item_id in self.tool_results:
+            return
+        text = "".join(c for c in delta[-512:] if c.isprintable() or c in "\n\t").strip()
+        if not text:
+            return
+        key = (item_id, name)
+        now = asyncio.get_running_loop().time()
+        previous = self.progress.get(key)
+        if previous and (now - previous[0] < 0.25 or previous[1] == text):
+            return
+        self.progress[key] = (now, text)
+        await self.output.presentation.emit(ProgressView(text, "tool", name, item_id))
 
     async def project_hook(self, run: HookRunSummary, *, completed: bool) -> None:
         """按内核运行标识合并 Hook 通知，只投影用户可见信息。"""
@@ -247,7 +265,7 @@ class NativeOutput:
             data = {"agents": {item.agent_thread_id: state}}
             text = f"{item.agent_path} · {agent_status}"
             if completed and agent_status == "completed" and item.id not in self.tool_results:
-                reply = await verified_child_reply(self.source_thread, item.agent_thread_id, item.completed_at_ms)
+                reply = await verified_child_reply(self.source_thread, item.agent_thread_id, item.agent_turn_id)
                 if reply:
                     state["message"] = reply
                     text += f"\n{reply}"
@@ -388,19 +406,40 @@ class NativeOutput:
         from agent_runtime.generated.v2_all import (
             AgentMessageDeltaNotification,
             AgentMessageThreadItem,
+            CommandExecutionOutputDeltaNotification,
+            FileChangeOutputDeltaNotification,
             FileChangeThreadItem,
             HookCompletedNotification,
             HookStartedNotification,
             ItemCompletedNotification,
             ItemStartedNotification,
+            McpToolCallProgressNotification,
+            PlanDeltaNotification,
             ThreadTokenUsageUpdatedNotification,
+            TurnDiffUpdatedNotification,
             TurnCompletedNotification,
             TurnPlanUpdatedNotification,
         )
 
         while True:
             event = (await client.next_turn_notification(turn_id)).payload
-            if isinstance(event, AgentMessageDeltaNotification):
+            if isinstance(event, (
+                CommandExecutionOutputDeltaNotification, FileChangeOutputDeltaNotification,
+                McpToolCallProgressNotification, PlanDeltaNotification, TurnDiffUpdatedNotification,
+            )):
+                if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
+                    continue
+                if isinstance(event, McpToolCallProgressNotification):
+                    await self.project_progress(event.item_id, "mcp", event.message)
+                elif isinstance(event, TurnDiffUpdatedNotification):
+                    await self.project_progress(f"diff-{turn_id}", "diff", event.diff)
+                elif isinstance(event, CommandExecutionOutputDeltaNotification):
+                    await self.project_progress(event.item_id, "exec_command", event.delta)
+                elif isinstance(event, FileChangeOutputDeltaNotification):
+                    await self.project_progress(event.item_id, "file_change", event.delta)
+                else:
+                    await self.project_progress(event.item_id, "plan", event.delta)
+            elif isinstance(event, AgentMessageDeltaNotification):
                 await self.buffer(event.item_id)
                 await self.output.content.emit(AssistantTextDelta(event.delta, self.identity, item_id=event.item_id))
             elif isinstance(event, (ItemStartedNotification, ItemCompletedNotification)):
@@ -488,7 +527,7 @@ class NativeKernel:
                     if session is None or self.tool_execution is None or self.effect_journal is None:
                         raise RuntimeError("缺少本轮宿主工具执行端口")
                     callbacks.runner = ClientToolCallRunner(
-                        session=session, output_control=output.control, presentation=output.presentation,
+                        session=session, presentation=output.presentation,
                         tools=host_catalog(tools, exported), pref_config=preferences,
                         tool_execution=self.tool_execution,
                         activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),
@@ -533,61 +572,45 @@ class NativeKernel:
     async def _execute(
         self, execution: TurnExecution, host: HostCallbacks, sink: NativeOutput,
     ) -> RunResult:
-        """启动隔离进程，握手后恢复或创建线程并刷新本轮权限与工具。"""
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
-            ReceiptStore,
-        )
+        """仅在执行边界一致时复用连接，提交开始后禁止自动重试。"""
+        from agent_runtime import AgentRuntimeError
 
         ctx = execution.context
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        binding = ThreadBinding(self.runtime.home, ctx.cwd, ctx.cid, ctx.sid)
-        with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as receipts:
-            config = self.runtime.configure(
-                ctx.cwd, host.preferences, receipts,
-                features=FeatureSettings() if self.review else self.features, agents=self.agents,
-            )
-            extensions = self.runtime.extensions(ctx.cwd, include_mcp=not self.review)
-            config = with_mcp_environment(config, extensions)
-            menu = self.runtime.mcp_menu() if self.runtime.mcp_menu else None
-            params: Payload = {
-                "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
-                "approvalPolicy": ctx.permissions.approval_policy,
-            }
-            instructions = "\n".join(filter(None, (execution.system_message, *execution.additional_context)))
-            if instructions:
-                params["developerInstructions"] = instructions
-            specs = list(host.tools.values())
-            tid = binding.resolve()
-            try:
-                async with AsyncAgentRuntimeClient(config, approval_handler=host.answer) as client:
-                    await client.initialize()
-                    params["config"] = {**extensions, **await self.runtime.skills_config(client, ctx.cwd)}
-                    if tid:
-                        await client.thread_resume(tid, params)
-                        await client.replace_tools(tid, specs)
-                    else:
-                        thread = await client.thread_start({**params, "dynamicTools": specs})
-                        tid = thread.thread.id
-                        messages = [
-                            {"role": str(entry.actor), "content": str(entry.payload["content"])}
-                            for entry in TranscriptReplay(self.history.read_transcript(ctx.sid)).build()
-                            if entry.event == "message.created" and entry.actor in ("user", "assistant")
-                            and entry.turn_id != ctx.turn_id and entry.payload.get("content")
-                        ]
-                        if messages:
-                            await client.import_history(tid, messages)
-                        binding.resolve(tid)
-                    await verify_hooks(client, tid, extensions)
+        config = self.runtime.configure(
+            ctx.cwd, host.preferences, None,
+            features=FeatureSettings() if self.review else self.features, agents=self.agents,
+        )
+        extensions = self.runtime.extensions(ctx.cwd, include_mcp=not self.review)
+        config = with_mcp_environment(config, extensions)
+        params: Payload = {
+            "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
+            "approvalPolicy": ctx.permissions.approval_policy,
+        }
+        instructions = "\n".join(filter(None, (execution.system_message, *execution.additional_context)))
+        if instructions:
+            params["developerInstructions"] = instructions
+        try:
+            async with connect_thread(
+                self.runtime, self.sessions, host, config, params, extensions, self.history, review=self.review,
+            ) as connection:
+                client, tid = connection.client, connection.tid
+                if not tid:
+                    raise RuntimeError("内核未确认线程")
+                await verify_hooks(client, tid, extensions)
+                try:
                     result = await self._submit(client, tid, execution, sink)
-                    if menu is not None and "mcp_servers" in extensions:
-                        await project_servers(client, tid, menu)
-                    return result
-            except (AgentRuntimeError, OSError, TimeoutError) as exc:
-                if tid and receipts.turn(tid, ctx.turn_id):
-                    return RunResult(status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}")
-                return RunResult(status="failed", error=str(exc))
+                except (AgentRuntimeError, OSError, TimeoutError) as exc:
+                    if client.receipts.turn(tid, ctx.turn_id):
+                        return RunResult(status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}")
+                    raise
+                menu = self.runtime.mcp_menu() if self.runtime.mcp_menu else None
+                if menu is not None and "mcp_servers" in extensions:
+                    await project_servers(client, tid, menu)
+                connection.reusable = result.status == "completed"
+                return result
+        except (AgentRuntimeError, OSError, TimeoutError) as exc:
+            return RunResult(status="failed", error=str(exc))
 
     async def _submit(
         self, client: AsyncAgentRuntimeClient, tid: str,
@@ -679,6 +702,7 @@ class NativeCompaction:
 
     runtime: NativeRuntime
     cwd: str
+    sessions: NativeSessions | None = None
 
     async def stream(self, *, cid: str, sid: str, pref_config: Payload) -> typing.AsyncIterator[CompactEvent]:
         """只压缩已绑定的线程，以本次新增的压缩记录确认终态。"""
@@ -701,6 +725,8 @@ class NativeCompaction:
             ThreadStatusChangedNotification,
         )
 
+        if self.sessions is not None:
+            await self.sessions.close_session(cid, sid)
         yield CompactEvent("started", cid=cid, sid=sid)
         attempted = False
         history = None

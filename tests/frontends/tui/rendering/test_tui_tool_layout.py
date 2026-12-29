@@ -46,7 +46,7 @@ from agent.ports import (
     TerminalWaitStarted,
     TerminalWaitCompleted,
 )
-from agent.application.views.builders.approval import build_approval_view
+from tests.fixtures.approval import build_approval_view
 from agent.application.views import (
     NativeToolResultView,
     PatchView,

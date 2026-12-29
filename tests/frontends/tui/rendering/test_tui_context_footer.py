@@ -344,6 +344,15 @@ def test_default_footer_retains_visual_order_when_every_field_fits() -> None:
     )
 
 
+def test_workspace_clipping_preserves_the_directory_name() -> None:
+    parts = footer_fragments(
+        mode=FooterMode.DEFAULT, width=52, model_label="model", mailbox_label="",
+        permissions_label="full access", raw_output_label="", workspace_label="/long" * 30 + "/工程目录",
+    )
+    assert fragments_text(parts).endswith("/工程目录")
+    assert "…" in fragments_text(parts)
+
+
 def test_default_footer_prioritizes_permission_and_mode_over_long_labels() -> None:
     kwargs = dict(
         mode=FooterMode.DEFAULT, model_label="long-model-" * 8,
@@ -392,5 +401,5 @@ def test_long_model_or_workspace_has_explicit_omission() -> None:
         mode=FooterMode.DEFAULT, width=24, model_label="m",
         workspace_label="项目" * 30,
     ))
-    assert workspace.startswith(const.APP_DESC + " · m · ")
-    assert workspace.endswith("…")
+    assert workspace.startswith(const.APP_DESC + " · m · …")
+    assert workspace.endswith("项目")

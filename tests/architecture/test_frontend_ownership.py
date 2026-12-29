@@ -598,17 +598,10 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
 
     assert not (PROJECT_ROOT / "agent" / "application" / "turns" / "presentation.py").exists()
 
-    local_policy_path = (
-        PROJECT_ROOT
-        / "agent"
-        / "application"
-        / "approvals"
-        / "local_policy.py"
-    )
-    local_policy_source = local_policy_path.read_text(encoding="utf-8-sig")
-    assert "protocol." not in local_policy_source
-    assert "infrastructure" not in local_policy_source
-    assert "typing.cast" not in local_policy_source
+    assert not (PROJECT_ROOT / "agent/application/approvals/local_policy.py").exists()
+    event_source = (PROJECT_ROOT / "protocol/schema/stream_events.py").read_text(encoding="utf-8-sig")
+    assert "parse_stream_event" not in event_source
+    assert "parse_compact_event" not in event_source
 
     transcript_path = (
         PROJECT_ROOT / "agent" / "application" / "turns" / "transcript.py"

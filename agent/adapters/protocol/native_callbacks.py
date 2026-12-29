@@ -400,7 +400,7 @@ class HostCallbacks:
             turn=self.context, call_id=call, name=name, arguments=args,
             meta=meta_for_tool(self.runner.tools, name),
         )
-        outcome = await self.runner.execute(invocation, use_coding_trace=True, display=False)
+        outcome = await self.runner.execute(invocation)
         result_text = "\n".join((outcome.result.text, *outcome.additional_context))
         content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
         attachments = outcome.result.fields.get("attachments")

@@ -1,4 +1,4 @@
-from agent.application.views.builders.approval import build_approval_view
+from tests.fixtures.approval import build_approval_view
 from agent.ports.presentation import TextSpan
 from agent.ports.presentation import TextStyle
 from frontends.terminal.renderers.approval import render_approval_view

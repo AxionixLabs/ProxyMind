@@ -3,13 +3,12 @@ from unittest.mock import patch
 
 import pytest
 
-from agent.application.tools.execution import ToolExecutionResult
 from agent.application.views import (
     ApprovalView,
     ToolStartView,
 )
 from agent.application.views.builders.tools import build_generic_tool_result_view
-from agent.application.views.tool_execution import show_tool_result
+from agent.application.views.builders.tools import build_generic_tool_result_view
 from agent.domain.transcripts import (
     TranscriptEntry,
     TranscriptReplay,
@@ -52,8 +51,9 @@ async def test_empty_result_settles_same_call_with_actual_status(status):
         await _start(session, "one")
         assert "Calling remote_tool" in _text(runtime.document.active_block)
         assert runtime.screen.activity_block is None
-        result = ToolExecutionResult(status == "completed", {}, "", {}, None, 0, status)
-        await show_tool_result(session.presentation, "remote_tool", {"query": "one"}, result, call_id="one")
+        await session.presentation.emit(build_generic_tool_result_view(
+            "remote_tool", "", ok=status == "completed", status=status, arguments={"query": "one"}, call_id="one",
+        ))
         assert len(runtime.document.blocks) == 1
         assert runtime.document.active_block is None
         block = runtime.document.blocks[0]

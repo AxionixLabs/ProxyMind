@@ -1,19 +1,18 @@
 # -*- coding: utf-8 -*-
 
 import pytest
-from mcp import types as mcp_types
 
 from agent.domain.mcp_elicitation import (
     ElicitationResponse,
     McpInvocation,
 )
-from infrastructure.mcp.elicitation_schema import elicitation_request
+from agent.application.mcp.elicitation import elicitation_form
 
 
 def request(properties, **schema):
-    return elicitation_request(mcp_types.ElicitRequestFormParams(message="Ordinary information", requestedSchema={
+    return elicitation_form({
         "type": "object", "properties": properties, **schema,
-    }), request_id="request", server="server", invocation=McpInvocation("session", "turn", "call", "root"))
+    }, message="Ordinary information", request_id="request", server="server", invocation=McpInvocation("session", "turn", "call", "root"))
 
 
 def test_typed_form_validates_defaults_all_primitives_and_enum_arrays():
@@ -54,20 +53,6 @@ def test_unsupported_or_invalid_schema_fails_without_echoing_values(field):
 def test_sensitive_fields_are_not_presented(name):
     with pytest.raises(ValueError, match="Sensitive"):
         request({name: {"type": "string", "default": "do-not-expose-this"}})
-
-
-@pytest.mark.parametrize("url", ["file:///secret", "javascript:alert(1)", "https://user:secret@example.com/", "http://remote.test/", "https://example.test\\evil", "https://example.test/\x1b"])
-def test_unsafe_urls_are_rejected(url):
-    with pytest.raises(ValueError):
-        elicitation_request(mcp_types.ElicitRequestURLParams(mode="url", message="Continue", url=url, elicitationId="opaque"),
-            request_id="request", server="server", invocation=McpInvocation("s", "t", "c", "a"))
-
-
-def test_url_preserves_exact_target_and_displays_ascii_host():
-    form = elicitation_request(mcp_types.ElicitRequestURLParams(mode="url", message="Continue", url="https://例子.test/path?opaque=1", elicitationId="opaque"),
-        request_id="request", server="server", invocation=McpInvocation("s", "t", "c", "a"))
-    assert form.url_host == "xn--fsqu00a.test" and form.url.endswith("?opaque=1")
-    form.validate_response(ElicitationResponse("accept"))
 
 
 @pytest.mark.parametrize("format,valid,invalid", [

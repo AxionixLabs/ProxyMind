@@ -4,23 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from agent.adapters.protocol.context_usage import context_usage_record
 from agent.application.turns.context_usage import ContextUsageProjection
 from agent.application.views.context_usage import context_remaining_percent
-from protocol.schema.stream_events import (
-    ContextUsageUpdatedEvent,
-    parse_stream_event,
-)
-
-
-@pytest.fixture
-def record(fixtures_root: Path):
-    fixture = json.loads((
-        fixtures_root / "protocol/context_usage.json"
-    ).read_text(encoding="utf-8"))
-    event = parse_stream_event(fixture["event"])
-    assert isinstance(event, ContextUsageUpdatedEvent)
-    return context_usage_record(event)
+from tests.agent.usage_fixture import record
 
 
 def test_percentage_uses_independent_contract_examples(record, fixtures_root: Path) -> None:

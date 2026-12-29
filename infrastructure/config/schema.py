@@ -310,8 +310,6 @@ BOOL_CONFIG_PATHS = frozenset({
 INTEGER_CONFIG_PATHS = frozenset({
     ("agents", "max_concurrent_threads_per_session"),
     ("agents", "max_depth"),
-    ("agents", "default_fork_turns"),
-    ("agents", "max_fork_context_chars"),
 })
 
 STRING_LIST_CONFIG_PATHS = frozenset({
@@ -542,7 +540,6 @@ MCP_FIELDS = frozenset({
     *MCP_NUMBER_FIELDS,
     "tools",
     "oauth",
-    "optional_startup_wait_sec",
 })
 MCP_APPROVAL_MODES = frozenset({
     "auto",
@@ -1074,11 +1071,6 @@ def _validate_mcp_field(
 ) -> None:
     """校验一个 MCP 服务字段。"""
     dotted = f"mcp_servers.{name}.{field}"
-
-    if field == "optional_startup_wait_sec":
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-            raise ConfigValidationError(f"{dotted} must be a non-negative number")
-        return None
 
     if field == "oauth":
         try:

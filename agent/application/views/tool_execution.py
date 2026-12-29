@@ -5,97 +5,7 @@ import typing
 
 from agent.application.views import ProgressSource
 from agent.application.views.builders.progress import build_progress_view
-from agent.application.views.builders.tools import (
-    build_generic_tool_result_view,
-    build_native_tool_result_view,
-    build_tool_start_view,
-)
 from agent.application.views.contracts import PresentationSink
-from agent.application.views.tools import ToolResultStatus
-from agent.domain.tool_policy import is_approval_only_tool
-
-
-class ToolDisplayResult(typing.Protocol):
-    """描述工具结果展示所需的最小只读投影。"""
-
-    ok: bool
-    text: str
-    data: typing.Any
-    cost_ms: int
-    status: ToolResultStatus
-
-
-async def show_tool_start(
-    presentation: PresentationSink,
-    name: str,
-    arguments: dict[str, typing.Any],
-    *,
-    call_id: str = "",
-    patch_preview: dict[str, typing.Any] | None = None,
-) -> None:
-    """发送普通工具开始执行的结构化展示数据。"""
-    if is_approval_only_tool(name):
-        return None
-    if name == "write_stdin":
-        return None
-    if name == "apply_patch" and not isinstance(patch_preview, dict):
-        return None
-
-    try:
-        view = build_tool_start_view(
-            name,
-            arguments,
-            patch_preview=patch_preview,
-            call_id=call_id,
-        )
-    except (KeyError, TypeError, ValueError):
-        if name == "apply_patch" and isinstance(patch_preview, dict):
-            return None
-        raise
-    await presentation.emit(view)
-
-
-async def show_tool_result(
-    presentation: PresentationSink,
-    name: str,
-    arguments: dict[str, typing.Any],
-    tool_run: ToolDisplayResult,
-    *,
-    ok: bool | None = None,
-    text: str | None = None,
-    use_coding_trace: bool = False,
-    call_id: str = "",
-) -> None:
-    """发送工具结果的结构化展示数据。"""
-    if is_approval_only_tool(name):
-        return None
-    display_ok = tool_run.ok if ok is None else ok
-    display_text = tool_run.text if text is None else str(text or "")
-
-    if use_coding_trace:
-        await presentation.emit(
-            build_native_tool_result_view(
-                name,
-                arguments,
-                ok=display_ok,
-                data=tool_run.data,
-                cost_ms=tool_run.cost_ms,
-                call_id=call_id,
-                text=display_text,
-            )
-        )
-        return None
-
-    await presentation.emit(
-        build_generic_tool_result_view(
-            name,
-            display_text,
-            ok=display_ok,
-            call_id=call_id,
-            arguments=arguments,
-            status=tool_run.status,
-        )
-    )
 
 
 async def show_tool_progress(
@@ -113,28 +23,6 @@ async def show_tool_progress(
     )
     if view is not None:
         await presentation.emit(view)
-
-
-class ToolEnhancementPresenter:
-    """把工具结果增强进度适配到状态和展示端口。"""
-
-    def __init__(
-        self,
-        presentation: PresentationSink,
-        *,
-        tool_name: str,
-    ) -> None:
-        self.presentation = presentation
-        self.tool_name = tool_name
-
-    async def display(self, text: str) -> None:
-        """展示增强过程产生的文本。"""
-        await show_tool_progress(
-            self.presentation,
-            text,
-            source="enhancement",
-            tool_name=self.tool_name,
-        )
 
 
 if __name__ == '__main__':

@@ -17,6 +17,7 @@ class ProgressView:
     text: str
     source: ProgressSource
     tool_name: str
+    item_id: str = ""
 
 
 if __name__ == '__main__':

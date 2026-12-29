@@ -139,7 +139,6 @@ class BoundRootTurnRunner:
             session_factory=controller.frontend.session_factory,
             transcript_factory=controller.conversation.transcript_factory,
             cleanup=controller.conversation,
-            patch_preview=controller.workspace_runtime.coding.preview_patch,
             session_context=controller,
             session_state=controller.conversation,
             **kwargs,
@@ -176,7 +175,7 @@ def bind_conversation_compactor(host: object) -> ConversationCompactor:
     return functools.partial(
         compact_conversation,
         host.conversation,
-        NativeCompaction(host.local_sessions.runtime, host.conversation.workspace_root),
+        NativeCompaction(host.local_sessions.runtime, host.conversation.workspace_root, host.local_sessions),
     )
 
 

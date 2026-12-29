@@ -21,7 +21,6 @@ from agent.application.tools.context import (
 from agent.application.tools.execution import (
     ClientToolResultEnvelope,
     ToolExecutionAdapter,
-    ToolExecutionResult,
     build_client_tool_result,
 )
 from agent.application.turns.context import (
@@ -29,14 +28,6 @@ from agent.application.turns.context import (
     TurnContext
 )
 from agent.application.views.contracts import PresentationSink
-from agent.application.views.tool_display import (
-    is_two_stage_tool,
-    uses_native_tool_view,
-)
-from agent.application.views.tool_execution import (
-    show_tool_result,
-    show_tool_start,
-)
 from agent.ports import (
     EffectJournal,
     LocalEffectReconciliationRequired,
@@ -46,9 +37,6 @@ from agent.ports import (
     McpSessionPort,
     NestedToolOutput,
     ProtocolCommandError,
-)
-from agent.ports import (
-    OutputControlPort,
 )
 
 
@@ -157,31 +145,27 @@ def _client_result_envelope(
 
 
 class ClientToolCallRunner:
-    """执行单个客户端工具调用并生成本地展示。"""
+    """执行已授权的宿主工具调用并记录副作用。"""
 
     def __init__(
         self,
         *,
         session: McpSessionPort,
-        output_control: OutputControlPort,
         presentation: PresentationSink,
         tools: list[dict[str, typing.Any]],
         pref_config: dict[str, typing.Any],
         tool_execution: ToolExecutionAdapter,
         activity: ToolInteractionActivityPort,
         effect_journal: EffectJournal,
-        patch_preview: typing.Callable[..., dict[str, typing.Any]] | None = None,
         interrupt_turn: typing.Callable[[str], typing.Awaitable[bool]] | None = None,
     ) -> None:
         """绑定工具生命周期端口和持久效果依赖。"""
         self.session = session
-        self.output_control = output_control
         self.presentation = presentation
         self.tools = tools
         self.pref_config = pref_config
         self.tool_execution = tool_execution
         self.activity = activity
-        self.patch_preview = patch_preview
         self.effect_journal = effect_journal
         self.interrupt_turn = interrupt_turn
 
@@ -258,60 +242,9 @@ class ClientToolCallRunner:
             fields=fields,
         ))
 
-    def _preview_patch(
-        self,
-        invocation: ToolInvocation
-    ) -> dict[str, typing.Any] | None:
-        """在补丁执行前请求只读预览，失败时不影响真实调用。"""
-        if self.patch_preview is None:
-            return None
-        if invocation.turn.permissions.sandbox_mode == "read-only":
-            return None
-
-        arguments = invocation.arguments
-        patch = str(arguments.get("patch") or "")
-
-        expected_sha256 = arguments.get("expected_sha256")
-        if not isinstance(expected_sha256, dict):
-            expected_sha256 = None
-
-        try:
-            raw = self.patch_preview(
-                patch=patch,
-                expected_sha256=expected_sha256,
-                force=bool(arguments.get("force", False)),
-            )
-        except (OSError, TypeError, ValueError, UnicodeError, KeyError):
-            return None
-
-        if not isinstance(raw, dict) or not bool(raw.get("ok")):
-            return None
-        data = raw.get("data")
-        if not isinstance(data, dict):
-            return None
-        files = data.get("files")
-        delta = data.get("delta")
-        changes = delta.get("changes") if isinstance(delta, dict) else None
-        if (
-            not isinstance(files, list)
-            or not isinstance(delta, dict)
-            or not isinstance(changes, list)
-            or any(not isinstance(item, dict) for item in files)
-            or any(not isinstance(item, dict) for item in changes)
-            or any(
-            not isinstance(item.get("hunks"), list)
-            for item in changes
-        )
-        ):
-            return None
-        return dict(data)
-
     async def _execute_allowed_call(
         self,
         invocation: ToolInvocation,
-        *,
-        use_coding_trace: bool,
-        display: bool,
     ) -> ClientToolCallResult:
         """执行已通过前置检查的客户端工具调用。"""
         name = invocation.name
@@ -349,30 +282,6 @@ class ClientToolCallRunner:
             )
 
         try:
-            patch_preview = (
-                self._preview_patch(invocation)
-                if name == "apply_patch"
-                else None
-            )
-            if display:
-                self.output_control.record_tool_arguments(
-                    name,
-                    arguments,
-                    call_id=call_id,
-                )
-                if is_two_stage_tool(name):
-                    start_kwargs: dict[str, typing.Any] = {
-                        "call_id": call_id,
-                    }
-                    if name == "apply_patch":
-                        start_kwargs["patch_preview"] = patch_preview
-                    await show_tool_start(
-                        self.presentation,
-                        name,
-                        arguments,
-                        **start_kwargs,
-                    )
-
             session_id = arguments.get("session_id")
             terminal_session_id = (
                 session_id
@@ -417,28 +326,6 @@ class ClientToolCallRunner:
                 text=text,
                 attachments=[],
                 data={"error": text},
-            )
-
-
-            tool_run = ToolExecutionResult(
-                ok=False,
-                fields=fields,
-                text=text,
-                data=fields["data"],
-                cost_ms=cost_ms,
-                status="failed",
-            )
-
-        if display:
-            await show_tool_result(
-                self.presentation,
-                name,
-                arguments,
-                tool_run,
-                ok=ok,
-                text=text,
-                use_coding_trace=use_coding_trace,
-                call_id=call_id,
             )
 
         envelope = _client_result_envelope(
@@ -486,8 +373,6 @@ class ClientToolCallRunner:
                     arguments=arguments,
                     meta=item_meta(tool),
                 ),
-                use_coding_trace=uses_native_tool_view(tool_name),
-                display=False,
             )
         finally:
             await self.activity.tool_completed(
@@ -503,9 +388,6 @@ class ClientToolCallRunner:
     async def execute(
         self,
         invocation: ToolInvocation,
-        *,
-        use_coding_trace: bool,
-        display: bool = True,
     ) -> ClientToolCallOutcome:
         """仅处理宿主动态工具，由内核管理前后置事件。"""
         if invocation.meta and invocation.meta.get("external") is True:
@@ -542,9 +424,7 @@ class ClientToolCallRunner:
                 raise LocalEffectReconciliationRequired(effect.effect_id)
 
         try:
-            result = await self._execute_allowed_call(
-                invocation, use_coding_trace=use_coding_trace, display=display,
-            )
+            result = await self._execute_allowed_call(invocation)
         except BaseException as error:
             if effect is not None:
                 try:

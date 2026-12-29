@@ -625,9 +625,7 @@ def test_external_mcp_infrastructure_has_responsibility_modules() -> None:
     } == {
         "__init__.py",
         "composite_session.py",
-        "elicitation_schema.py",
         "errors.py",
-        "external_status.py",
         "local_session.py",
         "local_tool_factory.py",
         "local_tool_registry.py",

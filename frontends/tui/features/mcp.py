@@ -32,7 +32,7 @@ from frontends.terminal.semantic_styles import (
 )
 from frontends.terminal.text import sanitize_terminal_line
 from frontends.terminal.text_layout import layout_styled_line
-from infrastructure.mcp.external_status import external_status_detail_from_exception
+from infrastructure.mcp.errors import summarize_exception
 from ..core.models import (
     CLOSE_MENU_FOOTER_HINT,
     FragmentBlock,
@@ -171,7 +171,7 @@ def render_mcp_action_failure(
         summary=f"External MCP · {_scope_label(request)} · {request.action} {'busy' if busy else 'failed'}",
         level="warning" if busy else "failed",
         done=True,
-        details=(McpStatusDetail(external_status_detail_from_exception(error), "warning" if busy else "failed"),),
+        details=(McpStatusDetail(summarize_exception(error), "warning" if busy else "failed"),),
     ))
 
 
@@ -179,7 +179,7 @@ def render_mcp_unavailable(host: "TuiApplicationHost", error: RuntimeError) -> N
     """实例不可用时提交本地错误，不打开菜单或创建控制请求。"""
     _present_external_mcp_result(host, McpStatusView(
         summary="External MCP unavailable", level="failed", done=True,
-        details=(McpStatusDetail(external_status_detail_from_exception(error), "failed"),),
+        details=(McpStatusDetail(summarize_exception(error), "failed"),),
     ))
 
 

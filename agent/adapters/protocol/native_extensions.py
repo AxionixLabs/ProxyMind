@@ -103,7 +103,7 @@ def mcp_config(raw: ThawedJsonValue, selections: dict[str, bool]) -> Payload:
     for name, value in raw.items():
         if not isinstance(value, dict):
             raise ValueError(f"无效 MCP 配置 {name}")
-        server = {k: v for k, v in value.items() if k not in {"optional_startup_wait_sec", "oauth"}}
+        server = {k: v for k, v in value.items() if k != "oauth"}
         if name in selections:
             server["enabled"] = selections[name]
         options = value.get("oauth")

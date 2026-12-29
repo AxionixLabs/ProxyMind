@@ -10,18 +10,7 @@ from protocol.schema.review import (
     parse_review_output,
     parse_review_target,
 )
-from protocol.schema.stream_events import (
-    ReviewCancelledEvent,
-    ReviewCompletedEvent,
-    ReviewFailedEvent,
-    ReviewReconciliationRequiredEvent,
-    ReviewStartedEvent,
-    parse_stream_event,
-)
 
-CID = "cid_demo_12345678"
-SID = "sid_demo_x_abcdef"
-TURN_ID = "turn_review_01"
 FULL_SHA = "a" * 40
 
 
@@ -41,32 +30,6 @@ def _output() -> dict:
         "overall_correctness": "incorrect",
         "overall_explanation": "One lifecycle issue remains.",
         "overall_confidence_score": 0.9,
-    }
-
-
-def _event(event_type: str, **fields) -> dict:
-    """构造带 Canonical Item 投影的 Review 事件。"""
-    status = {
-        "review.started": "in_progress",
-        "review.completed": "completed",
-        "review.failed": "failed",
-        "review.cancelled": "cancelled",
-        "review.reconciliation_required": "reconciliation_required",
-    }[event_type]
-    return {
-        "type": event_type,
-        "proto": "runtime.v1",
-        "cid": CID,
-        "sid": SID,
-        "turn_id": TURN_ID,
-        "event_seq": 2,
-        "presentation_epoch": 1,
-        "item_id": f"{TURN_ID}:review",
-        "item_kind": "review",
-        "item_status": status,
-        "review_item_id": f"{TURN_ID}:review",
-        "status": status,
-        **fields,
     }
 
 
@@ -145,52 +108,3 @@ def test_review_output_is_strictly_typed_and_normalized() -> None:
     invalid["findings"][0]["priority"] = True
     with pytest.raises(TypeError, match="priority"):
         parse_review_output(invalid)
-
-
-def test_review_events_are_strictly_typed() -> None:
-    started = parse_stream_event(_event(
-        "review.started",
-        target={"type": "uncommitted_changes"},
-        workspace_revision="sha256:" + "a" * 64,
-        prompt_version="review/1",
-    ))
-    completed = parse_stream_event(_event("review.completed", output=_output()))
-    failed = parse_stream_event(_event("review.failed", error="provider failed"))
-    cancelled = parse_stream_event(_event("review.cancelled", reason="interrupted"))
-    reconciliation = parse_stream_event(_event(
-        "review.reconciliation_required",
-        effect_id="effect_review_01",
-        error="effect result is unknown",
-    ))
-
-    assert isinstance(started, ReviewStartedEvent)
-    assert isinstance(completed, ReviewCompletedEvent)
-    assert completed.output.findings[0].priority == 1
-    assert isinstance(failed, ReviewFailedEvent)
-    assert failed.output_preview == ""
-    assert isinstance(cancelled, ReviewCancelledEvent)
-    assert isinstance(reconciliation, ReviewReconciliationRequiredEvent)
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    (
-        {"item_id": "another-review"},
-        {"status": "completed"},
-        {"prompt_version": "review/2"},
-        {"legacy": True},
-    ),
-)
-def test_review_started_rejects_identity_status_version_and_unknown_fields(
-    mutation: dict,
-) -> None:
-    payload = _event(
-        "review.started",
-        target={"type": "uncommitted_changes"},
-        workspace_revision="sha256:" + "a" * 64,
-        prompt_version="review/1",
-    )
-    payload.update(mutation)
-
-    with pytest.raises(ValueError):
-        parse_stream_event(payload)

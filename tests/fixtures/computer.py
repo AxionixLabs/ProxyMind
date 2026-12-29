@@ -50,7 +50,7 @@ class ComputerHarness:
         return await self.runner.execute(ToolInvocation(
             turn=self.turn, name="js_repl", call_id=call_id,
             arguments={"code": code, "timeout_ms": 10000},
-        ), use_coding_trace=True)
+        ))
 
 
 @asynccontextmanager
@@ -72,7 +72,7 @@ async def computer_harness(
     session = CompositeToolSession(client_registry=registry)
     turn = TurnContext.create(agent=AgentContext.root("sid_computer"), cid="cid_computer", sid="sid_computer",
         source="test", pref_config={}, cwd=str(directory), permissions=preset_permissions("auto"), turn_id="turn_computer")
-    runner = ClientToolCallRunner(session=session, output_control=Mock(), presentation=Mock(emit=AsyncMock()),
+    runner = ClientToolCallRunner(session=session, presentation=Mock(emit=AsyncMock()),
         tools=[{"name": name, "meta": {"client_builtin": True}} for name in
                ("js_repl", "computer") if name != "computer" or enabled],
         pref_config={}, tool_execution=McpToolExecutionAdapter(),

@@ -10,12 +10,11 @@ from unittest.mock import (
 
 import pytest
 
-from agent.adapters.protocol.context_usage import context_usage_record
 from agent.application.turns.compact_result import CompactEvent
 from agent.harness.execution import compaction as compact_mode
 from frontends.tui.features import conversation
 from agent.domain.policies import preset_permissions
-from protocol.schema.stream_events import parse_stream_event
+from tests.agent.usage_fixture import usage_record
 
 
 def _compact_event(status="completed", *, before_items=None, after_items=None, latency_ms=None):
@@ -196,7 +195,7 @@ async def test_compact_success_is_committed_to_tui(monkeypatch) -> None:
     closed = []
     async def completed_stream(self, **_kwargs):
         try:
-            yield context_usage_record(parse_stream_event({
+            yield usage_record({
                 "type": "context.usage.updated", "proto": "runtime.v1",
                 "cid": "cid", "sid": "sid", "turn_id": "",
                 "event_seq": 11, "presentation_epoch": 1,
@@ -211,7 +210,7 @@ async def test_compact_success_is_committed_to_tui(monkeypatch) -> None:
                     },
                     "usage_source": "estimate", "model": "test-model", "route": "responses",
                 },
-            }))
+            })
             yield _compact_event(before_items=18, after_items=6, latency_ms=86420)
         finally:
             closed.append(True)

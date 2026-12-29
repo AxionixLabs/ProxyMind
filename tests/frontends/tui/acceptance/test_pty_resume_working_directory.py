@@ -1,12 +1,16 @@
 import json
 import os
 import sys
+import threading
 import time
 from dataclasses import (
     asdict,
     dataclass,
 )
-from tests.fixtures import public_identifiers as published
+from http.server import (
+    BaseHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
 from pathlib import Path
 
 import pytest
@@ -23,6 +27,7 @@ from protocol.schema.identifiers import (
     new_cid,
     new_sid,
 )
+from tests.fixtures import public_identifiers as published
 from tests.pty import (
     PtyKey,
     TerminalEnvironment,
@@ -137,15 +142,12 @@ def _verify_execution_directory(terminal: TerminalHarness, expected: Path, marke
     terminal.send_key(PtyKey.ENTER)
     deadline = time.monotonic() + 15
     target = expected / marker
-    mcp = expected / "mcp-cwd.txt"
-    # Shell 和 MCP 是独立进程，任一方先完成都不能证明另一方已发布工作目录。
-    while not all(path.is_file() and path.stat().st_size > 0 for path in (target, mcp)):
+    while not target.is_file() or not target.stat().st_size:
         if time.monotonic() >= deadline:
-            missing = [path.name for path in (target, mcp) if not path.is_file() or not path.stat().st_size]
-            raise AssertionError(f"Missing {missing} in {expected}: {terminal.diagnostics().screen.visible_text}")
+            raise AssertionError(f"Missing {marker} in {expected}: {terminal.diagnostics().screen.visible_text}")
         time.sleep(0.05)
     assert Path(target.read_text(encoding="utf-8")) == expected
-    assert Path(mcp.read_text(encoding="utf-8")) == expected
+    assert not (expected / "mcp-cwd.txt").exists()
     terminal.wait_for_screen_text(f"You ran {command}", timeout=15)
     terminal.wait_for_screen_text("resume-check-model medium", timeout=15)
 
@@ -184,6 +186,50 @@ def test_real_cli_four_directory_choices(resume_fixture, selection, use_history,
             assert DIRECTORY_TITLE not in terminal.session.output_text()
             _verify_execution_directory(terminal, expected, "restarted-cwd.txt")
             _quit(terminal)
+
+
+@pytest.mark.parametrize("use_history", [True, False])
+def test_resumed_kernel_starts_mcp_in_selected_directory(resume_fixture, use_history):
+    fixture = resume_fixture
+    expected = fixture.history if use_history else fixture.launch
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            item = {
+                "type": "message", "id": "msg", "role": "assistant",
+                "content": [{"type": "output_text", "text": "cwd-confirmed"}],
+            }
+            for event in (
+                {"type": "response.created", "response": {"id": "resp_cwd"}},
+                {"type": "response.output_item.done", "item": item},
+                {"type": "response.completed", "response": {"id": "resp_cwd"}},
+            ):
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        fixture.config.update_user({
+            ("model_providers", "marker", "base_url"): f"http://127.0.0.1:{model.server_port}/v1",
+            ("model_providers", "marker", "route"): "responses",
+        })
+        worker = threading.Thread(target=model.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with fixture.start("resume", fixture.history_sid) as terminal:
+                terminal.wait_for_screen_text(DIRECTORY_TITLE, timeout=20)
+                terminal.write_user_text("1" if use_history else "2")
+                terminal.wait_for_screen_text("HISTORY_resume-history", timeout=15)
+                terminal.write_user_text("check workspace")
+                terminal.send_key(PtyKey.ENTER)
+                terminal.wait_for_screen_text("cwd-confirmed", timeout=25)
+                assert Path((expected / "mcp-cwd.txt").read_text(encoding="utf-8")) == expected
+                _quit(terminal)
+        finally:
+            model.shutdown()
+            worker.join()
 
 
 def test_real_cli_remembered_strategy_restart_and_explicit_directory(resume_fixture):

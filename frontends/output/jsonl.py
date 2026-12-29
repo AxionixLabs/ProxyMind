@@ -595,7 +595,14 @@ class JsonPresentationSink(PresentationSink):
             return None
 
         if isinstance(view, ProgressView):
-            self._message_completed(view.text)
+            if view.item_id:
+                self.state.emit({
+                    "type": "item.updated",
+                    "item": {"id": self.state.item_id(view.item_id), "type": "progress",
+                             "name": view.tool_name, "text": view.text},
+                })
+            else:
+                self._message_completed(view.text)
             return None
 
         if isinstance(view, ApprovalView):

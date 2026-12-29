@@ -11,7 +11,7 @@ from agent.application.approvals.presentation import (
     ensure_approval_presentation,
 )
 from agent.application.approvals.factory import build_approval_request
-from agent.application.views.builders.approval import build_approval_view
+from tests.fixtures.approval import build_approval_view
 from frontends.terminal.renderers.approval import render_approval_view
 from metadata import const
 

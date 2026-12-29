@@ -30,7 +30,6 @@ __all__ = (
     "ExecutionPolicyAmendment",
     "ExecutionPolicyFactory",
     "ExecutionPolicyRequirement",
-    "PatchPreviewPort",
     "WorkspaceChangePort",
     "WorkspaceCodingPort",
     "WorkspaceResources",
@@ -80,20 +79,6 @@ class WorkspaceCodingPort(
     typing.Protocol,
 ):
     """聚合一个工作区内共享生命周期的进程与补丁能力。"""
-
-
-class PatchPreviewPort(typing.Protocol):
-    """定义只读生成工作区补丁预览的端口。"""
-
-    def __call__(
-        self,
-        *,
-        patch: str,
-        expected_sha256: dict[str, str] | None = None,
-        force: bool = False,
-    ) -> dict[str, typing.Any]:
-        """返回补丁预览结果，不修改工作区。"""
-        ...
 
 
 @typing.runtime_checkable

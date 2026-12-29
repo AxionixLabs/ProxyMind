@@ -22,32 +22,44 @@ if typing.TYPE_CHECKING:
 async def verified_child_reply(
     source_thread: tuple[str, AsyncAgentRuntimeClient] | None,
     target: str,
-    completed_at_ms: int | None,
+    agent_turn_id: str | None,
 ) -> str:
-    """内核完成通知只携带线程身份，按父子关系核对末轮可展示的回复。"""
+    """核对直属子线程与完成事件指定的子轮次，只读取该轮次的回复。"""
     from agent_runtime import AgentRuntimeError
-    from agent_runtime.generated.v2_all import AgentMessageThreadItem
+    from agent_runtime.generated.v2_all import (
+        AgentMessageThreadItem,
+        MessagePhase,
+    )
 
-    if source_thread is None:
+    if source_thread is None or not agent_turn_id:
         return ""
     parent, client = source_thread
     if not target or parent == target:
         return ""
-    try:
-        async with asyncio.timeout(2):
-            thread = (await client.thread_read(target, include_turns=True)).thread
-    except (AgentRuntimeError, OSError, TimeoutError):
-        return ""
-    if thread.id != target or thread.parent_thread_id != parent or not thread.turns:
-        return ""
-    turn = thread.turns[-1]
-    if turn.status.value != "completed":
-        return ""
-    if completed_at_ms is not None and turn.completed_at is not None and turn.completed_at > completed_at_ms // 1000:
-        return ""
-    for item in reversed(turn.items):
-        if isinstance(item.root, AgentMessageThreadItem):
-            return item.root.text
+    for attempt in range(2):
+        try:
+            async with asyncio.timeout(1):
+                thread = (await client.thread_read(target, include_turns=True)).thread
+        except (AgentRuntimeError, OSError, TimeoutError):
+            if attempt:
+                return ""
+        else:
+            if thread.id != target or thread.parent_thread_id != parent:
+                return ""
+            matches = [turn for turn in thread.turns if turn.id == agent_turn_id]
+            if len(matches) > 1:
+                return ""
+            if matches:
+                turn = matches[0]
+                if turn.status.value != "completed":
+                    return ""
+                for item in reversed(turn.items):
+                    message = item.root
+                    if isinstance(message, AgentMessageThreadItem) and message.phase in (None, MessagePhase.final_answer):
+                        return message.text
+                return ""
+        if not attempt:
+            await asyncio.sleep(0.05)
     return ""
 
 

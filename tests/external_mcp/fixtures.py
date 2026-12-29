@@ -206,7 +206,6 @@ def write_config(directory: Path, remotes: tuple[RemoteFixture, ...], *, reposit
         item["cwd"] = str(repository)
         item["enabled"] = enabled
         item["startup_timeout_sec"] = 2.0
-        item["optional_startup_wait_sec"] = 0
         item["tool_timeout_sec"] = 30.0
         if key == "Filtered":
             item["enabled_tools"] = []
