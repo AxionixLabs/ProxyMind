@@ -24,22 +24,12 @@ __all__ = (
     "McpRuntimeSnapshot",
     "McpServiceSnapshot",
     "McpServiceOutcome",
-    "McpServicesBusy",
 )
 
 
 McpAction = typing.Literal["start", "force", "stop", "restart", "status"]
-McpConnectionState = typing.Literal["pending", "stopped", "starting", "ready", "stopping", "failed"]
-McpTransport = typing.Literal["stdio", "streamable_http", "sse"]
-
-
-class McpServicesBusy(RuntimeError):
-    """报告使用范围仍占用的服务；拒绝交互关闭，不修改连接事实。"""
-
-    def __init__(self, config_keys: tuple[str, ...]) -> None:
-        """保存被占用的原始配置键以便调用方报告目标。"""
-        self.config_keys = config_keys
-        super().__init__("MCP services busy: " + ", ".join(config_keys))
+McpConnectionState = typing.Literal["pending", "stopped", "starting", "ready", "failed"]
+McpTransport = typing.Literal["stdio", "streamable_http"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,12 +89,11 @@ class McpServiceSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class McpServiceOutcome:
-    """返回单目标操作结论；操作错误不覆盖仍健康的连接状态。"""
+    """描述单个服务的选择结果及下一轮使用的配置状态。"""
 
     config_key: str
-    outcome: typing.Literal["applied", "unchanged", "disabled", "busy", "failed", "interrupted"]
-    snapshot: McpServiceSnapshot | None
-    operation_error: str | None = None
+    outcome: typing.Literal["applied", "unchanged", "disabled"]
+    snapshot: McpServiceSnapshot
 
 
 @dataclass(frozen=True, slots=True)

@@ -11,7 +11,6 @@ from agent.ports.mcp_runtime import (
     McpControlResult,
     McpRuntimeSnapshot,
     McpServiceSnapshot,
-    McpServicesBusy,
     McpSingleService,
 )
 from agent.ports.presentation import (
@@ -63,7 +62,7 @@ MCP_MENU_ACTIONS: tuple[tuple[McpAction, str], ...] = (
     ("start", "Include this service on the next turn only if enabled."),
     ("force", "Include this service on future turns even if disabled. Keep its configuration."),
     ("stop", "Exclude this service from future turns. Active calls continue."),
-    ("restart", "Reconnect on the next turn only if enabled."),
+    ("restart", "Restart the kernel connection next turn only if enabled. Other active services also reconnect."),
     ("status", "Show the last kernel snapshot and current configuration."),
 )
 MCP_COMMAND_USAGE = "Usage: /mcp selects one service; /mcp <start|force|stop|restart|status> applies to all services."
@@ -135,28 +134,20 @@ def _config_label(service: McpServiceSnapshot) -> str:
 
 def _service_detail(service: McpServiceSnapshot) -> str:
     """提供菜单与结果共用的连接和配置摘要。"""
-    return f"last turn / next selection · {service.state} · {_config_label(service)} · {service.transport} · {len(service.tools)} tools"
+    return f"latest state / next selection · {service.state} · {_config_label(service)} · {service.transport} · {len(service.tools)} tools"
 
 
 def render_mcp_action_result(host: "TuiApplicationHost", result: McpControlResult) -> None:
     """根据逐服务结论展示一次操作结果，不把已有连接计为本次启动。"""
-    failures = sum(item.outcome == "failed" for item in result.services)
-    busy = any(item.outcome == "busy" for item in result.services)
     details = tuple(
-        McpStatusDetail(
-            f"{item.config_key}: {item.outcome}"
-            + (f" · {_service_detail(item.snapshot)}" if item.snapshot is not None else "")
-            + (f" · {item.operation_error}" if item.operation_error else ""),
-            "failed" if item.outcome == "failed" else "warning" if item.outcome == "busy" else "",
-        )
+        McpStatusDetail(f"{item.config_key}: {item.outcome} · {_service_detail(item.snapshot)}")
         for item in result.services
     )
     if not details:
         details = (McpStatusDetail("No MCP services configured or connected."),)
-    suffix = "failed" if failures else "busy" if busy else "· next turn"
     _present_external_mcp_result(host, McpStatusView(
-        summary=f"External MCP · {_scope_label(result.request)} · {result.request.action} {suffix}",
-        level="failed" if failures else "warning" if busy else "ready",
+        summary=f"External MCP · {_scope_label(result.request)} · {result.request.action} · next turn",
+        level="ready",
         done=True,
         details=details,
     ))
@@ -165,13 +156,12 @@ def render_mcp_action_result(host: "TuiApplicationHost", result: McpControlResul
 def render_mcp_action_failure(
     host: "TuiApplicationHost", request: McpControlRequest, error: BaseException,
 ) -> None:
-    """展示失败范围，忙碌拒绝不改变连接事实。"""
-    busy = isinstance(error, McpServicesBusy)
+    """按请求范围展示更新服务选择失败的原因。"""
     _present_external_mcp_result(host, McpStatusView(
-        summary=f"External MCP · {_scope_label(request)} · {request.action} {'busy' if busy else 'failed'}",
-        level="warning" if busy else "failed",
+        summary=f"External MCP · {_scope_label(request)} · {request.action} failed",
+        level="failed",
         done=True,
-        details=(McpStatusDetail(summarize_exception(error), "warning" if busy else "failed"),),
+        details=(McpStatusDetail(summarize_exception(error), "failed"),),
     ))
 
 
@@ -363,15 +353,6 @@ async def choose_mcp_action(runtime: TuiRuntime, host: "TuiApplicationHost") -> 
     if isinstance(selected, McpControlRequest) and isinstance(selected.target, McpSingleService):
         return selected
     return None
-
-
-async def finish_mcp_activity(host: "TuiApplicationHost", action: McpAction) -> None:
-    """结束应用启动或操作对应的活动状态。"""
-    if action == "stop":
-        runtime = require_tui_runtime(host.frontend.runtime)
-        await runtime.end_activity_status("operation", settle=False)
-    else:
-        await host.activity.stop("external_mcp", settle=False)
 
 
 async def run_mcp_action(host: "TuiApplicationHost", request: McpControlRequest) -> McpControlResult:

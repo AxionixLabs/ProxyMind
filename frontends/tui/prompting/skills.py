@@ -163,26 +163,6 @@ def iter_known_skill_tokens(
         cursor = end
 
 
-def iter_skill_query_tokens(
-    text: str,
-    *,
-    offset: int = 0,
-) -> typing.Iterator[tuple[int, int, str]]:
-    """迭代当前输入中可搜索的 `$`/`@` token。"""
-    pattern = re.compile(
-        r"(?<![A-Za-z0-9_-])(?:@\S*|\$[A-Za-z0-9_.-]*)"
-    )
-    for match in pattern.finditer(text):
-        token = match.group(0)
-        if _is_shell_variable_token(token):
-            continue
-        yield (
-            offset + match.start(),
-            offset + match.end(),
-            token[1:],
-        )
-
-
 def iter_paste_placeholder_tokens(
     text: str,
     *,

@@ -20,7 +20,6 @@ from agent.ports.mcp_runtime import (
     McpRuntimeSnapshot,
     McpServiceOutcome,
     McpServiceSnapshot,
-    McpServicesBusy,
     McpSingleService,
 )
 from agent.domain.mcp_authorization import McpAuthorizationStatus
@@ -278,7 +277,7 @@ def test_status_rejects_stale_identity_and_unknown_target():
     assert "no longer active" in statuses[1]
 
 
-@pytest.mark.parametrize("outcome", ["applied", "unchanged", "disabled", "busy", "failed"])
+@pytest.mark.parametrize("outcome", ["applied", "unchanged", "disabled"])
 def test_action_result_has_scope_and_exactly_one_final_block(outcome):
     host, views = _host()
     result = McpControlResult(_request(host, "force"), (
@@ -292,9 +291,7 @@ def test_action_result_has_scope_and_exactly_one_final_block(outcome):
     assert "ready" in text and "temporary connection" in text
     assert text.splitlines()[1].startswith(f"  └ all: {outcome}")
     detail = next(span for span in views[0].renderable.spans if span.text.startswith("all:"))
-    assert detail.style.foreground == (
-        "ansired" if outcome == "failed" else "ansiyellow" if outcome == "busy" else None
-    )
+    assert detail.style.foreground is None
 
 
 def test_disabled_start_result_has_one_connector_space_and_normal_text_color():
@@ -306,27 +303,27 @@ def test_disabled_start_result_has_one_connector_space_and_normal_text_color():
     block = views[0].renderable
     assert block.plain_text == (
         "■ External MCP · playwright · start · next turn\n"
-        "  └ playwright: disabled · last turn / next selection · stopped · disabled · stdio · 0 tools"
+        "  └ playwright: disabled · latest state / next selection · stopped · disabled · stdio · 0 tools"
     )
     assert all(span.style.foreground != "ansired" for span in block.spans)
 
 
-def test_batch_result_uses_tree_branches_and_colors_each_outcome_separately():
+def test_batch_result_uses_tree_branches_and_keeps_each_service_selection():
     host, views = _host()
     result = McpControlResult(mcp.all_mcp_request(host, "start"), (
         McpServiceOutcome("normal", "applied", _service("normal", state="ready")),
-        McpServiceOutcome("failed", "failed", _service("failed", state="failed"), "connection lost"),
+        McpServiceOutcome("disabled", "disabled", _service("disabled", config_enabled=False)),
     ))
     mcp.render_mcp_action_result(host, result)
     block = views[0].renderable
     assert "\n  ├ normal: applied" in block.plain_text
-    assert "\n  └ failed: failed" in block.plain_text
+    assert "\n  └ disabled: disabled" in block.plain_text
     assert next(span.style.foreground for span in block.spans if span.text.startswith("normal:")) is None
-    assert next(span.style.foreground for span in block.spans if span.text.startswith("failed:")) == "ansired"
+    assert next(span.style.foreground for span in block.spans if span.text.startswith("disabled:")) is None
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("disposition", ["success", "failure", "busy", "cancel"])
+@pytest.mark.parametrize("disposition", ["success", "failure", "cancel"])
 async def test_foreground_activity_handoff_has_one_scoped_final_result(disposition):
     started = asyncio.Event()
     host, views = _host([_service()])
@@ -339,8 +336,6 @@ async def test_foreground_activity_handoff_has_one_scoped_final_result(dispositi
             await asyncio.Future()
         if disposition == "failure":
             raise RuntimeError("cleanup failed")
-        if disposition == "busy":
-            raise McpServicesBusy(("all",))
         return result
 
     host.execution.external_mcp.control = control

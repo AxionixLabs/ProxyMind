@@ -637,7 +637,6 @@ def test_external_mcp_infrastructure_has_responsibility_modules() -> None:
         "tool_invocation.py",
         "tool_results.py",
         "tool_runtime.py",
-        "values.py",
     }
 
     legacy_paths = (
