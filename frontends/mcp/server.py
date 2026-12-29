@@ -262,7 +262,7 @@ class McpServerRuntime(object):
 
             pref = Preferences(config_session)
 
-            route_shell_tools(layout.supports)
+            await route_shell_tools(layout)
             runtime_services.environment_capability.clear_cache()
 
             frontend = Frontend(

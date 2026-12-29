@@ -16,7 +16,6 @@ from unittest.mock import (
     patch,
 )
 
-import httpx
 import pytest
 from PIL import (
     Image,
@@ -50,7 +49,8 @@ from infrastructure.sidecars.desktop.session import (
     DesktopSidecarSession,
     create_desktop_session,
 )
-from protocol.schema.runtime_manifest import RuntimeManifest
+from infrastructure.update.runtime import Upgrade
+from infrastructure.update.zyra import RuntimeSource
 from tests.fixtures.computer import computer_harness
 
 
@@ -230,21 +230,23 @@ async def test_macos_native_parent_exit_and_signal_cleanup(macos_executable: Pat
 
 
 @pytest.mark.anyio
-async def test_macos_real_bundle_download_install_and_launch(macos_executable: Path, tmp_path: Path) -> None:
+async def test_macos_real_bundle_install_and_launch(macos_executable: Path, tmp_path: Path) -> None:
     release = macos_executable.parents[4]
     metadata = json.loads((release / "artifact.json").read_bytes())
     body = (release / metadata["filename"]).read_bytes()
     assert hashlib.sha256(body).hexdigest() == metadata["hash"]
-    manifest = RuntimeManifest.model_validate({
-        "host": "sample-client", "service": "cua", "station": "darwin", "arch": "arm64", "channel": "stable",
-        "version": metadata["version"], "build": "native", "published_at": "2026-11-06", "notes": "native",
-        "package": {"filename": metadata["filename"], "size": len(body), "hash": metadata["hash"],
-                    "updated_at": "2026-11-06", "url": "https://downloads.test/native.zip"},
-    })
-    client = httpx.AsyncClient
-    with (patch("infrastructure.update.installer.fetch_manifest", new_callable=AsyncMock, return_value=manifest) as fetch,
-          patch("infrastructure.update.runtime.httpx.AsyncClient", side_effect=lambda **kwargs: client(
-              transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body)), **kwargs))):
+    root = tmp_path / metadata["hash"]
+    Upgrade.safe_extract_zip(release / metadata["filename"], root)
+    executable = root / macos_executable.relative_to(release / "runtime")
+    executable.chmod(0o755)
+    receipt = json.dumps({
+        "component": "cua", "target": "darwin-arm64", "version": metadata["version"],
+        "manifestSha256": root.name, "root": str(root), "entry": str(executable),
+    }).encode()
+    with (
+        patch.object(RuntimeSource, "invoke", side_effect=[None, receipt, receipt]),
+        patch.object(RuntimeSource, "schedule"),
+    ):
         installed = await DesktopRuntimeInstaller(tmp_path, platform="darwin").ensure()
         assert len(desktop_runtime_files(installed.parents[3], platform="darwin")) >= 3
         session = await create_desktop_session(installed, platform="darwin")
@@ -252,7 +254,6 @@ async def test_macos_real_bundle_download_install_and_launch(macos_executable: P
             assert session.capabilities.platform == "macos"
         finally:
             await session.close()
-        fetch.return_value = None
         assert await DesktopRuntimeInstaller(tmp_path, platform="darwin").ensure() == installed
 
 

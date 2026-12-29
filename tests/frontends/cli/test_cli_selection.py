@@ -1281,6 +1281,7 @@ async def test_agent_listen_owns_config_service_lifecycle(
     )
     report = SimpleNamespace(close=Mock())
 
+    runtime_spec = SimpleNamespace(launch_command=[], working_directory=str(tmp_path))
     operation = bootstrap._run_controller(
         AgentListenCommand(tool_service_profile="api"),
         frontend=frontend,
@@ -1289,10 +1290,7 @@ async def test_agent_listen_owns_config_service_lifecycle(
         preference=preference,
         config_session=config_session,
         report=report,
-        runtime_spec=SimpleNamespace(
-            launch_command=[],
-            working_directory=str(tmp_path),
-        ),
+        runtime_spec=runtime_spec,
         service_context=SimpleNamespace(),
         output_mode="tui",
         permissions=preset_permissions("auto"),
@@ -1315,9 +1313,9 @@ async def test_agent_listen_owns_config_service_lifecycle(
         confirm_tool_service.assert_awaited_once_with(controller)
     else:
         confirm_tool_service.assert_not_awaited()
-    ((resolve_command,), options), = server_calls
-    assert resolve_command() == []
-    assert options == {"env": {}, "cwd": str(tmp_path)}
+    ((bound_spec,), options), = server_calls
+    assert bound_spec is runtime_spec
+    assert options == {"env": {}}
     report.close.assert_called_once_with()
 
 
@@ -1422,7 +1420,6 @@ async def test_upgrade_entry_downloads_and_exits_without_opening_runtime(
     )
     runtime_spec = SimpleNamespace(
         executable=str(tmp_path / "runtime.exe"),
-        supports=str(tmp_path),
         launch_command=[],
     )
     app_layout = ApplicationLayout(
@@ -1430,7 +1427,6 @@ async def test_upgrade_entry_downloads_and_exits_without_opening_runtime(
         platform="win32",
         executable=tmp_path / "main.py",
         root=tmp_path,
-        supports=tmp_path / "schematic" / "supports" / "windows",
     )
 
     async def ensure_upgrade(context, **kwargs) -> bool:
@@ -1451,7 +1447,8 @@ async def test_upgrade_entry_downloads_and_exits_without_opening_runtime(
     monkeypatch.setattr(bootstrap, "reports_dir", lambda: tmp_path / "reports")
     monkeypatch.setattr(bootstrap, "Preferences", lambda _path: object())
     monkeypatch.setattr(bootstrap, "resolve_service_runtime", lambda **_kwargs: runtime_spec)
-    monkeypatch.setattr(bootstrap, "route_shell_tools", lambda _supports: None)
+    route = AsyncMock()
+    monkeypatch.setattr(bootstrap, "route_shell_tools", route)
     monkeypatch.setattr(bootstrap, "ensure_service_runtime_asset", ensure_upgrade)
     result = await bootstrap._run_application(
         command,
@@ -1465,6 +1462,7 @@ async def test_upgrade_entry_downloads_and_exits_without_opening_runtime(
     assert result == 0
     assert application_views == []
     assert len(upgrade_calls) == 1
+    route.assert_not_awaited()
     _context, kwargs = upgrade_calls[0]
     assert kwargs["explicit_upgrade"] is True
     progress = kwargs["progress"]

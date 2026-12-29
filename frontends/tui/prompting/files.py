@@ -111,7 +111,7 @@ class _FileSearchSession(object):
                 pass
 
     def _walk_worker(self) -> None:
-        """使用项目随附的 ripgrep 在后台枚举可搜索路径。"""
+        """使用当前命令路径中的 ripgrep 在后台枚举可搜索路径。"""
         executable = shutil.which("rg")
         if executable is None:
             self._finish_walk()

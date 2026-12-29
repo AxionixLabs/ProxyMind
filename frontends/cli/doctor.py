@@ -32,13 +32,12 @@ from infrastructure.config.schema import ConfigOverride
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
 from infrastructure.errors import AppError
-from infrastructure.platform.macos_security import macos_path_has_quarantine
-from infrastructure.platform.shell_tools import (
-    SHELL_TOOL_LAYOUT,
-    executable_name,
-)
 from infrastructure.services.runtime_context import ServiceRuntimeSpec
 from infrastructure.services.runtime_setup import resolve_service_runtime
+from infrastructure.update.zyra import (
+    installer_available,
+    installer_path,
+)
 from metadata import const
 from .commands import DoctorCommand
 from .frontend import resolve_cli_frontend
@@ -46,7 +45,6 @@ from .selection import resolve_cli_output_mode
 
 DoctorStatus = typing.Literal["pass", "warn", "fail"]
 MINIMUM_PYTHON = (3, 11)
-DOCTOR_TOOLS = tuple(SHELL_TOOL_LAYOUT)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +55,6 @@ class DoctorContext(object):
     entry_root: Path
     state_home: Path
     config_path: Path
-    supports: Path
     packaged: bool
     runtime_spec: ServiceRuntimeSpec | None
     config_overrides: tuple[ConfigOverride, ...] = ()
@@ -169,14 +166,15 @@ def _entry_layout_check(context: DoctorContext) -> DoctorCheck:
             f"{context.entry_mode} root is unavailable",
             str(context.entry_root),
         )
-    if not context.supports.is_dir():
+    installer = installer_path(context.entry_root)
+    if not installer_available(installer):
         status: DoctorStatus = "fail" if context.packaged else "warn"
         return DoctorCheck(
             "entry_layout",
             "Entry layout",
             status,
-            f"{context.entry_mode} supports directory is unavailable",
-            str(context.supports),
+            "Zyra is unavailable, using system commands",
+            str(installer),
         )
 
     return DoctorCheck(
@@ -184,7 +182,7 @@ def _entry_layout_check(context: DoctorContext) -> DoctorCheck:
         "Entry layout",
         "pass",
         context.entry_mode,
-        f"root={context.entry_root}; supports={context.supports}",
+        f"root={context.entry_root}, installer={installer}",
     )
 
 
@@ -405,63 +403,15 @@ def _tool_service_check(context: DoctorContext) -> DoctorCheck:
     )
 
 
-def _tool_check(context: DoctorContext, tool: str) -> DoctorCheck:
-    """检查一个内置 coding 工具的 bundled 或系统命令。"""
-    folder_name, command_name = SHELL_TOOL_LAYOUT[tool]
-
-    bundled = context.supports / folder_name / executable_name(command_name)
-    if bundled.is_file():
-        if not os.access(bundled, os.X_OK):
-            return DoctorCheck(
-                f"tool.{tool}",
-                tool,
-                "fail",
-                "bundled executable is not executable",
-                str(bundled),
-            )
-        if context.platform == "darwin":
-            try:
-                quarantined = macos_path_has_quarantine(bundled)
-            except OSError as error:
-                return DoctorCheck(
-                    f"tool.{tool}",
-                    tool,
-                    "warn",
-                    "unable to inspect macOS quarantine",
-                    f"{bundled}: {error}",
-                )
-            if quarantined:
-                return DoctorCheck(
-                    f"tool.{tool}",
-                    tool,
-                    "fail",
-                    "bundled executable is quarantined",
-                    str(bundled),
-                )
-        return DoctorCheck(
-            f"tool.{tool}",
-            tool,
-            "pass",
-            "bundled",
-            str(bundled),
-        )
-
-    system_command = shutil.which(command_name)
+def _search_check(context: DoctorContext) -> DoctorCheck:
+    """只读检查搜索命令及安装能力，不把未复核的缓存报告为可执行。"""
+    system_command = shutil.which("rg")
     if system_command:
-        return DoctorCheck(
-            f"tool.{tool}",
-            tool,
-            "pass",
-            "system",
-            system_command,
-        )
-    return DoctorCheck(
-        f"tool.{tool}",
-        tool,
-        "warn",
-        "not found",
-        str(bundled),
-    )
+        return DoctorCheck("tool.rg", "rg", "pass", "system", system_command)
+    installer = installer_path(context.entry_root)
+    if installer_available(installer):
+        return DoctorCheck("tool.rg", "rg", "warn", "Zyra checks ripgrep on startup", str(installer))
+    return DoctorCheck("tool.rg", "rg", "warn", "not found")
 
 
 def diagnose(context: DoctorContext) -> DoctorReport:
@@ -474,8 +424,8 @@ def diagnose(context: DoctorContext) -> DoctorReport:
         _config_check(context),
         _mcp_config_check(context),
         _tool_service_check(context),
+        _search_check(context),
     ]
-    checks.extend(_tool_check(context, tool) for tool in DOCTOR_TOOLS)
     return DoctorReport(checks=tuple(checks))
 
 
@@ -560,7 +510,6 @@ def run_doctor_command(
         entry_root=layout.root,
         state_home=state_home(),
         config_path=application_config_path(),
-        supports=layout.supports,
         packaged=layout.packaged,
         runtime_spec=runtime_spec,
         config_overrides=config_overrides,

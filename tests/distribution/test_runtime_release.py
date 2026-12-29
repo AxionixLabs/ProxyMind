@@ -13,15 +13,39 @@ from unittest.mock import (
 )
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from infrastructure.errors import AppError
 from metadata import const
+from tools import runtime_feed as feed
 from tools import runtime_release as release
 from tools import runtime_storage as storage
-from tools.runtime_storage import (
-    ReleaseBucket,
-    publish,
-)
+from tools.runtime_storage import ReleaseBucket
+
+BASE = "https://cdn.invalid/runtimes"
+
+
+@pytest.fixture
+def publisher():
+    return feed.Publisher(BASE, Ed25519PrivateKey.generate())
+
+
+@pytest.fixture
+def public():
+    def readback(url, timeout):
+        stream = io.BytesIO(objects[url])
+        stream.url = url
+        return stream
+
+    objects = {}
+    with patch.object(storage, "urlopen", side_effect=readback):
+        yield objects
+
+
+def publish(releases, bucket, publisher):
+    with patch.object(storage, "verify_public"):
+        pending = storage.stage(releases, bucket, publisher.base)
+    storage.activate(pending, bucket, publisher)
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +56,7 @@ def output(tmp_path):
 
 @pytest.fixture
 def tool():
-    target = release.Target(const.TOOL_SERVICE_COMPONENT, "win32", "0.1.0")
+    target = release.Target(const.TOOL_SERVICE_COMPONENT, "win32", release.service.APP_VERSION)
     folder = target.folder / "runtime" / f"{target.name}.dist"
     folder.mkdir(parents=True)
     (folder / f"{target.name}.exe").write_bytes(b"runtime")
@@ -61,7 +85,7 @@ def test_local_rebuild_replaces_only_validated_output(tool):
 
     def compile_service(command, **kwargs):
         assert kwargs["cwd"] == release.ROOT and kwargs["check"]
-        assert not any(key.startswith("RUNTIME_R2_") for key in kwargs["env"])
+        assert not any(key.startswith(("RUNTIME_R2_", "PUBLIC_RUNTIME_")) for key in kwargs["env"])
         if command == [sys.executable, "-m", "sidecars.helix.dependencies"]:
             return
         assert command[-1] == "sidecars/helix/service.py"
@@ -177,50 +201,63 @@ def test_missing_release_credentials_rejected():
 
 
 @pytest.mark.parametrize("remote", ["missing", "existing", "damaged"])
-def test_archive_upload_readback_and_conditional_activation(tool, remote):
+def test_archive_upload_readback_and_conditional_activation(tool, remote, publisher, public):
     target, artifact = tool
     body = (target.folder / artifact.filename).read_bytes()
-    storage = ReleaseBucket.__new__(ReleaseBucket)
-    storage.bucket = "test"
-    storage.client = Mock()
+    bucket = ReleaseBucket.__new__(ReleaseBucket)
+    bucket.bucket = "test"
+    bucket.client = Mock()
     stream = io.BytesIO(b"0" * len(body) if remote == "damaged" else body)
     marker = json.dumps({"sha256": artifact.hash}).encode()
-    storage.client.list_objects_v2.return_value = {}
-    storage.client.get_object.side_effect = lambda **kwargs: {
-        "Body": stream if kwargs["Key"].endswith(".zip") else io.BytesIO(marker)
+    channel = feed.Channel(BASE, target.name, "win32-x64")
+    entry = channel.entry(target.version, len(body), artifact.hash, storage.manifest_digest(artifact))
+    public[entry.url] = body
+    previous = publisher.issue(channel, entry, None)
+    bucket.client.list_objects_v2.return_value = {}
+    bucket.client.get_object.side_effect = lambda **kwargs: {
+        "Body": stream if kwargs["Key"].endswith(".zip") else io.BytesIO(
+            previous if kwargs["Key"] == channel.key else marker
+        )
     }
-    with patch.object(storage, "revision", return_value=None if remote == "missing" else "old"):
+
+    def remember(**kwargs):
+        if kwargs["Key"] == channel.key:
+            public[channel.url] = kwargs["Body"]
+
+    bucket.client.put_object.side_effect = remember
+    revision = None if remote == "missing" else "old"
+    with patch.object(bucket, "revision", side_effect=[revision, revision, revision, "archive", revision, revision]):
         if remote == "damaged":
             with pytest.raises(ValueError, match="verification"):
-                publish([tool], storage)
-            storage.client.put_object.assert_not_called()
+                publish([tool], bucket, publisher)
+            bucket.client.put_object.assert_not_called()
             assert stream.closed
             return
-        publish([tool], storage)
-    prefix = f"runtimes/{target.name}/win-x64"
-    key = f"{prefix}/0.1.0/{artifact.hash}.zip"
-    storage.client.get_object.assert_any_call(Bucket="test", Key=key)
+        pending = storage.stage([tool], bucket, BASE)
+        storage.activate(pending, bucket, publisher)
+    prefix = f"runtimes/{target.name}/win32-x64/{target.version}"
+    key = f"{prefix}/{artifact.hash}.zip"
+    bucket.client.get_object.assert_any_call(Bucket="test", Key=key)
     assert stream.closed
-    writes = storage.client.put_object.call_args_list
+    writes = bucket.client.put_object.call_args_list
     if remote == "missing":
         assert len(writes) == 3 and writes[0].kwargs["IfNoneMatch"] == "*" and writes[0].kwargs["Key"] == key
-        assert writes[1].kwargs["Key"] == f"{prefix}/0.1.0/version.json"
+        assert writes[1].kwargs["Key"] == f"{prefix}/version.json"
         assert writes[1].kwargs["IfNoneMatch"] == "*"
         assert json.loads(writes[1].kwargs["Body"]) == {"sha256": artifact.hash}
         assert writes[-1].kwargs["IfNoneMatch"] == "*"
     else:
         assert len(writes) == 1 and writes[-1].kwargs["IfMatch"] == "old"
-    assert writes[-1].kwargs["Key"] == f"{prefix}/stable.json"
-    stable = json.loads(writes[-1].kwargs["Body"])
-    assert stable["host"] == const.SERVICE_NAME
-    assert stable["hash"] == artifact.hash and stable["service"] == target.name
-    assert stable["arch"] == "x64" and stable["size"] == len(body)
+        bucket.client.get_object.assert_any_call(Bucket="test", Key=channel.key, IfMatch="old")
+    assert writes[-1].kwargs["Key"] == channel.key
+    stable = publisher.authenticate(channel, writes[-1].kwargs["Body"])
+    assert stable.catalog.releases == (entry,)
 
 
 @pytest.mark.parametrize("recorded", [True, False])
-def test_same_version_with_different_bytes_cannot_be_published(tool, recorded):
+def test_same_version_with_different_bytes_cannot_be_published(tool, recorded, publisher):
     target, artifact = tool
-    prefix = f"runtimes/{target.name}/{target.platform}/{target.version}"
+    prefix = f"runtimes/{target.name}/win32-x64/{target.version}"
     bucket = ReleaseBucket.__new__(ReleaseBucket)
     bucket.bucket = "test"
     bucket.client = Mock()
@@ -229,11 +266,11 @@ def test_same_version_with_different_bytes_cannot_be_published(tool, recorded):
     bucket.client.list_objects_v2.return_value = {"Contents": [{"Key": f"{prefix}/{other}.zip"}]}
     with patch.object(bucket, "revision", return_value="old" if recorded else None):
         with pytest.raises(ValueError, match="Immutable"):
-            publish([(target, artifact)], bucket)
+            publish([(target, artifact)], bucket, publisher)
     bucket.client.put_object.assert_not_called()
 
 
-def test_concurrent_version_claim_blocks_stable_change(tool):
+def test_concurrent_version_claim_blocks_stable_change(tool, publisher):
     target, artifact = tool
     bucket = ReleaseBucket.__new__(ReleaseBucket)
     bucket.bucket = "test"
@@ -241,16 +278,16 @@ def test_concurrent_version_claim_blocks_stable_change(tool):
     bucket.client.list_objects_v2.return_value = {}
     bucket.client.put_object.side_effect = OSError("precondition failed")
     with (
-        patch.object(bucket, "revision", return_value=None),
+        patch.object(bucket, "revision", side_effect=[None, None, "staged", None, None]),
         patch.object(bucket, "ensure_archive"),
         pytest.raises(OSError, match="precondition"),
     ):
-        publish([(target, artifact)], bucket)
+        publish([(target, artifact)], bucket, publisher)
     bucket.client.put_object.assert_called_once()
     assert bucket.client.put_object.call_args.kwargs["Key"].endswith("/version.json")
 
 
-def test_second_upload_failure_keeps_both_stable_versions(tool):
+def test_second_upload_failure_keeps_both_stable_versions(tool, publisher):
     bucket = Mock()
     bucket.revision.return_value = None
     bucket.ensure_archive.side_effect = [None, OSError("upload failed")]
@@ -259,7 +296,7 @@ def test_second_upload_failure_keeps_both_stable_versions(tool):
     with patch.object(release.subprocess, "run"):
         artifact = release.validate(other, other.folder)
     with pytest.raises(OSError):
-        publish([tool, (other, artifact)], bucket)
+        publish([tool, (other, artifact)], bucket, publisher)
     bucket.activate.assert_not_called()
 
 
@@ -318,21 +355,22 @@ def test_signed_archive_bytes_preserved():
     with patch.object(release.subprocess, "run"):
         artifact = release.validate(target, target.folder)
     bucket = Mock()
-    bucket.revision.return_value = "current"
-    publish([(target, artifact)], bucket)
+    bucket.revision.return_value = None
+    with patch.object(storage, "verify_public"):
+        pending = storage.stage([(target, artifact)], bucket, BASE)
     assert bucket.ensure_archive.call_args.args[1].read_bytes() == body
-    assert "not notarized" in json.loads(bucket.activate.call_args.args[2])["notes"]
+    assert pending[0].notarized is False and pending[0].manifest == storage.manifest_digest(artifact)
 
 
 @pytest.mark.parametrize("failure", [None, "incomplete", "swapped", "missing", "conflict", "malformed", "immutable"])
-def test_only_complete_matrix_activates(failure):
+def test_only_complete_matrix_activates(failure, publisher):
     results = {}
     bucket = Mock()
-    bucket.revision.return_value = "old"
+    bucket.revision.side_effect = lambda key: None if key.endswith(".json") else "archive"
     for station in release.PLATFORMS:
         items = [
             storage.Staged(
-                service=target.name, station=station, version=target.version, revision="old",
+                service=target.name, station=station, version=target.version, revision=None, manifest="a" * 64,
                 size=123, hash="c" * 64, notarized=False if station == "darwin" and target.name == "cua" else None,
             )
             for target in storage.native_targets(station)
@@ -347,21 +385,22 @@ def test_only_complete_matrix_activates(failure):
     if failure == "immutable":
         bucket.verify_version.side_effect = [None, None, None, ValueError("Immutable runtime version")]
     if failure in ("missing", "conflict"):
-        bucket.revision.side_effect = ["old"] * 6 + ([None] if failure == "missing" else ["old", "new"])
+        bucket.revision.side_effect = ["archive", None] * 3 + ([None] if failure == "missing" else ["archive", "new"])
     if failure:
         with pytest.raises(ValueError):
-            storage.activate_matrix(results, bucket)
+            storage.activate_matrix(results, bucket, publisher)
         bucket.activate.assert_not_called()
     else:
-        storage.activate_matrix(results, bucket)
+        with patch.object(storage, "switch") as switch:
+            storage.activate_matrix(results, bucket, publisher)
         keys = set()
-        for call in bucket.activate.call_args_list:
-            key, revision, document = call.args
-            assert revision == "old"
-            manifest = json.loads(document)
-            assert manifest["hash"] == "c" * 64
-            assert key == f"runtimes/{manifest['service']}/{release.PLATFORMS[manifest['station']]}/stable.json"
-            keys.add(key)
+        for call in switch.call_args_list:
+            _, channel, revision, document = call.args
+            assert revision is None
+            manifest = publisher.authenticate(channel, document)
+            assert manifest.catalog.releases[0].sha256 == "c" * 64
+            assert channel.key == f"runtimes/{channel.component}/{channel.target}/stable.signed.json"
+            keys.add(channel.key)
         assert len(keys) == 4
 
 
@@ -372,7 +411,8 @@ def test_stage_emits_metadata_without_switching_manifests(tool, tmp_path):
     bucket.revision.return_value = None
     with (
         patch.object(sys, "argv", ["tools.runtime_storage", "stage"]),
-        patch.object(storage, "os", environ={"GITHUB_OUTPUT": str(output)}),
+        patch.object(storage, "os", environ={"GITHUB_OUTPUT": str(output), "PUBLIC_RUNTIME_BASE_URL": BASE}),
+        patch.object(storage, "verify_public"),
         patch.object(storage, "sys", platform=target.station),
         patch.object(storage, "ReleaseBucket", return_value=bucket),
         patch.object(storage, "native_targets", return_value=(target,)),
@@ -381,7 +421,7 @@ def test_stage_emits_metadata_without_switching_manifests(tool, tmp_path):
     bucket.activate.assert_not_called()
     bucket.ensure_archive.assert_called_once()
     bucket.verify_version.assert_called_once_with(
-        f"runtimes/{target.name}/{target.platform}/{target.version}", artifact.hash, bind=False,
+        f"runtimes/{target.name}/win32-x64/{target.version}", artifact.hash, bind=False,
     )
     platform, data = output.read_text().strip().split("=", 1)
     assert platform == target.station

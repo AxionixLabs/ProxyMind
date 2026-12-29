@@ -34,7 +34,10 @@ def resolve_service_runtime(
         raise AppError(f"unsupported platform: {platform}")
 
     return ServiceRuntimeSpec(
-        installer=ToolServiceInstaller(cache_root / "tool-service", platform=platform),
+        installer=ToolServiceInstaller(
+            cache_root / "tool-service", platform=platform,
+            application_root=Path(application_root) if application_root else None,
+        ),
         level=level,
         packaged=packaged,
         working_directory=(None if packaged else application_root),

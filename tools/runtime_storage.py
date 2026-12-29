@@ -9,21 +9,29 @@ import json
 import os
 import re
 import sys
+import time
 import typing
 from contextlib import closing
-from datetime import (
-    datetime,
-    timezone,
-)
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 from pydantic import (
     Field,
     TypeAdapter,
 )
 
-from metadata import const
 from sidecars.helix.utilities import const as service
+from tools.runtime_feed import (
+    LIMITS,
+    RENEW_BEFORE,
+    TARGETS,
+    CatalogEntry,
+    Channel,
+    Document,
+    Publisher,
+    download_base,
+)
 from tools.runtime_release import (
     CUA_VERSION,
     PLATFORMS,
@@ -42,7 +50,11 @@ class Storage(typing.Protocol):
         """获取当前对象修订标记，仅在对象不存在时返回空值。"""
         ...
 
-    def ensure_archive(self, key: str, path: Path, artifact: Artifact) -> None:
+    def read_document(self, key: str, revision: str) -> bytes:
+        """以指定修订读取旧清单。"""
+        ...
+
+    def ensure_archive(self, key: str, path: Path, artifact: Member) -> None:
         """写入不可变对象，完整读回并核对字节数及摘要。"""
         ...
 
@@ -61,11 +73,11 @@ class ReleaseBucket:
     def __init__(self, environment: typing.Mapping[str, str]) -> None:
         """限制请求目的地，缺少专用配置时在访问网络前失败。"""
         account, bucket, access, secret = (
-            environment.get("RUNTIME_R2_" + name, "").strip()
+            environment.get("PUBLIC_RUNTIME_R2_" + name, "").strip()
             for name in ("ACCOUNT_ID", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
         )
         if not re.fullmatch("[a-f0-9]{32}", account) or not bucket or not access or not secret:
-            raise ValueError("Missing or invalid RUNTIME_R2_* release configuration")
+            raise ValueError("Missing or invalid PUBLIC_RUNTIME_R2_* release configuration")
         try:
             import boto3
             from botocore.config import Config
@@ -92,6 +104,15 @@ class ReleaseBucket:
         if not isinstance(etag, str) or not etag:
             raise ValueError("Missing remote revision")
         return etag
+
+    def read_document(self, key: str, revision: str) -> bytes:
+        """仅取指定修订的签名清单，限制读取长度。"""
+        response = self.client.get_object(Bucket=self.bucket, Key=key, IfMatch=revision)
+        with closing(response["Body"]) as stream:
+            document = stream.read(65537)
+        if not 0 < len(document) <= 65536:
+            raise ValueError("Invalid signed catalog size")
+        return document
 
     def ensure_archive(self, key: str, path: Path, artifact: Member) -> None:
         """首次写入禁止覆盖，重试与首次上传均验证远端实际内容。"""
@@ -148,52 +169,105 @@ class Staged(Member):
     size: int = Field(gt=0, le=2 * 1024**3)
     revision: str | None
     notarized: bool | None
+    manifest: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 STAGED = TypeAdapter(list[Staged])
 
 
-def stage(releases: list[tuple[Target, Artifact]], bucket: Storage) -> list[Staged]:
+def manifest_digest(artifact: Artifact) -> str:
+    """规范化原有文件列表，与安装器对解压目录的复核一致。"""
+    digest = hashlib.sha256()
+    for name, file in sorted(artifact.files.items()):
+        if any(ord(character) < 32 or 127 <= ord(character) <= 159 for character in name):
+            raise ValueError("Invalid control character in runtime path")
+        digest.update(f"{file.hash}  {name}\n".encode())
+    return digest.hexdigest()
+
+
+def verify_public(entry: CatalogEntry) -> None:
+    """在切换清单前通过无凭据的公开地址复核实际归档。"""
+    total = 0
+    digest = hashlib.sha256()
+    with urlopen(entry.url, timeout=120) as stream:
+        if stream.url != entry.url:
+            raise ValueError("Unexpected runtime redirect")
+        while chunk := stream.read(1024**2):
+            total += len(chunk)
+            if total > entry.bytes:
+                raise ValueError("Unexpected runtime size")
+            digest.update(chunk)
+    if total != entry.bytes or digest.hexdigest() != entry.sha256:
+        raise ValueError("Public archive verification failed")
+
+
+def stage_archive(bucket: Storage, entry: CatalogEntry, path: Path) -> None:
+    """暂存不可变对象，核验公开下载路径，不切换任何清单。"""
+    key = urlsplit(entry.url).path.lstrip("/")
+    bucket.verify_version(key.rsplit("/", 1)[0], entry.sha256, bind=False)
+    bucket.ensure_archive(key, path, Member(size=entry.bytes, hash=entry.sha256))
+    verify_public(entry)
+
+
+def existing(channel: Channel, bucket: Storage, publisher: Publisher, revision: str | None) -> Document | None:
+    """按暂存时的修订读取并认证旧清单。"""
+    if revision is None:
+        return None
+    return publisher.authenticate(channel, bucket.read_document(channel.key, revision))
+
+
+def switch(bucket: Storage, channel: Channel, revision: str | None, signed: bytes) -> None:
+    """条件更新成功后对照公开端点，避免缓存错误被视为发版成功。"""
+    bucket.activate(channel.key, revision, signed)
+    with urlopen(channel.url, timeout=30) as response:
+        if response.url != channel.url or response.read(65537) != signed:
+            raise ValueError("Public feed readback mismatch")
+
+
+def stage(releases: list[tuple[Target, Artifact]], bucket: Storage, base: str) -> list[Staged]:
     """写入并读回全部不可变对象，保留切换清单所需的原始修订号。"""
     pending: list[Staged] = []
     for target, artifact in releases:
-        prefix = f"runtimes/{target.name}/{target.platform}"
-        revision = bucket.revision(f"{prefix}/stable.json")
-        bucket.verify_version(f"{prefix}/{target.version}", artifact.hash, bind=False)
-        archive = f"{prefix}/{target.version}/{artifact.hash}.zip"
-        bucket.ensure_archive(archive, target.folder / artifact.filename, artifact)
+        if target.name == service.APP_NAME and tuple(map(int, target.version.split("."))) < (0, 2, 0):
+            raise ValueError("Cannot publish a legacy tool service")
+        channel = Channel(base, target.name, TARGETS[target.station])
+        revision = bucket.revision(channel.key)
+        manifest = manifest_digest(artifact)
+        entry = channel.entry(target.version, artifact.size, artifact.hash, manifest)
+        stage_archive(bucket, entry, target.folder / artifact.filename)
         pending.append(Staged(
             service=target.name, station=target.station, version=target.version, revision=revision,
-            size=artifact.size, hash=artifact.hash,
+            size=artifact.size, hash=artifact.hash, manifest=manifest,
             notarized=artifact.notarized if isinstance(artifact, SignedDesktopArtifact) else None,
         ))
     return pending
 
 
-def activate(pending: list[Staged], bucket: Storage) -> None:
-    """整批版本绑定成功后，才用每份清单的原修订号做条件写入。"""
+def activate(pending: list[Staged], bucket: Storage, publisher: Publisher) -> None:
+    """双端归档、前序签名和修订全数核验后，才逐一提交签名清单。"""
+    ready: list[tuple[Channel, str | None, bytes]] = []
     for item in pending:
-        target = Target(item.service, item.station, item.version)
-        bucket.verify_version(f"runtimes/{target.name}/{target.platform}/{target.version}", item.hash, bind=True)
-    for item in pending:
-        target = Target(item.service, item.station, item.version)
-        key = f"runtimes/{target.name}/{target.platform}/stable.json"
-        notes = "On-demand desktop runtime" if target.name == "cua" else "On-demand tool runtime"
-        if item.notarized is not None:
-            notes += " (notarized)" if item.notarized else " (ad-hoc, not notarized)"
-        document = json.dumps({
-            "host": const.SERVICE_NAME, "service": target.name, "station": target.station,
-            "arch": target.platform.split("-")[1], "version": target.version, "size": item.size, "hash": item.hash,
-            "published_at": datetime.now(timezone.utc).isoformat(), "notes": notes,
-        }, separators=(",", ":")).encode()
-        bucket.activate(key, item.revision, document)
-        print(f"Published {key}", flush=True)
+        channel = Channel(publisher.base, item.service, TARGETS[item.station])
+        entry = channel.entry(item.version, item.size, item.hash, item.manifest)
+        archive = urlsplit(entry.url).path.lstrip("/")
+        if bucket.revision(archive) is None:
+            raise ValueError(f"Missing staged archive: {archive}")
+        if bucket.revision(channel.key) != item.revision:
+            raise ValueError(f"Concurrent release: {channel.key}")
+        prior = existing(channel, bucket, publisher, item.revision)
+        signed = publisher.issue(channel, entry, prior)
+        bucket.verify_version(archive.rsplit("/", 1)[0], item.hash, bind=True)
+        ready.append((channel, item.revision, signed))
+    for channel, revision, signed in ready:
+        switch(bucket, channel, revision, signed)
+        print(f"Published {channel.key}", flush=True)
 
 
-def publish(releases: list[tuple[Target, Artifact]], storage: Storage | None = None) -> None:
-    """本地发布在同一进程完成归档验证和清单切换。"""
-    bucket = storage if storage is not None else ReleaseBucket(os.environ)
-    activate(stage(releases, bucket), bucket)
+def publish(releases: list[tuple[Target, Artifact]]) -> None:
+    """仅显式发布时才读取公开下载桶和签名配置。"""
+    publisher = Publisher.production(os.environ)
+    bucket = ReleaseBucket(os.environ)
+    activate(stage(releases, bucket, publisher.base), bucket, publisher)
 
 
 def native_targets(station: str) -> tuple[Target, Target]:
@@ -201,8 +275,8 @@ def native_targets(station: str) -> tuple[Target, Target]:
     return Target(service.APP_NAME, station, service.APP_VERSION), Target("cua", station, CUA_VERSION)
 
 
-def activate_matrix(results: typing.Mapping[str, str], bucket: Storage) -> None:
-    """先核对双端任务结果和所有远端修订号，再逐份切换稳定版本。"""
+def activate_matrix(results: typing.Mapping[str, str], bucket: Storage, publisher: Publisher) -> None:
+    """只接收本次提交内定义的两个平台与组件组合。"""
     pending: list[Staged] = []
     for station in PLATFORMS:
         items = STAGED.validate_json(results[station])
@@ -213,29 +287,50 @@ def activate_matrix(results: typing.Mapping[str, str], bucket: Storage) -> None:
             signed = target.station == "darwin" and target.name == "cua"
             if signed != (item.notarized is not None):
                 raise ValueError("Inconsistent desktop signing status")
-            prefix = f"runtimes/{target.name}/{target.platform}"
-            if bucket.revision(f"{prefix}/{target.version}/{item.hash}.zip") is None:
-                raise ValueError(f"Missing staged archive: {prefix}")
-            if bucket.revision(f"{prefix}/stable.json") != item.revision:
-                raise ValueError(f"Concurrent release: {prefix}")
         pending.extend(items)
-    activate(pending, bucket)
+    activate(pending, bucket, publisher)
+
+
+def renew(bucket: Storage, publisher: Publisher) -> None:
+    """仅延长已验签且即将过期的清单，保留全部原始授权项。"""
+    for target in TARGETS.values():
+        for component in LIMITS:
+            channel = Channel(publisher.base, component, target)
+            revision = bucket.revision(channel.key)
+            current = existing(channel, bucket, publisher, revision)
+            if current is None or current.expiresAt > int(time.time()) + RENEW_BEFORE:
+                continue
+            for entry in current.catalog.releases:
+                archive = urlsplit(entry.url).path.lstrip("/")
+                if bucket.revision(archive) is None:
+                    raise ValueError(f"Missing archive: {archive}")
+                bucket.verify_version(archive.rsplit("/", 1)[0], entry.sha256, bind=False)
+                verify_public(entry)
+            signed = publisher.issue(channel, current.catalog.releases[0], current)
+            switch(bucket, channel, revision, signed)
+            print(f"Renewed {channel.key}", flush=True)
 
 
 def main() -> None:
-    """原生任务仅暂存归档，汇总任务在双端全部成功后才能发布。"""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("stage", "activate"))
+    """原生任务仅暂存归档，独立签发任务在双端成功后才能发布。"""
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("operation", choices=("stage", "activate", "renew"))
     args = parser.parse_args()
     bucket = ReleaseBucket(os.environ)
     if args.operation == "stage":
         output = Path(os.environ["GITHUB_OUTPUT"])
         releases = [(target, validate(target, target.folder)) for target in native_targets(sys.platform)]
-        data = STAGED.dump_json(stage(releases, bucket)).decode("utf-8")
+        base = download_base(os.environ["PUBLIC_RUNTIME_BASE_URL"])
+        data = STAGED.dump_json(stage(releases, bucket, base)).decode("utf-8")
         with output.open("a", encoding="utf-8") as stream:
             stream.write(f"{sys.platform}={data}\n")
+    elif args.operation == "activate":
+        activate_matrix(
+            {key: os.environ[f"STAGED_{key.upper()}"] for key in PLATFORMS},
+            bucket, Publisher.production(os.environ),
+        )
     else:
-        activate_matrix({key: os.environ[f"STAGED_{key.upper()}"] for key in PLATFORMS}, bucket)
+        renew(bucket, Publisher.production(os.environ))
 
 
 if __name__ == '__main__':

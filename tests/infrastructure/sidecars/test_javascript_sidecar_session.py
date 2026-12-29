@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from infrastructure.sidecars.javascript.bundle import installer_path
+from infrastructure.update.zyra import installer_path
 from infrastructure.sidecars.javascript.session import JavaScriptSidecarSession
 
 

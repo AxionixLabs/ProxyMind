@@ -89,15 +89,6 @@ def test_native_coding_reuses_application_layout_for_sandbox_paths(tmp_path) -> 
         platform="darwin",
         executable=tmp_path / "Sample.app" / "Contents" / "MacOS" / published.COMMAND,
         root=tmp_path / "Sample.app" / "Contents" / "MacOS",
-        supports=(
-            tmp_path
-            / "Sample.app"
-            / "Contents"
-            / "MacOS"
-            / "schematic"
-            / "supports"
-            / "macos"
-        ),
     )
     coding = create_workspace_coding(
         root=tmp_path / "workspace",
@@ -363,7 +354,6 @@ async def test_sandbox_spawn_failure_uses_shared_tool_mapping(
         platform="win32",
         executable=tmp_path / "main.py",
         root=tmp_path,
-        supports=tmp_path / "schematic" / "supports" / "windows",
     )
     coding = create_workspace_coding(
         root=tmp_path,
@@ -412,7 +402,6 @@ async def test_unknown_execution_error_is_not_sandbox_unavailable(
         platform="win32",
         executable=tmp_path / "main.py",
         root=tmp_path,
-        supports=tmp_path / "schematic" / "supports" / "windows",
     )
     coding = create_workspace_coding(
         root=tmp_path,
@@ -489,7 +478,6 @@ async def test_unknown_outcome_is_fail_closed_for_both_command_entries(
         platform="win32",
         executable=tmp_path / "main.py",
         root=tmp_path,
-        supports=tmp_path / "schematic" / "supports" / "windows",
     )
     coding = create_workspace_coding(
         root=tmp_path,

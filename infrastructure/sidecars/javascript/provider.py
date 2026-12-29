@@ -13,12 +13,12 @@ from agent.ports.javascript import (
     NestedToolDispatch,
     JavaScriptResetDisposition,
 )
-from infrastructure.sidecars.javascript.bundle import (
+from infrastructure.sidecars.javascript.bundle import resolve_bundle
+from infrastructure.sidecars.javascript.session import JavaScriptSidecarSession
+from infrastructure.update.zyra import (
     installer_available,
     installer_path,
-    resolve_bundle,
 )
-from infrastructure.sidecars.javascript.session import JavaScriptSidecarSession
 
 
 class JavaScriptSidecarProvider:
@@ -34,7 +34,7 @@ class JavaScriptSidecarProvider:
     ) -> None:
         """固定默认工作区和宿主安装器，运行时在首次执行时获取。"""
         self.root = Path(root).resolve()
-        self.installer = installer_path(application_root or Path(__file__).resolve().parents[3])
+        self.installer = installer_path(application_root)
         self._sessions: dict[str, JavaScriptSidecarSession] = {}
         self._lock = asyncio.Lock()
         self._closed = False

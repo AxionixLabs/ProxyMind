@@ -34,7 +34,6 @@ def _source_layout(tmp_path: Path) -> ApplicationLayout:
         platform="win32",
         executable=tmp_path / "main.py",
         root=tmp_path,
-        supports=tmp_path / "schematic" / "supports" / "windows",
     )
 
 
@@ -310,7 +309,8 @@ async def test_mcp_server_runtime_injects_model_capability(
         lambda *_args, **_kwargs: config_session,
     )
     monkeypatch.setattr(mcp_server, "Preferences", lambda _session: pref)
-    monkeypatch.setattr(mcp_server, "route_shell_tools", Mock())
+    route = AsyncMock()
+    monkeypatch.setattr(mcp_server, "route_shell_tools", route)
     assert not hasattr(mcp_server, "service_endpoints")
 
     runtime = await McpServerRuntime.open(
@@ -320,6 +320,7 @@ async def test_mcp_server_runtime_injects_model_capability(
     )
 
     assert captured["runtime_services"] is runtime_services
+    route.assert_awaited_once_with(_source_layout(tmp_path))
     runtime_services.environment_capability.clear_cache_mock.assert_called_once_with()
     await runtime.close()
 

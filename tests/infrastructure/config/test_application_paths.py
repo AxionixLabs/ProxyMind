@@ -76,9 +76,7 @@ def test_source_layout_uses_entry_directory(tmp_path) -> None:
     assert layout.packaged is False
     assert layout.executable == entry.resolve()
     assert layout.root == tmp_path.resolve()
-    assert layout.supports == (
-        tmp_path / "schematic" / "supports" / "windows"
-    ).resolve()
+    assert not hasattr(layout, "supports")
 
 
 def test_windows_packaged_layout_uses_executable_directory(tmp_path) -> None:
@@ -93,9 +91,7 @@ def test_windows_packaged_layout_uses_executable_directory(tmp_path) -> None:
     assert layout.mode == "packaged"
     assert layout.packaged is True
     assert layout.root == executable.parent.resolve()
-    assert layout.supports == (
-        executable.parent / "schematic" / "supports" / "windows"
-    ).resolve()
+    assert not hasattr(layout, "supports")
 
 
 def test_macos_packaged_layout_uses_bundle_macos_directory(tmp_path) -> None:
@@ -116,9 +112,7 @@ def test_macos_packaged_layout_uses_bundle_macos_directory(tmp_path) -> None:
 
     assert layout.mode == "packaged"
     assert layout.root == executable.parent.resolve()
-    assert layout.supports == (
-        executable.parent / "schematic" / "supports" / "macos"
-    ).resolve()
+    assert not hasattr(layout, "supports")
 
 
 def test_packaged_layout_falls_back_to_absolute_argv_path(tmp_path) -> None:

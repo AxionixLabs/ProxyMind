@@ -330,7 +330,6 @@ async def _run_application(
         raise AppError(f"Application entry is unsupported: {error}") from error
 
     platform = app_layout.platform
-    supports = str(app_layout.supports)
     packaged = app_layout.packaged
 
     runtime_spec = None
@@ -425,9 +424,6 @@ async def _run_application(
             app_desc=const.APP_DESC,
         )
 
-        route_shell_tools(supports)
-        runtime_services.environment_capability.clear_cache()
-
         observe(
             "runtime.resolved",
             packaged=packaged,
@@ -481,6 +477,8 @@ async def _run_application(
             config_resolution.config,
             interactive=output_mode == "tui",
         )
+        await route_shell_tools(app_layout)
+        runtime_services.environment_capability.clear_cache()
     except BaseException as error:
         observe_exception("app.bootstrap.failed", error)
         report.close()
@@ -596,11 +594,7 @@ async def _run_controller(
     configuration_service: ConfigServiceRuntime | None = None
 
     try:
-        server = ServerManage(
-            lambda: runtime_spec.launch_command,
-            env=process_env(),
-            cwd=runtime_spec.working_directory,
-        )
+        server = ServerManage(runtime_spec, env=process_env())
 
         if output_mode == "tui":
             configuration_service = ConfigServiceRuntime(

@@ -87,7 +87,6 @@ def _patch_application_bootstrap(
         platform="darwin",
         executable=tmp_path / "main.py",
         root=tmp_path,
-        supports=tmp_path / "supports",
     )
     runtime_spec = resolve_service_runtime(
         cache_root=tmp_path / "runtimes",
@@ -114,7 +113,7 @@ def _patch_application_bootstrap(
     monkeypatch.setattr(bootstrap, "reports_dir", lambda: tmp_path / "reports")
     monkeypatch.setattr(bootstrap, "RunReport", lambda _path: report)
     monkeypatch.setattr(bootstrap, "Preferences", lambda _session: object())
-    monkeypatch.setattr(bootstrap, "route_shell_tools", lambda _supports: None)
+    monkeypatch.setattr(bootstrap, "route_shell_tools", AsyncMock())
     monkeypatch.setattr(bootstrap, "observe", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         bootstrap,
@@ -397,6 +396,7 @@ async def test_tui_bootstrap_builds_controller_only_from_post_trust_snapshot(
 
     assert result == 0
     assert runtime.screen.application is application
+    bootstrap.route_shell_tools.assert_awaited_once()
     runtime.begin_directory_trust.assert_awaited_once_with(
         workspace.resolve(),
         project_root.resolve(),
@@ -734,6 +734,7 @@ async def test_tui_bootstrap_quit_stops_before_controller_and_config_service(
 
     assert result == 0
     run_controller.assert_not_awaited()
+    bootstrap.route_shell_tools.assert_not_awaited()
     runtime.close.assert_awaited_once_with()
     report.close.assert_called_once_with()
     trust = ConfigSession(

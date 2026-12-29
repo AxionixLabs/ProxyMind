@@ -61,7 +61,7 @@ def application_config_path() -> Path:
 
 
 def runtimes_dir() -> Path:
-    """返回客户端可选组件共用的安装根目录。"""
+    """返回运行库的本机预览与检查记录目录，安装位置由受信安装器管理。"""
     return state_home() / "runtimes"
 
 

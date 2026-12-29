@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import typing
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -16,6 +17,8 @@ from mcp import types as mcp_types
 
 from infrastructure.errors import AppError
 from infrastructure.platform.ports import terminate_port_process
+from infrastructure.services.runtime_context import ServiceRuntimeSpec
+from infrastructure.update.zyra import runtime_environment
 from metadata import const
 from observability import (
     observe,
@@ -30,15 +33,13 @@ class ServerManage(object):
 
     def __init__(
         self,
-        cmd: list[str] | typing.Callable[[], list[str]],
+        spec: ServiceRuntimeSpec,
         timeout: float = 0.6,
-        env: typing.Optional[dict[str, str]] = None,
-        cwd: str | os.PathLike[str] | None = None
+        env: dict[str, str] | None = None,
     ):
-        """保存启动命令并初始化本地服务 HTTP 客户端。"""
-        self.cmd = cmd
+        """绑定工具服务运行时并初始化本地服务 HTTP 客户端。"""
+        self._spec = spec
         self.env = dict(env or {})
-        self.cwd = os.fspath(cwd) if cwd is not None else None
         self.url = config.BASE_URL.rstrip("/")
 
         parsed = urlparse(self.url)
@@ -278,25 +279,26 @@ class ServerManage(object):
         """按配置命令启动本地后台服务进程。"""
         observe("server.spawn.start", port=self.port)
 
-        kwargs: dict[str, typing.Any] = {
-            "stdin": asyncio.subprocess.DEVNULL,
-            "stdout": asyncio.subprocess.DEVNULL,
-            "stderr": asyncio.subprocess.DEVNULL
-        }
+        cwd = self._spec.working_directory
+        if not self._spec.packaged:
+            source = Path(__file__).resolve().parents[2]
+            if not cwd or not Path(cwd).is_absolute() or Path(cwd).resolve() != source:
+                raise AppError("Expected a trusted tool service source directory")
+            cwd = str(source)
 
-        if self.env:
-            kwargs["env"] = {**os.environ, **self.env}
-        if self.cwd is not None:
-            kwargs["cwd"] = self.cwd
-
-        if sys.platform.startswith("win"):
-            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-        else:
-            kwargs["start_new_session"] = True
-
+        windows = sys.platform == "win32"
+        command = self._spec.launch_command
         try:
-            command = self.cmd() if callable(self.cmd) else self.cmd
-            process = await asyncio.create_subprocess_exec(*command, **kwargs)
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                env={**runtime_environment({**os.environ, **self.env}), "HELIX_MCP_AUTH_KEY": config.MASTER},
+                cwd=cwd,
+                creationflags=subprocess.CREATE_NO_WINDOW if windows else 0,
+                start_new_session=not windows,
+            )
         except Exception as e:
             observe_exception("server.spawn.failed", e, port=self.port)
             raise AppError(f"Spawn failed: {type(e).__name__}: {e}") from e

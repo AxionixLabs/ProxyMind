@@ -4,19 +4,19 @@ from unittest.mock import patch
 import pytest
 
 from agent.ports.javascript import JavaScriptExecutionError
-from infrastructure.sidecars.javascript import bundle
+from infrastructure.update import zyra
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
 
 
 @pytest.mark.anyio
 async def test_startup_check_is_local_per_provider_and_rechecked_at_launch(tmp_path: Path) -> None:
-    installer = tmp_path / bundle.INSTALLER
+    installer = tmp_path / zyra.INSTALLER
     with patch("infrastructure.sidecars.javascript.provider.installer_path", side_effect=[
-        installer, tmp_path / "other" / bundle.INSTALLER,
+        installer, tmp_path / "other" / zyra.INSTALLER,
     ]):
         first = JavaScriptSidecarProvider(tmp_path)
         second = JavaScriptSidecarProvider(tmp_path)
-    with patch.object(bundle, "_invoke") as invoke:
+    with patch.object(zyra.RuntimeSource, "invoke") as invoke:
         assert not first.can_start
         installer.touch(mode=0o700)
         installer.write_bytes(b"test installer")

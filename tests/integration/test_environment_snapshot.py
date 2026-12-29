@@ -52,6 +52,7 @@ def test_runtime_snapshot_has_stable_protocol_shape() -> None:
     assert snapshot["snapshot_id"].startswith("envsnap_")
     assert datetime.datetime.fromisoformat(captured_at).utcoffset() is not None
     assert snapshot["source"] == "client"
+    assert set(snapshot["tools"]) == {"rg"}
     assert snapshot["status"] in {"available", "starting", "unavailable"}
     assert set(snapshot) == {
         "snapshot_id",

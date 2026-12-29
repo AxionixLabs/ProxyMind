@@ -55,7 +55,7 @@ async def test_macos_arm64_selects_its_own_runtime(tmp_path: Path, version: str)
         factory = DesktopSidecarFactory(tmp_path, platform="darwin", architecture="arm64", system_version=version)
         install.assert_not_called()
         await factory()
-        install.assert_called_once_with(tmp_path, platform="darwin", progress=None)
+        install.assert_called_once_with(tmp_path, platform="darwin", progress=None, application_root=None)
         start.assert_awaited_once_with(executable, platform="darwin")
 
 

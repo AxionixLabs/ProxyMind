@@ -145,24 +145,17 @@ def _detect_shell() -> EnvironmentShell:
 
 
 def _detect_tools() -> dict[str, EnvironmentCapability]:
-    """返回客户端明确声明的本地命令行工具能力。"""
-    return {
-        name: _tool_bin(name)
-        for name in ("7z", "ast-grep", "rg", "jq", "sqlite3", "xh", "yq")
-    }
-
-
-def _tool_bin(command: str) -> EnvironmentCapability:
-    """返回单个命令行工具的固定能力结构。"""
-    executable = shutil.which(command)
-    return EnvironmentCapability(
+    """仅声明当前命令路径中的搜索能力。"""
+    executable = shutil.which("rg")
+    search = EnvironmentCapability(
         available=executable is not None,
-        command=command,
+        command="rg",
         executable=executable,
         path=executable,
         version=None,
         source="path" if executable else "missing",
     )
+    return {"rg": search}
 
 
 def _resolved_path(value: str | Path) -> Path:

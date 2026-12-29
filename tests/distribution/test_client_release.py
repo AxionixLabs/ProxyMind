@@ -16,6 +16,7 @@ import build
 from infrastructure.errors import AppError
 from metadata import const
 from tools import client_release as release
+from tools import runtime_feed as feed
 
 
 @pytest.mark.parametrize("args", [["--pub"], ["--launcher-only"], ["--publish", "--launcher-only", "--installer"]])
@@ -30,8 +31,8 @@ def test_no_implicit_publish(args):
     "https://download.invalid/../file", "https://download.invalid/path?key=secret",
 ])
 def test_production_needs_public_base(base):
-    with pytest.raises(AppError):
-        release.download_base(base, True)
+    with pytest.raises(ValueError):
+        feed.download_base(base)
 
 
 @pytest.mark.parametrize(("ops", "machine"), [("win32", "AMD64"), ("darwin", "arm64")])
@@ -73,8 +74,8 @@ def test_failed_public_download_never_publishes_npm(tmp_path):
         patch.object(release, "run"),
         patch.object(release, "pack"),
         patch.object(release, "digest"),
-        patch.object(release, "download_base", return_value="https://download.invalid/sky"),
-        patch.object(release, "storage_config", return_value={}),
+        patch.object(release, "ReleaseBucket"),
+        patch.object(feed.Publisher, "production"),
         patch.object(release, "build_platform", return_value=(Mock(), Mock())),
         patch.object(release, "remote_integrity", return_value=None),
         patch.object(release, "upload", side_effect=AppError("download failed")),
@@ -203,17 +204,95 @@ def test_release_upload_uses_new_install_root_and_compares_receipt(tmp_path):
         url="https://cdn.invalid/sky/sky.zip", version="1.2.3", bytes=7,
         sha256=release.digest(archive), manifestSha256="a" * 64,
     )
-    runtime = release.Runtime(tmp_path / "zyra", archive, entry)
-    receipt = json.dumps({"component": "sky", "version": "1.2.3", "manifestSha256": entry.manifestSha256})
+    channel = feed.Channel("https://cdn.invalid", "sky", "win32-x64")
+    asset = release.Prepared(archive, entry, channel, "old", b"proof", 77)
+    runtime = release.Runtime(tmp_path / "zyra", (asset,))
+    check = json.dumps({"component": "sky", "target": channel.target, "sequence": 77,
+                        "latestManifestSha256": entry.manifestSha256})
+    receipt = json.dumps({"component": "sky", "target": channel.target, "version": "1.2.3", "manifestSha256": entry.manifestSha256})
     with (
-        patch("tools.runtime_storage.ReleaseBucket") as bucket,
-        patch.object(release, "run", side_effect=[receipt, receipt, "{}"]) as run,
+        patch("tools.runtime_storage.verify_public"),
+        patch.object(release, "switch") as activate,
+        patch.object(release, "run", side_effect=[check, receipt, receipt, "{}", check, receipt, "{}"]) as run,
     ):
-        release.upload(runtime, {"test": "fixture"})
-        assert bucket.return_value.ensure_archive.call_args.args[:2] == ("sky/sky.zip", archive)
+        bucket = Mock()
+        release.upload(runtime, bucket)
+        assert bucket.ensure_archive.call_args.args[:2] == ("sky/sky.zip", archive)
+        activate.assert_called_once_with(bucket, channel, "old", b"proof")
         calls = run.call_args_list
-        assert [call.args[2] for call in calls] == ["ensure", "verify"]
-        assert calls[0].kwargs["extra"] == calls[1].kwargs["extra"]
+        assert [call.args[2] for call in calls] == ["check", "ensure", "verify"]
+        assert calls[0].kwargs["extra"] == calls[1].kwargs["extra"] == calls[2].kwargs["extra"]
         assert not Path(calls[0].kwargs["extra"]["ZYRA_INSTALL_ROOT"]).exists()
-        with pytest.raises(AppError, match="verification failed"):
-            release.upload(runtime, {"test": "fixture"})
+        for _ in range(2):
+            with pytest.raises(AppError, match="verification failed"):
+                release.upload(runtime, bucket)
+
+
+@pytest.mark.parametrize("publish", [False, True])
+@pytest.mark.parametrize("only", ["rg", "sky"])
+def test_standalone_does_not_touch_client_or_npm(tmp_path, publish, only):
+    with (
+        patch.object(release, "ROOT", tmp_path),
+        patch.object(release, "run") as run,
+        patch.object(release, "build_platform") as platform,
+        patch.object(release, "build_runtime") as runtime,
+        patch.object(release, "ReleaseBucket") as bucket,
+        patch.object(feed.Publisher, "production") as signer,
+        patch.object(release, "upload") as upload,
+        patch.object(release, "remote_integrity") as registry,
+    ):
+        release.release("darwin", "arm64", publish=publish, installer=False, launcher_only=False, only=only)
+    runtime.assert_called_once()
+    assert runtime.call_args.kwargs["only"] == only
+    assert signer.called == bucket.called == upload.called == publish
+    run.assert_not_called()
+    registry.assert_not_called()
+    platform.assert_not_called()
+
+
+@pytest.mark.parametrize("args", [
+    ["--sky-only", "--installer"], ["--sky-only", "--launcher-only", "--publish"],
+    ["--preview-sidecars", "--publish"],
+])
+def test_reject_incompatible_modes(args):
+    with patch.object(release, "release") as execute, pytest.raises(SystemExit):
+        release.main(args)
+    execute.assert_not_called()
+
+
+def test_bundled_feeds_only_contain_pinned_public_parameters(tmp_path):
+    issuer = feed.Publisher(feed.PREVIEW, release.Ed25519PrivateKey.generate())
+    env = release.feed_configuration(
+        issuer, "darwin-arm64", tmp_path, None, preview_sidecars=False, standalone=False, minima={"sky": 42},
+    )
+    assert set(env) == {"ZYRA_SKY_FEED", "ZYRA_CUA_FEED", "ZYRA_HELIX_FEED", "ZYRA_RG_FEED"}
+    for component in ("sky", "helix", "cua", "rg"):
+        cfg = json.loads(Path(env[f"ZYRA_{component.upper()}_FEED"]).read_bytes())
+        assert cfg == {
+            "url": f"{feed.PREVIEW}/{component}/darwin-arm64/stable.signed.json",
+            "publicKey": issuer.public_key, "minSequence": 42 if component == "sky" else 1,
+        }
+
+
+def test_signing_credentials_do_not_reach_build_tools(tmp_path):
+    with (
+        patch.object(release, "os", environ={"PUBLIC_RUNTIME_SIGNING_PEM": "example", "PUBLIC_RUNTIME_R2_BUCKET": "test"}),
+        patch.object(release.shutil, "which", return_value="/tool"),
+        patch.object(release.subprocess, "run") as run,
+    ):
+        release.run(tmp_path, "tool")
+    assert run.call_args.kwargs["env"] == {}
+
+
+@pytest.mark.parametrize("only", [None, "sky", "rg"])
+def test_runtime_inputs_are_independent_and_the_client_gets_both(tmp_path, only):
+    with (
+        patch.object(release, "prepare_script", return_value=tmp_path / "worker") as sky,
+        patch.object(release.runtime_rg, "prepare", return_value=tmp_path / "search") as search,
+        patch.object(release, "prepare_installer") as prepare,
+    ):
+        release.build_runtime("win32", tmp_path, Mock(), None, only=only, preview_sidecars=False)
+    assert sky.called == (only != "rg")
+    assert search.called == (only != "sky")
+    assert set(prepare.call_args.args[1]) == ({only} if only else {"rg", "sky"})
+    assert prepare.call_args.args[4] == "win32-x64"

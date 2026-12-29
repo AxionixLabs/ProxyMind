@@ -32,7 +32,6 @@ from rich.text import Text
 from infrastructure.config.paths import SOURCE_ENTRY_NAME
 from infrastructure.errors import AppError
 from infrastructure.platform.macos_security import remove_macos_quarantine_tree
-from infrastructure.platform.shell_tools import SHELL_TOOL_LAYOUT
 from infrastructure.platform.terminal import Terminal
 from metadata import const
 
@@ -351,18 +350,10 @@ def macos_bundle_executables(
     launcher: Path,
 ) -> tuple[Path, ...]:
     """返回 macOS 应用中必须具备执行权限的固定入口。"""
-    supports = target / const.SCHEMATIC / const.SUPPORTS / "macos"
-    shell_tools = tuple(
-        supports / folder_name / command_name
-        for folder_name, command_name in SHELL_TOOL_LAYOUT.values()
-    )
-
     return (
         target / const.APP_NAME,
         target / launcher.name,
         *((target / "zyra",) if (target / "zyra").is_file() else ()),
-        *shell_tools,
-        supports / "ast-grep" / "sg",
         target / const.SCHEMATIC / const.KERNEL / "macos" / "eidos-server",
     )
 
@@ -688,21 +679,6 @@ def installer_dependency(ops: str, target: Path, configured: str | None) -> list
     return [(source, target / ("zyra.exe" if ops == "win32" else "zyra"))]
 
 
-def copy_supports(source: Path, destination: Path) -> None:
-    """复制内置命令，排除单独发布的工具服务及编译中间目录。"""
-    component = const.TOOL_SERVICE_COMPONENT
-    excluded = {f"{component}.{suffix}" for suffix in ("app", "dist", "build", "onefile-build")}
-
-    for ops in ("darwin", "win32"):
-        excluded.update(kernel_assets(ops).values())
-
-    def ignore(directory: str, names: list[str]) -> set[str]:
-        """只在平台目录根层过滤独立产物。"""
-        return excluded.intersection(names) if Path(directory) == source else set()
-
-    shutil.copytree(source, destination, dirs_exist_ok=True, ignore=ignore)
-
-
 def prepare_workspace(ops: str, runtime: Path) -> None:
     """在发行目录建立空工作区，运行报告由用户状态目录持有。"""
     parent = runtime / "Contents" if ops == "darwin" else runtime.parent
@@ -763,9 +739,7 @@ async def post_build() -> None:
 
             task = progress.add_task(description="Dependencies", total=len(done_list))
             for src, dst in done_list:
-                if src == s:
-                    copy_supports(src, dst)
-                elif src.is_file():
+                if src.is_file():
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, dst)
                 else:
@@ -811,14 +785,13 @@ async def post_build() -> None:
 
     done_list, fail_list = [], []
 
-    schematic, kit = app.parent.parent / const.SCHEMATIC, const.SUPPORTS
+    schematic = app.parent.parent / const.SCHEMATIC
     kernel = schematic / const.KERNEL / support
-    r, s = schematic / "resources", schematic / kit / support
+    r = schematic / "resources"
     skills = schematic / "skills"
 
     local_pack, local_file = [
         (r, target / schematic.name / r.name),
-        (s, target / schematic.name / kit / s.name),
         (skills, target / schematic.name / skills.name)
     ], [
         launch,

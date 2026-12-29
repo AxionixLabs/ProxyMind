@@ -36,102 +36,35 @@ def _doctor_context(tmp_path, *, packaged: bool = False) -> DoctorContext:
         entry_root=tmp_path,
         state_home=state_home,
         config_path=config_home / "config.toml",
-        supports=tmp_path / "supports",
         packaged=packaged,
         runtime_spec=runtime_spec,
     )
 
 
-def _darwin_doctor_context(tmp_path) -> DoctorContext:
-    """返回用于检查 macOS 内置工具的诊断上下文。"""
+def test_search_check_distinguishes_system_and_on_demand(monkeypatch, tmp_path) -> None:
     context = _doctor_context(tmp_path)
-    return DoctorContext(
-        platform="darwin",
-        entry_mode=context.entry_mode,
-        entry_root=context.entry_root,
-        state_home=context.state_home,
-        config_path=context.config_path,
-        supports=context.supports,
-        packaged=context.packaged,
-        runtime_spec=context.runtime_spec,
-    )
-
-
-def _isolate_darwin_tool_check(monkeypatch, *, executable: bool) -> None:
-    """隔离 macOS 文件名、执行权限和系统 PATH 的宿主平台差异。"""
-    monkeypatch.setattr(doctor, "executable_name", lambda command: command)
-    monkeypatch.setattr(
-        doctor.os,
-        "access",
-        lambda _path, _mode: executable,
-    )
     monkeypatch.setattr(doctor.shutil, "which", lambda _command: None)
+    monkeypatch.setattr(doctor, "installer_available", lambda _path: False)
+    missing = doctor._search_check(context)
+    assert missing.status == "warn" and missing.summary == "not found"
+    monkeypatch.setattr(doctor, "installer_available", lambda _path: True)
+    managed = doctor._search_check(context)
+    assert managed.summary == "Zyra checks ripgrep on startup"
+    assert managed.status == "warn"
+    monkeypatch.setattr(doctor.shutil, "which", lambda _command: str(tmp_path / "rg"))
+    system = doctor._search_check(context)
+    assert system.status == "pass" and system.summary == "system"
 
 
-def test_doctor_tools_cover_complete_shell_tool_layout() -> None:
-    assert doctor.DOCTOR_TOOLS == tuple(doctor.SHELL_TOOL_LAYOUT)
-
-
-@pytest.mark.parametrize("tool", doctor.DOCTOR_TOOLS)
-def test_tool_check_accepts_each_clean_bundled_tool(
-    monkeypatch,
-    tmp_path,
-    tool,
-) -> None:
-    context = _darwin_doctor_context(tmp_path)
-    folder_name, command_name = doctor.SHELL_TOOL_LAYOUT[tool]
-    executable = context.supports / folder_name / command_name
-    executable.parent.mkdir(parents=True)
-    executable.write_bytes(b"binary")
-    _isolate_darwin_tool_check(monkeypatch, executable=True)
-    monkeypatch.setattr(
-        doctor,
-        "macos_path_has_quarantine",
-        lambda _path: False,
-    )
-
-    check = doctor._tool_check(context, tool)
-
-    assert check.key == f"tool.{tool}"
-    assert check.status == "pass"
-    assert check.summary == "bundled"
-
-
-def test_tool_check_rejects_quarantined_macos_binary(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    context = _darwin_doctor_context(tmp_path)
-    executable = context.supports / "jq" / "jq"
-    executable.parent.mkdir(parents=True)
-    executable.write_bytes(b"binary")
-    _isolate_darwin_tool_check(monkeypatch, executable=True)
-    monkeypatch.setattr(
-        doctor,
-        "macos_path_has_quarantine",
-        lambda _path: True,
-    )
-
-    check = doctor._tool_check(context, "jq")
-
-    assert check.status == "fail"
-    assert check.summary == "bundled executable is quarantined"
-
-
-def test_tool_check_rejects_non_executable_bundled_tool(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    context = _darwin_doctor_context(tmp_path)
-    executable = context.supports / "yq" / "yq"
-    executable.parent.mkdir(parents=True)
-    executable.write_bytes(b"binary")
-    _isolate_darwin_tool_check(monkeypatch, executable=False)
-
-    check = doctor._tool_check(context, "yq")
-
-    assert check.status == "fail"
-    assert check.summary == "bundled executable is not executable"
+def test_packaged_doctor_checks_installer_without_launching_it(monkeypatch, tmp_path) -> None:
+    context = _doctor_context(tmp_path, packaged=True)
+    missing = tmp_path / "zyra.exe"
+    monkeypatch.setattr(doctor, "installer_path", lambda _root: missing)
+    assert doctor._entry_layout_check(context).status == "fail"
+    missing.write_bytes(b"fixture")
+    missing.chmod(0o755)
+    assert doctor._entry_layout_check(context).status == "pass"
+    assert not context.state_home.exists()
 
 
 def test_doctor_does_not_create_missing_state_home(tmp_path) -> None:
@@ -142,6 +75,7 @@ def test_doctor_does_not_create_missing_state_home(tmp_path) -> None:
     assert report.exit_code == 0
     assert not context.state_home.exists()
     checks = {check.key: check for check in report.checks}
+    assert {key for key in checks if key.startswith("tool.")} == {"tool.rg"}
     assert checks["state_home"].status == "warn"
     assert checks["config"].status == "warn"
     assert checks["external_mcp"].status == "warn"
@@ -284,7 +218,7 @@ def test_doctor_entry_skips_runtime_bootstrap(monkeypatch, tmp_path) -> None:
         platform="win32",
         executable=tmp_path / "main.py",
         root=tmp_path,
-        supports=tmp_path / "schematic" / "supports" / "windows",
+
     )
 
     monkeypatch.setattr(doctor, "resolve_cli_frontend", lambda _mode: frontend)

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import jwt
@@ -14,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 
+from sidecars.helix import service
 from sidecars.helix.compile import build_command
 from sidecars.helix.middlewares.mid_auth import (
     ServiceTokenVerifier,
@@ -28,8 +30,9 @@ from sidecars.helix.utilities.paths import resource_path
 async def test_service_verifies_client_identity_and_rejects_untrusted_claims() -> None:
     assert const.RS_URL == "http://127.0.0.1:3333/tools/mcp"
     now = int(time.time())
-    key = derive_hs256_secret(ts=now)
-    verifier = ServiceTokenVerifier()
+    master = b"test-host-credential"
+    key = derive_hs256_secret(master, ts=now)
+    verifier = ServiceTokenVerifier(master)
     claims = {
         "iss": "https://auth.tools.local/issuer",
         "aud": "tool-service-mcp",
@@ -40,9 +43,38 @@ async def test_service_verifies_client_identity_and_rejects_untrusted_claims() -
     assert access is not None
     assert access.client_id == "agent-client"
     assert access.scopes == ["user"]
+    other = derive_hs256_secret(b"wrong-credential", ts=now)
+    assert await verifier.verify_token(jwt.encode(claims, other, algorithm="HS256")) is None
     for field in ("iss", "aud"):
         invalid = jwt.encode({**claims, field: "untrusted"}, key, algorithm="HS256")
         assert await verifier.verify_token(invalid) is None
+
+
+@pytest.mark.parametrize("key", [None, " ", "test-host-credential"])
+def test_start_requires_and_consumes_host_credential(key: str | None) -> None:
+    environment = {"HELIX_HOME": "data"}
+    if key is not None:
+        environment["HELIX_MCP_AUTH_KEY"] = key
+
+    def start(level: str, secret: bytes) -> None:
+        assert environment == {"HELIX_HOME": "data"}
+        assert level == "INFO"
+        assert secret == b"test-host-credential"
+
+    with (
+        patch.object(service, "os", SimpleNamespace(environ=environment)),
+        patch.object(service.ServiceCommandLine, "parse_args", return_value=SimpleNamespace(level="INFO")),
+        patch.object(service, "run_service", side_effect=start) as run,
+    ):
+        if key and key.strip():
+            service.main()
+            run.assert_called_once()
+        else:
+            with pytest.raises(SystemExit, match="from the client"):
+                service.main()
+            run.assert_not_called()
+    assert environment == {"HELIX_HOME": "data"}
+    assert not hasattr(const, "MASTER")
 
 
 @pytest.mark.parametrize(

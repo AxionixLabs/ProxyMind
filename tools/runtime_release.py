@@ -239,7 +239,10 @@ def build(target: Target, identity: str, notary_profile: str | None, *, replace_
     if folder.is_symlink() or (not replace_existing and folder.exists()):
         raise FileExistsError(f"{folder} already exists. Use --upload-only or select a new version.")
     folder.parent.mkdir(parents=True, exist_ok=True)
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("RUNTIME_R2_")}
+    environment = {
+        k: v for k, v in os.environ.items()
+        if not k.upper().startswith(("PUBLIC_RUNTIME_", "RUNTIME_R2_", "SKY_R2_", "NPM_TOKEN", "NODE_AUTH_TOKEN"))
+    }
     with tempfile.TemporaryDirectory(prefix=".build-", dir=folder.parent) as scratch:
         work = Path(scratch) / "release"
         runtime = work / "runtime"

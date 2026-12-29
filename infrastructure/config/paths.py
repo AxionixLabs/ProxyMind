@@ -60,7 +60,6 @@ class ApplicationLayout(object):
     platform: str
     executable: Path
     root: Path
-    supports: Path
 
     @property
     def packaged(self) -> bool:
@@ -115,19 +114,11 @@ def resolve_application_layout(
 
     root = resolved_entry.parent
 
-    support_name = {
-        "win32": "windows",
-        "darwin": "macos",
-    }.get(current_platform, current_platform or "unsupported")
-
-    supports = root / const.SCHEMATIC / const.SUPPORTS / support_name
-
     return ApplicationLayout(
         mode=mode,
         platform=current_platform,
         executable=resolved_entry,
         root=root,
-        supports=supports,
     )
 
 

@@ -4,34 +4,47 @@
 """管理本地工具服务的启动、路由注册和关闭。"""
 
 import contextlib
+import os
 import typing
 
-import uvicorn
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
-from loguru import logger
-from mcp.server.auth.settings import AuthSettings
-from mcp.server.fastmcp import FastMCP
-from pydantic import AnyHttpUrl
-
 from sidecars.helix.mcp_core.core_cli import ServiceCommandLine
-from sidecars.helix.mcp_hub.hub_manage import DeviceManage
-from sidecars.helix.middlewares import register_middlewares
-from sidecars.helix.middlewares.mid_auth import ServiceTokenVerifier
-from sidecars.helix.register import register_all_tools
-from sidecars.helix.routers import register_routers
 from sidecars.helix.utilities import const
-from sidecars.helix.utilities.paths import resource_path
-from sidecars.helix.utilities.runtime import (
-    Active,
-    Idle,
-    app_ctx,
-)
 
 
 def main() -> None:
     """解析启动参数并运行本地工具服务。"""
+    # 初始化工具模块前取走凭据，避免其子进程继承。
+    key = os.environ.get("HELIX_MCP_AUTH_KEY", "")
+    if "HELIX_MCP_AUTH_KEY" in os.environ:
+        del os.environ["HELIX_MCP_AUTH_KEY"]
     log_level = ServiceCommandLine().parse_args().level
+    if not key.strip():
+        raise SystemExit("Start the local tool service from the client")
+    run_service(log_level, key.encode(const.CHARSET))
+
+
+def run_service(log_level: str, key: bytes) -> None:
+    """使用宿主交付的凭据初始化工具、路由及监听器。"""
+    import uvicorn
+    from fastapi import FastAPI
+    from fastapi.staticfiles import StaticFiles
+    from loguru import logger
+    from mcp.server.auth.settings import AuthSettings
+    from mcp.server.fastmcp import FastMCP
+    from pydantic import AnyHttpUrl
+
+    from sidecars.helix.mcp_hub.hub_manage import DeviceManage
+    from sidecars.helix.middlewares import register_middlewares
+    from sidecars.helix.middlewares.mid_auth import ServiceTokenVerifier
+    from sidecars.helix.register import register_all_tools
+    from sidecars.helix.routers import register_routers
+    from sidecars.helix.utilities.paths import resource_path
+    from sidecars.helix.utilities.runtime import (
+        Active,
+        Idle,
+        app_ctx,
+    )
+
     mcp = FastMCP(
         name=const.MCP_SERVER_NAME,
         website_url=const.APP_URL,
@@ -39,7 +52,7 @@ def main() -> None:
         port=3333,
         log_level=log_level,
         json_response=True,
-        token_verifier=ServiceTokenVerifier(),
+        token_verifier=ServiceTokenVerifier(key),
         auth=AuthSettings(
             issuer_url=AnyHttpUrl(const.ISSUER),
             resource_server_url=AnyHttpUrl(const.RS_URL),

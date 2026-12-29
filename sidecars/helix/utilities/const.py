@@ -4,7 +4,7 @@
 # ========【应用基础信息】========
 APP_DESC = "Tool Service"
 APP_CN = "本地工具服务"
-APP_VERSION = r"0.1.0"
+APP_VERSION = r"0.2.0"
 APP_YEAR = r"2026"
 APP_LICENSE = r"Proprietary License"
 CHARSET = r"UTF-8"
@@ -43,8 +43,6 @@ KEEPALIVE_SEC = 300.0
 KEEPALIVE_TIMEOUT = 3.0
 
 # ========【服务授权】========
-# openssl rand -base64 64 | tr '+/' '-_' | tr -d '=\n'
-MASTER = r"7zUyfFya8Av0_ixhxKgLeGfVkKF0xy5qQw9pGnEobEZx6kgjKmrUVHiUvdlibNKwybf_H1vRt7_-2PfMLmtACA%"
 ISSUER = r"https://auth.tools.local/issuer"
 AUDIENCE = r"tool-service-mcp"
 RS_URL = f"http://127.0.0.1:3333{MCP_MOUNT}/mcp"

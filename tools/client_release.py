@@ -15,14 +15,14 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import typing
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from pydantic import BaseModel
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from build import (
     KernelManifest,
@@ -32,40 +32,52 @@ from build import (
 )
 from infrastructure.errors import AppError
 from metadata import const
+from tools import (
+    runtime_feed,
+    runtime_rg,
+)
+from tools.runtime_feed import (
+    PREVIEW,
+    Catalog,
+    CatalogEntry,
+    Channel,
+    Publisher,
+)
+from tools.runtime_storage import (
+    ReleaseBucket,
+    Storage,
+    existing,
+    manifest_digest,
+    native_targets,
+    stage_archive,
+    switch,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "https://registry.npmjs.org"
 LAUNCHER = "@craftline/mind"
-PREVIEW = "http://127.0.0.1:48761"
 WORKER = "lib/node_modules/@eidos/repl/worker.js"
 TARGETS = {"win32": "win-x64", "darwin": "macos-arm64"}
 
 
-class CatalogEntry(BaseModel):
-    """固定下载地址和两层摘要。"""
+@dataclass(frozen=True)
+class Prepared:
+    """单个已核验的不可变对象和待激活的签名清单。"""
 
-    url: str
-    version: str
-    bytes: int
-    sha256: str
-    manifestSha256: str
-
-
-class Catalog(BaseModel):
-    """校验安装器实际嵌入的单平台清单。"""
-
-    component: typing.Literal["sky"]
-    target: str
-    releases: tuple[CatalogEntry]
+    archive: Path
+    entry: CatalogEntry
+    channel: Channel
+    revision: str | None
+    signed: bytes
+    sequence: int
 
 
 @dataclass(frozen=True)
 class Runtime:
-    """已经完成离线核验的安装器和下载对象。"""
+    """安装器与本次核验的发行对象。"""
 
     installer: Path
-    archive: Path
-    entry: CatalogEntry
+    artifacts: tuple[Prepared, ...]
 
 
 def run(
@@ -78,7 +90,7 @@ def run(
     """用参数数组运行构建步骤，限制发布凭据和旧安装器配置的继承。"""
     env = {
         key: value for key, value in os.environ.items()
-        if not key.upper().startswith(("SKY_R2_", "RUNTIME_R2_", "ZYRA_", "EIDOS_"))
+        if not key.upper().startswith(("PUBLIC_RUNTIME_", "SKY_R2_", "RUNTIME_R2_", "ZYRA_", "EIDOS_"))
         and (authenticated or key.upper() not in {"NODE_AUTH_TOKEN", "NPM_TOKEN"})
     }
     env.update(extra or {})
@@ -163,30 +175,111 @@ def prepare_script(source: Path, prebuilt: str | None) -> Path:
     return dist
 
 
-def prepare_installer(source: Path, dist: Path, out: Path, base: str, target: str) -> Runtime:
-    """先离线制包，再把该次清单编入安装器，复核目标、版本、地址及摘要。"""
+def local_catalog(out: Path, channel: Channel, signed: bytes, entry: CatalogEntry, source: Path) -> Path:
+    """预演目录沿用线上目录结构，无需上传即可验收整套下载链路。"""
+    destination = out / urlsplit(entry.url).path.lstrip("/")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if source != destination:
+        shutil.copyfile(source, destination)
+    (out / channel.key).write_bytes(signed)
+    return destination
+
+
+def feed_configuration(
+    publisher: Publisher, target: str, out: Path, bucket: Storage | None,
+    *, preview_sidecars: bool, standalone: bool, minima: dict[str, int],
+) -> dict[str, str]:
+    """编入可信公钥和分组件的更新地址，绝不向安装器传递签发凭据。"""
+    env = {}
+    for component in runtime_feed.LIMITS:
+        channel = Channel(publisher.base, component, target)
+        minimum = minima.get(component, 1)
+        if component not in minima and not standalone and bucket is not None:
+            current = existing(channel, bucket, publisher, bucket.revision(channel.key))
+            if current is None or current.expiresAt <= time.time():
+                raise AppError(f"Publish or renew {component} for {target} before publishing the client")
+            minimum = current.sequence
+        path = out / f"{component}-feed.json"
+        path.write_text(json.dumps({
+            "url": channel.url, "publicKey": publisher.public_key, "minSequence": minimum,
+        }), encoding="utf-8")
+        env[f"ZYRA_{component.upper()}_FEED"] = str(path)
+    if preview_sidecars:
+        from tools.runtime_release import validate
+
+        for runtime in native_targets(sys.platform):
+            artifact = validate(runtime, runtime.folder)
+            channel = Channel(publisher.base, runtime.name, target)
+            entry = channel.entry(runtime.version, artifact.size, artifact.hash, manifest_digest(artifact))
+            local_catalog(out, channel, publisher.issue(channel, entry, None), entry, runtime.folder / artifact.filename)
+    return env
+
+
+def prepare_object(
+    exe: Path, dist: Path, out: Path, publisher: Publisher, channel: Channel, bucket: Storage | None,
+) -> Prepared:
+    """使用安装器自身的原生打包规则，核验包与发行源配置。"""
+    component = channel.component
+    revision = bucket.revision(channel.key) if bucket is not None else None
+    prior = existing(channel, bucket, publisher, revision) if bucket is not None else None
+    if component == "sky":
+        command = ("pack",)
+        version = json.loads((dist / "manifest.json").read_bytes())["version"]
+    elif component == "rg":
+        version = runtime_rg.VERSION
+        command = ("pack-native", "rg", version)
+    else:
+        raise AppError("Unexpected release component")
+    run(ROOT, str(exe), *command, str(dist), str(out), channel.directory)
+    catalog = out / f"{component}.json"
+    data = Catalog.model_validate_json(catalog.read_bytes())
+    packed = data.releases[0]
+    archive = out / f"{component}-{channel.target}-{packed.sha256}.zip"
+    if (
+        data.target != channel.target or data.component != component or len(data.releases) != 1
+        or packed.url != f"{channel.directory}/{archive.name}" or packed.sha256 != digest(archive)
+        or packed.bytes != archive.stat().st_size or packed.version != version
+        or (component == "sky" and packed.manifestSha256 != digest(dist / "manifest.json"))
+    ):
+        raise AppError(f"Installer and {component} archive disagree")
+    entry = channel.entry(packed.version, packed.bytes, packed.sha256, packed.manifestSha256)
+    signed = publisher.issue(channel, entry, prior)
+    document = publisher.authenticate(channel, signed)
+    catalog.write_text(document.catalog.model_dump_json(by_alias=True), encoding="utf-8")
+    destination = out / urlsplit(entry.url).path.lstrip("/")
+    destination.parent.mkdir(parents=True)
+    archive.rename(destination)
+    local_catalog(out, channel, signed, entry, destination)
+    return Prepared(destination, entry, channel, revision, signed, document.sequence)
+
+
+def prepare_installer(
+    source: Path, inputs: dict[str, Path], out: Path, publisher: Publisher, target: str, bucket: Storage | None,
+    *, preview_sidecars: bool = False,
+) -> Runtime:
+    """校验打包结果，再编入签名源与发行基线，复核全部内嵌清单。"""
     cargo = ROOT / "artifacts/release/cargo"
     exe = cargo / "release" / ("zyra.exe" if sys.platform == "win32" else "zyra")
     command = ("cargo", "build", "--locked", "--release", "--target-dir", str(cargo))
     out.mkdir(parents=True)
     run(source, *command)
-    run(source, str(exe), "pack", str(dist), str(out), base)
-    catalog = out / "sky.json"
-    run(source, *command, extra={"ZYRA_SKY_CATALOG": str(catalog)})
+    artifacts = tuple(
+        prepare_object(exe, dist, out, publisher, Channel(publisher.base, component, target), bucket)
+        for component, dist in inputs.items()
+    )
+    extra = feed_configuration(
+        publisher, target, out, bucket, preview_sidecars=preview_sidecars, standalone=len(inputs) == 1,
+        minima={asset.channel.component: asset.sequence for asset in artifacts},
+    )
+    for component in inputs:
+        extra[f"ZYRA_{component.upper()}_CATALOG"] = str(out / f"{component}.json")
+    run(source, *command, extra=extra)
     installer = Path(shutil.copy2(exe, out.parent / exe.name))
-    embedded = run(source, str(installer), "catalog", "sky", capture=True)
-    data = Catalog.model_validate_json(embedded, strict=True)
-    entry = data.releases[0]
-    archive = out / f"sky-{target}-{entry.sha256}.zip"
-    if (
-        data.target != target or json.loads(embedded) != json.loads(catalog.read_bytes())
-        or not re.fullmatch("[a-f0-9]{64}", entry.sha256)
-        or entry.url != f"{base}/{archive.name}" or entry.sha256 != digest(archive)
-        or entry.bytes != archive.stat().st_size or entry.manifestSha256 != digest(dist / "manifest.json")
-        or entry.version != json.loads((dist / "manifest.json").read_bytes())["version"]
-    ):
-        raise AppError("Installer and Sky archive disagree")
-    return Runtime(installer, archive, entry)
+    for asset in artifacts:
+        embedded = run(source, str(installer), "catalog", asset.channel.component, capture=True)
+        if Catalog.model_validate_json(embedded) != publisher.authenticate(asset.channel, asset.signed).catalog:
+            raise AppError(f"Embedded {asset.channel.component} baseline mismatch")
+    return Runtime(installer, artifacts)
 
 
 def check_package(tarball: Path, name: str, expected: dict[str, str]) -> None:
@@ -244,52 +337,35 @@ def client_files(ops: str, host: KernelManifest, installer: Path) -> dict[str, s
     }
 
 
-def download_base(configured: str, publish: bool) -> str:
-    """预演可以使用本机地址。线上必须使用无凭据的公开下载目录。"""
-    if not configured and not publish:
-        return PREVIEW
-    base = configured.rstrip("/")
-    url = urlsplit(base)
-    if (
-        not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._-]+)*", base)
-        or not url.hostname or url.hostname in {"localhost", "127.0.0.1"}
-        or any(part in {".", ".."} for part in url.path.split("/"))
-    ):
-        raise AppError("Set SKY_RELEASE_BASE_URL to a public HTTPS download directory")
-    return base
+def upload(runtime: Runtime, bucket: Storage) -> None:
+    """公开归档校验通过后条件切换，使用随包安装器实际发现、安装并离线核验。"""
+    for asset in runtime.artifacts:
+        stage_archive(bucket, asset.entry, asset.archive)
+    for asset in runtime.artifacts:
+        key = urlsplit(asset.entry.url).path.lstrip("/")
+        bucket.verify_version(key.rsplit("/", 1)[0], asset.entry.sha256, bind=True)
+    for asset in runtime.artifacts:
+        switch(bucket, asset.channel, asset.revision, asset.signed)
+        check_installed(runtime.installer, asset)
 
 
-def storage_config() -> dict[str, str]:
-    """为现有存储适配器单独映射公开下载桶配置，不继承私有桶地址。"""
-    config = {
-        "RUNTIME_R2_" + key: os.environ.get("SKY_R2_" + key, "").strip()
-        for key in ("ACCOUNT_ID", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
-    }
-    if not all(config.values()):
-        raise AppError("Configure dedicated SKY_R2_* credentials before publishing")
-    return config
-
-
-def upload(runtime: Runtime, config: dict[str, str]) -> None:
-    """向公开下载桶追加不可变归档，并用随包安装器从真实地址回读验证。"""
-    from tools.runtime_release import Member
-    from tools.runtime_storage import ReleaseBucket
-
-    bucket = ReleaseBucket(config)
-    entry = runtime.entry
-    key = urlsplit(entry.url).path.lstrip("/")
-    bucket.ensure_archive(key, runtime.archive, Member(size=entry.bytes, hash=entry.sha256))
+def check_installed(installer: Path, asset: Prepared) -> None:
+    """在全新目录检查清单发现、安装和断网复核回执。"""
+    entry = asset.entry
+    component = asset.channel.component
     with tempfile.TemporaryDirectory() as sandbox:
         env = {"ZYRA_INSTALL_ROOT": sandbox}
-        for action in ("ensure", "verify"):
-            receipt = json.loads(run(
-                ROOT, str(runtime.installer), action, "sky", "--client", "mind", extra=env, capture=True,
+        for action in ("check", "ensure", "verify"):
+            result = json.loads(run(
+                ROOT, str(installer), action, component, "--client", "mind", extra=env, capture=True,
             ))
-            if (
-                not isinstance(receipt, dict) or receipt.get("component") != "sky"
-                or receipt.get("manifestSha256") != entry.manifestSha256 or receipt.get("version") != entry.version
-            ):
-                raise AppError("Public Sky download verification failed")
+            expected: dict[str, str | int] = {"component": component, "target": asset.channel.target}
+            if action == "check":
+                expected.update(sequence=asset.sequence, latestManifestSha256=entry.manifestSha256)
+            else:
+                expected.update(version=entry.version, manifestSha256=entry.manifestSha256)
+            if not isinstance(result, dict) or any(result.get(k) != v for k, v in expected.items()):
+                raise AppError(f"Public {component} download verification failed")
 
 
 def remote_integrity(name: str) -> str | None:
@@ -337,12 +413,34 @@ def finish_launcher(launcher: Path, *, require_both: bool) -> None:
     publish_package(LAUNCHER, launcher)
 
 
-def build_platform(ops: str, out: Path, base: str, installer: bool) -> tuple[Runtime, Path]:
+def build_runtime(
+    ops: str, out: Path, publisher: Publisher, bucket: Storage | None, *, only: str | None, preview_sidecars: bool,
+) -> Runtime:
+    """客户端同步准备脚本和搜索工具，也允许任一组件单独发行。"""
+    inputs = {}
+    if only in (None, "sky"):
+        inputs["sky"] = prepare_script(ROOT.parent / "Sky", os.environ.get("SKY_DIST"))
+    if only in (None, "rg"):
+        inputs["rg"] = runtime_rg.prepare(ops, out / "rg", os.environ.get("RG_ARCHIVE"))
+    if not inputs:
+        raise AppError("Unknown runtime release")
+    return prepare_installer(
+        ROOT.parent / "Zyra", inputs, out / "public", publisher, runtime_feed.TARGETS[ops], bucket,
+        preview_sidecars=preview_sidecars,
+    )
+
+
+def build_platform(
+    ops: str, out: Path, publisher: Publisher, bucket: Storage | None, installer: bool, preview_sidecars: bool,
+) -> tuple[Runtime, Path]:
     """装配本机客户端，按需生成系统安装包，然后检查实际 npm 包。"""
-    target = "win32-x64" if ops == "win32" else "darwin-arm64"
     host = prepare_host(ops, ROOT.parent / "Eidos", out / "kernel")
-    dist = prepare_script(ROOT.parent / "Sky", os.environ.get("SKY_DIST"))
-    runtime = prepare_installer(ROOT.parent / "Zyra", dist, out / "sky", base, target)
+    runtime = build_runtime(ops, out, publisher, bucket, only=None, preview_sidecars=preview_sidecars)
+    if bucket is not None:
+        with tempfile.TemporaryDirectory() as sandbox:
+            for target in native_targets(ops):
+                run(ROOT, str(runtime.installer), "check", target.name, "--client", "mind",
+                    extra={"ZYRA_INSTALL_ROOT": sandbox})
     run(ROOT, sys.executable, "build.py", extra={"ZYRA_BIN": str(runtime.installer)})
     if installer:
         if ops == "win32":
@@ -354,7 +452,10 @@ def build_platform(ops: str, out: Path, base: str, installer: bool) -> tuple[Run
     return runtime, archive
 
 
-def release(ops: str, machine: str, *, publish: bool, launcher_only: bool, installer: bool) -> None:
+def release(
+    ops: str, machine: str, *, publish: bool, launcher_only: bool, installer: bool,
+    only: str | None = None, preview_sidecars: bool = False,
+) -> None:
     """仅显式发布才使用存储和注册表凭据。"""
     if not launcher_only and (ops, machine.lower()) not in {
         ("darwin", "arm64"), ("win32", "amd64"), ("win32", "x86_64"),
@@ -362,27 +463,36 @@ def release(ops: str, machine: str, *, publish: bool, launcher_only: bool, insta
         raise AppError("Use native macOS arm64 or Windows x64")
     if not re.fullmatch(r"\d+\.\d+\.\d+", const.APP_VERSION):
         raise AppError("Expected a stable client version")
-    base = download_base(os.environ.get("SKY_RELEASE_BASE_URL", ""), publish) if not launcher_only else ""
-    if publish:
+    if preview_sidecars and (publish or only or launcher_only):
+        raise AppError("Sidecar preview cannot be published")
+    if publish and not only:
         run(ROOT, "npm", "whoami", "--registry", REGISTRY, authenticated=True)
         if not launcher_only and remote_integrity(f"{LAUNCHER}-{ops}") is not None:
             raise AppError("Platform package already published. Check APP_VERSION or use --publish --launcher-only.")
-    config = storage_config() if publish and not launcher_only else None
+    bucket = ReleaseBucket(os.environ) if publish and not launcher_only else None
+    publisher = Publisher.production(os.environ) if bucket is not None else Publisher(PREVIEW, Ed25519PrivateKey.generate())
     folder = ROOT / "artifacts/release" / const.APP_VERSION
     folder.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix=f"{ops}-", dir=folder))
     print(f"发行目录 {out}", flush=True)
+    if only:
+        runtime = build_runtime(ops, out, publisher, bucket, only=only, preview_sidecars=False)
+        if bucket is None:
+            print(f"{only} 预演完成，未上传。下载目录 {publisher.base}")
+        else:
+            upload(runtime, bucket)
+        return
     run(ROOT / "npm", "npm", "run", "sync:product")
     run(ROOT / "npm", "npm", "run", "check")
     launcher = pack(out, "launcher", LAUNCHER, {
         "package/bin/cli.js": digest(ROOT / "npm/packages/launcher/bin/cli.js"),
     })
     if not launcher_only:
-        runtime, package = build_platform(ops, out, base, installer)
-        if config is None:
-            print(f"本机预演完成，未上传。Sky 下载目录 {base}")
+        runtime, package = build_platform(ops, out, publisher, bucket, installer, preview_sidecars)
+        if bucket is None:
+            print(f"本机预演完成，未上传。下载目录 {publisher.base}")
             return
-        upload(runtime, config)
+        upload(runtime, bucket)
         publish_package(f"{LAUNCHER}-{ops}", package)
     if publish:
         finish_launcher(launcher, require_both=launcher_only)
@@ -391,15 +501,22 @@ def release(ops: str, machine: str, *, publish: bool, launcher_only: bool, insta
 def main(argv: list[str]) -> None:
     """命令行默认预演，禁止使用缩写意外开启发布。"""
     parser = argparse.ArgumentParser(prog="python build.py release", allow_abbrev=False)
-    parser.add_argument("--publish", action="store_true", help="上传 Sky，发布本平台 npm 包，双端齐备后发布启动器")
-    parser.add_argument("--launcher-only", action="store_true", help="只核验双端并补发启动器，需 --publish")
+    parser.add_argument("--publish", action="store_true", help="上传 Sky 和 RG，发布本平台 npm 包，双端齐备后发布启动器")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rg-only", dest="only", action="store_const", const="rg", help="只准备 RG，添加 --publish 后独立发布")
+    mode.add_argument("--sky-only", dest="only", action="store_const", const="sky", help="只准备 Sky，添加 --publish 后独立发布")
+    mode.add_argument("--preview-sidecars", action="store_true", help="预演加入本机已构建的工具和桌面运行库")
+    mode.add_argument("--launcher-only", action="store_true", help="只核验双端并补发启动器，需 --publish")
     parser.add_argument("--installer", action="store_true", help="同时生成本平台系统安装包")
     args = parser.parse_args(argv)
+    if (args.only and args.installer) or (args.preview_sidecars and args.publish):
+        parser.error("Invalid release mode")
     if args.launcher_only and (not args.publish or args.installer):
         parser.error("--launcher-only requires --publish and excludes --installer")
     try:
         release(sys.platform, platform.machine(), publish=args.publish,
-                launcher_only=args.launcher_only, installer=args.installer)
+                launcher_only=args.launcher_only, installer=args.installer, only=args.only,
+                preview_sidecars=args.preview_sidecars)
     except (OSError, subprocess.CalledProcessError, ValueError, tarfile.TarError) as error:
         raise AppError(f"Client release failed: {error}") from error
 

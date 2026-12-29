@@ -1,6 +1,8 @@
 name: Runtime Packages
 
 on:
+  schedule:
+    - cron: '27 4 * * 1'
   push:
     branches: [main]
     paths:
@@ -18,8 +20,13 @@ on:
       - 'tests/distribution/test_runtime*.py'
   workflow_dispatch:
     inputs:
+      self_hosted:
+        description: Run isolated installer and authorization checks on macOS and Windows without publishing
+        type: boolean
+        required: false
+        default: false
       publish:
-        description: Publish both platforms to production R2 and update stable manifests (main only)
+        description: Publish both platforms to public R2 and sign release feeds (main only)
         type: boolean
         required: true
         default: false
@@ -28,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: runtime-${{ inputs.publish && 'production' || github.ref }}
+  group: runtime-${{ inputs.self_hosted && 'self' || (inputs.publish || github.event_name == 'schedule') && 'production' || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -36,7 +43,7 @@ env:
 
 jobs:
   verify:
-    if: github.event_name == 'push' || !inputs.publish
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.publish && !inputs.self_hosted)
     strategy: &native
       fail-fast: false
       matrix:
@@ -55,8 +62,40 @@ jobs:
           cache: pip
       - uses: ./.github/actions/build-runtimes
 
+  runtime-self:
+    if: github.event_name == 'workflow_dispatch' && inputs.self_hosted && !inputs.publish && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macOS, Windows]
+    runs-on: [self-hosted, '${{ matrix.os }}']
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *python
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.22.3'
+      - name: Check signed publishing, offline installation, cancellation and local authentication
+        shell: bash
+        run: |
+          python -m venv .runtime-check
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            source .runtime-check/Scripts/activate
+          else
+            source .runtime-check/bin/activate
+          fi
+          python -m pip install -r requirements.txt
+          python -m pytest -q tests/distribution/test_client_release.py tests/distribution/test_runtime*.py \
+            tests/infrastructure/update/test_zyra.py tests/infrastructure/update/test_upgrade_runtime.py \
+            tests/infrastructure/platform/test_shell_tools.py tests/integration/test_environment_snapshot.py \
+            tests/infrastructure/sidecars/desktop/test_{factory,install,macos_install}.py \
+            tests/infrastructure/sidecars/test_javascript_sidecar_bundle.py \
+            tests/infrastructure/services/test_server_manage.py tests/protocol/transport/test_service_auth.py \
+            sidecars/helix/tests/test_service.py
+
   stage:
-    if: &manual github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: &manual github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.self_hosted && github.ref == 'refs/heads/main'
     strategy: *native
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -70,11 +109,12 @@ jobs:
       - uses: ./.github/actions/build-runtimes
       - name: Stage immutable archives and verify R2 readback
         id: stage
-        env: &credentials
-          RUNTIME_R2_ACCOUNT_ID: ${{ secrets.RUNTIME_R2_ACCOUNT_ID }}
-          RUNTIME_R2_BUCKET: ${{ secrets.RUNTIME_R2_BUCKET }}
-          RUNTIME_R2_ACCESS_KEY_ID: ${{ secrets.RUNTIME_R2_ACCESS_KEY_ID }}
-          RUNTIME_R2_SECRET_ACCESS_KEY: ${{ secrets.RUNTIME_R2_SECRET_ACCESS_KEY }}
+        env:
+          PUBLIC_RUNTIME_BASE_URL: ${{ vars.PUBLIC_RUNTIME_BASE_URL }}
+          PUBLIC_RUNTIME_R2_ACCOUNT_ID: ${{ secrets.PUBLIC_RUNTIME_R2_ACCOUNT_ID }}
+          PUBLIC_RUNTIME_R2_BUCKET: ${{ secrets.PUBLIC_RUNTIME_R2_BUCKET }}
+          PUBLIC_RUNTIME_R2_ACCESS_KEY_ID: ${{ secrets.PUBLIC_RUNTIME_R2_ACCESS_KEY_ID }}
+          PUBLIC_RUNTIME_R2_SECRET_ACCESS_KEY: ${{ secrets.PUBLIC_RUNTIME_R2_SECRET_ACCESS_KEY }}
         run: python -m tools.runtime_storage stage
 
   activate:
@@ -90,6 +130,26 @@ jobs:
       - *checkout
       - *python
       - run: python -m pip install -r requirements.txt
-      - name: Check all four objects and update stable manifests
-        env: *credentials
+      - name: Check all four objects and sign stable feeds
+        env: &signing
+          PUBLIC_RUNTIME_BASE_URL: ${{ vars.PUBLIC_RUNTIME_BASE_URL }}
+          PUBLIC_RUNTIME_PUBLIC_KEY: ${{ vars.PUBLIC_RUNTIME_PUBLIC_KEY }}
+          PUBLIC_RUNTIME_SIGNING_PEM: ${{ secrets.PUBLIC_RUNTIME_SIGNING_PEM }}
+          PUBLIC_RUNTIME_R2_ACCOUNT_ID: ${{ secrets.PUBLIC_RUNTIME_R2_ACCOUNT_ID }}
+          PUBLIC_RUNTIME_R2_BUCKET: ${{ secrets.PUBLIC_RUNTIME_R2_BUCKET }}
+          PUBLIC_RUNTIME_R2_ACCESS_KEY_ID: ${{ secrets.PUBLIC_RUNTIME_R2_ACCESS_KEY_ID }}
+          PUBLIC_RUNTIME_R2_SECRET_ACCESS_KEY: ${{ secrets.PUBLIC_RUNTIME_R2_SECRET_ACCESS_KEY }}
         run: python -m tools.runtime_storage activate
+
+  renew:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.PUBLIC_RUNTIME_AUTO_RENEW == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: runtime-production
+    steps:
+      - *checkout
+      - *python
+      - run: python -m pip install -r requirements.txt
+      - name: Renew authenticated feeds approaching expiry
+        env: *signing
+        run: python -m tools.runtime_storage renew

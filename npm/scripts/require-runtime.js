@@ -6,13 +6,11 @@ import { fileURLToPath } from "node:url";
 import { syncProduct } from "./product.js";
 
 // 只允许构建生成的空目录，避免把本地工作文件或历史报告带入发布包。
-export function checkRuntimeLayout(structure, platform, { workspace, service, engine }) {
+export function checkRuntimeLayout(structure, platform, { workspace, engine }) {
   const windows = platform === "win32";
-  const supports = path.join(path.dirname(structure), windows ? engine : "MacOS", "schematic", "supports",
-    windows ? "windows" : "macos");
-  const optional = path.join(supports, service + (windows ? ".dist" : ".app"));
-  if (lstatSync(optional, { throwIfNoEntry: false })) {
-    throw new Error(`Optional service must not be bundled: ${optional}. Rebuild before publishing.`);
+  const supports = path.join(path.dirname(structure), windows ? engine : "MacOS", "schematic", "supports");
+  if (lstatSync(supports, { throwIfNoEntry: false })) {
+    throw new Error(`External tools must not be bundled: ${supports}. Rebuild before publishing.`);
   }
   const child = path.join(structure, workspace);
   if (!lstatSync(structure).isDirectory() ||

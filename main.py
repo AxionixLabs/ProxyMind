@@ -210,6 +210,7 @@ def create_application_host(
     )
     desktop = DesktopRuntime(DesktopSidecarFactory(
         runtimes_dir() / "cua",
+        application_root=application_layout.root if application_layout is not None else None,
         progress=RuntimeDownloadProgress(frontend.runtime),
     ))
     return ApplicationHost(

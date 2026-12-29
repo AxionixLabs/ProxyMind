@@ -40,6 +40,7 @@ from infrastructure.sidecars.desktop.protocol import (
     decode_windows,
     encode_request,
 )
+from infrastructure.update.zyra import runtime_environment
 
 ResultValue = typing.TypeVar("ResultValue")
 DEFAULT_DESKTOP_REQUEST_TIMEOUT = 30.0
@@ -75,6 +76,7 @@ class DesktopSidecarSession:
                 *command, "--parent-pid", str(os.getpid()),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE, limit=RESPONSE_LIMIT,
+                env=runtime_environment(os.environ),
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
             )
         except OSError as error:

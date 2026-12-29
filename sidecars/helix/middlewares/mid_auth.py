@@ -16,24 +16,26 @@ from mcp.server.auth.provider import (
 from sidecars.helix.utilities import const
 
 
-def derive_hs256_secret(*, step_sec: int = 300, ts: int | None = None) -> str:
-    """
-    step_sec=300 -> 5分钟轮换一次
-    返回 base64url 的派生 secret（字符串）
-    """
-    if ts is None: ts = int(time.time())
+def derive_hs256_secret(key: bytes, *, step_sec: int = 300, ts: int | None = None) -> str:
+    """按时间窗口派生本地服务使用的 HS256 密钥。"""
+    if ts is None:
+        ts = int(time.time())
 
     bucket = ts // step_sec
 
     msg = str(bucket).encode(const.CHARSET)
-    key = const.MASTER.encode(const.CHARSET)
-
     digest = hmac.new(key, msg, hashlib.sha256).digest()
     return base64.urlsafe_b64encode(digest).decode(const.CHARSET).rstrip("=")
 
 
 class ServiceTokenVerifier(TokenVerifier):
     """验证本地工具服务的访问令牌。"""
+
+    def __init__(self, key: bytes) -> None:
+        """只持有宿主在启动时交付的凭据。"""
+        if not key.strip():
+            raise ValueError("Missing local tool service authentication key")
+        self._key = key
 
     async def verify_token(self, token: str) -> typing.Optional[AccessToken]:
         """
@@ -44,7 +46,7 @@ class ServiceTokenVerifier(TokenVerifier):
 
         for ts in (now := int(time.time()), now - step_sec, now + step_sec):
             # 基于 master secret + 时间桶(bucket)派生出本窗口的临时 HS256 secret
-            secret = derive_hs256_secret(ts=ts)
+            secret = derive_hs256_secret(self._key, ts=ts)
 
             try:
                 # 校验 JWT 签名(HS256) + issuer/audience + exp/iss/aud 必须存在

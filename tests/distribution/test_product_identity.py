@@ -194,8 +194,8 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         optional.mkdir(parents=True)
         result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
         assert result.returncode != 0
-        assert "Optional service must not be bundled" in result.stderr
-        optional.rmdir()
+        assert "External tools must not be bundled" in result.stderr
+        shutil.rmtree(optional.parents[1])
         extra = "Structure/Reports" if platform == "win32" else "Structure/Workspace/local"
         (root / extra).mkdir()
         result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
