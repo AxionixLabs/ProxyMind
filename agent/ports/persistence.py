@@ -63,16 +63,6 @@ class RunRecoveryResolutionRecord:
     resolved_at: str
 
 
-@dataclass(frozen=True, slots=True)
-class RunFact:
-    """描述一个 Run 可独立读取的最终消息、工具或证据事实。"""
-
-    run_id: str
-    kind: str
-    position: int
-    payload: Mapping[str, typing.Any]
-
-
 class RunPersistenceConflict(ValueError):
     """表示持久化身份或事件序列与已有 Run 事实冲突。"""
 
@@ -152,15 +142,6 @@ class RunPersistence(typing.Protocol):
         after_sequence: int = 0,
     ) -> tuple[RunEvent, ...]:
         """从指定本地事件游标之后读取 Run 事实。"""
-        ...
-
-    async def load_facts(
-        self,
-        run_id: str,
-        *,
-        kind: str | None = None,
-    ) -> tuple[RunFact, ...]:
-        """读取最终消息、工具结果、审批决定和证据引用。"""
         ...
 
 

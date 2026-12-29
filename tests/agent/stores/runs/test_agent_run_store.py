@@ -97,7 +97,7 @@ async def _append_started(
 
 
 @pytest.mark.anyio
-async def test_run_store_commits_event_snapshot_outbox_and_final_facts(
+async def test_run_store_commits_terminal_result_once_in_event(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
@@ -108,24 +108,17 @@ async def test_run_store_commits_event_snapshot_outbox_and_final_facts(
         return _Result()
 
     result = await application.submit(command, execute)
-    facts = await application.facts(command.run_id)
     events = await application.events(command.run_id)
     await application.close()
 
     assert result.projection.status == "completed"
     assert [event.sequence for event in events] == [1, 2, 3]
-    assert {fact.kind for fact in facts} == {
-        "approval_decision",
-        "assistant_message",
-        "evidence_reference",
-        "final_result",
-        "tool_result",
-    }
-    assert next(
-        fact for fact in facts if fact.kind == "assistant_message"
-    ).payload == {"text": "final answer"}
+    assert events[-1].to_dict()["payload"]["result"] == _Result().to_dict()
 
     with sqlite3.connect(db_path) as connection:
+        assert "result_json" not in {row[1] for row in connection.execute("PRAGMA table_info(run_outbox)")}
+        assert not connection.execute("SELECT 1 FROM sqlite_master WHERE name='run_facts'").fetchone()
+        assert connection.execute("SELECT count(*) FROM run_events WHERE event_json LIKE '%final answer%'").fetchone() == (1,)
         snapshot = connection.execute(
             "SELECT status, sequence, snapshot_version, effect_status FROM run_snapshots"
         ).fetchone()
@@ -138,7 +131,7 @@ async def test_run_store_commits_event_snapshot_outbox_and_final_facts(
     assert outbox[0:2] == ("committed", 1)
     assert len(outbox[2]) == 64
     assert outbox[3] == "manual"
-    assert schema_version == 8
+    assert schema_version == 9
 
 
 @pytest.mark.anyio
@@ -167,11 +160,51 @@ async def test_upgrade_discards_request_cache_and_preserves_running_turn(tmp_pat
     (snapshot,) = await reopened.recover_session(command.session_id)
     assert snapshot.command == command
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (8,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (9,)
         assert connection.execute(
             "SELECT 1 FROM sqlite_master WHERE name='run_remote_requests'"
         ).fetchone() is None
         assert connection.execute("SELECT run_id FROM run_outbox").fetchone() == (command.run_id,)
+
+
+@pytest.mark.anyio
+async def test_upgrade_keeps_recovery_decision_without_terminal_copies(tmp_path: Path) -> None:
+    path = tmp_path / "runtime.db"
+    store = SQLiteRunStore(path)
+    finished = _command()
+    resolved = _command(run_id="recovered", command_id="recovery")
+    await _append_started(store, finished)
+    await store.append_event(finished, _event(
+        finished, 3, "run_completed", "completed", payload={"status": "completed", "result": _Result().to_dict()},
+    ))
+    await _append_started(store, resolved)
+    decision = await store.resolve_recovery(
+        resolved.run_id, request_id="decision", resolution="committed", result_payload={"turn_id": "recovered"},
+    )
+    events = await store.load_events(finished.run_id)
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE run_facts(run_id TEXT, kind TEXT, position INTEGER, payload_json TEXT, created_at TEXT,
+                PRIMARY KEY(run_id, kind, position), FOREIGN KEY(run_id) REFERENCES run_snapshots(run_id));
+            INSERT INTO run_facts SELECT run_id,'recovery_resolution',0,recovery_json,updated_at
+                FROM run_snapshots WHERE recovery_json IS NOT NULL;
+            ALTER TABLE run_snapshots DROP COLUMN recovery_json;
+            ALTER TABLE run_outbox ADD COLUMN result_json TEXT;
+            PRAGMA user_version=8;
+        """)
+        payload = json.dumps(_Result().to_dict())
+        db.execute("UPDATE run_outbox SET result_json=? WHERE run_id=?", (payload, finished.run_id))
+        db.execute("INSERT INTO run_facts VALUES (?, 'final_result', 0, ?, '')", (finished.run_id, payload))
+    reopened = SQLiteRunStore(path)
+    assert await reopened.recover_session(resolved.session_id) == ()
+    assert await reopened.load_events(finished.run_id) == events
+    assert await reopened.resolve_recovery(
+        resolved.run_id, request_id="decision", resolution="committed", result_payload={"turn_id": "recovered"},
+    ) == decision
+    with sqlite3.connect(path) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='run_facts'").fetchone()
+        assert "result_json" not in {row[1] for row in db.execute("PRAGMA table_info(run_outbox)")}
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 @pytest.mark.anyio
@@ -389,7 +422,6 @@ async def test_recovery_read_failure_keeps_persisted_queue_closed(
     persistence.append_event.side_effect = store.append_event
     persistence.find_run.side_effect = store.find_run
     persistence.load_events.side_effect = store.load_events
-    persistence.load_facts.side_effect = store.load_facts
     persistence.resolve_recovery.side_effect = store.resolve_recovery
     recovery_failures: list[bool] = [False]
 
@@ -482,9 +514,9 @@ async def test_local_terminal_clears_persisted_and_cached_recovery_gate(
     assert recovery.restore_commands == ()
     assert recovery.resolved_run_ids == (command.run_id,)
     assert completed.projection.status == "completed"
-    facts = await store.load_facts(command.run_id, kind="recovery_resolution")
-    assert len(facts) == 1
-    assert facts[0].payload["result_payload"]["status"] == status
+    with sqlite3.connect(db_path) as connection:
+        saved = connection.execute("SELECT recovery_json FROM run_snapshots WHERE run_id=?", (command.run_id,)).fetchone()
+        assert json.loads(saved[0])["result_payload"]["status"] == status
     sessions.reconcile_turn.assert_awaited_once_with(command.coordinates)
     assert recovery.confirmed_turns == (ConfirmedTurn(command.coordinates, status),)
 

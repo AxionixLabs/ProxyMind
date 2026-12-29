@@ -5,7 +5,7 @@ import typing
 
 from agent.stores.sessions.retirement import key_guard_sql
 
-RUN_STORE_SCHEMA_VERSION: typing.Final = 8
+RUN_STORE_SCHEMA_VERSION: typing.Final = 9
 RUN_SNAPSHOT_VERSION: typing.Final = 1
 
 RUN_STORE_SCHEMA_SQL = """
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS run_snapshots (
     snapshot_version INTEGER NOT NULL,
     effect_id TEXT NOT NULL,
     effect_status TEXT NOT NULL,
+    recovery_json TEXT,
     updated_at TEXT NOT NULL,
     UNIQUE (session_id, idempotency_key)
 );
@@ -50,7 +51,6 @@ CREATE TABLE IF NOT EXISTS run_outbox (
     replay TEXT NOT NULL,
     status TEXT NOT NULL,
     attempt_count INTEGER NOT NULL DEFAULT 0,
-    result_json TEXT,
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -60,22 +60,12 @@ CREATE TABLE IF NOT EXISTS run_outbox (
 CREATE INDEX IF NOT EXISTS idx_run_outbox_status
     ON run_outbox (status, updated_at);
 
-CREATE TABLE IF NOT EXISTS run_facts (
-    run_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    payload_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (run_id, kind, position),
-    FOREIGN KEY (run_id) REFERENCES run_snapshots(run_id)
-);
 """
 
-RUN_STORE_SCHEMA_SQL += "".join(key_guard_sql(table, "session_id", "local_session")
-                              for table in ("run_events", "run_snapshots", "run_outbox"))
-RUN_STORE_SCHEMA_SQL += "".join(key_guard_sql(table, "run_id", "run") for table in (
-    "run_events", "run_snapshots", "run_outbox", "run_facts",
-))
+RUN_STORE_SCHEMA_SQL += "".join(
+    key_guard_sql(table, "session_id", "local_session") + key_guard_sql(table, "run_id", "run")
+    for table in ("run_events", "run_snapshots", "run_outbox")
+)
 
 
 if __name__ == '__main__':

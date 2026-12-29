@@ -18,7 +18,6 @@ from agent.domain import (
 )
 from agent.ports import (
     RecoveryResolution,
-    RunFact,
     RunPersistenceConflict,
     RunRecoveryResolutionRecord,
     RunSnapshot,
@@ -31,10 +30,7 @@ from agent.protocol.commands import (
     parse_run_command,
     command_fingerprint,
 )
-from agent.protocol.json_value import (
-    ThawedJsonValue,
-    thaw_json,
-)
+from agent.protocol.json_value import ThawedJsonValue
 from agent.ports.session_deletion import (
     LocalDeletionTarget,
     SessionDeletionConflict,
@@ -49,7 +45,6 @@ from .records import (
     run_effect_id,
     run_status_for_event,
     snapshot_from_row,
-    terminal_facts,
 )
 from .schema import (
     RUN_SNAPSHOT_VERSION,
@@ -59,7 +54,7 @@ from .schema import (
 
 
 class SQLiteRunStore:
-    """使用独立 SQLite 文件事务保存 Run 事件、快照、事实和 outbox。"""
+    """使用独立 SQLite 文件事务保存 Run 事件、含恢复决议的快照和 outbox。"""
 
     def __init__(self, db_path: str | Path) -> None:
         """绑定 Agent Harness 专用数据库文件。"""
@@ -150,23 +145,6 @@ class SQLiteRunStore:
             after_sequence,
         )
 
-    async def load_facts(
-        self,
-        run_id: str,
-        *,
-        kind: str | None = None,
-    ) -> tuple[RunFact, ...]:
-        """读取指定 Run 的最终可恢复业务事实。"""
-        normalized = str(run_id or "").strip()
-        if not normalized:
-            raise ValueError("run_id is required")
-        normalized_kind = str(kind or "").strip() or None
-        return await asyncio.to_thread(
-            self._load_facts,
-            normalized,
-            normalized_kind,
-        )
-
     def delete_sessions(self, targets: tuple[LocalDeletionTarget, ...]) -> None:
         """在同一事务中解析会话映射、封锁身份并按外键顺序清理 Run。"""
         connection = self._connect()
@@ -192,7 +170,7 @@ class SQLiteRunStore:
                         "SELECT run_id FROM run_snapshots WHERE session_id = ?", (identity,),
                     ))
                     retire_keys(connection, "run", run_ids)
-                    for table in ("run_outbox", "run_facts", "run_events", "run_snapshots"):
+                    for table in ("run_outbox", "run_events", "run_snapshots"):
                         connection.executemany(f"DELETE FROM {table} WHERE run_id = ?",
                                                ((run_id,) for run_id in run_ids))
                     connection.execute("DELETE FROM run_events WHERE session_id = ?", (identity,))
@@ -220,13 +198,33 @@ class SQLiteRunStore:
                     connection.execute("BEGIN IMMEDIATE")
                     current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
                     if current_version < RUN_STORE_SCHEMA_VERSION:
-                        self._upgrade_commands(connection)
-                        connection.execute("DROP TABLE IF EXISTS run_remote_requests")
+                        if current_version < 8:
+                            self._upgrade_commands(connection)
+                            connection.execute("DROP TABLE IF EXISTS run_remote_requests")
+                        self._upgrade_results(connection)
                         connection.execute(f"PRAGMA user_version={RUN_STORE_SCHEMA_VERSION}")
         except BaseException:
             connection.close()
             raise
         return connection
+
+    @staticmethod
+    def _upgrade_results(connection: sqlite3.Connection) -> None:
+        """把恢复决议并入唯一快照，保留原始终态事件并移除由它展开的重复正文。"""
+        if not any(row["name"] == "recovery_json" for row in connection.execute("PRAGMA table_info(run_snapshots)")):
+            connection.execute("ALTER TABLE run_snapshots ADD COLUMN recovery_json TEXT")
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_facts'").fetchone():
+            connection.execute("""
+                UPDATE run_snapshots SET recovery_json = (
+                    SELECT payload_json FROM run_facts
+                     WHERE run_id = run_snapshots.run_id AND kind = 'recovery_resolution' AND position = 0
+                ) WHERE run_id IN (
+                    SELECT run_id FROM run_facts WHERE kind = 'recovery_resolution' AND position = 0
+                )
+            """)
+            connection.execute("DROP TABLE run_facts")
+        if any(row["name"] == "result_json" for row in connection.execute("PRAGMA table_info(run_outbox)")):
+            connection.execute("ALTER TABLE run_outbox DROP COLUMN result_json")
 
     @staticmethod
     def _upgrade_commands(connection: sqlite3.Connection) -> None:
@@ -460,7 +458,7 @@ class SQLiteRunStore:
                 event.occurred_at,
             ),
         )
-        effect_status, result_json, error = outbox_update(event, target_status)
+        effect_status, error = outbox_update(event, target_status)
         connection.execute(
             """
             UPDATE run_snapshots
@@ -480,7 +478,6 @@ class SQLiteRunStore:
             UPDATE run_outbox
                SET status = ?,
                    attempt_count = attempt_count + ?,
-                   result_json = coalesce(?, result_json),
                    error = ?,
                    updated_at = ?
              WHERE run_id = ?
@@ -488,13 +485,11 @@ class SQLiteRunStore:
             (
                 effect_status,
                 1 if target_status is RunStatus.RUNNING else 0,
-                result_json,
                 error,
                 event.occurred_at,
                 event.run_id,
             ),
         )
-        self._insert_terminal_facts(connection, event, target_status)
 
     @staticmethod
     def _validate_identity(
@@ -510,38 +505,6 @@ class SQLiteRunStore:
             or str(row["fingerprint"]) != fingerprint
         ):
             raise RunPersistenceConflict("run identity conflicts with persisted command")
-
-    @staticmethod
-    def _insert_terminal_facts(
-        connection: sqlite3.Connection,
-        event: RunEvent,
-        status: RunStatus,
-    ) -> None:
-        """从终态结果提取无需流式 token 即可回读的稳定事实。"""
-        if status in RECOVERABLE_RUN_STATUSES:
-            return None
-        result = event.payload.get("result")
-        if not isinstance(result, typing.Mapping):
-            return None
-        result_value = thaw_json(result)
-        if not isinstance(result_value, dict):
-            raise RunPersistenceConflict("terminal result must be an object")
-        facts = terminal_facts(result_value)
-        for kind, position, payload in facts:
-            connection.execute(
-                """
-                INSERT INTO run_facts (
-                    run_id, kind, position, payload_json, created_at
-                ) VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    event.run_id,
-                    kind,
-                    position,
-                    encode_json(payload),
-                    event.occurred_at,
-                ),
-            )
 
     def _find_run(self, command: RunCommand) -> RunSnapshot | None:
         """同步查找一项已有 Run，并拒绝跨身份碰撞。"""
@@ -581,12 +544,7 @@ class SQLiteRunStore:
                 f"""
                 SELECT * FROM run_snapshots
                  WHERE session_id = ? AND status IN ({placeholders})
-                   AND NOT EXISTS (
-                       SELECT 1 FROM run_facts AS recovery
-                        WHERE recovery.run_id = run_snapshots.run_id
-                          AND recovery.kind = 'recovery_resolution'
-                          AND recovery.position = 0
-                   )
+                   AND recovery_json IS NULL
                  ORDER BY updated_at, run_id
                 """,
                 (session_id, *values),
@@ -609,7 +567,7 @@ class SQLiteRunStore:
         try:
             connection.execute("BEGIN IMMEDIATE")
             snapshot = connection.execute(
-                "SELECT status FROM run_snapshots WHERE run_id = ?",
+                "SELECT status, recovery_json FROM run_snapshots WHERE run_id = ?",
                 (run_id,),
             ).fetchone()
             if snapshot is None:
@@ -620,14 +578,7 @@ class SQLiteRunStore:
                     "only recoverable runs can be resolved"
                 )
 
-            existing = connection.execute(
-                """
-                SELECT payload_json FROM run_facts
-                 WHERE run_id = ? AND kind = 'recovery_resolution'
-                   AND position = 0
-                """,
-                (run_id,),
-            ).fetchone()
+            existing = snapshot["recovery_json"]
             if existing is not None:
                 record = self._existing_recovery_resolution(
                     run_id,
@@ -635,7 +586,7 @@ class SQLiteRunStore:
                     resolution,
                     result_payload,
                     error,
-                    str(existing["payload_json"]),
+                    str(existing),
                 )
                 connection.commit()
                 return record
@@ -647,44 +598,29 @@ class SQLiteRunStore:
                 "error": error,
                 "resolved_at": resolved_at,
             }
-            connection.execute(
-                """
-                INSERT INTO run_facts (
-                    run_id, kind, position, payload_json, created_at
-                ) VALUES (?, 'recovery_resolution', 0, ?, ?)
-                """,
-                (run_id, encode_json(payload), resolved_at),
-            )
             outbox_status = (
                 "committed"
                 if resolution == "committed"
                 else "failed"
             )
-            outbox_result = (
-                encode_json(result_payload)
-                if result_payload is not None
-                else None
-            )
             connection.execute(
                 """
                 UPDATE run_snapshots
-                   SET effect_status = ?, updated_at = ?
+                   SET effect_status = ?, updated_at = ?, recovery_json = ?
                  WHERE run_id = ?
                 """,
-                (outbox_status, resolved_at, run_id),
+                (outbox_status, resolved_at, encode_json(payload), run_id),
             )
             connection.execute(
                 """
                 UPDATE run_outbox
                    SET status = ?,
-                       result_json = coalesce(?, result_json),
                        error = ?,
                        updated_at = ?
                  WHERE run_id = ?
                 """,
                 (
                     outbox_status,
-                    outbox_result,
                     error,
                     resolved_at,
                     run_id,
@@ -778,42 +714,6 @@ class SQLiteRunStore:
             ).fetchall()
             return tuple(
                 RunEvent.from_dict(json.loads(str(row["event_json"])))
-                for row in rows
-            )
-        finally:
-            connection.close()
-
-    def _load_facts(
-        self,
-        run_id: str,
-        kind: str | None,
-    ) -> tuple[RunFact, ...]:
-        """同步读取终态业务事实。"""
-        connection = self._connect()
-        try:
-            if kind is None:
-                rows = connection.execute(
-                    """
-                    SELECT kind, position, payload_json FROM run_facts
-                     WHERE run_id = ? ORDER BY kind, position
-                    """,
-                    (run_id,),
-                ).fetchall()
-            else:
-                rows = connection.execute(
-                    """
-                    SELECT kind, position, payload_json FROM run_facts
-                     WHERE run_id = ? AND kind = ? ORDER BY position
-                    """,
-                    (run_id, kind),
-                ).fetchall()
-            return tuple(
-                RunFact(
-                    run_id=run_id,
-                    kind=str(row["kind"]),
-                    position=int(row["position"]),
-                    payload=json.loads(str(row["payload_json"])),
-                )
                 for row in rows
             )
         finally:

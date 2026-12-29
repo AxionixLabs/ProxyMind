@@ -120,7 +120,7 @@ async def test_upgrade_preserves_review_identity_and_rolls_back_on_conflict(tmp_
         (snapshot,) = await store.recover_session(command.session_id)
         assert snapshot.command == command
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == (6 if corrupt else 8)
+        assert db.execute("PRAGMA user_version").fetchone()[0] == (6 if corrupt else 9)
         data, stamp = db.execute("SELECT command_json, fingerprint FROM run_snapshots").fetchone()
         assert json.loads(data) == (legacy if corrupt else command.to_dict())
         assert stamp == (old_stamp if corrupt else command.fingerprint())

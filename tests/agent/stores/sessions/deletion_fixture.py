@@ -148,7 +148,7 @@ def rows(directory: Path) -> dict[str, int]:
         "history": ("conversation_session_cursors", "conversation_context_usage", "conversation_pending_forks"),
         "agents": ("agent_graph_checkpoints",),
         "effects": ("local_effects", "local_tool_results"),
-        "runtime": ("run_events", "run_snapshots", "run_outbox", "run_facts"),
+        "runtime": ("run_events", "run_snapshots", "run_outbox"),
         "approvals": ("approval_facts",),
     }
     counts: dict[str, int] = {}

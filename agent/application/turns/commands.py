@@ -12,7 +12,6 @@ from agent.ports.conversation import (
 )
 from agent.ports import (
     RecoveryResolution,
-    RunFact,
     RunPersistence,
     RunSnapshot,
     RunRecoveryResolutionRecord,
@@ -192,17 +191,6 @@ class TurnApplication(typing.Generic[ResultValue]):
             run_id,
             after_sequence=after_sequence,
         )
-
-    async def facts(
-        self,
-        run_id: str,
-        *,
-        kind: str | None = None,
-    ) -> tuple[RunFact, ...]:
-        """读取最终消息、工具结果、审批决定和证据引用。"""
-        if self._persistence is None:
-            return ()
-        return await self._persistence.load_facts(run_id, kind=kind)
 
     async def close(self, *, cancel_running: bool = False) -> None:
         """关闭 application 管理的全部 Session。"""
