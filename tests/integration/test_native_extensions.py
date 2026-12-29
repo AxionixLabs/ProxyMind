@@ -40,6 +40,7 @@ from agent.adapters.protocol.native_extensions import (
 )
 from agent.adapters.protocol.native_login import NativeMcpLogin
 from agent.adapters.protocol.native_sessions import NativeSessions
+from agent.application.config.settings import FeatureSettings
 from agent.domain.hooks import HOOK_EVENT_NAMES
 from agent.domain.mcp_oauth import (
     McpOAuthLoginRequest,
@@ -266,6 +267,89 @@ async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_roo
             await client.initialize()
             thread = await client.thread_start({"cwd": str(tmp_path), "config": extensions})
             await verify_hooks(client, thread.thread.id, extensions)
+
+
+@pytest.mark.anyio
+async def test_native_subagent_hooks_and_verified_final_reply(tmp_path, repository_root):
+    pytest.importorskip("agent_runtime")
+    binary = NativeRuntime.discover(repository_root, tmp_path).binary
+    if not binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    events = ("PreModelRequest", "PostModelRequest", "SubagentStart", "SubagentStop")
+    definitions = resolve_hook_definitions({
+        event: [{"hooks": [{"type": "command", "command": f"echo {event} >> events.txt"}]}]
+        for event in events
+    }, source_scope="user", source_path=tmp_path / "config.toml")
+    runtime = NativeRuntime(binary, tmp_path / "kernel", extension_settings=lambda _: (definitions, {}))
+    history = Mock()
+    history.read_transcript.return_value = []
+    sessions = NativeSessions(runtime, history, lambda: str(tmp_path), Mock(), str)
+    kernel = NativeKernel(runtime, history, sessions=sessions, features=FeatureSettings(subagents=True))
+    replies = []
+    complete = threading.Event()
+
+    def record(event, *, actor, payload):
+        if event == "tool.completed" and payload["name"] == "agent_completed":
+            replies.extend(payload["result"]["data"]["agents"].values())
+            complete.set()
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            last = body["input"][-1]
+            child = last.get("recipient") == "/root/audit"
+            if last.get("role") == "user":
+                items = [{
+                    "type": "function_call", "namespace": "collaboration", "name": "spawn_agent",
+                    "call_id": "call_spawn", "arguments": json.dumps({
+                        "task_name": "audit", "message": "Child task", "fork_turns": "none",
+                    }),
+                }]
+            else:
+                if last.get("call_id") == "call_spawn":
+                    complete.wait(5)
+                label = "child" if child else "parent"
+                items = [{
+                    "type": "message", "role": "assistant", "phase": phase, "id": f"{label}_{phase}",
+                    "content": [{"type": "output_text", "text": f"{label}-{phase}"}],
+                } for phase in ("commentary", "final_answer")]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for event in [
+                {"type": "response.created", "response": {"id": "response"}},
+                *({"type": "response.output_item.done", "item": item} for item in items),
+                {"type": "response.completed", "response": {"id": "response"}},
+            ]:
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        worker = threading.Thread(target=model.serve_forever, daemon=True)
+        worker.start()
+        try:
+            context = SimpleNamespace(
+                cid="client", sid="session", turn_id="test", session_state=None, cwd=str(tmp_path),
+                permissions=PermissionSettings("read-only", "never"),
+            )
+            host = HostCallbacks(context, {}, {"primary": {
+                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
+                "model": "local-test", "route": "responses",
+            }}, None)
+            sink = NativeOutput(AsyncMock(), SimpleNamespace(append=record), Mock(), {}, {}, AsyncMock(), set(), host=host)
+            async with asyncio.timeout(20):
+                result = await kernel._execute(SimpleNamespace(
+                    context=context, message="spawn", system_message="", additional_context=(), input_payload={}, goal=None,
+                ), host, sink)
+            assert result.ok and result.assistant_text == "parent-final_answer", result
+        finally:
+            complete.set()
+            await sessions.close()
+            model.shutdown()
+            worker.join()
+    calls = [line.strip() for line in (tmp_path / "events.txt").read_text().splitlines()]
+    assert calls.count("PreModelRequest") == calls.count("PostModelRequest") >= 3
+    assert [event for event in calls if event.startswith("Subagent")] == ["SubagentStart", "SubagentStop"]
+    assert replies == [{"status": "completed", "path": "/root/audit", "message": "child-final_answer"}]
 
 
 @pytest.mark.anyio

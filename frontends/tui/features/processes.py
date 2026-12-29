@@ -485,7 +485,7 @@ async def _append_exec_snapshot(
     runtime.append_block(block, kind="operation")
 
 
-def _kernel_snapshot(item: KernelTerminal) -> dict[str, typing.Any]:
+def _kernel_snapshot(item: KernelTerminal) -> dict[str, str | bool | list[str]]:
     """内核只提供进程统计，不借用宿主输出或伪造等待状态。"""
     details = [f"Process {item.process_id}"]
     if item.os_pid is not None:
