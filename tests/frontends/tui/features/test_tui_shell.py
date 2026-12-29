@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 import pytest
 from prompt_toolkit.utils import get_cwidth
 
+from agent.ports.process_tools import KernelTerminal
 from infrastructure.workspace.runtime import WorkspaceCoding
 from main import create_workspace_coding
 from infrastructure.platform.process_sessions import ProcessSessionManager
@@ -51,6 +52,10 @@ class _ApplicationStub(object):
 
     def emit(self, view) -> None:
         self.views.append(view)
+
+
+def _terminals(*items):
+    return SimpleNamespace(running=AsyncMock(return_value=items), stop_all=AsyncMock(return_value=()))
 
 
 def _workspace_runtime(
@@ -94,6 +99,7 @@ async def test_ps_without_sessions_renders_command_and_empty_terminal_state() ->
         }),
     )
     host = SimpleNamespace(
+        terminals=_terminals(),
         workspace_runtime=_workspace_runtime(coding=native_coding),
     )
 
@@ -109,6 +115,53 @@ async def test_ps_without_sessions_renders_command_and_empty_terminal_state() ->
         "  • No background terminals running."
     )
     assert fragments[0] == ("class:prompt.command.slash", "/ps")
+
+
+@pytest.mark.anyio
+async def test_kernel_terminal_and_host_with_same_id_remain_separate() -> None:
+    runtime = TuiRuntime()
+    application = _ApplicationStub()
+    kernel = KernelTerminal("call", "17", "sleep 9", "/work", 220, 0.0, 512)
+    coding = SimpleNamespace(
+        running_exec_sessions=AsyncMock(return_value={"items": [
+            {"session_id": "17", "command": "host command"},
+        ]}),
+        exec_session_output_snapshot=AsyncMock(return_value={"output_lines": ["ok"]}),
+        stop_exec_sessions=AsyncMock(return_value={"failures": []}),
+    )
+    host = SimpleNamespace(
+        terminals=_terminals(kernel), workspace_runtime=_workspace_runtime(coding=coding),
+        frontend=SimpleNamespace(application=application),
+    )
+    await manage_exec_sessions(runtime, host)
+    text = "".join(value for _, value in runtime.document.blocks[-1].display_block.fragments)
+    assert "[Kernel] sleep 9" in text and "Process 17 · PID 220 · CPU 0% · RSS 512 KB" in text
+    assert "[Host] host command" in text
+    coding.exec_session_output_snapshot.assert_awaited_once_with(session_id="17", max_output_chars=PS_OUTPUT_LIMIT)
+    host.terminals.stop_all.return_value = ("17",)
+    await stop_all_exec_sessions(runtime, host)
+    host.terminals.stop_all.assert_awaited_once_with()
+    coding.stop_exec_sessions.assert_awaited_once_with(session_ids=("17",))
+    assert application.views[-1].type == "tui.exec.stop_failed"
+
+
+@pytest.mark.anyio
+async def test_terminal_listing_and_stop_errors_do_not_cross_boundaries() -> None:
+    runtime = TuiRuntime()
+    application = _ApplicationStub()
+    coding = SimpleNamespace(running_exec_sessions=AsyncMock(return_value={"items": []}), stop_exec_sessions=AsyncMock())
+    host = SimpleNamespace(
+        terminals=_terminals(), workspace_runtime=_workspace_runtime(coding=coding),
+        frontend=SimpleNamespace(application=application),
+    )
+    host.terminals.running.side_effect = RuntimeError("kernel unavailable")
+    host.terminals.stop_all.side_effect = RuntimeError("kernel unavailable")
+    await manage_exec_sessions(runtime, host)
+    text = "".join(value for _, value in runtime.document.blocks[-1].display_block.fragments)
+    assert "kernel unavailable" in text and "No background terminals" not in text
+    await stop_all_exec_sessions(runtime, host)
+    coding.stop_exec_sessions.assert_not_awaited()
+    assert application.views[-1].type == "tui.exec.stop_failed"
 
 
 @pytest.mark.anyio
@@ -149,7 +202,7 @@ async def test_streaming_ps_appends_process_summaries_without_menu() -> None:
         }
 
     output_snapshot = AsyncMock(side_effect=snapshot_for_session)
-    host = SimpleNamespace(workspace_runtime=_workspace_runtime(
+    host = SimpleNamespace(terminals=_terminals(), workspace_runtime=_workspace_runtime(
         running_exec_sessions=AsyncMock(return_value={
             "count": len(sessions),
             "items": sessions,
@@ -169,10 +222,10 @@ async def test_streaming_ps_appends_process_summaries_without_menu() -> None:
     fragments = runtime.document.fragments(width=80)
     text = "".join(value for _style, value in fragments)
     assert "model stream\n\n/ps\n\nBackground terminals" in text
-    assert "  • adb logcat\n    ↳ process 0 line 2" in text
+    assert "  • [Host] adb logcat\n    ↳ process 0 line 2" in text
     assert "      process 0 line 3\n      process 0 line 4" in text
-    assert "  • npm run dev\n    ↳ process 1 line 2" in text
-    assert "  • pytest -q\n    ↳ process 2 line 2" in text
+    assert "  • [Host] npm run dev\n    ↳ process 1 line 2" in text
+    assert "  • [Host] pytest -q\n    ↳ process 2 line 2" in text
     assert "process 0 line 1" not in text
     assert "hidden command" not in text
     assert text.endswith("  … and 1 more running")
@@ -845,6 +898,7 @@ async def test_stop_all_stops_immediately_and_cancels_background_watchers() -> N
         background_process_session_ids=frozenset(),
     )
     host = SimpleNamespace(
+        terminals=_terminals(),
         frontend=SimpleNamespace(application=application),
         workspace_runtime=_workspace_runtime(coding=native_coding),
     )
@@ -888,6 +942,7 @@ async def test_stop_all_without_background_terminals_keeps_stopping_message() ->
         background_process_session_ids=frozenset(),
     )
     host = SimpleNamespace(
+        terminals=_terminals(),
         frontend=SimpleNamespace(application=application),
         workspace_runtime=_workspace_runtime(coding=native_coding),
     )
@@ -920,6 +975,7 @@ async def test_ps_snapshot_does_not_acknowledge_completed_history() -> None:
         label="long task completed",
     )
     host = SimpleNamespace(
+        terminals=_terminals(),
         workspace_runtime=_workspace_runtime(
             running_exec_sessions=AsyncMock(return_value={
                 "count": 0,
@@ -961,6 +1017,7 @@ async def test_ps_appends_snapshot_without_opening_viewer() -> None:
         "output_lines": ["line 1", "line 2"],
     })
     host = SimpleNamespace(
+        terminals=_terminals(),
         workspace_runtime=_workspace_runtime(
             running_exec_sessions=AsyncMock(return_value={
                 "count": 1,
@@ -982,7 +1039,7 @@ async def test_ps_appends_snapshot_without_opening_viewer() -> None:
         for _style, value in runtime.document.blocks[-1].display_block.fragments
     )
     assert text.startswith("/ps\n\nBackground terminals\n\n")
-    assert "  • long task\n    ↳ line 1\n      line 2" in text
+    assert "  • [Host] long task\n    ↳ line 1\n      line 2" in text
 
 
 @pytest.mark.anyio
@@ -1013,6 +1070,7 @@ async def test_ps_excludes_inline_cell_but_keeps_detached_exec() -> None:
         "output_lines": ["detached output"],
     })
     host = SimpleNamespace(
+        terminals=_terminals(),
         workspace_runtime=_workspace_runtime(
             running_exec_sessions=AsyncMock(return_value={
                 "count": 2,

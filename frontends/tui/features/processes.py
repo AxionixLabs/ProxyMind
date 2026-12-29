@@ -12,7 +12,10 @@ from prompt_toolkit.utils import get_cwidth
 
 from agent.application.views.tools import NativeToolResultView
 from agent.ports import UserShellPort
-from agent.ports.process_tools import ProcessSessionSnapshot
+from agent.ports.process_tools import (
+    KernelTerminal,
+    ProcessSessionSnapshot,
+)
 from agent.ports.presentation import (
     ApplicationSink,
     ApplicationView
@@ -68,7 +71,7 @@ PS_STREAM_VISIBLE_PROCESSES: int = 3
 PS_HISTORY_VISIBLE_PROCESSES: int = 16
 PS_STREAM_OUTPUT_LINES: int = 3
 
-PROCESS_STATUS_EVENT_WAIT_SEC: float = 3600.0
+PROCESS_STATUS_EVENT_WAIT_SEC: float = 3.0
 
 SHELL_ACTIVITY_FRAME_SEC: float = 0.08
 
@@ -114,6 +117,12 @@ async def monitor_exec_status(
                 runtime.inline_process_session_id,
                 runtime=runtime,
             )
+            # 内核终端不触发宿主进程事件，定时刷新数量，查询失败交给 /ps 展示。
+            try:
+                terminals = await host.terminals.running()
+            except RuntimeError:
+                terminals = ()
+            filtered["items"].extend(_kernel_snapshot(item) for item in terminals)
             model_snapshot, user_shell_snapshot = split_exec_snapshot_by_origin(filtered)
             _set_exec_status(runtime, model_snapshot)
             _set_user_shell_status(runtime, user_shell_snapshot)
@@ -326,10 +335,8 @@ async def manage_exec_sessions(
 async def stop_all_exec_sessions(
     runtime: "ProcessRuntimePort",
     host: "TuiApplicationHost",
-    *,
-    sessions: list[dict[str, typing.Any]] | None = None
 ) -> None:
-    """停止当前全部后台终端会话。"""
+    """按终端归属并行停止，各自重新列举，不跨管理器传递标识。"""
     application = host.frontend.application
     application.emit(ApplicationView(
         type="tui.exec.stopping",
@@ -343,37 +350,56 @@ async def stop_all_exec_sessions(
     runtime.set_user_shell_status_label("")
     runtime.set_background_shell_status_label("")
 
-    if sessions is None:
-        snapshot = await (
-            host.workspace_runtime.coding.running_exec_sessions()
-        )
-        sessions = _without_running_session(
-            snapshot,
-            runtime.inline_process_session_id,
-            runtime=runtime,
-        )["items"]
+    async def stop_kernel() -> str:
+        """仅报告内核未确认终止的任务。"""
+        try:
+            failures = await host.terminals.stop_all()
+        except RuntimeError as error:
+            return _inline_text(error)
+        return f"Kernel terminals not stopped: {', '.join(failures)}" if failures else ""
 
-    if not sessions:
-        return None
+    results = await asyncio.gather(stop_kernel(), _stop_host_sessions(runtime, host))
+    for detail in results:
+        if detail:
+            application.emit(ApplicationView(
+                type="tui.exec.stop_failed",
+                renderable=fragment_block(TextSpan(_inline_text(detail), BODY_STYLE)),
+            ))
+
+
+async def _stop_host_sessions(runtime: "ProcessRuntimePort", host: "TuiApplicationHost") -> str:
+    """仅对当前工作区登记的宿主进程执行停止和完成通知抑制。"""
+    coding = host.workspace_runtime.coding
+    try:
+        snapshot = await coding.running_exec_sessions()
+    except (OSError, RuntimeError):
+        return "Unable to read host background terminals"
+    sessions = _without_running_session(
+        snapshot, runtime.inline_process_session_id, runtime=runtime,
+    )["items"]
 
     session_ids = tuple(
         str(item.get("session_id") or "").strip()
         for item in sessions
         if str(item.get("session_id") or "").strip()
     )
+    if not session_ids:
+        return ""
 
     for session_id in session_ids:
         runtime.suppress_process_completion(session_id)
         runtime.cancel_background_session_task(session_id)
 
-    result = await host.workspace_runtime.coding.stop_exec_sessions(
-        session_ids=session_ids,
-    )
-
-    for item in _result_items(result, "failures"):
-        session_id = str(item.get("session_id") or "").strip()
-        if session_id:
-            runtime.consume_suppressed_process_completion(session_id)
+    try:
+        result = await coding.stop_exec_sessions(session_ids=session_ids)
+        failures = tuple(
+            str(item["session_id"]) for item in _result_items(result, "failures") if item.get("session_id")
+        )
+    except (OSError, RuntimeError):
+        failures = session_ids
+    for session_id in failures:
+        runtime.consume_suppressed_process_completion(session_id)
+    return f"Host terminals not stopped: {', '.join(failures)}" if failures else ""
 
 
 def render_no_background_terminals(
@@ -414,7 +440,16 @@ async def _append_exec_snapshot(
 ) -> None:
     """读取后台会话并按指定表面提交一次摘要。"""
     try:
-        listing = await host.workspace_runtime.coding.running_exec_sessions()
+        try:
+            kernel = [_kernel_snapshot(item) for item in await host.terminals.running()]
+        except RuntimeError as error:
+            kernel = [{"origin": "kernel", "command": "Listing failed", "ok": False, "reason": str(error)}]
+        try:
+            listing = await host.workspace_runtime.coding.running_exec_sessions()
+        except (OSError, RuntimeError):
+            listing = {"items": []}
+            kernel.append({"origin": "host", "command": "Listing failed", "ok": False,
+                           "reason": "Unable to read host background terminals"})
         excluded_session_id = runtime.inline_process_session_id
         sessions = _without_running_session(
             listing,
@@ -422,7 +457,7 @@ async def _append_exec_snapshot(
             runtime=runtime,
         )["items"]
 
-        if not sessions:
+        if not sessions and not kernel:
             block = _no_background_terminals_block(command="/ps")
         else:
             visible_limit = (
@@ -430,14 +465,14 @@ async def _append_exec_snapshot(
                 if mode == "history"
                 else PS_STREAM_VISIBLE_PROCESSES
             )
-            visible_sessions = sessions[:visible_limit]
+            visible_sessions = sessions[:max(0, visible_limit - len(kernel))]
             snapshots = await asyncio.gather(*(
                 _load_exec_stream_snapshot(host, session)
                 for session in visible_sessions
             ))
             block = exec_stream_snapshots_block(
-                snapshots,
-                omitted_count=max(0, len(sessions) - len(visible_sessions)),
+                [*kernel[:visible_limit], *snapshots],
+                omitted_count=max(0, len(sessions) + len(kernel) - visible_limit),
                 terminal_width=runtime.terminal_width,
             )
 
@@ -448,6 +483,19 @@ async def _append_exec_snapshot(
         )
 
     runtime.append_block(block, kind="operation")
+
+
+def _kernel_snapshot(item: KernelTerminal) -> dict[str, typing.Any]:
+    """内核只提供进程统计，不借用宿主输出或伪造等待状态。"""
+    details = [f"Process {item.process_id}"]
+    if item.os_pid is not None:
+        details.append(f"PID {item.os_pid}")
+    if item.cpu_percent is not None:
+        details.append(f"CPU {item.cpu_percent:g}%")
+    if item.rss_kb is not None:
+        details.append(f"RSS {item.rss_kb} KB")
+    details.append(item.cwd)
+    return {"origin": "kernel", "command": item.command, "output_lines": [" · ".join(details)]}
 
 
 async def _load_exec_stream_snapshot(
@@ -499,12 +547,13 @@ def exec_stream_snapshots_block(
     rows: list[StyleAndTextTuples] = []
 
     for snapshot in snapshots:
+        prefix = "  • [Kernel] " if snapshot.get("origin") == "kernel" else "  • [Host] "
         command = _clip_inline(
             snapshot.get("command") or "(unknown command)",
-            width - 4,
+            width - get_cwidth(prefix),
         )
         rows.append([
-            ("class:ps.stream", "  • "),
+            ("class:ps.stream", prefix),
             ("class:ps.stream.command", command),
         ])
 

@@ -383,6 +383,7 @@ async def test_long_tool_keeps_ps_and_stop_available_during_turn() -> None:
             application=SimpleNamespace(emit=views.append),
         ),
         workspace_runtime=SimpleNamespace(coding=coding),
+        terminals=SimpleNamespace(running=AsyncMock(return_value=()), stop_all=AsyncMock(return_value=())),
     )
     foreground = barriers.TuiForegroundTasks(runtime, host)
     dispatcher = dispatch.TuiCommandDispatcher(

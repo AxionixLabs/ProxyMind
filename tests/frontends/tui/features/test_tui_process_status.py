@@ -281,6 +281,7 @@ def test_command_summary_uses_actual_tree_prefix_width() -> None:
 async def test_process_status_monitor_updates_and_clears_runtime() -> None:
     runtime = TuiRuntime()
     host = SimpleNamespace(
+        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
         lifecycle=ProcessLifecycle(),
         workspace_runtime=SimpleNamespace(
             coding=SimpleNamespace(
@@ -310,7 +311,7 @@ async def test_process_status_monitor_updates_and_clears_runtime() -> None:
     coding.running_exec_sessions.assert_awaited_once()
     coding.wait_exec_sessions_update.assert_awaited_once_with(
         revision=-1,
-        timeout_sec=3600.0,
+        timeout_sec=3.0,
     )
     assert [call.args[0] for call in set_label.call_args_list] == [
         "1 background terminal running · /ps to view · /stop to close",
@@ -323,6 +324,7 @@ async def test_process_status_monitor_updates_and_clears_runtime() -> None:
 async def test_process_status_monitor_splits_model_and_user_shell_sources() -> None:
     runtime = TuiRuntime()
     host = SimpleNamespace(
+        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
         lifecycle=ProcessLifecycle(),
         workspace_runtime=SimpleNamespace(
             coding=SimpleNamespace(
@@ -399,6 +401,7 @@ async def test_process_completion_projects_once_without_tool_polling(exit_code) 
 
     wait_update = AsyncMock(side_effect=changed)
     host = SimpleNamespace(
+        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
         lifecycle=lifecycle,
         conversation=SimpleNamespace(cid="cid", sid="sid"),
         workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
@@ -431,6 +434,7 @@ async def test_stopped_process_completion_is_not_rendered_as_command_result() ->
         completed=True, elapsed_ms=100,
     )
     host = SimpleNamespace(
+        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
         lifecycle=lifecycle,
         conversation=SimpleNamespace(cid="cid", sid="sid"),
         workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
@@ -458,6 +462,7 @@ async def test_process_status_excludes_inline_shell_and_shows_background(
         FragmentBlock((("", "• Shell current"),)),
     )
     host = SimpleNamespace(
+        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
         lifecycle=ProcessLifecycle(),
         workspace_runtime=SimpleNamespace(
             coding=SimpleNamespace(

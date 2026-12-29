@@ -20,6 +20,8 @@ __all__ = (
     "WRITE_STDIN_MAX_WAIT_MS",
     "WRITE_STDIN_MIN_WAIT_MS",
     "UserShellPort",
+    "KernelTerminal",
+    "KernelTerminalPort",
     "WorkspaceProcessPort",
     "ProcessSessionSnapshot",
 )
@@ -34,6 +36,31 @@ WRITE_STDIN_MIN_WAIT_MS = 250
 WRITE_STDIN_MAX_WAIT_MS = 30_000
 WRITE_STDIN_EMPTY_MIN_WAIT_MS = 5_000
 WRITE_STDIN_EMPTY_MAX_WAIT_MS = 300_000
+
+
+@dataclass(frozen=True, slots=True)
+class KernelTerminal:
+    """内核线程持有的后台终端快照，进程标识不能用于宿主进程管理器。"""
+
+    item_id: str
+    process_id: str
+    command: str
+    cwd: str
+    os_pid: int | None = None
+    cpu_percent: float | None = None
+    rss_kb: int | None = None
+
+
+class KernelTerminalPort(typing.Protocol):
+    """当前会话后台终端的查询和停止入口，实现方只能借用会话已有连接。"""
+
+    async def running(self) -> tuple[KernelTerminal, ...]:
+        """返回当前内核线程的后台终端，不含宿主进程。"""
+        ...
+
+    async def stop_all(self) -> tuple[str, ...]:
+        """终止本次查询确认的内核终端，返回未确认终止的进程标识。"""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
