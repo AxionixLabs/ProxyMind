@@ -87,7 +87,7 @@ class LocalSessionsPort(typing.Protocol):
     """由本地内核适配器按会话身份提供追加输入、终态对账和分支操作。"""
 
     async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
-        """仅向匹配的活动线程补充输入，未知回执返回空值，禁止重复发送。"""
+        """返回排队成功、明确拒收或未知。写入以输入事件为准，未知时禁止重发。"""
         ...
 
     async def reconcile_turn(self, coordinates: TurnCoordinates) -> ConfirmedTurn | None:

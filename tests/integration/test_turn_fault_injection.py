@@ -11,13 +11,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent.adapters.protocol.native import NativeKernel
+from agent.adapters.protocol.native import (
+    NativeKernel,
+    NativeOutput,
+)
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_history import recorded_turn
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
 )
+from agent.adapters.protocol.turn_setup import bind_turn_input
 from agent.application.turns.run_result import RunResult
 from agent.composition import open_turn_application
 from agent.ports import RunRecoveryRequired
@@ -34,7 +38,10 @@ from infrastructure.persistence.transcripts import (
     TranscriptReader,
     TranscriptWriter,
 )
-from protocol.schema.stream_events import MarkerEvent
+from protocol.schema.stream_events import (
+    MarkerEvent,
+    TurnInputAcceptedEvent,
+)
 from agent.ports.conversation import (
     ConfirmedTurn,
     LocalSessionsPort,
@@ -101,7 +108,7 @@ def _durable_command(
 @pytest.mark.runtime_fault
 @pytest.mark.anyio
 @pytest.mark.parametrize("phase", ["preparing", "running", "continuation"])
-@pytest.mark.parametrize("delivery", ["accepted", "rejected", "unknown", "lost", "blocked"])
+@pytest.mark.parametrize("delivery", ["accepted", "queued", "rejected", "unknown", "lost", "blocked"])
 @pytest.mark.parametrize("queue_only", [False, True])
 async def test_production_interrupt_matrix_preserves_gate_and_input_ownership(phase, delivery, queue_only):
     runtime = TuiRuntime()
@@ -119,7 +126,11 @@ async def test_production_interrupt_matrix_preserves_gate_and_input_ownership(ph
                 cancelled.set()
         if delivery == "lost":
             raise TimeoutError("receipt lost")
-        return {"accepted": True, "rejected": False, "unknown": None}[delivery]
+        if delivery == "accepted":
+            control.handle_event(TurnInputAcceptedEvent(
+                type="turn.input.accepted", turn_id=turn_id, client_message_id=value.client_message_id,
+            ))
+        return {"accepted": True, "queued": True, "rejected": False, "unknown": None}[delivery]
 
     sessions.steer = AsyncMock(side_effect=send)
     control = TuiTurnInputControl(
@@ -145,7 +156,7 @@ async def test_production_interrupt_matrix_preserves_gate_and_input_ownership(ph
         await control.close()
         assert sessions.steer.await_count == int(sent)
         assert cancelled.is_set() == (sent and delivery == "blocked")
-        uncertain = sent and delivery in {"unknown", "lost", "blocked"}
+        uncertain = sent and delivery in {"queued", "unknown", "lost", "blocked"}
         assert runtime.uncertain_steers_active == uncertain
         assert runtime.submissions.queued_messages.active == queue_only
         assert runtime.submissions.rejected_steers.active == (
@@ -229,6 +240,109 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
 
     assert dispatched == ["run-second", "run-third"]
     assert accepted == ["run-first"]
+
+
+@pytest.mark.anyio
+async def test_interrupt_after_completion_still_verifies_pending_steer(tmp_path):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    errors = pytest.importorskip("agent_runtime.errors")
+    sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), Mock(), str, Mock(), str)
+    kernel = NativeKernel(sessions.runtime, sessions.history, sessions=sessions)
+    client = Mock()
+    client.request = AsyncMock(return_value=api.TurnSteerResponse(turn_id="physical"))
+    client.turn_interrupt = AsyncMock(side_effect=errors.InvalidRequestError(-32600, "no active turn to interrupt"))
+    events = []
+    sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(), input_event=events.append)
+    ctx = SimpleNamespace(cid="c", sid="s", turn_id="logical")
+    final = api.Turn(id="physical", status="completed", items_view="full", items=[{
+        "type": "userMessage", "id": "item", "clientId": "m", "content": [{"type": "text", "text": "more"}],
+    }])
+
+    async def interrupt(_turn_id):
+        assert await sessions.steer("c", "s", "logical", SteerTurnInput("m", "more"))
+        raise asyncio.CancelledError
+
+    client.next_turn_notification = AsyncMock(side_effect=interrupt)
+    with patch("agent.adapters.protocol.native.recorded_turn", return_value=final) as history:
+        with pytest.raises(asyncio.CancelledError):
+            await kernel._stream_turn(client, "thread", "physical", SimpleNamespace(context=ctx), sink)
+        history.assert_awaited_once_with(client, client.receipts, "thread", "logical")
+    assert [event.type for event in events] == ["turn.started", "turn.input.accepted"]
+    sink.transcript.append.assert_called_once()
+    assert sink.submission_result.ok and sink.active_input is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["echo", "lost", "discarded", "ambiguous", "unreadable", "unknown"])
+async def test_steer_only_commits_after_echo_or_verified_history(tmp_path, case):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), Mock(), str, Mock(), str)
+    runtime = TuiRuntime()
+    client = Mock()
+    ctx = SimpleNamespace(cid="c", sid="s", turn_id="logical")
+    control = TuiTurnInputControl(
+        _Controller(), runtime, _SessionState(), cid="c", sid="s", turn_id="logical", protocol_client=sessions,
+    )
+    sink = NativeOutput(
+        AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(), input_event=control.handle_event,
+        source_thread=("thread", client),
+    )
+    original = api.ThreadItem.model_validate({
+        "type": "userMessage", "id": "one", "clientId": "logical", "content": [{"type": "text", "text": "first"}],
+    })
+    echo = api.ThreadItem.model_validate({
+        "type": "userMessage", "id": "two", "clientId": "additional", "content": [{"type": "text", "text": "more"}],
+    })
+
+    async def request(method, params, *, response_model):
+        if method == "turn/steer":
+            if case in {"lost", "unknown"}:
+                raise TimeoutError("missing admission response")
+            return api.TurnSteerResponse(turn_id="physical")
+        assert method == "thread/items/list"
+        assert params["threadId"] == "thread" and params["turnId"] == "physical"
+        if case == "unreadable":
+            raise OSError("unavailable")
+        items = [original]
+        if case == "lost":
+            items.append(echo)
+        if case == "ambiguous":
+            items.extend([echo, echo])
+        return response_model(data=[{"turnId": "physical", "item": item} for item in items])
+
+    client.request = AsyncMock(side_effect=request)
+    try:
+        with bind_turn_input(
+            sessions, client, "thread", "physical", SimpleNamespace(context=ctx), sink.transcript, control.handle_event,
+        ) as sink.active_input:
+            assert control.submit(TuiSubmission("more", "more", {}, client_message_id="additional"), False)
+            await asyncio.sleep(0)
+            assert runtime.submissions.pending_steers.active
+            sink.transcript.append.assert_not_called()
+            event = api.ItemStartedNotification(thread_id="thread", turn_id="physical", item=echo, started_at_ms=1)
+            await sink.consume(event.model_copy(update={"thread_id": "other"}), "physical")
+            await sink.consume(event.model_copy(update={"turn_id": "other"}), "physical")
+            assert runtime.submissions.pending_steers.active
+            if case == "echo":
+                await sink.consume(event, "physical")
+                await sink.consume(event, "physical")
+                assert not runtime.submissions.pending_steers.active
+            turn = api.Turn(id="physical", status="interrupted", items=[], items_view="notLoaded")
+            await sink.finish(turn)
+        await control.close()
+        confirmed = case in {"echo", "lost"}
+        assert sink.transcript.append.call_count == int(confirmed)
+        assert runtime.submissions.rejected_steers.active == (case == "discarded")
+        assert runtime.uncertain_steers_active == (case in {"ambiguous", "unreadable", "unknown"})
+        assert client.request.await_count == (1 if case == "echo" else 2)
+        if confirmed:
+            assert runtime.document.blocks[-1].prompt == "more"
+        elif case == "discarded":
+            assert runtime.restore_interrupted_submissions()
+            assert runtime.screen.input.buffer.text == "more"
+    finally:
+        await control.close()
+        await runtime.close()
 
 
 @pytest.mark.anyio

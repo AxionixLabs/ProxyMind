@@ -56,6 +56,8 @@ def sanitize_menu_request(request: MenuRequest) -> MenuRequest:
         text_input_allow_empty=request.text_input_allow_empty,
         text_input_preserve_whitespace=request.text_input_preserve_whitespace,
         text_input_result_factory=request.text_input_result_factory,
+        tab_result_factory=request.tab_result_factory,
+        page_request_factory=request.page_request_factory,
         initial_query=(
             sanitize_terminal_text(request.initial_query)
             if request.text_input_mode is MenuTextInputMode.MULTILINE

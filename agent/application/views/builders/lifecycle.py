@@ -33,6 +33,7 @@ def build_failure_view(
         service_tier=str(meta.get("service_tier") or ""),
         stop_reason=meta.get("stop_reason"),
         stop_sequence=meta.get("stop_sequence"),
+        input_rejected=meta.get("input_rejected") is True,
     )
 
 

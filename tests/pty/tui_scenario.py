@@ -35,6 +35,7 @@ from agent.ports import (
 from agent.ports.workspace import (
     FileSearchMatch,
     FileSearchQuery,
+    FileSearchUpdate,
 )
 from agent.protocol.json_value import (
     ThawedJsonValue,
@@ -78,16 +79,15 @@ class _ScenarioFileSearch:
     """向真实补全菜单提供固定的异步文件候选。"""
 
     @contextlib.asynccontextmanager
-    async def open(self, root: Path) -> typing.AsyncIterator[FileSearchQuery]:
+    async def open(self, root: Path, publish: FileSearchUpdate) -> typing.AsyncIterator[FileSearchQuery]:
         """只响应当前工作区的文件补全场景。"""
         assert root == Path.cwd().resolve()
 
-        async def query(text: str) -> tuple[FileSearchMatch, ...]:
+        async def query(text: str) -> None:
             """按场景给定的完整输入返回候选，忽略中间按键。"""
             await asyncio.sleep(0)
-            if text != "tui_scen":
-                return ()
-            return (FileSearchMatch("tests/pty/tui_scenario.py", is_directory=False),)
+            matches = (FileSearchMatch("tests/pty/tui_scenario.py", is_directory=False),)
+            publish(text, matches if text == "tui_scen" else ())
 
         yield query
 

@@ -8,7 +8,10 @@ from agent.ports.presentation import (
     TextSpan,
 )
 from frontends.terminal.text import sanitize_terminal_text
-from frontends.terminal.text_layout import wrap_styled_line
+from frontends.terminal.text_layout import (
+    layout_styled_line,
+    wrap_styled_line,
+)
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
@@ -18,6 +21,21 @@ FAILURE_DOT_STYLE = semantic_text_style(TerminalSemanticRole.FAILURE)
 FAILURE_TITLE_STYLE = semantic_text_style(TerminalSemanticRole.FAILURE)
 FAILURE_BRANCH_STYLE = semantic_text_style(TerminalSemanticRole.SECONDARY)
 FAILURE_MESSAGE_STYLE = semantic_text_style(TerminalSemanticRole.FAILURE)
+
+
+def render_input_rejection(
+    error: str, *, terminal_width: int | None, measure_width: typing.Callable[[str], int] | None = None,
+) -> StyledBlock:
+    """明确拒收时直接展示原因，续行对齐正文。"""
+    message = _failure_message(error)
+    parts = layout_styled_line(
+        [TextSpan(message, FAILURE_MESSAGE_STYLE)],
+        first_prefix=TextSpan("■ ", FAILURE_DOT_STYLE),
+        continuation_prefix=TextSpan("  "),
+        terminal_width=terminal_width,
+        measure_width=measure_width,
+    )
+    return StyledBlock(plain_text=f"■ {message}", spans=tuple(parts), preserve_spans=True)
 
 
 def render_failure_title(phase: str) -> str:

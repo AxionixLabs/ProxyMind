@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 
-from unittest.mock import Mock
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+)
 
 import pytest
 
@@ -9,6 +12,7 @@ from agent.ports import (
     OutputSurfaceContext,
     PassiveOutputActivity,
 )
+from agent.application.config.skills import SkillSpec
 from agent.application.turns.context import (
     AgentContext,
     TurnContext,
@@ -75,6 +79,33 @@ def _execution(*, session_context=None) -> TurnExecution:
         additional_context=("project context",),
         system_message="system context",
     )
+
+
+@pytest.mark.anyio
+async def test_input_binds_only_enabled_plain_skill_references(tmp_path):
+    pytest.importorskip("agent_runtime")
+    runtime = Mock()
+    runtime.skill_catalog = AsyncMock(return_value=tuple(
+        SkillSpec(name, "example", "project", tmp_path / name, tmp_path / name / "SKILL.md")
+        for name in ("review", "off", "linked", "file", "home", "inside")
+    ))
+    runtime.skill_settings.return_value = {"disabled": ["off"]}
+    client = Mock()
+    context = _execution().context
+    message = "$review and $review $off @file $HOME $inside-long [$linked](app://id)"
+    items = await turn_setup.bound_inputs(runtime, client, context, message, (
+        {"filename": "note", "data_url": "data:text/plain;base64,JGluc2lkZQ=="},
+    ))
+    assert items == [
+        {"type": "text", "text": message},
+        {"type": "text", "text": "note\n$inside"},
+        {"type": "skill", "name": "review", "path": str(tmp_path / "review" / "SKILL.md")},
+    ]
+    runtime.skill_catalog.assert_awaited_once_with(client, context.cwd)
+    runtime.skill_catalog.reset_mock()
+    plain = "echo $HOME, $PATH: $1, $200.00, @file, [$linked](app://id)"
+    assert await turn_setup.bound_inputs(runtime, client, context, plain, ()) == [{"type": "text", "text": plain}]
+    runtime.skill_catalog.assert_not_awaited()
 
 
 def _exec_env_snapshot() -> dict:

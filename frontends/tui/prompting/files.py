@@ -64,11 +64,18 @@ class FileSearchManager:
         query = _normalize_query(token[1:])
         if query != self._query:
             self._query = query
-            self._matches = ()
             self._waiting = True
             self._changed.set()
             if self._session is None:
                 self._start(self._backend, root)
+        if self._waiting:
+            return ()
+        return tuple(_completion(token, match) for match in self._matches)
+
+    def pending_preview(self, token: str) -> tuple[Completion, ...]:
+        """新查询等待期间只供渲染上一页，旧路径不能进入编辑器的可选候选。"""
+        if not self._waiting or not token.startswith("@") or _normalize_query(token[1:]) != self._query:
+            return ()
         return tuple(_completion(token, match) for match in self._matches)
 
     def _start(self, backend: FileSearchPort, root: Path) -> None:
@@ -79,13 +86,24 @@ class FileSearchManager:
         task.add_done_callback(self._tasks.discard)
 
     async def _run(self, backend: FileSearchPort, root: Path) -> None:
-        """同一菜单串行复用连接，合并连续按键并丢弃过期响应。"""
+        """合并连续按键，只把当前菜单和当前查询的快照交给编辑器。"""
         task = asyncio.current_task()
         submitted = ""
+
+        def publish(query: str, matches: tuple[FileSearchMatch, ...]) -> None:
+            """等待期间允许多批结果替换同一页候选。"""
+            if task is not self._session or query != self._query or self._changed.is_set():
+                return
+            visible = matches[:FILE_SEARCH_RESULT_LIMIT]
+            if self._waiting or visible != self._matches:
+                self._matches = visible
+                self._waiting = False
+                self._refresh()
+
         try:
             if task is not self._session:
                 return
-            async with backend.open(root) as search:
+            async with backend.open(root, publish) as search:
                 if task is not self._session:
                     return
                 self._connected = True
@@ -94,12 +112,7 @@ class FileSearchManager:
                     await asyncio.sleep(0)
                     self._changed.clear()
                     submitted = self._query
-                    matches = await search(submitted)
-                    if task is not self._session or self._changed.is_set():
-                        continue
-                    self._matches = matches[:FILE_SEARCH_RESULT_LIMIT]
-                    self._waiting = False
-                    self._refresh()
+                    await search(submitted)
         except (ImportError, OSError, RuntimeError, ValueError) as error:
             observe_exception("file_search.failed", error, level="WARNING")
             if task is self._session:
@@ -108,6 +121,7 @@ class FileSearchManager:
                 if submitted and submitted != self._query:
                     self._start(backend, root)
                     return
+                self._matches = ()
                 self._waiting = False
                 self._refresh()
 

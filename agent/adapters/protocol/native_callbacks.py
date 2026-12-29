@@ -267,6 +267,14 @@ def _approval_decisions(approval: Payload, params: Payload) -> Payload:
     return choices
 
 
+def _cancel_mcp_tool(reason: typing.Literal["user", "interrupted", "non_interactive"]) -> Payload:
+    """标明工具审批取消来源，避免内核把无来源的取消解释成用户操作。"""
+    return {
+        "action": "cancel", "content": None,
+        "_meta": {"agent_runtime_approval_cancellation_reason": reason},
+    }
+
+
 def _question_field(question: ThawedJsonValue) -> ElicitationField:
     """保留提问选项和描述，额外允许自填不会取消原有选项。"""
     if not isinstance(question, dict) or question.get("isSecret", False) is not False:
@@ -290,7 +298,7 @@ def _question_field(question: ThawedJsonValue) -> ElicitationField:
                 raise ValueError("选项名称为空或重复")
             descriptions[label] = elicitation_text(option.get("description", ""))
     return ElicitationField(
-        name, prompt, header, "string", True, min_length=1,
+        name, prompt, header, "string", False, min_length=1,
         choices=tuple((label, label) for label in descriptions),
         choice_descriptions=tuple(descriptions.items()), allow_other=other,
     )
@@ -380,6 +388,9 @@ class HostCallbacks:
         if method == "item/tool/requestUserInput":
             return {"answers": {}}
         if method == "mcpServer/elicitation/request":
+            meta = params.get("_meta")
+            if isinstance(meta, dict) and meta.get("agent_runtime_approval_kind") == "mcp_tool_call":
+                return _cancel_mcp_tool("interrupted")
             return {"action": "cancel", "content": None, "_meta": None}
         if method == "item/permissions/requestApproval":
             return {"permissions": {}, "scope": "turn"}
@@ -504,22 +515,28 @@ class HostCallbacks:
                 tool = meta.get("tool_name")
                 arguments = meta.get("tool_params", {})
                 coordinator = ctx.approval_coordinator
-                if (
-                    coordinator is None or ctx.permissions.approval_policy == "never"
-                    or not isinstance(tool, str) or not tool.strip() or not tool.isprintable()
-                    or not isinstance(arguments, dict)
-                ):
+                if not isinstance(tool, str) or not tool.strip() or not tool.isprintable() or not isinstance(arguments, dict):
                     return declined
+                if coordinator is None or ctx.permissions.approval_policy == "never":
+                    return _cancel_mcp_tool("non_interactive") if self.elicitation is None else declined
                 outcome = await coordinator.request_outcome({
                     "id": identity, "request_id": identity, "call_id": identity, "turn_id": ctx.turn_id,
                     "sid": ctx.sid, "kernel_approval": True,
                     "kind": "mcp_tool_call", "server": server, "tool_name": tool,
                     "tool": f"mcp__{server}__{tool}", "arguments": arguments,
-                    "available_decisions": ["accept", "cancel"], "risk": "local_policy",
+                    "available_decisions": ["accept", "decline", "cancel"], "risk": "local_policy",
                 })
-                if self.active_turn is not active or outcome.decision != "accept":
+                if self.active_turn is not active:
                     return declined
-                return {"action": "accept", "content": {}, "_meta": None}
+                if outcome.source != "user" or outcome.reason != "user":
+                    if outcome.reason == "policy" and self.elicitation is None:
+                        return _cancel_mcp_tool("non_interactive")
+                    return _cancel_mcp_tool("interrupted")
+                if outcome.decision == "accept":
+                    return {"action": "accept", "content": {}, "_meta": None}
+                if outcome.decision == "cancel":
+                    return _cancel_mcp_tool("user")
+                return declined
             if self.elicitation is None:
                 return declined
             request = elicitation_form(
@@ -564,7 +581,15 @@ class HostCallbacks:
             return {"answers": {}}
         if response.action != "accept":
             return {"answers": {}}
-        return {"answers": {key: {"answers": [str(value)]} for key, value in response.content}}
+        values, notes = dict(response.content), dict(response.notes)
+        answers: Payload = {}
+        for question in fields:
+            value = values.get(question.name)
+            items: list[ThawedJsonValue] = [value] if isinstance(value, str) else []
+            if question.name in notes:
+                items.append(f"user_note: {notes[question.name]}")
+            answers[question.name] = {"answers": items}
+        return {"answers": answers}
 
     async def _call(self, params: Payload) -> Payload:
         """按本轮清单和现有审批策略执行一次动态工具调用。"""

@@ -3,11 +3,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import typing
+from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    field,
+)
 
+from agent.adapters.protocol.native_history import load_turn_items
+from agent.application.config.skills import (
+    SkillSelection,
+    has_plain_skill_reference,
+)
 from agent.application.turns.execution import TurnExecution
 from agent.application.turns.run_result import RunResult
 from agent.ports import (
@@ -35,6 +45,7 @@ from protocol.schema.review import (
 from protocol.schema.stream_events import (
     MarkerEvent,
     TurnInputAcceptedEvent,
+    TurnInputDiscardedEvent,
 )
 
 if typing.TYPE_CHECKING:
@@ -43,8 +54,14 @@ if typing.TYPE_CHECKING:
         TurnSubmission,
     )
     from agent_runtime.errors import JsonRpcError
+    from agent_runtime.generated.v2_all import (
+        ThreadItem,
+        Turn,
+    )
 
+    from agent.adapters.protocol.native_config import NativeRuntime
     from agent.adapters.protocol.native_sessions import NativeSessions
+    from agent.application.turns.context import TurnContext
 
 Callback = typing.Callable[..., typing.Any]
 
@@ -81,13 +98,34 @@ def turn_inputs(
     return items
 
 
+async def bound_inputs(
+    runtime: NativeRuntime, client: AsyncAgentRuntimeClient, ctx: TurnContext,
+    message: str, attachments: typing.Iterable[typing.Mapping[str, JsonValue]],
+) -> list[dict[str, ThawedJsonValue]]:
+    """使用当前连接的目录绑定同名技能，路径只取自内核发现的启用项。"""
+    from agent_runtime import AgentRuntimeError
+
+    items = turn_inputs(message, attachments)
+    if not has_plain_skill_reference(message):
+        return items
+    try:
+        catalog = await runtime.skill_catalog(client, ctx.cwd)
+    except (AgentRuntimeError, OSError, ValueError) as error:
+        raise ValueError("无法核对当前工作区的技能，请稍后重试。") from error
+    selection = SkillSelection.parse(runtime.skill_settings() if runtime.skill_settings else None)
+    for skill in selection.mentioned(message, catalog):
+        items.append({"type": "skill", "name": skill.name, "path": str(skill.entry)})
+    return items
+
+
 def _input_rejected(error: JsonRpcError) -> bool:
     """仅识别提交接口明确拒收的请求、方法、参数和队列过载错误。"""
     return error.code in {-32600, -32601, -32602, -32001}
 
 
 async def submit_input(
-    client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution, review: ReviewIntent | None,
+    runtime: NativeRuntime, client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution,
+    review: ReviewIntent | None,
 ) -> TurnSubmission | RunResult:
     """按轮次身份提交一次，只有普通输入明确被拒收时才返回本地失败结果。"""
     from agent_runtime.errors import JsonRpcError
@@ -96,7 +134,9 @@ async def submit_input(
     if review is not None:
         return await client.review_once(tid, key, review_target(review))
     try:
-        items = turn_inputs(execution.message, execution.input_payload.get("attachments", ()))
+        items = await bound_inputs(
+            runtime, client, execution.context, execution.message, execution.input_payload.get("attachments", ()),
+        )
     except ValueError as error:
         if client.receipts.turn(tid, key) is not None:
             raise
@@ -106,33 +146,112 @@ async def submit_input(
     except JsonRpcError as error:
         if not _input_rejected(error):
             raise
-        return RunResult(status="failed", reason="input_rejected", error=str(error))
+        return RunResult(status="failed", reason="input_rejected", error=error.message)
+
+
+@dataclass(slots=True)
+class TurnInputReceipts:
+    """按本轮追加消息标识分开记录排队结果和已进入上下文的消息。"""
+
+    client: AsyncAgentRuntimeClient
+    tid: str
+    turn_id: str
+    key: str
+    transcript: TranscriptSink
+    input_event: TurnInputEventHandler | None
+    outcomes: dict[str, tuple[SteerTurnInput, bool | None]] = field(default_factory=dict)
+    committed: set[str] = field(default_factory=set)
+
+    def observe(self, item: ThreadItem) -> None:
+        """匹配已发出的追加输入，重复的开始、完成或回放只记一次。"""
+        from agent_runtime.generated.v2_all import UserMessageThreadItem
+
+        message = item.root
+        if not isinstance(message, UserMessageThreadItem) or not message.client_id:
+            return
+        message_id = message.client_id
+        entry = self.outcomes.get(message_id)
+        if entry is None or entry[1] is False or message_id in self.committed:
+            return
+        value = entry[0]
+        self.committed.add(message_id)
+        payload: dict[str, ThawedJsonValue] = {"content": value.text, "client_message_id": message_id}
+        if value.attachments:
+            payload["attachments"] = [thaw_object(file, field_name="attachment") for file in value.attachments]
+        self.transcript.append("message.created", actor="user", payload=payload)
+        if self.input_event is not None:
+            self.input_event(TurnInputAcceptedEvent(
+                type="turn.input.accepted", turn_id=self.key, client_message_id=message_id,
+            ))
+
+    async def settle(self, turn: Turn) -> None:
+        """只在历史完整且归属清晰时恢复已排队但被中断丢弃的输入。"""
+        from agent_runtime import AgentRuntimeError
+        from agent_runtime.generated.v2_all import (
+            TurnItemsView,
+            TurnStatus,
+            UserMessageThreadItem,
+        )
+
+        pending = {
+            key for key, (_, admission) in self.outcomes.items()
+            if admission is not False and key not in self.committed
+        }
+        if not pending or turn.id != self.turn_id:
+            return
+        if turn.items_view is not TurnItemsView.full or not turn.items:
+            try:
+                async with asyncio.timeout(2):
+                    turn = await load_turn_items(self.client, self.tid, turn)
+            except (AgentRuntimeError, OSError, ValueError):
+                return
+        ids = Counter(
+            item.root.client_id for item in turn.items if isinstance(item.root, UserMessageThreadItem)
+        )
+        for item in turn.items:
+            if isinstance(item.root, UserMessageThreadItem) and ids[item.root.client_id] == 1:
+                self.observe(item)
+        if (
+            turn.status != TurnStatus.interrupted or self.input_event is None
+            or ids[self.key] != 1 or None in ids or "" in ids
+        ):
+            return
+        for message_id, (_, admission) in self.outcomes.items():
+            if admission is True and message_id in pending and message_id not in ids:
+                self.input_event(TurnInputDiscardedEvent(
+                    type="turn.input.discarded", turn_id=self.key, client_message_id=message_id,
+                ))
 
 
 @contextmanager
 def bind_turn_input(
     sessions: NativeSessions | None, client: AsyncAgentRuntimeClient, tid: str, turn_id: str,
     execution: TurnExecution, transcript: TranscriptSink, input_event: TurnInputEventHandler | None,
-) -> typing.Iterator[None]:
+) -> typing.Iterator[TurnInputReceipts]:
     """在物理轮次存续期间绑定追加输入，仅在内核确认后写入本地消息。"""
     from agent_runtime import AgentRuntimeError
     from agent_runtime.errors import JsonRpcError
     from agent_runtime.generated.v2_all import TurnSteerResponse
 
     ctx = execution.context
-    outcomes: dict[str, tuple[SteerTurnInput, bool | None]] = {}
+    receipts = TurnInputReceipts(client, tid, turn_id, ctx.turn_id, transcript, input_event)
+    outcomes = receipts.outcomes
 
     async def steer(value: SteerTurnInput) -> bool | None:
         """只投递一次，无法确认时交给前端保留草稿。"""
         message_id = value.client_message_id
+        if sessions is None or message_id == ctx.turn_id:
+            return False
         if message_id in outcomes:
             previous, outcome = outcomes[message_id]
             return outcome if previous == value else None
         outcomes[message_id] = (value, None)
         try:
-            items = turn_inputs(value.text, value.attachments)
+            items = await bound_inputs(sessions.runtime, client, ctx, value.text, value.attachments)
         except ValueError:
             outcomes[message_id] = (value, False)
+            return False
+        if sessions.controls.get(scope) is not steer:
             return False
         try:
             response = await client.request("turn/steer", {
@@ -149,14 +268,6 @@ def bind_turn_input(
         if response.turn_id != turn_id:
             return None
         outcomes[message_id] = (value, True)
-        payload: dict[str, ThawedJsonValue] = {"content": value.text, "client_message_id": message_id}
-        if value.attachments:
-            payload["attachments"] = [thaw_object(file, field_name="attachment") for file in value.attachments]
-        transcript.append("message.created", actor="user", payload=payload)
-        if input_event is not None:
-            input_event(TurnInputAcceptedEvent(
-                type="turn.input.accepted", turn_id=ctx.turn_id, client_message_id=message_id,
-            ))
         return True
 
     scope = (ctx.cid, ctx.sid, ctx.turn_id)
@@ -167,7 +278,7 @@ def bind_turn_input(
     try:
         if input_event is not None:
             input_event(MarkerEvent(type="turn.started", cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id))
-        yield
+        yield receipts
     finally:
         if sessions is not None and sessions.controls.get(scope) is steer:
             del sessions.controls[scope]

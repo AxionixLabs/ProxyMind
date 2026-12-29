@@ -624,6 +624,15 @@ def _request_footer_fragments(
             ])
 
         else:
+            if isinstance(request.footer_hint, str) and " | " in request.footer_hint:
+                # 窄屏优先在相邻快捷键之间换行，单条提示超过整行时再按显示宽度拆分。
+                lines: list[str] = []
+                for command in request.footer_hint.split(" | "):
+                    if lines and get_cwidth(f"{lines[-1]} | {command}") <= inner_width:
+                        lines[-1] += f" | {command}"
+                    else:
+                        lines.append(command)
+                hint_fragments = [(hint_fragments[0][0], "\n".join(lines))]
             for line in wrap_formatted_lines(
                     hint_fragments,
                     width=inner_width,

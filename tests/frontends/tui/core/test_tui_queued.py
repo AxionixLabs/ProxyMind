@@ -77,16 +77,18 @@ def test_pending_steer_uses_current_turn_title() -> None:
     title_fragments = pending.fragments(
         width=100,
         interrupt_binding="esc",
-    )[:2]
+    )[:5]
     assert title_fragments == [
-        (
-            "class:queue.label",
-            "• Messages to be submitted after next tool call",
-        ),
-        (
-            "class:queue.hint",
-            " (press esc to interrupt and send immediately)",
-        ),
+        ("class:queue.marker", "• "),
+        ("class:queue.label", "Messages to be submitted after next tool call"),
+        ("class:queue.hint", " (press "),
+        ("bold", "esc"),
+        ("class:queue.hint", " to interrupt and send immediately)"),
+    ]
+    assert _fragments_text(pending.fragments(width=48, interrupt_binding="esc")).splitlines() == [
+        "• Messages to be submitted after next tool call",
+        "  (press esc to interrupt and send immediately)",
+        "  ↳ adjust current task",
     ]
 
 

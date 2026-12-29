@@ -138,10 +138,11 @@ class SurfaceTurnStarted(_ScopedActivityEvent):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelWaitRequested(_ScopedActivityEvent):
-    """描述当前 Turn 已进入等待模型继续的展示阶段。"""
+    """描述当前轮次的模型等待，标题仅用于展示内核公开的摘要标题。"""
 
     revision: int
     reason: ModelWaitReason
+    summary_title: str = ""
 
     def __post_init__(self) -> None:
         """校验等待请求版本和来源。"""
@@ -160,6 +161,10 @@ class ModelWaitRequested(_ScopedActivityEvent):
             "continuation",
         }:
             raise ValueError("model wait reason is invalid")
+        if not isinstance(self.summary_title, str) or self.summary_title and (
+            self.reason != "server_thinking" or not self.summary_title.isprintable() or len(self.summary_title) > 96
+        ):
+            raise ValueError("model wait summary title is invalid")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

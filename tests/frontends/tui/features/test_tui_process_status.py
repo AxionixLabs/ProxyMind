@@ -278,6 +278,44 @@ def test_command_summary_uses_actual_tree_prefix_width() -> None:
 
 
 @pytest.mark.anyio
+async def test_kernel_process_status_waits_for_foreground_handoff_and_refreshes_immediately():
+    runtime = TuiRuntime()
+    runtime.set_execution_active(True)
+    waiting = asyncio.Event()
+    lifecycle = ProcessLifecycle()
+
+    async def wait_for_change(**_kwargs):
+        waiting.set()
+        await lifecycle.stop_event.wait()
+
+    async def read_terminals():
+        lifecycle.stop_event.set()
+        return ()
+
+    host = SimpleNamespace(
+        terminals=SimpleNamespace(running=AsyncMock(side_effect=read_terminals)),
+        lifecycle=lifecycle,
+        workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
+            running_exec_sessions=AsyncMock(return_value={"revision": 1, "items": []}),
+            exec_session_snapshots=AsyncMock(return_value=()),
+            wait_exec_sessions_update=wait_for_change,
+        )),
+    )
+    monitor = asyncio.create_task(monitor_exec_status(runtime, host))
+    try:
+        await asyncio.wait_for(waiting.wait(), timeout=1)
+        host.terminals.running.assert_not_awaited()
+        runtime.set_execution_active(False)
+        await asyncio.wait_for(monitor, timeout=1)
+        host.terminals.running.assert_awaited_once()
+        assert not runtime._turn_finished_callbacks
+    finally:
+        lifecycle.stop_event.set()
+        await monitor
+        await runtime.close()
+
+
+@pytest.mark.anyio
 async def test_process_status_monitor_updates_and_clears_runtime() -> None:
     runtime = TuiRuntime()
     host = SimpleNamespace(

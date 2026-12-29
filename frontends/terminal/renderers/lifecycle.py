@@ -16,7 +16,10 @@ from agent.ports.presentation import (
     TextSpan,
 )
 from frontends.terminal.formatting import format_compaction_duration
-from frontends.terminal.renderers.failure import render_failure_block
+from frontends.terminal.renderers.failure import (
+    render_failure_block,
+    render_input_rejection,
+)
 from frontends.terminal.renderers.lifecycle_parts import render_lifecycle_display_parts
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
@@ -31,6 +34,8 @@ def render_failure_view(
     measure_width: typing.Callable[[str], int] | None = None,
 ) -> StyledBlock:
     """把运行失败视图转换为中立展示块。"""
+    if view.input_rejected:
+        return render_input_rejection(view.error, terminal_width=terminal_width, measure_width=measure_width)
     return render_failure_block(
         view.phase,
         view.error,

@@ -75,6 +75,56 @@ TRANSCRIPT_FAILURE_STYLE = semantic_text_style(
 TRANSCRIPT_DURATION_STYLE = TextStyle(dim=True)
 
 
+def _browsing_summary(
+    view: ToolStartView | GenericToolResultView,
+    *,
+    terminal_width: int | None = None,
+    measure_width: typing.Callable[[str], int] | None = None,
+    transcript: bool = False,
+) -> StyledBlock | None:
+    """将网页动作和已查看的图片压缩为一行，完整记录保留原始目标。"""
+    completed = isinstance(view, GenericToolResultView)
+    if isinstance(view, GenericToolResultView) and not view.ok:
+        return None
+    if view.name == "web_search":
+        action = view.arguments.get("action")
+        detail = view.text if isinstance(view, GenericToolResultView) else ""
+        if action == "openPage":
+            label = "Opened" if completed else "Opening"
+            if not detail:
+                label += " page"
+        elif action == "findInPage":
+            label = "Searched" if completed else "Searching"
+            label += " for" if view.arguments.get("pattern") else " page"
+        elif completed:
+            label = "Searched the web"
+            if detail:
+                detail = "for " + detail
+        else:
+            label = "Browsing the web"
+    elif view.name == "view_image" and isinstance(view, GenericToolResultView):
+        path = view.arguments.get("path")
+        if not isinstance(path, str) or not path:
+            return None
+        label = "Viewed image"
+        detail = path if transcript else path.replace("\\", "/").rsplit("/", 1)[-1]
+    else:
+        return None
+    line = _display_title(
+        f"• {label} {detail}", terminal_width=terminal_width, measure_width=measure_width,
+    )
+    end = 2 + len(label)
+    return StyledBlock(
+        plain_text=line,
+        spans=(
+            TextSpan(line[:2], TextStyle(dim=True)),
+            TextSpan(line[2:end], TextStyle(bold=True)),
+            TextSpan(line[end:], TextStyle(dim=view.name == "view_image")),
+        ),
+        preserve_spans=True,
+    )
+
+
 def render_tool_start_view(
     view: ToolStartView,
     *,
@@ -83,6 +133,9 @@ def render_tool_start_view(
     syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
 ) -> StyledBlock:
     """把普通工具开始视图转换为中立展示块。"""
+    summary = _browsing_summary(view, terminal_width=terminal_width, measure_width=measure_width)
+    if summary is not None:
+        return summary
     spec = tool_display_spec(view.name)
 
     if spec.kind is ToolDisplayKind.COMPUTER:
@@ -131,6 +184,9 @@ def render_generic_tool_result_view(
     syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
 ) -> StyledBlock:
     """把普通工具结果视图转换为中立展示块。"""
+    summary = _browsing_summary(view, terminal_width=terminal_width, measure_width=measure_width)
+    if summary is not None:
+        return summary
     preview = render_generic_tool_result_preview(
         view.text or ("Completed (no text output)" if view.ok else view.status.capitalize()),
         ok=view.ok,
@@ -328,6 +384,9 @@ def render_javascript_result_raw_text(view: NativeToolResultView) -> str:
 
 def render_tool_start_transcript_view(view: ToolStartView) -> StyledBlock:
     """把工具启动信息转换为完整记录块。"""
+    summary = _browsing_summary(view, transcript=True)
+    if summary is not None:
+        return summary
     spec = tool_display_spec(view.name)
 
     if spec.kind is ToolDisplayKind.SHELL:
@@ -355,6 +414,9 @@ def render_tool_start_transcript_view(view: ToolStartView) -> StyledBlock:
 
 def render_generic_tool_result_transcript_view(view: GenericToolResultView) -> StyledBlock:
     """把普通工具结果转换为完整记录块。"""
+    summary = _browsing_summary(view, transcript=True)
+    if summary is not None:
+        return summary
     body = render_generic_tool_result_raw_text(view)
     return _transcript_block(_generic_result_title(view), body)
 

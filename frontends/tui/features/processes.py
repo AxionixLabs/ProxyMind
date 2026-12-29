@@ -88,8 +88,11 @@ async def monitor_exec_status(
     """同步后台命令会话摘要到 TUI 专属状态行。"""
     revision = -1
     completed_sessions: set[str] = set()
+    turn_finished = asyncio.Event()
+    unsubscribe = runtime.add_turn_finished_callback(turn_finished.set)
     try:
         while not host.lifecycle.stop_event.is_set():
+            turn_finished.clear()
             snapshot = await host.workspace_runtime.coding.running_exec_sessions()
             executions = await host.workspace_runtime.coding.exec_session_snapshots()
             completed_sessions.intersection_update(
@@ -117,12 +120,14 @@ async def monitor_exec_status(
                 runtime.inline_process_session_id,
                 runtime=runtime,
             )
-            # 内核终端不触发宿主进程事件，定时刷新数量，查询失败交给 /ps 展示。
-            try:
-                terminals = await host.terminals.running()
-            except RuntimeError:
-                terminals = ()
-            filtered["items"].extend(_kernel_snapshot(item) for item in terminals)
+            # 活动轮次内核列表同时包含前台命令，收束后重新核对才显示后台数量。
+            if not runtime.execution_active:
+                try:
+                    terminals = await host.terminals.running()
+                except RuntimeError:
+                    terminals = ()
+                if not runtime.execution_active and not turn_finished.is_set():
+                    filtered["items"].extend(_kernel_snapshot(item) for item in terminals)
             model_snapshot, user_shell_snapshot = split_exec_snapshot_by_origin(filtered)
             _set_exec_status(runtime, model_snapshot)
             _set_user_shell_status(runtime, user_shell_snapshot)
@@ -140,7 +145,8 @@ async def monitor_exec_status(
                 host.lifecycle.stop_event.wait(),
                 name="process status stop wait",
             )
-            wait_tasks = {change_task, stop_task}
+            turn_task = asyncio.create_task(turn_finished.wait(), name="process status turn completion")
+            wait_tasks = {change_task, stop_task, turn_task}
             try:
                 done, _pending = await asyncio.wait(
                     wait_tasks,
@@ -154,12 +160,15 @@ async def monitor_exec_status(
 
             if stop_task in done:
                 break
+            if change_task not in done:
+                continue
 
             change = change_task.result()
             if isinstance(change, dict) and change.get("changed"):
                 revision = int(change.get("revision", revision))
 
     finally:
+        unsubscribe()
         runtime.set_process_status_label("")
         runtime.set_user_shell_status_label("")
         runtime.set_background_shell_status_label("")

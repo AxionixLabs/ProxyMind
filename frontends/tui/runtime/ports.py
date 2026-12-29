@@ -183,6 +183,10 @@ class TurnRuntimePort(typing.Protocol):
 class TurnInputRuntimePort(typing.Protocol):
     """描述活动轮次输入对账所需的最小运行时能力。"""
 
+    def confirm_submitted_input(self, turn_id: str) -> None:
+        """仅在当前轮次启动后允许其用户输入进入不可撤销的原生滚屏。"""
+        ...
+
     def start_background_task(
         self,
         coroutine: typing.Coroutine[typing.Any, typing.Any, None],
@@ -323,6 +327,15 @@ class ForegroundRuntimePort(typing.Protocol):
 
 class ProcessRuntimePort(typing.Protocol):
     """描述进程 feature 在一个 TUI 会话内可使用的最小运行时能力。"""
+
+    @property
+    def execution_active(self) -> bool:
+        """判断当前是否仍有前台模型轮次。"""
+        ...
+
+    def add_turn_finished_callback(self, callback: typing.Callable[[], None]) -> typing.Callable[[], None]:
+        """订阅轮次收束，进程监视器退出时调用返回的解绑函数。"""
+        ...
 
     @property
     def terminal_capabilities(self) -> TerminalCapabilities:

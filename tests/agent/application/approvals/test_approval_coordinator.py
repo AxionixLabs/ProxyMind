@@ -104,11 +104,12 @@ async def test_approval_cancellation_releases_next_request() -> None:
 
 
 @pytest.mark.anyio
-async def test_local_mcp_cancel_preserves_next_approval() -> None:
+@pytest.mark.parametrize("origin", ["_local_mcp_approval", "kernel_approval"])
+async def test_mcp_cancel_preserves_next_approval(origin: str) -> None:
     interaction = ControlledInteraction()
     coordinator = ApprovalCoordinator(interaction)
     first = asyncio.create_task(coordinator.request_outcome({
-        "id": "mcp", "kind": "mcp_tool_call", "_local_mcp_approval": True,
+        "id": "mcp", "kind": "mcp_tool_call", origin: True,
         "server": "docs", "tool_name": "publish", "available_decisions": ["accept", "cancel"],
     }))
     await interaction.wait_started("mcp")
@@ -116,7 +117,7 @@ async def test_local_mcp_cancel_preserves_next_approval() -> None:
     await asyncio.sleep(0)
     interaction.finish("mcp", "cancel")
     outcome = await first
-    assert outcome.decision == "cancel" and outcome.reason == "user"
+    assert (outcome.decision, outcome.source, outcome.reason) == ("cancel", "user", "user")
     await interaction.wait_started("second")
     assert not second.done()
     interaction.finish("second", "accept")

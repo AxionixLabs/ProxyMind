@@ -91,16 +91,26 @@ class TuiQueuedMessages(object):
 
     def __init__(self) -> None:
         self._items: collections.deque[TuiSubmission] = collections.deque()
+        self._drafts: list[TuiSubmission] = []
+
+    @property
+    def has_drafts(self) -> bool:
+        """返回是否还有只能取回编辑的拒收草稿。"""
+        return bool(self._drafts)
+
+    def hold_draft(self, item: TuiSubmission) -> None:
+        """保存拒收的输入，不进入自动发送队列。"""
+        self._drafts.append(item)
 
     @property
     def active(self) -> bool:
-        """返回当前是否存在待提交消息。"""
-        return bool(self._items)
+        """返回当前是否需要展示排队消息或拒收草稿。"""
+        return bool(self._items or self._drafts)
 
     @property
     def can_rollback(self) -> bool:
         """返回是否可以取回队尾消息继续编辑。"""
-        return bool(self._items)
+        return self.active
 
     def append(self, item: TuiSubmission) -> None:
         """在队尾追加一条待提交消息。"""
@@ -110,7 +120,7 @@ class TuiQueuedMessages(object):
         """返回稳定消息标识是否已存在于队列。"""
         return any(
             item.client_message_id == client_message_id
-            for item in self._items
+            for item in (*self._items, *self._drafts)
         )
 
     def pop_next(self) -> TuiSubmission | None:
@@ -121,9 +131,9 @@ class TuiQueuedMessages(object):
 
     def pop_last(self) -> TuiSubmission | None:
         """撤回最近一条待提交消息。"""
-        if not self.can_rollback:
-            return None
-        return self._items.pop()
+        if self._items:
+            return self._items.pop()
+        return self._drafts.pop() if self._drafts else None
 
     def drain(self) -> tuple[TuiSubmission, ...]:
         """按提交顺序取出全部待提交消息。"""
@@ -146,29 +156,38 @@ class TuiQueuedMessages(object):
         width: int,
         max_rows: int = 6,
         edit_binding: str,
+        edit_blocked: bool = False,
     ) -> FormattedText:
         """生成动画行下方的待提交消息列表。"""
-        if not self._items:
+        if not self.active:
             return []
 
         row_limit = max(0, int(max_rows))
         if not row_limit:
             return []
 
-        lines: list[FormattedText] = [_queue_title(width)]
-
         binding = str(edit_binding or "").strip()
-        lines.extend(_submission_lines(
-            self._items,
-            available=max(0, row_limit - 1 - int(bool(binding))),
-            width=width,
-            text_style="class:queue.text.queued",
-        ))
+        lines: list[FormattedText] = []
+        for items, title in (
+            (self._items, _queue_title(width)),
+            (self._drafts, [("class:queue.marker", "• "), ("class:queue.label", "Unsent drafts")]),
+        ):
+            if items and len(lines) < row_limit:
+                lines.append(title)
+                lines.extend(_submission_lines(
+                    items,
+                    available=max(0, row_limit - len(lines) - int(bool(binding))),
+                    width=width,
+                    text_style="class:queue.text.queued",
+                ))
         if binding and len(lines) < row_limit:
-            lines.append([(
-                "class:queue.edit-hint",
-                f"    {binding} edit last queued message",
-            )])
+            if edit_blocked:
+                lines.append([("class:queue.edit-hint", "    Clear your draft first")])
+            else:
+                action = "edit last queued message" if self._items else "edit last draft"
+                lines.append([
+                    ("", "    "), ("bold", binding), ("class:queue.edit-hint", f" {action}"),
+                ])
 
         return _join_lines(lines, width=width)
 
@@ -483,12 +502,7 @@ class TuiPendingSteers(object):
         )
 
         if pending_items:
-            lines.append(
-                _pending_steer_title(
-                    width,
-                    interrupt_binding=interrupt_binding,
-                )
-            )
+            lines.extend(_pending_steer_header(width, interrupt_binding, row_limit))
             lines.extend(_submission_lines(
                 pending_items,
                 available=max(0, row_limit - len(lines)),
@@ -528,31 +542,27 @@ def _queue_title(width: int) -> FormattedText:
     ]
 
 
-def _pending_steer_title(
-    width: int,
-    *,
-    interrupt_binding: str,
-) -> FormattedText:
-    """返回适合当前终端宽度的即时输入标题。"""
-    hint = (
-        f" (press {interrupt_binding} to interrupt and send immediately)"
-        if interrupt_binding
-        else ""
-    )
-    titles = (
-        ("• Messages to be submitted after next tool call", hint),
-        ("• Messages to be submitted after next tool call", ""),
-        ("• Submit after next tool call", ""),
-    )
-    limit = max(1, int(width))
-    for label, hint in titles:
-        if get_cwidth(f"{label}{hint}") <= limit:
-            fragments = [("class:queue.label", label)]
-            if hint:
-                fragments.append(("class:queue.hint", hint))
-            return fragments
+def _pending_steer_header(width: int, binding: str, rows: int) -> list[FormattedText]:
+    """在保留消息预览的前提下，窄屏将中断提示移至第二行。"""
+    label = "Messages to be submitted after next tool call"
+    if get_cwidth(f"• {label}") > width:
+        label = "Submit after next tool call"
+    title = [("class:queue.marker", "• "), ("class:queue.label", label)]
+    if not binding:
+        return [title]
 
-    return [("class:queue.label", titles[-1][0])]
+    suffix = " to interrupt and send immediately)"
+    inline = get_cwidth(f"• {label} (press {binding}{suffix}") <= width
+    if not inline and rows < 3:
+        return [title]
+    if get_cwidth(f"  (press {binding}{suffix}") > width:
+        suffix = " to send now)"
+    hint = [
+        ("class:queue.hint", " (press " if inline else "  (press "),
+        ("bold", binding),
+        ("class:queue.hint", suffix),
+    ]
+    return [title + hint] if inline else [title, hint]
 
 
 def _rejected_steer_title(width: int) -> FormattedText:

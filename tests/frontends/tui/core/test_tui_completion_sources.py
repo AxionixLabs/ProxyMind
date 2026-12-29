@@ -293,7 +293,7 @@ def test_token_menu_render_snapshot_for_mixed_rows() -> None:
                 "class:token-menu.skill",
                 "  very-long-name-that-truncates ",
             ),
-            ("class:token-menu.meta.skill", " [Skill] xxxxxxxxxxxxxxx... "),
+            ("class:token-menu.meta.skill", " [Skill] xxxxxxxxxxxxxxxxx… "),
         ],
     ]
 
@@ -366,7 +366,7 @@ def test_token_menu_highlights_match_indices_in_rendered_rows() -> None:
     fragments = control.create_content(24, 1).get_line(0)
 
     assert any(
-        style == "class:token-menu.skill.current" and text == "  "
+        style == "class:token-menu.skill.current" and text == "› "
         for style, text in fragments
     )
     assert any("bold" in style and text == "a" for style, text in fragments)
@@ -502,7 +502,7 @@ async def test_skill_popup_renders_codex_hint_line() -> None:
                     menu_position.xpos,
                     menu_position.xpos + menu_position.width,
                 )
-            ).rstrip() == "  Press enter to insert or esc to close"
+            ).rstrip() == "  enter insert · esc close"
         finally:
             await runtime.close()
 

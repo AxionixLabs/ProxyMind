@@ -30,7 +30,11 @@ from prompt_toolkit.keys import Keys
 from prompt_toolkit.styles import Style
 
 from frontends.terminal.text import sanitize_terminal_text
-from agent.application.config.skills import SkillSpec
+from agent.application.config.skills import (
+    SKILL_SIGILS,
+    SkillSpec,
+    iter_known_skill_tokens,
+)
 from .interrupt import InterruptDisposition
 from .keymap import (
     TuiRuntimeKeymap,
@@ -64,9 +68,7 @@ from ..prompting.paste import (
     paste_line_count,
 )
 from ..prompting.skills import (
-    SKILL_SIGILS,
     SkillTokenLexer,
-    iter_known_skill_tokens,
     skill_query_token,
 )
 
@@ -175,7 +177,7 @@ class TuiInputHistory(InMemoryHistory):
             )
         return TuiInputHistoryEntry(editable_text=value)
 
-    def _suppress_next_automatic_append(self, text: str) -> None:
+    def suppress_next_automatic_append(self, text: str) -> None:
         """抑制 prompt-toolkit 随提交自动重复写入的编辑文本。"""
         self._pending_auto_text = str(text or "")
 
@@ -344,6 +346,7 @@ class TuiInputModel(object):
         self.can_exit: typing.Callable[[], bool] = _deny_action
         self.can_submit_queue: typing.Callable[[], bool] = _deny_action
         self.can_rollback_queue: typing.Callable[[], bool] = _deny_action
+        self.queue_edit_blocked: typing.Callable[[], bool] = _deny_action
         self.can_backtrack_history: typing.Callable[[], bool] = _deny_action
         self.can_report_missing_backtrack: typing.Callable[[], bool] = _deny_action
         self.rollback_queue_handler: typing.Callable[[], bool] = _deny_action
@@ -534,7 +537,7 @@ class TuiInputModel(object):
         return ""
 
     def _delete_input_range(self, buffer: Buffer, start: int, end: int) -> str:
-        """把删除范围扩展到已选 skill 的边界后一次提交文本和光标。"""
+        """整段删除已选技能和折叠粘贴，避免留下损坏的占位符。"""
         if start >= end:
             return ""
         for token in self._selected_skill_tokens:
@@ -542,6 +545,11 @@ class TuiInputModel(object):
                 start = min(start, token.start)
                 end = max(end, token.end)
         text = buffer.text
+        if self.paste_store:
+            for left, right, label in iter_paste_placeholders(text):
+                if label in self.paste_store and left < end and right > start:
+                    start = min(start, left)
+                    end = max(end, right)
         deleted = text[start:end]
         buffer.document = Document(text[:start] + text[end:], cursor_position=start)
         return deleted
@@ -1165,6 +1173,11 @@ class TuiInputModel(object):
         )
         ordinary_input = input_focused & ~history_search_active
 
+        # 输入框正在保护新稿时，避免 prompt-toolkit 把紧跟 Esc 的斜杠当作 Meta+/ 补全。
+        @bindings.add(Keys.Escape, "/", filter=ordinary_input & Condition(lambda: self.queue_edit_blocked()))
+        def _(event) -> None:
+            event.app.current_buffer.insert_text("/")
+
         @bind_key_action(
             bindings,
             self.keymap.editor.interrupt,
@@ -1629,8 +1642,20 @@ class TuiInputModel(object):
         missing_backtrack = ordinary_input & Condition(
             lambda: bool(self.can_report_missing_backtrack())
         )
+        edit_suffixes = frozenset(
+            sequence[1]
+            for binding in self.keymap.chat.edit_queued_message
+            for sequence in binding.key_sequences
+            if len(sequence) > 1 and sequence[0] == Keys.Escape
+        )
 
-        @bindings.add(Keys.Escape, eager=True, filter=history_backtrack)
+        @Condition
+        def history_escape_eager() -> bool:
+            """只有可用的队列编辑组合键才借用 Esc 前缀，避免吞掉随后键入的命令。"""
+            pending = get_app().key_processor.input_queue
+            return not (pending and pending[0].key in edit_suffixes and queue_rollback())
+
+        @bindings.add(Keys.Escape, eager=history_escape_eager, filter=history_backtrack)
         def _(event) -> None:
             if self.history_backtrack_primed:
                 self.history_backtrack_primed = False
@@ -1639,7 +1664,7 @@ class TuiInputModel(object):
                 self.history_backtrack_primed = True
             event.app.invalidate()
 
-        @bindings.add(Keys.Escape, eager=True, filter=missing_backtrack)
+        @bindings.add(Keys.Escape, eager=history_escape_eager, filter=missing_backtrack)
         def _(event) -> None:
             if self.history_backtrack_primed:
                 self.history_backtrack_primed = False
@@ -2049,13 +2074,20 @@ class TuiInputModel(object):
 
         return f"{prompt}, {command}"
 
+    def pending_file_preview(self, document: Document) -> tuple[Completion, ...]:
+        """只在当前引用菜单允许文件时保留等待中的预览。"""
+        if not self._mention_popup_active or self.skill_search_mode == "Plugins":
+            return ()
+        return self.file_search.pending_preview(skill_query_token(document.text_before_cursor) or "")
+
     def token_menu_snapshot(self, buffer) -> TokenMenuSnapshot | None:
         """返回当前输入 token 菜单快照。"""
         state = getattr(buffer, "complete_state", None)
-        if state is None or not state.completions:
+        completions = state.completions if state is not None else self.pending_file_preview(buffer.document)
+        if not completions:
             return None
 
-        selected = state.complete_index if state.complete_index is not None else 0
+        selected = state.complete_index if state is not None and state.complete_index is not None else 0
         return TokenMenuSnapshot(
             items=tuple(
                 TokenMenuItem(
@@ -2067,9 +2099,10 @@ class TuiInputModel(object):
                         completion,
                     ),
                 )
-                for completion in state.completions
+                for completion in completions
             ),
             selected=selected,
+            selectable=state is not None,
         )
 
     def set_skills(self, skills: typing.Iterable[SkillSpec]) -> None:
@@ -2408,11 +2441,14 @@ class TuiInputModel(object):
     def bind_queue_rollback(
         self,
         can_rollback: typing.Callable[[], bool],
-        handler: typing.Callable[[], bool]
+        handler: typing.Callable[[], bool],
+        *,
+        blocked: typing.Callable[[], bool],
     ) -> None:
         """绑定执行期待提交消息的可用状态和撤回处理。"""
         self.can_rollback_queue = can_rollback
         self.rollback_queue_handler = handler
+        self.queue_edit_blocked = blocked
 
     def bind_queue_submission(
         self,
@@ -2509,7 +2545,7 @@ class TuiInputModel(object):
             else original_text
         )
         if automatic_text:
-            self.history._suppress_next_automatic_append(automatic_text)
+            self.history.suppress_next_automatic_append(automatic_text)
         return recorded
 
     def restore_submission(self, text: str) -> str:

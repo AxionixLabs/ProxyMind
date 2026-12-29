@@ -310,69 +310,53 @@ def placeholder_fragments(text: str) -> FormattedText:
     return [("class:placeholder", f" {text}")]
 
 
-def completion_hint_fragments(*, left_padding: int) -> FormattedText:
-    """生成 skill 补全底部提示。"""
-    padding = " " * max(0, int(left_padding))
-    return [
-        ("class:token-menu.hint", f"{padding}Press "),
-        ("class:token-menu.hint.key", "enter"),
-        ("class:token-menu.hint", " to insert or "),
-        ("class:token-menu.hint.key", "esc"),
-        ("class:token-menu.hint", " to close"),
-    ]
-
-
-def mention_completion_hint_fragments(
-    *,
-    left_padding: int,
-    width: int,
-    active_mode: str
+def mention_header_fragments(
+    *, query: str, modes: tuple[str, ...], active_mode: str,
+    left_padding: int, width: int, height: int,
 ) -> FormattedText:
-    """生成 `@` popup 使用的搜索模式提示行。"""
-    left = (
-        f"{' ' * max(0, int(left_padding))}"
-        "enter insert · esc close · ←/→ switch search modes"
-    )
-
-    modes = ("All Results", "Filesystem Only", "Plugins")
-    right_parts: list[tuple[str, str]] = []
-    right_text = ""
-    slot_widths = {
-        mode: get_cwidth(f"[{mode}]")
-        for mode in modes
-    }
-
-    for index, mode in enumerate(modes):
+    """按可用行数展示引用标题、筛选项和查询，窄屏优先保留当前筛选。"""
+    padding = " " * left_padding
+    available = max(0, width - 2 * left_padding)
+    result: FormattedText = []
+    if height >= 3:
+        result.append(("class:tui-menu.title", f"{padding}Mentions\n"))
+    result.append(("", padding))
+    visible = modes if get_cwidth(" ".join(f" {mode} " for mode in modes)) <= available else (active_mode,)
+    for index, mode in enumerate(visible):
         if index:
-            right_parts.append(("class:tui-menu.footer.right", "  "))
-        active = mode == active_mode
-        label = f"[{mode}]" if active else mode.center(slot_widths[mode])
-        style = (
-            "class:tui-menu.footer.right.plugins.current"
-            if active and mode == "Plugins"
-            else
-            "class:tui-menu.footer.right.current"
-            if active
-            else "class:tui-menu.footer.right"
-        )
-        right_parts.append((style, label))
-        right_text += ("  " if index else "") + label
+            result.append(("", " "))
+        style = "class:tui-menu.tab-selected reverse" if mode == active_mode else "class:tui-menu.tab"
+        result.append((style, clip_display_text(f" {mode} ", width=available)))
+    if height >= 2:
+        label = clip_display_text(query or "Type to search mentions", width=available)
+        result.append(("class:prompt.muted", f"\n{padding}{label}"))
+    return result
 
-    gap = max(1, int(width) - get_cwidth(left) - get_cwidth(right_text))
 
-    left_fragments: FormattedText = [
-        ("class:tui-menu.footer.hint", " " * max(0, int(left_padding))),
-        ("class:tui-menu.footer.key", "enter"),
-        ("class:tui-menu.footer.hint", " insert · "),
-        ("class:tui-menu.footer.key", "esc"),
-        ("class:tui-menu.footer.hint", " close · ←/→ switch search modes"),
-    ]
-
-    return [
-        *left_fragments,
-        ("class:token-menu.hint", " " * gap),
-        *right_parts,
-    ]
+def completion_hint_fragments(*, left_padding: int, width: int, mention: bool) -> FormattedText:
+    """只显示能完整容纳的按键提示，保留插入与关闭操作。"""
+    keys = [("enter/tab" if mention else "enter", "insert"), ("esc", "close")]
+    if mention:
+        keys.extend((("↑/↓", "select"), ("←/→", "filter")))
+    available = max(0, width - left_padding * 2)
+    while len(keys) > 2 and get_cwidth(" · ".join(f"{key} {label}" for key, label in keys)) > available:
+        keys.pop(2)
+    if get_cwidth(" · ".join(f"{key} {label}" for key, label in keys)) > available:
+        keys[0] = ("enter", "insert")
+    fragments: FormattedText = [("class:token-menu.hint", " " * left_padding)]
+    used = 0
+    for key, label in keys:
+        separator = " · " if used else ""
+        length = get_cwidth(f"{separator}{key} {label}")
+        if used + length > available:
+            break
+        fragments.extend([
+            ("class:token-menu.hint", separator),
+            ("class:token-menu.hint.key", key),
+            ("class:token-menu.hint", f" {label}"),
+        ])
+        used += length
+    return fragments
 
 
 def completion_empty_fragments(

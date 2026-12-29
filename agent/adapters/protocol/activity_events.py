@@ -60,13 +60,14 @@ class TurnActivityProjector:
         self._retry: RetryChanged | None = None
         self._terminal_status: TurnTerminalStatus | None = None
 
-    async def request_model_wait(self, reason: ModelWaitReason) -> None:
+    async def request_model_wait(self, reason: ModelWaitReason, *, summary_title: str = "") -> None:
         """以当前输出会话内单调 revision 登记模型等待。"""
         self._model_wait_revision += 1
         await self.activity.emit(ModelWaitRequested(
             **self._scope(),
             revision=self._model_wait_revision,
             reason=reason,
+            summary_title=summary_title,
         ))
 
     async def context_compaction(self, event: ContextCompactionEvent) -> None:

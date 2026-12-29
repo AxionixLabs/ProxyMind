@@ -20,6 +20,7 @@ from agent.application.config.skills import SkillSpec
 from agent.ports.workspace import (
     FileSearchMatch,
     FileSearchQuery,
+    FileSearchUpdate,
 )
 from frontends.tui.core.input import TuiInputModel
 from frontends.tui.core.menu import (
@@ -53,12 +54,15 @@ class _FileSearchBackend:
         self.closed: list[Path] = []
 
     @contextlib.asynccontextmanager
-    async def open(self, root: Path) -> typing.AsyncIterator[FileSearchQuery]:
+    async def open(self, root: Path, publish: FileSearchUpdate) -> typing.AsyncIterator[FileSearchQuery]:
         """在上下文退出时登记已释放的工作区。"""
         self.roots.append(root)
         await self.connect(root)
+        async def update(text: str) -> None:
+            publish(text, await self.query(text))
+
         try:
-            yield self.query
+            yield update
         finally:
             self.closed.append(root)
 
@@ -435,7 +439,7 @@ async def test_at_query_cursor_stays_after_sigil_and_backspace_removes_it(
 
 
 @pytest.mark.anyio
-async def test_at_popup_left_and_right_switch_search_mode_footer(
+async def test_at_popup_left_and_right_switch_search_mode_tabs(
     tmp_path: Path,
 ) -> None:
     skill = _skill(tmp_path, "Browser")
@@ -452,16 +456,20 @@ async def test_at_popup_left_and_right_switch_search_mode_footer(
                 await asyncio.sleep(0.001)
             assert runtime.screen.input.buffer.cursor_position == 1
             assert runtime.input_model.skill_search_mode == "All Results"
-            hint = fragments_text(runtime.screen._completion_hint_fragments())
-            assert "[All Results]" in hint
-            assert "Filesystem Only" in hint
+            header = runtime.screen._mention_header_fragments()
+            assert any("tab-selected" in style and text.strip() == "All Results" for style, text in header)
+            assert "Filesystem Only" in fragments_text(header)
+            assert fragments_text(runtime.screen._completion_hint_fragments()).strip() == (
+                "enter/tab insert · esc close · ↑/↓ select · ←/→ filter"
+            )
 
             input_obj.send_text("\x1b[C")
             await asyncio.sleep(0.02)
             assert runtime.input_model.skill_search_mode == "Filesystem Only"
             assert runtime.screen.input.buffer.cursor_position == 1
-            assert "[Filesystem Only]" in fragments_text(
-                runtime.screen._completion_hint_fragments()
+            assert any(
+                "tab-selected" in style and text.strip() == "Filesystem Only"
+                for style, text in runtime.screen._mention_header_fragments()
             )
 
             input_obj.send_text("\x1b[D")
@@ -563,6 +571,17 @@ async def test_at_filesystem_search_filters_and_inserts_paths(tmp_path: Path) ->
         assert snapshot.items[0].match_indices == (0,)
         assert [item.meta_text for item in snapshot.items] == ["./  File", "./  Dir"]
 
+        buffer.document = Document("@ap")
+        runtime.input_model.sync_completion_menu(buffer)
+        preview = runtime.input_model.token_menu_snapshot(buffer)
+        assert preview is not None and not preview.selectable
+        assert [item.display_text for item in preview.items] == ["AGENTS.md", "app"]
+        assert buffer.complete_state is None
+        assert runtime.input_model._selected_menu_completion(buffer) is None
+        await _wait_for_file_completions(runtime, buffer.document, minimum=2)
+        buffer.document = Document("@a")
+        await _wait_for_file_completions(runtime, buffer.document, minimum=2)
+        runtime.input_model.refresh_completion_menu(buffer)
         runtime.input_model.cycle_skill_search_mode(1)
         runtime.input_model._apply_menu_completion(buffer, completions[1])
         assert buffer.text == "app "

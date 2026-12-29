@@ -12,6 +12,7 @@ from prompt_toolkit.layout.controls import (
 )
 from prompt_toolkit.utils import get_cwidth
 
+from frontends.terminal.text_layout import clip_display_text
 from frontends.tui.rendering.fragments import (
     clip_text,
     wrap_text_words,
@@ -54,6 +55,7 @@ class TokenMenuSnapshot(object):
     """保存当前输入 token 菜单快照。"""
     items: tuple[TokenMenuItem, ...]
     selected: int = 0
+    selectable: bool = True
 
     @property
     def normalized_selected(self) -> int:
@@ -149,32 +151,9 @@ def _token_occurrences_before(text: str, token: str, before: int) -> int:
         start += 1
 
 
-def _fit_text(text: str, width: int) -> str:
-    """返回适合指定显示宽度的文本。"""
-    if width <= 0:
-        return ""
-    if get_cwidth(text) <= width:
-        return text
-    if width <= 3:
-        return "." * width
-
-    parts: list[str] = []
-
-    used: int = 0
-    limit: int = width - 3
-
-    for char in text:
-        char_width = get_cwidth(char)
-        if used + char_width > limit:
-            break
-        parts.append(char)
-        used += char_width
-    return "".join(parts) + "..."
-
-
 def _field(text: str, width: int) -> str:
     """返回按显示宽度填充后的字段。"""
-    fitted = _fit_text(text, max(0, width))
+    fitted = clip_display_text(text, width=width, measure_width=get_cwidth)
     return fitted + " " * max(0, width - get_cwidth(fitted))
 
 
@@ -307,7 +286,7 @@ class TokenCompletionMenuControl(UIControl):
         match_indices: tuple[int, ...] | None
     ) -> StyleAndTextTuples:
         """返回按显示宽度整理并高亮命中的字段片段。"""
-        fitted = _fit_text(text, max(0, width))
+        fitted = clip_display_text(text, width=width, measure_width=get_cwidth)
         if not fitted and width <= 0:
             return []
 
@@ -353,12 +332,7 @@ class TokenCompletionMenuControl(UIControl):
         item_style = f"class:token-menu.{item.kind}{suffix}"
         display_width = max(0, main_width - TOKEN_MENU_LEFT_PADDING - 1)
 
-        marker = "> " if current and item.kind in {
-            "skill-mention",
-            "plugin-mention",
-            "file-mention",
-            "directory-mention",
-        } else "  "
+        marker = "› " if current and (item.kind in MENTION_MENU_KINDS or item.kind == "skill") else "  "
 
         if item.match_indices:
             fragments: StyleAndTextTuples = [
@@ -529,6 +503,10 @@ class TokenCompletionMenuControl(UIControl):
             )
             main_width = min(width, TOKEN_MENU_LEFT_PADDING + description_column) - 1
             return max(0, main_width), max(0, width - main_width)
+        if any(item.kind in MENTION_MENU_KINDS for item in items):
+            # 长文件名不能挤掉所属目录及右侧的类型列。
+            main_width = self._main_width(max(1, (width - 4) // 2), items)
+            return main_width, max(0, width - main_width)
         main_width = self._main_width(width, items)
         meta_width = TokenCompletionMenuControl._meta_width(
             width - main_width,
@@ -629,7 +607,7 @@ class TokenCompletionMenuControl(UIControl):
             rendered_lines.extend(
                 self._row_fragments(
                     item,
-                    current=index == selected,
+                    current=snapshot.selectable and index == selected,
                     main_width=main_width,
                     meta_width=meta_width,
                     total_width=width,

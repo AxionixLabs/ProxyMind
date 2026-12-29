@@ -141,6 +141,7 @@ class TurnSurfaceState:
     visible_item: AssistantActivity | None = None
     model_wait_revision: int | None = None
     model_wait_reason: ModelWaitReason | None = None
+    model_wait_title: str = ""
     batches: tuple[str, ...] = ()
     completed_batches: tuple[str, ...] = ()
     tools: tuple[ToolActivity, ...] = ()
@@ -345,7 +346,7 @@ def project_turn_surface(state: TurnSurfaceState) -> SurfaceProjection:
     if state.status_requested:
         return SurfaceProjection(
             "thinking",
-            title="Thinking",
+            title=state.model_wait_title or "Thinking",
             model_wait=True,
             revision=revision,
         )
@@ -680,7 +681,7 @@ def _reduce_active_surface(
             if event.revision < state.model_wait_revision:
                 return state
             if event.revision == state.model_wait_revision:
-                if event.reason != state.model_wait_reason:
+                if event.reason != state.model_wait_reason or event.summary_title != state.model_wait_title:
                     raise ValueError("model wait revision was reused")
                 return state
         return replace(
@@ -688,6 +689,7 @@ def _reduce_active_surface(
             status_requested=True,
             model_wait_revision=event.revision,
             model_wait_reason=event.reason,
+            model_wait_title=event.summary_title,
         )
     if isinstance(event, AssistantBuffered):
         item = _assistant_activity(event.identity, event.item_id, event.phase)
@@ -714,6 +716,7 @@ def _reduce_active_surface(
             visible_item=item,
             model_wait_revision=None,
             model_wait_reason=None,
+            model_wait_title="",
         )
         return replace(
             updated,
@@ -770,6 +773,7 @@ def _reduce_active_surface(
             ),
             model_wait_revision=None,
             model_wait_reason=None,
+            model_wait_title="",
             retry=state.retry if state.retry and state.retry.presentation_epoch != event.superseded_epoch else None,
             approval_reviews=tuple(
                 review
@@ -990,6 +994,7 @@ def _reduce_active_surface(
             visible_item=None,
             model_wait_revision=None,
             model_wait_reason=None,
+            model_wait_title="",
             batches=(),
             tools=(),
             terminal_waits=(),
@@ -1006,6 +1011,7 @@ def _reduce_active_surface(
             status_requested=False,
             model_wait_revision=None,
             model_wait_reason=None,
+            model_wait_title="",
             batches=(),
             tools=(),
             terminal_waits=(),

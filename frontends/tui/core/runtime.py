@@ -31,6 +31,7 @@ from agent.application.views.context_usage import (
     ContextUsageView,
     SessionExitSnapshot,
 )
+from agent.application.views.run import FailureView
 from agent.ports.conversation import ContextUsageFeed
 from agent.protocol.json_value import ThawedJsonValue
 from agent.ports import (
@@ -222,6 +223,7 @@ class TuiRuntime(object):
         self._turn_output_suppressed: bool = False
         self._interrupt_query: TranscriptBlock | None = None
         self._interrupt_notice: TranscriptBlock | None = None
+        self._pending_input_turn: str | None = None
         self._submission_wait: ActivityLease | None = None
         self._approval_session_lock: asyncio.Lock = asyncio.Lock()
         self._approval_session_active: bool = False
@@ -580,9 +582,10 @@ class TuiRuntime(object):
             coordinator.cancel_preview()
 
     def _native_scrollback_deferred(self, reflow: bool = False) -> bool:
-        """暂缓菜单内的新滚屏提交，但允许尺寸变化时重建已有画面。"""
+        """可撤销的用户输入留在可重绘区域，待内核确认再写入原生滚屏。"""
         return bool(
             self._modal_depth > 0
+            or self._pending_input_turn is not None
             or self._interrupt_query is not None
             or self._interrupt_notice is not None
             or self.foreground_active
@@ -953,9 +956,10 @@ class TuiRuntime(object):
     def add_turn_finished_callback(
         self,
         callback: typing.Callable[[], None],
-    ) -> None:
-        """注册模型轮次收束事务内执行的同步回调。"""
+    ) -> typing.Callable[[], None]:
+        """注册轮次收束时执行的同步回调，并返回供订阅方退出时使用的解绑函数。"""
         self._turn_finished_callbacks.append(callback)
+        return partial(self._turn_finished_callbacks.remove, callback)
 
     def set_prompt_context(self, context: PromptContext) -> None:
         """在首帧或输入轮次前更新输入区展示上下文。"""
@@ -1520,6 +1524,24 @@ class TuiRuntime(object):
         display_render_width: int | None = None
     ) -> None:
         """向会话内容追加一个稳定展示块。"""
+        if (
+            self.execution_active and self._pending_input_turn is not None
+            and isinstance(source, FailureView) and source.input_rejected
+        ):
+            # 拒收通知与撤回回显、恢复草稿共用轮末刷新，避免先显示一次带有原消息的错误帧。
+            lease = self._consume_activity_handoff(deferred=True)
+
+            def finish_rejection() -> None:
+                """保留原始投影与宽度渲染器，窗口缩放时可重新折行。"""
+                unsubscribe()
+                self._append_block(
+                    block, kind=kind, transcript_block=transcript_block, source=source, raw_text=raw_text,
+                    stream_continuation=stream_continuation, display_renderer=display_renderer,
+                    display_render_width=display_render_width, activity_lease=lease,
+                )
+
+            unsubscribe = self.add_turn_finished_callback(finish_rejection)
+            return
         with self.screen.visual_update():
             self._append_block(
                 block,
@@ -1663,8 +1685,27 @@ class TuiRuntime(object):
             )
 
         if changed:
+            self._pending_input_turn = turn_id
             self.screen.transcript_overlay.content_changed()
         return changed
+
+    def confirm_submitted_input(self, turn_id: str) -> None:
+        """轮次启动后，放行对应用户输入的原生滚屏。"""
+        if self._pending_input_turn == turn_id:
+            self._pending_input_turn = None
+            self.viewport.schedule_scrollback_flush()
+
+    def retract_rejected_input(self, turn_id: str) -> None:
+        """仅撤回明确未送达的用户输入，保留错误说明和其他轮次。"""
+        self.screen.synchronize_next_render()
+        self._pending_input_turn = None
+        target = next((
+            block for block in reversed(self.document.blocks)
+            if block.kind == "user" and block.turn_id == turn_id
+        ), None)
+        if target is not None and self.document.remove_stable_block(target):
+            self.screen.transcript_overlay.content_changed()
+            self.viewport.stable_content_changed()
 
     def append_submitted_query(
         self,
@@ -2169,6 +2210,7 @@ class TuiRuntime(object):
                 self.activity.finish_wait()
             self.execution_active = active
             if not self.execution_active:
+                self._pending_input_turn = None
                 self.activity.clear_turn_hooks()
                 self._interrupt_notice = None
                 if was_active:

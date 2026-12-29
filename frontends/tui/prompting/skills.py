@@ -10,7 +10,12 @@ from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.lexers import Lexer
 from prompt_toolkit.utils import get_cwidth
 
-from agent.application.config.skills import SkillSpec
+from agent.application.config.skills import (
+    SKILL_SIGILS,
+    SkillSpec,
+    is_shell_variable_token,
+    iter_known_skill_tokens,
+)
 from .paste import iter_paste_placeholders
 
 SKILL_NAME_TRUNCATE_WIDTH = 28
@@ -18,15 +23,8 @@ SKILL_NAME_TRUNCATE_WIDTH = 28
 _EMPTY_MATCH_SCORE: typing.Final[int] = 2 ** 31 - 1
 
 SKILL_CATEGORY_TAG = "Skill"
-SKILL_SIGILS = frozenset(("$", "@"))
 SKILL_PREFIX_RE = re.compile(r"^[$@][A-Za-z0-9_.-]*$")
 MENTION_PREFIX_RE = re.compile(r"^@\S*$")
-
-# 这些 token 属于 shell 参数展开，不应被 skill 菜单接管。
-_COMMON_SHELL_VARIABLES = frozenset({
-    "PATH", "HOME", "USER", "SHELL", "PWD", "TMPDIR", "TEMP", "TMP",
-    "LANG", "TERM", "XDG_CONFIG_HOME",
-})
 
 
 class SkillTokenLexer(Lexer):
@@ -84,83 +82,6 @@ class SkillTokenLexer(Lexer):
             return parts
 
         return get_line
-
-
-def known_skill_names(skills: typing.Iterable[SkillSpec] = ()) -> frozenset[str]:
-    """返回当前可用 skill 名称白名单。"""
-    return frozenset(skill.name.lower() for skill in skills)
-
-
-def sorted_known_skill_names(skills: typing.Iterable[SkillSpec] = ()) -> tuple[str, ...]:
-    """返回按长度优先匹配的 skill 名称白名单。"""
-    return tuple(sorted(known_skill_names(skills), key=len, reverse=True))
-
-
-def is_skill_boundary(text: str, index: int) -> bool:
-    """判断 index 是否处在 skill token 边界。"""
-    if index < 0 or index >= len(text):
-        return True
-
-    char = text[index]
-    return not (char.isalnum() or char in "_-")
-
-
-def match_known_skill_at(
-    text: str,
-    start: int,
-    *,
-    skills: typing.Iterable[SkillSpec] = ()
-) -> tuple[int, str] | None:
-    """在指定位置匹配一个白名单 skill token。"""
-    if start < 0 or start >= len(text) or text[start] not in SKILL_SIGILS:
-        return None
-
-    if not is_skill_boundary(text, start - 1):
-        return None
-
-    lower_text = text.lower()
-
-    for name in sorted_known_skill_names(skills):
-        token = f"{text[start]}{name}"
-        end = start + len(token)
-
-        if (
-            lower_text.startswith(token, start)
-            and is_skill_boundary(text, end)
-            and not _is_shell_variable_token(text[start:end])
-        ):
-            return end, name
-
-    return None
-
-
-def iter_known_skill_tokens(
-    text: str,
-    *,
-    skills: typing.Iterable[SkillSpec] = (),
-    offset: int = 0
-) -> typing.Iterator[tuple[int, int, str]]:
-    """迭代文本中的白名单 skill token。"""
-    cursor: int = 0
-
-    while True:
-        sigil_positions = [
-            position
-            for sigil in SKILL_SIGILS
-            if (position := text.find(sigil, cursor)) >= 0
-        ]
-        if not sigil_positions:
-            return
-        start = min(sigil_positions)
-
-        matched = match_known_skill_at(text, start, skills=skills)
-        if matched is None:
-            cursor = start + 1
-            continue
-
-        end, name = matched
-        yield offset + start, offset + end, name
-        cursor = end
 
 
 def iter_paste_placeholder_tokens(
@@ -228,22 +149,9 @@ def skill_query_token(text: str) -> str | None:
             return None
     elif not SKILL_PREFIX_RE.fullmatch(token):
         return None
-    if _is_shell_variable_token(token):
+    if is_shell_variable_token(token):
         return None
     return token
-
-
-def _is_shell_variable_token(token: str) -> bool:
-    """判断 token 是否属于 shell 变量或位置参数语法。"""
-    if not token.startswith("$"):
-        return False
-    name = token[1:]
-    if not name:
-        return False
-    if name == "_" or name.startswith("-") or name[0].isdigit():
-        return True
-    # 仅排除大写的常见环境变量，保留 lowercase skill 名称（例如 `$home`）。
-    return name.upper() == name and name in _COMMON_SHELL_VARIABLES
 
 
 def skill_completions(

@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+import contextlib
+import json
 import os
 import sys
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import (
@@ -15,7 +18,17 @@ from prompt_toolkit.document import Document
 
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_file_search import NativeFileSearch
+from agent.ports.workspace import FileSearchMatch
 from frontends.tui.core.input import TuiInputModel
+from tests.integration.test_native_kernel import (
+    _native_terminal,
+    _send_chat_reply,
+    requires_desktop_cli,
+)
+from tests.pty import (
+    PtyKey,
+    TerminalSize,
+)
 
 
 @pytest.fixture
@@ -34,6 +47,25 @@ def root(tmp_path: Path) -> Path:
     return workspace
 
 
+@contextlib.asynccontextmanager
+async def _snapshots(backend: NativeFileSearch, root: Path):
+    updates = asyncio.Queue()
+
+    def publish(text: str, items: tuple[FileSearchMatch, ...]) -> None:
+        updates.put_nowait((text, items))
+
+    async with backend.open(root, publish) as submit:
+        async def search(text: str, *, minimum: int = 1) -> tuple[FileSearchMatch, ...]:
+            async with asyncio.timeout(5):
+                await submit(text)
+                while True:
+                    word, items = await updates.get()
+                    assert all(".git" not in Path(item.relative).parts for item in items)
+                    if word == text and len(items) >= minimum:
+                        return items
+        yield search
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("cancel_during_walk", [False, True])
 async def test_search_owns_one_index_and_ignores_out_of_order_events(
@@ -48,11 +80,13 @@ async def test_search_owns_one_index_and_ignores_out_of_order_events(
     async def request(method, params, *, response_model):
         session = params["sessionId"]
         if method == "fuzzyFileSearch/sessionStart":
-            started.set()
             queue.put_nowait(SimpleNamespace(payload=api.FuzzyFileSearchSessionCompletedNotification(sessionId="old")))
             if not cancel_during_walk:
                 queue.put_nowait(SimpleNamespace(payload=api.FuzzyFileSearchSessionCompletedNotification(sessionId=session)))
         elif method == "fuzzyFileSearch/sessionUpdate":
+            started.set()
+            if cancel_during_walk:
+                return response_model()
             query = params["query"]
             queue.put_nowait(SimpleNamespace(payload=api.FuzzyFileSearchSessionCompletedNotification(sessionId=session)))
             for identity, word, path in [("old", query, "old"), (session, "old", "stale"), (session, query, query)]:
@@ -74,7 +108,7 @@ async def test_search_owns_one_index_and_ignores_out_of_order_events(
             await asyncio.wait_for(started.wait(), 2)
             await asyncio.wait_for(model.close_file_search(), 2)
         else:
-            async with backend.open(root) as search:
+            async with _snapshots(backend, root) as search:
                 for query in ("a", "ab", "a"):
                     assert [match.relative for match in await search(query)] == [query]
         assert create.call_args.args[0].experimental_api
@@ -82,9 +116,63 @@ async def test_search_owns_one_index_and_ignores_out_of_order_events(
     assert len({call.args[1]["sessionId"] for call in calls}) == 1
     assert [call.args[0] for call in calls] == [
         "fuzzyFileSearch/sessionStart",
-        *(["fuzzyFileSearch/sessionUpdate"] * (0 if cancel_during_walk else 3)),
+        *(["fuzzyFileSearch/sessionUpdate"] * (1 if cancel_during_walk else 3)),
         "fuzzyFileSearch/sessionStop",
     ]
+
+
+@pytest.mark.anyio
+async def test_menu_receives_partial_snapshots_and_replaces_query_during_walk(root, tmp_path):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    notifications = asyncio.Queue()
+    queries = asyncio.Queue()
+    refreshed = asyncio.Event()
+    client = AsyncMock()
+    client.next_notification.side_effect = notifications.get
+
+    async def request(method, params, *, response_model):
+        if method == "fuzzyFileSearch/sessionUpdate":
+            queries.put_nowait((params["sessionId"], params["query"]))
+        return response_model()
+
+    def snapshot(query, *names):
+        notifications.put_nowait(SimpleNamespace(payload=api.FuzzyFileSearchSessionUpdatedNotification(
+            sessionId=session, query=query, files=[
+                {"file_name": name, "root": str(root), "path": name, "match_type": "file", "score": 1}
+                for name in names
+            ],
+        )))
+
+    client.request.side_effect = request
+    model = TuiInputModel(workspace_root=root)
+    model.file_search.bind(NativeFileSearch(NativeRuntime(Path(sys.executable), tmp_path / "home")))
+    model.bind_file_search_refresh(refreshed.set)
+    with patch("agent_runtime.AsyncAgentRuntimeClient") as create:
+        create.return_value.__aenter__.return_value = client
+        try:
+            async with asyncio.timeout(3):
+                assert model.completion_menu_completions(Document("@a")) == ()
+                session, query = await queries.get()
+                assert query == "a"
+                snapshot("a", "abc")
+                await refreshed.wait()
+                assert model.completion_menu_completions(Document("@a"))[0].display_text == "abc"
+                refreshed.clear()
+                document = Document("@ab")
+                assert model.completion_menu_completions(document) == ()
+                assert await queries.get() == (session, "ab")
+                snapshot("a", "stale")
+                snapshot("ab")
+                snapshot("ab", "abd")
+                await refreshed.wait()
+                assert [entry.display_text for entry in model.completion_menu_completions(document)] == ["abd"]
+                refreshed.clear()
+                snapshot("ab", "abc", "abd")
+                await refreshed.wait()
+                assert [entry.display_text for entry in model.completion_menu_completions(document)] == ["abc", "abd"]
+        finally:
+            await model.close_file_search()
+    assert client.request.await_args_list[-1].args[0] == "fuzzyFileSearch/sessionStop"
 
 
 @pytest.mark.anyio
@@ -95,9 +183,10 @@ async def test_search_respects_git_and_ignore_boundaries(file_search: NativeFile
     for name in visible | {".git/objects/target", "src/.git/target", "ignored/target", "excluded/target"}:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).touch()
-    async with file_search.open(root) as search:
-        assert {item.relative for item in await search("target")} == visible
+    async with _snapshots(file_search, root) as search:
+        assert {item.relative for item in await search("target", minimum=len(visible))} == visible
         assert ".gitignore" in {item.relative for item in await search("git")}
+        assert await search("never-present", minimum=0) == ()
 
 
 @pytest.mark.anyio
@@ -110,7 +199,7 @@ async def test_search_recovers_when_git_metadata_fills_the_page(
         (root / metadata / f"zzx{number}").touch()
     (root / "src").mkdir(exist_ok=True)
     (root / "src" / "low-score-more-zzx.txt").touch()
-    async with file_search.open(root) as search:
+    async with _snapshots(file_search, root) as search:
         assert [item.relative for item in await search("zzx")] == ["src/low-score-more-zzx.txt"]
 
 
@@ -120,11 +209,11 @@ async def test_search_preserves_literal_path_and_directory_matches(file_search: 
     names = ("!note", "^note", "'note", "note$")
     for name in (*names, "note"):
         (root / "目录" / name).touch()
-    async with file_search.open(root) as search:
+    async with _snapshots(file_search, root) as search:
         for name in names:
             assert [item.relative for item in await search(name)] == [f"目录/{name}"]
         assert any(item.is_directory and item.relative == "目录" for item in await search("目录"))
-        assert {item.relative for item in await search("目录/note")} == {
+        assert {item.relative for item in await search("目录/note", minimum=len(names) + 1)} == {
             f"目录/{name}" for name in (*names, "note")
         }
 
@@ -162,3 +251,76 @@ async def test_tui_search_uses_current_workspace_and_unicode_offsets(file_search
         assert all(item.text.startswith("target-") for item in results)
     finally:
         await model.close_file_search()
+
+
+@requires_desktop_cli
+@pytest.mark.pty_acceptance
+def test_mention_picker_keeps_selection_across_resize_and_submits_the_project_skill(tmp_path, repository_root):
+    workspace = tmp_path / "workspace"
+    skill = workspace / ".agents" / "skills" / "webapp-testing"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: webapp-testing\ndescription: 项目专属测试\n---\nPROJECT_SKILL_PROOF\n", encoding="utf-8",
+    )
+    folder = workspace / "客户端" / "示例页面"
+    folder.mkdir(parents=True)
+    for number in range(3):
+        (folder / f"入口验证-{number}-notes.md").touch()
+    calls = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append(body)
+            _send_chat_reply(self, body["model"], {"role": "assistant", "content": "finished-check"})
+
+    with _native_terminal(tmp_path, repository_root, Model, model="local-test", route="chat_completions") as term:
+        term.write_user_text("检查 @webapp")
+        frame = term.wait_for_screen_text("项目专属测试").visible_text
+        assert frame.index("Mentions") < frame.index("› webapp-testing") < frame.index("› 检查 @webapp")
+        assert "enter/tab insert · esc close · ↑/↓ select · ←/→ filter" in frame
+        term.send_key(PtyKey.TAB)
+        term.wait_for_screen_text("检查 $webapp-testing")
+        term.resize(TerminalSize(rows=14, columns=48))
+        term.write_user_text("@note")
+        frame = term.wait_for_screen_text("入口验证-2-notes.md").visible_text
+        assert "enter/tab insert · esc close · ←/→ filter" in frame
+        for width, height, result in (
+            (84, 24, "入口验证-2-notes.md"),
+            (32, 11, "入口验证-2…"),
+            (48, 14, "入口验证-2-notes.md"),
+        ):
+            term.resize(TerminalSize(rows=height, columns=width))
+            term.write_user_text("s")
+            term.wait_for_screen_text("› 检查 $webapp-testing @notes")
+            populated = term.wait_for_screen_text(result)
+            term.write_user_text("x")
+            empty = term.wait_for_screen_text("no matches")
+            term.send_key(PtyKey.BACKSPACE)
+            restored = term.wait_for_screen_text(result)
+            assert populated.cursor.row == empty.cursor.row == restored.cursor.row
+            assert populated.cursor.column == restored.cursor.column == empty.cursor.column - 1
+            for screen in (populated, empty, restored):
+                assert not screen.cursor.hidden
+                assert "enter/tab insert" in screen.visible_lines[screen.cursor.row - 2]
+            term.send_key(PtyKey.BACKSPACE)
+            term.wait_for_screen_text(result)
+        term.write_user_text("\x1b[B")
+        term.wait_for_screen_text("› 入口验证-1-notes.md")
+        term.resize(TerminalSize(rows=11, columns=32))
+        frame = term.wait_for_screen_text("› 入口验证-1…").visible_text
+        assert "入口验证-0…" in frame and "入口验证-2…" in frame
+        assert "All Results" in frame and "Mentions" not in frame
+        term.resize(TerminalSize(rows=22, columns=96))
+        frame = term.wait_for_screen_text("↑/↓ select").visible_text
+        assert "› 入口验证-1-notes.md" in frame
+        term.send_key(PtyKey.TAB)
+        prompt = f"检查 $webapp-testing {folder.relative_to(workspace) / '入口验证-1-notes.md'}"
+        assert "Mentions" not in term.wait_for_screen_text(prompt).visible_text
+        term.send_key(PtyKey.ENTER)
+        final = term.wait_for_screen_text("finished-check", timeout=20).visible_text
+        assert "Under-development features enabled" not in final and "Mentions" not in final
+    assert len(calls) == 1
+    messages = json.dumps(calls[0]["messages"], ensure_ascii=False)
+    assert "PROJECT_SKILL_PROOF" in messages
+    assert any(message.get("content") == prompt for message in calls[0]["messages"])

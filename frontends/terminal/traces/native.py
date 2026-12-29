@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
+import shlex
 import textwrap
 import typing
 
-from agent.application.views.commands import command_text
+from agent.application.views.commands import (
+    command_preview,
+    command_text,
+)
 from agent.application.views.tool_display import (
     NATIVE_TOOL_NAMES,
     ToolDisplayKind,
@@ -423,8 +427,17 @@ def _shell_command_title(
 
 
 def _shell_command_raw_lines(command: typing.Any) -> list[str]:
-    """按原始换行拆分命令；数组命令保持参数间空格。"""
-    text = command_text(command) if isinstance(command, list) else str(command or "").strip()
+    """标题只剥离能明确识别的单层 Shell 包装，原始命令仍保留在完整记录中。"""
+    text = command_text(command)
+    if isinstance(command, list):
+        text = command_preview(command).title
+    elif " -lc " in text or " -c " in text:
+        try:
+            parts = shlex.split(text)
+        except ValueError:
+            parts = []
+        if len(parts) == 3 and parts[1] in {"-c", "-lc"} and parts[0].rsplit("/", 1)[-1] in {"bash", "sh", "zsh"}:
+            text = parts[2]
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
     while lines and not lines[-1]:

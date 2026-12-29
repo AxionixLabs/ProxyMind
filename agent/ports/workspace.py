@@ -33,6 +33,7 @@ __all__ = (
     "FileSearchMatch",
     "FileSearchPort",
     "FileSearchQuery",
+    "FileSearchUpdate",
     "WorkspaceChangePort",
     "WorkspaceCodingPort",
     "WorkspaceResources",
@@ -53,14 +54,15 @@ class FileSearchMatch:
     indices: tuple[int, ...] = ()
 
 
-FileSearchQuery: typing.TypeAlias = typing.Callable[[str], typing.Awaitable[tuple[FileSearchMatch, ...]]]
+FileSearchQuery: typing.TypeAlias = typing.Callable[[str], typing.Awaitable[None]]
+FileSearchUpdate: typing.TypeAlias = typing.Callable[[str, tuple[FileSearchMatch, ...]], None]
 
 
 class FileSearchPort(typing.Protocol):
     """由内核适配器提供按工作区隔离的搜索，调用方退出上下文时释放连接。"""
 
-    def open(self, root: Path) -> typing.AsyncContextManager[FileSearchQuery]:
-        """为一次补全菜单提供可连续查询的搜索函数，按内核顺序返回结果。"""
+    def open(self, root: Path, publish: FileSearchUpdate) -> typing.AsyncContextManager[FileSearchQuery]:
+        """提交词变更无需等待索引完成。菜单存续期间按原词发布零到多次完整快照。"""
         ...
 
 

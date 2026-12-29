@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import os
 import typing
 import uuid
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    field,
+)
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -16,9 +21,11 @@ from agent.adapters.protocol.native_config import NativeRuntime
 from agent.ports.workspace import (
     FileSearchMatch,
     FileSearchQuery,
+    FileSearchUpdate,
 )
 
 if typing.TYPE_CHECKING:
+    from agent_runtime import AsyncAgentRuntimeClient
     from agent_runtime.generated.v2_all import FuzzyFileSearchResult
 
 _SEARCH_PAGE_SIZE = 50
@@ -35,7 +42,7 @@ def _literal_query(text: str) -> str:
     return query
 
 
-def _match(root: Path, item: "FuzzyFileSearchResult") -> FileSearchMatch | None:
+def _match(root: Path, item: FuzzyFileSearchResult) -> FileSearchMatch | None:
     """校验单根候选，将内核字素序号换算为相对路径的字符下标。"""
     path = Path(item.path)
     if Path(item.root) != root or path.anchor or not path.parts or ".." in path.parts:
@@ -53,6 +60,104 @@ def _match(root: Path, item: "FuzzyFileSearchResult") -> FileSearchMatch | None:
     return FileSearchMatch(relative, item.match_type.value == "directory", tuple(indices))
 
 
+class _Acknowledgement(BaseModel):
+    """搜索会话的启停和查询更新只返回空确认。"""
+
+
+@dataclass(slots=True)
+class _SearchSession:
+    """每个菜单只消费一条通知流，索引构建和用户输入可同时推进。"""
+
+    client: AsyncAgentRuntimeClient
+    root: Path
+    publish: FileSearchUpdate
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    text: str = ""
+    query: str = ""
+    indexed: bool = False
+    failed: bool = False
+    overflow: bool = False
+    snapshot: tuple[FileSearchMatch, ...] | None = None
+    waiting: asyncio.TimerHandle | None = None
+
+    def stop_waiting(self) -> None:
+        """撤销上一查询的首屏超时，避免清空后续查询的候选。"""
+        if self.waiting is not None:
+            self.waiting.cancel()
+            self.waiting = None
+
+    async def _send(self, query: str) -> None:
+        """只等待查询登记，不等待文件遍历或排序。"""
+        self.query = query
+        await self.client.request(
+            "fuzzyFileSearch/sessionUpdate", {"sessionId": self.session_id, "query": query},
+            response_model=_Acknowledgement,
+        )
+
+    async def search(self, text: str) -> None:
+        """替换当前查询，旧词的补查也不能覆盖新输入。"""
+        async with self.lock:
+            if self.failed:
+                raise RuntimeError("工作区文件搜索连接已关闭")
+            self.stop_waiting()
+            self.text = text
+            self.overflow = False
+            self.snapshot = None
+            await self._send(_literal_query(text))
+            # 通知丢失时结束加载提示。若遍历仍在进行，后续有效快照依然可见。
+            self.waiting = asyncio.get_running_loop().call_later(_SEARCH_TIMEOUT, self.publish, text, ())
+
+    async def _flush(self) -> None:
+        """首批可见结果立即发布，遍历结束后再补查被 Git 元数据挤出首页的文件。"""
+        if self.snapshot is None:
+            return
+        if self.snapshot or (self.indexed and not self.overflow):
+            self.stop_waiting()
+            self.publish(self.text, self.snapshot)
+        if self.indexed and self.overflow:
+            # Windows 的反斜杠会转义其后的空格，目录排除词须放末尾。
+            exclude = "!^.git$ !/.git$ !/.git/ !^.git/" if os.sep == "/" else "!^.git$ !\\.git$ !.git\\"
+            self.overflow = False
+            await self._send(f"{self.query} {exclude}")
+
+    async def observe(self) -> None:
+        """仅处理同一会话的快照。完成通知不含查询词，不能作为某次查询的结束标记。"""
+        from agent_runtime import AgentRuntimeError
+        from agent_runtime.generated.v2_all import (
+            FuzzyFileSearchSessionCompletedNotification,
+            FuzzyFileSearchSessionUpdatedNotification,
+        )
+
+        try:
+            while True:
+                event = (await self.client.next_notification()).payload
+                async with self.lock:
+                    if isinstance(event, FuzzyFileSearchSessionCompletedNotification):
+                        if event.session_id == self.session_id and not self.indexed:
+                            self.indexed = True
+                            if not self.snapshot or self.overflow:
+                                await self._flush()
+                    elif isinstance(event, FuzzyFileSearchSessionUpdatedNotification):
+                        if not self.text or event.session_id != self.session_id or event.query != self.query:
+                            continue
+                        supplement = self.query != _literal_query(self.text)
+                        matches = {item.relative: item for item in self.snapshot or ()} if supplement else {}
+                        for item in event.files:
+                            if match := _match(self.root, item):
+                                matches.setdefault(match.relative, match)
+                        self.snapshot = tuple(matches.values())
+                        self.overflow = (
+                            not supplement and len(event.files) >= _SEARCH_PAGE_SIZE and len(matches) < len(event.files)
+                        )
+                        await self._flush()
+        except (AgentRuntimeError, OSError, ValueError):
+            self.failed = True
+            self.stop_waiting()
+            if self.text:
+                self.publish(self.text, self.snapshot or ())
+
+
 @dataclass(frozen=True, slots=True)
 class NativeFileSearch:
     """为一次补全菜单持有独立管理连接，不创建对话或携带模型凭据。"""
@@ -60,56 +165,13 @@ class NativeFileSearch:
     runtime: NativeRuntime
 
     @contextlib.asynccontextmanager
-    async def open(self, root: Path) -> typing.AsyncIterator[FileSearchQuery]:
+    async def open(self, root: Path, publish: FileSearchUpdate) -> typing.AsyncIterator[FileSearchQuery]:
         """每个菜单只创建一个搜索索引，后续按键仅更新查询。"""
         from agent_runtime import (
             AgentRuntimeError,
             AsyncAgentRuntimeClient,
             ReceiptStore,
         )
-        from agent_runtime.generated.v2_all import (
-            FuzzyFileSearchResult,
-            FuzzyFileSearchSessionCompletedNotification,
-            FuzzyFileSearchSessionUpdatedNotification,
-        )
-
-        class Acknowledgement(BaseModel):
-            """搜索会话的启停和查询更新只返回空确认。"""
-
-        session_id = uuid.uuid4().hex
-        indexed = asyncio.Event()
-
-        async def fetch(query: str) -> list[FuzzyFileSearchResult]:
-            """索引就绪后只接收当前会话、当前查询的匹配快照。"""
-            async with asyncio.timeout(_SEARCH_TIMEOUT):
-                # 完成通知不带查询词，并可能先于快照到达。只在首次遍历时用它确认索引就绪。
-                while not indexed.is_set():
-                    event = (await client.next_notification()).payload
-                    if isinstance(event, FuzzyFileSearchSessionCompletedNotification) and event.session_id == session_id:
-                        indexed.set()
-                await client.request(
-                    "fuzzyFileSearch/sessionUpdate", {"sessionId": session_id, "query": query},
-                    response_model=Acknowledgement,
-                )
-                while True:
-                    event = (await client.next_notification()).payload
-                    if isinstance(event, FuzzyFileSearchSessionUpdatedNotification):
-                        if event.session_id == session_id and event.query == query:
-                            return event.files
-
-        async def search(text: str) -> tuple[FileSearchMatch, ...]:
-            """仅在 Git 元数据占用满页名额时补查，保留首轮文件名排序。"""
-            query = _literal_query(text)
-            files = await fetch(query)
-            matches = {m.relative: m for item in files if (m := _match(root, item)) is not None}
-            if len(files) >= _SEARCH_PAGE_SIZE and len(matches) < len(files):
-                # Nucleo 中反斜杠会转义其后的空格，Windows 的目录排除词须放末尾。
-                exclude = "!^.git$ !/.git$ !/.git/ !^.git/" if os.sep == "/" else "!^.git$ !\\.git$ !.git\\"
-                for item in await fetch(f"{query} {exclude}"):
-                    match = _match(root, item)
-                    if match is not None:
-                        matches.setdefault(match.relative, match)
-            return tuple(matches.values())
 
         with ReceiptStore() as receipts:
             async with asyncio.timeout(_SEARCH_TIMEOUT):
@@ -119,17 +181,25 @@ class NativeFileSearch:
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
+                    session = _SearchSession(client, root, publish)
                     await client.request(
-                        "fuzzyFileSearch/sessionStart", {"sessionId": session_id, "roots": [str(root)]},
-                        response_model=Acknowledgement,
+                        "fuzzyFileSearch/sessionStart", {"sessionId": session.session_id, "roots": [str(root)]},
+                        response_model=_Acknowledgement,
                     )
+                    observer = asyncio.create_task(session.observe(), name="file-search-notifications")
                     try:
-                        yield search
+                        yield session.search
                     finally:
-                        await client.request(
-                            "fuzzyFileSearch/sessionStop", {"sessionId": session_id},
-                            response_model=Acknowledgement,
-                        )
+                        session.stop_waiting()
+                        observer.cancel()
+                        try:
+                            await client.request(
+                                "fuzzyFileSearch/sessionStop", {"sessionId": session.session_id},
+                                response_model=_Acknowledgement,
+                            )
+                        finally:
+                            with contextlib.suppress(asyncio.CancelledError):
+                                await observer
             except AgentRuntimeError as error:
                 raise RuntimeError("工作区文件搜索失败") from error
 

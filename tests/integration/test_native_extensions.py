@@ -192,6 +192,14 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
 
     add_skill("visible-skill")
     add_skill("hidden-skill")
+    bundled = tmp_path / "bundled"
+    duplicate = bundled / "visible-skill"
+    duplicate.mkdir(parents=True)
+    (duplicate / "SKILL.md").write_text(
+        "---\nname: visible-skill\ndescription: Built-in.\n---\nBUNDLED_BODY_MARKER\n", encoding="utf-8",
+    )
+    with (cwd / ".agents" / "skills" / "visible-skill" / "SKILL.md").open("a", encoding="utf-8") as skill:
+        skill.write("PROJECT_BODY_MARKER\n")
     fixture = FixtureSpec(tmp_path, "sample", repository=repository_root)
     servers = {"sample": {
         "enabled": True, "required": True, "command": sys.executable,
@@ -199,7 +207,7 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
     }}
     menu = McpRuntimeOwner(SimpleNamespace(workspace=cwd, load=lambda: {"mcp_servers": servers}))
     runtime = NativeRuntime(
-        binary, tmp_path / "kernel", skill_settings=lambda: {"enabled": ["visible-skill"]},
+        binary, tmp_path / "kernel", bundled_skills=bundled, skill_settings=lambda: {"enabled": ["visible-skill"]},
         extension_settings=lambda _: ((), servers), mcp_menu=lambda: menu,
     )
     history = Mock()
@@ -226,7 +234,7 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
             ):
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
-    async def execute(key):
+    async def execute(key, message=None):
         context = SimpleNamespace(
             cwd=str(cwd), cid="client", sid="session", session_state=None, turn_id=key,
             permissions=PermissionSettings("read-only", "never"),
@@ -239,7 +247,9 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
             SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
             {}, {}, AsyncMock(), set(), host=host,
         )
-        execution = SimpleNamespace(context=context, message=key, system_message="", additional_context=(), input_payload={}, goal=None)
+        execution = SimpleNamespace(
+            context=context, message=message or key, system_message="", additional_context=(), input_payload={}, goal=None,
+        )
         result = await kernel._execute(execution, host, sink)
         assert result.ok, result.error
         return sessions.connections["client", "session"]
@@ -249,8 +259,9 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
         worker.start()
         try:
             async with asyncio.timeout(60):
-                first = await execute("initial")
+                first = await execute("initial", "$visible-skill please")
                 assert "visible-skill" in prompts[0]
+                assert "PROJECT_BODY_MARKER" in prompts[0] and "BUNDLED_BODY_MARKER" not in prompts[0]
                 assert await execute("same") is first
                 add_skill("unexpected-skill")
                 filtered = await execute("new-file")
@@ -405,7 +416,7 @@ def test_server_environment_is_explicit_and_missing_credentials_do_not_fall_back
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("policy", ["approve", "accept", "cancel", "hook", "http"])
+@pytest.mark.parametrize("policy", ["approve", "accept", "decline", "cancel", "hook", "http"])
 @pytest.mark.parametrize("route", ["responses", "chat_completions", "messages"])
 async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, policy, route):
     sdk = pytest.importorskip("agent_runtime")
@@ -446,7 +457,8 @@ def _compatible_events(route, call):
 async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy, route):
     servers = {"sample": {
         **transport_config,
-        "required": True, "enabled_tools": ["ping"], "default_tools_approval_mode": "prompt" if policy in {"accept", "cancel"} else "approve",
+        "required": True, "enabled_tools": ["ping"],
+        "default_tools_approval_mode": "prompt" if policy in {"accept", "decline", "cancel"} else "approve",
     }}
     menu = McpRuntimeOwner(SimpleNamespace(workspace=tmp_path, load=lambda: {"mcp_servers": servers}))
     handlers = [{"type": "command", "command": "echo accepted >> calls.txt"}]
@@ -502,7 +514,7 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
             }}, store)
             extensions = runtime.extensions(cwd)
             assert "calls.txt" not in str(config.config_overrides)
-            ask = AsyncMock(return_value=SimpleNamespace(decision=policy))
+            ask = AsyncMock(return_value=SimpleNamespace(decision=policy, source="user", reason="user"))
             context = SimpleNamespace(
                 sid="host-session", turn_id="host-turn", permissions=PermissionSettings("read-only", "on-request"),
                 approval_coordinator=SimpleNamespace(request_outcome=ask),
@@ -535,9 +547,12 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
             assert "mcp__sample__ping" in replay and replay.count("call1") == 2
     assert len(observed) == (1 if policy == "hook" else 2)
     calls = sum(fact.event == "tool.started" for fact in read_facts(fixture.facts_path))
-    assert calls == int(policy != "cancel")
+    assert calls == int(policy not in {"cancel", "decline"})
     if policy in {"approve", "accept", "http"}:
         assert "proof-82" in str(observed[1].get("input") or observed[1]["messages"])
+    if policy in {"decline", "cancel"}:
+        expected = "user cancelled MCP tool call" if policy == "cancel" else "user rejected MCP tool call"
+        assert expected in str(observed[1].get("input") or observed[1]["messages"])
     if policy in {"approve", "hook", "http"}:
         callback.assert_not_called()
     else:

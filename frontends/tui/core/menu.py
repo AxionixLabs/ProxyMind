@@ -870,6 +870,9 @@ class TuiMenu(object):
             for key_press in key_sequence
         ) or ((data,) if data else (key,))
 
+        if key == Keys.ControlI and state.request.tab_result_factory is not None:
+            self.finish(state.request.tab_result_factory(state.selected))
+            return True
         text_input_result = self._handle_text_input_sequence(
             state,
             normalized_sequence,
@@ -977,15 +980,22 @@ class TuiMenu(object):
         state = self.state
         if state is None:
             return None
-        request = switched_tab_request(
-            state.request,
-            step=step,
-            base_footer_hint=state.base_footer_hint,
-        )
+        if state.request.page_request_factory is not None:
+            # 在当前视图内同步翻页，避免一批连续方向键落在两个异步视图之间。
+            page = state.request.page_request_factory(step, state.selected)
+            request = self._prepare_request(replace(page, view_id=state.request.view_id))
+            state.base_footer_hint = request.footer_hint
+        else:
+            request = switched_tab_request(
+                state.request,
+                step=step,
+                base_footer_hint=state.base_footer_hint,
+            )
         if request is None:
             return None
         state.request = request
-        state.query = ""
+        state.query = request.initial_query if self._has_text_input(request) else ""
+        state.query_cursor = len(state.query)
         state.selected = initial_selection(request.options, request.selected)
         state.scroll_top = 0
         ensure_selection_visible(state, visible_rows=self.VISIBLE_ROWS)
@@ -1329,6 +1339,14 @@ class TuiMenu(object):
                 and not self._has_text_input(self.state.request)
             )
         )
+
+        @bindings.add(Keys.ControlI, filter=Condition(
+            lambda: self.state is not None and self.state.request.tab_result_factory is not None
+        ))
+        def _(_event) -> None:
+            state = self.state
+            if state is not None and state.request.tab_result_factory is not None:
+                self.finish(state.request.tab_result_factory(state.selected))
 
         @bind_key_action(bindings, self.keymap.accept)
         def _(_event) -> None:

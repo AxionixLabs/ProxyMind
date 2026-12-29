@@ -2,7 +2,10 @@
 # Notes: ==== Runtime ====
 
 import typing
-from dataclasses import replace
+from dataclasses import (
+    dataclass,
+    field,
+)
 
 from agent.domain.mcp_elicitation import (
     ElicitationField,
@@ -42,7 +45,7 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
     elif isinstance(current, str) and field.choices:
         selected_index = next(
             (index for index, (value, _label) in enumerate(field.choices) if value == current),
-            len(field.choices) if field.allow_other else 0,
+            0,
         )
     constraints = [field.description, f"Type: {field.kind}"]
     if field.kind == "string":
@@ -62,13 +65,10 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
         elif field.kind == "boolean":
             options = (MenuOption("true", "Yes"), MenuOption("false", "No"))
         elif field.choices:
-            descriptions = dict(field.choice_descriptions)
             options = tuple(
-                MenuOption(f"choice:{index}", label, descriptions.get(value, ""))
-                for index, (value, label) in enumerate(field.choices)
+                MenuOption(f"choice:{index}", label)
+                for index, (_value, label) in enumerate(field.choices)
             )
-            if field.allow_other:
-                options += (MenuOption("other", "Other", "Enter your own answer"),)
         else:
             options = ()
         if options and not field.required:
@@ -97,13 +97,6 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
             return current
         if options and result == "unset":
             return None
-        if options and field.allow_other and result == "other":
-            free_text = replace(field, choices=(), choice_descriptions=(), allow_other=False)
-            custom = current if isinstance(current, str) and current not in dict(field.choices) else None
-            answer = await _edit_field(free_text, custom, select)
-            if answer is None:
-                continue
-            return answer
         if field.kind == "array" and result.startswith("choice:"):
             selected_index = int(result.partition(":")[2])
             value = field.choices[selected_index][0]
@@ -137,8 +130,116 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
             error = "Enter a value matching this field's constraints."
 
 
+async def _confirm_partial(count: int, select: SelectMenu) -> bool:
+    """未回答的问题须由用户确认跳过，返回时定位到首个空题。"""
+    summary = f"{count} unanswered question{'s' if count != 1 else ''}"
+    return await select(MenuRequest(
+        title="Submit with unanswered questions?", body=(summary,),
+        options=(
+            MenuOption("submit", "Proceed", f"Submit with {summary}"),
+            MenuOption("back", "Go back", "Return to the first unanswered question"),
+        ),
+        footer_hint="Press enter to confirm or esc to go back",
+    )) == "submit"
+
+
+@dataclass(slots=True)
+class _Questions:
+    """持有当前提问的高亮位置与已提交答案，切换问题不会自动勾选。"""
+
+    fields: tuple[ElicitationField, ...]
+    page: int = 0
+    positions: dict[str, int] = field(default_factory=dict)
+    values: dict[str, str] = field(default_factory=dict)
+    notes: dict[str, str] = field(default_factory=dict)
+
+    def move(self, step: int, selected: int) -> MenuRequest:
+        """保留每题的光标，在同一个菜单中直接切换页面。"""
+        self.positions[self.fields[self.page].name] = selected
+        self.page = (self.page + step) % len(self.fields)
+        return self.menu()
+
+    def menu(self, *, edit: bool = False, choice: str | None = None) -> MenuRequest:
+        """把问题和选项描述按终端宽度折行，编辑备注时标出所选项。"""
+        question = self.fields[self.page]
+        key = question.name
+        count = len(self.fields)
+        title = f"Question {self.page + 1}/{count} ({count - len(self.values)} unanswered)"
+        submit = "enter to submit all" if count > 1 and self.page == count - 1 else "enter to submit answer"
+        if edit or not question.choices:
+            previous = self.values.get(key, "")
+            if choice is None:
+                initial = "" if previous in dict(question.choices) else previous
+            else:
+                initial = self.notes.get(key, "") if previous == choice else ""
+            return MenuRequest(
+                title=title, body=(question.title,) if choice is None else (question.title, f"› {choice}"),
+                body_wrap=True, text_input_mode=MenuTextInputMode.MULTILINE, text_input_max_length=question.max_length,
+                text_input_max_rows=4, text_input_allow_empty=True, text_input_preserve_whitespace=True,
+                empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY, initial_query=initial,
+                search_placeholder="Add notes" if choice is not None else "Type your answer (optional)",
+                search_prompt_prefix="› ", tab_result_factory=(lambda _: None) if edit else None,
+                footer_hint=f"tab or esc to go back | {submit}" if edit else f"{submit} | esc to cancel",
+            )
+        descriptions = dict(question.choice_descriptions)
+        options = tuple(
+            MenuOption(f"choice:{i}", label, descriptions.get(value, ""))
+            for i, (value, label) in enumerate(question.choices)
+        )
+        if question.allow_other:
+            options += (MenuOption("other", "None of the above", "Enter your own answer"),)
+        navigate = " | ←/→ to navigate questions" if count > 1 else ""
+        return MenuRequest(
+            title=title, body=(question.title,), body_wrap=True, options=options,
+            selected=self.positions.get(key, 0), tab_result_factory=lambda i: f"note:{i}",
+            page_request_factory=self.move if count > 1 else None,
+            footer_hint=f"tab to add notes | {submit}{navigate} | esc to cancel",
+        )
+
+    async def ask(self, select: SelectMenu) -> ElicitationResponse:
+        """记录本题答案后进入下一题，末题提交时再次确认未答项。"""
+        while self.fields:
+            answer = await select(self.menu())
+            if answer is None:
+                return ElicitationResponse("cancel")
+            question = self.fields[self.page]
+            key = question.name
+            if question.choices:
+                action, _, raw_index = answer.partition(":")
+                position = len(question.choices) if action == "other" else int(raw_index)
+                self.positions[key] = position
+                choice = question.choices[position][0] if position < len(question.choices) else None
+                if action == "note" or choice is None:
+                    text = await select(self.menu(edit=True, choice=choice))
+                    if text is None:
+                        continue
+                    self.notes.pop(key, None)
+                    if choice is not None and text.strip():
+                        self.notes[key] = text.strip()
+                    answer = text if choice is None else choice
+                else:
+                    if self.values.get(key) != choice:
+                        self.notes.pop(key, None)
+                    answer = choice
+            if answer.strip():
+                self.values[key] = answer
+            else:
+                self.values.pop(key, None)
+            if self.page < len(self.fields) - 1:
+                self.page += 1
+                continue
+            missing = [i for i, item in enumerate(self.fields) if item.name not in self.values]
+            if missing and not await _confirm_partial(len(missing), select):
+                self.page = missing[0]
+                continue
+            return ElicitationResponse("accept", tuple(self.values.items()), tuple(self.notes.items()))
+        return ElicitationResponse("cancel")
+
+
 async def present_elicitation(request: ElicitationRequest, select: SelectMenu) -> ElicitationResponse:
     """展示来源、可修改的最终答案或目标域名，提交、拒绝与取消分别产生终态。"""
+    if request.origin == "user_input":
+        return await _Questions(request.fields or ()).ask(select)
     source = f"Requested by {request.server} · Agent {request.invocation.agent_id}"
     if request.url is not None:
         decision = await select(MenuRequest(
@@ -153,19 +254,16 @@ async def present_elicitation(request: ElicitationRequest, select: SelectMenu) -
         ))
         return ElicitationResponse("accept" if decision == "accept" else "decline" if decision == "decline" else "cancel")
     fields = request.fields or ()
-    is_question = request.origin == "user_input"
-    if is_question:
-        source = f"Agent · {request.invocation.agent_id}"
     values = {field.name: field.default for field in fields if field.default is not None}
     error = ""
     while True:
         decision = await select(MenuRequest(
-            title="Questions" if is_question else f"MCP · {request.server} · Review information",
+            title=f"MCP · {request.server} · Review information",
             body=(source, request.message),
             body_wrap=True,
             options=tuple(MenuOption(f"field:{index}", field.title + (" *" if field.required else ""),
                 (_value_text(values[field.name])[:160] or '""') if field.name in values else "(unset)") for index, field in enumerate(fields))
-                + (MenuOption("accept", "Submit", "Send your answers to the agent" if is_question else "Send these values to this MCP server"),
+                + (MenuOption("accept", "Submit", "Send these values to this MCP server"),
                     MenuOption("decline", "Decline"), MenuOption("cancel", "Cancel")),
             status=error,
             footer_hint="Enter to edit or submit · Esc to cancel",

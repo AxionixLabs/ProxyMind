@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import (
@@ -25,7 +26,166 @@ from tests.agent.harness.sessions.test_exit_usage_snapshot import (
     record,
     resumed,
 )
-from tests.frontends.tui.rendering.frame_scenarios import document_text
+from tests.frontends.tui.rendering.frame_scenarios import (
+    document_text,
+    transcript_text,
+)
+
+
+@pytest.fixture
+async def native_screen():
+    runtime = TuiRuntime()
+    runtime.set_execution_active(True)
+    context = OutputSurfaceContext(surface_id="surface", cid="c", sid="s", turn_id="logical", agent_id="root")
+    output = create_tui_output_session("", context=context, runtime=runtime, animate=False)
+    await output.open()
+    sink = NativeOutput(
+        output, Mock(), ResponseIdentity("logical", 1, 1, 1), {}, {},
+        TurnActivityProjector(context, output.activity), set(), source_thread=("thread", AsyncMock()),
+    )
+    try:
+        yield runtime, sink
+    finally:
+        await sink.close_previews()
+        await output.close()
+        runtime.set_execution_active(False)
+        await runtime.close()
+
+
+@pytest.mark.anyio
+async def test_command_burst_refreshes_the_latest_line_and_stops_at_completion(native_screen, tmp_path):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    runtime, sink = native_screen
+    item = api.ThreadItem.model_validate({
+        "type": "commandExecution", "id": "command", "command": "pytest",
+        "commandActions": [], "cwd": str(tmp_path), "processId": "123", "status": "inProgress",
+    })
+    await sink.project_item(item, completed=False)
+    event = api.CommandExecutionOutputDeltaNotification(
+        thread_id="thread", turn_id="turn", item_id="command", delta="collecting\n",
+    )
+    await sink.consume(event, "turn")
+    assert "collecting" in document_text(runtime.document)
+    for delta in ("\x1b[3", "2mrunning 1", "0 ", "cases\x1b[0m\n"):
+        await sink.consume(event.model_copy(update={"delta": delta}), "turn")
+    pending = sink.commands["command"].pending
+    assert pending is not None
+    await asyncio.wait_for(pending, timeout=2)
+    screen = document_text(runtime.document)
+    assert "running 10 cases" in screen and "[32m" not in screen and "[0m" not in screen
+    await sink.consume(event.model_copy(update={"delta": "obsolete"}), "turn")
+    pending = sink.commands["command"].pending
+    assert pending is not None
+    item.root.status = api.CommandExecutionStatus.completed
+    item.root.aggregated_output = "10 passed"
+    await sink.project_item(item, completed=True)
+    await sink.consume(event, "turn")
+    assert pending.cancelled() and not sink.commands
+    assert "10 passed" in document_text(runtime.document)
+    assert "obsolete" not in repr(sink.transcript.mock_calls)
+
+
+@pytest.mark.anyio
+async def test_pending_command_previews_do_not_survive_turn_completion():
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set())
+    for key in ("first", "second"):
+        for delta in ("start\n", "next\n"):
+            await sink.consume(api.CommandExecutionOutputDeltaNotification(
+                thread_id="thread", turn_id="turn", item_id=key, delta=delta,
+            ), "turn")
+    pending = [preview.pending for preview in sink.commands.values()]
+    await sink.finish(api.Turn(id="turn", status="interrupted", items=[]))
+    assert not sink.commands
+    assert len(pending) == 2 and all(task and task.cancelled() for task in pending)
+    assert sink.output.presentation.emit.await_count == 2
+    sink.transcript.append.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("live", [False, True])
+async def test_native_search_and_image_view_have_one_visible_record_per_call(native_screen, live):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    runtime, sink = native_screen
+    items = [
+        api.ThreadItem.model_validate({
+            "type": "webSearch", "id": "search", "query": "first",
+            "action": {"type": "search", "queries": ["first", "second"]},
+            "results": [{"opaque": "do-not-copy"}],
+        }),
+        api.ThreadItem.model_validate({"type": "imageView", "id": "image", "path": "/tmp/test.png"}),
+    ]
+    if live:
+        for item in items:
+            scope = {"item": item, "thread_id": "thread", "turn_id": "turn"}
+            await sink.consume(api.ItemStartedNotification(**scope, started_at_ms=1), "turn")
+            await sink.consume(api.ItemCompletedNotification(**scope, completed_at_ms=2), "turn")
+    result = await sink.finish(api.Turn(id="turn", status="completed", items=items))
+    assert not result.assistant_text
+    entries = sink.transcript.append.call_args_list
+    assert [entry.args[0] for entry in entries] == ["tool.started", "tool.completed"] * 2
+    assert entries[1].kwargs["payload"]["arguments"] == {"queries": ["first", "second"]}
+    assert entries[3].kwargs["payload"]["arguments"] == {"path": "/tmp/test.png"}
+    assert "do-not-copy" not in repr(entries)
+    screen = document_text(runtime.document)
+    assert "Searched the web for first, second" in screen
+    assert "Viewed image test.png" in screen
+    assert "/tmp/" not in screen and "view_image" not in screen and "web_search" not in screen
+    assert "/tmp/test.png" in transcript_text(runtime.document)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("action", "label"), [
+    ({"type": "openPage", "url": "https://example.com"}, "Opened https://example.com"),
+    ({"type": "openPage"}, "Opened page"),
+    ({"type": "findInPage", "url": "https://example.com", "pattern": "Title"}, "Searched for 'Title' in https://example.com"),
+    ({"type": "findInPage", "pattern": "Title"}, "Searched for 'Title'"),
+    ({"type": "findInPage"}, "Searched page"),
+])
+async def test_native_web_navigation_preserves_the_action_and_target(native_screen, action, label):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    runtime, sink = native_screen
+    item = api.ThreadItem.model_validate({"type": "webSearch", "id": "web", "action": action, "query": ""})
+    await sink.project_item(item, completed=True)
+    assert sink.transcript.append.call_args.kwargs["payload"]["arguments"]["action"] == action["type"]
+    assert label in document_text(runtime.document)
+
+
+@pytest.mark.anyio
+async def test_public_summary_title_is_scoped_transient_and_never_uses_raw_reasoning(native_screen):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    runtime, sink = native_screen
+    item = api.ThreadItem.model_validate({"type": "reasoning", "id": "r", "content": ["**raw**"]})
+    scope = {"thread_id": "thread", "turn_id": "turn"}
+
+    def activity():
+        block = runtime.screen.activity_block
+        return "".join(text for _, text in block.fragments) if block else ""
+
+    await sink.activity.request_model_wait("initial")
+    await sink.consume(api.ItemStartedNotification(**scope, item=item, started_at_ms=1), "turn")
+    await sink.consume(api.ReasoningTextDeltaNotification(
+        **scope, item_id="r", content_index=0, delta="**raw**",
+    ), "turn")
+    event = api.ReasoningSummaryTextDeltaNotification(
+        **scope, item_id="r", summary_index=0, delta="**Checking ",
+    )
+    for field in ("turn_id", "thread_id", "item_id"):
+        await sink.consume(event.model_copy(update={field: "stale", "delta": "**foreign**"}), "turn")
+    assert "Thinking" in activity()
+    await sink.consume(event, "turn")
+    await sink.consume(event.model_copy(update={"delta": "tests**\n\nbody"}), "turn")
+    assert "Checking tests" in activity() and "body" not in activity()
+    await sink.consume(api.ReasoningSummaryPartAddedNotification(**scope, item_id="r", summary_index=1), "turn")
+    await sink.consume(event.model_copy(update={"delta": "**old**"}), "turn")
+    assert "Thinking" in activity()
+    await sink.consume(event.model_copy(update={"summary_index": 1, "delta": "**Finishing**"}), "turn")
+    assert "Finishing" in activity()
+    await sink.consume(api.ItemCompletedNotification(**scope, item=item, completed_at_ms=2), "turn")
+    await sink.consume(event.model_copy(update={"delta": "**late**"}), "turn")
+    assert "Thinking" in activity()
+    assert not document_text(runtime.document)
+    sink.transcript.append.assert_not_called()
 
 
 def _usage(api, count: int):

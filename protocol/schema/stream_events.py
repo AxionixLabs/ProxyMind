@@ -101,6 +101,12 @@ class TurnInputAcceptedEvent(StreamEvent):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class TurnInputDiscardedEvent(StreamEvent):
+    """标记内核已接收排队、在中断时确认未写入该轮次的输入。"""
+    client_message_id: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class SessionTitleUpdatedEvent(StreamEvent):
     """传递会话标题更新。"""
     title: str

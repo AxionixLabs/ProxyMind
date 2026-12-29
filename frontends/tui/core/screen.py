@@ -35,6 +35,7 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.layout.containers import (
     ConditionalContainer,
+    DynamicContainer,
     HSplit,
     ScrollOffsets,
     VerticalAlign,
@@ -89,7 +90,8 @@ from .hyperlinks import (
 )
 from .input import (
     INPUT_BUFFER_NAME,
-    TuiInputModel
+    SKILL_SEARCH_MODES,
+    TuiInputModel,
 )
 from .keymap import (
     KEY_CHORD_TIMEOUT_SEC,
@@ -177,7 +179,7 @@ from ..rendering.screen.surfaces import (
     completion_candidate_fragments,
     completion_empty_fragments,
     completion_hint_fragments,
-    mention_completion_hint_fragments,
+    mention_header_fragments,
     footer_fragments as render_footer_fragments,
     input_prompt_fragments,
     join_queued_fragments,
@@ -913,6 +915,14 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             style="class:token-menu",
         )
 
+        self.mention_header = ConditionalContainer(
+            Window(
+                content=FormattedTextControl(self._mention_header_fragments),
+                height=lambda: Dimension.exact(self._mention_header_height()),
+                wrap_lines=False,
+            ),
+            filter=Condition(lambda: self._mention_header_height() > 0),
+        )
         self.completion_menu_hint_spacer_window = Window(
             height=Dimension.exact(1),
             char=" ",
@@ -920,7 +930,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         )
         self.completion_menu_hint_spacer = ConditionalContainer(
             self.completion_menu_hint_spacer_window,
-            filter=Condition(self._completion_hint_visible),
+            filter=Condition(lambda: self._completion_hint_visible() and self._completion_height() >= 3),
         )
 
         self.completion_menu_hint_window = Window(
@@ -931,7 +941,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         )
         self.completion_menu_hint = ConditionalContainer(
             self.completion_menu_hint_window,
-            filter=Condition(self._completion_hint_visible),
+            filter=Condition(lambda: self._completion_hint_visible() and self._completion_height() >= 2),
         )
 
         self.completion_menu_row = ConditionalContainer(
@@ -981,7 +991,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             filter=Condition(self._footer_visible),
         )
 
-        self.input_stack = HSplit(
+        editor = HSplit(
             [
                 self.input_surface,
                 self.completion_menu_row,
@@ -993,6 +1003,25 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             align=VerticalAlign.TOP,
             height=self._input_stack_dimension,
             window_too_small=self.compact_input_surface,
+        )
+        picker = HSplit(
+            [
+                self.mention_header,
+                HSplit(
+                    [self.completion_menu_row, self.completion_fallback_row],
+                    height=self._mention_list_dimension,
+                    align=VerticalAlign.TOP,
+                ),
+                self.completion_menu_hint,
+                self.input_surface,
+                self.input_footer,
+            ],
+            align=VerticalAlign.TOP,
+            height=self._input_stack_dimension,
+            window_too_small=self.compact_input_surface,
+        )
+        self.input_stack = DynamicContainer(
+            lambda: picker if self._mention_query() and self._completion_hint_visible() else editor
         )
         self.input_area = ConditionalContainer(
             self.input_stack,
@@ -1840,7 +1869,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
     def _prepare_frame_render(self, application: Application[None]) -> None:
         """开始同步帧并固定本次布局计算使用的终端尺寸。"""
-        if self._synchronized_frame_pending:
+        if self._synchronized_frame_pending or self._mention_query():
             self._synchronized_frame_pending = False
             self._synchronized_frame_active = (
                 self.begin_synchronized_output()
@@ -2306,6 +2335,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         queued = self.queued_messages.fragments(
             width=render_width,
             max_rows=queued_rows,
+            edit_blocked=self.input_model.queue_edit_blocked(),
             edit_binding=(
                 self._queued_message_edit_binding
                 if queued_rows >= 3
@@ -3284,8 +3314,10 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         return bool(
             self.bottom_pane.input_visible
             and not self._completion_fallback_visible()
-            and state is not None
-            and state.completions
+            and (
+                (state is not None and state.completions)
+                or self.input_model.pending_file_preview(self.input.buffer.document)
+            )
         )
 
     def _completion_fallback_visible(self) -> bool:
@@ -3296,19 +3328,42 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             and self._completion_fallback_fragments()
         )
 
+    def _mention_query(self) -> str:
+        """返回光标处带有 @ 前缀的完整查询。"""
+        query = skill_query_token(self.input.buffer.document.text_before_cursor)
+        return query if query and query.startswith("@") else ""
+
+    def _mention_header_rows(self) -> int:
+        """短屏仅保留筛选行，将其余空间用于展示候选。"""
+        return 3 if self.terminal_height >= 14 else 1
+
+    def _mention_list_dimension(self) -> Dimension:
+        """让加载、无结果和候选列表共用同一片区域，底部按键和光标不随搜索批次移动。"""
+        height = self._completion_height()
+        return Dimension.exact(height - self._mention_header_height() - int(height >= 2))
+
+    def _mention_header_height(self) -> int:
+        """至少保留一行候选和一行快捷键，短屏先收起查询和标题。"""
+        if not self._mention_query():
+            return 0
+        return min(self._mention_header_rows(), max(0, self._completion_height() - 2))
+
+    def _mention_header_fragments(self) -> PromptFormattedText:
+        """把当前筛选与查询投影到候选上方。"""
+        return PromptFormattedText(mention_header_fragments(
+            query=self._mention_query()[1:], modes=SKILL_SEARCH_MODES,
+            active_mode=self.input_model.skill_search_mode, left_padding=TOKEN_MENU_LEFT_PADDING,
+            width=self.terminal_width, height=self._mention_header_height(),
+        ))
+
     def _completion_hint_fragments(self) -> PromptFormattedText:
         """返回 skill 补全使用的底部提示文本。"""
         if not self._completion_hint_visible():
             return PromptFormattedText()
-        query = skill_query_token(self.input.buffer.document.text_before_cursor)
-        if query and query.startswith("@"):
-            return PromptFormattedText(mention_completion_hint_fragments(
-                left_padding=TOKEN_MENU_LEFT_PADDING,
-                width=self.terminal_width,
-                active_mode=self.input_model.skill_search_mode,
-            ))
         return PromptFormattedText(completion_hint_fragments(
             left_padding=TOKEN_MENU_LEFT_PADDING,
+            width=self.terminal_width,
+            mention=bool(self._mention_query()),
         ))
 
     def _completion_fallback_fragments(self) -> PromptFormattedText:
@@ -3327,6 +3382,8 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             return PromptFormattedText()
 
         if not completions:
+            if self.input_model.pending_file_preview(document):
+                return PromptFormattedText()
             query = skill_query_token(document.text_before_cursor)
             return PromptFormattedText(completion_empty_fragments(
                 left_padding=TOKEN_MENU_LEFT_PADDING,
@@ -3408,11 +3465,14 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
     def _measure_composer_layout(self, *, available_height: int) -> ComposerLayout:
         """在给定底部面板预算内计算输入区域高度。"""
-        candidate_height = self._completion_candidate_count()
-        snapshot = self.input_model.token_menu_snapshot(self.input.buffer)
         max_height = self.COMPLETION_MAX_HEIGHT
-        if snapshot is not None and all(item.kind == "command" for item in snapshot.items):
-            max_height = max(max_height, candidate_height)
+        if self._mention_query():
+            candidate_height = max_height
+        else:
+            candidate_height = self._completion_candidate_count()
+            snapshot = self.input_model.token_menu_snapshot(self.input.buffer)
+            if snapshot is not None and all(item.kind == "command" for item in snapshot.items):
+                max_height = max(max_height, candidate_height)
         return measure_composer_layout(
             available_height=available_height,
             input_content_height=self._input_content_height(
@@ -3433,7 +3493,11 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
     def _completion_hint_height(self) -> int:
         """计算 skill 补全附加提示占用的行数。"""
-        return self.COMPLETION_HINT_HEIGHT if self._completion_hint_visible() else 0
+        if not self._completion_hint_visible():
+            return 0
+        if self._mention_query():
+            return self._mention_header_rows() + 1
+        return self.COMPLETION_HINT_HEIGHT
 
     def _completion_section_height(self) -> int:
         """返回补全列表占用高度。"""

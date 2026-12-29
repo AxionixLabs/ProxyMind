@@ -90,10 +90,17 @@ async def test_warning_is_scoped_redacted_and_not_repeated(tmp_path: Path) -> No
     for item in (
         warning, warning,
         api.WarningNotification(thread_id="other", message="wrong thread"),
+        api.WarningNotification(thread_id="active", message=(
+            "Under-development features enabled: default_mode_request_user_input. Host default."
+        )),
+        api.WarningNotification(thread_id="active", message=(
+            "Under-development features enabled: default_mode_request_user_input, custom. Check settings."
+        )),
         api.GuardianWarningNotification(thread_id="active", message="policy warning"),
     ):
         events.put_nowait(SimpleNamespace(payload=item))
-    connection = NativeConnection(SimpleNamespace(cwd=str(tmp_path)), {}, tid="active")
+    config = SimpleNamespace(cwd=str(tmp_path), config_overrides=("features.default_mode_request_user_input=true",))
+    connection = NativeConnection(config, {}, tid="active")
     connection.client = SimpleNamespace(next_notification=events.get)
     connection.notifications = asyncio.create_task(connection.observe(runtime, "active"))
     try:
@@ -102,7 +109,9 @@ async def test_warning_is_scoped_redacted_and_not_repeated(tmp_path: Path) -> No
                 await asyncio.sleep(0)
         views = [call.args[0] for call in app.emit.call_args_list]
         assert [view.payload["warnings"] for view in views] == [
-            ("check api_key=<redacted>",), ("policy warning",),
+            ("check api_key=<redacted>",),
+            ("Under-development features enabled: default_mode_request_user_input, custom. Check settings.",),
+            ("policy warning",),
         ]
         assert all(view.payload["stream"] == "stderr" and view.type == "config.warning" for view in views)
         assert "private" not in repr(views) and "secret-123" not in repr(views)

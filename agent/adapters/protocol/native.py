@@ -17,7 +17,6 @@ from agent.adapters.protocol.activity_events import (
     TurnActivityProjector,
     normalize_turn_terminal_status,
 )
-from agent.adapters.protocol.native_agents import verified_child_reply
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
     Payload,
@@ -36,7 +35,12 @@ from agent.adapters.protocol.native_sessions import (
     connect_thread,
 )
 from agent.adapters.protocol.native_tasks import run_goal
+from agent.adapters.protocol.native_tools import (
+    CommandPreview,
+    project_tool,
+)
 from agent.adapters.protocol.turn_setup import (
+    TurnInputReceipts,
     bind_turn_input,
     prepare_stream_turn,
     submit_input,
@@ -60,11 +64,6 @@ from agent.application.views.builders.plan import build_plan_update_view
 from agent.application.views.builders.run import (
     build_run_completed_view,
     build_run_started_view,
-)
-from agent.application.views.builders.tools import (
-    build_generic_tool_result_view,
-    build_native_tool_result_view,
-    build_tool_start_view,
 )
 from agent.application.views.progress import ProgressView
 from agent.application.views.hooks import (
@@ -96,11 +95,7 @@ from agent.protocol.items import (
     AssistantTextPhase,
     select_reply,
 )
-from agent.protocol.json_value import (
-    ThawedJsonValue,
-    freeze_json,
-    thaw_object,
-)
+from agent.protocol.json_value import ThawedJsonValue
 from protocol.schema.stream_events import ContextCompactionEvent
 
 if typing.TYPE_CHECKING:
@@ -125,12 +120,14 @@ class NativeOutput:
     activity: TurnActivityProjector
     buffered: set[str]
     input_event: TurnInputEventHandler | None = None
+    active_input: TurnInputReceipts | None = None
     compactions: dict[str, bool] = field(default_factory=dict)
     compaction_seq: int = 0
     submission_result: RunResult | None = None
     tool_starts: set[str] = field(default_factory=set)
     tool_results: set[str] = field(default_factory=set)
     pending_commands: dict[str, str] = field(default_factory=dict)
+    commands: dict[str, CommandPreview] = field(default_factory=dict)
     terminal_wait: tuple[str, str, str] | None = None
     terminal_wait_seq: int = 0
     host: HostCallbacks | None = None
@@ -143,6 +140,45 @@ class NativeOutput:
     phases: dict[str, AssistantTextPhase] = field(default_factory=dict)
     progress: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict)
     retry_pending: bool = False
+    summary_item: str = ""
+    summary_index: int = -1
+    summary_prefix: str = field(default="", repr=False)
+    summary_visible: bool = False
+
+    async def reset_summary(self, item_id: str = "", index: int = -1) -> None:
+        """切换公开摘要时撤下旧标题并清空当前段前缀。"""
+        self.summary_item = item_id
+        self.summary_index = index
+        self.summary_prefix = ""
+        if self.summary_visible:
+            self.summary_visible = False
+            await self.activity.request_model_wait("server_thinking")
+
+    async def project_summary(self, item_id: str, index: int, delta: str) -> None:
+        """仅从当前公开摘要段的有限前缀提取首个粗体标题，正文不进入转录。"""
+        if not item_id or item_id != self.summary_item or index < 0 or index < self.summary_index:
+            return
+        if index != self.summary_index:
+            await self.reset_summary(item_id, index)
+        if self.summary_visible or not delta or len(self.summary_prefix) >= 256:
+            return
+        self.summary_prefix += delta[:256 - len(self.summary_prefix)]
+        _, _, candidate = self.summary_prefix.partition("**")
+        heading, closed, _ = candidate.partition("**")
+        if not closed:
+            return
+        title = " ".join("".join(c for c in heading if c.isprintable() or c.isspace()).split())[:96]
+        if title:
+            self.summary_visible = True
+            self.summary_prefix = ""
+            await self.activity.request_model_wait("server_thinking", summary_title=title)
+
+    async def close_previews(self) -> None:
+        """轮次结束、失败或取消时回收所有未完成的命令刷新。"""
+        previews = tuple(self.commands.values())
+        self.commands.clear()
+        if previews:
+            await asyncio.gather(*(preview.close() for preview in previews))
 
     async def end_terminal_wait(self) -> None:
         """撤下当前连续轮询的等待提示，不推断命令已结束。"""
@@ -219,16 +255,9 @@ class NativeOutput:
     async def project_item(self, event: ThreadItem, *, completed: bool) -> None:
         """按内核条目标识向前端和转录投影压缩进度及工具结果。"""
         from agent_runtime.generated.v2_all import (
-            CollabAgentToolCallThreadItem,
-            CommandExecutionThreadItem,
             ContextCompactionThreadItem,
-            DynamicToolCallThreadItem,
             ExitedReviewModeThreadItem,
-            FileChangeThreadItem,
-            InputTextDynamicToolCallOutputContentItem,
-            McpToolCallThreadItem,
             PlanThreadItem,
-            SubAgentActivityThreadItem,
         )
 
         item = event.root
@@ -257,120 +286,7 @@ class NativeOutput:
             await self.activity.context_compaction(change)
             await handle_lifecycle_event(change, presentation=self.output.presentation, transcript=self.transcript)
             return
-        arguments: Payload = {}
-        data: Payload = {}
-        text = ""
-        duration = None
-        if isinstance(item, CommandExecutionThreadItem):
-            name = "exec_command"
-            if completed:
-                if self.terminal_wait and self.terminal_wait[0] == item.id:
-                    await self.end_terminal_wait()
-                self.pending_commands.pop(item.id, None)
-            elif item.process_id and item.id not in self.tool_results:
-                self.pending_commands[item.id] = item.process_id
-            arguments = {"command": item.command, "cwd": str(item.cwd)}
-            duration = item.duration_ms
-            text = item.aggregated_output or ""
-            data = {"output": text, "exit_code": item.exit_code}
-        elif isinstance(item, SubAgentActivityThreadItem):
-            name, agent_status = {
-                "started": ("spawn_agent", "running"),
-                "interacted": ("agent_interaction", "interacted"),
-                "interrupted": ("interrupt_agent", "interrupted"),
-                "completed": ("agent_completed", "completed"),
-            }[item.kind.value]
-            arguments = {"targets": [item.agent_thread_id], "task_name": item.agent_path}
-            if item.model:
-                arguments["model"] = item.model
-            state: Payload = {"status": agent_status, "path": item.agent_path}
-            data = {"agents": {item.agent_thread_id: state}}
-            text = f"{item.agent_path} · {agent_status}"
-            if completed and agent_status == "completed" and item.id not in self.tool_results:
-                reply = await verified_child_reply(self.source_thread, item.agent_thread_id, item.agent_turn_id)
-                if reply:
-                    state["message"] = reply
-                    text += f"\n{reply}"
-        elif isinstance(item, CollabAgentToolCallThreadItem):
-            name = "wait_agent" if item.tool.name == "wait" else item.tool.name
-            arguments = {"targets": list(item.receiver_thread_ids)}
-            if item.prompt:
-                arguments["message"] = item.prompt
-            if item.model:
-                arguments["model"] = item.model
-            data = {
-                "sender_thread_id": item.sender_thread_id,
-                "agents": {
-                    tid: {"status": state.status.value, "message": state.message}
-                    for tid, state in item.agents_states.items()
-                },
-            }
-            text = "\n".join(
-                f"{tid} · {state.status.value}" + (f"\n{state.message}" if state.message else "")
-                for tid, state in item.agents_states.items()
-            ) or "\n".join(item.receiver_thread_ids)
-            if item.started_at_ms is not None and item.completed_at_ms is not None:
-                duration = max(0, item.completed_at_ms - item.started_at_ms)
-        elif isinstance(item, FileChangeThreadItem):
-            # 内核只提供差异，不能用它构造要求完整文件原文的宿主补丁预览。
-            name = "file_change"
-            arguments = {"paths": [change.path for change in item.changes]}
-            text = "\n".join(f"{change.path}\n{change.diff}" for change in item.changes)
-        elif isinstance(item, (DynamicToolCallThreadItem, McpToolCallThreadItem)):
-            name = f"mcp__{item.server}__{item.tool}" if isinstance(item, McpToolCallThreadItem) else item.tool
-            duration = item.duration_ms
-            if isinstance(item.arguments, dict):
-                arguments = thaw_object(freeze_json(item.arguments, field_name="arguments"), field_name="arguments")
-            if isinstance(item, DynamicToolCallThreadItem):
-                if self.host is not None:
-                    name = self.host.display_name(name)
-                text = "\n".join(
-                    part.root.text for part in item.content_items or ()
-                    if isinstance(part.root, InputTextDynamicToolCallOutputContentItem)
-                )
-            elif item.error:
-                text = item.error.message
-            elif item.result:
-                text = "\n".join(
-                    block["text"] for block in item.result.content
-                    if isinstance(block, dict) and isinstance(block.get("text"), str)
-                )
-        else:
-            return
-        if item.id in self.tool_results:
-            return
-        payload: Payload = {"name": name, "arguments": arguments, "call_id": item.id}
-        if item.id not in self.tool_starts:
-            self.tool_starts.add(item.id)
-            await self.activity.tool_started(item.id, "builtin", name=name)
-            self.transcript.append("tool.started", actor="tool", payload=dict(payload))
-            await self.output.presentation.emit(build_tool_start_view(name, arguments, call_id=item.id))
-        if not completed:
-            return
-        self.tool_results.add(item.id)
-        status = "completed" if isinstance(item, SubAgentActivityThreadItem) else item.status.value
-        ok = status == "completed"
-        if isinstance(item, DynamicToolCallThreadItem) and item.success is False:
-            ok = False
-        if isinstance(item, CommandExecutionThreadItem) and item.exit_code not in (None, 0):
-            ok = False
-        payload.update({
-            "ok": ok, "status": status, "duration_ms": duration,
-            "result": {"ok": ok, "text": text, "data": data, "attachments": []},
-        })
-        self.transcript.append("tool.completed" if ok else "tool.failed", actor="tool", payload=payload)
-        if isinstance(item, CommandExecutionThreadItem):
-            view = build_native_tool_result_view(
-                name, arguments, ok=ok, data=data, cost_ms=duration, call_id=item.id, text=text,
-                declined=status == "declined",
-            )
-        else:
-            view = build_generic_tool_result_view(
-                name, text, ok=ok, call_id=item.id, arguments=arguments,
-                status="declined" if status == "declined" else None,
-            )
-        await self.output.presentation.emit(view)
-        await self.activity.tool_completed_and_wait(item.id, "builtin", name=name)
+        await project_tool(self, event, completed=completed)
 
     async def buffer(self, item_id: str) -> None:
         """正文上屏前先向当前终端表面登记消息身份。"""
@@ -403,20 +319,29 @@ class NativeOutput:
             DynamicToolCallThreadItem,
             ExitedReviewModeThreadItem,
             FileChangeThreadItem,
+            ImageViewThreadItem,
             McpToolCallThreadItem,
             PlanThreadItem,
             SubAgentActivityThreadItem,
+            WebSearchThreadItem,
         )
 
+        await self.close_previews()
+        await self.reset_summary()
         if turn is None or turn.status.value == "inProgress":
             return RunResult(status="reconciliation_required", error="内核尚未确认执行结果，已阻止重复提交")
+        if self.active_input is not None:
+            await self.active_input.settle(turn)
         await self.end_terminal_wait()
         for item in turn.items:
             if isinstance(item.root, AgentMessageThreadItem):
                 if item.root.phase is not None:
                     self.phases[item.root.id] = item.root.phase.value
                 await self.finish_item(item.root.id, item.root.text)
-            elif isinstance(item.root, (PlanThreadItem, SubAgentActivityThreadItem, ExitedReviewModeThreadItem)):
+            elif isinstance(item.root, (
+                PlanThreadItem, SubAgentActivityThreadItem, ExitedReviewModeThreadItem,
+                WebSearchThreadItem, ImageViewThreadItem,
+            )):
                 await self.project_item(item, completed=True)
             elif isinstance(item.root, (
                 CollabAgentToolCallThreadItem, CommandExecutionThreadItem, DynamicToolCallThreadItem,
@@ -473,6 +398,9 @@ class NativeOutput:
             ItemStartedNotification,
             McpToolCallProgressNotification,
             PlanDeltaNotification,
+            ReasoningSummaryPartAddedNotification,
+            ReasoningSummaryTextDeltaNotification,
+            ReasoningThreadItem,
             TerminalInteractionNotification,
             ThreadTokenUsageUpdatedNotification,
             TurnDiffUpdatedNotification,
@@ -484,6 +412,7 @@ class NativeOutput:
             AgentMessageDeltaNotification, CommandExecutionOutputDeltaNotification, ErrorNotification,
             FileChangeOutputDeltaNotification, ItemCompletedNotification, ItemStartedNotification,
             McpToolCallProgressNotification, PlanDeltaNotification, TerminalInteractionNotification,
+            ReasoningSummaryPartAddedNotification, ReasoningSummaryTextDeltaNotification,
             ThreadTokenUsageUpdatedNotification, TurnDiffUpdatedNotification, TurnPlanUpdatedNotification,
         )):
             if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
@@ -496,6 +425,7 @@ class NativeOutput:
             return None
         if isinstance(event, (AgentMessageDeltaNotification, ItemStartedNotification, ErrorNotification)):
             await self.end_terminal_wait()
+            await self.reset_summary()
         if isinstance(event, ErrorNotification) and event.will_retry:
             await self.project_retry()
             return None
@@ -505,7 +435,12 @@ class NativeOutput:
         )):
             await self.activity.provider_retry_completed()
             self.retry_pending = False
-        if isinstance(event, (
+        if isinstance(event, (ReasoningSummaryPartAddedNotification, ReasoningSummaryTextDeltaNotification)):
+            await self.project_summary(
+                event.item_id, event.summary_index,
+                event.delta if isinstance(event, ReasoningSummaryTextDeltaNotification) else "",
+            )
+        elif isinstance(event, (
             CommandExecutionOutputDeltaNotification, FileChangeOutputDeltaNotification,
             McpToolCallProgressNotification, PlanDeltaNotification, TurnDiffUpdatedNotification,
         )):
@@ -516,7 +451,9 @@ class NativeOutput:
             elif isinstance(event, CommandExecutionOutputDeltaNotification):
                 if self.terminal_wait and self.terminal_wait[0] == event.item_id:
                     await self.end_terminal_wait()
-                await self.project_progress(event.item_id, "exec_command", event.delta)
+                if event.item_id not in self.tool_results:
+                    preview = self.commands.setdefault(event.item_id, CommandPreview())
+                    await preview.append(self.output, event.item_id, event.delta)
             elif isinstance(event, FileChangeOutputDeltaNotification):
                 await self.project_progress(event.item_id, "file_change", event.delta)
             else:
@@ -527,7 +464,15 @@ class NativeOutput:
                 event.delta, self.identity, item_id=event.item_id, phase=self.phases.get(event.item_id),
             ))
         elif isinstance(event, (ItemStartedNotification, ItemCompletedNotification)):
+            if self.active_input is not None:
+                self.active_input.observe(event.item)
             item = event.item.root
+            if isinstance(item, ReasoningThreadItem):
+                if isinstance(event, ItemStartedNotification):
+                    self.summary_item = item.id
+                elif self.summary_item == item.id:
+                    await self.reset_summary()
+                return None
             if isinstance(item, AgentMessageThreadItem):
                 if item.phase is not None:
                     self.phases[item.id] = item.phase.value
@@ -649,6 +594,7 @@ class NativeKernel:
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result = RunResult(status="failed", error=str(exc))
             finally:
+                await sink.close_previews()
                 # 本地取消不代表内核已确认中断，预算停止则有已结算的物理轮次。
                 if ctx.session_state is not None and sink.usage:
                     submitted = sink.submission_result
@@ -663,7 +609,9 @@ class NativeKernel:
                     result.usage, background_command_ids=await self._background_commands(sink),
                 ))
             elif result.error and result.status not in {"interrupted", "cancelled"}:
-                await output.presentation.emit(build_failure_view("turn.failed", result.error))
+                await output.presentation.emit(build_failure_view(
+                    "turn.failed", result.error, terminal_meta={"input_rejected": result.reason == "input_rejected"},
+                ))
         except asyncio.CancelledError:
             if prepared.callbacks.interrupted:
                 prepared.callbacks.interrupted()
@@ -742,7 +690,7 @@ class NativeKernel:
             if execution.goal is not None:
                 sink.submission_result = await run_goal(client, tid, execution, sink, self.sessions)
                 return sink.submission_result
-            submission = await submit_input(client, tid, execution, self.review_request)
+            submission = await submit_input(self.runtime, client, tid, execution, self.review_request)
             if isinstance(submission, RunResult):
                 sink.submission_result = submission
                 return submission
@@ -769,6 +717,7 @@ class NativeKernel:
     ) -> RunResult:
         """绑定活动轮次控制并在取消时核验内核结果。"""
         from agent_runtime import AgentRuntimeError
+        from agent_runtime.errors import InvalidRequestError
 
         key = execution.context.turn_id
         if sink.host is not None and not self.review:
@@ -776,19 +725,22 @@ class NativeKernel:
         try:
             with bind_turn_input(
                 None if self.review else self.sessions, client, tid, turn_id, execution, sink.transcript, sink.input_event,
-            ):
+            ) as sink.active_input:
                 return await sink.stream(client, turn_id)
         except asyncio.CancelledError:
             if sink.host is not None:
                 sink.host.active_turn = None
             with contextlib.suppress(AgentRuntimeError, OSError, ValueError):
                 async with asyncio.timeout(3):
-                    await client.turn_interrupt(tid, turn_id)
+                    # Esc 与终态可能交错，内核已无活动轮次时仍核验本次消息的实际归属。
+                    with contextlib.suppress(InvalidRequestError):
+                        await client.turn_interrupt(tid, turn_id)
                     sink.submission_result = await sink.finish(await recorded_turn(client, client.receipts, tid, key))
             raise
         finally:
             if sink.host is not None:
                 sink.host.active_turn = None
+            sink.active_input = None
             client.unregister_turn_notifications(turn_id)
 
 

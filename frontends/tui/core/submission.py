@@ -5,8 +5,11 @@ import asyncio
 import typing
 from dataclasses import replace
 
+from prompt_toolkit.application import get_app
 from prompt_toolkit.buffer import Buffer
 
+from frontends.terminal.renderers.failure import render_input_rejection
+from protocol.schema.turn_inputs import MAX_USER_INPUT_TEXT_CHARS
 from .input import TuiInputModel
 from .interrupt import (
     InterruptDisposition,
@@ -25,8 +28,10 @@ from .queued import (
     TuiRejectedSteers,
     TuiSubmission
 )
+from .styles import styled_fragment_block
 from ..prompting.commands import (
     StreamCommandPolicy,
+    resolve_tui_command,
     slash_command_notice_message,
     submission_uses_transient_surface,
     stream_command_label,
@@ -157,10 +162,12 @@ class TuiSubmissionFlow(object):
                 (
                     self._is_submission_deferred()
                     or self.pending_steers.uncertain_active
+                    or self.queued_messages.has_drafts
                 )
                 and self.can_rollback_queued_input
             ),
             self.rollback_queued_input,
+            blocked=self._queue_edit_blocked,
         )
 
     @property
@@ -171,6 +178,8 @@ class TuiSubmissionFlow(object):
     @property
     def can_rollback_queued_input(self) -> bool:
         """返回是否存在可取回的 Tab 输入或被退回即时输入。"""
+        if self._queue_edit_blocked():
+            return False
         return bool(
             self.queued_messages.can_rollback
             or self.rejected_steers.active
@@ -468,6 +477,8 @@ class TuiSubmissionFlow(object):
 
     def rollback_queued_input(self) -> bool:
         """撤回最近一条待提交消息并恢复到主输入框。"""
+        if not self.can_rollback_queued_input:
+            return False
         item = self.queued_messages.pop_last()
         if item is None:
             item = self.rejected_steers.pop_last()
@@ -477,7 +488,35 @@ class TuiSubmissionFlow(object):
             return False
 
         self._queued_restore_handler(item)
+        self._restore_editor(item)
+        return True
 
+    def _editor_in_use(self, *, include_attachments: bool = True) -> bool:
+        """保护执行期间输入的新草稿以及仅包含附件的草稿。"""
+        return bool(
+            self._get_input_buffer().text or self.input_model.shell_mode
+            or (include_attachments and self.has_pending_attachments)
+        )
+
+    def _queue_edit_blocked(self) -> bool:
+        """拒收草稿只能在当前输入框空闲时取回。"""
+        return self.queued_messages.has_drafts and self._editor_in_use()
+
+    def restore_rejected_submission(
+        self, submission: TuiSubmission, restore_payload: typing.Callable[[TuiSubmission], None],
+    ) -> None:
+        """拒收时恢复原始编辑状态，正在编辑时只展示可手动取回的草稿。"""
+        # 读取附件失败时原始文件仍留在编辑器，不能把它误判为另一份草稿。
+        if self._editor_in_use(include_attachments=submission.payload_bound):
+            self.bind_queued_restore_handler(restore_payload)
+            self.queued_messages.hold_draft(submission)
+            self._invalidate()
+            return
+        restore_payload(submission)
+        self._restore_editor(submission)
+
+    def _restore_editor(self, item: TuiSubmission) -> None:
+        """还原原始文本、折叠粘贴和光标，不触发再次发送。"""
         if item.history_recorded:
             self.input_model.rollback_submission_history(
                 item.value,
@@ -487,6 +526,7 @@ class TuiSubmissionFlow(object):
         self.queued_submission_text = None
 
         buffer = self._get_input_buffer()
+        buffer.cancel_completion()
         buffer.text = item.editable_text
         buffer.cursor_position = len(item.editable_text)
 
@@ -494,8 +534,6 @@ class TuiSubmissionFlow(object):
         self.input_model.set_shell_mode(item.shell_mode)
         self.input_model.notify_input_layout()
         self._invalidate()
-
-        return True
 
     def restore_interrupted_submissions(self) -> bool:
         """在执行边界放行已上屏且可重投的输入，或恢复编辑框。"""
@@ -618,6 +656,8 @@ class TuiSubmissionFlow(object):
         handler: typing.Callable[[TuiSubmission], None] | None
     ) -> None:
         """绑定或清除队列消息取回时的结构化草稿恢复。"""
+        if handler is None and self.queued_messages.has_drafts:
+            return
         self._queued_restore_handler = (
             handler if handler is not None else _ignore_queued_restore
         )
@@ -744,6 +784,15 @@ class TuiSubmissionFlow(object):
 
         if shell_mode:
             value = f"! {value}" if value else "!"
+        elif len(value) > MAX_USER_INPUT_TEXT_CHARS and resolve_tui_command(value) is None:
+            self.input_model.history.suppress_next_automatic_append(editable_text)
+            self._append_notice(styled_fragment_block(render_input_rejection(
+                f"Message exceeds the maximum length of {MAX_USER_INPUT_TEXT_CHARS} "
+                f"characters ({len(value)} provided).",
+                terminal_width=get_app().output.get_size().columns,
+            )))
+            self._invalidate()
+            return True
 
         if self._recovery_gate_active:
             self._recovery_submit_event.set()

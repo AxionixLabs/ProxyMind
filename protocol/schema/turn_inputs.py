@@ -10,6 +10,10 @@ from dataclasses import (
 )
 
 
+# Eidos protocol::user_input::MAX_USER_INPUT_TEXT_CHARS 按 Unicode 字符计数。
+MAX_USER_INPUT_TEXT_CHARS = 1 << 20
+
+
 @dataclass(frozen=True, slots=True)
 class TurnInput(object):
     """描述一个可关联和重放的轮次输入。"""

@@ -109,18 +109,29 @@ class ElicitationRequest:
     def validate_response(self, response: "ElicitationResponse") -> None:
         """在发送前再次核对结果，拒绝未知字段、重复字段及非 accept 的数据。"""
         if response.action != "accept" or self.fields is None:
-            if response.content:
+            if response.content or response.notes:
                 raise ValueError("This elicitation response cannot contain form data")
             return
         values = dict(response.content)
         if len(values) != len(response.content) or values.keys() - {field.name for field in self.fields}:
             raise ValueError("Unknown or duplicate elicitation field")
+        notes = dict(response.notes)
+        if notes and (self.origin != "user_input" or len(notes) != len(response.notes) or notes.keys() - values.keys()):
+            raise ValueError("Notes require a unique answered question")
         for field in self.fields:
             if field.name not in values:
                 if field.required:
                     raise ValueError("A required field is missing")
             else:
-                field.validate(values[field.name])
+                value = values[field.name]
+                field.validate(value)
+                if field.name in notes:
+                    note = notes[field.name]
+                    if (
+                        not isinstance(value, str) or value not in dict(field.choices)
+                        or not isinstance(note, str) or not note.strip() or len(note) > 4096
+                    ):
+                        raise ValueError("Invalid note for the selected option")
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +140,7 @@ class ElicitationResponse:
 
     action: ElicitationAction
     content: tuple[tuple[str, FormValue], ...] = ()
+    notes: tuple[tuple[str, str], ...] = ()
 
 
 if __name__ == '__main__':

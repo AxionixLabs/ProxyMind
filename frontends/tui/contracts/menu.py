@@ -165,6 +165,8 @@ class MenuRequest(object):
     text_input_allow_empty: bool = False
     text_input_preserve_whitespace: bool = False
     text_input_result_factory: typing.Callable[[str], Hashable] | None = None
+    tab_result_factory: typing.Callable[[int], Hashable | None] | None = None
+    page_request_factory: typing.Callable[[int, int], "MenuRequest"] | None = None
     initial_query: str = ""
     text_input_gutter: str = ""
     text_input_gutter_style: str = ""

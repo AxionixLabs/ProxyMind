@@ -722,6 +722,7 @@ class TuiActivity(object):
             phase=phase,
             elapsed_sec=self._wait_elapsed(),
             interrupt_binding="esc",
+            width=self.get_width(),
             sweep=self._turn_surface_animated,
             color_level=self.color_level,
         )
@@ -1264,12 +1265,26 @@ def _status_block(
     started_at: float = 0.0,
     elapsed_sec: float | None = None,
     interrupt_binding: str | None = None,
+    width: int | None = None,
     spinner: bool = False,
     sweep: bool = False,
     elapsed_min_sec: float = 0.65,
     color_level: TerminalColorLevel = TerminalColorLevel.UNKNOWN
 ) -> FragmentBlock:
     """生成一行 TUI 活动状态。"""
+    suffix = ""
+    if started_at or elapsed_sec is not None:
+        elapsed = max(0.0, float(elapsed_sec)) if elapsed_sec is not None else max(0.0, time.perf_counter() - started_at)
+        if interrupt_binding is not None:
+            elapsed_label = _compact_elapsed_label(elapsed)
+            suffix = f" ({elapsed_label} • {interrupt_binding} to interrupt)"
+            if width is not None:
+                # 先给指示符、计时和中断键留位，避免长摘要把操作提示挤出画面。
+                if width < get_cwidth(suffix) + 10:
+                    suffix = f" ({elapsed_label} • {interrupt_binding})"
+                text = _truncate_display_text(text, limit=max(1, width - 2 - get_cwidth(suffix)))
+        elif elapsed >= max(0.0, float(elapsed_min_sec)):
+            suffix = f" · {_elapsed_label(elapsed)}"
     fragments = render_status_fragments(
         text,
         family=family,
@@ -1285,19 +1300,9 @@ def _status_block(
             color_level=color_level,
         )
 
-    if started_at or elapsed_sec is not None:
-        elapsed = (
-            max(0.0, float(elapsed_sec))
-            if elapsed_sec is not None
-            else max(0.0, time.perf_counter() - started_at)
-        )
-        if interrupt_binding is not None:
-            fragments.append((
-                f"{prompt_style(STATUS_MUTED)} nobold",
-                f" ({_compact_elapsed_label(elapsed)} • {interrupt_binding} to interrupt)",
-            ))
-        elif elapsed >= max(0.0, float(elapsed_min_sec)):
-            fragments.append((prompt_style(STATUS_MUTED), f" · {_elapsed_label(elapsed)}"))
+    if suffix:
+        style = prompt_style(STATUS_MUTED)
+        fragments.append((f"{style} nobold" if interrupt_binding is not None else style, suffix))
 
     return FragmentBlock(tuple(fragments))
 

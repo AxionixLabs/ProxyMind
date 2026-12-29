@@ -77,8 +77,10 @@ async def _items(
 
 async def load_turn_items(client: AsyncAgentRuntimeClient, tid: str, turn: Turn) -> Turn:
     """按轮次读取已验证归属的完整条目。"""
+    from agent_runtime.generated.v2_all import TurnItemsView
+
     items = [entry.item async for entry in _items(client, tid, turn.id)]
-    return turn.model_copy(update={"items": items})
+    return turn.model_copy(update={"items": items, "items_view": TurnItemsView.full})
 
 
 async def _unique_input_turn(client: AsyncAgentRuntimeClient, tid: str, message_id: str) -> str | None:

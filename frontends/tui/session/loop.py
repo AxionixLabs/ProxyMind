@@ -24,10 +24,7 @@ from agent.application.turns.reviews import (
     review_target_hint,
 )
 from agent.application.views.builders.review import build_review_failed_view
-from agent.ports import (
-    AttachmentStatePort,
-    RunRecoveryRequired,
-)
+from agent.ports import RunRecoveryRequired
 from agent.ports.presentation import (
     ApplicationSink,
     ApplicationView,
@@ -41,6 +38,7 @@ from agent.protocol import (
 from agent.protocol.commands import ForkPrompt
 from agent.protocol.json_value import ThawedJsonValue
 from infrastructure.config.runtime_paths import agent_runtime_db_path
+from infrastructure.errors import AppError
 from infrastructure.services.turn_environment import capture_active_turn_environment
 from protocol.schema.identifiers import short_uid
 from .barriers import TuiForegroundTasks
@@ -266,16 +264,6 @@ async def _wait_for_recovery_action(
     return "retry"
 
 
-def _pending_attachment_snapshot(
-    attachment_state: AttachmentStatePort,
-) -> tuple[dict[str, typing.Any], ...]:
-    """读取并固定待提交附件快照的结构。"""
-    return tuple(
-        item.copy()
-        for item in attachment_state.pending_attachments_snapshot()
-    )
-
-
 def _apply_turn_exit_request(
     host: "TuiApplicationHost",
     runtime: TuiRuntime,
@@ -432,6 +420,7 @@ async def _run_tui_loop(
             if not recovery_ready:
                 break
 
+        submission = None
         if attachment_start_pending:
             attachment_start_pending = False
             prompt_text = ""
@@ -490,17 +479,14 @@ async def _run_tui_loop(
             prompt_text = prompt_task.result()
 
             submission = runtime.consume_submission_payload()
-            if submission is not None and submission.payload_bound:
-                host.attach.replace_pending_attachments(
-                    submission.attachments
-                )
-                state.replace_pending_prompt_extras(submission.extras)
-
             runtime.begin_command_layout()
             try:
                 action = (
                     DispatchAction.MODEL_TURN
-                    if not prompt_text.strip() and runtime.has_pending_attachments
+                    if not prompt_text.strip() and (
+                        submission.attachments if submission is not None and submission.payload_bound
+                        else runtime.has_pending_attachments
+                    )
                     else await dispatcher.dispatch(prompt_text)
                 )
             except BaseException:
@@ -564,7 +550,17 @@ async def _run_tui_loop(
             protocol_client=protocol_client,
         )
 
-        attachment_snapshot = _pending_attachment_snapshot(attachment_state)
+        draft = submission or TuiSubmission(value=prompt_text, editable_text=prompt_text, paste_store={})
+        try:
+            bound = turn_input_control.capture_payload(draft)
+        except AppError as error:
+            if prompt_text and runtime.bind_submitted_turn(turn_id, prompt_text):
+                runtime.retract_rejected_input(turn_id)
+            runtime.queue_background_block(failure_text_block(str(error)))
+            runtime.submissions.restore_rejected_submission(draft, turn_input_control.restore_draft)
+            runtime.set_turn_start_pending(False)
+            continue
+        attachment_snapshot = bound.attachments
 
         runtime.bind_submitted_turn(
             turn_id,
@@ -576,7 +572,7 @@ async def _run_tui_loop(
             ),
         )
 
-        prompt_extras = state.consume_pending_prompt_extras()
+        prompt_extras = bound.extras
 
         runtime.bind_turn_payload(
             turn_id,
@@ -644,6 +640,9 @@ async def _run_tui_loop(
             show_interrupt_notice=lambda: not host.lifecycle.stop_event.is_set(),
         )
         if submitted is not None and submitted.value is not None:
+            if submitted.value.reason == "input_rejected":
+                runtime.retract_rejected_input(turn_id)
+                runtime.submissions.restore_rejected_submission(bound, turn_input_control.restore_draft)
             state.recovery_retryable = (
                 submitted.value.status != "reconciliation_required"
                 or submitted.value.error_details.get("retryable") is not False

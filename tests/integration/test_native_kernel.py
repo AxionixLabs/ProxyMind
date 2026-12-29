@@ -185,6 +185,14 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
         for _ in range(2):
             assert await sessions.steer("c", "s", "t", value)
         assert await sessions.steer("c", "s", "t", SteerTurnInput("message", "changed")) is None
+        assert [e.type for e in events] == ["turn.started"]
+        sink.transcript.append.assert_not_called()
+        echo = api.ThreadItem.model_validate({
+            "type": "userMessage", "id": "user-2", "clientId": "message",
+            "content": [{"type": "text", "text": "more"}],
+        })
+        sink.active_input.observe(echo)
+        sink.active_input.observe(echo)
         assert [e.type for e in events] == ["turn.started", "turn.input.accepted"]
         assert events[-1].client_message_id == "message"
         if cancel:
@@ -1024,7 +1032,9 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
     history.read_transcript.return_value = []
     dialog = AsyncMock() if interactive else None
     if dialog is not None:
-        dialog.request_elicitation.return_value = ElicitationResponse("accept", (("target", "Custom"),))
+        dialog.request_elicitation.return_value = ElicitationResponse(
+            "accept", (("target", "B"), ("branch", "Custom")), notes=(("target", "Only on staging"),),
+        )
     kernel = NativeKernel(runtime, history, dialog)
     catalogs = []
     answers = []
@@ -1038,12 +1048,12 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
             reply = {"role": "assistant", "content": "done"}
             if catalogs[0] and len(catalogs) == 1:
                 arguments = {"questions": [{
-                    "id": "target", "question": "Choose a target", "header": "Target",
+                    "id": key, "question": f"Choose a {key}", "header": key.title(),
                     "options": [
                         {"label": "A", "description": "First"},
                         {"label": "B", "description": "Second"},
                     ],
-                }]}
+                } for key in ("target", "branch", "region")]}
                 reply = {"role": "assistant", "tool_calls": [{
                     "index": 0, "id": "ask", "type": "function",
                     "function": {"name": "request_user_input", "arguments": json.dumps(arguments)},
@@ -1077,10 +1087,14 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
         dialog.request_elicitation.assert_awaited_once()
         request = dialog.request_elicitation.await_args.args[0]
         assert request.origin == "user_input"
-        field, = request.fields
+        field = request.fields[0]
         assert field.allow_other and field.choices == (("A", "A"), ("B", "B"))
         assert field.choice_descriptions == (("A", "First"), ("B", "Second"))
-        assert answers == [{"answers": {"target": {"answers": ["Custom"]}}}]
+        assert answers == [{"answers": {
+            "target": {"answers": ["B", "user_note: Only on staging"]},
+            "branch": {"answers": ["Custom"]},
+            "region": {"answers": []},
+        }}]
     else:
         assert not answers
 
@@ -1446,7 +1460,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
 
 
 @contextlib.contextmanager
-def _native_terminal(tmp_path, repository_root, handler, *, model, route):
+def _native_terminal(tmp_path, repository_root, handler, *, model, route, mcp_servers=None, arguments=()):
     import tomlkit
 
     from tests.fixtures import public_identifiers as published
@@ -1457,7 +1471,7 @@ def _native_terminal(tmp_path, repository_root, handler, *, model, route):
 
     root = tmp_path.resolve()
     workspace = root / "workspace"
-    workspace.mkdir()
+    workspace.mkdir(exist_ok=True)
     runtime = NativeRuntime.discover(repository_root, root)
     if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
@@ -1480,11 +1494,14 @@ def _native_terminal(tmp_path, repository_root, handler, *, model, route):
             }},
             "features": {"computer": False, "js_repl": False},
         }
+        if mcp_servers:
+            config["mcp_servers"] = mcp_servers
         (root / "config.toml").write_text(tomlkit.dumps(config), encoding="utf-8")
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            with spawn_terminal([sys.executable, str(repository_root / "main.py")], cwd=workspace, env=env) as term:
+            argv = [sys.executable, str(repository_root / "main.py"), *arguments]
+            with spawn_terminal(argv, cwd=workspace, env=env) as term:
                 term.wait_for_screen_text("Press enter to continue", timeout=20)
                 term.send_key(PtyKey.ENTER)
                 term.wait_for_screen_text(model, timeout=20)

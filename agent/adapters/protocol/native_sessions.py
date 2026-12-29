@@ -208,6 +208,13 @@ class NativeConnection:
                         warnings.add(event.summary)
                         runtime.on_warning(cwd, event.summary)
                 elif isinstance(event, (WarningNotification, GuardianWarningNotification)) and runtime.on_warning:
+                    # 内核对宿主自动协商的单一开关也会给出整段配置提示。保留组合告警和用户配置错误。
+                    if (
+                        isinstance(event, WarningNotification)
+                        and event.message.startswith("Under-development features enabled: default_mode_request_user_input. ")
+                        and "features.default_mode_request_user_input=true" in self.config.config_overrides
+                    ):
+                        continue
                     if event.thread_id is None or event.thread_id == tid:
                         runtime.on_warning(cwd, event.message)
         except (AgentRuntimeError, OSError):

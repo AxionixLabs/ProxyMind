@@ -19,6 +19,7 @@ from agent.ports.mcp_runtime import (
 from agent.domain.policies import preset_permissions
 from agent.application import TurnApplication
 from agent.harness.sessions.owner import SessionRuntimeOwner
+from frontends.interaction.attachments import Attach
 from frontends.tui.adapters.session import create_tui_output_session
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.core.render import fragments_text
@@ -565,6 +566,91 @@ async def test_tool_service_link_stream_command_blocks_only_the_next_model_turn(
 
     assert second_turn_started.is_set()
     assert turn_messages == ["first", "second"]
+
+
+@pytest.mark.anyio
+async def test_unreadable_attachment_keeps_original_editable_prompt(tmp_path):
+    runtime = TuiRuntime()
+    state = Attach()
+    attachment = tmp_path / "missing.txt"
+    attachment.write_text("unavailable", encoding="utf-8")
+    state.add_pending_attachments(str(attachment))
+    attachment.unlink()
+    runtime.bind_pending_attachment_check(state.has_pending_attachments)
+    runtime.submissions.enqueue_message("edit or detach")
+    try:
+        draft = await runtime.submissions.read_submission()
+        with pytest.raises(AppError, match="could not be read"):
+            state.consume_pending_attachments()
+        runtime.submissions.restore_rejected_submission(draft, Mock())
+        assert runtime.screen.input.buffer.text == "edit or detach"
+        assert state.pending_attachments_snapshot()[0]["filename"] == "missing.txt"
+        assert not runtime.submissions.queued_messages.active
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("parallel_draft", "rejected"), [(False, True), (True, True), (False, False)])
+async def test_only_rejected_input_restores_editable_text_and_frozen_files(
+    tmp_path, monkeypatch, parallel_draft, rejected,
+):
+    runtime = TuiRuntime()
+    attachment = tmp_path / "notes.txt"
+    attachment.write_text("once", encoding="utf-8")
+    state = Attach()
+    state.add_pending_attachments(str(attachment))
+    host = SimpleNamespace(
+        configuration_service_url=_configuration_service_url,
+        subscription=SimpleNamespace(current=None),
+        settings=_settings({"primary": {"model": "test-model"}}),
+        lifecycle=_lifecycle(),
+        activity=_activity(),
+        frontend=SimpleNamespace(
+            runtime=runtime, interaction=runtime, application=SimpleNamespace(emit=Mock()),
+        ),
+        attach=state,
+        workspace_runtime=SimpleNamespace(coding=SimpleNamespace()),
+        execution=SimpleNamespace(external_mcp=SimpleNamespace(current=None)),
+    )
+
+    async def run(_preferences, *, message, attachments, **_kwargs):
+        assert message == "correct this"
+        assert not state.has_pending_attachments()
+        assert attachments[0]["data_url"] == "data:text/plain;base64,b25jZQ=="
+        attachment.unlink()
+        if parallel_draft:
+            runtime.screen.input.buffer.text = "new draft"
+            state.replace_pending_attachments([{"filename": "new.txt"}])
+        host.lifecycle.request_stop()
+        if not rejected:
+            return RunResult(status="reconciliation_required", error="reply interrupted")
+        return RunResult(status="failed", reason="input_rejected", error="input too long")
+
+    monkeypatch.setattr(loop, "monitor_exec_status", AsyncMock(return_value=None))
+    try:
+        await asyncio.wait_for(loop.run_tui_loop(
+            host, protocol_client=Mock(spec=LocalSessionsPort), turn_runner=run, initial_prompt="correct this",
+        ), timeout=3)
+        submitted = [block.prompt for block in runtime.document.blocks if block.kind == "user"]
+        assert submitted == ([] if rejected else ["correct this"])
+        if not rejected:
+            assert not runtime.screen.input.buffer.text
+            assert not runtime.submissions.queued_messages.active and not state.has_pending_attachments()
+            return
+        if parallel_draft:
+            assert runtime.screen.input.buffer.text == "new draft"
+            assert "Unsent drafts" in fragments_text(runtime.screen._queued_fragments(width=80))
+            assert not runtime.submissions.rollback_queued_input()
+            assert state.consume_pending_attachments() == [{"filename": "new.txt"}]
+            runtime.screen.input.buffer.reset()
+            runtime.bind_queued_restore_handler(None)
+            assert runtime.submissions.rollback_queued_input()
+        assert runtime.screen.input.buffer.text == "correct this"
+        assert state.consume_pending_attachments()[0]["data_url"] == "data:text/plain;base64,b25jZQ=="
+        assert runtime.submissions.queued_messages.pop_next() is None
+    finally:
+        await runtime.close()
 
 
 @pytest.mark.anyio

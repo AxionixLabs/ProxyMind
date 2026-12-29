@@ -116,6 +116,8 @@ def render_call_snapshot(
         if not snapshot.progress:
             return start
         line = sanitize_terminal_line(snapshot.progress, measure_width=measure_width)
+        if not line:
+            return start
         detail = clip_display_text(f"  └ {line}", width=terminal_width, measure_width=measure_width)
         return StyledBlock(
             plain_text=f"{start.plain_text}\n{detail}",

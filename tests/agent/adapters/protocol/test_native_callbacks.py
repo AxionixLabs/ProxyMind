@@ -57,6 +57,10 @@ async def test_kernel_questions_reject_unsupported_input_before_display(kernel_f
     ElicitationResponse("decline"),
     ElicitationResponse("accept", (("choice", "other"),)),
     ElicitationResponse("accept", (("unknown", "A"),)),
+    ElicitationResponse("accept", notes=(("choice", "Missing answer"),)),
+    ElicitationResponse("accept", (("choice", "A"),), (("choice", "First"), ("choice", "Second"))),
+    ElicitationResponse("accept", (("choice", "A"),), (("choice", "x" * 4097),)),
+    ElicitationResponse("cancel", notes=(("choice", "Must not be sent"),)),
 ])
 async def test_kernel_questions_do_not_submit_cancelled_or_invalid_input(kernel_form, response):
     host, _ = kernel_form
@@ -113,8 +117,50 @@ async def test_callback_deadline_cannot_publish_late_success(kernel_form, method
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("decision", "source", "reason", "expected"), [
+    ("cancel", "user", "batch_cancelled", "interrupted"),
+    ("decline", "policy", "closed", "interrupted"),
+    ("cancel", "policy", "presentation_failed", "interrupted"),
+    ("decline", "policy", "policy", "non_interactive"),
+])
+async def test_mcp_tool_approval_never_attributes_other_cancellations_to_user(kernel_form, decision, source, reason, expected):
+    host, params = kernel_form
+    host.elicitation = None
+    host.context.permissions = SimpleNamespace(approval_policy="on-request")
+    ask = AsyncMock(return_value=SimpleNamespace(decision=decision, source=source, reason=reason))
+    host.context.approval_coordinator = SimpleNamespace(request_outcome=ask)
+    params.update(requestedSchema={"type": "object", "properties": {}}, _meta={
+        "agent_runtime_approval_kind": "mcp_tool_call", "tool_name": "publish", "persist": ["session", "always"],
+    })
+    result = await host.answer("mcpServer/elicitation/request", params)
+    assert result == {
+        "action": "cancel", "content": None, "_meta": {"agent_runtime_approval_cancellation_reason": expected},
+    }
+    assert ask.await_args.args[0]["available_decisions"] == ["accept", "decline", "cancel"]
+
+
+@pytest.mark.anyio
+async def test_mcp_approval_deadline_is_an_interruption(kernel_form):
+    async def pending(_):
+        await asyncio.Event().wait()
+
+    host, params = kernel_form
+    host.context.permissions = SimpleNamespace(approval_policy="on-request")
+    host.context.approval_coordinator = SimpleNamespace(request_outcome=pending)
+    params.update(requestedSchema={"type": "object", "properties": {}}, _meta={
+        "agent_runtime_approval_kind": "mcp_tool_call", "tool_name": "publish",
+    })
+    with patch("agent.adapters.protocol.native_callbacks.HOST_CALLBACK_TIMEOUT_SEC", 0):
+        result = await host.answer("mcpServer/elicitation/request", params)
+    assert result == {
+        "action": "cancel", "content": None, "_meta": {"agent_runtime_approval_cancellation_reason": "interrupted"},
+    }
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(("response", "action", "content"), [
     (ElicitationResponse("accept", (("count", 2),)), "accept", {"count": 2}),
+    (ElicitationResponse("accept", (("count", 2),), (("count", "Not for MCP"),)), "decline", None),
     (ElicitationResponse("accept", (("count", 0),)), "decline", None),
     (ElicitationResponse("cancel"), "cancel", None),
     (ElicitationResponse("decline"), "decline", None),

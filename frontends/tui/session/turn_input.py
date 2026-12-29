@@ -18,6 +18,7 @@ from protocol.schema.stream_events import (
     StreamEvent,
     TurnCompletedEvent,
     TurnInputAcceptedEvent,
+    TurnInputDiscardedEvent,
 )
 from protocol.schema.turn_inputs import TurnInput
 from ..core.queued import TuiSubmission
@@ -169,6 +170,7 @@ class TuiTurnInputControl(object):
         self._allow_steer = bool(allow_steer)
         self._lifecycle = _TurnInputLifecycle()
         self._steer_ids: list[str] = []
+        self._discarded_ids: set[str] = set()
         self._steer_task: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._cancel_local_execution: typing.Callable[[], None] | None = None
@@ -220,7 +222,7 @@ class TuiTurnInputControl(object):
 
     def submit(self, submission: TuiSubmission, queue_only: bool) -> bool:
         """按按键意图接管执行期间提交的输入。"""
-        captured = self._capture_payload(submission)
+        captured = self.capture_payload(submission)
         if (
             not self._allow_steer
             or queue_only
@@ -257,11 +259,17 @@ class TuiTurnInputControl(object):
         if event.type == "turn.started":
             if not self._lifecycle.mark_started():
                 return None
+            self._runtime.confirm_submitted_input(active_turn_id)
             if self._lifecycle.interrupt_requested:
                 self.request_interrupt()
                 return None
             if self._allow_steer:
                 self._start_steer_worker()
+            return None
+
+        if isinstance(event, TurnInputDiscardedEvent):
+            if event.client_message_id in self._steer_ids:
+                self._discarded_ids.add(event.client_message_id)
             return None
 
         if isinstance(event, TurnInputAcceptedEvent):
@@ -280,6 +288,7 @@ class TuiTurnInputControl(object):
             turn_input = self._input_from_submission(pending)
 
             self._runtime.append_turn_input(active_turn_id, pending)
+            self._start_steer_worker()
             return turn_input
 
         if not isinstance(event, TurnCompletedEvent):
@@ -350,9 +359,10 @@ class TuiTurnInputControl(object):
 
         # 轮次完成不能证明未收到回执的即时输入没有执行。
         resolution = self._runtime.close_pending_steers(
-            tuple(self._steer_ids), settled=False,
+            tuple(self._steer_ids), settled=False, retry_ids=tuple(self._discarded_ids),
         )
         self._steer_ids.clear()
+        self._discarded_ids.clear()
 
         retry_client_message_ids = {
             submission.client_message_id
@@ -368,7 +378,7 @@ class TuiTurnInputControl(object):
             self._runtime.retain_uncertain_steer(submission)
         self._lifecycle.close()
 
-    def _capture_payload(self, submission: TuiSubmission) -> TuiSubmission:
+    def capture_payload(self, submission: TuiSubmission) -> TuiSubmission:
         """固定提交时有效的附件与扩展输入。"""
         if submission.payload_bound:
             return submission
@@ -462,13 +472,13 @@ class TuiTurnInputControl(object):
             observe_exception("turn.steer.failed", error, level="WARNING")
             return False
         if accepted is None:
-            return False
+            return not self._runtime.pending_steer_sent_ids((turn_input.client_message_id,))
+        if accepted:
+            # 排队回执先于模型实际消费，保留输入直到收到回显或终态核验结果。
+            return True
         pending = self._runtime.resolve_pending_steer(turn_input.client_message_id)
         if pending is not None:
-            if accepted:
-                self._runtime.append_turn_input(turn_id, pending)
-            else:
-                self._runtime.defer_rejected_steer(pending)
+            self._runtime.defer_rejected_steer(pending)
         return True
 
     @staticmethod

@@ -38,14 +38,67 @@ async def test_agent_questions_keep_choices_descriptions_and_custom_answer(actio
         "input", "local", McpInvocation("s", "t", "c", "root"), "Select a target",
         fields=(field,), origin="user_input",
     )
-    select = AsyncMock(side_effect=["field:0", *actions, "accept"])
+    select = AsyncMock(side_effect=actions)
     response = await present_elicitation(request, select)
     assert response.content == (("q", answer),)
-    overview, choices = [call.args[0] for call in select.await_args_list[:2]]
-    assert "MCP" not in overview.title
+    choices = select.await_args_list[0].args[0]
+    assert choices.title == "Question 1/1 (1 unanswered)" and choices.body == ("Choose",)
     assert [(item.label, item.detail) for item in choices.options] == [
-        ("A", "First"), ("B", "Second"), ("Other", "Enter your own answer"),
+        ("A", "First"), ("B", "Second"), ("None of the above", "Enter your own answer"),
     ]
+
+
+@pytest.mark.anyio
+async def test_question_notes_survive_navigation_and_stale_notes_are_dropped_after_a_change():
+    request = ElicitationRequest(
+        "input", "local", McpInvocation("s", "t", "c", "root"), "Choose targets",
+        fields=tuple(
+            ElicitationField(name, name.title(), "", "string", False, choices=(("A", "A"), ("B", "B")))
+            for name in ("source", "target", "region")
+        ), origin="user_input",
+    )
+    actions = iter(["note:1", "  Only in staging  ", "note:0", "Local", "note:0", None, "choice:1", "choice:0"])
+    menus = []
+
+    async def select(menu):
+        if len(menus) == 4:
+            assert "Question 3/3" in menu.title
+            menu = menu.page_request_factory(-1, 0)
+            assert "Question 2/3" in menu.title
+        menus.append(menu)
+        return next(actions)
+
+    response = await present_elicitation(request, select)
+    assert response.content == (("source", "B"), ("target", "B"), ("region", "A"))
+    assert response.notes == (("source", "Only in staging"),)
+    assert menus[5].initial_query == "Local"
+    assert menus[6].selected == 0
+
+
+@pytest.mark.anyio
+async def test_cancel_questions_never_sends_previous_answers_or_notes():
+    request = ElicitationRequest(
+        "input", "local", McpInvocation("s", "t", "c", "root"), "Choose",
+        fields=(
+            ElicitationField("q", "Target", "", "string", False, choices=(("A", "A"), ("B", "B"))),
+            ElicitationField("branch", "Branch", "", "string", False),
+        ), origin="user_input",
+    )
+    response = await present_elicitation(request, AsyncMock(side_effect=["note:0", "discard", None]))
+    assert response.action == "cancel" and not response.content and not response.notes
+
+
+@pytest.mark.anyio
+async def test_text_questions_allow_return_to_first_unanswered_and_edit():
+    request = ElicitationRequest(
+        "input", "local", McpInvocation("s", "t", "c", "root"), "Choose",
+        fields=tuple(ElicitationField(name, name.title(), "", "string", False) for name in ("one", "two")),
+        origin="user_input",
+    )
+    select = AsyncMock(side_effect=["", "Second", "back", "First", "Updated"])
+    result = await present_elicitation(request, select)
+    assert dict(result.content) == {"one": "First", "two": "Updated"}
+    assert select.await_args_list[-1].args[0].initial_query == "Second"
 
 
 @pytest.mark.anyio
