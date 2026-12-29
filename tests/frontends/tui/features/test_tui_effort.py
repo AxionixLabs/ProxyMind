@@ -426,22 +426,18 @@ async def test_durable_recovery_preserves_submit_during_terminal_probe(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("route", ["responses", "chat_completions"])
-async def test_effort_menu_uses_primary_selection_contract(route: str) -> None:
+async def test_effort_menu_uses_primary_selection_contract() -> None:
     runtime = TuiRuntime()
     runtime.select_menu = AsyncMock(return_value="high")
 
-    selected = await choose_model_effort(runtime, "high", route=route)
+    selected = await choose_model_effort(runtime, "high")
 
     request = runtime.select_menu.await_args.args[0]
     assert selected == "high"
     assert request.view_id == "model:effort"
     assert request.title == "Update Reasoning Effort"
     assert request.title_accent_suffix == ""
-    if route == "chat_completions":
-        assert "Chat Completions adapter omits this setting" in request.status
-    else:
-        assert request.status == "Choose the reasoning effort used by the primary model."
+    assert request.status == "Choose the reasoning effort used by the primary model."
     assert request.help_text == ""
     assert request.footer_hint == STANDARD_MENU_FOOTER_HINT
     assert (

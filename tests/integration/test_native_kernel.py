@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import asyncio
+import contextlib
 import json
 import os
 import secrets
@@ -870,6 +871,20 @@ requires_desktop_cli = pytest.mark.skipif(
 )
 
 
+def _send_chat_reply(handler: BaseHTTPRequestHandler, model: str, reply: dict) -> None:
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/event-stream")
+    handler.end_headers()
+    stop = "tool_calls" if "tool_calls" in reply else "stop"
+    for delta, reason in ((reply, None), ({}, stop)):
+        chunk = {
+            "id": "chatcmpl-local", "object": "chat.completion.chunk", "created": 1, "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": reason}],
+        }
+        handler.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+    handler.wfile.write(b"data: [DONE]\n\n")
+
+
 @requires_desktop_cli
 @pytest.mark.parametrize("scenario", ["chat", "javascript", "javascript-error", "collaboration", "mcp"])
 def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, scenario):
@@ -928,23 +943,17 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             observed.append((self.path, self.headers.get("Authorization"), body["model"]))
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.end_headers()
             names = {tool.get("function", {}).get("name") for tool in body.get("tools", [])}
             catalogs.append(names)
             outputs.extend(str(message.get("content")) for message in body["messages"] if message["role"] == "tool")
             response = {"role": "assistant", "content": "local-chat-ok"}
-            stop = "stop"
             if collaboration:
                 response = peer_reply(body["messages"])
-                stop = "tool_calls" if "tool_calls" in response else "stop"
             elif external and len(observed) == 1 and "mcp__sample__ping" in names:
                 response = {"role": "assistant", "tool_calls": [{
                     "index": 0, "id": "call_ping", "type": "function",
                     "function": {"name": "mcp__sample__ping", "arguments": json.dumps({"value": "mcp-roundtrip"})},
                 }]}
-                stop = "tool_calls"
             elif javascript and len(observed) == 1 and "js_repl" in names:
                 code = (
                     'const nested = await host.tool("shell_command", {command: "echo nested-ok"});'
@@ -958,14 +967,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
                     "index": 0, "id": "call_js", "type": "function",
                     "function": {"name": "js_repl", "arguments": json.dumps({"code": code})},
                 }]}
-                stop = "tool_calls"
-            for delta, reason in ((response, None), ({}, stop)):
-                chunk = {
-                    "id": "chatcmpl-local", "object": "chat.completion.chunk", "created": 1, "model": body["model"],
-                    "choices": [{"index": 0, "delta": delta, "finish_reason": reason}],
-                }
-                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
-            self.wfile.write(b"data: [DONE]\n\n")
+            _send_chat_reply(self, body["model"], response)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
         endpoint = f"http://127.0.0.1:{model.server_port}/v1"
@@ -1241,9 +1243,10 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
             thread.join()
 
 
-@requires_desktop_cli
-@pytest.mark.pty_acceptance
-def test_goal_budget_stop_is_one_notice_with_settled_usage(tmp_path, repository_root):
+@contextlib.contextmanager
+def _native_terminal(tmp_path, repository_root, handler, *, model, route):
+    import tomlkit
+
     from tests.fixtures import public_identifiers as published
     from tests.pty import (
         PtyKey,
@@ -1257,6 +1260,47 @@ def test_goal_budget_stop_is_one_notice_with_settled_usage(tmp_path, repository_
     if not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
     pytest.importorskip("agent_runtime")
+    env = {k: v for k, v in os.environ.items() if k.upper() in {
+        "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
+    }}
+    env.update({
+        "HOME": str(root), "USERPROFILE": str(root), published.CONFIG_HOME_ENV: str(root),
+        STATE_HOME_ENV: str(root / "state"), published.DISABLE_UPDATE_ENV: "1",
+        "EIDOS_SERVER_BIN": str(runtime.binary), "EIDOS_HOME": str(root / "kernel"),
+    })
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        config = {
+            "model_provider": "local", "sandbox_mode": "read-only", "approval_policy": "on-request",
+            "model_providers": {"local": {
+                "kind": "openai" if route == "responses" else "openai_compatible",
+                "model": model, "route": route, "api_key": "unused",
+                "base_url": f"http://127.0.0.1:{server.server_port}/v1", "reasoning_effort": "high",
+            }},
+            "features": {"computer": False, "js_repl": False},
+        }
+        (root / "config.toml").write_text(tomlkit.dumps(config), encoding="utf-8")
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with spawn_terminal([sys.executable, str(repository_root / "main.py")], cwd=workspace, env=env) as term:
+                term.wait_for_screen_text("Press enter to continue", timeout=20)
+                term.send_key(PtyKey.ENTER)
+                term.wait_for_screen_text(model, timeout=20)
+                yield term
+                term.write_user_text("/quit")
+                term.send_key(PtyKey.ENTER)
+                assert term.wait_for_exit(timeout=15) == 0
+                assert "Work may still be running" not in term.screen.snapshot().visible_text
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+@requires_desktop_cli
+@pytest.mark.pty_acceptance
+def test_goal_budget_stop_is_one_notice_with_settled_usage(tmp_path, repository_root):
+    from tests.pty import PtyKey
+
     requests = []
 
     class Model(BaseHTTPRequestHandler):
@@ -1278,42 +1322,66 @@ def test_goal_budget_stop_is_one_notice_with_settled_usage(tmp_path, repository_
             ):
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
-    env = {k: v for k, v in os.environ.items() if k.upper() in {
-        "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
-    }}
-    env.update({
-        "HOME": str(root), "USERPROFILE": str(root), published.CONFIG_HOME_ENV: str(root),
-        STATE_HOME_ENV: str(root / "state"), published.DISABLE_UPDATE_ENV: "1",
-        "EIDOS_SERVER_BIN": str(runtime.binary), "EIDOS_HOME": str(root / "kernel"),
-    })
-    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
-        (root / "config.toml").write_text(
-            'model_provider = "local"\n[model_providers.local]\nkind = "openai"\n'
-            'model = "budget-check"\nroute = "responses"\napi_key = "unused"\n'
-            f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n'
-            '[features]\ncomputer = false\njs_repl = false\n', encoding="utf-8",
-        )
-        worker = threading.Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            with spawn_terminal([sys.executable, str(repository_root / "main.py")], cwd=workspace, env=env) as term:
-                term.wait_for_screen_text("Press enter to continue", timeout=20)
-                term.send_key(PtyKey.ENTER)
-                term.wait_for_screen_text("budget-check", timeout=20)
-                term.write_user_text("/goal run 20 verify")
-                term.send_key(PtyKey.ENTER)
-                term.wait_for_screen_text("budgetLimited", timeout=20)
-                term.write_user_text("/quit")
-                term.send_key(PtyKey.ENTER)
-                assert term.wait_for_exit(timeout=15) == 0
-                screen = term.screen.snapshot().visible_text
-                assert screen.count("budgetLimited") == 1
-                assert "turn.failed" not in screen and "Conversation interrupted" not in screen
-                assert "Token usage: total=20" in screen and "Work may still be running" not in screen
-        finally:
-            server.shutdown()
-            worker.join()
+    with _native_terminal(tmp_path, repository_root, Model, model="budget-check", route="responses") as term:
+        term.write_user_text("/goal run 20 verify")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("budgetLimited", timeout=20)
+    screen = term.screen.snapshot().visible_text
+    assert screen.count("budgetLimited") == 1
+    assert "turn.failed" not in screen and "Conversation interrupted" not in screen
+    assert "Token usage: total=20" in screen
     assert len(requests) == 2
+
+
+@requires_desktop_cli
+@pytest.mark.pty_acceptance
+def test_chat_effort_changes_after_interrupting_patch_approval(tmp_path, repository_root):
+    from tests.pty import PtyKey
+
+    efforts = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            efforts.append(body.get("reasoning_effort"))
+            if len(efforts) == 1:
+                patch = "*** Begin Patch\n*** Add File: cancelled.txt\n+unexpected\n*** End Patch\n"
+                reply = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "pending", "type": "function",
+                    "function": {"name": "apply_patch", "arguments": json.dumps({"patch": patch})},
+                }]}
+            else:
+                reply = {"role": "assistant", "content": "next-turn-ok"}
+            _send_chat_reply(self, body["model"], reply)
+
+    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", route="chat_completions") as term:
+        term.write_user_text("propose a patch")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("Yes, proceed", timeout=20)
+        term.send_key(PtyKey.ESCAPE)
+        interrupted = term.wait_for_screen_text("Conversation interrupted", timeout=20)
+        term.write_user_text("/effort")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("Update Reasoning Effort")
+        term.write_user_text("2")
+        term.wait_for_screen_text("chat-check medium")
+        term.write_user_text("continue")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("next-turn-ok", timeout=20)
+    assert efforts == ["high", "medium"]
+    assert "file_change · declined" in interrupted.visible_text
+    assert "Result unconfirmed" not in interrupted.visible_text
+    assert not (tmp_path / "workspace" / "cancelled.txt").exists()
+    transcript, = (tmp_path / "state" / "sessions").rglob("session-*.jsonl")
+    entries = [json.loads(line) for line in transcript.read_text(encoding="utf-8").splitlines()]
+    assert [
+        (entry["event"], entry["payload"].get("name"), entry["payload"].get("status"))
+        for entry in entries if entry["event"] in {"tool.failed", "turn.interrupted", "turn.completed"}
+    ] == [
+        ("tool.failed", "file_change", "declined"),
+        ("turn.interrupted", None, "interrupted"),
+        ("turn.completed", None, "completed"),
+    ]
 
 
 async def _verify_goal(runtime, sessions, history, preferences, cwd, cid, sid, requests):
