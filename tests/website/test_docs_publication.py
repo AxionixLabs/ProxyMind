@@ -51,6 +51,15 @@ def test_repository_preflight_uses_only_standard_library(repository_root: Path) 
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_readme_uses_published_app_icon(repository_root: Path, tmp_path: Path) -> None:
+    sync_docs.render_site_metadata(repository_root, tmp_path)
+    product = sync_docs.read_product_literals(repository_root)
+    icon = tmp_path / "public" / "app-icon.png"
+    assert icon.read_bytes() == (repository_root / product["MACOS_ICON"]).read_bytes()
+    readme = (repository_root / "README.md").read_text(encoding="utf-8")
+    assert f'src="{product["DOCS_ORIGIN"]}/{icon.name}"' in readme
+
+
 def test_preflight_rejects_unlisted_document_even_without_links(publication) -> None:
     source_root, site_root, _entries = publication
     (source_root / "docs" / "new-topic.md").write_text("# New\n", encoding="utf-8")

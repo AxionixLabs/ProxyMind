@@ -57,6 +57,7 @@ website/docs/site/
 website/docs/src/content/docs/generated/
 website/docs/src/generated/
 website/docs/public/favicon.svg
+website/docs/public/app-icon.png
 website/docs/.astro/
 website/docs/node_modules/
 website/docs/test-results/

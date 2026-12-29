@@ -13,6 +13,7 @@ on:
       - website/docs/**
       - metadata/const.py
       - infrastructure/services/configuration_host/assets/static/favicon.svg
+      - schematic/resources/images/macos/app_macos_icn.png
       - tests/website/**
       - frontends/cli/arguments.py
       - frontends/tui/prompting/commands.py
@@ -29,6 +30,7 @@ on:
       - website/docs/**
       - metadata/const.py
       - infrastructure/services/configuration_host/assets/static/favicon.svg
+      - schematic/resources/images/macos/app_macos_icn.png
       - tests/website/**
       - frontends/cli/arguments.py
       - frontends/tui/prompting/commands.py
