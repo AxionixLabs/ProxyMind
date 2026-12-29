@@ -124,7 +124,7 @@ def test_python_sources_start_with_canonical_header() -> None:
         if tuple(lines[header_index:header_index + 2]) != canonical_header:
             violations.append(str(relative))
             continue
-        if sdk and any("pika" in line.casefold() for line in lines):
+        if sdk and any(const.APP_NAME in line.casefold() for line in lines):
             violations.append(f"{relative} contains a host brand in the protocol SDK")
 
     assert not violations, "production modules lack the canonical header:\n" + "\n".join(
@@ -169,7 +169,7 @@ def test_client_display_text_excludes_legacy_brand_literals() -> None:
         if path.suffix not in {".html", ".js", ".css", ".webmanifest"}:
             continue
         source = path.read_text(encoding="utf-8")
-        if any(word in source for word in names | {"PIKA"}):
+        if any(word in source for word in names | {const.APP_NAME.upper()}):
             violations.append(str(path.relative_to(PROJECT_ROOT)))
     assert not violations, violations
 
@@ -204,16 +204,20 @@ def test_published_copy_excludes_legacy_brand_literals() -> None:
     heading = f"# {const.APP_DESC} · {const.APP_CN}"
     readme = PROJECT_ROOT / "README.md"
     assert readme.read_text(encoding="utf-8").splitlines()[0] == heading
-    identifiers = re.compile(r"\bPIKA_[A-Z_]+\b")
+    command = re.escape(const.APP_NAME)
+    identifiers = re.compile(rf"\b{re.escape(const.APP_NAME.upper())}_[A-Z_]+\b")
+    internal_names = re.compile(
+        rf'(?:website|site)/{command}\b|{command}-documentation|id="[^"]*(?:{command}|helix)', re.I,
+    )
     violations: list[str] = []
     for path in sources:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if path == readme and number == 1:
                 continue
             text = identifiers.sub("", line)
-            if any(name in text for name in (const.APP_DESC, "PIKA", const.APP_CN, "Helix", "双螺旋")):
+            if any(name in text for name in (const.APP_DESC, const.APP_NAME.upper(), const.APP_CN, "Helix", "双螺旋")):
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}:{number}")
-            if re.search(r'(?:website|site)/pika\b|pika-documentation|id="[^"]*(?:pika|helix)', text, re.I):
+            if internal_names.search(text):
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}:{number}")
     assert not violations, violations
 

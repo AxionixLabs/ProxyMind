@@ -1,19 +1,15 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
+import { command, manifest } from "../lib/paths.js";
 import { maybeCheckPackageUpdate } from "../lib/update.js";
 
 const require = createRequire(import.meta.url);
-const packageRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const packageJson = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8"));
-const packageName = packageJson.name;
-const [command] = Object.keys(packageJson.bin);
-const currentVersion = packageJson.version;
+const { name: packageName, version: currentVersion } = manifest;
 
 function platformPackageName() {
   if (process.platform === "win32" || process.platform === "darwin") {

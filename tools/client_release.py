@@ -45,7 +45,7 @@ from tools.runtime_feed import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-LAUNCHER = f"@popkit/{const.APP_NAME}"
+LAUNCHER = const.NPM_PACKAGE
 TARGETS = {"win32": "win-x64", "darwin": "macos-arm64"}
 
 

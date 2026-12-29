@@ -26,6 +26,7 @@ from infrastructure.update.kernel_manifest import (
     local_kernel_cache,
 )
 from metadata import const
+from tests.fixtures import public_identifiers as published
 
 
 def _group(tmp_path: Path, digest: str = "a" * 64) -> zyra.Receipt:
@@ -57,7 +58,7 @@ async def test_packaged_clients_never_follow_foreign_install_roots(tmp_path: Pat
     env = {"ZYRA_INSTALL_ROOT": "/foreign", "EIDOS_INSTALL_ROOT": "/foreign", "ZYRA_BIN": "/other"}
     with (
         patch.object(zyra.os, "environ", env),
-        patch.object(zyra.sys, "executable", str(tmp_path / "pika")),
+        patch.object(zyra.sys, "executable", str(tmp_path / published.COMMAND)),
         patch.object(zyra.sys, "frozen", True, create=True),
         patch.object(asyncio, "create_subprocess_exec", return_value=_process(None)) as launch,
     ):
@@ -71,7 +72,7 @@ async def test_packaged_clients_never_follow_foreign_install_roots(tmp_path: Pat
 async def test_managed_kernel_is_lazy_sdk_pinned_and_cannot_use_environment_overrides(tmp_path: Path) -> None:
     sdk = pytest.importorskip("agent_runtime")
     active = _group(tmp_path)
-    layout = ApplicationLayout("packaged", sys.platform, tmp_path / "pika", tmp_path)
+    layout = ApplicationLayout("packaged", sys.platform, tmp_path / published.COMMAND, tmp_path)
     installer = layout.root / zyra.INSTALLER
     installer.write_bytes(b"installer")
     installer.chmod(0o700)
@@ -92,7 +93,7 @@ async def test_managed_kernel_is_lazy_sdk_pinned_and_cannot_use_environment_over
         updates.assert_not_called()
         assert await runtime.resolve_binary(active.version) == Path(active.entry)
         updates.assert_called_once()
-        pin = ("kernel", "--client", "pika", "--expected-version", active.version)
+        pin = ("kernel", "--client", published.COMMAND, "--expected-version", active.version)
         assert [call.args for call in launch.await_args_list] == [
             (str(installer), "verify", *pin),
             (str(installer), "ensure", *pin, "--require-dynamic-tools"),
@@ -124,8 +125,8 @@ async def test_background_kernel_checks_sdk_before_preparing_and_activating(tmp_
         assert await source.upgrade(kernel._validate_kernel, expected=candidate.manifestSha256) == candidate
         pin = ("--expected-version", active.version, "--require-dynamic-tools")
         assert [call.args for call in launch.await_args_list] == [
-            (str(installer), "prepare", "kernel", "--client", "pika", *pin),
-            (str(installer), "activate", "kernel", "--client", "pika", "--candidate", candidate.manifestSha256, *pin),
+            (str(installer), "prepare", "kernel", "--client", published.COMMAND, *pin),
+            (str(installer), "activate", "kernel", "--client", published.COMMAND, "--candidate", candidate.manifestSha256, *pin),
         ]
 
 

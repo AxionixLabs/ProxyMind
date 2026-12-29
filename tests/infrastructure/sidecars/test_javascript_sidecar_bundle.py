@@ -20,6 +20,7 @@ from infrastructure.update import (
     sky_manifest,
     zyra,
 )
+from tests.fixtures import public_identifiers as published
 from tests.fixtures.sky import sky_receipt
 
 
@@ -132,7 +133,7 @@ async def test_cancelled_install_reaps_zyra(tmp_path: Path) -> None:
     with patch.object(asyncio, "create_subprocess_exec", return_value=process) as launch:
         with pytest.raises(asyncio.CancelledError):
             await bundle.resolve_bundle(installer, install=True)
-    assert launch.await_args.args == (str(installer), "verify", "sky", "--client", "pika")
+    assert launch.await_args.args == (str(installer), "verify", "sky", "--client", published.COMMAND)
     assert launch.await_args.kwargs["cwd"] == tmp_path
     process.kill.assert_called_once_with()
     process.wait.assert_awaited_once_with()

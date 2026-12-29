@@ -32,6 +32,7 @@ from sidecars.helix.utilities.runtime import (
     app_ctx,
 )
 from sidecars.helix.utilities.runtime.exec_env import exec_env
+from tests.fixtures import public_identifiers as published
 
 
 @pytest.mark.anyio
@@ -119,8 +120,8 @@ def test_service_writes_outside_host_roots(
         **os.environ,
         "HOME": str(tmp_path),
         "USERPROFILE": str(tmp_path),
-        "PIKA_HOME": str(tmp_path / "config"),
-        "PIKA_STATE_HOME": str(tmp_path / "state"),
+        published.CONFIG_HOME_ENV: str(tmp_path / "config"),
+        published.STATE_HOME_ENV: str(tmp_path / "state"),
         "HELIX_HOME": str(tmp_path / home) if home else "",
         "HELIX_STORAGE_ROOT": str(tmp_path / storage) if storage else "",
     }
@@ -144,7 +145,7 @@ def test_service_writes_outside_host_roots(
     result, = root.glob("outputs/engine/tool/*/result.txt")
     assert result.read_text(encoding="utf-8") == "ok"
     assert not list(tmp_path.rglob(".write_probe_*"))
-    for directory in {".pika", "config", "state", ".helix", "custom-home"} - {expected}:
+    for directory in {published.DEFAULT_HOME, "config", "state", ".helix", "custom-home"} - {expected}:
         assert not (tmp_path / directory).exists()
 
 

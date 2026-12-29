@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -14,15 +15,13 @@ from tests.fixtures import public_identifiers as published
 from website.docs.scripts.sync_docs import render_site_metadata
 
 
-@pytest.fixture
-def renamed_product(repository_root: Path, tmp_path: Path) -> Path:
-    """在隔离目录更改展示字面量，重新求值全部派生常量。"""
+def _copy_metadata(repository_root: Path, tmp_path: Path, **replacements: str) -> None:
+    """只改隔离副本中的指定字面量，重新求值全部派生常量。"""
     metadata = tmp_path / "metadata"
     metadata.mkdir()
     (metadata / "__init__.py").touch()
     source = repository_root / "metadata" / "const.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
-    replacements = {"APP_DESC": "North & South", "APP_CN": "南北", "APP_VERSION": "9.8.7"}
     for node in tree.body:
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
             field = node.targets[0].id
@@ -30,7 +29,93 @@ def renamed_product(repository_root: Path, tmp_path: Path) -> Path:
                 node.value = ast.Constant(replacements.pop(field))
     assert not replacements
     (metadata / "const.py").write_text(ast.unparse(tree), encoding="utf-8")
+
+
+@pytest.fixture
+def renamed_product(repository_root: Path, tmp_path: Path) -> Path:
+    _copy_metadata(repository_root, tmp_path, APP_DESC="North & South", APP_CN="南北", APP_VERSION="9.8.7")
     return tmp_path
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+@pytest.mark.parametrize("change_command,change_scope", [(False, False), (False, True), (True, False), (True, True)])
+def test_sync_updates_public_examples_and_packages_together(
+    repository_root: Path, tmp_path: Path, change_command: bool, change_scope: bool,
+) -> None:
+    command = "sample-cli" if change_command else published.COMMAND
+    scope = "@example" if change_scope else published.NPM_SCOPE
+    _copy_metadata(
+        repository_root, tmp_path, APP_DESC="North & South", APP_CN="南北",
+        APP_NAME=command, NPM_SCOPE=scope,
+    )
+    npm = tmp_path / "npm"
+    shutil.copytree(
+        repository_root / "npm", npm,
+        ignore=shutil.ignore_patterns("node_modules", "applications", "*.tgz"),
+    )
+    for folder in ("", "docs", "sidecars/helix", "website/docs/src/content/docs"):
+        (tmp_path / folder).mkdir(exist_ok=True, parents=True)
+        for page in (repository_root / folder).glob("*.md"):
+            shutil.copyfile(page, tmp_path / folder / page.name)
+    sentinel = tmp_path / "docs/example.md"
+    original = f"{published.COMMAND} [link](https://example.org/{published.COMMAND}) `{published.COMMAND}-helper`"
+    sentinel.write_text(original, encoding="utf-8")
+    readme = tmp_path / "README.md"
+    before = readme.read_bytes()
+    sync = ["node", "scripts/product.js"]
+    check = [*sync, "--check"]
+    assert subprocess.run(check, cwd=npm, capture_output=True, timeout=20).returncode != 0
+    assert readme.read_bytes() == before
+    subprocess.run(sync, cwd=npm, check=True, timeout=20)
+    subprocess.run(check, cwd=npm, check=True, timeout=20)
+    assert sentinel.read_text(encoding="utf-8") == original
+    lines = readme.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "# North & South · 南北"
+    if not change_command and not change_scope:
+        assert lines[1:] == before.decode("utf-8").splitlines()[1:]
+    for page in tmp_path.rglob("*.md"):
+        if page == sentinel:
+            continue
+        body = page.read_text(encoding="utf-8").casefold()
+        if change_command:
+            assert published.COMMAND not in body, page
+        if change_scope:
+            assert published.NPM_SCOPE[1:] not in body, page
+    package = f"{scope}/{command}"
+    launcher = json.loads((npm / "packages/launcher/package.json").read_text(encoding="utf-8"))
+    assert launcher["name"] == package and launcher["bin"] == {command: "bin/cli.js"}
+    assert launcher["optionalDependencies"] == {
+        f"{package}-{platform}": const.APP_VERSION for platform in ("win32", "darwin")
+    }
+    for platform in ("win32", "darwin"):
+        manifest = npm / f"packages/runtime-{platform}/package.json"
+        assert json.loads(manifest.read_text(encoding="utf-8"))["name"] == f"{package}-{platform}"
+    assert f"`~/.{command}/config.toml`" in readme.read_text(encoding="utf-8")
+    assert f"`{command.upper()}_HOME`" in readme.read_text(encoding="utf-8")
+    assert f"npm install -g {package}" in readme.read_text(encoding="utf-8")
+    assert f"{scope[1:]}-{command}-darwin-<版本>.tgz" in (npm / "PUBLISHING.md").read_text(encoding="utf-8")
+    state = tmp_path / "custom state"
+    script = "import {stateHome} from './packages/launcher/lib/paths.js'; console.log(stateHome());"
+    result = subprocess.check_output(
+        ["node", "--input-type=module", "--eval", script], cwd=npm, timeout=20,
+        env={**os.environ, f"{command.upper()}_STATE_HOME": str(state)}, text=True,
+    )
+    assert result.strip() == str(state)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS launcher")
+def test_bundle_launcher_uses_its_installed_name(repository_root: Path, tmp_path: Path) -> None:
+    folder = tmp_path / "North & South.app/Contents/MacOS"
+    folder.mkdir(parents=True)
+    launcher = folder / "sample-cli.sh"
+    shutil.copyfile(repository_root / "schematic/resources/automation/launch.sh", launcher)
+    launcher.with_suffix("").symlink_to(sys.executable)
+    (tmp_path / "osascript").symlink_to("/bin/echo")
+    result = subprocess.check_output(
+        ["/bin/bash", launcher], text=True, timeout=10,
+        env={**os.environ, "PATH": f"{tmp_path}:/usr/bin:/bin"},
+    )
+    assert result.strip() == f"- {launcher.with_suffix('')}"
 
 
 def test_rebrand_preserves_runtime_and_wire_identities(
@@ -117,8 +202,9 @@ for platform in ("win32", "darwin"):
     assert {line.split('"')[1] for line in installer.splitlines() if line.startswith("Source:")} == {
         r"artifacts\client\{#MyAppBatName}", r"artifacts\client\{#MyEngineName}\*",
     }
-    launcher = repository_root / "schematic/resources/automation/launch.bat"
-    assert rf"%~dp0ClientRuntime\{published.WINDOWS_EXECUTABLE}" in launcher.read_text(encoding="utf-8")
+    launchers = repository_root / "schematic/resources/automation"
+    windows = (launchers / "launch.bat").read_text(encoding="utf-8")
+    assert rf"%~dp0ClientRuntime\{published.WINDOWS_EXECUTABLE}" in windows.replace("%~n0", published.COMMAND)
     for stage in ("before", "after"):
         text = (output / f"app_{stage}.txt").read_text(encoding="utf-8-sig")
         assert "North & South :: 南北" in text
@@ -128,7 +214,7 @@ for platform in ("win32", "darwin"):
     data = renamed_product / "website/src/generated/product.json"
     assert json.loads(data.read_text(encoding="utf-8")) == {
         "name": "North & South", "nameZh": "南北", "year": const.APP_YEAR, "author": const.AUTHOR,
-        "origin": const.DOCS_ORIGIN, "command": published.COMMAND,
+        "origin": const.DOCS_ORIGIN, "command": published.COMMAND, "npmScope": const.NPM_SCOPE,
     }
 
 

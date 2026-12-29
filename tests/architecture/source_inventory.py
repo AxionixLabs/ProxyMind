@@ -9,10 +9,10 @@ from pathlib import Path
 
 
 # 退役包和宿主变量必须按历史名称审计，不随当前产品显示名变化。
-LEGACY_APP = "pika_app"
-LEGACY_CORE = "pika_core"
-LEGACY_NOVA = "pika_nova"
 LEGACY_HOST = "pika"
+LEGACY_APP = f"{LEGACY_HOST}_app"
+LEGACY_CORE = f"{LEGACY_HOST}_core"
+LEGACY_NOVA = f"{LEGACY_HOST}_nova"
 
 NON_REPOSITORY_DIRECTORY_NAMES = frozenset({
     ".cache",

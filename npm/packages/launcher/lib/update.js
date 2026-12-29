@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { stateHome, versionPath } from "./paths.js";
+import { prefix, stateHome, versionPath } from "./paths.js";
 import { isVersionGreater } from "./version.js";
 
 const updateCheckIntervalMs = 24 * 60 * 60 * 1000;
@@ -51,7 +51,7 @@ function updateWorkerPath() {
 }
 
 function shouldSkipUpdateCheck(args, packageInfo) {
-  if (process.env.PIKA_NO_UPDATE_CHECK === "1") return true;
+  if (process.env[`${prefix}_NO_UPDATE_CHECK`] === "1") return true;
   if (!process.stdin.isTTY || !process.stdout.isTTY) return true;
   if (args.includes("--upgrade")) return true;
   if (!packageInfo.packageName || !packageInfo.currentVersion) return true;

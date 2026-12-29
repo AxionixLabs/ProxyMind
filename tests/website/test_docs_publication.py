@@ -22,7 +22,7 @@ def publication(tmp_path: Path) -> tuple[Path, Path, list[sync_docs.DocEntry]]:
     (source_root / "metadata").mkdir()
     (source_root / "metadata" / "const.py").write_text(
         'APP_NAME = "sample"\nAPP_DESC = "Sample"\nAPP_CN = "示例客户端"\nAPP_YEAR = "2026"\nAUTHOR = "Sample Author"\n'
-        'DOCS_ORIGIN = "https://docs.example.org"\nTOOL_SERVICE_COMPONENT = "tools"\n',
+        'DOCS_ORIGIN = "https://docs.example.org"\nTOOL_SERVICE_COMPONENT = "tools"\nNPM_SCOPE = "@example"\n',
         encoding="utf-8",
     )
     site_root.mkdir()
