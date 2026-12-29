@@ -603,6 +603,7 @@ class NativeKernel:
         params: Payload = {
             "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
             "approvalPolicy": ctx.permissions.approval_policy,
+            "approvalsReviewer": ctx.permissions.approvals_reviewer,
         }
         instructions = "\n".join(filter(None, (execution.system_message, *execution.additional_context)))
         if instructions:
@@ -783,7 +784,14 @@ class NativeCompaction:
                             active = active or event.status.root.type == "active"
                             if active and event.status.root.type == "idle":
                                 break
-                    history = await client.thread_read(tid, include_turns=True)
+                    history = []
+                    async with asyncio.timeout(10):
+                        async for current in recent_turns(client, tid, limit=4, full=True):
+                            if current.id in known:
+                                break
+                            history.append(current)
+                            if any(isinstance(i.root, ContextCompactionThreadItem) for i in current.items):
+                                break
         except (AgentRuntimeError, OSError, ValueError) as exc:
             if history is None:
                 if attempted:
@@ -792,9 +800,7 @@ class NativeCompaction:
                     yield CompactEvent("failed", cid=cid, sid=sid, message=str(exc))
                 return
 
-        for turn in reversed(history.thread.turns):
-            if turn.id in known:
-                continue
+        for turn in history:
             item = next((i.root for i in turn.items if isinstance(i.root, ContextCompactionThreadItem)), None)
             if item is None:
                 continue

@@ -15,9 +15,17 @@ from dataclasses import (
 from pathlib import Path
 
 from agent.adapters.protocol.native_config import NativeRuntime
-from agent.adapters.protocol.native_extensions import with_mcp_environment
+from agent.adapters.protocol.native_extensions import (
+    project_server_status,
+    with_mcp_environment,
+)
+from agent.adapters.protocol.native_history import final_reply_item
+from agent.application.turns.transcript import record_turn_finished
 from agent.domain.transcripts import TranscriptReplay
-from agent.ports.conversation import ConversationHistoryPort
+from agent.ports.conversation import (
+    ConfirmedTurn,
+    ConversationHistoryPort,
+)
 from agent.ports.session_deletion import (
     ThreadDeletionReceipt,
     ThreadDeletionRequest,
@@ -28,6 +36,7 @@ from agent.protocol.commands import (
     ConversationForkReceipt,
     ForkPrompt,
     SteerTurnInput,
+    TurnCoordinates,
 )
 from protocol.schema.identifiers import (
     new_cid,
@@ -80,6 +89,23 @@ class NativeConnection:
     host: HostCallbacks | None = None
     tools: list[Payload] = field(default_factory=list)
     reusable: bool = False
+    skill_rules: Payload = field(default_factory=dict)
+    notifications: asyncio.Task[None] | None = None
+
+    async def observe(self, runtime: NativeRuntime, tid: str) -> None:
+        """独占连接级通知，轮次流和独立管理操作各自使用专用订阅。"""
+        from agent_runtime import AgentRuntimeError
+        from agent_runtime.generated.v2_all import McpServerStatusUpdatedNotification
+
+        try:
+            while True:
+                event = (await self.client.next_notification()).payload
+                if isinstance(event, McpServerStatusUpdatedNotification) and runtime.mcp_menu:
+                    menu = runtime.mcp_menu()
+                    if menu is not None and runtime.mcp_revision() == self.settings["mcpRevision"]:
+                        project_server_status(event, menu, tid)
+        except (AgentRuntimeError, OSError):
+            self.reusable = False
 
     async def open(self, home: Path) -> None:
         """先打开持久回执，再启动进程，退出时按相反顺序关闭。"""
@@ -110,7 +136,15 @@ class NativeConnection:
     async def close(self) -> None:
         """解除回调并等待进程和回执库关闭。"""
         self.host = None
-        await self.resources.aclose()
+        observer, self.notifications = self.notifications, None
+        if observer is not None:
+            observer.cancel()
+        try:
+            await self.resources.aclose()
+        finally:
+            if observer is not None:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await observer
 
 
 @contextlib.asynccontextmanager
@@ -130,8 +164,12 @@ async def connect_thread(
     if previous is not None and previous.host is not None:
         raise RuntimeError("当前会话仍有活动轮次")
     path = runtime.home / "config.toml"
+    permissions = ctx.permissions
+    network = permissions.network_access == "enabled"
     settings: Payload = {
         **params, "extensions": extensions,
+        "network": network,
+        "mcpRevision": None if review else runtime.mcp_revision(),
         "skills": runtime.skill_settings() if runtime.skill_settings else None,
         "configTime": path.stat().st_mtime_ns if path.is_file() else None,
     }
@@ -142,6 +180,7 @@ async def connect_thread(
     try:
         if previous is not None and tid and not review and (
             previous.tid == tid and previous.config == config and previous.settings == settings
+            and previous.notifications is not None and not previous.notifications.done()
         ):
             try:
                 # 仅在提交之前恢复退出的进程，不能重试实际任务。
@@ -149,6 +188,8 @@ async def connect_thread(
                     current = await connection.client.thread_read(tid, include_turns=False)
                 if current.thread.id != tid:
                     raise RuntimeError("内核返回了不同的会话")
+                if await runtime.current_skill_rules(connection.client, ctx.cwd) != previous.skill_rules:
+                    connection = NativeConnection(config, settings, host=host)
             except (AgentRuntimeError, OSError, TimeoutError):
                 connection = NativeConnection(config, settings, host=host)
         elif previous is not None:
@@ -165,13 +206,34 @@ async def connect_thread(
                 raise RuntimeError("内核会话已关闭")
             await connection.open(runtime.home)
             client = connection.client
-            options = {**params, "config": {**extensions, **await runtime.skills_config(client, ctx.cwd)}}
+            connection.skill_rules = await runtime.skills_config(client, ctx.cwd)
+            overrides: Payload = {**extensions, **connection.skill_rules}
+            if permissions.sandbox_mode == "workspace-write":
+                overrides["sandbox_workspace_write.network_access"] = network
+            options: Payload = {**params, "config": overrides}
+            creating = tid is None
             if tid:
-                await client.thread_resume(tid, options)
-                await client.replace_tools(tid, specs)
+                thread = await client.thread_resume(tid, options)
+                if thread.thread.id != tid:
+                    raise RuntimeError("内核恢复了不同的会话")
             else:
                 thread = await client.thread_start({**options, "dynamicTools": specs})
                 tid = thread.thread.id
+            sandbox = thread.sandbox.root
+            expected = {
+                "read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess",
+            }
+            if (thread.approvals_reviewer.value != permissions.approvals_reviewer
+                    or thread.approval_policy.model_dump(mode="json") != permissions.approval_policy
+                    or sandbox.type != expected[permissions.sandbox_mode]):
+                raise RuntimeError("内核未确认当前审批或沙箱设置，已停止提交")
+            if sandbox.type == "workspaceWrite" and sandbox.network_access != network:
+                raise RuntimeError("内核未确认工作区联网设置，已停止提交")
+            if sandbox.type == "readOnly" and sandbox.network_access != network:
+                await client.update_settings(tid, {"sandboxPolicy": {"type": "readOnly", "networkAccess": network}})
+            if not creating:
+                await client.replace_tools(tid, specs)
+            else:
                 messages = [
                     {"role": str(entry.actor), "content": str(entry.payload["content"])}
                     for entry in TranscriptReplay(history.read_transcript(ctx.sid)).build()
@@ -182,6 +244,7 @@ async def connect_thread(
                     await client.import_history(tid, messages)
                 binding.resolve(tid)
             connection.tid = tid
+            connection.notifications = asyncio.create_task(connection.observe(runtime, tid))
         elif tid and connection.tools != specs:
             await connection.client.replace_tools(tid, specs)
         if connection.host is not host:
@@ -224,17 +287,35 @@ class NativeSessions:
             self.connections.clear()
 
     async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
-        """将文本引导送至活动轮次，含附件或额外上下文的输入留给下一轮。"""
+        """将文本和附件原样交给活动轮次，无法映射的额外上下文留给下一轮。"""
         submit = self.controls.get((cid, sid, turn_id))
-        if submit is None or value.attachments or value.extras or not value.text:
+        if submit is None or value.extras:
             return False
         return await submit(value)
 
-    async def status(self, cid: str, sid: str, turn_id: str) -> str | None:
-        """优先核对本地终态，未正常收尾时按 SDK 回执读取历史。"""
-        for entry in reversed(self.history.read_transcript(sid)):
-            if entry.turn_id == turn_id and entry.event in {"turn.completed", "turn.failed", "turn.interrupted"}:
-                return entry.event.split(".")[1]
+    def _local_turn(self, coordinates: TurnCoordinates) -> tuple[ConfirmedTurn | None, set[str]]:
+        """只认可目标会话和轮次的终态与已写入的答复标识。"""
+        items: set[str] = set()
+        for entry in reversed(self.history.read_transcript(coordinates.sid)):
+            if entry.session_id != coordinates.sid or entry.turn_id != coordinates.turn_id:
+                continue
+            if entry.event == "turn.completed":
+                return ConfirmedTurn(coordinates, "completed"), items
+            if entry.event == "turn.interrupted":
+                return ConfirmedTurn(coordinates, "interrupted"), items
+            if entry.event == "turn.failed":
+                return ConfirmedTurn(coordinates, "failed"), items
+            if entry.event == "message.created" and entry.actor == "assistant":
+                item_id = entry.payload.get("item_id")
+                if isinstance(item_id, str):
+                    items.add(item_id)
+        return None, items
+
+    async def reconcile_turn(self, coordinates: TurnCoordinates) -> ConfirmedTurn | None:
+        """先查本地终态，断线时据内核回执补齐遗漏的终答和终态，最后才能解除门禁。"""
+        confirmed, _ = self._local_turn(coordinates)
+        if confirmed is not None:
+            return confirmed
         if not (self.runtime.home / "threads.sqlite3").is_file():
             return None
         from agent_runtime import (
@@ -242,23 +323,53 @@ class NativeSessions:
             AsyncAgentRuntimeClient,
             ReceiptStore,
         )
-        with contextlib.closing(sqlite3.connect(self.runtime.home / "threads.sqlite3")) as db:
-            row = db.execute(
-                "SELECT tid FROM threads WHERE cid=? AND sid=? AND cwd=?", (cid, sid, self.workspace()),
-            ).fetchone()
-        if row is None:
+        cwd = self.workspace()
+        sid, turn_id = coordinates.sid, coordinates.turn_id
+        tid = ThreadBinding(self.runtime.home, cwd, coordinates.cid, sid).resolve()
+        if tid is None:
             return None
         with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
-            if store.turn(row[0], turn_id) is None:
+            receipt = store.turn(tid, turn_id)
+            if receipt is None or not receipt.turn_id:
                 return None
-            config = self.runtime.configure(self.workspace(), {}, store, operation="management")
+            config = self.runtime.configure(cwd, {}, store, operation="management")
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
-                    turn = await client.reconcile_turn(row[0], turn_id)
-                    return turn.status.value if turn is not None else None
+                    turn = await client.reconcile_turn(tid, turn_id)
             except AgentRuntimeError:
                 return None
+        if turn is None or turn.id != receipt.turn_id or turn.status.value not in {"completed", "failed", "interrupted"}:
+            return None
+        # 仅在本地补写期间串行化跨进程对账，不持锁等待内核。
+        with contextlib.closing(sqlite3.connect(self.runtime.home / "threads.sqlite3")) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "SELECT 1 FROM threads WHERE cwd=? AND cid=? AND sid=? AND tid=?",
+                (cwd, coordinates.cid, sid, tid),
+            ).fetchone():
+                return None
+            confirmed, items = self._local_turn(coordinates)
+            if confirmed is not None:
+                return confirmed
+            reply = final_reply_item(turn) if turn.status.value == "completed" else None
+            text = ""
+            sink = self.writer(self.path(sid), session_id=sid, turn_id=turn_id)
+            sink.open()
+            try:
+                if reply and reply[1] and reply[0] not in items:
+                    item_id, text = reply
+                    sink.append("message.created", actor="assistant", payload={
+                        "content": text, "item_id": item_id, "phase": "final_answer",
+                    })
+                    # 记录器在磁盘不可写时可能只上报告警，读回成功后才能写终态。
+                    if item_id not in self._local_turn(coordinates)[1]:
+                        return None
+                record_turn_finished(sink, status=turn.status.value, error=turn.error.message if turn.error else None)
+            finally:
+                sink.close()
+            confirmed, _ = self._local_turn(coordinates)
+            return replace(confirmed, recovered_reply=text) if confirmed else None
 
     def _boundary(self, store: ReceiptStore, tid: str, turn_id: str) -> str:
         """沿分支来源查找原始轮次回执，不能把宿主消息标识当作内核轮次标识。"""
@@ -275,7 +386,9 @@ class NativeSessions:
                 tid = row[0]
         raise ValueError("分支边界缺少已确认的内核轮次")
 
-    async def _fork_thread(self, cwd: str, tid: str, before: str | None) -> str:
+    async def _fork_thread(
+        self, cwd: str, tid: str, before: str | None, reserve: typing.Callable[[], None],
+    ) -> str:
         """仅让内核复制线程上下文和工具调用，不在分支时触发推理。"""
         from agent_runtime import (
             AgentRuntimeError,
@@ -296,6 +409,7 @@ class NativeSessions:
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
+                    reserve()
                     return (await client.thread_fork(tid, params)).thread.id
             except AgentRuntimeError as error:
                 raise RuntimeError(f"内核分支未确认 · {error}") from error
@@ -331,7 +445,6 @@ class NativeSessions:
                 target TEXT, session TEXT, items INTEGER, turns INTEGER
             )""")
             db.execute("CREATE TABLE IF NOT EXISTS lineage (child TEXT PRIMARY KEY, parent TEXT NOT NULL, sid TEXT)")
-            db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT cid,sid,boundary,source,target,session,items,turns FROM forks WHERE request_id=?",
                 (request_id,),
@@ -345,15 +458,23 @@ class NativeSessions:
             else:
                 target = new_cid()
                 session = new_sid(target)
-                db.execute(
-                    "INSERT INTO forks VALUES (?,?,?,?,?,?,?,NULL,NULL)",
-                    (request_id, *key, target, session),
-                )
-                db.commit()
+
+                def reserve() -> None:
+                    """在第一次可能产生副作用前抢占请求，准备阶段失败仍允许重试。"""
+                    inserted = db.execute(
+                        "INSERT INTO forks VALUES (?,?,?,?,?,?,?,NULL,NULL) ON CONFLICT(request_id) DO NOTHING",
+                        (request_id, *key, target, session),
+                    )
+                    if inserted.rowcount != 1:
+                        raise RuntimeError("分支请求已被占用，已阻止重复创建")
+                    db.commit()
+
                 if source:
-                    child = await self._fork_thread(cwd, source, before_turn_id)
+                    child = await self._fork_thread(cwd, source, before_turn_id, reserve)
                     ThreadBinding(self.runtime.home, cwd, target, session).resolve(child)
                     db.execute("INSERT INTO lineage VALUES (?,?,?)", (child, source, session))
+                else:
+                    reserve()
                 path = self.path(session)
                 for entry in copied:
                     sink = self.writer(path, session_id=session, turn_id=entry.turn_id)

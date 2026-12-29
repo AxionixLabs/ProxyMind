@@ -51,6 +51,7 @@ from agent.adapters.protocol.turn_setup import review_target
 from agent.application.config.settings import FeatureSettings
 from agent.application.turns.run_result import RunResult
 from agent.domain.mcp_elicitation import ElicitationResponse
+from agent.domain.policies import PermissionSettings
 from agent.domain.tool_policy import filter_mode_tools
 from agent.domain.transcripts import TranscriptEntry
 from agent.ports.session_deletion import (
@@ -110,7 +111,8 @@ async def test_final_reply_preserves_display_phases_without_joining_progress(pha
 
 
 @pytest.mark.anyio
-async def test_child_control_requires_current_parent_and_live_turn(tmp_path):
+@pytest.mark.parametrize("name", ["spawn_agent", "list_agents", "followup_task", "send_message"])
+async def test_child_control_requires_current_parent_and_live_turn(tmp_path, name):
     pytest.importorskip("agent_runtime")
     history = Mock()
     data = {"agents": {
@@ -119,7 +121,7 @@ async def test_child_control_requires_current_parent_and_live_turn(tmp_path):
     }}
     history.read_transcript.return_value = [
         TranscriptEntry("t", "tool.completed", "sid", "id", "tool", {"name": name, "result": {"data": payload}})
-        for name, payload in (("spawn_agent", data), ("extension", {"agents": {"fake": {"status": "running"}}}))
+        for name, payload in ((name, data), ("extension", {"agents": {"fake": {"status": "running"}}}))
     ]
     sessions = NativeSessions(NativeRuntime(Path(sys.executable), tmp_path), history, str, Mock(), Mock())
     agents = NativeAgents(sessions)
@@ -131,6 +133,7 @@ async def test_child_control_requires_current_parent_and_live_turn(tmp_path):
     turn = SimpleNamespace(id="active", status=SimpleNamespace(value="inProgress"))
     thread = SimpleNamespace(id="child", parent_thread_id="other", turns=[turn])
     client.thread_read.return_value = SimpleNamespace(thread=thread)
+    client.request.return_value = SimpleNamespace(data=[turn], next_cursor=None)
     with pytest.raises(ValueError, match="不属于"):
         await agents.interrupt("sid", "child")
     thread.parent_thread_id = "root"
@@ -195,17 +198,25 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
 
 @pytest.mark.anyio
 async def test_fork_unknown_result_is_never_resubmitted(tmp_path):
+    sdk = pytest.importorskip("agent_runtime")
     history, writer = Mock(), Mock()
     history.read_transcript.return_value = ()
     sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), history, str, writer, str)
     ThreadBinding(tmp_path, "", "c", "s").resolve("thread")
     args = dict(cid="c", sid="s", request_id="fork", prompt_source="none")
-    with patch.object(NativeSessions, "_fork_thread", side_effect=TimeoutError) as submit:
-        with pytest.raises(TimeoutError):
+    client = AsyncMock()
+    client.initialize.side_effect = [TimeoutError("before submission"), None]
+    client.thread_fork.side_effect = TimeoutError("after submission")
+    with patch.object(NativeRuntime, "configure"), patch.object(sdk, "AsyncAgentRuntimeClient") as create:
+        create.return_value.__aenter__.return_value = client
+        with pytest.raises(TimeoutError, match="before submission"):
+            await sessions.fork_session(**args)
+        client.thread_fork.assert_not_awaited()
+        with pytest.raises(TimeoutError, match="after submission"):
             await sessions.fork_session(**args)
         with pytest.raises(RuntimeError, match="阻止重复创建"):
             await sessions.fork_session(**args)
-        submit.assert_awaited_once()
+        client.thread_fork.assert_awaited_once()
     writer.assert_not_called()
 
 
@@ -627,6 +638,13 @@ async def test_completed_child_reads_only_verified_reply_once(case):
             "id": "later", "status": "completed", "completedAt": 5,
             "items": [{"type": "agentMessage", "id": "next", "text": "wrong"}],
         }))
+    async def page(method, params, *, response_model):
+        if method == "thread/turns/list":
+            return SimpleNamespace(data=client.thread_read.return_value.thread.turns, next_cursor=None)
+        assert method == "thread/items/list" and params["turnId"] == "t"
+        return SimpleNamespace(data=[SimpleNamespace(turn_id="t", item=i) for i in turn.items], next_cursor=None)
+
+    client.request.side_effect = page
     if case == "unavailable":
         client.thread_read.side_effect = TimeoutError
     if case == "retry":
@@ -636,7 +654,7 @@ async def test_completed_child_reads_only_verified_reply_once(case):
     if case == "missing":
         client.thread_read.assert_not_awaited()
     else:
-        client.thread_read.assert_awaited_with("child", include_turns=True)
+        client.thread_read.assert_awaited_with("child", include_turns=False)
         assert client.thread_read.await_count == (2 if case in {"unavailable", "superseded", "retry"} else 1)
     verified = case in {"verified", "same_second", "retry"}
     result = transcript.append.call_args.kwargs["payload"]["result"]
@@ -671,7 +689,7 @@ async def test_native_compaction_records_only_one_confirmed_completion():
     ("rejected", "failed"),
     ("thread_compact", "unknown"),
     ("next_notification", "unknown"),
-    ("thread_read", "unknown"),
+    ("request", "unknown"),
     ("inProgress", "unknown"),
     ("missing", "unknown"),
     ("failed", "failed"),
@@ -706,10 +724,10 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
     if stage != "missing":
         status = api.TurnStatus(stage) if stage in {"failed", "inProgress"} else api.TurnStatus.completed
         turns.append(SimpleNamespace(id="turn", status=status, items=[item], error=None))
-    client.thread_read.return_value.thread.turns = turns
+    client.request.return_value = SimpleNamespace(data=turns[::-1], next_cursor=None)
     if stage == "rejected":
         client.thread_compact.side_effect = InvalidParamsError(-32602, "invalid thread")
-    elif stage in {"initialize", "thread_compact", "next_notification", "thread_read", "__aexit__"}:
+    elif stage in {"initialize", "thread_compact", "next_notification", "request", "__aexit__"}:
         getattr(client, stage).side_effect = TransportClosedError("closed")
 
     events = [event async for event in NativeCompaction(runtime, cwd).stream(
@@ -1162,10 +1180,10 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
 async def _verify_connection_lifecycle(runtime, sessions, history, preferences, cwd, cid, sid):
     kernel = NativeKernel(runtime, history, sessions=sessions)
 
-    async def execute(key, policy):
+    async def execute(key, policy, *, reviewer="user", network="restricted", mode="read-only"):
         context = SimpleNamespace(
             cwd=cwd, cid=cid, sid=sid, session_state=None, turn_id=key,
-            permissions=SimpleNamespace(sandbox_mode="read-only", approval_policy=policy),
+            permissions=PermissionSettings(mode, policy, approvals_reviewer=reviewer, network_access=network),
         )
         host = HostCallbacks(context, {}, preferences, None)
         sink = NativeOutput(
@@ -1189,6 +1207,13 @@ async def _verify_connection_lifecycle(runtime, sessions, history, preferences, 
     await changed.client.close()
     recovered = await execute("recovered", "on-request")
     assert recovered is not changed and recovered.tid == changed.tid
+    reviewer = await execute("reviewer", "on-request", reviewer="auto_review")
+    assert reviewer is not recovered and reviewer.tid == recovered.tid
+    online = await execute("network", "on-request", reviewer="auto_review", network="enabled")
+    assert online is not reviewer and online.tid == reviewer.tid
+    writable = await execute("workspace", "on-request", mode="workspace-write", network="enabled")
+    assert writable.settings["network"] and writable.tid == online.tid
+    assert writable.notifications is not None and not writable.notifications.done()
 
 
 @pytest.mark.anyio
@@ -1196,7 +1221,7 @@ async def test_replacing_connection_reserves_session_until_shutdown(tmp_path):
     pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(tmp_path / "runtime", tmp_path)
     sessions = NativeSessions(runtime, Mock(), str, Mock(), str)
-    ctx = SimpleNamespace(cwd=str(tmp_path), cid="cid", sid="sid")
+    ctx = SimpleNamespace(cwd=str(tmp_path), cid="cid", sid="sid", permissions=PermissionSettings("read-only", "never"))
     scope = (ctx.cid, ctx.sid)
     old = NativeConnection(Mock(), {})
     sessions.connections[scope] = old

@@ -11,12 +11,17 @@ from dataclasses import (
     replace,
 )
 
+from agent.adapters.protocol.native_history import (
+    final_reply_item,
+    load_turn_items,
+    recent_turns,
+)
 from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.application.agents.views import AgentSnapshot
 
 if typing.TYPE_CHECKING:
     from agent_runtime import AsyncAgentRuntimeClient
-    from agent_runtime.generated.v2_all import Thread
+    from agent_runtime.generated.v2_all import Turn
 
 
 async def verified_child_reply(
@@ -26,10 +31,6 @@ async def verified_child_reply(
 ) -> str:
     """核对直属子线程与完成事件指定的子轮次，只读取该轮次的回复。"""
     from agent_runtime import AgentRuntimeError
-    from agent_runtime.generated.v2_all import (
-        AgentMessageThreadItem,
-        MessagePhase,
-    )
 
     if source_thread is None or not agent_turn_id:
         return ""
@@ -39,24 +40,20 @@ async def verified_child_reply(
     for attempt in range(2):
         try:
             async with asyncio.timeout(1):
-                thread = (await client.thread_read(target, include_turns=True)).thread
+                thread = (await client.thread_read(target, include_turns=False)).thread
+                if thread.id != target or thread.parent_thread_id != parent:
+                    return ""
+                async for turn in recent_turns(client, target):
+                    if turn.id != agent_turn_id:
+                        continue
+                    if turn.status.value != "completed":
+                        return ""
+                    reply = final_reply_item(await load_turn_items(client, target, turn))
+                    return reply[1] if reply else ""
+        except ValueError:
+            return ""
         except (AgentRuntimeError, OSError, TimeoutError):
             if attempt:
-                return ""
-        else:
-            if thread.id != target or thread.parent_thread_id != parent:
-                return ""
-            matches = [turn for turn in thread.turns if turn.id == agent_turn_id]
-            if len(matches) > 1:
-                return ""
-            if matches:
-                turn = matches[0]
-                if turn.status.value != "completed":
-                    return ""
-                for item in reversed(turn.items):
-                    message = item.root
-                    if isinstance(message, AgentMessageThreadItem) and message.phase in (None, MessagePhase.final_answer):
-                        return message.text
                 return ""
         if not attempt:
             await asyncio.sleep(0.05)
@@ -81,6 +78,7 @@ class NativeAgents:
             if entry.payload.get("name") not in {
                 "spawn_agent", "agent_interaction", "interrupt_agent", "agent_completed",
                 "wait_agent", "send_input", "resume_agent", "close_agent",
+                "send_message", "followup_task", "list_agents",
             }:
                 continue
             result = entry.payload.get("result")
@@ -120,7 +118,7 @@ class NativeAgents:
             ))
         return tuple(snapshots)
 
-    async def _read(self, sid: str, target: str) -> Thread:
+    async def _read(self, sid: str, target: str, *, detail: bool = False) -> tuple[Turn, ...]:
         """向内核核对线程及直接父级，拒绝跨会话控制。"""
         from agent_runtime import AgentRuntimeError
 
@@ -131,12 +129,17 @@ class NativeAgents:
         if parent == target:
             raise ValueError("不能通过子线程菜单操作主线程")
         try:
-            thread = (await client.thread_read(target, include_turns=True)).thread
+            thread = (await client.thread_read(target, include_turns=False)).thread
+            if thread.id != target or thread.parent_thread_id != parent:
+                raise ValueError("子线程不属于当前主线程")
+            recent = []
+            async for turn in recent_turns(client, target, limit=2 if detail else 1, full=detail):
+                recent.append(turn)
+                if len(recent) >= (2 if detail else 1):
+                    break
+            return tuple(reversed(recent))
         except (AgentRuntimeError, OSError, TimeoutError) as error:
             raise RuntimeError("无法读取子线程状态") from error
-        if thread.id != target or thread.parent_thread_id != parent:
-            raise ValueError("子线程不属于当前主线程")
-        return thread
 
     async def get(self, root_session_id: str, target: str) -> AgentSnapshot:
         """显示最近的内核结果，活动线程另读取命令和回复。"""
@@ -151,15 +154,15 @@ class NativeAgents:
             CommandExecutionThreadItem,
         )
 
-        thread = await self._read(root_session_id, target)
+        turns = await self._read(root_session_id, target, detail=True)
         recent = []
-        for turn in thread.turns[-2:]:
+        for turn in turns:
             for item in turn.items:
                 if isinstance(item.root, AgentMessageThreadItem):
                     recent.append(item.root.text)
                 elif isinstance(item.root, CommandExecutionThreadItem):
                     recent.append(f"$ {item.root.command}")
-        return replace(snapshot, activity=tuple(recent[-2:]) or snapshot.activity, turn_count=len(thread.turns))
+        return replace(snapshot, activity=tuple(recent[-2:]) or snapshot.activity)
 
     async def interrupt(self, root_session_id: str, target: str) -> None:
         """只中断当前连接核实过的活动子轮次，终态以随后的内核事件为准。"""
@@ -168,13 +171,13 @@ class NativeAgents:
         active = self.sessions.active_threads.get(root_session_id)
         if active is None:
             raise ValueError("没有可中断的轮次")
-        thread = await self._read(root_session_id, target)
-        if not thread.turns or thread.turns[-1].status.value != "inProgress":
+        turns = await self._read(root_session_id, target)
+        if not turns or turns[-1].status.value != "inProgress":
             raise ValueError("该子线程当前未执行任务")
         if self.sessions.active_threads.get(root_session_id) is not active:
             raise ValueError("当前轮次已切换")
         try:
-            await active[1].turn_interrupt(target, thread.turns[-1].id)
+            await active[1].turn_interrupt(target, turns[-1].id)
         except (AgentRuntimeError, OSError, TimeoutError) as error:
             raise RuntimeError("内核未确认中断请求") from error
 
