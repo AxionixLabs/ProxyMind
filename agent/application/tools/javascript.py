@@ -29,6 +29,7 @@ from agent.ports.javascript import (
     JavaScriptExecutionError,
     JavaScriptExecutionPort,
     JavaScriptExecutionRequest,
+    JavaScriptFailureKind,
     JavaScriptResetDisposition,
     NestedToolOutput,
 )
@@ -563,9 +564,14 @@ def _javascript_failure_result(
 ) -> dict[str, typing.Any]:
     """把 Sidecar 失败投影为既有本地工具失败信封。"""
     detail = error.detail.strip() or type(error).__name__
+    text = f"native coding failed: {reason}"
+    # 进程退出和协议故障可能包含宿主诊断或 stderr，只向模型返回单元自身的错误。
+    if error.kind in {JavaScriptFailureKind.RUNTIME_ERROR, JavaScriptFailureKind.EXECUTION_TIMEOUT}:
+        summary = _clip_javascript_output(detail.partition("\n")[0], max_chars=1024)
+        text += " · " + "".join(char if char.isprintable() else " " for char in summary)
     return {
         "ok": False,
-        "text": f"native coding failed: {reason}",
+        "text": text,
         "attachments": [],
         "data": {
             "reason": reason,

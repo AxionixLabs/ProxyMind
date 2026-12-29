@@ -26,6 +26,7 @@ from agent.application.approvals.models import ApprovalOutcome
 from agent.application.tools.processes import process_tools
 from agent.application.tools.javascript import (
     _authorize_nested_tool,
+    _javascript_failure_result,
     _js_repl_arguments,
     _nested_canonical_arguments,
     javascript_tools,
@@ -54,6 +55,7 @@ from agent.ports.javascript import (
     JavaScriptExecution,
     JavaScriptExecutionError,
     JavaScriptExecutionRequest,
+    JavaScriptFailureKind,
     JavaScriptResetDisposition,
     NestedToolDispatch,
 )
@@ -78,6 +80,19 @@ from agent.domain.policies import (
 from agent.stores.approvals.facts import InMemoryApprovalFactStore
 from agent.stores.approvals.grants import InMemorySessionGrantStore
 from tests.fixtures import public_identifiers as published
+
+
+def test_javascript_failure_limits_model_diagnostics() -> None:
+    failure = _javascript_failure_result(
+        "js_repl_execution_failed",
+        JavaScriptExecutionError(JavaScriptFailureKind.RUNTIME_ERROR, "bad\x1b[2J" + "x" * 2000 + "\nprivate-stack"),
+    )
+    assert "bad" in failure["text"] and "truncated" in failure["text"]
+    assert len(failure["text"]) < 1150
+    assert "\x1b" not in failure["text"] and "private-stack" not in failure["text"]
+    for kind in (JavaScriptFailureKind.UNAVAILABLE, JavaScriptFailureKind.PROTOCOL_ERROR):
+        internal = _javascript_failure_result("js_repl_execution_failed", JavaScriptExecutionError(kind, "private-stderr"))
+        assert "private-stderr" not in internal["text"]
 
 
 def test_nested_process_tool_defaults_match_public_contract() -> None:

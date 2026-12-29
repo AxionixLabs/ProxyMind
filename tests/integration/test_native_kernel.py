@@ -864,7 +864,7 @@ requires_desktop_cli = pytest.mark.skipif(
 
 
 @requires_desktop_cli
-@pytest.mark.parametrize("scenario", ["chat", "javascript", "collaboration", "mcp"])
+@pytest.mark.parametrize("scenario", ["chat", "javascript", "javascript-error", "collaboration", "mcp"])
 def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, scenario):
     import tomlkit
 
@@ -882,7 +882,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
     catalogs = []
     outputs = []
     peer_events = []
-    javascript = scenario == "javascript"
+    javascript = scenario in {"javascript", "javascript-error"}
     collaboration = scenario == "collaboration"
     external = scenario == "mcp"
     fixture = FixtureSpec(tmp_path, "sample", repository=repository_root)
@@ -945,6 +945,8 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
                     'try { await host.tool("shell_command", {command: "echo denied > forbidden.txt"}); }'
                     'catch { console.log("write-blocked"); }'
                 )
+                if scenario == "javascript-error":
+                    code = 'throw new Error("cell-expected-error")'
                 response = {"role": "assistant", "tool_calls": [{
                     "index": 0, "id": "call_js", "type": "function",
                     "function": {"name": "js_repl", "arguments": json.dumps({"code": code})},
@@ -1012,7 +1014,10 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         assert {"apply_patch", "update_plan"} <= names
         assert "request_permissions" not in names
         assert names.intersection({"js_repl", "js_repl_reset"}) == ({"js_repl", "js_repl_reset"} if javascript else set())
-    if javascript:
+    if scenario == "javascript-error":
+        assert len(outputs) == 1 and "cell-expected-error" in outputs[0], outputs
+        assert b"cell-expected-error" in result.stdout
+    elif javascript:
         assert len(outputs) == 1 and "56088" in outputs[0] and "nested-ok" in outputs[0], outputs
         assert "write-blocked" in outputs[0]
         assert not (tmp_path / "forbidden.txt").exists()
