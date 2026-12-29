@@ -217,8 +217,13 @@ def tui_approval_content_lines(
         )],
         max_width=content_width,
     )
+    if max_height is not None and len(footer_lines) > 1 and not pending_count:
+        footer_lines = _compact_footer(confirm_label, cancel_label, content_width)
 
     return _fit_approval_sections(
+        approval=approval,
+        decisions=decisions,
+        selected_index=selected_index,
         question_lines=question_lines,
         detail_groups=detail_groups,
         command_lines=command_lines,
@@ -227,6 +232,18 @@ def tui_approval_content_lines(
         max_width=content_width,
         max_height=max_height,
     )
+
+
+def _compact_footer(confirm: str, cancel: str, width: int) -> list[list[tuple[str, str]]]:
+    """只显示能够完整放下的快捷键提示，保留用户实际配置的按键。"""
+    actions = [(key, action) for key, action in ((confirm, "confirm"), (cancel, "cancel")) if key]
+    for hint in (
+        " · ".join(f"{key} {action}" for key, action in actions),
+        " · ".join(key for key, _ in actions),
+    ):
+        if hint and get_cwidth(hint) <= width:
+            return [[("class:approval-footer", hint)]]
+    return []
 
 
 def _approval_environment(approval: ApprovalPresentation) -> str:
@@ -403,6 +420,8 @@ def _network_target_lines(
     max_width: int,
 ) -> list[list[tuple[str, str]]]:
     """生成网络审批卡片中的协议和目标主机行。"""
+    if get_cwidth("Network target: " + target) > max_width:
+        return _wrap_fragment_line([("class:approval-network-host", target)], max_width=max_width)
     return _wrap_prefixed_line(
         ("class:approval-network", "Network target: "),
         [("class:approval-network-host", target)],
@@ -532,15 +551,23 @@ def _mcp_approval_content_lines(
 
     # 高度不足时先收起选项说明；目标问句和可选决定优先于参数摘要。
     height = max(1, max_height)
-    options = [
-        _collapse_wrapped_group(group, max_width=max_width)
-        for group in _mcp_option_groups(
+    options = _compact_options(
+        decisions, _mcp_option_groups(
             decisions, selected_index=selected_index, max_width=max_width, descriptions=False,
-        )
-    ]
+        ), max_width=max_width,
+    )
     if height <= len(options):
-        start = min(max(0, selected_index - height + 1), max(0, len(options) - height))
-        return options[start:start + height]
+        return _visible_options(options, selected_index, height)
+    if len(footer) > 1:
+        footer = _compact_footer(confirm, cancel, max_width)
+    if len(prompt) + len(options) + bool(params) > height:
+        prompt = _wrap_fragment_line(
+            [("class:approval-mcp-prompt", f"{approval.server} · {approval.tool_name}")], max_width=max_width,
+        )
+        header = []
+        if len(prompt) + len(options) > height:
+            target = _truncate_text_lines(prompt, budget=min(2, height - 1), max_width=max_width)
+            return [*target, *_visible_options(options, selected_index, height - len(target))]
     footer = footer if len(footer) + len(options) + len(prompt) + 1 <= height else []
     budget = height - len(options) - len(footer)
     header = header if len(header) + len(prompt) <= budget else []
@@ -890,6 +917,9 @@ def _command_parts(command: str) -> list[tuple[str, str]]:
 
 def _fit_approval_sections(
     *,
+    approval: ApprovalPresentation,
+    decisions: list[ApprovalDecisionValue],
+    selected_index: int,
     question_lines: list[list[tuple[str, str]]],
     detail_groups: list[list[list[tuple[str, str]]]],
     command_lines: list[list[tuple[str, str]]],
@@ -915,11 +945,36 @@ def _fit_approval_sections(
 
     options = [line for group in option_groups for line in group]
 
-    if len(options) + 2 > height:
-        options = [
-            _collapse_wrapped_group(group, max_width=max_width)
-            for group in option_groups
-        ]
+    if max_width < 40 and not approval.context.agent_id:
+        question = {
+            "command": "Run command?",
+            "apply_patch": "Apply edits?",
+            "write_stdin": "Send input?",
+            "request_permissions": "Grant access?",
+            "network_access": "Network access?",
+        }.get(approval.context.kind)
+        if question and get_cwidth(question) <= max_width:
+            question_lines = [[("class:approval-question", question)]]
+
+    # 网络目标需要折行时，先释放分隔空白，再滚动选项，保证域名和端口可核对。
+    target_rows = min(3, len(command_lines)) if approval.context.kind == "network_access" else 1
+    minimum_text_rows = 1 + target_rows
+    if len(options) + minimum_text_rows > height or (max_width < 32 and len(options) > len(option_groups)):
+        options = _compact_options(decisions, option_groups, max_width=max_width)
+        if isinstance(approval, RequestPermissionsApprovalPresentation):
+            # 权限范围在窄屏上也属于操作目标，不能随可选的说明一起收起。
+            detail_groups = detail_groups[:-1]
+            rule = approval.summary
+            if len(options) + 2 > height and get_cwidth(f"Grant {rule}?") <= max_width:
+                rule = f"Grant {rule}?"
+            command_lines = _wrap_fragment_line(
+                [("class:approval-permission-rule", rule)], max_width=max_width,
+            )
+        if len(options) + minimum_text_rows > height:
+            target = _truncate_text_lines(
+                command_lines or question_lines, budget=min(max(2, target_rows), height - 1), max_width=max_width,
+            )
+            return [*target, *_visible_options(options, selected_index, height - len(target))]
 
     compact_details = [
         line
@@ -953,7 +1008,6 @@ def _fit_approval_sections(
                 has_footer=bool(footer),
                 gaps=gaps,
             )
-            minimum_text_rows = 2
             minimum = (
                 minimum_text_rows
                 + detail_min
@@ -1004,7 +1058,7 @@ def _fit_approval_sections(
         detail_budget = min(
             len(compact_details),
             4,
-            max(0, text_budget - 2),
+            max(0, text_budget - minimum_text_rows),
         )
         details = _truncate_text_lines(
             compact_details,
@@ -1016,7 +1070,7 @@ def _fit_approval_sections(
 
     question_budget = min(
         len(question_lines),
-        max(1, min(3, question_command_budget - 1)),
+        max(1, min(3, question_command_budget - target_rows)),
     )
 
     command_budget = max(1, question_command_budget - question_budget)
@@ -1184,21 +1238,49 @@ def _truncate_text_lines(
     return kept
 
 
-def _collapse_wrapped_group(
-    group: list[list[tuple[str, str]]],
+def _visible_options(
+    options: list[list[tuple[str, str]]],
+    selected_index: int,
+    height: int,
+) -> list[list[tuple[str, str]]]:
+    """极短窗口按实际选中项滚动，保留原有编号和按键映射。"""
+    start = min(max(0, selected_index - height + 1), max(0, len(options) - height))
+    return options[start:start + height]
+
+
+def _compact_options(
+    decisions: list[ApprovalDecisionValue],
+    groups: list[list[list[tuple[str, str]]]],
     *,
     max_width: int,
-) -> list[tuple[str, str]]:
-    """把多行选项压缩成仍可操作的单行。"""
-    if len(group) <= 1:
-        return group[0] if group else []
-
-    return _line_with_suffix(
-        group[0],
-        suffix=" …",
-        suffix_style=group[0][-1][0] if group[0] else "",
-        max_width=max_width,
-    )
+) -> list[list[tuple[str, str]]]:
+    """压缩长选项时优先显示有效期与授权类型，避免多个决定只剩相同前缀。"""
+    labels = {
+        "accept": ("Allow once", "Once"),
+        "acceptForSession": ("Allow for this session", "Session"),
+        "acceptAndRemember": ("Always allow", "Always"),
+        "acceptWithExecpolicyAmendment": ("Always allow prefix", "Save prefix", "Always"),
+        "applyNetworkPolicyAmendment": ("Always allow host", "Always"),
+        "denyWithNetworkPolicyAmendment": ("Always block host", "Block host", "Block"),
+        "grantForTurn": ("Allow for this turn", "This turn", "Turn"),
+        "grantForTurnWithStrictAutoReview": ("Turn with strict review", "Strict turn", "Strict"),
+        "grantForSession": ("Allow for this session", "Session"),
+        "decline": ("Deny",),
+        "cancel": ("Cancel",),
+    }
+    options: list[list[tuple[str, str]]] = []
+    for index, (decision, group) in enumerate(zip(decisions, groups, strict=True), start=1):
+        style, prefix = group[0][0]
+        if max_width < 12:
+            prefix = f"{prefix[0]}{index} "
+        if len(group) == 1:
+            options.append([(style, prefix), *group[0][1:]])
+            continue
+        choices = labels[decision]
+        room = max_width - get_cwidth(prefix)
+        label = next((choice for choice in choices if get_cwidth(choice) <= room), choices[-1])
+        options.append(_clip_fragment_line([(style, prefix), (group[0][1][0], label)], max_width=max_width))
+    return options
 
 
 def _wrap_prefixed_line(

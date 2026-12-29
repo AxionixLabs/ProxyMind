@@ -106,15 +106,18 @@ def _permission_confirmation_menu(
 
     return MenuRequest(
         title="Enable full access?",
+        compact_title="Full access?",
         view_id=f"permissions:confirm:{settings.preset}",
         body=_permission_detail() + ("",),
         body_warning=_permission_warning(),
+        compact_body="No prompts. Files + network.",
         help_text="",
         footer_hint=STANDARD_MENU_FOOTER_HINT,
         options=(
             MenuOption(
                 value=settings,
                 label="Yes, continue anyway",
+                compact_label="Enable",
                 detail="Apply full access for this session",
             ),
             MenuOption(
@@ -185,6 +188,7 @@ async def choose_permissions_mode(
         return MenuOption(
             value=menu_value,
             label=option_label,
+            compact_label={"ask-for-approval": "Ask me", "approve-for-me": "Auto review"}.get(menu_value, ""),
             detail=option_detail,
             on_select=(
                 open_confirmation if requires_confirmation else None
@@ -207,6 +211,7 @@ async def choose_permissions_mode(
 
     selected = await runtime.select_menu(MenuRequest(
         title="Update Model Permissions",
+        compact_title="Permissions",
         view_id="permissions:root",
         status="Choose how model actions are approved.",
         help_text="",

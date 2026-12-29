@@ -160,11 +160,28 @@ async def test_form_edits_validates_and_reviews_defaults_before_submit():
     assert response.action == "accept"
     assert dict(response.content) == {"name": "Tester", "count": 3, "ok": False}
     menus = [call.args[0] for call in select.await_args_list]
-    assert menus[1].status == "Complete the required fields before submitting."
+    assert menus[1].status == "Required"
     assert "Maximum: 5" in menus[4].body
-    assert menus[5].status
+    assert menus[5].status == "Enter 1–5"
+    assert menus[5].initial_query == "99"
+    assert menus[-1].selected == 1
     assert menus[-1].options[0].detail == "Tester"
     assert menus[-1].options[1].detail == "3"
+
+
+@pytest.mark.anyio
+async def test_form_returns_to_the_edited_or_missing_field():
+    request = form((
+        ElicitationField("first", "Optional", "", "string", False),
+        ElicitationField("second", "Target", "", "string", True),
+    ))
+    select = AsyncMock(side_effect=["accept", "field:1", None, "field:1", "OK", "accept"])
+    response = await present_elicitation(request, select)
+    menus = [call.args[0] for call in select.await_args_list]
+    assert menus[1].status and menus[1].selected == 1
+    assert menus[3].selected == menus[5].selected == 1
+    assert not menus[5].status
+    assert response.content == (("second", "OK"),)
 
 
 @pytest.mark.anyio
@@ -210,7 +227,7 @@ async def test_url_shows_source_and_destination_before_returning_consent():
     assert (await present_elicitation(request, select)).action == "accept"
     menu = select.await_args.args[0]
     assert "fixture" in menu.body[0] and "worker" in menu.body[0]
-    assert "Destination: example.org" in menu.body
+    assert menu.status == "example.org"
     assert request.url in menu.body
 
 

@@ -50,17 +50,14 @@ async def choose_skill(
     all_skills = _sorted_skills(catalog)
     runtime.input_model.set_skills(SkillSelection.parse(config_session.load().get("skills")).selected(all_skills))
 
-    selected_action = await runtime.select_menu(_root_request())
+    selected_action = await runtime.select_menu(_root_request(
+        lambda: _manage_skills(runtime, config_session, all_skills),
+    ))
     if selected_action == _LIST_ACTION:
         runtime.open_skill_search()
-        return None
-
-    if selected_action == _MANAGE_ACTION:
-        await _manage_skills(runtime, config_session, all_skills)
-    return None
 
 
-def _root_request() -> MenuRequest:
+def _root_request(manage: typing.Callable[[], None]) -> MenuRequest:
     """构造 `/skills` 一级动作菜单。"""
     return MenuRequest(
         title="Skills",
@@ -77,13 +74,16 @@ def _root_request() -> MenuRequest:
             MenuOption(
                 value=_MANAGE_ACTION,
                 label="Enable/Disable Skills",
+                compact_label="Manage",
                 detail="Enable or disable skills.",
+                on_select=manage,
+                dismiss_on_select=False,
             ),
         ),
     )
 
 
-async def _manage_skills(
+def _manage_skills(
     runtime: SkillRuntimePort,
     config_session: ConfigSession,
     all_skills: tuple[SkillSpec, ...]
@@ -112,7 +112,7 @@ async def _manage_skills(
         runtime.input_model.set_skills(SkillSelection.parse(saved.get("skills")).selected(all_skills))
         runtime.update_menu(_manage_request(all_skills, enabled_state, toggle))
 
-    await runtime.select_menu(
+    runtime.update_menu(
         _manage_request(all_skills, enabled_state, toggle)
     )
 
@@ -125,6 +125,7 @@ def _manage_request(
     """根据最新启用状态生成管理菜单请求。"""
     return MenuRequest(
         title="Enable/Disable Skills",
+        compact_title="Manage skills",
         view_id="skills:manage",
         help_text=(
             "Turn skills on or off. Your changes are saved automatically."

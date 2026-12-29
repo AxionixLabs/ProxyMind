@@ -101,7 +101,7 @@ async def test_question_panel_keeps_distinct_labels_and_marker_in_view(width: in
     menu.push(MenuRequest(
         title="Question 1/3 (3 unanswered)",
         body=("题干" * 80,), body_wrap=True, options=options,
-        page=MenuPage("Question 1/3", "tab note | enter | ←/→ | esc"),
+        compact_title="Question 1/3", page=MenuPage("tab note | enter | ←/→ | esc"),
         footer_hint="tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to cancel",
     ))
     state = menu.state
@@ -133,7 +133,7 @@ async def test_question_window_scroll_does_not_shrink_on_last_wrapped_option() -
     )
     menu.push(MenuRequest(
         title="Question 1/3 (3 unanswered)", body=("这次先检查搜索面板的哪部分体验？",),
-        body_wrap=True, page=MenuPage("Question 1/3", "enter | esc"),
+        body_wrap=True, compact_title="Question 1/3", page=MenuPage("enter | esc"),
         options=(
             MenuOption("files", "文件搜索", "核对路径匹配和结果排序"),
             MenuOption("narrow", "窄屏布局", "检查中文截断、光标位置和快捷键提示"),
@@ -162,7 +162,7 @@ async def test_question_notes_preserve_title_choice_and_visible_cursor_after_res
     )
     note = "第一行\n" + "备注" * 100 + "\n最后一行"
     menu.push(MenuRequest(
-        title="Question 1/3 (3 unanswered)", page=MenuPage("Question 1/3", "enter save"),
+        title="Question 1/3 (3 unanswered)", compact_title="Question 1/3", page=MenuPage("enter save"),
         body=("请选择版本", "› 发布" + "候选" * 50 + "乙"), body_wrap=True,
         text_input_mode=MenuTextInputMode.MULTILINE, text_input_max_rows=4,
         search_prompt_prefix="› ", initial_query=note,

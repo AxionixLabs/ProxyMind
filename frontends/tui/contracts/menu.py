@@ -128,6 +128,7 @@ class MenuOption(object):
     category: str = ""
     category_style: str = ""
     edit_on_select: bool = False
+    compact_label: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +153,6 @@ class MenuAction(object):
 class MenuPage:
     """描述逐题菜单的紧凑文案和原地翻页动作。回调只在当前视图内同步执行，末页不设 advance。"""
 
-    compact_title: str
     compact_footer_hint: str
     edit: typing.Callable[[int], "MenuRequest"] | None = None
     move: typing.Callable[[int, int], "MenuRequest"] | None = None
@@ -213,6 +213,8 @@ class MenuRequest(object):
     name_column_width: int | None = None
     title_accent_suffix: str = ""
     body_warning: str = ""
+    compact_title: str = ""
+    compact_body: str = ""
     on_space: typing.Callable[[], None] | None = None
     on_t: typing.Callable[[], None] | None = None
     on_ctrl_c: typing.Callable[[], bool] | None = None

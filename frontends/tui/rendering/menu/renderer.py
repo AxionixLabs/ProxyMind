@@ -13,7 +13,8 @@ from ..fragments import (
     clip_text,
     join_formatted_lines,
     split_formatted_lines,
-    wrap_formatted_lines
+    wrap_formatted_lines,
+    wrap_text_words,
 )
 
 
@@ -94,20 +95,17 @@ def body_fragments(request: MenuRequest, *, width: int) -> StyleAndTextTuples:
         line = "".join(text for _style, text in line_fragments)
         if request.body_warning and line and not warning_used:
             body_style = "class:tui-menu.body"
-            rows = wrap_formatted_lines(
-                [
-                    (body_style, line),
-                    ("class:tui-menu.warning", f" {request.body_warning}"),
-                ],
-                width=max(1, body_width),
-            )
-            for row in rows:
-                out.extend([(body_style, body_indent), *row, ("", "\n")])
+            for style, paragraph in ((body_style, line), ("class:tui-menu.warning", request.body_warning)):
+                for row in wrap_text_words(paragraph, width=body_width):
+                    out.extend([(style, row), ("", "\n")])
             warning_used = True
             continue
 
         if request.body_wrap:
-            rows = wrap_formatted_lines(list(line_fragments), width=max(1, body_width)) or [[]]
+            if not request.body_fragments and request.compact_body and not request.body_preserve_spacing:
+                rows = [[(line_fragments[0][0], row)] for row in wrap_text_words(line, width=body_width)]
+            else:
+                rows = wrap_formatted_lines(list(line_fragments), width=body_width) or [[]]
             max_lines = (
                 request.body_line_limits[index]
                 if index < len(request.body_line_limits)

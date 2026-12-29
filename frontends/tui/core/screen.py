@@ -475,7 +475,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             invalidate=self.invalidate,
             focus_card=lambda: self._activate_bottom_surface("approval"),
             focus_input=lambda: self._deactivate_bottom_surface("approval"),
-            get_width=lambda: self.terminal_width,
+            get_width=self._panel_width,
             get_max_height=self._active_view_available_height,
             terminal_capabilities=terminal_capabilities,
             open_static_pager=self._open_approval_pager,
@@ -494,7 +494,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             invalidate=self.invalidate,
             focus_menu=lambda: self._activate_bottom_surface("menu"),
             focus_input=lambda: self._deactivate_bottom_surface("menu"),
-            get_width=lambda: self.terminal_width,
+            get_width=self._panel_width,
             get_render_height=lambda: self._menu_content_height(),
             view_stack=self.bottom_pane.view_stack,
             keymap=keymap.list,
@@ -3374,10 +3374,17 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         """返回 skill 补全使用的底部提示文本。"""
         if not self._completion_hint_visible():
             return PromptFormattedText()
+        mention = bool(self._mention_query())
+        state = self.input.buffer.complete_state
+        position = ""
+        if mention and state and len(state.completions) > 1 and self._mention_list_dimension().preferred == 1:
+            position = f"{(state.complete_index or 0) + 1}/{len(state.completions)}"
         return PromptFormattedText(completion_hint_fragments(
             left_padding=TOKEN_MENU_LEFT_PADDING,
             width=self.terminal_width,
-            mention=bool(self._mention_query()),
+            mention=mention,
+            selectable=state is not None,
+            position=position,
         ))
 
     def _completion_fallback_fragments(self) -> PromptFormattedText:
@@ -3789,6 +3796,11 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         """返回当前帧临时交互表面的统一高度结果。"""
         return self._bottom_pane_layout().active_view
 
+    def _panel_width(self) -> int:
+        """菜单和审批按本帧的物理列数裁剪，避免正文最小宽度遮住确认项。"""
+        size = self._frame_output_size if self._frame_geometry is not None else None
+        return max(1, size.columns if size is not None else self._output_size()[0])
+
     def _measure_active_view_layout(
         self,
         *,
@@ -3800,12 +3812,12 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             card_text = fragments_text(self.approval.fragments())
             footer_text = fragments_text(self.approval.footer_fragments())
             natural_card_height = (
-                display_line_count(card_text, width=self.terminal_width)
+                display_line_count(card_text, width=self._panel_width())
                 if card_text
                 else 0
             )
             natural_footer_height = (
-                display_line_count(footer_text, width=self.terminal_width)
+                display_line_count(footer_text, width=self._panel_width())
                 if footer_text
                 else 0
             )
@@ -3818,12 +3830,12 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         if surface == "menu":
             active_view = self.bottom_pane.active_view
             natural_footer_height = (
-                active_view.footer_height(self.terminal_width)
+                active_view.footer_height(self._panel_width())
                 if active_view is not None
                 else 0
             )
             natural_content_height = (
-                active_view.desired_height(self.terminal_width)
+                active_view.desired_height(self._panel_width())
                 if active_view is not None
                 else 0
             )

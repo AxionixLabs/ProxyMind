@@ -5,6 +5,7 @@ import asyncio
 import enum
 import typing
 from collections.abc import Coroutine
+from dataclasses import replace
 
 from frontends.tui.contracts.menu import (
     CLOSE_MENU_FOOTER_HINT,
@@ -103,8 +104,8 @@ class ReviewMenuRuntimePort(typing.Protocol):
         """返回当前栈顶菜单的稳定身份。"""
         ...
 
-    def menu_session_is_active(self, session_id: int) -> bool:
-        """返回菜单会话是否仍可接收异步结果。"""
+    def update_menu(self, request: MenuRequest) -> None:
+        """原地刷新当前目录选择器，保留加载期间的搜索输入。"""
         ...
 
 
@@ -130,7 +131,6 @@ class ReviewMenuController:
         self._runtime = runtime
         self._catalog = catalog
         self._workspace = workspace
-        self._catalog_generation = 0
 
     async def choose(self, *, instructions: str = "") -> ReviewMenuResult:
         """按行内指令或预设菜单返回一个类型化 Review 目标。"""
@@ -144,6 +144,7 @@ class ReviewMenuController:
         """返回与 Codex 排列和文案一致的 Review 预设菜单。"""
         return MenuRequest(
             title="Select a review preset",
+            compact_title="Review",
             view_id=REVIEW_PRESET_VIEW_ID,
             footer_hint=STANDARD_MENU_FOOTER_HINT,
             footer_tone=MenuFooterTone.SECONDARY,
@@ -154,6 +155,7 @@ class ReviewMenuController:
                     _ReviewNavigation.BASE_BRANCH,
                     "Review against a base branch",
                     "(PR Style)",
+                    compact_label="Base branch",
                     on_select=lambda: self._start_catalog_load("branch"),
                     dismiss_on_select=False,
                     dismiss_parent_on_child_accept=True,
@@ -161,10 +163,12 @@ class ReviewMenuController:
                 MenuOption(
                     ReviewUncommittedTarget(),
                     "Review uncommitted changes",
+                    compact_label="Uncommitted",
                 ),
                 MenuOption(
                     _ReviewNavigation.COMMIT,
                     "Review a commit",
+                    compact_label="Commit",
                     on_select=lambda: self._start_catalog_load("commit"),
                     dismiss_on_select=False,
                     dismiss_parent_on_child_accept=True,
@@ -172,6 +176,7 @@ class ReviewMenuController:
                 MenuOption(
                     _ReviewNavigation.CUSTOM,
                     "Custom review instructions",
+                    compact_label="Custom",
                     on_select=self._open_custom_prompt,
                     dismiss_on_select=False,
                     dismiss_parent_on_child_accept=True,
@@ -198,174 +203,68 @@ class ReviewMenuController:
         ))
 
     def _start_catalog_load(self, kind: typing.Literal["branch", "commit"]) -> None:
-        """启动一个只允许最新根菜单身份接收结果的目录查询。"""
-        identity = self._runtime.active_menu_view_identity()
-        if identity is None or identity.view_id != REVIEW_PRESET_VIEW_ID:
-            return None
-        session_id = identity.session_id
-        if session_id is None:
-            return None
-        self._catalog_generation += 1
-        catalog_generation = self._catalog_generation
-        operation = (
-            self._load_branches(
-                session_id,
-                identity.generation,
-                catalog_generation,
-            )
-            if kind == "branch"
-            else self._load_commits(
-                session_id,
-                identity.generation,
-                catalog_generation,
-            )
+        """同步接管后续搜索按键，后台只负责填充该选择器的候选。"""
+        branch = kind == "branch"
+        picker = MenuRequest(
+            title="Select a base branch" if branch else "Select a commit to review",
+            compact_title="Base branch" if branch else "Commit",
+            view_id=REVIEW_BRANCH_VIEW_ID if branch else REVIEW_COMMIT_VIEW_ID,
+            searchable=True,
+            search_prompt_prefix="",
+            search_placeholder="Type to search branches" if branch else "Type to search commits",
+            search_empty_text="no matches",
+            empty_accept_action=MenuEmptyAcceptAction.IGNORE,
+            footer_hint=STANDARD_MENU_FOOTER_HINT,
+            footer_tone=MenuFooterTone.SECONDARY,
+            row_display=MenuRowDisplay.WRAPPED,
+            column_width_mode=MenuColumnWidthMode.AUTO_VISIBLE,
         )
+        self._runtime.push_menu(replace(picker, status="Loading…", search_empty_text=""))
+        identity = self._runtime.active_menu_view_identity()
+        if identity is None or identity.view_id != picker.view_id:
+            return
         self._runtime.start_background_task(
-            operation,
+            self._load_catalog(identity, picker),
             name=f"review {kind} catalog",
         )
 
-    async def _load_branches(
-        self,
-        session_id: int,
-        view_generation: int,
-        catalog_generation: int,
-    ) -> None:
-        """查询本地分支并在身份仍匹配时压入搜索选择器。"""
+    async def _load_catalog(self, identity: ViewIdentity, picker: MenuRequest) -> None:
+        """只更新发起查询的视图，关闭或重新打开后的迟到结果失效。"""
         try:
-            catalog = await self._catalog.branch_catalog(self._workspace)
-        except Exception as error:
-            self._push_catalog_failure(
-                error,
-                session_id=session_id,
-                view_generation=view_generation,
-                catalog_generation=catalog_generation,
-            )
-            return None
-        if not self._catalog_result_is_current(
-            session_id,
-            view_generation,
-            catalog_generation,
-        ):
-            return None
-        current = catalog.current_branch or "(detached HEAD)"
-        self._runtime.push_menu(MenuRequest(
-            title="Select a base branch",
-            view_id=REVIEW_BRANCH_VIEW_ID,
-            searchable=True,
-            search_prompt_prefix="",
-            search_placeholder="Type to search branches",
-            search_empty_text="no matches",
-            empty_accept_action=MenuEmptyAcceptAction.IGNORE,
-            footer_hint=STANDARD_MENU_FOOTER_HINT,
-            footer_tone=MenuFooterTone.SECONDARY,
-            row_display=MenuRowDisplay.WRAPPED,
-            column_width_mode=MenuColumnWidthMode.AUTO_VISIBLE,
-            options=tuple(
-                MenuOption(
-                    ReviewBaseBranchTarget(branch=branch),
-                    f"{current} -> {branch}",
-                    search_value=branch,
+            if identity.view_id == REVIEW_BRANCH_VIEW_ID:
+                catalog = await self._catalog.branch_catalog(self._workspace)
+                current = catalog.current_branch or "(detached HEAD)"
+                options = tuple(
+                    MenuOption(
+                        ReviewBaseBranchTarget(branch=branch),
+                        f"{current} -> {branch}",
+                        compact_label=branch,
+                        search_value=branch,
+                    )
+                    for branch in catalog.branches
                 )
-                for branch in catalog.branches
-            ),
-        ))
-
-    async def _load_commits(
-        self,
-        session_id: int,
-        view_generation: int,
-        catalog_generation: int,
-    ) -> None:
-        """查询最近提交并在身份仍匹配时压入搜索选择器。"""
-        try:
-            commits = await self._catalog.recent_commits(
-                self._workspace,
-                limit=100,
-            )
-        except Exception as error:
-            self._push_catalog_failure(
-                error,
-                session_id=session_id,
-                view_generation=view_generation,
-                catalog_generation=catalog_generation,
-            )
-            return None
-        if not self._catalog_result_is_current(
-            session_id,
-            view_generation,
-            catalog_generation,
-        ):
-            return None
-        self._runtime.push_menu(MenuRequest(
-            title="Select a commit to review",
-            view_id=REVIEW_COMMIT_VIEW_ID,
-            searchable=True,
-            search_prompt_prefix="",
-            search_placeholder="Type to search commits",
-            search_empty_text="no matches",
-            empty_accept_action=MenuEmptyAcceptAction.IGNORE,
-            footer_hint=STANDARD_MENU_FOOTER_HINT,
-            footer_tone=MenuFooterTone.SECONDARY,
-            row_display=MenuRowDisplay.WRAPPED,
-            column_width_mode=MenuColumnWidthMode.AUTO_VISIBLE,
-            options=tuple(
-                MenuOption(
-                    ReviewCommitTarget(
-                        sha=commit.sha,
-                        title=commit.subject,
-                    ),
-                    commit.subject,
-                    search_value=f"{commit.subject} {commit.sha}",
+            else:
+                commits = await self._catalog.recent_commits(self._workspace, limit=100)
+                options = tuple(
+                    MenuOption(
+                        ReviewCommitTarget(sha=commit.sha, title=commit.subject),
+                        commit.subject,
+                        search_value=f"{commit.subject} {commit.sha}",
+                    )
+                    for commit in commits
                 )
-                for commit in commits
-            ),
-        ))
-
-    def _push_catalog_failure(
-        self,
-        error: Exception,
-        *,
-        session_id: int,
-        view_generation: int,
-        catalog_generation: int,
-    ) -> None:
-        """在目录查询仍归属当前根菜单时压入可返回的失败子视图。"""
-        if not self._catalog_result_is_current(
-            session_id,
-            view_generation,
-            catalog_generation,
-        ):
-            return None
-        message = str(error).strip() or "Review targets are unavailable."
-        self._runtime.push_menu(MenuRequest(
-            title="Unable to load review targets",
-            view_id=REVIEW_FAILURE_VIEW_ID,
-            body=(message,),
-            empty_accept_action=MenuEmptyAcceptAction.CANCEL,
-            footer_hint=CLOSE_MENU_FOOTER_HINT,
-            footer_tone=MenuFooterTone.SECONDARY,
-        ))
-
-    def _catalog_result_is_current(
-        self,
-        session_id: int,
-        view_generation: int,
-        catalog_generation: int,
-    ) -> bool:
-        """校验后台结果仍属于当前根菜单和最新目录操作。"""
-        if (
-            catalog_generation != self._catalog_generation
-            or not self._runtime.menu_session_is_active(session_id)
-        ):
-            return False
-        identity = self._runtime.active_menu_view_identity()
-        return bool(
-            identity is not None
-            and identity.view_id == REVIEW_PRESET_VIEW_ID
-            and identity.generation == view_generation
-            and identity.session_id == session_id
-        )
+            result = replace(picker, options=options)
+        except Exception as error:
+            result = MenuRequest(
+                title="Unable to load review targets",
+                view_id=REVIEW_FAILURE_VIEW_ID,
+                body=(str(error).strip() or "Review targets are unavailable.",),
+                empty_accept_action=MenuEmptyAcceptAction.CANCEL,
+                footer_hint=CLOSE_MENU_FOOTER_HINT,
+                footer_tone=MenuFooterTone.SECONDARY,
+            )
+        if self._runtime.active_menu_view_identity() == identity:
+            self._runtime.update_menu(result)
 
 
 def _is_review_target(value: ReviewMenuResult) -> bool:

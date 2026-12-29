@@ -19,6 +19,7 @@ from frontends.tui.features.permissions import (
     choose_permissions_mode,
     render_permissions_status,
 )
+from frontends.tui.rendering.fragments import fragments_text
 from agent.domain.policies import preset_permissions
 
 
@@ -149,6 +150,26 @@ async def test_full_access_opens_confirmation_child_and_applies_mode(
     runtime.screen.menu._choose_index(0)
     assert await task == preset_permissions("full-access")
     assert not runtime.screen.menu.active
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("width", "height"), [(40, 7), (32, 5), (20, 5), (14, 4)])
+async def test_full_access_confirmation_never_hides_the_active_choice(width, height) -> None:
+    runtime = TuiRuntime()
+    menu = runtime.screen.menu
+    menu.get_width = lambda: width
+    menu.get_render_height = lambda: height
+    request = permissions_feature._permission_confirmation_menu(runtime, preset_permissions("full-access"))
+    result = menu.push(request)
+    state = menu.state
+    assert state is not None
+    for index, action in ((1, "Enable" if width <= 20 else "Yes"), (2, "Cancel")):
+        lines = fragments_text(menu.surface_fragments_for_state(state)).splitlines()
+        assert len(lines) <= height
+        assert sum(line.startswith(f"› {index}. {action}") for line in lines) == 1
+        menu._move(1)
+    menu.cancel()
+    assert await result is None
 
 
 @pytest.mark.anyio

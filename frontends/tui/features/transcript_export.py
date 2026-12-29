@@ -87,18 +87,15 @@ async def export_conversation(
     path = requested_path.strip()
 
     if not path:
-        destination = await runtime.select_menu(_destination_menu())
+        destination = await runtime.select_menu(_destination_menu(
+            lambda: runtime.update_menu(_filename_prompt(host.conversation.sid)),
+        ))
         if destination == "clipboard":
             await _copy_export(host, exporter, cells)
             return None
-        if destination != "file":
+        if not isinstance(destination, Path):
             return None
-        selected_path = await runtime.select_menu(
-            _filename_prompt(host.conversation.sid)
-        )
-        if not isinstance(selected_path, str) or not selected_path.strip():
-            return None
-        path = selected_path.strip()
+        path = str(destination)
 
     await _write_export(host, exporter, cells, path)
 
@@ -110,10 +107,11 @@ def _runtime_cells(runtime: "TuiRuntime") -> tuple[TranscriptBlock, ...]:
     return (*snapshot.committed_cells, *live_cells)
 
 
-def _destination_menu() -> MenuRequest:
+def _destination_menu(save: typing.Callable[[], None]) -> MenuRequest:
     """返回与 Codex 文案和排列一致的导出目的地菜单。"""
     return MenuRequest(
         title="Export conversation",
+        compact_title="Export",
         body=("Save the complete conversation as Markdown",),
         view_id="conversation:export-destination",
         footer_hint=STANDARD_MENU_FOOTER_HINT,
@@ -127,6 +125,8 @@ def _destination_menu() -> MenuRequest:
                 value="file",
                 label="Save to file",
                 detail="Choose a Markdown filename",
+                on_select=save,
+                dismiss_on_select=False,
             ),
         ),
     )
@@ -140,6 +140,7 @@ def _filename_prompt(session_id: str | None) -> MenuRequest:
         title="Save conversation",
         view_id="conversation:export-filename",
         text_input_mode=MenuTextInputMode.SINGLE_LINE,
+        text_input_result_factory=Path,
         initial_query=filename,
         text_input_gutter="▌",
         search_placeholder="",

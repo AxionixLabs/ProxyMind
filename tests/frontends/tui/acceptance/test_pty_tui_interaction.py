@@ -1115,6 +1115,28 @@ def test_delete_confirmation_matches_native_tty_menu_layout_and_keys(
     assert details["delete_confirmed"] is True
 
 
+def test_delete_confirmation_preserves_visible_choice_on_resize(tmp_path: Path) -> None:
+    facts_path = tmp_path / "facts.json"
+    with _spawn_tui("delete_confirmation", facts_path) as pty:
+        pty.wait_for_screen_text("› 1. No, keep this session")
+        pty.resize(TerminalSize(rows=7, columns=20))
+        before = pty.wait_for_screen_text("› 1. Keep")
+        assert "Cannot undo" in before.visible_text
+        pty.write_user(b"\x1b[B")
+        after = pty.wait_for_screen_text("› 2. Delete")
+        for anchor in ("Delete?", "Cannot undo", "esc"):
+            assert next(i for i, line in enumerate(before.visible_lines) if anchor in line) == next(
+                i for i, line in enumerate(after.visible_lines) if anchor in line
+            )
+        pty.resize(TerminalSize(rows=18, columns=88))
+        pty.wait_for_screen_text("› 2. Yes, delete and exit")
+        pty.send_key(PtyKey.ESCAPE)
+        _wait_for_stage(facts_path, "delete_menu_consumed")
+        facts_path.with_suffix(".ack").write_text("observed", encoding="ascii")
+        assert pty.wait_for_exit(timeout=10) == 0
+    assert _details(_read_facts(facts_path))["delete_confirmed"] is False
+
+
 @pytest.mark.parametrize(
     ("scenario", "key"),
     (

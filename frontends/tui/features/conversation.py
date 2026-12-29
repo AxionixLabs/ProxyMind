@@ -133,6 +133,8 @@ async def confirm_archive_session(runtime: "MenuSelectionPort") -> bool:
     """显示当前会话归档确认菜单并返回用户是否确认。"""
     selected = await runtime.select_menu(MenuRequest(
         title="Archive this session?",
+        compact_title="Archive?",
+        compact_body="Exit on archive",
         status="Archive the current session and exit.",
         body=(
             f"Are you sure? This will archive the current session "
@@ -145,11 +147,13 @@ async def confirm_archive_session(runtime: "MenuSelectionPort") -> bool:
             MenuOption(
                 value=False,
                 label="No, don't archive",
+                compact_label="Keep",
                 detail="Return to the current session",
             ),
             MenuOption(
                 value=True,
                 label="Yes, archive and exit",
+                compact_label="Archive",
                 detail="Archive this session now",
             ),
         ),
@@ -167,6 +171,8 @@ async def confirm_delete_session(
     """显示当前会话删除确认菜单并返回用户是否确认。"""
     selected = await runtime.select_menu(MenuRequest(
         title="Delete this session?",
+        compact_title="Delete?",
+        compact_body="Cannot undo. Includes threads",
         body=("Cannot be undone. Subagent threads will also be deleted.",),
         body_wrap=True,
         view_id=f"conversation:delete-confirm:{cid}:{sid}",
@@ -176,11 +182,13 @@ async def confirm_delete_session(
             MenuOption(
                 value=False,
                 label="No, keep this session",
+                compact_label="Keep",
                 detail="Return to the current session",
             ),
             MenuOption(
                 value=True,
                 label="Yes, delete and exit",
+                compact_label="Delete",
                 detail="Permanently delete this session now",
             ),
         ),

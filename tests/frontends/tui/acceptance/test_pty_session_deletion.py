@@ -160,7 +160,7 @@ def test_native_delete_menu_cancel_confirm_and_scope(deletion_case, columns, row
                 lines = terminal.screen.snapshot().visible_lines
                 warning = "Cannot be undone. Subagent threads will also be deleted."
                 return any(
-                    first.strip() + second.strip() == warning
+                    f"{first.strip()} {second.strip()}" == warning
                     for first, second in zip(lines, lines[1:])
                 )
 

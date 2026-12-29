@@ -237,3 +237,41 @@ def test_native_mcp_approval_keys_preserve_draft(tmp_path, repository_root, widt
         _finish(term)
     assert len(replies) == 1 and f"user {decision} MCP tool call" in replies[0]
     assert not any(fact.event == "tool.started" for fact in read_facts(fixture.facts_path))
+
+
+def test_native_mcp_form_keeps_selection_and_error_visible_after_resize(tmp_path, repository_root):
+    ready, release, replies = threading.Event(), threading.Event(), []
+    fixture = FixtureSpec(tmp_path, "sample", "stdio", mode="elicitation", repository=repository_root)
+    servers = {"sample": {
+        "command": sys.executable, "args": list(fixture.arguments()), "cwd": str(repository_root),
+        "required": True, "enabled_tools": ["ping"], "default_tools_approval_mode": "approve",
+    }}
+    handler = _model("mcp__sample__ping", {"value": "普通说明 " * 80}, ready, release, replies)
+    with _native_terminal(
+        tmp_path, repository_root, handler, model="tty-check", route="chat_completions", mcp_servers=servers,
+    ) as term:
+        _start(term, ready, release)
+        _visible(term, "MCP · sample", "› 1. Color")
+        term.resize(TerminalSize(columns=32, rows=10))
+        term.write_user(b"\x1b[B" * 4)
+        _visible(term, "› 5. Submit")
+        term.send_key(PtyKey.ENTER)
+        _visible(term, "Required", "› 4. Name")
+        term.write_user(b"\x1b[A")
+        _visible(term, "› 3. Count")
+        term.send_key(PtyKey.ENTER)
+        _visible(term, "Count", "› 2")
+        term.send_key(PtyKey.BACKSPACE)
+        term.write_user_text("9")
+        term.send_key(PtyKey.ENTER)
+        _visible(term, "Count", "Enter 1–5", "› 9")
+        term.resize(TerminalSize(columns=20, rows=7))
+        _visible(term, "Count", "Enter 1–5", "› 9")
+        term.send_key(PtyKey.ESCAPE)
+        _visible(term, "› 3. Count")
+        term.write_user(b"\x1b[B" * 4)
+        _visible(term, "› 7. Cancel")
+        term.send_key(PtyKey.ENTER)
+        term.resize(TerminalSize(columns=88, rows=18))
+        _finish(term)
+    assert [fact.tool for fact in read_facts(fixture.facts_path) if fact.event == "elicitation.completed"] == ["cancel"]

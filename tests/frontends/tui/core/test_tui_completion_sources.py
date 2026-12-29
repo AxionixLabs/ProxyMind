@@ -352,6 +352,43 @@ def test_command_menu_word_boundary_and_item_limit_use_wrapped_height() -> None:
     assert "/c8" not in "".join(fragments_text(content.get_line(i)) for i in range(content.line_count))
 
 
+@pytest.mark.parametrize("width", [20, 32, 52, 88])
+def test_file_mentions_disambiguate_clipped_names_and_keep_match_highlights(width: int) -> None:
+    prefix = "很长很长的重复前缀让两个文件很难区分-"
+    items = tuple(
+        TokenMenuItem(
+            display_text=f"{prefix}{suffix}-合同.log",
+            meta_text="资料库/文 档/  File",
+            kind="file-mention",
+            match_indices=(len(prefix),),
+        )
+        for suffix in ("甲", "乙")
+    )
+    control = TokenCompletionMenuControl(lambda: TokenMenuSnapshot(items))
+    content = control.create_content(width, 2)
+    for index, suffix in enumerate(("甲", "乙")):
+        line = content.get_line(index)
+        assert get_cwidth(fragments_text(line)) <= width
+        assert any("bold" in style and text == suffix for style, text in line)
+
+
+def test_file_mentions_distinguish_identical_names_in_long_parent_directories() -> None:
+    items = tuple(
+        TokenMenuItem(
+            display_text="notes.md",
+            meta_text=f"跨平台多语言很长的目录/{folder}/另一个非常长的公共目录/  File",
+            kind="file-mention",
+        )
+        for folder in ("甲", "乙")
+    )
+    control = TokenCompletionMenuControl(lambda: TokenMenuSnapshot(items))
+    content = control.create_content(32, 2)
+    for index, folder in enumerate(("甲", "乙")):
+        line = fragments_text(content.get_line(index))
+        assert "notes.md" in line and folder in line and line.rstrip().endswith("File")
+        assert get_cwidth(line) <= 32
+
+
 def test_token_menu_highlights_match_indices_in_rendered_rows() -> None:
     item = TokenMenuItem(
         display_text="alphabet",

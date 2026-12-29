@@ -169,6 +169,53 @@ def test_network_approval_card_uses_target_row_and_network_colors() -> None:
     ).color == ""
 
 
+@pytest.mark.parametrize("width,height", [(16, 6), (28, 9), (36, 11)])
+def test_compact_permissions_distinguish_turn_review_and_session(width, height):
+    decisions = ["grantForTurn", "grantForTurnWithStrictAutoReview", "grantForSession", "decline", "cancel"]
+    approval = {"kind": "request_permissions", "permissions": {"network": {"enabled": True}}}
+    layouts = []
+    for selected in range(len(decisions)):
+        rows = _line_texts(tui_approval_content_lines(
+            decisions, approval=approval, width=width, max_height=height, selected_index=selected,
+        ))
+        assert len(rows) <= height and all(get_cwidth(row) <= width for row in rows)
+        assert any(row.startswith(f"› {selected + 1}.") for row in rows)
+        assert any("network" in row for row in rows)
+        assert all(any(scope in row.lower() for row in rows) for scope in ("turn", "strict", "session"))
+        layouts.append([row.replace("›", " ") for row in rows])
+    assert all(rows == layouts[0] for rows in layouts)
+
+
+@pytest.mark.parametrize("height", [1, 3, 5, 6, 9])
+def test_short_network_card_follows_highlight_without_hiding_the_last_choice(height):
+    decisions = ["accept", "acceptForSession", "applyNetworkPolicyAmendment", "decline", "cancel"]
+    approval = {"kind": "network_access", "host": "api.example.com", "protocol": "https", "port": 443}
+    for selected in range(len(decisions)):
+        rows = _line_texts(tui_approval_content_lines(
+            decisions, approval=approval, width=16, max_height=height, selected_index=selected,
+        ))
+        assert len(rows) <= height and all(get_cwidth(row) <= 16 for row in rows)
+        assert [row for row in rows if row.startswith("›")] == [
+            f"› {selected + 1}. {('Allow once', 'Session', 'Always', 'Deny', 'Cancel')[selected]}"
+        ]
+        if height >= 3:
+            assert "https://api.example.com:443" in "".join(rows)
+
+
+@pytest.mark.parametrize("approval, target", [
+    ({"kind": "mcp_tool_call", "server": "docs", "tool_name": "publish"}, "docs ·publish"),
+    ({"kind": "network_access", "host": "api.example.com", "protocol": "https", "port": 443},
+     "https://api.example.com:443"),
+])
+def test_tiny_approval_shows_target_and_selected_action(approval, target):
+    rows = _line_texts(tui_approval_content_lines(
+        ["accept", "decline", "cancel"], approval=approval, width=10, max_height=4, selected_index=2,
+    ))
+    assert len(rows) <= 4 and all(get_cwidth(row) <= 10 for row in rows)
+    assert target in "".join(rows)
+    assert "›3 Cancel" in rows
+
+
 def test_mcp_approval_card_uses_structured_fields_and_semantic_styles() -> None:
     approval = {
         "kind": "mcp_tool_call",

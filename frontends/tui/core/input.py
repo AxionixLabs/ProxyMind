@@ -1734,10 +1734,6 @@ class TuiInputModel(object):
 
             menu_completion = self._selected_menu_completion(buffer)
 
-            completion_menu_opened = bool(
-                self.completion_menu_completions(buffer.document)
-            )
-
             if menu_completion is not None:
                 slash_query = slash_command_query(buffer.document)
                 slash_command_complete = (
@@ -1757,7 +1753,8 @@ class TuiInputModel(object):
                 self._apply_menu_completion(buffer, menu_completion)
                 if menu_completion.text in self.TAB_DISPATCH_COMMANDS:
                     buffer.validate_and_handle()
-            elif completion_menu_opened:
+            elif self._skill_mention_popup_open(buffer):
+                # 查询尚未返回或没有匹配时，确认键仍属于引用菜单。
                 return None
             elif (
                 self.can_submit_queue()
@@ -1835,6 +1832,8 @@ class TuiInputModel(object):
                 ):
                     return
 
+            elif self._skill_mention_popup_open(buffer):
+                return
             else:
                 state = buffer.complete_state
                 if state is not None and state.current_completion is not None:

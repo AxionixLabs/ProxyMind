@@ -5,13 +5,14 @@ import time
 import typing
 from dataclasses import (
     dataclass,
-    replace
+    replace,
 )
 from enum import Enum
 
 from prompt_toolkit.utils import get_cwidth
 
 from agent.domain.workspaces import workspace_path_key
+from frontends.terminal.text_layout import clip_display_text
 from frontends.tui.contracts.resume import (
     ResumeArchiveStatus,
     ResumeDensity,
@@ -42,7 +43,7 @@ from ..screen.overlays import (
 from ..text_sanitize import sanitize_formatted_text
 
 PICKER_CHROME_HEIGHT: typing.Final[int] = 8
-PICKER_FOOTER_HEIGHT: typing.Final[int] = 4
+PICKER_MIN_LIST_HEIGHT: typing.Final[int] = 4
 SESSION_META_INDENT_WIDTH: typing.Final[int] = 2
 SESSION_META_DATE_WIDTH: typing.Final[int] = 12
 SESSION_META_FIELD_GAP_WIDTH: typing.Final[int] = 2
@@ -382,24 +383,21 @@ def ensure_resume_selection_visible(
         return replace(state, selected=0, scroll_top=0)
 
     selected = min(max(0, state.selected), len(rows) - 1)
-    scroll_top = min(max(0, state.scroll_top), selected)
-    available = max(1, int(viewport_rows) - int(scroll_top > 0))
-
+    # 跳到末尾时只需测量能容纳选中项的最后一屏。
+    scroll_top = min(max(0, state.scroll_top, selected - viewport_rows + 1), selected)
+    content_width = surface_content_width(width, inset=MENU_SURFACE_HORIZONTAL_INSET)
     while scroll_top < selected:
+        available = _list_budget(viewport_rows, above=scroll_top > 0, below=selected + 1 < len(rows))
         height = _rendered_height_between(
             state,
             rows,
             scroll_top,
             selected,
-            width=surface_content_width(
-                width,
-                inset=MENU_SURFACE_HORIZONTAL_INSET,
-            ),
+            width=content_width,
         )
         if height <= available:
             break
         scroll_top += 1
-        available = max(1, int(viewport_rows) - 1)
 
     return replace(state, selected=selected, scroll_top=scroll_top)
 
@@ -488,7 +486,7 @@ def move_resume_transcript(
     lines = _resume_transcript_lines(state, width=max(1, int(width)))
     viewport = _resume_transcript_body_height(max(1, int(height)))
     max_scroll = max(0, len(lines) - viewport)
-    current = min(max(0, state.transcript_scroll_top), max_scroll)
+    current = _transcript_top(state, max_scroll)
     page = max(1, viewport - 1)
 
     if action == "up":
@@ -512,8 +510,18 @@ def move_resume_transcript(
 
 
 def resume_picker_list_height(height: int) -> int:
-    """返回扣除固定 chrome 后的列表显示高度。"""
-    return max(0, int(height) - PICKER_CHROME_HEIGHT)
+    """先收起上下留白和辅助提示，最短窗口也为选中项留一行。"""
+    height = max(0, int(height))
+    return min(height, max(
+        1, min(PICKER_MIN_LIST_HEIGHT, height - 4), height - PICKER_CHROME_HEIGHT,
+    ))
+
+
+def _list_budget(height: int, *, above: bool, below: bool) -> int:
+    """列表较短时以进度栏代替上下提示，测量和绘制共用相同预算。"""
+    if height <= PICKER_MIN_LIST_HEIGHT:
+        return height
+    return height - int(above) - int(below)
 
 
 def render_resume_picker(
@@ -534,30 +542,37 @@ def render_resume_picker(
         )
 
     list_height = resume_picker_list_height(canvas_height)
-
-    lines: list[FormattedText] = [
-        _chrome_line([
-            ("class:resume-picker.title", "Resume a previous session"),
-        ], width=canvas_width),
-        _blank_line(canvas_width),
-        _search_line(state, width=canvas_width),
-        _blank_line(canvas_width),
-    ]
+    state = ensure_resume_selection_visible(state, viewport_rows=list_height, width=canvas_width)
+    footer_height = (canvas_height - list_height) // 2
+    header_height = canvas_height - list_height - footer_height
+    lines: list[FormattedText] = []
+    if header_height >= 2:
+        title = "Resume a previous session" if canvas_width >= 27 else "Resume session"
+        lines.append(_chrome_line([("class:resume-picker.title", title)], width=canvas_width))
+    if header_height >= 4:
+        lines.append(_blank_line(canvas_width))
+    if header_height >= 1:
+        lines.append(_search_line(state, width=canvas_width))
+    if header_height >= 3:
+        lines.append(_blank_line(canvas_width))
     lines.extend(_list_lines(
         state,
         width=canvas_width,
         height=list_height,
     ))
-    lines.extend(_footer_lines(
-        state,
-        width=canvas_width,
-        list_height=list_height,
-    ))
-
-    lines = lines[:canvas_height]
-    while len(lines) < canvas_height:
-        lines.append(_blank_line(canvas_width))
+    if footer_height:
+        footer = _footer_lines(state, width=canvas_width, list_height=list_height)
+        if footer_height < len(footer) and fragments_text(footer[-1]).strip():
+            footer[footer_height - 1] = footer[-1]
+        lines.extend(footer[:footer_height])
     return join_formatted_lines(lines)
+
+
+def _transcript_top(state: ResumePickerState, max_scroll: int) -> int:
+    """按当前排版解析实际阅读起点，首次滚动从已显示的底部开始。"""
+    if state.transcript_follow_bottom:
+        return max_scroll
+    return min(max(0, state.transcript_scroll_top), max_scroll)
 
 
 def render_resume_transcript(
@@ -573,11 +588,7 @@ def render_resume_transcript(
     content = _resume_transcript_lines(state, width=canvas_width)
     max_scroll = max(0, len(content) - body_height)
 
-    scroll_top = (
-        max_scroll
-        if state.transcript_follow_bottom
-        else min(max(0, state.transcript_scroll_top), max_scroll)
-    )
+    scroll_top = _transcript_top(state, max_scroll)
 
     visible = content[scroll_top:scroll_top + body_height]
 
@@ -588,14 +599,18 @@ def render_resume_transcript(
         )])
 
     percentage = 100 if max_scroll == 0 else round(100 * scroll_top / max_scroll)
+    navigation = " ↑/↓ to scroll   pgup/pgdn to page   home/end to jump"
+    if get_cwidth(navigation) > canvas_width:
+        navigation = " ↑/↓   pgup/pgdn   home/end" if canvas_width >= 27 else " ↑/↓   pgup/pgdn"
+    close = " q to quit   esc to edit prev" if canvas_width >= 29 else " q / esc to return"
 
+    title = (
+        transcript_header_fragments(width=canvas_width)
+        if canvas_width >= 21
+        else [("class:transcript.overlay.title", "/ Transcript")]
+    )
     lines: list[FormattedText] = [
-        _fit_line(
-            transcript_header_fragments(
-                width=canvas_width,
-            ),
-            width=canvas_width,
-        ),
+        _fit_line(title, width=canvas_width),
         *(_fit_line(line, width=canvas_width) for line in visible),
         _fit_line(
             transcript_separator_fragments(
@@ -605,14 +620,14 @@ def render_resume_transcript(
             width=canvas_width,
         ),
         _fit_line([
-            ("class:transcript.overlay.help", " ↑/↓ to scroll   pgup/pgdn to page   home/end to jump"),
+            ("class:transcript.overlay.help", navigation),
         ], width=canvas_width),
         _fit_line([
-            ("class:transcript.overlay.help", " q to quit   esc to edit prev"),
+            ("class:transcript.overlay.help", close),
         ], width=canvas_width),
     ]
 
-    return join_formatted_lines(lines[:canvas_height])
+    return join_formatted_lines(lines[:canvas_height] if canvas_height > 1 else lines[1:2])
 
 
 def _resume_transcript_body_height(height: int) -> int:
@@ -652,130 +667,66 @@ def _resume_transcript_lines(
 
 
 def _search_line(state: ResumePickerState, *, width: int) -> FormattedText:
+    """按组收起工具栏，保留焦点值和搜索词的输入末端。"""
     available = max(0, width - 2)
     query = _safe_text(state.query)
-
-    search: FormattedText = [(
-        "class:resume-picker.search" if query else (
-            "class:resume-picker.search.placeholder"
-        ),
-        f"Search: {query}" if query else "Type to search",
-    )]
-
-    toolbar = _toolbar_fragments(state, compact=False)
-
-    if _fragments_width(search) + _fragments_width(toolbar) + 2 > available:
-        toolbar = _toolbar_fragments(state, compact=True)
-        compact_budget = max(
-            0,
-            available - min(available, get_cwidth("Type to search")) - 2,
+    toolbar = _toolbar_fragments(state, budget=max(0, available - 16))
+    search_width = max(0, available - _fragments_width(toolbar) - 2)
+    if query:
+        prefix = "Search: " if search_width >= 14 else ""
+        value = prefix + clip_display_text(
+            query, width=search_width - len(prefix), measure_width=get_cwidth, keep_end=True,
         )
-        if _fragments_width(toolbar) > compact_budget:
-            toolbar_without_status = _toolbar_fragments(
-                state,
-                compact=True,
-                include_status=False,
-            )
-            if _fragments_width(toolbar_without_status) <= compact_budget:
-                toolbar = toolbar_without_status
+        style = "class:resume-picker.search"
+    else:
+        value = "Type to search" if search_width >= 14 else "Search"
+        style = "class:resume-picker.search.placeholder"
+    spacer = max(0, available - get_cwidth(value) - _fragments_width(toolbar))
+    return _chrome_line([(style, value), ("", " " * spacer), *toolbar], width=width)
 
-    minimum_search_width = min(available, get_cwidth("Type to search"))
-    toolbar_width = min(
-        _fragments_width(toolbar),
-        max(0, available - minimum_search_width - 2),
+
+def _toolbar_fragments(state: ResumePickerState, *, budget: int) -> FormattedText:
+    """宽屏显示各字段的候选值，窄屏只保留可完整显示的当前值。"""
+    fields = (
+        (ResumeToolbarFocus.FILTER, "Filter", "Cwd", "All", state.filter_mode is ResumeFilterMode.CWD),
+        (ResumeToolbarFocus.STATUS, "Status", "Active", "Archived", state.status is ResumeSessionStatus.ACTIVE),
+        (ResumeToolbarFocus.SORT, "Sort", "Updated", "Created", state.sort_key is ResumeSortKey.UPDATED),
     )
-    toolbar = clip_fragments(toolbar, width=toolbar_width)
-    search_width = max(0, available - toolbar_width - 2)
-
-    search = clip_fragments(search, width=search_width)
-    spacer = max(0, available - _fragments_width(search) - toolbar_width)
-    parts = [*search, ("", " " * spacer), *toolbar]
-
-    return _chrome_line(parts, width=width)
-
-
-def _toolbar_fragments(
-    state: ResumePickerState,
-    *,
-    compact: bool,
-    include_status: bool = True,
-) -> FormattedText:
-    separator = " " if compact else "   "
-    parts: FormattedText = []
-    if compact or not state.request.filter_workspace:
-        parts.extend([
-            ("class:resume-picker.toolbar", "Filter:"),
-            _toolbar_value(
-                "Cwd" if state.filter_mode is ResumeFilterMode.CWD else "All",
-                active=True,
-                focused=state.toolbar_focus is ResumeToolbarFocus.FILTER,
-            ),
-        ])
-    else:
-        parts.extend([
-            ("class:resume-picker.toolbar", "Filter: "),
-            _toolbar_value(
-                "Cwd",
-                active=state.filter_mode is ResumeFilterMode.CWD,
-                focused=state.toolbar_focus is ResumeToolbarFocus.FILTER,
-            ),
-            _toolbar_value(
-                "All",
-                active=state.filter_mode is ResumeFilterMode.ALL,
-                focused=state.toolbar_focus is ResumeToolbarFocus.FILTER,
-            ),
-        ])
-    if include_status:
-        parts.append(("class:resume-picker.toolbar", separator))
-        if compact:
-            parts.extend([
-                ("class:resume-picker.toolbar", "Status:"),
-                _toolbar_value(
-                    "Active" if state.status is ResumeSessionStatus.ACTIVE else "Archived",
-                    active=True,
-                    focused=state.toolbar_focus is ResumeToolbarFocus.STATUS,
-                ),
-            ])
+    style = "class:resume-picker.toolbar"
+    full: FormattedText = []
+    compact: dict[ResumeToolbarFocus, FormattedText] = {}
+    for focus, label, first, second, active in fields:
+        focused = state.toolbar_focus is focus
+        compact[focus] = [
+            (style, label + ":"),
+            _toolbar_value(first if active else second, active=True, focused=focused),
+        ]
+        if full:
+            full.append((style, "   "))
+        if focus is ResumeToolbarFocus.FILTER and not state.request.filter_workspace:
+            full.extend(compact[focus])
         else:
-            parts.extend([
-                ("class:resume-picker.toolbar", "Status: "),
-                _toolbar_value(
-                    "Active",
-                    active=state.status is ResumeSessionStatus.ACTIVE,
-                    focused=state.toolbar_focus is ResumeToolbarFocus.STATUS,
-                ),
-                _toolbar_value(
-                    "Archived",
-                    active=state.status is ResumeSessionStatus.ARCHIVED,
-                    focused=state.toolbar_focus is ResumeToolbarFocus.STATUS,
-                ),
+            full.extend([
+                (style, label + ": "),
+                _toolbar_value(first, active=active, focused=focused),
+                _toolbar_value(second, active=not active, focused=focused),
             ])
-    parts.append(("class:resume-picker.toolbar", separator))
-    parts.append(("class:resume-picker.toolbar", separator))
-    if compact:
-        parts.extend([
-            ("class:resume-picker.toolbar", "Sort:"),
-            _toolbar_value(
-                "Updated" if state.sort_key is ResumeSortKey.UPDATED else "Created",
-                active=True,
-                focused=state.toolbar_focus is ResumeToolbarFocus.SORT,
-            ),
-        ])
-    else:
-        parts.extend([
-            ("class:resume-picker.toolbar", "Sort: "),
-            _toolbar_value(
-                "Updated",
-                active=state.sort_key is ResumeSortKey.UPDATED,
-                focused=state.toolbar_focus is ResumeToolbarFocus.SORT,
-            ),
-            _toolbar_value(
-                "Created",
-                active=state.sort_key is ResumeSortKey.CREATED,
-                focused=state.toolbar_focus is ResumeToolbarFocus.SORT,
-            ),
-        ])
-    return parts
+
+    if _fragments_width(full) <= budget:
+        return full
+    filters = compact[ResumeToolbarFocus.FILTER]
+    status = compact[ResumeToolbarFocus.STATUS]
+    sort = compact[ResumeToolbarFocus.SORT]
+    all_fields = [*filters, (style, " "), *status, (style, "  "), *sort]
+    if _fragments_width(all_fields) <= budget:
+        return all_fields
+    pair = [*filters, (style, "  "), *sort]
+    if state.toolbar_focus is not ResumeToolbarFocus.STATUS and _fragments_width(pair) <= budget:
+        return pair
+    focused_field = compact[state.toolbar_focus]
+    if _fragments_width(focused_field) <= budget:
+        return focused_field
+    return focused_field[-1:]
 
 
 def _toolbar_value(
@@ -820,30 +771,24 @@ def _list_lines(
             *[_blank_line(width) for _ in range(height - 1)],
         ]
 
-    visible_state = ensure_resume_selection_visible(
-        state,
-        viewport_rows=height,
-        width=width,
-    )
-
-    top = visible_state.scroll_top
-    show_above = top > 0
-    budget = height - int(show_above)
+    top = state.scroll_top
+    budget = _list_budget(height, above=top > 0, below=False)
+    show_above = budget < height
 
     rendered, has_below = _render_visible_rows(
-        visible_state,
+        state,
         rows,
         start=top,
         budget=budget,
         width=content_width,
     )
 
-    if has_below:
+    if has_below and height > PICKER_MIN_LIST_HEIGHT:
         rendered, _ = _render_visible_rows(
-            visible_state,
+            state,
             rows,
             start=top,
-            budget=max(0, budget - 1),
+            budget=_list_budget(height, above=show_above, below=True),
             width=content_width,
         )
 
@@ -853,7 +798,7 @@ def _list_lines(
             ("class:resume-picker.meta", "↑ more"),
         ], width=width))
     lines.extend(_inset_list_line(line, width=width) for line in rendered)
-    if has_below and len(lines) < height:
+    if has_below and height > PICKER_MIN_LIST_HEIGHT and len(lines) < height:
         lines.append(_inset_list_line([
             ("class:resume-picker.meta", "↓ more"),
         ], width=width))
@@ -917,7 +862,7 @@ def _render_row_lines(
     if state.density is ResumeDensity.DENSE:
         date = _relative_time(state, _row_sort_timestamp(state, row))
         marker_width = get_cwidth(marker)
-        date_text = _column_text(date, 12)
+        date_text = _column_text(date, min(SESSION_META_DATE_WIDTH, width - 16)) if width >= 25 else ""
         title_width = max(0, width - marker_width - get_cwidth(date_text))
         lines = [[
             (marker_style, marker),
@@ -1041,16 +986,17 @@ def _expanded_lines(
     *,
     width: int,
 ) -> list[FormattedText]:
+    time_label = _relative_time if width < 25 else _expanded_time
     lines = [
-        _detail_line("Session:", f"{row.cid} · {row.sid}", width=width),
+        _detail_line("Session:", f"{row.cid} · {row.sid}", width=width, keep_end=True),
         _detail_line(
             "Created:",
-            _expanded_time(state, row.created_at_ms),
+            time_label(state, row.created_at_ms),
             width=width,
         ),
         _detail_line(
             "Updated:",
-            _expanded_time(
+            time_label(
                 state,
                 row.updated_at_ms
                 if row.updated_at_ms is not None
@@ -1058,7 +1004,7 @@ def _expanded_lines(
             ),
             width=width,
         ),
-        _detail_line("Directory:", row.workspace or "-", width=width),
+        _detail_line("Directory:", row.workspace or "-", width=width, keep_end=True),
         _detail_line("Branch:", row.branch or "-", width=width),
         _detail_line(
             "Status:",
@@ -1117,12 +1063,13 @@ def _preview_lines(preview: ResumePreview, *, width: int) -> list[FormattedText]
     return lines
 
 
-def _detail_line(label: str, value: typing.Any, *, width: int) -> FormattedText:
-    prefix = f"  │ {label:<10}  "
+def _detail_line(label: str, value: str, *, width: int, keep_end: bool = False) -> FormattedText:
+    """窄屏减少字段的缩进和填充，保留目录名及会话标识的末尾。"""
+    prefix = f"{label} " if width < 25 else f"  │ {label:<10}  "
     value_width = max(0, width - get_cwidth(prefix))
     return [
         ("class:resume-picker.meta", prefix),
-        ("", clip_text(_safe_text(value), width=value_width)),
+        ("", clip_display_text(_safe_text(value), width=value_width, measure_width=get_cwidth, keep_end=keep_end)),
     ]
 
 
@@ -1174,7 +1121,7 @@ def _footer_lines(
             ("ctrl+e", "expand"),
             ("↑/↓", "browse"),
         )
-    elif width >= 48:
+    elif width >= 64:
         primary = (
             ("enter", "resume"),
             ("esc", "exit"),
@@ -1197,14 +1144,14 @@ def _footer_lines(
                 ("↑/↓", "browse"),
             )
         )
+    elif width >= 40:
+        primary = (("enter", "resume"), ("esc", "exit"), ("tab", "focus"))
+        secondary = (("^o", "view"), ("^t", "preview"), ("^e", "expand"))
+    elif width >= 28:
+        primary = (("↵", "resume"), ("esc", "exit"), ("↑/↓", ""))
+        secondary = (("^o", ""), ("^t", ""), ("^e", ""), ("tab", ""), ("←/→", ""))
     else:
-        primary = (
-            ("↵", ""),
-            ("esc", ""),
-            ("^c", ""),
-            ("tab", ""),
-            ("←/→", ""),
-        )
+        primary = (("↵", "resume"), ("esc", "exit"))
         secondary = (("^o", ""), ("^t", ""), ("^e", ""), ("↑/↓", ""))
     action_line = _archive_action_line(state, width=width)
     return [
@@ -1243,11 +1190,11 @@ def _footer_help_line(
 ) -> FormattedText:
     """生成快捷键亮色、动作说明暗色的 footer 行。"""
     parts: FormattedText = []
-    for index, (key, description) in enumerate(items):
-        if index == 0:
-            parts.append(("class:resume-picker.help", " "))
-        else:
-            parts.append(("class:resume-picker.help", "   "))
+    for key, description in items:
+        gap = "   " if parts else " "
+        if _fragments_width(parts) + get_cwidth(gap + key + (f" {description}" if description else "")) > width:
+            break
+        parts.append(("class:resume-picker.help", gap))
         parts.append(("class:resume-picker.help.key", key))
         if description:
             parts.append(("class:resume-picker.help", f" {description}"))
@@ -1264,12 +1211,7 @@ def _scroll_percent(
     if not rows:
         return 100
 
-    content_rows = max(
-        1,
-        int(list_height)
-        - int(state.scroll_top > 0)
-        - int(state.selected + 1 < len(rows)),
-    )
+    content_rows = _list_budget(list_height, above=state.scroll_top > 0, below=state.selected + 1 < len(rows))
     total_height = _rendered_height_between(
         state,
         rows,
@@ -1313,6 +1255,8 @@ def _rendered_height_between(
     *,
     width: int,
 ) -> int:
+    if state.density is ResumeDensity.DENSE and state.expanded_row_key is None:
+        return max(0, end - start + 1)
     total = 0
     for index in range(start, end + 1):
         if index > start and state.density is ResumeDensity.COMFORTABLE:

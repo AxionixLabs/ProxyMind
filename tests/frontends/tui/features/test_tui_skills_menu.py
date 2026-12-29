@@ -164,16 +164,13 @@ async def test_manage_skills_toggles_persist_and_refresh_input_snapshot(
     session = ConfigSession(store)
     runtime = TuiRuntime()
     runtime.input_model.set_skills((skill,))
-    requests = []
-
-    async def select_menu(request):
-        requests.append(request)
-        return "manage" if len(requests) == 1 else None
-
-    runtime.select_menu = select_menu
-    await skills_feature.choose_skill(runtime, session, (skill,))
-
-    manage_request = requests[1]
+    task = asyncio.create_task(skills_feature.choose_skill(runtime, session, (skill,)))
+    await asyncio.sleep(0)
+    menu = runtime.screen.menu
+    menu._choose_index(1)
+    assert menu.handle_paste("APP")
+    assert menu.state.query == "APP"
+    manage_request = menu.state.request
     assert manage_request.title == "Enable/Disable Skills"
     assert manage_request.help_text.startswith("Turn skills on or off")
     assert isinstance(manage_request.footer_hint, MenuFooterHint)
@@ -202,6 +199,9 @@ async def test_manage_skills_toggles_persist_and_refresh_input_snapshot(
 
     assert store.read_raw()["skills"]["disabled"] == []
     assert runtime.input_model.skills == (skill,)
+    assert menu.state.query == "APP"
+    menu.cancel()
+    await task
 
 
 @pytest.mark.anyio
@@ -209,15 +209,19 @@ async def test_reenable_only_selected_skill_preserves_allowlist(tmp_path):
     session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
     session.update_user({("skills", "enabled"): ["first"]})
     runtime = TuiRuntime()
-    runtime.select_menu = AsyncMock(side_effect=["manage", None])
     first = _skill(tmp_path, "first")
-    await skills_feature.choose_skill(runtime, session, (first, _skill(tmp_path, "second")))
-    option = runtime.select_menu.await_args.args[0].options[0]
+    task = asyncio.create_task(skills_feature.choose_skill(runtime, session, (first, _skill(tmp_path, "second"))))
+    await asyncio.sleep(0)
+    menu = runtime.screen.menu
+    menu._choose_index(1)
+    option = menu.state.request.options[0]
     option.on_select()
     assert runtime.input_model.skills == ()
     option.on_select()
     assert runtime.input_model.skills == (first,)
     assert session.load()["skills"]["enabled"] == ["first"]
+    menu.cancel()
+    await task
 
 
 @pytest.mark.anyio

@@ -1082,6 +1082,10 @@ class TuiMenu(object):
 
         state.base_footer_hint = request.footer_hint
 
+        if request.view_id != state.request.view_id:
+            self._reset_page(state, request_for_tab(request))
+            return
+
         request = request_for_tab(
             request,
             preferred_tab_id=state.request.active_tab_id,

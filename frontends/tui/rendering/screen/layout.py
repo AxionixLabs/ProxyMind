@@ -142,7 +142,8 @@ def allocate_menu_view_layout(
     """在底部预算内分配菜单内容、留白和 footer 高度。"""
     available = max(0, int(available_height))
     natural_content = max(0, int(natural_content_height))
-    minimum_content = min(available, natural_content, 1)
+    # 短窗口优先给标题、警告和确认选项让位，再分配装饰留白。
+    minimum_content = min(available, natural_content, 4)
     footer_height = min(
         available - minimum_content, max(0, int(natural_footer_height)),
     )

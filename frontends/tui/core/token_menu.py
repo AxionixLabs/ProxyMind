@@ -2,7 +2,11 @@
 # Notes: ==== Runtime ====
 
 import typing
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    replace,
+)
+from os.path import commonprefix
 
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.formatted_text import StyleAndTextTuples
@@ -15,6 +19,7 @@ from prompt_toolkit.utils import get_cwidth
 from frontends.terminal.text_layout import clip_display_text
 from frontends.tui.rendering.fragments import (
     clip_text,
+    iter_text_unit_ranges,
     wrap_text_words,
 )
 
@@ -32,13 +37,13 @@ TOKEN_MENU_LEFT_PADDING = 2
 TOKEN_MENU_MAX_COMMAND_ITEMS = 8
 TOKEN_MENU_META_WIDTH_NUMERATOR = 7
 TOKEN_MENU_META_WIDTH_DENOMINATOR = 10
+FILE_CATEGORY_WIDTH = len("File") + 2
 
-MENTION_MENU_KINDS = frozenset({
-    "skill-mention",
-    "plugin-mention",
+FILE_MENTION_KINDS = frozenset({
     "file-mention",
     "directory-mention",
 })
+MENTION_MENU_KINDS = FILE_MENTION_KINDS | {"skill-mention", "plugin-mention"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +160,60 @@ def _field(text: str, width: int) -> str:
     """返回按显示宽度填充后的字段。"""
     fitted = clip_display_text(text, width=width, measure_width=get_cwidth)
     return fitted + " " * max(0, width - get_cwidth(fitted))
+
+
+def _file_label_offsets(values: set[str], width: int) -> dict[str, int]:
+    """只调整截断后发生冲突的字段，尽量保留末尾和首个不同的组合字符。"""
+    if width <= 0 or len(values) < 2:
+        return {}
+    groups: dict[str, set[str]] = {}
+    for value in values:
+        label = clip_display_text(value, width=width, measure_width=get_cwidth)
+        groups.setdefault(label, set()).add(value)
+
+    offsets: dict[str, int] = {}
+    for names in groups.values():
+        if len(names) < 2:
+            continue
+        shared = len(commonprefix(list(names)))
+        for name in names:
+            tail = clip_display_text(name, width=width, measure_width=get_cwidth, keep_end=True)
+            offset = min(shared, len(name) - len(tail) + 1)
+            offsets[name] = next((i for i, end, _ in iter_text_unit_ranges(name) if end > offset), offset)
+    return offsets
+
+
+def _file_labels(
+    items: tuple[TokenMenuItem, ...], main_width: int, meta_width: int,
+) -> tuple[TokenMenuItem, ...]:
+    """在菜单投影中区分长文件名和同名文件的目录，同步调整命中位置。"""
+    files = [item for item in items if item.kind in FILE_MENTION_KINDS]
+    if len(files) < 2:
+        return items
+    names = _file_label_offsets({item.display_text for item in files}, main_width - TOKEN_MENU_LEFT_PADDING - 1)
+    parents = _file_label_offsets(
+        {item.meta_text.rpartition("  ")[0] for item in files}, meta_width - FILE_CATEGORY_WIDTH - 1,
+    )
+    if not names and not parents:
+        return items
+
+    result: list[TokenMenuItem] = []
+    for item in items:
+        if item.kind not in FILE_MENTION_KINDS:
+            result.append(item)
+            continue
+        start = names.get(item.display_text, 0)
+        if start:
+            item = replace(
+                item,
+                display_text="…" + item.display_text[start:],
+                match_indices=tuple(i - start + 1 for i in item.match_indices or () if i >= start),
+            )
+        parent_start = parents.get(item.meta_text.rpartition("  ")[0], 0)
+        if parent_start:
+            item = replace(item, meta_text="…" + item.meta_text[parent_start:])
+        result.append(item)
+    return tuple(result)
 
 
 def _skill_meta_text(meta_text: str) -> str:
@@ -406,11 +465,13 @@ class TokenCompletionMenuControl(UIControl):
                     ),
                     (category_style, f"{category} "),
                 ])
-            elif item.kind in {"file-mention", "directory-mention"}:
+            elif item.kind in FILE_MENTION_KINDS:
                 meta = item.meta_text.strip()
-                category = meta.rsplit(None, 1)[-1] if meta else ""
-                parent = meta[:-(len(category) + 1)] if category else meta
+                parent, _, category = meta.rpartition("  ")
                 inner_width = max(0, meta_width - 2)
+                if meta_width <= FILE_CATEGORY_WIDTH:
+                    fragments.append((item_style, f" {_field(category, inner_width)} "))
+                    return fragments
 
                 category_width = min(
                     get_cwidth(category),
@@ -503,6 +564,9 @@ class TokenCompletionMenuControl(UIControl):
             )
             main_width = min(width, TOKEN_MENU_LEFT_PADDING + description_column) - 1
             return max(0, main_width), max(0, width - main_width)
+        if width < 2 * (self.MIN_WIDTH + FILE_CATEGORY_WIDTH) and all(item.kind in FILE_MENTION_KINDS for item in items):
+            meta_width = FILE_CATEGORY_WIDTH if width >= self.MIN_WIDTH + FILE_CATEGORY_WIDTH else 0
+            return width - meta_width, meta_width
         if any(item.kind in MENTION_MENU_KINDS for item in items):
             # 长文件名不能挤掉所属目录及右侧的类型列。
             main_width = self._main_width(max(1, (width - 4) // 2), items)
@@ -593,6 +657,7 @@ class TokenCompletionMenuControl(UIControl):
         selected = snapshot.normalized_selected
 
         main_width, meta_width = self._layout_widths(width, items)
+        items = _file_labels(items, main_width, meta_width)
 
         rendered_lines: list[StyleAndTextTuples] = []
 

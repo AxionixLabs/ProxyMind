@@ -132,8 +132,8 @@ class _Runtime:
     def active_menu_view_identity(self):
         return self.menu.active_view_identity()
 
-    def menu_session_is_active(self, session_id: int) -> bool:
-        return self.menu.session_is_active(session_id)
+    def update_menu(self, request: MenuRequest) -> None:
+        self.menu.update(request)
 
 
 def _event(key, data: str = ""):
@@ -325,11 +325,40 @@ async def test_review_stale_catalog_result_cannot_reopen_cancelled_menu() -> Non
 
     runtime.menu._choose_index(0)
     runtime.menu.cancel()
+    assert runtime.menu.active_view_id() == REVIEW_PRESET_VIEW_ID
+    runtime.menu.cancel()
     assert await task is None
     catalog.branch_gate.set()
     await asyncio.gather(*runtime.tasks)
 
     assert not runtime.menu.active
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("key", "query", "view_id"), [
+    ("1", "release/next-3", REVIEW_BRANCH_VIEW_ID),
+    ("3", "replay", REVIEW_COMMIT_VIEW_ID),
+])
+async def test_catalog_accepts_typing_before_async_load(key, query, view_id) -> None:
+    runtime = _Runtime()
+    controller = ReviewMenuController(runtime, _Catalog(), workspace="D:/workspace")
+    task = asyncio.create_task(controller.choose())
+    await asyncio.sleep(0)
+    for char in key + query:
+        assert runtime.menu.handle_key_event(_event(char, char))
+    assert runtime.menu.active_view_id() == view_id
+    assert runtime.menu.state.query == query
+    await asyncio.gather(*runtime.tasks)
+    assert runtime.menu.state.query == query
+    assert runtime.menu.active_view_id() == view_id
+    if key == "1":
+        assert "no matches" in _text(runtime.menu)
+    else:
+        assert "Preserve review request" in _text(runtime.menu)
+        assert "Reject stale" not in _text(runtime.menu)
+    runtime.menu.cancel()
+    runtime.menu.cancel()
+    assert await task is None
 
 
 @pytest.mark.anyio

@@ -302,7 +302,9 @@ def test_mention_picker_keeps_selection_across_resize_and_submits_the_project_sk
             assert populated.cursor.column == restored.cursor.column == empty.cursor.column - 1
             for screen in (populated, empty, restored):
                 assert not screen.cursor.hidden
-                assert "enter/tab insert" in screen.visible_lines[screen.cursor.row - 2]
+                hint = screen.visible_lines[screen.cursor.row - 2]
+                assert "esc close" in hint
+                assert ("enter/tab insert" in hint) == (screen is not empty)
             term.send_key(PtyKey.BACKSPACE)
             term.wait_for_screen_text(result)
         term.write_user_text("\x1b[B")
@@ -324,3 +326,48 @@ def test_mention_picker_keeps_selection_across_resize_and_submits_the_project_sk
     messages = json.dumps(calls[0]["messages"], ensure_ascii=False)
     assert "PROJECT_SKILL_PROOF" in messages
     assert any(message.get("content") == prompt for message in calls[0]["messages"])
+
+
+@requires_desktop_cli
+@pytest.mark.pty_acceptance
+def test_mention_picker_consumes_confirmation_until_current_matches_arrive(tmp_path, repository_root):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    for number in range(2):
+        (workspace / f"quick-file-{number}.txt").touch()
+    calls = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append(body["messages"])
+            _send_chat_reply(self, body["model"], {"role": "assistant", "content": "sent-ok"})
+
+    with _native_terminal(tmp_path, repository_root, Model, model="local-test", route="chat_completions") as term:
+        term.write_user_text("看 @qui")
+        term.wait_for_screen_text("› quick-file-0.txt")
+        for key, query in (("c\t", "quic"), ("k\r", "quick")):
+            term.write_user_text(key)
+            term.wait_for_screen_text(f"› 看 @{query}")
+            term.wait_for_screen_text("› quick-file-0.txt")
+        term.resize(TerminalSize(rows=7, columns=20))
+        first = term.wait_for_screen_text("1/2")
+        term.write_user_text("\x1b[B")
+        second = term.wait_for_screen_text("2/2")
+        assert first.cursor == second.cursor
+        term.resize(TerminalSize(rows=18, columns=88))
+        term.wait_for_screen_text("› quick-file-1.txt")
+        term.write_user_text("z")
+        empty = term.wait_for_screen_text("no matches")
+        assert "insert" not in empty.visible_text
+        term.write_user_text("\t\r!")
+        term.wait_for_screen_text("› 看 @quickz!")
+        assert not calls
+        term.send_key(PtyKey.BACKSPACE)
+        term.wait_for_screen_text("no matches")
+        term.send_key(PtyKey.ESCAPE)
+        term.wait_for_screen_text("local-test")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("sent-ok", timeout=20)
+    assert len(calls) == 1
+    assert any(message.get("content") == "看 @quickz" for message in calls[0])

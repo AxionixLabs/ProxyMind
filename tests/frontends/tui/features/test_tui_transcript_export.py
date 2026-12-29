@@ -229,13 +229,16 @@ async def test_export_conversation_matches_codex_file_menu_and_workspace(
         kind="assistant",
         raw_text="answer",
     )
-    runtime.select_menu = AsyncMock(side_effect=("file", "custom.md"))
     views: list = []
 
-    await export_conversation(runtime, _host(tmp_path, views))
-
-    destination = runtime.select_menu.await_args_list[0].args[0]
-    filename = runtime.select_menu.await_args_list[1].args[0]
+    task = asyncio.create_task(export_conversation(runtime, _host(tmp_path, views)))
+    await asyncio.sleep(0)
+    menu = runtime.screen.menu
+    destination = menu.state.request
+    menu._choose_index(1)
+    assert menu.handle_paste("备注")
+    assert menu.state.query == "session-sid_export_123.md备注"
+    filename = menu.state.request
     assert destination.title == "Export conversation"
     assert destination.body == ("Save the complete conversation as Markdown",)
     assert [option.label for option in destination.options] == [
@@ -247,6 +250,9 @@ async def test_export_conversation_matches_codex_file_menu_and_workspace(
     assert filename.surface_horizontal_inset == 0
     assert filename.initial_query == "session-sid_export_123.md"
     assert filename.text_input_mode is MenuTextInputMode.SINGLE_LINE
+    menu._update_query("custom.md")
+    assert menu._submit_text_input(menu.state)
+    await task
     assert (tmp_path / "custom.md").read_text(encoding="utf-8") == (
         f"# {const.APP_DESC} conversation\n\n"
         "## User\n\n**question**\n\n"
@@ -317,7 +323,7 @@ async def test_export_menu_surfaces_match_codex_layout() -> None:
         get_width=lambda: 80,
     )
 
-    destination_result = menu.push(_destination_menu())
+    destination_result = menu.push(_destination_menu(lambda: None))
     assert fragments_text(menu.fragments()) == (
         "  Export conversation\n"
         "  Save the complete conversation as Markdown\n\n"
@@ -390,7 +396,7 @@ async def test_filename_menu_exposes_real_cursor_only_while_editing() -> None:
     assert await filename_task is None
 
     destination_task = asyncio.create_task(
-        runtime.select_menu(_destination_menu())
+        runtime.select_menu(_destination_menu(lambda: None))
     )
     await asyncio.sleep(0)
 

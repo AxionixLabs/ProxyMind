@@ -95,6 +95,46 @@ def resolve_footer_mode(
     return FooterMode.DEFAULT
 
 
+def _history_search_footer(
+    *, width: int, query: str, status: str, accept: str, cancel: str,
+) -> FormattedText:
+    """先保留输入末端、光标和无匹配反馈，再按完整按键说明分配剩余空间。"""
+    if width <= 0:
+        return []
+    query = sanitize_terminal_text(query).replace("\n", " ")
+    suffix = "  no match" if status == "no_match" and width >= 14 else ""
+    suffix_style = "class:footer.search-error" if suffix else "class:footer.search-status"
+    query_width = get_cwidth(query)
+    available = width - get_cwidth(suffix) - 1
+    # 前缀只随窗口宽度变化，不能在输入或匹配状态切换时左右跳动。
+    if width >= 46:
+        label = "reverse-i-search: "
+    elif width >= 26:
+        label = "Search: "
+    else:
+        label = "/ " if width >= 6 else ""
+    available -= get_cwidth(label)
+    if status == "match":
+        actions = [(key, action) for key, action in ((accept, "accept"), (cancel, "cancel")) if key]
+        if actions:
+            for hint in (
+                "  " + " · ".join(f"{key} {action}" for key, action in actions),
+                "  " + " · ".join(key for key, _ in actions),
+            ):
+                if query_width + get_cwidth(hint) <= available:
+                    suffix = hint
+                    break
+    visible = clip_display_text(query, width=available, measure_width=get_cwidth, keep_end=True)
+    fragments: FormattedText = [
+        ("class:footer.search-label", label),
+        ("class:footer.search-query", visible),
+        ("class:footer.search-query", "█"),
+    ]
+    if suffix:
+        fragments.append((suffix_style, suffix))
+    return fragments
+
+
 def footer_fragments(
     *,
     mode: FooterMode,
@@ -116,28 +156,10 @@ def footer_fragments(
     right_padding = max(0, FOOTER_RIGHT_MARGIN - reserved_right_columns)
     context_width = max(CONTEXT_PERCENT_WIDTH, get_cwidth(context))
     if mode is FooterMode.HISTORY_SEARCH:
-        fragments: FormattedText = [
-            ("class:footer.search-label", "reverse-i-search: "),
-            ("class:footer.search-query", history_search_query),
-            ("class:footer.search-query", "█"),
-        ]
-        if history_search_status == "match":
-            actions = (
-                f"  {history_search_accept_label} accept"
-                if history_search_accept_label
-                else ""
-            )
-            if history_search_cancel_label:
-                actions += (
-                    " · " if actions else "  "
-                ) + f"{history_search_cancel_label} cancel"
-            if actions:
-                fragments.append(("class:footer.search-status", actions))
-        elif history_search_status == "no_match":
-            fragments.extend([
-                ("class:footer.search-error", "  no match"),
-            ])
-        return clip_fragments(fragments, width=width)
+        return _history_search_footer(
+            width=width, query=history_search_query, status=history_search_status,
+            accept=history_search_accept_label, cancel=history_search_cancel_label,
+        )
     if mode is FooterMode.HISTORY_BACKTRACK:
         return clip_fragments([
             ("class:footer.exit-key", "Esc"),
@@ -333,15 +355,20 @@ def mention_header_fragments(
     return result
 
 
-def completion_hint_fragments(*, left_padding: int, width: int, mention: bool) -> FormattedText:
-    """只显示能完整容纳的按键提示，保留插入与关闭操作。"""
+def completion_hint_fragments(
+    *, left_padding: int, width: int, mention: bool, selectable: bool, position: str,
+) -> FormattedText:
+    """仅展示可用的按键，单行候选在提示右侧保留位置反馈。"""
     keys = [("enter/tab" if mention else "enter", "insert"), ("esc", "close")]
-    if mention:
+    if mention and not selectable:
+        keys = [("esc", "close"), ("←/→", "filter")]
+    elif mention:
         keys.extend((("↑/↓", "select"), ("←/→", "filter")))
-    available = max(0, width - left_padding * 2)
+    right = get_cwidth(position) + 1 if position else left_padding
+    available = max(0, width - left_padding - right)
     while len(keys) > 2 and get_cwidth(" · ".join(f"{key} {label}" for key, label in keys)) > available:
         keys.pop(2)
-    if get_cwidth(" · ".join(f"{key} {label}" for key, label in keys)) > available:
+    if selectable and get_cwidth(" · ".join(f"{key} {label}" for key, label in keys)) > available:
         keys[0] = ("enter", "insert")
     fragments: FormattedText = [("class:token-menu.hint", " " * left_padding)]
     used = 0
@@ -356,6 +383,8 @@ def completion_hint_fragments(*, left_padding: int, width: int, mention: bool) -
             ("class:token-menu.hint", f" {label}"),
         ])
         used += length
+    if position and width >= left_padding + right:
+        fragments.append(("class:token-menu.hint", f"{' ' * (available - used + 1)}{position}"))
     return fragments
 
 

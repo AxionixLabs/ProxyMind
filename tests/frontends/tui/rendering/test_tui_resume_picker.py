@@ -34,6 +34,7 @@ from frontends.tui.rendering.menu.resume_picker import (
     finish_resume_archive,
     remove_resume_row,
     render_resume_picker,
+    resume_picker_list_height,
     set_resume_preview,
     set_resume_query,
     toggle_resume_density,
@@ -181,6 +182,34 @@ def test_resume_picker_navigation_density_and_expansion_keep_selection() -> None
     assert state.expanded_row_key is None
 
 
+@pytest.mark.parametrize("density", tuple(ResumeDensity))
+def test_resume_navigation_keeps_selected_row_visible_across_resizes(density: ResumeDensity) -> None:
+    rows = tuple(_row(str(i), title=f"会话{i:02} " + "中文路径" * 12) for i in range(27))
+    state = create_resume_picker_state(ResumePickerRequest(rows=rows, initial_density=density))
+    for width, height in ((88, 18), (52, 16), (40, 12), (32, 10), (20, 7), (20, 2), (88, 18)):
+        viewport = resume_picker_list_height(height)
+        for action in ("home", *("down",) * 12, "end", "page_up", "up", "page_down"):
+            state = move_resume_selection(state, action, viewport_rows=viewport, width=width)
+            visible = render_resume_picker(state, width=width, height=height)
+            lines = fragments_text(visible).splitlines()
+            assert len(lines) == height
+            assert all(get_cwidth(line) == width for line in lines)
+            selected, = (line for line in lines if "❯" in line)
+            assert filtered_resume_rows(state)[state.selected].title[:4] in selected
+
+
+def test_resume_toolbar_keeps_focused_value_and_search_tail_on_narrow_screens() -> None:
+    state = create_resume_picker_state(ResumePickerRequest(rows=(_row(),), filter_workspace="D:/workspace"))
+    state = set_resume_query(state, "很长的搜索关键词" * 8 + "末尾")
+    for label in ("[Cwd]", "[Active]", "[Updated]"):
+        for width in (20, 32, 40, 52):
+            text = fragments_text(render_resume_picker(state, width=width, height=10))
+            toolbar, = (line for line in text.splitlines() if label in line)
+            assert "末尾" in toolbar
+            assert toolbar.count("[") == toolbar.count("]")
+        state = focus_resume_toolbar(state)
+
+
 def test_resume_picker_footer_percent_uses_rendered_row_height() -> None:
     rows = tuple(_row(str(index), title=f"item {index}") for index in range(1, 7))
     initial = create_resume_picker_state(ResumePickerRequest(rows=rows))
@@ -299,7 +328,10 @@ def test_resume_picker_render_handles_preview_states_and_narrow_unicode() -> Non
         width=72,
         height=28,
     ))
+    compact_text = fragments_text(render_resume_picker(ready, width=20, height=7))
 
+    assert "Session: …abcdef" in compact_text
+    assert "⌄ 界" in compact_text
     assert "Loading recent trans" in loading_text
     assert "Conversation:" in ready_text
     assert "recent user" in ready_text
@@ -386,6 +418,12 @@ def test_resume_picker_transcript_is_full_screen_and_scrollable() -> None:
     )
     assert bottom.transcript_scroll_top > 0
     assert bottom.transcript_follow_bottom
+    for width, height in ((88, 18), (32, 10), (20, 7)):
+        end = move_resume_transcript(state, "end", width=width, height=height)
+        for action in ("up", "down", "page_up"):
+            first = move_resume_transcript(state, action, width=width, height=height)
+            assert first == move_resume_transcript(end, action, width=width, height=height)
+            assert first.transcript_scroll_top > 0
     assert not exit_resume_transcript(bottom).transcript_mode
 
 

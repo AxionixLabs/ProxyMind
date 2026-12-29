@@ -391,6 +391,24 @@ def test_footer_width_budget_and_single_line_for_all_modes(mode) -> None:
                     )
 
 
+@pytest.mark.parametrize("width", (20, 32, 40, 52, 88))
+def test_history_search_preserves_query_end_cursor_and_failure_status(width: int) -> None:
+    for status in ("match", "no_match"):
+        text = fragments_text(footer_fragments(
+            mode=FooterMode.HISTORY_SEARCH, width=width, history_search_status=status,
+            history_search_query="路径" * 50 + "最后e\u0301",
+        ))
+        assert get_cwidth(text) <= width
+        assert "最后e\u0301█" in text
+        assert text.endswith("no match") == (status == "no_match")
+
+    short = fragments_text(footer_fragments(
+        mode=FooterMode.HISTORY_SEARCH, width=width, history_search_status="match",
+        history_search_query="文件搜索",
+    ))
+    assert short.partition("█")[2] in ("", "  enter · esc", "  enter accept · esc cancel")
+
+
 def test_long_model_or_workspace_has_explicit_omission() -> None:
     model = fragments_text(footer_fragments(
         mode=FooterMode.DEFAULT, width=24, model_label="model-" * 20,

@@ -14,14 +14,22 @@ from agent.domain.mcp_elicitation import (
     FormValue,
 )
 from frontends.tui.contracts.menu import (
+    STANDARD_MENU_FOOTER_HINT,
     MenuEmptyAcceptAction,
+    MenuFooterCommand,
+    MenuFooterHint,
     MenuOption,
     MenuPage,
     MenuRequest,
+    MenuShortcutAction,
     MenuTextInputMode,
 )
 
 SelectMenu: typing.TypeAlias = typing.Callable[[MenuRequest], typing.Awaitable[str | None]]
+_FORM_FOOTER = MenuFooterHint(commands=(
+    MenuFooterCommand((MenuShortcutAction.ACCEPT,), "to select"),
+    MenuFooterCommand((MenuShortcutAction.CANCEL,), "to cancel"),
+))
 
 
 def _value_text(value: FormValue | None) -> str:
@@ -48,7 +56,7 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
             (index for index, (value, _label) in enumerate(field.choices) if value == current),
             0,
         )
-    constraints = [field.description, f"Type: {field.kind}"]
+    constraints = [f"Type: {field.kind}"]
     if field.kind == "string":
         constraints.append(f"Length: {field.min_length}–{field.max_length}")
     elif field.kind == "array":
@@ -59,6 +67,8 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
         constraints.append(f"Maximum: {field.maximum:g}")
     if field.format is not None:
         constraints.append(f"Format: {field.format}")
+    if field.description:
+        constraints.append(field.description)
     while True:
         if field.kind == "array":
             options = tuple(MenuOption(f"choice:{index}", f"{'[x]' if value in selected else '[ ]'} {label}")
@@ -90,8 +100,8 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
             text_input_preserve_whitespace=field.kind == "string",
             empty_accept_action=MenuEmptyAcceptAction.CANCEL if options else MenuEmptyAcceptAction.SUBMIT_QUERY,
             search_placeholder="Enter a value",
-            search_prompt_prefix="  Value: ",
-            footer_hint="Enter to confirm · Esc to go back",
+            search_prompt_prefix="› ",
+            footer_hint=STANDARD_MENU_FOOTER_HINT,
             body_wrap=True,
         ))
         if result is None:
@@ -105,6 +115,7 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
                 selected.remove(value)
             else:
                 selected.add(value)
+            error = ""
             continue
         try:
             value: FormValue
@@ -128,7 +139,12 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
             field.validate(value)
             return value
         except (ValueError, OverflowError):
-            error = "Enter a value matching this field's constraints."
+            if field.minimum is not None and field.maximum is not None:
+                error = f"Enter {field.minimum:g}–{field.maximum:g}"
+            elif field.kind == "array":
+                error = f"Select {field.min_items}–{field.max_items}"
+            else:
+                error = "Invalid value"
 
 
 async def _confirm_partial(count: int, select: SelectMenu) -> bool:
@@ -136,7 +152,7 @@ async def _confirm_partial(count: int, select: SelectMenu) -> bool:
     summary = f"{count} unanswered question{'s' if count != 1 else ''}"
     return await select(MenuRequest(
         title="Submit with unanswered questions?", body=(summary,),
-        page=MenuPage("Submit anyway?", "enter confirm | esc back"),
+        compact_title="Submit anyway?", page=MenuPage("enter confirm | esc back"),
         options=(
             MenuOption("submit", "Proceed", f"Submit with {summary}"),
             MenuOption("back", "Go back", "Return to the first unanswered question"),
@@ -199,14 +215,13 @@ class _Questions:
                     placeholder = "Add notes"
                     initial = previous.note if previous is not None and previous.choice_index == edit_index else ""
             return MenuRequest(
-                title=title, body=body,
+                title=title, compact_title=compact_title, body=body,
                 body_wrap=True, text_input_mode=MenuTextInputMode.MULTILINE, text_input_max_length=question.max_length,
                 text_input_max_rows=4, text_input_allow_empty=True, text_input_preserve_whitespace=True,
                 empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY, initial_query=initial,
                 search_placeholder=placeholder,
                 search_prompt_prefix="› ",
                 page=MenuPage(
-                    compact_title,
                     "enter save | esc back" if edit_index is not None else "enter save | esc cancel",
                     edit=(lambda _: self.menu()) if edit_index is not None else None,
                     advance=advance,
@@ -222,10 +237,9 @@ class _Questions:
             options += (MenuOption("other", "None of the above", "Enter your own answer", edit_on_select=True),)
         navigate = " | ←/→ to navigate questions" if count > 1 else ""
         return MenuRequest(
-            title=title, body=(question.title,), body_wrap=True, options=options,
+            title=title, compact_title=compact_title, body=(question.title,), body_wrap=True, options=options,
             selected=self.positions.get(key, 0),
             page=MenuPage(
-                compact_title,
                 "tab note | enter | ←/→ | esc" if count > 1 else "tab note | enter | esc",
                 edit=self.menu, move=self.move if count > 1 else None, advance=advance,
             ),
@@ -281,29 +295,32 @@ async def present_elicitation(request: ElicitationRequest, select: SelectMenu) -
     if request.url is not None:
         decision = await select(MenuRequest(
             title=f"MCP · {request.server} · Open a website",
-            body=(source, request.message,
-                f"Destination: {request.url_host}", request.url),
+            compact_title=f"URL · {request.server}",
+            status=request.url_host or "",
+            body=(source, request.message, request.url),
             body_wrap=True,
             options=(
                 MenuOption("accept", "Open URL", "Open this address in your browser"), MenuOption("decline", "Decline"), MenuOption("cancel", "Cancel")
             ),
-            footer_hint="Enter to submit · Esc to cancel",
+            footer_hint=_FORM_FOOTER,
         ))
         return ElicitationResponse("accept" if decision == "accept" else "decline" if decision == "decline" else "cancel")
     fields = request.fields or ()
     values = {field.name: field.default for field in fields if field.default is not None}
     error = ""
+    selected = 0
     while True:
         decision = await select(MenuRequest(
             title=f"MCP · {request.server} · Review information",
-            body=(source, request.message),
+            compact_title=f"MCP · {request.server}",
+            body=(source, request.message), compact_body="" if error else request.message,
             body_wrap=True,
             options=tuple(MenuOption(f"field:{index}", field.title + (" *" if field.required else ""),
                 (_value_text(values[field.name])[:160] or '""') if field.name in values else "(unset)") for index, field in enumerate(fields))
                 + (MenuOption("accept", "Submit", "Send these values to this MCP server"),
                     MenuOption("decline", "Decline"), MenuOption("cancel", "Cancel")),
-            status=error,
-            footer_hint="Enter to edit or submit · Esc to cancel",
+            status=error, selected=selected,
+            footer_hint=_FORM_FOOTER,
         ))
         if decision is None or decision == "cancel":
             return ElicitationResponse("cancel")
@@ -314,10 +331,13 @@ async def present_elicitation(request: ElicitationRequest, select: SelectMenu) -
             try:
                 request.validate_response(response)
             except ValueError:
-                error = "Complete the required fields before submitting."
+                selected = next((index for index, field in enumerate(fields)
+                                 if field.required and field.name not in values), 0)
+                error = "Required"
                 continue
             return response
-        field = fields[int(decision.partition(":")[2])]
+        selected = int(decision.partition(":")[2])
+        field = fields[selected]
         value = await _edit_field(field, values.get(field.name), select)
         if value is None:
             values.pop(field.name, None)

@@ -44,6 +44,8 @@ def sanitize_menu_request(request: MenuRequest) -> MenuRequest:
             for line in request.body
         ),
         body_warning=sanitize_terminal_line(request.body_warning),
+        compact_title=sanitize_terminal_line(request.compact_title),
+        compact_body=sanitize_terminal_line(request.compact_body),
         selected=request.selected,
         status=sanitize_terminal_line(request.status),
         status_style=sanitize_terminal_line(request.status_style),
@@ -59,7 +61,6 @@ def sanitize_menu_request(request: MenuRequest) -> MenuRequest:
         text_input_result_factory=request.text_input_result_factory,
         page=replace(
             request.page,
-            compact_title=sanitize_terminal_line(request.page.compact_title),
             compact_footer_hint=sanitize_terminal_line(request.page.compact_footer_hint),
         ) if request.page is not None else None,
         initial_query=(
@@ -214,6 +215,7 @@ def sanitize_menu_option(option: MenuOption) -> MenuOption:
     return MenuOption(
         value=option.value,
         label=sanitize_terminal_line(option.label),
+        compact_label=sanitize_terminal_line(option.compact_label),
         detail=sanitize_terminal_line(option.detail),
         on_select=option.on_select,
         edit_on_select=option.edit_on_select,
