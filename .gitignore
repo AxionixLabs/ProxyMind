@@ -45,13 +45,8 @@ htmlcov/
 Thumbs.db
 
 # 项目本地生成内容
-applications/
 /artifacts/
-sidecars/helix/requires/
-sidecars/helix/data/
-data/
-schematic/supports/
-/schematic/kernel/
+/npm/packages/runtime-*/applications/
 website/docs/site/
 website/docs/src/content/docs/generated/
 website/docs/src/generated/
@@ -63,6 +58,5 @@ website/docs/test-results/
 website/docs/playwright-report/
 
 # 本地源码与历史构建缓存
-/schematic/sandbox
 /codex-main/
 /codex/
