@@ -56,6 +56,7 @@ from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.domain.policies import PermissionSettings
 from agent.domain.tool_policy import filter_mode_tools
 from agent.domain.transcripts import TranscriptEntry
+from agent.ports.process_tools import KernelTerminal
 from agent.ports.session_deletion import (
     ThreadDeletionError,
     ThreadDeletionRequest,
@@ -1335,6 +1336,66 @@ def test_goal_budget_stop_is_one_notice_with_settled_usage(tmp_path, repository_
     assert "turn.failed" not in screen and "Conversation interrupted" not in screen
     assert "Token usage: total=20" in screen
     assert len(requests) == 2
+
+
+@pytest.mark.anyio
+async def test_background_confirmation_requires_pending_call_and_matching_process():
+    terminals = AsyncMock()
+    kernel = NativeKernel(Mock(), Mock(), terminals=terminals)
+    sink = NativeOutput(Mock(), Mock(), Mock(), {}, {}, AsyncMock(), set())
+    assert await kernel._background_commands(sink) == ()
+    terminals.running.assert_not_awaited()
+    sink.pending_commands.update({"same": "p1", "reused": "p2"})
+    terminals.running.return_value = (
+        KernelTerminal("same", "p1", "cmd", "/work"),
+        KernelTerminal("different", "p2", "cmd", "/work"),
+        KernelTerminal("reused", "p3", "cmd", "/work"),
+    )
+    assert await kernel._background_commands(sink) == ("same",)
+    terminals.running.side_effect = RuntimeError("lost connection")
+    assert await kernel._background_commands(sink) == ()
+
+
+@requires_desktop_cli
+@pytest.mark.pty_acceptance
+def test_background_command_is_confirmed_in_place_and_can_be_stopped(tmp_path, repository_root):
+    from tests.pty import PtyKey
+
+    command = 'python -c "import time; time.sleep(45)"'
+    calls = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append(body["model"])
+            if len(calls) > 1:
+                reply = {"role": "assistant", "content": "background-ready"}
+            else:
+                reply = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "bg_test", "type": "function",
+                    "function": {"name": "exec_command", "arguments": json.dumps({
+                        "cmd": command, "yield_time_ms": 500,
+                    })},
+                }]}
+            _send_chat_reply(self, body["model"], reply)
+
+    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", route="chat_completions") as term:
+        term.write_user_text("start background process")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("background-ready", timeout=20)
+        screen = term.wait_for_screen_text("Started in background", timeout=10)
+        assert "Result unconfirmed" not in screen.visible_text
+        assert screen.visible_text.count("Started in background") == 1
+        term.write_user_text("/ps")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("[Kernel]", timeout=10)
+        term.write_user_text("/stop")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("Stopping all background terminals", timeout=10)
+        term.write_user_text("/ps")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("No background terminals running", timeout=10)
+    assert len(calls) == 2
 
 
 @requires_desktop_cli

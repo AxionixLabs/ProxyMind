@@ -68,7 +68,9 @@ def build_run_started_view(
 
 def build_run_completed_view(
     usage: dict[str, typing.Any] | None,
-    terminal_meta: dict[str, typing.Any] | None = None
+    terminal_meta: dict[str, typing.Any] | None = None,
+    *,
+    background_command_ids: tuple[str, ...] = (),
 ) -> RunCompletedView:
     """构建一次运行的完成展示数据。"""
     meta = terminal_meta if isinstance(terminal_meta, dict) else {}
@@ -82,6 +84,7 @@ def build_run_completed_view(
     )
 
     return RunCompletedView(
+        background_command_ids=background_command_ids,
         usage=copy.deepcopy(usage) if isinstance(usage, dict) else {},
         response_id=str(meta.get("response_id") or ""),
         model=str(meta.get("model") or ""),

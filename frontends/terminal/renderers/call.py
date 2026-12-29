@@ -44,7 +44,7 @@ class ToolCallSnapshot:
     """保存单笔调用的展示快照；观察结束不代表工具已停止或执行失败。"""
 
     view: ToolStartView | GenericToolResultView | NativeToolResultView
-    observation_ended: typing.Literal["interrupted", "unconfirmed"] | None = None
+    observation_ended: typing.Literal["interrupted", "unconfirmed", "background"] | None = None
     awaiting_result: bool = False
     progress: str = ""
 
@@ -52,6 +52,15 @@ class ToolCallSnapshot:
     def pending(self) -> bool:
         """返回当前调用是否仍在等待结果。"""
         return isinstance(self.view, ToolStartView) and self.observation_ended is None
+
+    @property
+    def observation_suffix(self) -> str:
+        """完整记录和原文使用相同的观察状态。"""
+        if self.observation_ended is None:
+            return ""
+        if self.observation_ended == "background":
+            return "\nStarted in background · /ps to view"
+        return f"\n{self.observation_ended}: result unconfirmed"
 
 
 def render_call_snapshot(
@@ -63,6 +72,13 @@ def render_call_snapshot(
 ) -> StyledBlock:
     """渲染同一位置的开始、结果或观察结束摘要。"""
     view = snapshot.view
+    if snapshot.observation_ended == "background" and isinstance(view, ToolStartView):
+        command = sanitize_terminal_line(render_tool_start_raw_text(view), measure_width=measure_width)
+        marker = trace_glyph(TraceGlyph.DETACHED, monochrome=syntax_theme is SyntaxTheme.NONE)
+        title = clip_trace_title(
+            f"{marker} Started in background · {command}", width=terminal_width, measure_width=measure_width,
+        )
+        return StyledBlock(plain_text=title, spans=(TextSpan(title, PREVIEW_STYLE),))
     if snapshot.observation_ended is not None:
         action = "Interrupted" if snapshot.observation_ended == "interrupted" else "Unconfirmed"
         name = sanitize_terminal_line(view.name, measure_width=measure_width)
@@ -126,8 +142,7 @@ def call_transcript(snapshot: ToolCallSnapshot) -> str:
         if isinstance(view, ToolStartView)
         else render_generic_tool_result_transcript_view(view)
     )
-    suffix = "" if snapshot.observation_ended is None else f"\n{snapshot.observation_ended}: result unconfirmed"
-    return block.plain_text + suffix
+    return block.plain_text + snapshot.observation_suffix
 
 
 def call_raw_text(snapshot: ToolCallSnapshot) -> str:
@@ -137,8 +152,7 @@ def call_raw_text(snapshot: ToolCallSnapshot) -> str:
         raw, = render_native_tool_result_raw_text(view)
         return raw
     raw = render_tool_start_raw_text(view) if isinstance(view, ToolStartView) else render_generic_tool_result_raw_text(view)
-    suffix = "" if snapshot.observation_ended is None else f"\n{snapshot.observation_ended}: result unconfirmed"
-    return raw + suffix
+    return raw + snapshot.observation_suffix
 
 
 if __name__ == '__main__':

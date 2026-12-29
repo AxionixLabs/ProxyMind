@@ -280,6 +280,7 @@ class TuiPresentationSink(PresentationSink):
         """渲染并发送不需要生命周期归并的一项展示数据。"""
         if isinstance(view, RunCompletedView):
             self._stable_patch_call_ids.clear()
+            self.output.tool_calls.confirm_background(view.background_command_ids)
             await self.output.complete_turn(duration_ms=view.duration_ms)
             return None
         if isinstance(view, (RunIncompleteView, FailureView)):

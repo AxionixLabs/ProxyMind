@@ -257,6 +257,15 @@ class ToolCallPresentation:
             self._active.park()
             self._commit(self._active)
 
+    def confirm_background(self, call_ids: tuple[str, ...]) -> None:
+        """只将内核确认留在后台的命令原位改为已转入后台。"""
+        for call_id in call_ids:
+            entry = self._calls.get(call_id)
+            if entry is None or not entry.snapshot.pending or entry.snapshot.view.name != "exec_command":
+                continue
+            entry.update(replace(entry.snapshot, observation_ended="background", awaiting_result=False))
+            self._commit(entry)
+
     def finish(self, status: str = "") -> None:
         """收束当前会话；没有结果的调用仅标记观察结束。"""
         if self._terminal:

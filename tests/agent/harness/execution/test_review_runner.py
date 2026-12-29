@@ -90,6 +90,7 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
     lifecycle = _Lifecycle(_ApplicationSink())
     controller = SimpleNamespace(
         local_sessions=Mock(),
+        terminals=Mock(),
         features=application_composition.FeatureSettings(),
         agent_settings=application_composition.AgentSettings(),
         elicitation=None,
@@ -121,6 +122,7 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
     assert kwargs["kernel"].tool_execution is None
     assert kwargs["kernel"].effect_journal is None
     assert kwargs["kernel"].runtime is controller.local_sessions.runtime
+    assert kwargs["kernel"].terminals is controller.terminals
     assert kwargs["permissions"].sandbox_mode == "read-only"
     assert kwargs["permissions"].approval_policy == "never"
     assert kwargs["turn_id"] == command.request.turn_id

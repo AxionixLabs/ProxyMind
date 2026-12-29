@@ -45,7 +45,7 @@ class RunStartedView:
 
 @dataclass(frozen=True, slots=True)
 class RunCompletedView:
-    """描述一次非交互输出任务的完成信息。"""
+    """描述轮次终态及轮末仍由内核管理的后台命令，后台交接不代表进程成功退出。"""
 
     usage: dict[str, typing.Any]
     response_id: str = ""
@@ -56,6 +56,7 @@ class RunCompletedView:
     stop_reason: str | None = None
     stop_sequence: str | None = None
     duration_ms: int | None = None
+    background_command_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

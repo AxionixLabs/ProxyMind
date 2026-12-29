@@ -89,6 +89,7 @@ from agent.ports.content import (
 )
 from agent.ports.conversation import ConversationHistoryPort
 from agent.ports.mcp_elicitation import McpElicitationHandler
+from agent.ports.process_tools import KernelTerminalPort
 from agent.ports.transcript import TranscriptSink
 from agent.protocol.context_usage import (
     ContextUsageRecord,
@@ -140,6 +141,7 @@ class NativeOutput:
     submission_result: RunResult | None = None
     tool_starts: set[str] = field(default_factory=set)
     tool_results: set[str] = field(default_factory=set)
+    pending_commands: dict[str, str] = field(default_factory=dict)
     host: HostCallbacks | None = None
     last_plan: PlanUpdateView | None = None
     proposed_plans: set[str] = field(default_factory=set)
@@ -248,6 +250,10 @@ class NativeOutput:
         duration = None
         if isinstance(item, CommandExecutionThreadItem):
             name = "exec_command"
+            if completed:
+                self.pending_commands.pop(item.id, None)
+            elif item.process_id and item.id not in self.tool_results:
+                self.pending_commands[item.id] = item.process_id
             arguments = {"command": item.command, "cwd": str(item.cwd)}
             duration = item.duration_ms
             text = item.aggregated_output or ""
@@ -540,6 +546,22 @@ class NativeKernel:
     sessions: NativeSessions | None = None
     tool_execution: ToolExecutionAdapter | None = None
     effect_journal: EffectJournalFactory | None = None
+    terminals: KernelTerminalPort | None = None
+
+    async def _background_commands(self, sink: NativeOutput) -> tuple[str, ...]:
+        """仅在轮末仍有待确认的命令时，按调用和进程双重身份核对后台交接。"""
+        if self.terminals is None or not sink.pending_commands:
+            return ()
+        try:
+            async with asyncio.timeout(1):
+                running = await self.terminals.running()
+        except (TimeoutError, RuntimeError):
+            # 展示查询失败不改变已经确认的轮次结果。
+            return ()
+        return tuple(
+            item.item_id for item in running
+            if sink.pending_commands.get(item.item_id) == item.process_id
+        )
 
     @property
     def review(self) -> bool:
@@ -599,7 +621,9 @@ class NativeKernel:
             if result.ok:
                 if ctx.session_state is not None:
                     ctx.session_state.remember_assistant_reply(result.assistant_text)
-                await output.presentation.emit(build_run_completed_view(result.usage))
+                await output.presentation.emit(build_run_completed_view(
+                    result.usage, background_command_ids=await self._background_commands(sink),
+                ))
             elif result.error and result.status not in {"interrupted", "cancelled"}:
                 await output.presentation.emit(build_failure_view("turn.failed", result.error))
         except asyncio.CancelledError:

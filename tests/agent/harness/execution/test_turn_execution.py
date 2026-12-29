@@ -64,6 +64,7 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     conversation = SimpleNamespace(transcript_factory=Mock(), history=Mock())
     controller = SimpleNamespace(
         local_sessions=Mock(),
+        terminals=Mock(),
         features=application_composition.FeatureSettings(),
         agent_settings=application_composition.AgentSettings(),
         runtime_services=SimpleNamespace(tool_execution=Mock(), create_effect_journal=Mock()),
@@ -88,6 +89,7 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     assert run_root_turn.await_args.args == (conversation, {})
     kernel = run_root_turn.await_args.kwargs["kernel"]
     assert kernel.runtime is controller.local_sessions.runtime
+    assert kernel.terminals is controller.terminals
     assert kernel.tool_execution is controller.runtime_services.tool_execution
     assert kernel.effect_journal is controller.runtime_services.create_effect_journal
     controller.runtime_services.create_effect_journal.assert_not_called()

@@ -128,6 +128,7 @@ class BoundRootTurnRunner:
                 tool_execution=None if native_review else controller.runtime_services.tool_execution,
                 effect_journal=None if native_review else controller.runtime_services.create_effect_journal,
                 sessions=controller.local_sessions,
+                terminals=controller.terminals,
             ),
             approval_coordinator=controller.approval_coordinator,
             execution_policy=controller.workspace_runtime.execution_policy,
