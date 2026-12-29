@@ -13,6 +13,7 @@ from mcp.server.fastmcp import (
     Context,
     FastMCP,
 )
+from mcp.server.fastmcp.server import Settings as FastMcpSettings
 
 from agent.adapters.turns.root import RootTurnCommandExecutor
 from agent.application import RuntimeServices
@@ -541,6 +542,8 @@ def create_mcp_server(
         finally:
             await runtime.close()
 
+    # lifespan 的类型引用晚于配置模型定义的 FastMCP，首次读取设置前先解析该引用。
+    FastMcpSettings.model_rebuild()
     server: FastMCP[McpServerRuntime] = FastMCP(
         name=const.SERVICE_NAME,
         instructions=(

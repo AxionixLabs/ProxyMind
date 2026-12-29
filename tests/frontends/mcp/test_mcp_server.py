@@ -119,6 +119,7 @@ def _conversation(
     )
 
 
+@pytest.mark.filterwarnings("error:Field 'lifespan' has an incomplete definition")
 def test_mcp_server_exposes_one_structured_tool(tmp_path) -> None:
     server = create_mcp_server(
         layout=_source_layout(tmp_path),
