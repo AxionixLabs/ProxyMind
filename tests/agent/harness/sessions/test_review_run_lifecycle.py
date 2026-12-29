@@ -82,7 +82,7 @@ async def _append_started(
     store: SQLiteRunStore,
     command: SubmitReviewCommand,
 ) -> None:
-    """提交一项可以冻结远端请求的 running Run。"""
+    """登记已开始执行的本地审查。"""
     await store.append_event(
         command,
         _event(command, 1, "run_queued", "queued"),

@@ -274,12 +274,12 @@ def test_graph_rejects_omitted_child_without_removing_relationships(tmp_path):
     assert not backend.historical_children(plan.root.sid)
 
 
-def test_run_mapping_cannot_delete_an_unrelated_remote_session(tmp_path):
+def test_run_mapping_cannot_delete_an_unrelated_session(tmp_path):
     plan, control = seeded(tmp_path)
     backend = store(tmp_path, plan.targets[0])
     incorrect = replace(plan.targets[0], local_session_ids=(command(control).session_id,))
     before = rows(tmp_path)
-    with pytest.raises(SessionDeletionConflict, match="undeleted remote sessions"):
+    with pytest.raises(SessionDeletionConflict, match="other session coordinates"):
         backend.runs.delete_sessions((incorrect,))
     assert rows(tmp_path) == before
     backend.delete(plan)
@@ -311,5 +311,5 @@ def test_queued_run_is_deleted_by_command_binding(tmp_path):
     late = command(owner, suffix="_late", local_session_id="another-custom-session")
     late_event = RunEvent.create(sequence=1, session_id=late.session_id, run_id=late.run_id,
                                  kind="run_queued", payload={"status": "queued"}, causation_id=late.command_id)
-    with pytest.raises(RunPersistenceConflict, match="remote session has been deleted"):
+    with pytest.raises(RunPersistenceConflict, match="session has been deleted"):
         asyncio.run(backend.runs.append_event(late, late_event))

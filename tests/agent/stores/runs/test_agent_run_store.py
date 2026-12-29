@@ -1,5 +1,7 @@
 import asyncio
 import json
+import multiprocessing
+import os
 import sqlite3
 import typing
 from dataclasses import dataclass
@@ -167,8 +169,20 @@ async def test_upgrade_discards_request_cache_and_preserves_running_turn(tmp_pat
         assert connection.execute("SELECT run_id FROM run_outbox").fetchone() == (command.run_id,)
 
 
+def _exit_during_upgrade(path: Path) -> None:
+    class InterruptedUpgrade(SQLiteRunStore):
+        @staticmethod
+        def _upgrade_results(connection: sqlite3.Connection) -> None:
+            SQLiteRunStore._upgrade_results(connection)
+            os._exit(73)
+
+    asyncio.run(InterruptedUpgrade(path).recover_session("session"))
+
+
 @pytest.mark.anyio
-async def test_upgrade_keeps_recovery_decision_without_terminal_copies(tmp_path: Path) -> None:
+@pytest.mark.runtime_fault
+@pytest.mark.parametrize("fault", ["process_exit", "sqlite_error", "orphan_resolution"])
+async def test_upgrade_keeps_recovery_decision_without_terminal_copies(tmp_path: Path, fault: str) -> None:
     path = tmp_path / "runtime.db"
     store = SQLiteRunStore(path)
     finished = _command()
@@ -195,16 +209,73 @@ async def test_upgrade_keeps_recovery_decision_without_terminal_copies(tmp_path:
         payload = json.dumps(_Result().to_dict())
         db.execute("UPDATE run_outbox SET result_json=? WHERE run_id=?", (payload, finished.run_id))
         db.execute("INSERT INTO run_facts VALUES (?, 'final_result', 0, ?, '')", (finished.run_id, payload))
+    if fault == "process_exit":
+        process = multiprocessing.get_context("spawn").Process(target=_exit_during_upgrade, args=(path,))
+        process.start()
+        try:
+            process.join(timeout=20)
+            assert process.exitcode == 73
+        finally:
+            if process.is_alive():
+                process.terminate()
+                process.join()
+            process.close()
+    elif fault == "sqlite_error":
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE INDEX interrupt_upgrade ON run_outbox (result_json)")
+        with pytest.raises(sqlite3.OperationalError):
+            await store.recover_session(resolved.session_id)
+        with sqlite3.connect(path) as db:
+            db.execute("DROP INDEX interrupt_upgrade")
+    else:
+        with sqlite3.connect(path) as db:
+            db.execute("INSERT INTO run_facts VALUES ('orphan', 'recovery_resolution', 0, '{}', '')")
+        with pytest.raises(RunPersistenceConflict, match="no matching snapshot"):
+            await store.recover_session(resolved.session_id)
+        with sqlite3.connect(path) as db:
+            db.execute("DELETE FROM run_facts WHERE run_id = 'orphan'")
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert "recovery_json" not in {row[1] for row in db.execute("PRAGMA table_info(run_snapshots)")}
+        assert db.execute("SELECT count(*) FROM run_facts").fetchone() == (2,)
+        assert db.execute("SELECT result_json FROM run_outbox WHERE run_id=?", (finished.run_id,)).fetchone() == (payload,)
     reopened = SQLiteRunStore(path)
     assert await reopened.recover_session(resolved.session_id) == ()
     assert await reopened.load_events(finished.run_id) == events
     assert await reopened.resolve_recovery(
         resolved.run_id, request_id="decision", resolution="committed", result_payload={"turn_id": "recovered"},
     ) == decision
+    with pytest.raises(RunPersistenceConflict, match="conflicts"):
+        await reopened.resolve_recovery(
+            resolved.run_id, request_id="decision", resolution="committed", result_payload={"turn_id": "different"},
+        )
     with sqlite3.connect(path) as db:
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='run_facts'").fetchone()
         assert "result_json" not in {row[1] for row in db.execute("PRAGMA table_info(run_outbox)")}
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.anyio
+async def test_resolved_queue_entry_cannot_be_redispatched_or_advanced(tmp_path):
+    path = tmp_path / "runtime.db"
+    store = SQLiteRunStore(path)
+    command = _command()
+    queued = _event(command, 1, "run_queued", "queued")
+    await store.append_event(command, queued)
+    await store.resolve_recovery(command.run_id, request_id="restore", resolution="not_executed")
+    snapshot = await store.find_run(command)
+    assert snapshot is not None and snapshot.recovery_action is None
+    await store.append_event(command, queued)
+    with pytest.raises(RunPersistenceConflict, match="resolved run"):
+        await store.append_event(command, _event(command, 2, "run_started", "running"))
+    application = open_turn_application(path)
+    executor = AsyncMock()
+    try:
+        with pytest.raises(RunPersistenceConflict, match="cannot be redispatched"):
+            await application.submit(command, executor)
+        executor.assert_not_awaited()
+    finally:
+        await application.close()
 
 
 @pytest.mark.anyio
@@ -284,7 +355,7 @@ async def test_running_run_requires_reconciliation_and_is_not_redispatched(
 
 
 @pytest.mark.anyio
-async def test_closing_remote_run_preserves_recovery_gate(tmp_path: Path) -> None:
+async def test_closing_submitted_run_preserves_recovery_gate(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
     application = open_turn_application(db_path)
     started = asyncio.Event()
@@ -550,7 +621,7 @@ async def test_queued_recovery_is_returned_for_editor_restore(
 async def test_unbound_running_recovery_fails_without_persistent_gate(
     tmp_path: Path,
 ) -> None:
-    """确保无法定位远端 Turn 的历史残留不会永久阻塞新输入。"""
+    """确保缺少轮次坐标的历史任务不会永久阻塞新输入。"""
     db_path = tmp_path / "runtime.db"
     store = SQLiteRunStore(db_path)
     command = _command()

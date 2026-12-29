@@ -86,7 +86,7 @@ def snapshot_from_row(
     status = RunStatus(str(row["status"]))
     action = (
         recovery_action(status)
-        if status in RECOVERABLE_RUN_STATUSES
+        if status in RECOVERABLE_RUN_STATUSES and row["recovery_json"] is None
         else None
     )
     return RunSnapshot(

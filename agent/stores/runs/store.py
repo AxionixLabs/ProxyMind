@@ -163,7 +163,7 @@ class SQLiteRunStore:
                 identities.update(identity for identity, owners in bindings.items() if owners & coordinates)
                 for identity in identities:
                     if bindings.get(identity, set()) - coordinates:
-                        raise SessionDeletionConflict("local run session spans undeleted remote sessions")
+                        raise SessionDeletionConflict("local run session spans other session coordinates")
                 retire_keys(connection, "local_session", tuple(identities))
                 for identity in identities:
                     run_ids = tuple(str(row[0]) for row in connection.execute(
@@ -214,7 +214,7 @@ class SQLiteRunStore:
         if not any(row["name"] == "recovery_json" for row in connection.execute("PRAGMA table_info(run_snapshots)")):
             connection.execute("ALTER TABLE run_snapshots ADD COLUMN recovery_json TEXT")
         if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_facts'").fetchone():
-            connection.execute("""
+            migrated = connection.execute("""
                 UPDATE run_snapshots SET recovery_json = (
                     SELECT payload_json FROM run_facts
                      WHERE run_id = run_snapshots.run_id AND kind = 'recovery_resolution' AND position = 0
@@ -222,6 +222,11 @@ class SQLiteRunStore:
                     SELECT run_id FROM run_facts WHERE kind = 'recovery_resolution' AND position = 0
                 )
             """)
+            decisions = connection.execute(
+                "SELECT count(*) FROM run_facts WHERE kind = 'recovery_resolution'"
+            ).fetchone()[0]
+            if migrated.rowcount != decisions:
+                raise RunPersistenceConflict("recovery resolution has no matching snapshot")
             connection.execute("DROP TABLE run_facts")
         if any(row["name"] == "result_json" for row in connection.execute("PRAGMA table_info(run_outbox)")):
             connection.execute("ALTER TABLE run_outbox DROP COLUMN result_json")
@@ -298,7 +303,7 @@ class SQLiteRunStore:
                 "SELECT 1 FROM retired_session_coordinates WHERE cid = ? AND sid = ?",
                 (binding.cid, binding.sid),
             ).fetchone() is not None:
-                raise RunPersistenceConflict("remote session has been deleted")
+                raise RunPersistenceConflict("session has been deleted")
             row = connection.execute(
                 "SELECT * FROM run_snapshots WHERE run_id = ?",
                 (command.run_id,),
@@ -436,6 +441,8 @@ class SQLiteRunStore:
                 connection.commit()
                 return None
             raise RunPersistenceConflict("run event sequence was already committed")
+        if row["recovery_json"] is not None:
+            raise RunPersistenceConflict("resolved run cannot accept more events")
         if event.sequence != current_sequence + 1:
             raise RunPersistenceConflict("run event sequence is not continuous")
 
