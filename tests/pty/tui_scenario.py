@@ -62,7 +62,11 @@ from protocol.schema.stream_events import (
     TurnCompletedEvent,
     TurnInputAcceptedEvent,
 )
-from agent.protocol.commands import SteerTurnInput
+from agent.ports.conversation import ConfirmedTurn
+from agent.protocol.commands import (
+    SteerTurnInput,
+    TurnCoordinates,
+)
 
 
 class LocalTurn:
@@ -83,8 +87,8 @@ class LocalTurn:
         self.steer_requests.append(value)
         return None
 
-    async def status(self, cid, sid, turn_id):
-        return self.terminal
+    async def reconcile_turn(self, coordinates: TurnCoordinates):
+        return ConfirmedTurn(coordinates, self.terminal) if self.terminal else None
 
     async def fork_session(self, **kwargs):
         raise AssertionError("unexpected fork")

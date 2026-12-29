@@ -15,6 +15,7 @@ from agent.ports import (
     RunSnapshot,
 )
 from agent.composition import open_turn_application
+from agent.ports.conversation import ConfirmedTurn
 from agent.domain import RecoveryAction
 from agent.harness.sessions.loop import SessionLoop
 from agent.protocol import (
@@ -467,7 +468,8 @@ async def test_local_terminal_clears_persisted_and_cached_recovery_gate(
     with pytest.raises(RunRecoveryRequired):
         await application.submit(blocked, execute)
     sessions = AsyncMock()
-    sessions.status.return_value = status
+    assert command.coordinates is not None
+    sessions.reconcile_turn.return_value = ConfirmedTurn(command.coordinates, status)
 
     recovery = await application.reconcile_local_session(
         command.session_id,
@@ -483,7 +485,8 @@ async def test_local_terminal_clears_persisted_and_cached_recovery_gate(
     facts = await store.load_facts(command.run_id, kind="recovery_resolution")
     assert len(facts) == 1
     assert facts[0].payload["result_payload"]["status"] == status
-    sessions.status.assert_awaited_once_with("cid_test", "sid_test", "turn_local")
+    sessions.reconcile_turn.assert_awaited_once_with(command.coordinates)
+    assert recovery.confirmed_turns == (ConfirmedTurn(command.coordinates, status),)
 
 @pytest.mark.anyio
 async def test_queued_recovery_is_returned_for_editor_restore(
@@ -508,7 +511,7 @@ async def test_queued_recovery_is_returned_for_editor_restore(
     assert recovery.pending == ()
     assert recovery.restore_commands == (command,)
     assert recovery.resolved_run_ids == (command.run_id,)
-    protocol_client.status.assert_not_awaited()
+    protocol_client.reconcile_turn.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -534,7 +537,7 @@ async def test_unbound_running_recovery_fails_without_persistent_gate(
     assert recovery.restore_commands == ()
     assert recovery.resolved_run_ids == (command.run_id,)
     assert remaining == ()
-    protocol_client.status.assert_not_awaited()
+    protocol_client.reconcile_turn.assert_not_awaited()
 
 
 @pytest.mark.anyio

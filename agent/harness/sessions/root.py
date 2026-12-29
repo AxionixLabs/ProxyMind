@@ -35,7 +35,10 @@ from agent.ports import (
 from agent.protocol import AssistantReplySnapshot
 from agent.protocol.items import select_reply
 from agent.protocol.context_usage import ContextUsageRecord
-from agent.ports.conversation import ContextUsageFeed
+from agent.ports.conversation import (
+    ConfirmedTurn,
+    ContextUsageFeed,
+)
 from agent.ports.session_deletion import (
     LocalDeletionPlan,
     LocalDeletionTarget,
@@ -195,6 +198,16 @@ class RootConversationSession:
             self._terminal_observed = True
         else:
             self._pending_turns.add(turn_id)
+
+    def confirm_recovery(self, turn: ConfirmedTurn) -> bool:
+        """只核销当前会话收到的终态，迟到的回执不得污染切换后的会话。"""
+        binding = turn.coordinates
+        if (binding.cid, binding.sid) != (self.cid, self.sid):
+            return False
+        self.observe_kernel_turn(binding.cid, binding.sid, binding.turn_id, terminal=True)
+        if turn.recovered_reply:
+            self.remember_assistant_reply(turn.recovered_reply)
+        return True
 
     def _capture_exit(
         self, disposition: typing.Literal["recoverable", "archived", "pending_delete"],

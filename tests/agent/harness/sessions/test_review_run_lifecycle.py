@@ -317,4 +317,4 @@ async def test_queued_review_recovery_preserves_exact_command_for_redispatch(
     assert recovery.restore_commands == ()
     assert recovery.resolved_run_ids == ()
     assert recovery.pending[0].command == command
-    protocol_client.status.assert_not_awaited()
+    protocol_client.reconcile_turn.assert_not_awaited()

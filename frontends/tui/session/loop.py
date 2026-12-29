@@ -57,6 +57,7 @@ from .turn import (
     run_tui_model_turn
 )
 from .turn_input import TuiTurnInputControl
+from ..adapters.markdown import render_tui_assistant_markdown
 from ..core.models import (
     MailboxRunRequest,
     TranscriptBacktrackRequest
@@ -108,7 +109,12 @@ def _restore_recovery_commands(
     state: TuiSessionState,
     recovery: SessionRecoveryResult,
 ) -> None:
-    """把确定未执行的持久化命令按普通中断策略恢复到编辑框。"""
+    """同步已确认终态和补写的答复，再把确定未执行的命令恢复到编辑框。"""
+    for turn in recovery.confirmed_turns:
+        if host.conversation.confirm_recovery(turn) and turn.recovered_reply:
+            runtime.queue_background_block(render_tui_assistant_markdown(
+                turn.recovered_reply, runtime.terminal_width, hyperlinks=runtime.hyperlinks_enabled,
+            ))
     commands = recovery.restore_commands
     if not commands:
         return None

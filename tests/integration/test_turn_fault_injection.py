@@ -20,7 +20,10 @@ from frontends.tui.core.queued import TuiSubmission
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.session.turn_input import TuiTurnInputControl
 from protocol.schema.stream_events import MarkerEvent
-from agent.ports.conversation import LocalSessionsPort
+from agent.ports.conversation import (
+    ConfirmedTurn,
+    LocalSessionsPort,
+)
 
 
 class _Attachments:
@@ -193,14 +196,15 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
     assert accepted == ["run-first"]
 
     sessions = AsyncMock()
-    sessions.status.return_value = None
+    sessions.reconcile_turn.return_value = None
     pending = await application.reconcile_local_session(session_id, sessions)
     assert [snapshot.command.run_id for snapshot in pending.pending] == [
         "run-first",
     ]
     assert dispatched == []
 
-    sessions.status.return_value = "interrupted"
+    assert first.coordinates is not None
+    sessions.reconcile_turn.return_value = ConfirmedTurn(first.coordinates, "interrupted")
     settled = await application.reconcile_local_session(session_id, sessions)
     assert settled.pending == ()
 

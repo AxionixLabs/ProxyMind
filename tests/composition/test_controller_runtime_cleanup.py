@@ -18,6 +18,8 @@ from agent.harness.sessions.conversation import ConversationState
 from agent.harness.sessions.root import RootConversationSession
 from agent.domain.policies import preset_permissions
 from agent.ports import TurnSessionContextPort
+from agent.ports.conversation import ConfirmedTurn
+from agent.protocol.commands import TurnCoordinates
 from agent.protocol.context_usage import (
     ContextUsageRecord,
     SessionTokenUsageRecord,
@@ -618,6 +620,28 @@ async def test_root_session_marks_new_binding_as_forkable_history() -> None:
     assert session.turn_count == 0
     assert session.session_bound is True
     assert session.fork_source_available is True
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("remaining", [False, True])
+async def test_root_session_recovery_settles_only_matching_turns(remaining: bool) -> None:
+    coordinates = TurnCoordinates("cid_test_12345678", "sid_test_1_abcdef", "turn_1")
+    entries = tuple(
+        TranscriptEntry("2026-09-07T00:00:00Z", event, coordinates.sid, turn_id, "system")
+        for turn_id in (("turn_1", "turn_2") if remaining else ("turn_1",))
+        for event in ("turn.started", "turn.reconciliation_required")
+    )
+    session, _resources = _root_session(transcript_entries=entries)
+    await session.bind(coordinates.cid, coordinates.sid)
+    other = replace(coordinates, sid="sid_other")
+    assert not session.confirm_recovery(ConfirmedTurn(other, "completed", "unrelated"))
+    assert session.assistant_reply_snapshot() is None
+    assert session.confirm_recovery(ConfirmedTurn(coordinates, "completed", "recovered"))
+    reply = session.assistant_reply_snapshot()
+    assert reply is not None and reply.source == "recovered"
+    await session.end(reason="exit")
+    snapshot = session.take_exit_snapshot()
+    assert snapshot is not None and snapshot.execution_settled is not remaining
 
 
 @pytest.mark.anyio

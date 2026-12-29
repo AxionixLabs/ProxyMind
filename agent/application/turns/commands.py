@@ -6,7 +6,10 @@ import typing
 from dataclasses import dataclass
 
 from agent.domain import RecoveryAction
-from agent.ports.conversation import LocalSessionsPort
+from agent.ports.conversation import (
+    ConfirmedTurn,
+    LocalSessionsPort,
+)
 from agent.ports import (
     RecoveryResolution,
     RunFact,
@@ -50,6 +53,7 @@ class SessionRecoveryResult:
     restore_commands: tuple[RunCommand, ...]
     resolved_run_ids: tuple[str, ...]
     redispatch_reviews: tuple[SubmitReviewCommand, ...] = ()
+    confirmed_turns: tuple[ConfirmedTurn, ...] = ()
 
 
 class TurnApplication(typing.Generic[ResultValue]):
@@ -137,6 +141,7 @@ class TurnApplication(typing.Generic[ResultValue]):
             return SessionRecoveryResult(snapshots, (), ())
         restored: list[RunCommand] = []
         queued_reviews: list[SubmitReviewCommand] = []
+        confirmed_turns: list[ConfirmedTurn] = []
         resolved: list[str] = []
         for snapshot in snapshots:
             command = snapshot.command
@@ -158,17 +163,21 @@ class TurnApplication(typing.Generic[ResultValue]):
                     )
                     resolved.append(command.run_id)
                     continue
-                status = await sessions.status(binding.cid, binding.sid, binding.turn_id)
-                if status not in ("completed", "failed", "interrupted", "cancelled"):
+                turn = await sessions.reconcile_turn(binding)
+                if turn is None or turn.coordinates != binding:
                     continue
                 await self.resolve_recovery(
                     command.run_id, request_id=f"local_resolved_{command.run_id}",
-                    resolution="committed" if status == "completed" else "failed",
-                    result_payload={"status": status, "turn_id": binding.turn_id},
-                    error="" if status == "completed" else status,
+                    resolution="committed" if turn.status == "completed" else "failed",
+                    result_payload={"status": turn.status, "turn_id": binding.turn_id},
+                    error="" if turn.status == "completed" else turn.status,
                 )
+                confirmed_turns.append(turn)
             resolved.append(command.run_id)
-        return SessionRecoveryResult(await self.recover_session(session_id), tuple(restored), tuple(resolved), tuple(queued_reviews))
+        return SessionRecoveryResult(
+            await self.recover_session(session_id), tuple(restored), tuple(resolved),
+            tuple(queued_reviews), tuple(confirmed_turns),
+        )
 
     async def events(
         self,

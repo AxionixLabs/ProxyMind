@@ -6,6 +6,7 @@ from collections.abc import (
     Callable,
     Collection,
 )
+from dataclasses import dataclass
 from pathlib import Path
 
 from agent.domain.hooks import SessionEndReason
@@ -17,6 +18,7 @@ from agent.protocol.context_usage import ContextUsageRecord
 from agent.protocol.commands import (
     ConversationForkReceipt,
     SteerTurnInput,
+    TurnCoordinates,
 )
 
 if typing.TYPE_CHECKING:
@@ -26,22 +28,32 @@ if typing.TYPE_CHECKING:
     )
 
 __all__ = (
+    "ConfirmedTurn",
     "ContextUsageFeed",
     "ConversationHistoryPort",
     "RootConversationPort",
 )
 
 
+@dataclass(frozen=True, slots=True)
+class ConfirmedTurn:
+    """对账后已写入转录的终态，仅携带本次新补写的答复供活动会话展示。"""
+
+    coordinates: TurnCoordinates
+    status: typing.Literal["completed", "failed", "interrupted"]
+    recovered_reply: str = ""
+
+
 @typing.runtime_checkable
 class LocalSessionsPort(typing.Protocol):
-    """按本地会话快照分支，宿主保有分支身份，执行端不向云端传输记录。"""
+    """由本地内核适配器按会话身份提供追加输入、终态对账和分支操作。"""
 
     async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
         """仅向匹配的活动线程补充输入，未知回执返回空值，禁止重复发送。"""
         ...
 
-    async def status(self, cid: str, sid: str, turn_id: str) -> str | None:
-        """读取已持久化的本地终态，无证据时不得重新提交。"""
+    async def reconcile_turn(self, coordinates: TurnCoordinates) -> ConfirmedTurn | None:
+        """核实并持久化指定轮次终态，无证据时保持待确认且不得重新提交。"""
         ...
 
     async def fork_session(
@@ -174,6 +186,10 @@ class ConversationHistoryPort(typing.Protocol):
 
 class RootConversationPort(typing.Protocol):
     """定义入口观察和控制根会话生命周期所需的公共边界。"""
+
+    def confirm_recovery(self, turn: ConfirmedTurn) -> bool:
+        """由根会话核销已确认的轮次，返回答复是否属于当前会话。"""
+        ...
 
     def take_exit_snapshot(self) -> "SessionExitSnapshot | None":
         """转交并释放结束事务冻结的事实；统一收尾消费一次，失败时直接丢弃。"""
