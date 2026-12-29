@@ -1588,63 +1588,6 @@ const host = {
   },
 };
 
-// 选择文件只用于定位。只在原有受限上下文中装载已固定摘要的接口。
-function installedDesktop() {
-  const base = process.platform === "win32" ? process.env.LOCALAPPDATA :
-    homeDir && path.join(homeDir, process.platform === "darwin" ? "Library/Application Support" : ".local/share");
-  if (!base || !path.isAbsolute(base)) return;
-  const dir = path.join(base, "Eidos", "Shared", "runtimes", "sky", process.platform + "-" + process.arch);
-  const read = (file, limit) => {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.size > limit) throw Error("Invalid desktop binding");
-    return fs.readFileSync(file);
-  };
-  let source;
-  try {
-    const { active } = JSON.parse(read(path.join(dir, "mind.json"), 4096).toString());
-    if (typeof active !== "string" || !/^[a-f0-9]{64}$/.test(active)) return;
-    source = read(path.join(dir, active, "lib/node_modules/@eidos/repl/desktop.js"), 32768);
-  } catch {
-    return;
-  }
-  if (crypto.createHash("sha256").update(source).digest("hex") !==
-      "6b41726e4ed67d95814de5b22dbab37af08c72e03f8c9cfee70efd09d56cb458") return;
-  const factory = vm.runInContext("(" + source.toString().slice("export default ".length) + ")", context);
-  const tool = host.tool.bind(host, "computer");
-  const emit = host.emitImage.bind(host);
-  let observed;
-  return factory(async request => {
-    const sample = observed;
-    observed = undefined;
-    if (request.op === "listWindows") return (await tool({ action: "list_windows" })).data.windows;
-    if (request.op === "observe") {
-      const { window, screenshot } = request;
-      if (!window) throw Error("Expected a window from computer.listWindows()");
-      const reply = await tool({ action: "observe", window, screenshot });
-      if (screenshot && reply.data.image) await emit(reply);
-      observed = { window, observation: reply.data.observation };
-      return reply.data;
-    }
-    if (!sample) throw Error("Capture a fresh observation");
-    const { op, x, y, endX, endY, text } = request;
-    const target = { x, y };
-    let input;
-    switch (op) {
-      case "click": case "rightClick": case "doubleClick":
-        input = { action: "click", target, button: op === "rightClick" ? "right" : "left", count: op === "doubleClick" ? 2 : 1 };
-        break;
-      case "move": input = { action: "move", target, duration_ms: 0 }; break;
-      case "drag": input = { action: "drag", start: target, end: { x: endX, y: endY }, duration_ms: 300 }; break;
-      case "type": input = { action: "type_text", text }; break;
-      case "enter": input = { action: "press_key", keys: ["ENTER"] }; break;
-      default: throw Error("Unsupported desktop action");
-    }
-    return (await tool({ ...sample, ...input })).data;
-  });
-}
-
-const computer = installedDesktop();
-
 async function handleExec(message) {
   clearLocalFileModuleCaches();
   activeExecId = message.id;
@@ -1682,7 +1625,6 @@ async function handleExec(message) {
     let output = "";
 
     context.host = host;
-    if (computer) context.computer = computer;
     context.tmpDir = tmpDir;
 
     await execContextStorage.run(execState, async () => {
