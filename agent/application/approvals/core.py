@@ -277,11 +277,11 @@ class ApprovalCore:
         self._registry = registry or RunApprovalRegistry()
         self._clock = clock
 
-    async def request(self, action: ApprovalAction) -> ApprovalFact:
-        """执行一次可恢复、可去重的审批请求。"""
+    async def request(self, action: ApprovalAction, *, kernel_approval: bool = False) -> ApprovalFact:
+        """按请求身份去重，内核回调不读写宿主的可复用授权。"""
         return await self._registry.run(
             action,
-            lambda: self._request_once(action),
+            lambda: self._request_once(action, kernel_approval=kernel_approval),
         )
 
     async def close(self) -> None:
@@ -319,7 +319,7 @@ class ApprovalCore:
         await journal.commit(effect, payload)
         return ApprovalExecutionResult(fact, payload)
 
-    async def _request_once(self, action: ApprovalAction) -> ApprovalFact:
+    async def _request_once(self, action: ApprovalAction, *, kernel_approval: bool) -> ApprovalFact:
         """处理一次已经按身份去重的审批请求。"""
         current = await self._facts.find(action.identity)
         if current is not None:
@@ -335,7 +335,7 @@ class ApprovalCore:
         if current.state is not ApprovalFactState.REQUESTED:
             return current
 
-        grant = await self._grants.find(approval_grant_key(action))
+        grant = None if kernel_approval else await self._grants.find(approval_grant_key(action))
         if grant is not None:
             return await self._resolve(
                 action,
@@ -348,7 +348,7 @@ class ApprovalCore:
                 reason=ApprovalResolutionReason.POLICY,
             )
 
-        policy_decision = self._policy.evaluate(action)
+        policy_decision = None if kernel_approval else self._policy.evaluate(action)
         if policy_decision is not None:
             return await self._resolve(
                 action,
@@ -358,7 +358,7 @@ class ApprovalCore:
                 reason=ApprovalResolutionReason.POLICY,
             )
 
-        review = await self._reviewers.review(action)
+        review = None if kernel_approval else await self._reviewers.review(action)
         if review is not None:
             return await self._resolve(
                 action,
@@ -396,6 +396,7 @@ class ApprovalCore:
             decision,
             source=ApprovalDecisionSource.USER,
             reason=ApprovalResolutionReason.USER,
+            kernel_approval=kernel_approval,
         )
 
     async def _resolve(
@@ -406,6 +407,7 @@ class ApprovalCore:
         *,
         source: ApprovalDecisionSource,
         reason: ApprovalResolutionReason,
+        kernel_approval: bool = False,
     ) -> ApprovalFact:
         """校验并提交决定，成功的 Session grant 才进入 grant store。"""
         validate_decision(action, decision)
@@ -423,7 +425,7 @@ class ApprovalCore:
                 and decision.kind is ApprovalDecisionKind.APPLY_AMENDMENT
             )
         )
-        if remember_for_session:
+        if remember_for_session and not kernel_approval:
             grant_decision = ApprovalDecision(
                 kind=ApprovalDecisionKind.ALLOW_FOR_SESSION,
                 action_fingerprint=action.fingerprint,

@@ -319,6 +319,8 @@ def _network_target_label(payload: dict[str, typing.Any]) -> str | None:
     if not host:
         return None
     protocol = protocol or "https"
+    if port is None and payload.get("kernel_approval") is True:
+        return f"{protocol}://{host}"
     if port is None:
         port = {
             "http": 80,

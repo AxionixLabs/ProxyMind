@@ -164,7 +164,7 @@ class DomainApprovalCoordinator:
         payload = dict(presentation)
         self._presentation.register(action, payload)
         try:
-            fact = await self._core.request(action)
+            fact = await self._core.request(action, kernel_approval=payload.get("kernel_approval") is True)
             legacy_outcome = self._presentation.take_outcome(action.identity)
             if legacy_outcome is not None:
                 return legacy_outcome

@@ -95,6 +95,10 @@ def approval_action_fingerprint(
             for field_name in field_names
         },
     }
+    if payload.get("kernel_approval") is True:
+        fields["available_decisions"] = payload.get("available_decisions")
+        fields["additional_permissions"] = payload.get("additional_permissions")
+        fields["environment_id"] = payload.get("environment_id")
     if normalized_kind == "command":
         fields["tty"] = bool(fields["tty"])
         fields["parsed_cmd"] = fields["parsed_cmd"] or []

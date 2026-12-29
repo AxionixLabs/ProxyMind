@@ -5,7 +5,14 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agent.adapters.protocol.native_callbacks import HostCallbacks
+from agent.application.approvals.factory import build_approval_request
+from agent.application.approvals.legacy import (
+    DomainApprovalCoordinator,
+    domain_action_from_request,
+)
 from agent.domain.mcp_elicitation import ElicitationResponse
+from agent.stores.approvals.facts import InMemoryApprovalFactStore
+from agent.stores.approvals.grants import InMemorySessionGrantStore
 
 
 @pytest.fixture
@@ -77,7 +84,7 @@ async def test_file_approval_joins_only_the_matching_live_change():
     coordinator.request_outcome.return_value = SimpleNamespace(decision="accept")
     host = HostCallbacks(SimpleNamespace(
         approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
-        turn_id="key", cwd="/work",
+        sid="session", turn_id="key", cwd="/work",
     ), {}, {}, None)
     item = sdk.FileChangeThreadItem.model_validate({
         "type": "fileChange", "id": "op", "status": "inProgress", "changes": [
@@ -102,3 +109,113 @@ async def test_file_approval_joins_only_the_matching_live_change():
     approval = coordinator.request_outcome.await_args.args[0]
     assert approval["files"] == ["new.txt", "old.txt", "a.txt", "b.txt"]
     assert all(text in approval["patch"] for text in ("+new text", "-old text", "-before", "+after", "b.txt"))
+    assert build_approval_request(approval).key.kind == "apply_patch"
+
+
+@pytest.fixture
+def kernel_approval():
+    ui = AsyncMock()
+    coordinator = DomainApprovalCoordinator(
+        ui, fact_store=InMemoryApprovalFactStore(), grant_store=InMemorySessionGrantStore(),
+    )
+    context = SimpleNamespace(
+        sid="session", turn_id="local-turn", cwd="/work", approval_coordinator=coordinator,
+        permissions=SimpleNamespace(approval_policy="on-request"),
+    )
+    params = {
+        "threadId": "thread", "turnId": "kernel-turn", "itemId": "op", "startedAtMs": 10,
+        "kind": "command", "command": "echo ok", "cwd": "/work", "environmentId": "local",
+    }
+    return HostCallbacks(context, {}, {}, None), ui.request_outcome, params
+
+
+@pytest.mark.anyio
+async def test_same_operation_prompted_per_callback_and_only_kernel_reuses_grants(kernel_approval):
+    host, prompt, params = kernel_approval
+    params["availableDecisions"] = ["accept", "acceptForSession", "decline"]
+    prompt.side_effect = [SimpleNamespace(decision="acceptForSession"), SimpleNamespace(decision="decline")]
+    method = "item/commandExecution/requestApproval"
+    assert await host.answer(method, params) == {"decision": "acceptForSession"}
+    assert await host.answer(method, params) == {"decision": "acceptForSession"}
+    retry = {**params, "approvalId": "retry"}
+    assert await host.answer(method, retry) == {"decision": "decline"}
+    assert prompt.await_count == 2
+    first, second = [build_approval_request(call.args[0]) for call in prompt.await_args_list]
+    assert first.key.request_id != second.key.request_id
+    assert first.key.approval_id == first.key.call_id == second.key.call_id == "op"
+    identity = domain_action_from_request(second).identity
+    assert (identity.session_id, identity.run_id, identity.approval_id) == ("session", "local-turn", "retry")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("params_delta", "kind", "decisions"), [
+    ({}, "command", ("accept", "cancel")),
+    ({"kind": "writeStdin", "approvalId": "stdin", "availableDecisions": ["accept", "decline"]},
+     "write_stdin", ("accept", "decline")),
+    ({"kind": "humanCommand", "availableDecisions": ["decline", "accept"]},
+     "command", ("decline", "accept")),
+    ({"additionalPermissions": {"network": {"enabled": True}}}, "command", ("accept", "cancel")),
+])
+async def test_kernel_command_decisions_never_widen(kernel_approval, params_delta, kind, decisions):
+    host, prompt, params = kernel_approval
+    prompt.return_value = SimpleNamespace(decision="acceptForSession")
+    result = await host.answer("item/commandExecution/requestApproval", {**params, **params_delta})
+    assert result == {"decision": "decline"}
+    request = build_approval_request(prompt.await_args.args[0])
+    assert request.key.kind == kind
+    assert request.decisions == decisions
+    if "additionalPermissions" in params_delta:
+        assert request.presentation.additional_permissions == params_delta["additionalPermissions"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("from_available", [True, False])
+async def test_kernel_execpolicy_amendment_round_trip(kernel_approval, from_available):
+    host, prompt, params = kernel_approval
+    decision = "acceptWithExecpolicyAmendment"
+    rule = {decision: {"execpolicy_amendment": ["echo", "ok"]}}
+    if from_available:
+        params["availableDecisions"] = ["accept", rule, "cancel"]
+    else:
+        params["proposedExecpolicyAmendment"] = ["echo", "ok"]
+    prompt.return_value = SimpleNamespace(decision=decision)
+    assert await host.answer("item/commandExecution/requestApproval", params) == {"decision": rule}
+    request = build_approval_request(prompt.await_args.args[0])
+    assert request.presentation.amendment.command_prefix == ("echo", "ok")
+    assert request.decisions == ("accept", decision, "cancel")
+
+
+@pytest.mark.anyio
+async def test_kernel_network_amendment_shows_exact_target(kernel_approval):
+    host, prompt, params = kernel_approval
+    decision = "applyNetworkPolicyAmendment"
+    rule = {"host": "docs.test", "action": "allow"}
+    params.update(
+        networkApprovalContext={"host": "docs.test", "protocol": "socks5Tcp"},
+        proposedNetworkPolicyAmendments=[{**rule, "action": "deny"}, rule],
+    )
+    prompt.return_value = SimpleNamespace(decision=decision)
+    assert await host.answer("item/commandExecution/requestApproval", params) == {
+        "decision": {decision: {"network_policy_amendment": rule}},
+    }
+    request = build_approval_request(prompt.await_args.args[0])
+    assert request.presentation.network_target == "socks5_tcp://docs.test"
+    assert request.decisions == ("accept", "acceptForSession", decision, "cancel")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("change", [
+    {"approvalId": " "}, {"kind": "unknown"}, {"availableDecisions": []},
+    {"availableDecisions": [{"acceptWithExecpolicyAmendment": {"execpolicy_amendment": []}}]},
+    {"availableDecisions": ["unknown"]}, {"additionalPermissions": {"unsupported": True}},
+    {"networkApprovalContext": {"host": "docs.test", "protocol": "unknown"}},
+    {"networkApprovalContext": {"host": "docs.test", "protocol": "https"},
+     "availableDecisions": [{"applyNetworkPolicyAmendment": {
+         "network_policy_amendment": {"host": "other.test", "action": "allow"},
+     }}]},
+])
+async def test_kernel_malformed_or_unsupported_approvals_fail_closed(kernel_approval, change):
+    host, prompt, params = kernel_approval
+    result = await host.answer("item/commandExecution/requestApproval", {**params, **change})
+    assert result == {"decision": "decline"}
+    prompt.assert_not_awaited()

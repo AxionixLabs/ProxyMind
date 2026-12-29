@@ -29,6 +29,7 @@ from agent.application.turns.context import (
     ToolInvocation,
     TurnContext,
 )
+from agent.domain.identifiers import derive_stable_id
 from agent.domain.mcp_elicitation import (
     ElicitationField,
     ElicitationRequest,
@@ -152,6 +153,113 @@ def _permission_profiles(raw: ThawedJsonValue) -> tuple[Payload, Payload] | None
     return (display, grant) if grant else None
 
 
+def _approval_identity(
+    context: TurnContext, method: str, item: str, params: Payload,
+) -> Payload | None:
+    """同一操作的初次审批、沙箱重试和输入审批各有独立身份。"""
+    callback = params.get("approvalId")
+    if callback is not None and (
+        not isinstance(callback, str) or not callback.strip() or callback != callback.strip()
+    ):
+        return None
+    key = derive_stable_id("approval", json.dumps([
+        context.sid, context.turn_id, method, params.get("threadId"), params.get("turnId"), item, callback,
+    ]))
+    return {
+        "id": key, "request_id": key, "action_id": key,
+        "call_id": item, "approval_id": callback or item,
+        "sid": context.sid, "turn_id": context.turn_id, "kernel_approval": True,
+    }
+
+
+def _command_details(params: Payload) -> Payload | None:
+    """区分命令、终端输入和网络请求，不能完整展示的权限不得授权。"""
+    kind, command = params.get("kind", "command"), params.get("command")
+    if kind not in ("command", "humanCommand", "writeStdin"):
+        return None
+    network = params.get("networkApprovalContext")
+    details: Payload = {"kind": "command", "tool": "exec_command"}
+    if network is not None:
+        if not isinstance(network, dict) or kind == "writeStdin":
+            return None
+        host, protocol = network.get("host"), network.get("protocol")
+        if (
+            not isinstance(host, str) or not host or not host.isprintable() or host != host.strip()
+            or not isinstance(protocol, str) or protocol not in ("http", "https", "socks5Tcp", "socks5Udp")
+        ):
+            return None
+        protocol = {"socks5Tcp": "socks5_tcp", "socks5Udp": "socks5_udp"}.get(protocol, protocol)
+        details.update(kind="network_access", host=host, protocol=protocol, target=f"{protocol}://{host}")
+    elif not isinstance(command, str) or not command.strip():
+        return None
+    elif kind == "writeStdin":
+        details.update(kind="write_stdin", tool="write_stdin", input=command)
+    if params.get("additionalPermissions") is not None:
+        profiles = _permission_profiles(params["additionalPermissions"])
+        if profiles is None:
+            return None
+        details["additional_permissions"] = profiles[0]
+    return details
+
+
+_EXEC_RULE = "acceptWithExecpolicyAmendment"
+_NETWORK_RULE = "applyNetworkPolicyAmendment"
+
+
+def _default_decisions(approval: Payload, params: Payload) -> list[ThawedJsonValue]:
+    """仅在内核未指定选项时按请求类型生成默认项。"""
+    choices: list[ThawedJsonValue] = ["accept"]
+    if approval["kind"] == "apply_patch":
+        return ["accept", "acceptForSession", "decline", "cancel"]
+    if approval["kind"] == "network_access":
+        choices.append("acceptForSession")
+        proposals = params.get("proposedNetworkPolicyAmendments")
+        if isinstance(proposals, list):
+            for rule in proposals:
+                if isinstance(rule, dict) and rule.get("action") == "allow":
+                    choices.append({_NETWORK_RULE: {"network_policy_amendment": rule}})
+                    break
+    elif "additional_permissions" not in approval and params.get("proposedExecpolicyAmendment"):
+        choices.append({_EXEC_RULE: {"execpolicy_amendment": params["proposedExecpolicyAmendment"]}})
+    choices.append("cancel")
+    return choices
+
+
+def _approval_decisions(approval: Payload, params: Payload) -> Payload:
+    """保留内核选项顺序和原始回包，只展示能准确表达范围的策略提案。"""
+    raw = params.get("availableDecisions")
+    if raw is None:
+        raw = _default_decisions(approval, params)
+    if not isinstance(raw, list):
+        return {}
+    choices: Payload = {}
+    for option in raw:
+        if isinstance(option, str) and option in ("accept", "acceptForSession", "decline", "cancel"):
+            choices[option] = option
+        elif isinstance(option, dict) and len(option) == 1:
+            name, rule = next(iter(option.items()))
+            if not isinstance(rule, dict) or len(rule) != 1:
+                continue
+            if name == _EXEC_RULE and approval["kind"] == "command":
+                prefix = rule.get("execpolicy_amendment")
+                if not isinstance(prefix, list) or not prefix or not all(
+                    isinstance(token, str) and token.strip() and token.isprintable() for token in prefix
+                ):
+                    continue
+                approval["proposed_execpolicy_amendment"] = {"command": prefix}
+            elif name == _NETWORK_RULE and approval["kind"] == "network_access":
+                amendment = rule.get("network_policy_amendment")
+                if amendment != {"host": approval["host"], "action": "allow"}:
+                    continue
+                approval["proposed_network_policy_amendment"] = amendment
+            else:
+                continue
+            if name in choices and choices[name] != option:
+                return {}
+            choices[name] = option
+    return choices
+
+
 @dataclass(slots=True)
 class HostCallbacks:
     """绑定单轮工具快照和交互端口，拒绝未声明的请求。"""
@@ -231,29 +339,41 @@ class HostCallbacks:
         item = params.get("itemId")
         if (
             coordinator is None or self.context.permissions.approval_policy == "never"
-            or not isinstance(item, str) or not item
+            or not isinstance(item, str) or not item.strip()
             or method not in {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
         ):
             return {"decision": "decline"}
         patch = method == "item/fileChange/requestApproval"
-        key = f"{self.context.turn_id}-{item}"
+        identity = _approval_identity(self.context, method, item, params)
+        if identity is None:
+            return {"decision": "decline"}
         approval: Payload = {
-            "id": key, "request_id": key, "call_id": item,
-            "tool": "apply_patch" if patch else "exec_command",
+            **identity,
             "arguments": dict(params), "category": "patch" if patch else "exec",
-            "command": str(params.get("command") or params.get("grantRoot") or ""),
+            "command": str(params.get("command") or ""),
             "reason": str(params.get("reason") or "本地执行请求额外权限"),
             "cwd": str(params.get("cwd") or self.context.cwd),
-            "risk": "local_policy", "environment": "host",
+            "risk": "local_policy", "environment_id": str(params.get("environmentId") or "host"),
         }
         if patch:
+            approval.update(kind="apply_patch", tool="apply_patch")
+            root = params.get("grantRoot")
+            if root is not None:
+                if not isinstance(root, str) or not root.strip() or not root.isprintable():
+                    return {"decision": "decline"}
+                approval["reason"] = f"{approval['reason']}\n会话写入范围 {root}"
             details = await self._patch_details(params, item)
-            if details is None:
-                return {"decision": "decline"}
-            approval.update(details)
+        else:
+            details = _command_details(params)
+        if details is None:
+            return {"decision": "decline"}
+        approval.update(details)
+        choices = _approval_decisions(approval, params)
+        if not choices:
+            return {"decision": "decline"}
+        approval["available_decisions"] = list(choices)
         outcome = await coordinator.request_outcome(approval)
-        decision = outcome.decision
-        return {"decision": decision if decision in ("accept", "acceptForSession", "cancel") else "decline"}
+        return {"decision": choices.get(outcome.decision, "decline")}
 
     async def _permissions(self, params: Payload) -> Payload:
         """只回传用户明确批准的范围，授权状态和过期由内核管理。"""
@@ -269,11 +389,13 @@ class HostCallbacks:
         if profiles is None:
             return denied
         display, grant = profiles
-        key = f"{self.context.turn_id}-{item}"
+        identity = _approval_identity(self.context, "item/permissions/requestApproval", item, params)
+        if identity is None:
+            return denied
         environment = str(params.get("environmentId") or "")
         reason = str(params.get("reason") or "")
         outcome = await coordinator.request_outcome({
-            "id": key, "request_id": key, "call_id": item, "turn_id": self.context.turn_id,
+            **identity,
             "kind": "request_permissions", "tool": "request_permissions",
             "arguments": {"permissions": display, "reason": reason, "environment_id": environment},
             "permissions": display, "reason": reason, "environment_id": environment,
@@ -329,6 +451,7 @@ class HostCallbacks:
                     return declined
                 outcome = await coordinator.request_outcome({
                     "id": identity, "request_id": identity, "call_id": identity, "turn_id": ctx.turn_id,
+                    "sid": ctx.sid, "kernel_approval": True,
                     "kind": "mcp_tool_call", "server": server, "tool_name": tool,
                     "tool": f"mcp__{server}__{tool}", "arguments": arguments,
                     "available_decisions": ["accept", "cancel"], "risk": "local_policy",
