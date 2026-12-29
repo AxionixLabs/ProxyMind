@@ -79,6 +79,7 @@ from infrastructure.platform.network import (
 from infrastructure.services.runtime_owner import ServiceRuntimeOwner
 from infrastructure.services.configuration_host import ConfigServiceRuntime
 from infrastructure.services.turn_environment import capture_turn_environment
+from infrastructure.update.kernel import kernel_resolver
 from observability import (
     observe,
     observe_exception,
@@ -323,6 +324,7 @@ class ApplicationHost:
         self.local_sessions = NativeSessions(
             NativeRuntime.discover(
                 root, state_home(), active_preferences=self.settings.preference_config,
+                resolver=kernel_resolver(application_layout),
                 extension_settings=self._extension_settings,
                 mcp_menu=lambda: self.execution.external_mcp,
                 skill_settings=lambda: self.settings.config.load().get("skills"),

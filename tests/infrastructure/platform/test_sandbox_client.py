@@ -8,7 +8,6 @@ from unittest.mock import (
 
 import pytest
 
-from agent.adapters.protocol.native_config import NativeRuntime
 from agent.capabilities import InMemoryProcessCapability
 from agent.domain.approvals import NetworkProtocol
 from agent.domain.approvals import NetworkTarget
@@ -22,6 +21,7 @@ from infrastructure.platform.sandbox import (
     SandboxProtocolError,
     SandboxProcess,
 )
+from infrastructure.update.kernel import kernel_resolver
 from infrastructure.workspace.commands.sandbox_failures import SandboxToolFailure
 from infrastructure.workspace.commands.sandbox_failures import map_sandbox_failure
 from infrastructure.workspace.runtime import WorkspaceCoding
@@ -99,7 +99,8 @@ def test_native_coding_reuses_application_layout_for_sandbox_paths(tmp_path) -> 
         assert coding._process_sessions._sandbox_client is None
         sandbox_client = coding._process_sessions._require_sandbox()
         assert coding._process_sessions._require_sandbox() is sandbox_client
-        assert sandbox_client.executable == NativeRuntime.discover(layout.root, tmp_path).binary
+        assert sandbox_client.executable.__self__.resolver == kernel_resolver(layout)
+        assert sandbox_client.executable.__self__.binary is None
         assert sandbox_client.platform == layout.platform
     finally:
         asyncio.run(coding.close())
@@ -153,11 +154,10 @@ def test_composition_resolves_source_sandbox_layout_when_omitted(
         entry_file=repository_root / "main.py",
         argv0="main.py",
     )
-    expected = NativeRuntime.discover(layout.root, tmp_path).binary
     try:
         client = coding._process_sessions._require_sandbox()
         assert client is not None
-        assert client.executable == expected
+        assert client.executable.__self__.resolver == kernel_resolver(layout)
     finally:
         asyncio.run(coding.close())
 

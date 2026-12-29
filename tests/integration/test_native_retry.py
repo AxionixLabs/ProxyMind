@@ -34,7 +34,7 @@ from frontends.output.jsonl import (
 async def test_kernel_retries_interrupted_model_stream_and_replaces_only_partial_text(tmp_path, repository_root):
     sdk = pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
-    if not binary.is_file():
+    if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
     runtime = NativeRuntime(binary, tmp_path / "kernel")
     requests = []
@@ -76,7 +76,7 @@ async def test_kernel_retries_interrupted_model_stream_and_replaces_only_partial
         worker = threading.Thread(target=model.serve_forever, daemon=True)
         worker.start()
         try:
-            config = runtime.configure(str(tmp_path), {"primary": {
+            config = await runtime.configure(str(tmp_path), {"primary": {
                 "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
                 "model": "test", "route": "responses",
             }}, store)

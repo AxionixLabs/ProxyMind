@@ -26,24 +26,31 @@ def _receipt(tmp_path: Path, protocol: int = 1) -> dict[str, str]:
     contents = b"worker"
     manifest = json.dumps({
         "version": "0.1.0",
+        "platform": sys.platform, "arch": arch,
+        "node_modules": "bin/node_modules",
         "node_path": bundle.NODE,
         "mcp_entry": bundle.ENTRY,
         "node_repl": {"protocol": protocol, "worker": bundle.WORKER},
         "files": {
             bundle.NODE: hashlib.sha256(b"node").hexdigest(),
+            bundle.ENTRY: hashlib.sha256(b"entry").hexdigest(),
             bundle.WORKER: hashlib.sha256(contents).hexdigest(),
         },
     }).encode()
-    root = tmp_path / hashlib.sha256(manifest).hexdigest()
+    digest = hashlib.sha256(manifest).hexdigest()
+    root = tmp_path / "runtimes" / "cua_node" / digest[:16]
     (root / bundle.NODE).parent.mkdir(parents=True)
     (root / bundle.WORKER).parent.mkdir(parents=True)
+    (root / bundle.ENTRY).parent.mkdir(parents=True)
     (root / bundle.NODE).write_bytes(b"node")
+    (root / bundle.NODE).chmod(0o700)
+    (root / bundle.ENTRY).write_bytes(b"entry")
     (root / bundle.WORKER).write_bytes(contents)
     (root / "manifest.json").write_bytes(manifest)
     return {
         "component": "sky", "target": f"{sys.platform}-{arch}", "version": "0.1.0",
         "root": str(root), "node": str(root / bundle.NODE), "entry": str(root / bundle.ENTRY),
-        "manifestSha256": root.name,
+        "manifestSha256": digest,
     }
 
 
@@ -110,6 +117,7 @@ def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path) 
         ("component", "kernel"), ("target", "other"), ("version", "2.0.0"),
         ("node", str(tmp_path / "node")), ("root", "relative"),
         ("entry", str(tmp_path / "worker.js")), ("manifestSha256", "a" * 64),
+        ("manifestSha256", receipt["manifestSha256"][:16] + "0" * 48),
     ]:
         with pytest.raises(ValueError):
             bundle.JavaScriptBundle.from_receipt(json.dumps({**receipt, key: value}).encode())

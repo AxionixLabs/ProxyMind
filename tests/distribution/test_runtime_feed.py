@@ -22,7 +22,7 @@ def publisher():
     return feed.Publisher(BASE, Ed25519PrivateKey.generate())
 
 
-@pytest.mark.parametrize("component", ["sky", "helix", "cua", "rg"])
+@pytest.mark.parametrize("component", ["kernel", "sky", "helix", "cua", "rg"])
 @pytest.mark.parametrize("target", ["darwin-arm64", "win32-x64"])
 def test_release_order_renewal_and_rollback(component, target, publisher):
     channel = feed.Channel(BASE, component, target)

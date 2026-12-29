@@ -650,7 +650,7 @@ class NativeKernel:
 
         ctx = execution.context
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        config = self.runtime.configure(
+        config = await self.runtime.configure(
             ctx.cwd, host.preferences, None,
             features=FeatureSettings() if self.review else self.features, agents=self.agents,
         )

@@ -31,8 +31,8 @@ def test_runtime_child_does_not_inherit_release_credentials() -> None:
 
 
 def _receipt(tmp_path: Path, digest: str) -> Receipt:
-    root = tmp_path / digest
-    root.mkdir(exist_ok=True)
+    root = tmp_path / "runtimes" / "cua_node" / digest[:16]
+    root.mkdir(parents=True, exist_ok=True)
     return Receipt(
         component="sky", target="win32-x64", version="0.1.0", manifestSha256=digest,
         root=str(root), entry=str(root / "worker"),

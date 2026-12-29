@@ -138,14 +138,19 @@ def test_real_workspace_pack_uses_verified_binaries(tmp_path, repository_root, o
     (dist / "manifest.json").write_text(json.dumps({
         "protocolVersion": 1, "version": "1.0.0", "revision": "a" * 40, "files": files,
     }))
-    bundle = release.prepare_host(ops, host, tmp_path / "unused")
+    stage = tmp_path / "kernel"
+    with patch.object(release, "run", return_value="eidos-server 1.0.0"):
+        bundle = release.prepare_host(ops, host, stage)
+    assert {p.name for p in (stage / release.TARGETS[ops]).iterdir()} == set(build.kernel_programs(ops))
+    with patch.object(release, "run", return_value="eidos-server 1.0.1"), pytest.raises(AppError, match="differ"):
+        release.prepare_host(ops, host, tmp_path / "wrong")
     client = tmp_path / "artifacts/client"
     root = client if ops == "win32" else client / f"{const.APP_DESC}.app/Contents"
     (root / const.STRUCTURE / const.WORKSPACE_DIRECTORY).mkdir(parents=True)
     binary = root / (const.WINDOWS_ENGINE if ops == "win32" else "MacOS")
-    kernel = binary / const.SCHEMATIC / const.KERNEL / ("windows" if ops == "win32" else "macos")
+    kernel = binary / const.SCHEMATIC / const.KERNEL
     kernel.mkdir(parents=True)
-    for source, dest in build.kernel_assets(ops).items():
+    for source, dest in build.KERNEL_NOTICES.items():
         shutil.copyfile(dist / source, kernel / dest)
     suffix = ".exe" if ops == "win32" else ""
     installer = binary / ("zyra" + suffix)
@@ -193,7 +198,8 @@ def test_source_build_uses_platform_sdk_and_verified_manifest(tmp_path, ops):
     with patch.object(release, "run", side_effect=execute) as run:
         bundle = release.prepare_host(ops, source, stage)
     assert bundle.version == "1.2.3"
-    assert run.call_args.args[-2:] == ("--sha256", release.digest(stage / "manifest.json"))
+    assert ("node", "tools/build-runtime.mjs", "kernel", "--release") in [call.args[1:] for call in run.call_args_list]
+    assert build.parse_kernel_manifest((stage / "manifest.json").read_bytes()) == bundle
     assert set(bundle.files) == {*build.kernel_assets(ops), "sdk/" + bundle.wheel}
 
 
@@ -226,6 +232,45 @@ def test_release_upload_uses_new_install_root_and_compares_receipt(tmp_path):
         for _ in range(2):
             with pytest.raises(AppError, match="verification failed"):
                 release.upload(runtime, bucket)
+
+
+@pytest.mark.parametrize("ops", ["win32", "darwin"])
+def test_kernel_archive_must_match_group_from_sdk_batch(tmp_path, ops):
+    stage = tmp_path / "kernel"
+    stage.mkdir()
+    files = {
+        path: {"bytes": 2, "sha256": "a" * 64}
+        for path in [*build.kernel_assets(ops), "sdk/agent_runtime_sdk-1.2.3-py3-none-any.whl"]
+    }
+    raw = json.dumps({"protocolVersion": 1, "revision": "c" * 40, "files": files, "version": "1.2.3"}).encode()
+    (stage / "manifest.json").write_bytes(raw)
+    expected = build.kernel_digest(ops, build.parse_kernel_manifest(raw))
+    publisher = feed.Publisher(feed.PREVIEW, release.Ed25519PrivateKey.generate())
+    channel = feed.Channel(feed.PREVIEW, "kernel", feed.TARGETS[ops])
+    out = tmp_path / "public"
+    out.mkdir()
+    data = b"archive"
+    sha = hashlib.sha256(data).hexdigest()
+    name = f"kernel-{channel.target}-{sha}.zip"
+    installer = tmp_path / "zyra"
+    for pin in ("b" * 64, expected):
+        (out / name).write_bytes(data)
+        (out / "kernel.json").write_text(json.dumps({
+            "schema": 1, "component": "kernel", "target": channel.target,
+            "releases": [dict(version="1.2.3", bytes=len(data), sha256=sha, manifestSha256=pin,
+                              url=channel.directory + "/" + name)],
+        }))
+        with patch.object(release, "sys", platform=ops), patch.object(release, "run") as pack:
+            if pin != expected:
+                with pytest.raises(AppError, match="disagree"):
+                    release.prepare_object(installer, stage, out, publisher, channel, None)
+                assert not (out / channel.key).exists()
+            else:
+                asset = release.prepare_object(installer, stage, out, publisher, channel, None)
+                assert publisher.authenticate(channel, asset.signed).catalog.releases[0].manifestSha256 == expected
+                assert asset.archive.read_bytes() == data
+            pack.assert_called_once_with(release.ROOT, str(installer), "pack-native", "kernel", "1.2.3",
+                                         str(stage / release.TARGETS[ops]), str(out), channel.directory)
 
 
 @pytest.mark.parametrize("publish", [False, True])
@@ -265,8 +310,8 @@ def test_bundled_feeds_only_contain_pinned_public_parameters(tmp_path):
     env = release.feed_configuration(
         issuer, "darwin-arm64", tmp_path, None, preview_sidecars=False, standalone=False, minima={"sky": 42},
     )
-    assert set(env) == {"ZYRA_SKY_FEED", "ZYRA_CUA_FEED", "ZYRA_HELIX_FEED", "ZYRA_RG_FEED"}
-    for component in ("sky", "helix", "cua", "rg"):
+    assert set(env) == {"ZYRA_SKY_FEED", "ZYRA_CUA_FEED", "ZYRA_HELIX_FEED", "ZYRA_RG_FEED", "ZYRA_KERNEL_FEED"}
+    for component in feed.LIMITS:
         cfg = json.loads(Path(env[f"ZYRA_{component.upper()}_FEED"]).read_bytes())
         assert cfg == {
             "url": f"{feed.PREVIEW}/{component}/darwin-arm64/stable.signed.json",
@@ -285,7 +330,7 @@ def test_signing_credentials_do_not_reach_build_tools(tmp_path):
 
 
 @pytest.mark.parametrize("only", [None, "sky", "rg"])
-def test_runtime_inputs_are_independent_and_the_client_gets_both(tmp_path, only):
+def test_runtime_inputs_are_independent_and_the_client_gets_pinned_kernel(tmp_path, only):
     with (
         patch.object(release, "prepare_script", return_value=tmp_path / "worker") as sky,
         patch.object(release.runtime_rg, "prepare", return_value=tmp_path / "search") as search,
@@ -294,5 +339,5 @@ def test_runtime_inputs_are_independent_and_the_client_gets_both(tmp_path, only)
         release.build_runtime("win32", tmp_path, Mock(), None, only=only, preview_sidecars=False)
     assert sky.called == (only != "rg")
     assert search.called == (only != "sky")
-    assert set(prepare.call_args.args[1]) == ({only} if only else {"rg", "sky"})
+    assert set(prepare.call_args.args[1]) == ({only} if only else {"kernel", "rg", "sky"})
     assert prepare.call_args.args[4] == "win32-x64"

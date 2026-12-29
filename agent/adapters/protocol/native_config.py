@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sys
 import tomllib
 import typing
@@ -43,7 +42,7 @@ if typing.TYPE_CHECKING:
 class NativeRuntime:
     """定位本地内核和独立的持久化目录，不使用服务端执行地址。"""
 
-    binary: Path
+    binary: Path | None
     home: Path
     active_preferences: typing.Callable[[], typing.Mapping[str, ThawedJsonValue]] | None = None
     bundled_skills: Path | None = None
@@ -51,6 +50,7 @@ class NativeRuntime:
 
     extension_settings: typing.Callable[[str], tuple[tuple[HookDefinitionConfig, ...], ThawedJsonValue]] | None = None
     mcp_menu: typing.Callable[[], McpRuntime | None] | None = None
+    resolver: typing.Callable[[str], typing.Awaitable[Path]] | None = None
 
     def mcp_revision(self) -> str | None:
         """取得当前工作区的内核连接版本，供会话判断连接能否复用。"""
@@ -75,22 +75,25 @@ class NativeRuntime:
         skill_settings: typing.Callable[[], ThawedJsonValue] | None = None,
         extension_settings: typing.Callable[[str], tuple[tuple[HookDefinitionConfig, ...], ThawedJsonValue]] | None = None,
         mcp_menu: typing.Callable[[], McpRuntime | None] | None = None,
+        resolver: typing.Callable[[str], typing.Awaitable[Path]] | None = None,
     ) -> NativeRuntime:
-        """优先使用显式路径，其次使用安装包内核和开发环境程序。"""
-        platform = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
-        name = "eidos-server.exe" if sys.platform == "win32" else "eidos-server"
-        bundled = root / const.SCHEMATIC / const.KERNEL / platform / name
-        configured = os.environ.get("EIDOS_SERVER_BIN")
+        """组合根提供安装器时只使用其验证的程序，源码开发可指定绝对路径。"""
+        configured = os.environ.get("EIDOS_SERVER_BIN") if resolver is None else None
         if configured and not Path(configured).is_absolute():
             raise ValueError("EIDOS_SERVER_BIN 必须是绝对路径")
-        binary = Path(configured) if configured else bundled
-        if not configured and not bundled.is_file():
-            binary = Path(shutil.which(name) or bundled)
+        binary = Path(configured) if configured else None
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
         return cls(
             binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
-            skill_settings, extension_settings, mcp_menu,
+            skill_settings, extension_settings, mcp_menu, resolver,
         )
+
+    async def resolve_binary(self, sdk_version: str) -> Path:
+        """为这次连接取得与 SDK 配对的本机入口，不在进程搜索路径中查找。"""
+        binary = await self.resolver(sdk_version) if self.resolver else self.binary
+        if binary is None or not binary.is_absolute() or not binary.is_file():
+            raise FileNotFoundError("缺少本地执行内核")
+        return binary
 
     async def _register_skills(self, client: AsyncAgentRuntimeClient) -> None:
         """为当前内核进程登记产品随附的技能目录。"""
@@ -124,7 +127,7 @@ class NativeRuntime:
 
     async def list_skills(self, cwd: str) -> tuple[SkillSpec, ...]:
         """为选择界面读取内核技能，无需发起模型请求或携带供应商凭据。"""
-        if not self.binary.is_file():
+        if not self.resolver and (not self.binary or not self.binary.is_file()):
             return ()
         from agent_runtime import (
             AgentRuntimeError,
@@ -133,7 +136,7 @@ class NativeRuntime:
         )
 
         with ReceiptStore() as store:
-            config = self.configure(cwd, {}, store, operation="management")
+            config = await self.configure(cwd, {}, store, operation="management")
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
@@ -174,7 +177,7 @@ class NativeRuntime:
             windows = tomllib.load(stream).get("windows")
         return isinstance(windows, dict) and "sandbox" in windows
 
-    def configure(
+    async def configure(
         self,
         cwd: str,
         preferences: typing.Mapping[str, ThawedJsonValue],
@@ -190,8 +193,6 @@ class NativeRuntime:
             __version__ as sdk_version,
         )
 
-        if not self.binary.is_file():
-            raise FileNotFoundError(f"缺少本地执行内核 {self.binary}，请设置 EIDOS_SERVER_BIN")
         env = {
             key: value for key, value in os.environ.items()
             if key.upper() in {
@@ -278,8 +279,9 @@ class NativeRuntime:
                 raise ValueError(f"请在客户端 config.toml 的 {section} 中填写 {fields}，运行 doctor 可查看配置路径")
             if key := os.environ.get("AGENT_MODEL_KEY"):
                 env["AGENT_MODEL_KEY"] = key
+        binary = await self.resolve_binary(sdk_version)
         return AgentRuntimeConfig(
-            server_bin=str(self.binary), home=str(self.home), cwd=cwd,
+            server_bin=str(binary), home=str(self.home), cwd=cwd,
             config_overrides=tuple(overrides), env=env, expected_version=sdk_version,
             required_capabilities=("approvals", "userInput", "thread/tools/replace") if operation == "turn" else (),
             tool_capabilities={"dynamicTools": True, "userInput": True, "approvals": True} if operation == "turn" else None,

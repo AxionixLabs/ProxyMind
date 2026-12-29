@@ -6,6 +6,7 @@
 import asyncio
 import contextlib
 import os
+import platform
 import re
 import stat
 import subprocess
@@ -20,6 +21,7 @@ from pydantic import (
     Field,
 )
 
+from infrastructure.config.paths import is_packaged_executable
 from infrastructure.errors import AppError
 from infrastructure.platform.file_lock import FileLease
 from observability import observe
@@ -30,8 +32,26 @@ MAX_METADATA = 65536
 _BACKGROUND: set[asyncio.Task[None]] = set()
 
 
+def native_target() -> str:
+    """按当前进程平台和处理器架构核对发行目标。"""
+    arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
+        platform.machine().lower()
+    )
+    if not arch:
+        raise ValueError("Unsupported runtime target")
+    return f"{sys.platform}-{arch}"
+
+
+def packaged_process() -> bool:
+    """发行程序固定使用内嵌安装器与客户端隔离目录，仅源码开发允许覆盖。"""
+    return bool(getattr(sys, "frozen", False) or hasattr(sys.modules[__name__], "__compiled__")
+                or is_packaged_executable(sys.executable))
+
+
 def installer_path(application_root: Path | None) -> Path:
     """只采用宿主指定的位置和安装包入口，禁止从工作区或 PATH 搜索。"""
+    if packaged_process():
+        return Path(sys.executable).resolve().parent / INSTALLER
     override = os.environ.get("ZYRA_BIN")
     if override:
         return Path(override)
@@ -42,7 +62,7 @@ def runtime_environment(environment: typing.Mapping[str, str]) -> dict[str, str]
     """安装器和本地运行库不继承发布凭据、签名密钥或其他服务的授权。"""
     return {
         key: value for key, value in environment.items()
-        if key.upper() not in {"HELIX_MCP_AUTH_KEY", "ZYRA_PROGRESS", "SKY_SIGNING_KEY"}
+        if key.upper() not in {"HELIX_MCP_AUTH_KEY", "ZYRA_PROGRESS", "SKY_SIGNING_KEY", "AGENT_MODEL_KEY"}
         and not key.upper().startswith(("PUBLIC_RUNTIME_", "SKY_R2_", "RUNTIME_R2_"))
     }
 
@@ -78,11 +98,13 @@ class Receipt(BaseModel, strict=True):
             raise ValueError("Oversized runtime receipt")
         value = cls.model_validate_json(data)
         root = Path(value.root)
-        folder = value.manifestSha256[:16] if component == "rg" else value.manifestSha256
+        folder = value.manifestSha256[:16] if component in {"rg", "kernel", "sky"} else value.manifestSha256
         if (
             value.component != component or value.target != target
             or not root.is_absolute() or ".." in root.parts
-            or root.name != folder or root.is_symlink() or not root.is_dir()
+            or root.name != folder or root.is_symlink() or root.is_junction() or not root.is_dir()
+            or (component == "kernel" and root.parent.name != "bin")
+            or (component == "sky" and root.parts[-3:-1] != ("runtimes", "cua_node"))
         ):
             raise ValueError("Unexpected runtime receipt")
         return value
@@ -96,6 +118,7 @@ class _Discovery(BaseModel, strict=True):
     currentManifestSha256: str
     desiredManifestSha256: str
     latestManifestSha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    latestVersion: str | None = None
     updateAvailable: bool
 
 
@@ -121,6 +144,7 @@ class RuntimeSource:
     component: str
     target: str
     metadata: Path
+    expected_version: str | None = None
 
     async def invoke(
         self, action: str, *, candidate: str | None = None, progress: dict[str, JsonValue] | None = None,
@@ -128,8 +152,17 @@ class RuntimeSource:
         """每次重新检查安装器，取消和超时时回收进程，禁止把诊断当回执。"""
         if not installer_available(self.installer):
             raise ValueError("Missing trusted Zyra installer. Configure an absolute ZYRA_BIN.")
-        args = ("--candidate", candidate) if candidate else ()
+        args = ["--candidate", candidate] if candidate else []
+        if self.component == "kernel" and action != "check":
+            if not self.expected_version or self.expected_version == "0+unknown":
+                raise ValueError("Missing SDK version")
+            args.extend(("--expected-version", self.expected_version))
+            if action != "verify":
+                args.append("--require-dynamic-tools")
         environment = runtime_environment(os.environ)
+        if packaged_process():
+            environment = {k: v for k, v in environment.items()
+                           if k.upper() not in {"ZYRA_INSTALL_ROOT", "EIDOS_INSTALL_ROOT", "ZYRA_BIN"}}
         if progress is not None:
             environment["ZYRA_PROGRESS"] = "1"
         process = await asyncio.create_subprocess_exec(
@@ -159,7 +192,14 @@ class RuntimeSource:
         data = await self.invoke(action, candidate=candidate, progress=progress)
         if data is None:
             raise ValueError(f"Zyra could not {action} {self.component}")
-        return Receipt.parse(data, self.component, self.target)
+        return self.parse_receipt(data)
+
+    def parse_receipt(self, data: bytes) -> Receipt:
+        """确保离线和联网返回的安装版本都与宿主约束一致。"""
+        receipt = Receipt.parse(data, self.component, self.target)
+        if self.expected_version is not None and receipt.version != self.expected_version:
+            raise ValueError("Runtime version does not match SDK")
+        return receipt
 
     async def upgrade(
         self, validate: typing.Callable[[Receipt], None], *, expected: str | None = None,
@@ -200,6 +240,7 @@ class RuntimeSource:
                 info = _Discovery.model_validate_json(data)
                 if (
                     info.component == self.component and info.target == self.target
+                    and (self.expected_version is None or info.latestVersion == self.expected_version)
                     and info.currentManifestSha256 == active.manifestSha256 and info.updateAvailable
                     and info.latestManifestSha256 != info.desiredManifestSha256
                 ):

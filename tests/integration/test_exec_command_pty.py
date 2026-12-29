@@ -121,7 +121,7 @@ def _sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
     if os.name == "nt":
         pytest.skip("Eidos Windows restricted tokens do not support streaming PTY")
     binary = NativeRuntime.discover(layout.root, repository_root).binary
-    if not binary.is_file():
+    if binary is None or not binary.is_file():
         pytest.skip(f"Eidos unavailable: {binary}")
     return layout
 

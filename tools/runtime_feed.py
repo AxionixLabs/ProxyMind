@@ -23,7 +23,10 @@ from pydantic import (
 
 PREVIEW = "http://127.0.0.1:48761"
 TARGETS = {"darwin": "darwin-arm64", "win32": "win32-x64"}
-LIMITS = {"sky": 512 * 1024**2, "rg": 512 * 1024**2, "helix": 2 * 1024**3, "cua": 256 * 1024**2}
+LIMITS = {
+    "kernel": 512 * 1024**2, "sky": 512 * 1024**2, "rg": 512 * 1024**2,
+    "helix": 2 * 1024**3, "cua": 256 * 1024**2,
+}
 LIFETIME = 90 * 86400
 RENEW_BEFORE = 30 * 86400
 
@@ -49,7 +52,7 @@ class Catalog(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     format_version: typing.Literal[1] = Field(alias="schema")
-    component: typing.Literal["sky", "rg", "helix", "cua"]
+    component: typing.Literal["kernel", "sky", "rg", "helix", "cua"]
     target: str
     releases: tuple[CatalogEntry, ...] = Field(min_length=1, max_length=2)
 

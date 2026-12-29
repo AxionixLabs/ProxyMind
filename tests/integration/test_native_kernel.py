@@ -348,19 +348,20 @@ async def test_external_functions_validate_the_wire_name_and_preserve_original_i
         HostCallbacks(Mock(), host_tools([tool, {**tool, "name": function}]), {}, None)
 
 
-def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path):
+@pytest.mark.anyio
+async def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     primary = {"provider": "local-main", "enabled": False, "route": "chat_completions"}
     with sdk.ReceiptStore() as store:
         with pytest.raises(ValueError, match=r"\[model_providers.local-main\].*model.*base_url"):
-            runtime.configure(str(tmp_path), {"primary": primary}, store)
+            await runtime.configure(str(tmp_path), {"primary": primary}, store)
         primary["base_url"] = "http://127.0.0.1:1234/v1"
         with pytest.raises(ValueError, match=r"\[model_providers.local-main\].*model"):
-            runtime.configure(str(tmp_path), {"primary": primary}, store)
+            await runtime.configure(str(tmp_path), {"primary": primary}, store)
         primary.update(enabled=True, model="local.2", model_context_window=5000000,
                        model_auto_compact_token_limit=200000)
-        config = runtime.configure(str(tmp_path), {"primary": primary}, store)
+        config = await runtime.configure(str(tmp_path), {"primary": primary}, store)
         settings = tomllib.loads("\n".join(config.config_overrides))
         assert settings["model_providers"]["host"]["models"]["local.2"]["context_window"] == 5000000
         assert settings["model_auto_compact_token_limit"] == 200000
@@ -405,7 +406,8 @@ async def test_native_permission_request_only_returns_displayed_entries(tmp_path
     assert await host.answer(method, params) == denied
 
 
-def test_durable_preferences_resolve_credentials_only_for_the_selected_profile(tmp_path):
+@pytest.mark.anyio
+async def test_durable_preferences_resolve_credentials_only_for_the_selected_profile(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     primary = {
         "provider": "profile", "kind": "openai_compatible", "enabled": True,
@@ -418,33 +420,34 @@ def test_durable_preferences_resolve_credentials_only_for_the_selected_profile(t
     runtime = NativeRuntime(Path(sys.executable), tmp_path, lambda: preferences)
     snapshot = command.pref_config_value()
     with sdk.ReceiptStore() as store:
-        config = runtime.configure(str(tmp_path), snapshot, store)
+        config = await runtime.configure(str(tmp_path), snapshot, store)
         assert config.env["AGENT_MODEL_KEY"] == "credential-sentinel"
         for field, changed in (("provider", "other"), ("base_url", "http://127.0.0.1:1234/v1")):
             other = {"primary": {**snapshot["primary"], field: changed}}
-            config = runtime.configure(str(tmp_path), other, store)
+            config = await runtime.configure(str(tmp_path), other, store)
             assert "AGENT_MODEL_KEY" not in config.env
 
 
-def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
+@pytest.mark.anyio
+async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     with sdk.ReceiptStore() as store:
         primary = {"enabled": True, "apikey": "test-key", "route": "chat_completions", "model": "local"}
         with pytest.raises(ValueError, match="地址"):
-            runtime.configure(str(tmp_path), {"primary": primary}, store)
+            await runtime.configure(str(tmp_path), {"primary": primary}, store)
         primary["base_url"] = "https://:password@example.org/v1"
         with pytest.raises(ValueError, match="地址"):
-            runtime.configure(str(tmp_path), {"primary": primary}, store)
+            await runtime.configure(str(tmp_path), {"primary": primary}, store)
         primary["base_url"] = "http://127.0.0.1:8080/v1"
-        config = runtime.configure(str(tmp_path), {"primary": primary}, store)
+        config = await runtime.configure(str(tmp_path), {"primary": primary}, store)
         assert "test-key" not in str(config.config_overrides)
         assert config.env["AGENT_MODEL_KEY"] == "test-key"
-        compact = runtime.configure(str(tmp_path), {"primary": primary}, store, operation="compact")
+        compact = await runtime.configure(str(tmp_path), {"primary": primary}, store, operation="compact")
         assert compact.config_overrides == config.config_overrides
         assert compact.env["AGENT_MODEL_KEY"] == "test-key"
         assert compact.tool_capabilities is None
-        management = runtime.configure(str(tmp_path), {"primary": primary}, store, operation="management")
+        management = await runtime.configure(str(tmp_path), {"primary": primary}, store, operation="management")
         assert "AGENT_MODEL_KEY" not in management.env
         assert management.tool_capabilities is None
         assert "AGENT_EXEC_SERVER_URL" not in config.env
@@ -900,7 +903,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
 
     tmp_path = tmp_path.resolve()
     runtime = NativeRuntime.discover(repository_root, tmp_path)
-    if not runtime.binary.is_file():
+    if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
     pytest.importorskip("agent_runtime")
     observed = []
@@ -1059,7 +1062,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
 @pytest.mark.anyio
 async def test_kernel_skill_catalog_is_scoped_to_workspace(tmp_path, repository_root):
     runtime = NativeRuntime.discover(repository_root, tmp_path)
-    if not runtime.binary.is_file():
+    if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
     pytest.importorskip("agent_runtime")
     workspace = tmp_path.resolve() / "workspace"
@@ -1092,7 +1095,7 @@ async def test_kernel_skill_catalog_is_scoped_to_workspace(tmp_path, repository_
 @pytest.mark.anyio
 async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_root):
     runtime = NativeRuntime.discover(repository_root, tmp_path)
-    if not runtime.binary.is_file():
+    if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
     pytest.importorskip("agent_runtime")
     requests = []
@@ -1211,7 +1214,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                 child = ThreadBinding(runtime.home, cwd, fork.cid, fork.sid).resolve()
                 assert child and child != source and fork.prompt.message == "second"
                 with ReceiptStore(str(runtime.home / "receipts.sqlite3")) as store:
-                    config = runtime.configure(cwd, preferences, store, operation="fork")
+                    config = await runtime.configure(cwd, preferences, store, operation="fork")
                     async with AsyncAgentRuntimeClient(config) as kernel:
                         await kernel.initialize()
                         turns = (await kernel.thread_read(child, include_turns=True)).thread.turns
@@ -1262,7 +1265,7 @@ def _native_terminal(tmp_path, repository_root, handler, *, model, route):
     workspace = root / "workspace"
     workspace.mkdir()
     runtime = NativeRuntime.discover(repository_root, root)
-    if not runtime.binary.is_file():
+    if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
     pytest.importorskip("agent_runtime")
     env = {k: v for k, v in os.environ.items() if k.upper() in {

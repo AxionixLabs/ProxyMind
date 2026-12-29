@@ -395,7 +395,7 @@ class NativeSessions:
             receipt = store.turn(tid, turn_id)
             if receipt is None or not receipt.turn_id:
                 return None
-            config = self.runtime.configure(cwd, {}, store, operation="management")
+            config = await self.runtime.configure(cwd, {}, store, operation="management")
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
@@ -461,7 +461,7 @@ class NativeSessions:
 
         preferences = self.runtime.active_preferences
         with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
-            config = self.runtime.configure(cwd, preferences() if preferences else {}, store, operation="fork")
+            config = await self.runtime.configure(cwd, preferences() if preferences else {}, store, operation="fork")
             params: dict[str, ThawedJsonValue] = {
                 "cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "excludeTurns": True,
             }
@@ -616,7 +616,7 @@ class NativeSessions:
         from agent_runtime.generated.v2_all import ThreadDeleteResponse
 
         with ReceiptStore() as store:
-            config = self.runtime.configure(self.workspace(), {}, store, operation="management")
+            config = await self.runtime.configure(self.workspace(), {}, store, operation="management")
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()

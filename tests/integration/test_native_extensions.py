@@ -152,7 +152,7 @@ def test_disabled_mcp_does_not_validate_unused_oauth_parameters():
 async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_thread(tmp_path, repository_root):
     pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
-    if not binary.is_file():
+    if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
     cwd = tmp_path / "workspace"
 
@@ -248,7 +248,7 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
 async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_root):
     sdk = pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
-    if not binary.is_file():
+    if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
     runtime = NativeRuntime(binary, tmp_path / "kernel")
     hooks = {event: [{"hooks": [{"type": "command", "command": "echo hook"}]}] for event in HOOK_EVENT_NAMES}
@@ -260,7 +260,7 @@ async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_roo
     assert len(extensions["hooks"]["state"]) == len(HOOK_EVENT_NAMES) + 1
     assert [item["hooks"][0]["additionalContextLimit"] for item in extensions["hooks"]["SubagentStart"]] == [100, 200]
     with sdk.ReceiptStore() as store:
-        config = runtime.configure(str(tmp_path), {"primary": {
+        config = await runtime.configure(str(tmp_path), {"primary": {
             "enabled": True, "base_url": "http://127.0.0.1:9/v1", "model": "test", "route": "responses",
         }}, store)
         async with sdk.AsyncAgentRuntimeClient(config, approval_handler=AsyncMock()) as client:
@@ -273,7 +273,7 @@ async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_roo
 async def test_native_subagent_hooks_and_verified_final_reply(tmp_path, repository_root):
     pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
-    if not binary.is_file():
+    if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
     events = ("PreModelRequest", "PostModelRequest", "SubagentStart", "SubagentStop")
     definitions = resolve_hook_definitions({
@@ -368,9 +368,8 @@ async def test_missing_hook_confirmation_aborts_before_user_input(tmp_path):
 
 def test_server_environment_is_explicit_and_missing_credentials_do_not_fall_back(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
-    runtime = NativeRuntime.discover(tmp_path, tmp_path)
     with sdk.ReceiptStore() as store:
-        config = sdk.AgentRuntimeConfig(server_bin=str(runtime.binary), home=str(tmp_path), receipts=store)
+        config = sdk.AgentRuntimeConfig(server_bin=sys.executable, home=str(tmp_path), receipts=store)
         server = {"url": "https://example.test/mcp", "bearer_token_env_var": "UNSET_MCP_EXAMPLE_410"}
         with pytest.raises(ValueError, match="认证环境变量"):
             with_mcp_environment(config, mcp_config({"docs": server}, {}))
@@ -384,7 +383,7 @@ def test_server_environment_is_explicit_and_missing_credentials_do_not_fall_back
 async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, policy, route):
     sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime.discover(repository_root, tmp_path)
-    if not runtime.binary.is_file():
+    if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
     transport = "streamable_http" if policy == "http" else "stdio"
     fixture = FixtureSpec(tmp_path, "sample", transport, repository=repository_root)
@@ -470,7 +469,7 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
         worker.start()
         try:
             cwd = str(tmp_path)
-            config = runtime.configure(cwd, {"primary": {
+            config = await runtime.configure(cwd, {"primary": {
                 "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
                 "model": "test", "route": route,
             }}, store)
@@ -557,7 +556,7 @@ async def test_oauth_login_correlates_completion_and_keeps_headers_out_of_argume
 async def test_manual_login_and_logout_use_native_credential_store(tmp_path, repository_root):
     pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
-    if not binary.is_file():
+    if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
     home = tmp_path / "kernel"
     home.mkdir()

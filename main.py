@@ -89,6 +89,7 @@ from infrastructure.services.turn_environment import (
 from infrastructure.services.configuration_host import ConfigServiceRuntime
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
 from infrastructure.sidecars.desktop.factory import DesktopSidecarFactory
+from infrastructure.update.kernel import kernel_resolver
 from infrastructure.workspace.runtime import WorkspaceCoding
 from observability.reporting import RunReport
 
@@ -251,7 +252,7 @@ def create_hook_registry(*, bypass_hook_trust: bool = False) -> HookRegistry:
 def create_mcp_oauth_service(config_root: Path) -> McpOAuthService:
     """将登录请求交给与执行阶段共用状态目录的内核。"""
     return NativeMcpLogin(
-        NativeRuntime.discover(Path(__file__).resolve().parent, state_home()),
+        NativeRuntime.discover(Path(__file__).resolve().parent, state_home(), resolver=kernel_resolver(None)),
         config_root, open_browser_url,
     )
 
@@ -287,7 +288,9 @@ def create_workspace_coding(
         )
         return SandboxClient(
             workspace_root=root,
-            executable=NativeRuntime.discover(layout.root, state_home()).binary,
+            executable=NativeRuntime.discover(
+                layout.root, state_home(), resolver=kernel_resolver(layout),
+            ).resolve_binary,
             platform=layout.platform,
         )
 

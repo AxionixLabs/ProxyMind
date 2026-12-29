@@ -25,8 +25,11 @@ from urllib.request import urlopen
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from build import (
+    KERNEL_NOTICES,
     KernelManifest,
     kernel_assets,
+    kernel_digest,
+    kernel_programs,
     parse_kernel_manifest,
     verify_kernel_files,
 )
@@ -56,7 +59,7 @@ from tools.runtime_storage import (
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "https://registry.npmjs.org"
 LAUNCHER = "@craftline/mind"
-WORKER = "lib/node_modules/@eidos/repl/worker.js"
+WORKER = "bin/node_modules/@eidos/repl/worker.js"
 TARGETS = {"win32": "win-x64", "darwin": "macos-arm64"}
 
 
@@ -120,15 +123,25 @@ def prepare_host(ops: str, source: Path, stage: Path) -> KernelManifest:
     if source.is_symlink() or dist.is_symlink() or index.is_symlink():
         raise AppError("Redirected kernel distribution")
     if index.exists():
-        bundle = parse_kernel_manifest(index.read_bytes())
+        manifest = index.read_bytes()
+        bundle = parse_kernel_manifest(manifest)
         paths = [*assets, "sdk/" + bundle.wheel]
         verify_kernel_files(bundle, dist, {name: name for name in paths})
+        for name in paths:
+            destination = stage / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(dist / name, destination)
+            if name.startswith(TARGETS[ops] + "/"):
+                destination.chmod(0o755)
+        verify_kernel_files(bundle, stage, {name: name for name in paths})
+        (stage / "manifest.json").write_bytes(manifest)
+        check_server(ops, stage, bundle.version)
         return bundle
 
     if not (source / "tools/host_bundle.py").is_file():
         raise AppError(f"Expected host distribution or source checkout under {source}")
     revision = run(source, "git", "rev-parse", "HEAD", capture=True)
-    run(source, "node", "tools/build-runtime.mjs", "server", "--release")
+    run(source, "node", "tools/build-runtime.mjs", "kernel", "--release")
     run(source, sys.executable, "tools/host_bundle.py", "stage", TARGETS[ops], "--output", str(stage))
     sdk = stage / "sdk"
     run(source, sys.executable, "-m", "pip", "wheel", "--no-deps", "./sdk/python", "--wheel-dir", str(sdk))
@@ -136,9 +149,7 @@ def prepare_host(ops: str, source: Path, stage: Path) -> KernelManifest:
     match = re.fullmatch(r"agent_runtime_sdk-(\d+\.\d+\.\d+)-py3-none-any\.whl", wheels[0].name) if len(wheels) == 1 else None
     if not match or run(source, "git", "rev-parse", "HEAD", capture=True) != revision:
         raise AppError("Invalid SDK wheel or changed kernel checkout")
-    executable = stage / TARGETS[ops] / ("eidos-server.exe" if ops == "win32" else "eidos-server")
-    if run(stage, str(executable), "--version", capture=True) != f"eidos-server {match.group(1)}":
-        raise AppError("SDK and native server versions differ")
+    check_server(ops, stage, match.group(1))
     for name in ("LICENSE", "NOTICE"):
         shutil.copy2(source / name, stage / name)
     files = {
@@ -149,9 +160,14 @@ def prepare_host(ops: str, source: Path, stage: Path) -> KernelManifest:
     manifest.write_text(json.dumps({
         "protocolVersion": 1, "version": match.group(1), "revision": revision, "files": files,
     }), encoding="utf-8")
-    bundle = parse_kernel_manifest(manifest.read_bytes())
-    run(ROOT, sys.executable, "build.py", "kernel", str(stage), "--sha256", digest(manifest))
-    return bundle
+    return parse_kernel_manifest(manifest.read_bytes())
+
+
+def check_server(ops: str, stage: Path, version: str) -> None:
+    """在制包前核对同批次原生入口与配套 SDK 的精确版本。"""
+    executable = stage / TARGETS[ops] / kernel_programs(ops)[0]
+    if run(stage, str(executable), "--version", capture=True) != f"eidos-server {version}":
+        raise AppError("SDK and native server versions differ")
 
 
 def prepare_script(source: Path, prebuilt: str | None) -> Path:
@@ -222,9 +238,18 @@ def prepare_object(
     component = channel.component
     revision = bucket.revision(channel.key) if bucket is not None else None
     prior = existing(channel, bucket, publisher, revision) if bucket is not None else None
+    manifest_pin = None
     if component == "sky":
         command = ("pack",)
         version = json.loads((dist / "manifest.json").read_bytes())["version"]
+        manifest_pin = digest(dist / "manifest.json")
+    elif component == "kernel":
+        ops = sys.platform
+        bundle = parse_kernel_manifest((dist / "manifest.json").read_bytes())
+        manifest_pin = kernel_digest(ops, bundle)
+        dist = dist / TARGETS[ops]
+        version = bundle.version
+        command = ("pack-native", "kernel", version)
     elif component == "rg":
         version = runtime_rg.VERSION
         command = ("pack-native", "rg", version)
@@ -239,7 +264,7 @@ def prepare_object(
         data.target != channel.target or data.component != component or len(data.releases) != 1
         or packed.url != f"{channel.directory}/{archive.name}" or packed.sha256 != digest(archive)
         or packed.bytes != archive.stat().st_size or packed.version != version
-        or (component == "sky" and packed.manifestSha256 != digest(dist / "manifest.json"))
+        or (manifest_pin is not None and packed.manifestSha256 != manifest_pin)
     ):
         raise AppError(f"Installer and {component} archive disagree")
     entry = channel.entry(packed.version, packed.bytes, packed.sha256, packed.manifestSha256)
@@ -288,6 +313,8 @@ def check_package(tarball: Path, name: str, expected: dict[str, str]) -> None:
     metadata = None
     with tarfile.open(tarball, "r:gz") as archive:
         for member in archive:
+            if "/schematic/kernel/" in member.name.lower() and member.name not in expected and not member.isdir():
+                raise AppError(f"Unexpected bundled kernel asset: {member.name}")
             if member.name != "package/package.json" and member.name not in expected:
                 continue
             if not member.isfile():
@@ -326,14 +353,14 @@ def client_files(ops: str, host: KernelManifest, installer: Path) -> dict[str, s
     windows = ops == "win32"
     folder = const.WINDOWS_ENGINE if windows else "Client.app/Contents/MacOS"
     prefix = "package/applications/" + folder + "/"
-    kernel = prefix + const.SCHEMATIC + "/" + const.KERNEL + ("/windows/" if windows else "/macos/")
+    kernel = prefix + const.SCHEMATIC + "/" + const.KERNEL + "/"
     executable = const.APP_NAME + (".exe" if windows else "")
     client = ROOT / "artifacts/client"
     binary = client / const.WINDOWS_ENGINE if windows else client / f"{const.APP_DESC}.app/Contents/MacOS"
     return {
         prefix + executable: digest(binary / executable),
         prefix + installer.name: digest(installer),
-        **{kernel + dest: host.files[src].sha256 for src, dest in kernel_assets(ops).items()},
+        **{kernel + dest: host.files[src].sha256 for src, dest in KERNEL_NOTICES.items()},
     }
 
 
@@ -356,14 +383,22 @@ def check_installed(installer: Path, asset: Prepared) -> None:
     with tempfile.TemporaryDirectory() as sandbox:
         env = {"ZYRA_INSTALL_ROOT": sandbox}
         for action in ("check", "ensure", "verify"):
+            pin: tuple[str, ...] = ()
+            if component == "kernel" and action != "check":
+                pin = ("--expected-version", entry.version)
+                if action == "ensure":
+                    pin += ("--require-dynamic-tools",)
             result = json.loads(run(
-                ROOT, str(installer), action, component, "--client", "mind", extra=env, capture=True,
+                ROOT, str(installer), action, component, "--client", "mind", *pin, extra=env, capture=True,
             ))
             expected: dict[str, str | int] = {"component": component, "target": asset.channel.target}
             if action == "check":
                 expected.update(sequence=asset.sequence, latestManifestSha256=entry.manifestSha256)
             else:
                 expected.update(version=entry.version, manifestSha256=entry.manifestSha256)
+                if component == "kernel":
+                    root = Path(sandbox) / "bin" / entry.manifestSha256[:16]
+                    expected.update(root=str(root), entry=str(root / kernel_programs(sys.platform)[0]))
             if not isinstance(result, dict) or any(result.get(k) != v for k, v in expected.items()):
                 raise AppError(f"Public {component} download verification failed")
 
@@ -416,8 +451,10 @@ def finish_launcher(launcher: Path, *, require_both: bool) -> None:
 def build_runtime(
     ops: str, out: Path, publisher: Publisher, bucket: Storage | None, *, only: str | None, preview_sidecars: bool,
 ) -> Runtime:
-    """客户端同步准备脚本和搜索工具，也允许任一组件单独发行。"""
+    """内核与客户端一起锁版，脚本和搜索工具也可单独发行。"""
     inputs = {}
+    if only is None:
+        inputs["kernel"] = out / "kernel"
     if only in (None, "sky"):
         inputs["sky"] = prepare_script(ROOT.parent / "Sky", os.environ.get("SKY_DIST"))
     if only in (None, "rg"):
@@ -441,7 +478,9 @@ def build_platform(
             for target in native_targets(ops):
                 run(ROOT, str(runtime.installer), "check", target.name, "--client", "mind",
                     extra={"ZYRA_INSTALL_ROOT": sandbox})
-    run(ROOT, sys.executable, "build.py", extra={"ZYRA_BIN": str(runtime.installer)})
+    run(ROOT, sys.executable, "build.py", extra={
+        "ZYRA_BIN": str(runtime.installer), "EIDOS_BUILD_DIST": str(out / "kernel"),
+    })
     if installer:
         if ops == "win32":
             run(ROOT, "ISCC.exe", "build.iss")
@@ -501,7 +540,7 @@ def release(
 def main(argv: list[str]) -> None:
     """命令行默认预演，禁止使用缩写意外开启发布。"""
     parser = argparse.ArgumentParser(prog="python build.py release", allow_abbrev=False)
-    parser.add_argument("--publish", action="store_true", help="上传 Sky 和 RG，发布本平台 npm 包，双端齐备后发布启动器")
+    parser.add_argument("--publish", action="store_true", help="上传内核、Sky 和 RG，发布本平台 npm 包，双端齐备后发布启动器")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rg-only", dest="only", action="store_const", const="rg", help="只准备 RG，添加 --publish 后独立发布")
     mode.add_argument("--sky-only", dest="only", action="store_const", const="sky", help="只准备 Sky，添加 --publish 后独立发布")

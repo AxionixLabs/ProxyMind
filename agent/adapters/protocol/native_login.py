@@ -39,7 +39,7 @@ class NativeMcpLogin:
     cwd: Path
     open_browser: typing.Callable[[str], typing.Awaitable[bool]]
 
-    def _configure(self, request: McpOAuthLoginRequest, store: ReceiptStore) -> AgentRuntimeConfig:
+    async def _configure(self, request: McpOAuthLoginRequest, store: ReceiptStore) -> AgentRuntimeConfig:
         """只向管理连接提供当前服务和必要的环境变量。"""
         name = request.target.config_key
         url = request.target.server_url
@@ -47,7 +47,7 @@ class NativeMcpLogin:
             raise McpOAuthError("configuration_conflict")
         if isinstance(request.registration, McpMetadataClient):
             raise McpOAuthError("configuration_conflict")
-        config = self.runtime.configure(str(self.cwd), {}, store, operation="management")
+        config = await self.runtime.configure(str(self.cwd), {}, store, operation="management")
         prefix = f"mcp_servers.{name}."
         flags = [*config.config_overrides, prefix + "url=" + json.dumps(url)]
         if isinstance(request.registration, McpRegisteredClient):
@@ -71,7 +71,7 @@ class NativeMcpLogin:
 
         try:
             with ReceiptStore() as store:
-                config = self._configure(McpOAuthLoginRequest(target), store)
+                config = await self._configure(McpOAuthLoginRequest(target), store)
                 async with asyncio.timeout(30), AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
                     result = await client.request(
@@ -126,7 +126,7 @@ class NativeMcpLogin:
 
         name = request.target.config_key
         with ReceiptStore() as store:
-            config = self._configure(request, store)
+            config = await self._configure(request, store)
             params: dict[str, ThawedJsonValue] = {"name": name, "timeoutSecs": math.ceil(request.timeout_sec)}
             if request.scopes is not None:
                 params["scopes"] = list(request.scopes)

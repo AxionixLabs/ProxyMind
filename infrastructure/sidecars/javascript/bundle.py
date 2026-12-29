@@ -6,7 +6,7 @@
 import asyncio
 import hashlib
 import json
-import platform
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,10 +22,11 @@ from infrastructure.update.zyra import (
     Receipt,
     RuntimeSource,
     installer_available,
+    native_target,
 )
 
-WORKER = "lib/node_modules/@eidos/repl/worker.js"
-ENTRY = "lib/node_modules/@eidos/cua-repl/index.js"
+WORKER = "bin/node_modules/@eidos/repl/worker.js"
+ENTRY = "bin/node_modules/@eidos/cua-repl/index.js"
 NODE = "bin/node.exe" if sys.platform == "win32" else "bin/node"
 
 
@@ -54,18 +55,18 @@ class JavaScriptBundle:
     @classmethod
     def from_receipt(cls, data: bytes) -> "JavaScriptBundle":
         """只接收本机 Sky 回执，并核对私有工作进程协议和入口。"""
-        return cls.from_verified(Receipt.parse(data, "sky", _target()))
+        return cls.from_verified(Receipt.parse(data, "sky", native_target()))
 
     @classmethod
     def from_verified(cls, receipt: Receipt) -> "JavaScriptBundle":
         """在版本切换前核验本机工作进程协议和绑定的文件。"""
         digest = receipt.manifestSha256
         root = Path(receipt.root)
-        node, worker = root / NODE, root / WORKER
+        node, worker, entry = root / NODE, root / WORKER, root / ENTRY
         if (
-            receipt.node != str(node) or receipt.entry != str(root / ENTRY)
-            or not node.is_file() or node.is_symlink()
-            or not worker.is_file() or worker.is_symlink()
+            receipt.node != str(node) or receipt.entry != str(entry)
+            or not os.access(node, os.X_OK)
+            or any(not file.is_file() or file.is_symlink() for file in (node, worker, entry, root / "manifest.json"))
         ):
             raise ValueError("Invalid Sky runtime paths")
         with (root / "manifest.json").open("rb") as stream:
@@ -76,28 +77,19 @@ class JavaScriptBundle:
         if (
             hashlib.sha256(raw).hexdigest() != digest
             or manifest.get("version") != receipt.version
-            or not isinstance(manifest.get("version"), str)
+            or f"{manifest.get('platform')}-{manifest.get('arch')}" != receipt.target
             or manifest.get("node_path") != NODE
+            or manifest.get("node_modules") != "bin/node_modules"
             or manifest.get("mcp_entry") != ENTRY
             or not isinstance(api, dict) or type(api.get("protocol")) is not int
             or api.get("protocol") != 1 or api.get("worker") != WORKER
-            or not isinstance(files, dict) or NODE not in files
+            or not isinstance(files, dict) or NODE not in files or ENTRY not in files
         ):
             raise ValueError("Expected Sky Node REPL protocol 1")
         with worker.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != files.get(WORKER):
                 raise ValueError("Invalid Sky worker digest")
         return cls(node, worker)
-
-
-def _target() -> str:
-    """按本机架构选择发行目标。"""
-    arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
-        platform.machine().lower()
-    )
-    if not arch:
-        raise ValueError("Invalid Sky target")
-    return f"{sys.platform}-{arch}"
 
 
 def _validate_worker(receipt: Receipt) -> None:
@@ -110,7 +102,7 @@ async def resolve_bundle(installer: Path, *, install: bool) -> JavaScriptBundle:
     if not installer_available(installer):
         raise _unavailable("Missing trusted Zyra installer. Configure an absolute ZYRA_BIN.")
     try:
-        target = _target()
+        target = native_target()
         source = RuntimeSource(installer, "sky", target, runtimes_dir() / "sky" / target)
         async with asyncio.timeout(30):
             data = await source.invoke("verify")

@@ -77,16 +77,16 @@ class NativeTasks:
             raise ValueError("当前会话还没有内核线程")
         connection = self.sessions.connections.get((cid, sid))
         try:
-            async with asyncio.timeout(8):
-                if connection is not None:
-                    if connection.tid != tid:
-                        raise RuntimeError("会话正在切换，请稍后重试")
+            if connection is not None:
+                if connection.tid != tid:
+                    raise RuntimeError("会话正在切换，请稍后重试")
+                async with asyncio.timeout(8):
                     yield connection.client, tid
-                else:
-                    config = runtime.configure(cwd, {}, None, operation="management")
-                    async with AsyncAgentRuntimeClient(config) as client:
-                        await client.initialize()
-                        yield client, tid
+            else:
+                config = await runtime.configure(cwd, {}, None, operation="management")
+                async with asyncio.timeout(8), AsyncAgentRuntimeClient(config) as client:
+                    await client.initialize()
+                    yield client, tid
         except (AgentRuntimeError, OSError, ValueError) as error:
             raise RuntimeError("内核未确认任务操作，请查询当前状态") from error
 

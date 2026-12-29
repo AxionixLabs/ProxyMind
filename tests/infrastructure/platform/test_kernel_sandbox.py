@@ -25,7 +25,7 @@ def kernel_path(repository_root: Path) -> Path:
     if sys.platform != "darwin":
         pytest.skip("macOS Eidos integration tests require macOS")
     path = NativeRuntime.discover(repository_root, repository_root).binary
-    if not path.is_file() or not os.access(path, os.X_OK):
+    if path is None or not path.is_file() or not os.access(path, os.X_OK):
         pytest.skip(f"macOS Eidos is unavailable: {path}")
     return path
 

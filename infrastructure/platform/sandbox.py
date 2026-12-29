@@ -204,7 +204,10 @@ class SandboxProcess:
 class SandboxClient:
     """复用内核的命令执行协议，每条命令独占连接，关闭时不影响模型轮次。"""
 
-    def __init__(self, *, workspace_root: str | os.PathLike[str], executable: Path, platform: str) -> None:
+    def __init__(
+        self, *, workspace_root: str | os.PathLike[str], platform: str,
+        executable: Path | typing.Callable[[str], typing.Awaitable[Path]],
+    ) -> None:
         """固定工作区根和内核程序，禁止从命令参数解析执行后端。"""
         self.workspace_root = Path(workspace_root).resolve()
         self.executable = executable
@@ -246,8 +249,8 @@ class SandboxClient:
         terminal_size: TerminalSize = TerminalSize(),
     ) -> SandboxProcess:
         """在经过验证的工作区内启动 Eidos 受限命令，绝不回退到宿主进程。"""
-        if self._closed or not self.executable.is_file():
-            raise SandboxUnavailable(f"本地内核不可用 {self.executable}")
+        if self._closed or (isinstance(self.executable, Path) and not self.executable.is_file()):
+            raise SandboxUnavailable("本地内核不可用")
         if not argv or not argv[0]:
             raise SandboxProtocolError("argv_empty")
         directory = Path(cwd).resolve()
@@ -294,6 +297,7 @@ class SandboxClient:
             from agent_runtime.errors import InternalRpcError
             from agent_runtime.generated.v2_all import CommandExecResponse
 
+            executable = self.executable if isinstance(self.executable, Path) else await self.executable(sdk_version)
             overrides = ('windows.sandbox="unelevated"',) if self.platform == "win32" else ()
             environment = _command_environment(os.environ)
             with contextlib.ExitStack() as directories:
@@ -311,7 +315,7 @@ class SandboxClient:
                             "TEMP": scratch, "TMP": scratch, "TMPDIR": scratch,
                         }
                 config = AgentRuntimeConfig(
-                    server_bin=str(self.executable), home=home, cwd=str(self.workspace_root),
+                    server_bin=str(executable), home=home, cwd=str(self.workspace_root),
                     env=environment, expected_version=sdk_version, request_timeout=timeout_ms / 1000 + 10,
                     config_overrides=overrides + ("analytics.enabled=false", "check_for_update_on_startup=false"),
                 )

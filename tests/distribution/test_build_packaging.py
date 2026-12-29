@@ -33,122 +33,161 @@ def _write_bundle(source, ops, version, revision, wheel_data=b"sdk"):
     return manifest
 
 
-@pytest.mark.parametrize(("version", "revision"), [
-    ("0.1.0", "a" * 40),
-    ("1.2.3", "b" * 40),
+def _sdk_origin(wheel: bytes) -> str:
+    return json.dumps({"archive_info": {"hashes": {"sha256": hashlib.sha256(wheel).hexdigest()}}})
+
+
+def _catalog(ops: str, bundle: build.KernelManifest) -> dict:
+    return {
+        "schema": 1,
+        "target": build.TARGETS[ops],
+        "component": "kernel",
+        "releases": [{
+            "version": bundle.version,
+            "url": "https://downloads.invalid/kernel.zip",
+            "sha256": "a" * 64,
+            "manifestSha256": build.kernel_digest(ops, bundle),
+            "bytes": 100,
+        }],
+    }
+
+
+@pytest.mark.parametrize(("ops", "expected"), [
+    ("darwin", "7a57de2c35e7684028ecb330a2df8b19e92713091b89c4e64b72f87455bc4c3f"),
+    ("win32", "6183b99da0ccb71e866011a489e40c3c0ed95501586fccfe14d78784cea33c78"),
 ])
-def test_kernel_install_checks_all_files_before_replacement(tmp_path, version, revision):
+def test_verified_delivery_installs_only_sdk_and_retains_notices(tmp_path, ops, expected):
     source = tmp_path / "dist"
-    target = tmp_path / "schematic" / "kernel" / "macos"
-    target.mkdir(parents=True)
-    binary = target / "eidos-server"
-    binary.write_bytes(b"previous")
-    manifest = _write_bundle(source, "darwin", version, revision)
-    wheel = f"agent_runtime_sdk-{version}-py3-none-any.whl"
-    checksum = hashlib.sha256(manifest).hexdigest()
-    with patch.object(build.sys, "platform", "darwin"), patch.object(build.subprocess, "run") as install:
-        with pytest.raises(build.AppError, match="checksum"):
-            build.install_kernel(source, "0" * 64, target)
-        (source / "NOTICE").write_bytes(b"broken")
-        with pytest.raises(build.AppError, match="integrity"):
-            build.install_kernel(source, checksum, target)
-        assert binary.read_bytes() == b"previous"
-        install.assert_not_called()
-        (source / "NOTICE").write_bytes(b"NOTICE")
-        build.install_kernel(source, checksum, target)
-    install.assert_called_once()
-    assert "--no-index" in install.call_args.args[0]
-    assert Path(install.call_args.args[0][-1]).name == wheel
-    assert binary.read_bytes() == b"macos-arm64/eidos-server"
-    assert (target / "kernel.NOTICE").read_bytes() == b"NOTICE"
-    assert (target / "kernel.LICENSE").read_bytes() == b"LICENSE"
-    assert (target / "manifest.json").read_bytes() == manifest
-    with patch.object(build.importlib.metadata, "distribution") as distribution:
-        sdk = distribution.return_value
-        sdk.version = version
-        digest = hashlib.sha256((source / "sdk" / wheel).read_bytes()).hexdigest()
-        sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": digest}}})
-        build.validate_kernel_assets("darwin", target)
-        build.validate_kernel_assets("darwin", target)
-        sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": "0" * 64}}})
-        with pytest.raises(build.AppError, match="wheel does not match"):
-            build.validate_kernel_assets("darwin", target)
-        binary.write_bytes(b"corrupt")
-        with pytest.raises(build.AppError, match="integrity"):
-            build.validate_kernel_assets("darwin", target)
-    install.assert_called_once()
-
-
-@pytest.mark.parametrize(("ops", "platform_dir"), [("win32", "windows"), ("darwin", "macos")])
-def test_prepare_kernel_syncs_sibling_and_reuses_verified_install(tmp_path, ops, platform_dir):
     root = tmp_path / "client"
-    source = tmp_path / "Eidos" / "dist"
-    target = root / const.SCHEMATIC / const.KERNEL / platform_dir
-    first = _write_bundle(source, ops, "1.2.3", "a" * 40)
+    cache = root / ".cache/kernel" / ops
+    manifest = _write_bundle(source, ops, "1.2.3", "a" * 40)
+    bundle = build.parse_kernel_manifest(manifest)
+    assert build.kernel_digest(ops, bundle) == expected
+    checksum = hashlib.sha256(manifest).hexdigest()
     with (
         patch.object(build, "sys", SimpleNamespace(platform=ops, executable="python")),
         patch.object(build.importlib.metadata, "distribution") as distribution,
-        patch.object(build.subprocess, "run") as pip,
+        patch.object(build.subprocess, "run") as install,
     ):
         sdk = distribution.return_value
-        sdk.version = "1.2.3"
-
-        def install(command, *, check):
-            digest = hashlib.sha256(Path(command[-1]).read_bytes()).hexdigest()
-            sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": digest}}})
-
-        pip.side_effect = install
-        build.prepare_kernel(root)
-        assert (target / "manifest.json").read_bytes() == first
-        for name in build.kernel_programs(ops):
-            assert (target / name).is_file()
-        build.prepare_kernel(root)
-        pip.assert_called_once()
-
-        second = _write_bundle(source, ops, "1.2.3", "b" * 40, b"new sdk")
-        build.prepare_kernel(root)
-        assert (target / "manifest.json").read_bytes() == second
-        assert pip.call_count == 2
+        sdk.version = bundle.version
         sdk.read_text.return_value = "{}"
-        build.prepare_kernel(root)
-        assert pip.call_count == 3
 
-        (source / "NOTICE").write_bytes(b"corrupt")
+        def pip(command, *, check):
+            assert check and "--no-index" in command and "--no-deps" in command
+            staged = Path(command[-1])
+            assert staged.name == bundle.wheel
+            assert list(staged.parent.iterdir()) == [staged]
+            sdk.read_text.return_value = _sdk_origin(staged.read_bytes())
+
+        install.side_effect = pip
+        with pytest.raises(build.AppError, match="checksum"):
+            build.install_kernel(source, "0" * 64, cache)
+        for name in (*build.kernel_assets(ops), "sdk/" + bundle.wheel):
+            asset = source / name
+            original = asset.read_bytes()
+            asset.write_bytes(b"broken")
+            with pytest.raises(build.AppError, match="integrity"):
+                build.install_kernel(source, checksum, cache)
+            asset.write_bytes(original)
+        assert not cache.exists()
+        install.assert_not_called()
+        build.install_kernel(source, checksum, cache)
+        build.install_kernel(source, checksum, cache)
+        install.assert_called_once()
+        assert {path.name for path in cache.iterdir()} == {"LICENSE", "NOTICE", "manifest.json"}
+        assert (cache / "manifest.json").read_bytes() == manifest
+        assert not (root / "schematic").exists()
+
+        installer = tmp_path / "installer"
+        installer.write_bytes(b"installer")
+        environment = {"ZYRA_BIN": str(installer)}
+        install.side_effect = None
+        install.return_value.stdout = json.dumps(_catalog(ops, bundle))
+        assert build.prepare_kernel(root, environment=environment).source == cache
+        sdk.read_text.return_value = _sdk_origin(b"other")
+        with pytest.raises(build.AppError, match="wheel does not match"):
+            build.prepare_kernel(root, environment=environment)
+        sdk.version = "0.2.0"
+        with pytest.raises(build.AppError, match="agent-runtime-sdk"):
+            build.prepare_kernel(root, environment=environment)
+        (cache / "NOTICE").write_bytes(b"corrupt")
         with pytest.raises(build.AppError, match="integrity"):
-            build.prepare_kernel(root)
-        (source / "manifest.json").write_bytes(b"bad json")
-        with pytest.raises(build.AppError, match="Invalid runtime manifest"):
-            build.prepare_kernel(root)
-        assert (target / "manifest.json").read_bytes() == second
-        source.rename(tmp_path / "offline")
-        build.prepare_kernel(root)
-        assert pip.call_count == 3
+            build.prepare_kernel(root, environment=environment)
+
+
+@pytest.mark.parametrize("ops", ["win32", "darwin"])
+def test_prepare_kernel_matches_selected_distribution_catalog_and_installed_sdk(tmp_path, ops):
+    source = tmp_path / "Eidos" / "dist"
+    root = tmp_path / "client"
+    installer = tmp_path / "installer"
+    installer.write_bytes(b"verified installer")
+    environment = {"ZYRA_BIN": str(installer)}
+    bundle = build.parse_kernel_manifest(_write_bundle(source, ops, "1.2.3", "b" * 40))
+    pip_calls = []
+
+    with (
+        patch.object(build, "sys", SimpleNamespace(platform=ops, executable="python")),
+        patch.object(build.importlib.metadata, "distribution") as distribution,
+        patch.object(build.subprocess, "run") as run,
+    ):
+        sdk = distribution.return_value
+        sdk.version = bundle.version
+        sdk.read_text.return_value = "{}"
+
+        def execute(command, **options):
+            if command[0] == str(installer):
+                assert command[1:] == ["catalog", "kernel"]
+                assert options["check"] and options["timeout"] > 0
+                return SimpleNamespace(stdout=json.dumps(_catalog(ops, bundle)))
+            pip_calls.append(command)
+            sdk.read_text.return_value = _sdk_origin(Path(command[-1]).read_bytes())
+
+        run.side_effect = execute
+        assert build.prepare_kernel(root, environment=environment).source == source
+        build.prepare_kernel(root, environment=environment)
+        assert len(pip_calls) == 1
+        stage = tmp_path / "stage"
+        _write_bundle(stage, ops, "1.2.3", "c" * 40, b"new sdk")
+        environment["EIDOS_BUILD_DIST"] = str(stage)
+        assert build.prepare_kernel(root, environment=environment).source == stage
+        assert len(pip_calls) == 2
+        assert not (root / "schematic").exists()
+        (stage / "NOTICE").write_bytes(b"corrupt")
+        with pytest.raises(build.AppError, match="integrity"):
+            build.prepare_kernel(root, environment=environment)
+        (stage / "manifest.json").unlink()
+        with pytest.raises(build.AppError, match="manifest"):
+            build.prepare_kernel(root, environment=environment)
+        assert len(pip_calls) == 2
 
 
 def test_prepare_kernel_explains_missing_bundle_and_install(tmp_path):
     with patch.object(build, "sys", SimpleNamespace(platform="darwin")):
         with pytest.raises(build.AppError, match="python build.py kernel") as error:
-            build.prepare_kernel(tmp_path / "client")
+            build.prepare_kernel(tmp_path / "client", environment={})
+        with pytest.raises(build.AppError, match="absolute"):
+            build.prepare_kernel(tmp_path, environment={"EIDOS_BUILD_DIST": "relative"})
     assert str(tmp_path / "Eidos" / "dist" / "manifest.json") in str(error.value)
 
 
 def test_prepare_kernel_rejects_redirected_install_before_pip(tmp_path):
-    root = tmp_path.resolve() / "client"
-    _write_bundle(root.parent / "Eidos" / "dist", "darwin", "1.2.3", "a" * 40)
-    schematic = root / const.SCHEMATIC
-    schematic.mkdir(parents=True)
-    outside = root.parent / "outside"
+    source = tmp_path / "dist"
+    manifest = _write_bundle(source, "darwin", "1.2.3", "a" * 40)
+    cache = tmp_path / "client/.cache/kernel"
+    cache.parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
     outside.mkdir()
     try:
-        (schematic / const.KERNEL).symlink_to(outside, target_is_directory=True)
+        cache.symlink_to(outside, target_is_directory=True)
     except OSError as error:
         pytest.skip(f"Cannot create directory symlink: {error}")
     with (
         patch.object(build, "sys", SimpleNamespace(platform="darwin")),
         patch.object(build.subprocess, "run") as pip,
-        pytest.raises(build.AppError, match="内核目录"),
+        pytest.raises(build.AppError, match="Redirected SDK cache"),
     ):
-        build.prepare_kernel(root)
+        build.install_kernel(source, hashlib.sha256(manifest).hexdigest(), cache / "darwin")
     pip.assert_not_called()
     assert not list(outside.iterdir())
 
@@ -261,51 +300,51 @@ async def test_macos_bundle_assets_skip_other_platforms(
     )
 
 
-@pytest.mark.parametrize(("ops", "name"), (("win32", "zyra.exe"), ("darwin", "zyra")))
-def test_packaging_uses_only_explicit_installer(tmp_path, ops, name) -> None:
-    source, target = tmp_path / "release", tmp_path / "app"
-    assert not build.installer_dependency(ops, target, None)
-    for path in ("zyra", str(source)):
+@pytest.mark.parametrize("ops", ["darwin", "win32"])
+def test_build_requires_a_matching_embedded_catalog(tmp_path, ops) -> None:
+    bundle = build.parse_kernel_manifest(_write_bundle(tmp_path, ops, "1.2.3", "a" * 40))
+    source = tmp_path / "installer"
+    for path in (None, "zyra", str(source)):
         with pytest.raises(build.AppError, match="ZYRA_BIN"):
-            build.installer_dependency(ops, target, path)
+            build.verify_installer(ops, bundle, path)
     source.write_bytes(b"test installer")
-    assert build.installer_dependency(ops, target, str(source)) == [(source, target / name)]
+    with patch.object(build.subprocess, "run") as run:
+        for field, value in (
+            ("target", "other"), ("component", "sky"), ("version", "2.0.0"),
+            ("manifestSha256", "0" * 64), ("releases", []),
+        ):
+            catalog = _catalog(ops, bundle)
+            if field in catalog:
+                catalog[field] = value
+            else:
+                catalog["releases"][0][field] = value
+            run.return_value.stdout = json.dumps(catalog)
+            with pytest.raises(build.AppError, match="kernel catalog"):
+                build.verify_installer(ops, bundle, str(source))
+        run.return_value.stdout = json.dumps(_catalog(ops, bundle))
+        assert build.verify_installer(ops, bundle, str(source)) == (
+            source, hashlib.sha256(source.read_bytes()).hexdigest(),
+        )
 
 
 def test_macos_bundle_executables_exclude_external_tools(tmp_path) -> None:
     target = tmp_path / "Sample.app" / "Contents" / "MacOS"
     launcher = tmp_path / f"{published.COMMAND}.sh"
-
-    executable_paths = set(build.macos_bundle_executables(target, launcher))
-    assert target / "schematic" / "kernel" / "macos" / "eidos-server" in executable_paths
-    assert all("supports" not in path.relative_to(target).parts for path in executable_paths)
-    assert all("sandbox" not in path.relative_to(target).parts for path in executable_paths)
+    assert set(build.macos_bundle_executables(target, launcher)) == {
+        target / "zyra", target / published.COMMAND, target / launcher.name,
+    }
 
 
-def test_local_runtime_requires_matching_sdk_and_binary(tmp_path, monkeypatch) -> None:
-    with pytest.raises(build.AppError, match="eidos-server"):
-        build.validate_kernel_assets("darwin", tmp_path)
-    (tmp_path / "eidos-server").write_bytes(b"host")
-    with pytest.raises(build.AppError, match="manifest"):
-        build.validate_kernel_assets("darwin", tmp_path)
-    files = {}
-    for name, filename in build.kernel_assets("darwin").items():
-        (tmp_path / filename).write_bytes(b"host")
-        files[name] = {"bytes": 4, "sha256": hashlib.sha256(b"host").hexdigest()}
-    files["sdk/agent_runtime_sdk-1.2.3-py3-none-any.whl"] = {"bytes": 1, "sha256": "0" * 64}
-    (tmp_path / "manifest.json").write_text(json.dumps({
-        "protocolVersion": 1, "version": "1.2.3",
-        "revision": "c" * 40, "files": files,
-    }))
-    monkeypatch.setattr(build.importlib.metadata, "distribution", lambda name: SimpleNamespace(version="0.2.0"))
-    with pytest.raises(build.AppError, match="agent-runtime-sdk"):
-        build.validate_kernel_assets("darwin", tmp_path)
-
-
-def test_windows_uses_only_kernel_sandbox_helpers() -> None:
-    assert build.kernel_programs("win32") == (
-        "eidos-server.exe", "agent-command-runner.exe", "agent-windows-sandbox-setup.exe",
+def test_only_installer_native_groups_are_accepted() -> None:
+    assert build.kernel_programs("darwin") == (
+        "eidos-server", "agent-runtime-exec-server", "agent-runtime-code-mode-host",
     )
+    assert build.kernel_programs("win32") == (
+        "eidos-server.exe", "agent-runtime-exec-server.exe", "agent-runtime-code-mode-host.exe",
+        "agent-command-runner.exe", "agent-windows-sandbox-setup.exe",
+    )
+    with pytest.raises(build.AppError, match="platform"):
+        build.kernel_programs("other")
 
 
 @pytest.mark.anyio
@@ -336,6 +375,11 @@ async def test_extensions_are_normalized_without_bundling_service(
         (kernel / name).write_bytes(b"installed")
     (kernel / "manifest.json").write_text("{}")
     (kernel / "unrelated").write_bytes(b"extra")
+    source = tmp_path / "dist"
+    manifest = build.parse_kernel_manifest(_write_bundle(source, "darwin", "1.2.3", "c" * 40))
+    installer = tmp_path / "installer"
+    installer.write_bytes(b"installer")
+    runtime = build.KernelBuild(source, manifest, installer, hashlib.sha256(b"installer").hexdigest())
     provider_root.mkdir(parents=True)
     launcher.write_text("#!/bin/sh\n", encoding="utf-8")
 
@@ -354,7 +398,7 @@ async def test_extensions_are_normalized_without_bundling_service(
         ["python", "-m", "nuitka"],
         (launcher, target / f"{const.APP_NAME}.sh"),
         ["file", str(renamed_bundle / "Contents" / "MacOS" / const.APP_NAME)],
-        "macos",
+        runtime,
     )
 
     provider_copy = target / const.SCHEMATIC / "supports" / "macos" / published.MACOS_SERVICE_BUNDLE
@@ -377,9 +421,11 @@ async def test_extensions_are_normalized_without_bundling_service(
 
     assert observations == [False]
     assert not (target / const.SCHEMATIC / "sandbox").exists()
-    packaged = target / const.SCHEMATIC / "kernel" / "macos"
-    assert {path.name for path in packaged.iterdir()} == {"eidos-server", "kernel.LICENSE", "kernel.NOTICE"}
-    assert (packaged / "eidos-server").read_bytes() == b"installed"
+    packaged = target / const.SCHEMATIC / "kernel"
+    assert {path.name for path in packaged.iterdir()} == {"kernel.LICENSE", "kernel.NOTICE"}
+    assert (packaged / "kernel.LICENSE").read_bytes() == b"LICENSE"
+    assert (packaged / "kernel.NOTICE").read_bytes() == b"NOTICE"
+    assert (target / "zyra").read_bytes() == b"installer"
     assert (target / f"{const.APP_NAME}.sh").is_file()
     assert not compiled_extension.exists()
     assert (target / "module.so").read_bytes() == b"application"

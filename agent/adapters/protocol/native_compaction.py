@@ -68,7 +68,7 @@ class NativeCompaction:
         history = None
         try:
             with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
-                config = self.runtime.configure(self.cwd, pref_config, store, operation="compact")
+                config = await self.runtime.configure(self.cwd, pref_config, store, operation="compact")
                 extensions = self.runtime.extensions(self.cwd)
                 async with AsyncAgentRuntimeClient(with_mcp_environment(config, extensions)) as client:
                     await client.initialize()

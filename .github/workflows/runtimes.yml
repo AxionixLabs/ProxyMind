@@ -87,6 +87,9 @@ jobs:
           fi
           python -m pip install -r requirements.txt
           python -m pytest -q tests/distribution/test_client_release.py tests/distribution/test_runtime*.py \
+            tests/distribution/test_build_packaging.py tests/distribution/test_product_identity.py \
+            tests/infrastructure/update/test_zyra_kernel.py tests/infrastructure/platform/test_sandbox_client.py \
+            tests/agent/adapters/protocol/test_native_config.py \
             tests/infrastructure/update/test_zyra.py tests/infrastructure/update/test_upgrade_runtime.py \
             tests/infrastructure/platform/test_shell_tools.py tests/integration/test_environment_snapshot.py \
             tests/infrastructure/sidecars/desktop/test_{factory,install,macos_install}.py \

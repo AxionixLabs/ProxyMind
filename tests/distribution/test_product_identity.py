@@ -157,6 +157,12 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         path.touch()
     for root in (applications, applications / "North & South.app/Contents"):
         (root / "Structure/Workspace").mkdir(parents=True)
+        runtime = root / ("ClientRuntime" if root == applications else "MacOS")
+        (runtime / ("zyra.exe" if root == applications else "zyra")).write_bytes(b"installer")
+        kernel = runtime / "schematic/kernel"
+        kernel.mkdir(parents=True)
+        for name in ("kernel.LICENSE", "kernel.NOTICE"):
+            (kernel / name).write_bytes(name.encode())
     subprocess.run(["node", "scripts/sync-applications.js"], cwd=npm, check=True, timeout=30)
     packages = npm / "packages"
     manifest = json.loads((npm / "package.json").read_text(encoding="utf-8"))
@@ -196,6 +202,22 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         assert result.returncode != 0
         assert "External tools must not be bundled" in result.stderr
         shutil.rmtree(optional.parents[1])
+        binary = runtime / target.parent
+        kernel = binary / "schematic/kernel"
+        extra_kernel = kernel / ("windows" if platform == "win32" else "macos")
+        extra_kernel.mkdir()
+        result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0 and "only kernel license and notice" in result.stderr
+        extra_kernel.rmdir()
+        (kernel / "kernel.NOTICE").write_bytes(b"")
+        result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0 and "only kernel license and notice" in result.stderr
+        (kernel / "kernel.NOTICE").write_bytes(b"notice")
+        installer = binary / ("zyra.exe" if platform == "win32" else "zyra")
+        installer.unlink()
+        result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
+        assert result.returncode != 0 and "runtime installer" in result.stderr
+        installer.write_bytes(b"installer")
         extra = "Structure/Reports" if platform == "win32" else "Structure/Workspace/local"
         (root / extra).mkdir()
         result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)

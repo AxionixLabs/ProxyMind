@@ -25,7 +25,7 @@ def _windows_sandbox_layout_or_skip(repository_root: Path) -> ApplicationLayout:
         platform="win32",
     )
     kernel = NativeRuntime.discover(layout.root, repository_root).binary
-    if not kernel.is_file():
+    if kernel is None or not kernel.is_file():
         pytest.skip(f"Windows Eidos is unavailable: {kernel}")
     return layout
 
@@ -38,7 +38,7 @@ def _new_windows_client(
     layout = _windows_sandbox_layout_or_skip(repository_root)
     return SandboxClient(
         workspace_root=workspace,
-        executable=NativeRuntime.discover(layout.root, workspace).binary,
+        executable=NativeRuntime.discover(layout.root, workspace).resolve_binary,
         platform=layout.platform,
     )
 
