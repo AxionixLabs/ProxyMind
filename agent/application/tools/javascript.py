@@ -55,6 +55,9 @@ NESTED_PROCESS_TOOLS = frozenset({
 })
 
 JS_REPL_DESCRIPTION = (
+    "若 typeof computer !== 'undefined'，用 await computer.listWindows() 取窗口，"
+    "const view=await computer.capture(window,true) 获取结构和截图。按截图像素 await view.click(x,y)，"
+    "每次输入前重新 capture，沿用 computer 原生审批。"
     "在当前 sid 持有的持久 Node.js Kernel 中执行 JavaScript；顶层 await、fetch 和动态 "
     "await import(...) 可用，变量及对象跨 Cell、跨模型轮次保留。host.cwd、host.homeDir "
     "和 host.tmpDir 分别提供工作目录、主目录和会话临时目录。使用 console.log 输出结果。"

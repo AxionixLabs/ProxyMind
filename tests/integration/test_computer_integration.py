@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -12,6 +13,7 @@ from agent.ports.desktop import (
     DesktopBounds,
     DesktopError,
     DesktopImage,
+    DesktopInputResult,
     DesktopObservation,
     DesktopSessionPort,
     DesktopWindow,
@@ -29,6 +31,28 @@ def native_session() -> AsyncMock:
         1, "physical_screen_pixels", (), False, None, DesktopImage(1, 1, base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="), "image/png"))
     return session
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(not os.environ.get("SKY_TEST_ROOT"), reason="requires installed Sky desktop binding")
+async def test_sky_desktop_shares_turn_approval_and_native_feedback(tmp_path: Path) -> None:
+    native = native_session()
+    native.input.return_value = DesktopInputResult(1, True, "unverifiable")
+    async with computer_harness(tmp_path, AsyncMock(return_value=native)) as harness:
+        first = await harness.execute("""
+            const windows = await computer.listWindows();
+            const shot = await computer.capture(windows[0].window, true);
+            console.log(shot.state.coordinateSpace);
+        """, "sky_observe")
+        assert first.result.ok, first.result.text
+        assert first.result.fields["attachments"][0]["mime_type"] == "image/png"
+        assert (await harness.execute("await shot.click(0,0)", "sky_click")).result.ok
+        assert not (await harness.execute("await shot.click(0,0)", "sky_again")).result.ok
+        native.input.assert_awaited_once()
+        assert harness.interaction.present_approval.await_count == 3
+        native.end_activity.assert_not_called()
+        await harness.turn.desktop_activity.close()
+        native.end_activity.assert_awaited_once()
 
 
 @pytest.mark.anyio

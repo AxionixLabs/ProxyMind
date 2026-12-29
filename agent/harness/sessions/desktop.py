@@ -77,6 +77,7 @@ class DesktopRuntime:
                     scope.activity.stopped = True
                 if error.code in {"timeout", "protocol_error", "transport_closed", "unavailable",
                                    "overlay_unavailable", "input_monitor_unavailable"}:
+                    scope.activity.stopped = True
                     await self.close_session(scope.session_id)
                 raise
             except BaseException:

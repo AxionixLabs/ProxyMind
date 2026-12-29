@@ -28,6 +28,28 @@ def native() -> AsyncMock:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("code", ["overlay_unavailable", "input_monitor_unavailable", "transport_closed"])
+async def test_lost_feedback_stops_the_turn_even_after_reset(code: str) -> None:
+    session = native()
+    session.list_windows.side_effect = DesktopError(code, "unavailable")
+    factory = AsyncMock(return_value=session)
+    runtime = DesktopRuntime(factory)
+    turn = scope()
+    try:
+        with pytest.raises(DesktopError) as lost:
+            await runtime.execute(turn, ListDesktopWindows())
+        assert lost.value.code == code
+        await runtime.reset_session(turn.session_id, turn.activity)
+        with pytest.raises(DesktopError) as stopped:
+            await runtime.execute(turn, ListDesktopWindows())
+        assert stopped.value.code == "input_stopped"
+        session.close.assert_awaited_once()
+        factory.assert_awaited_once()
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.anyio
 async def test_lazy_reuse_scope_change_and_reset() -> None:
     sessions = [native() for _ in range(4)]
     factory = AsyncMock(side_effect=sessions)

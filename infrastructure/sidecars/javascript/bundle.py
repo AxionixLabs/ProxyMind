@@ -12,7 +12,7 @@ from agent.ports.javascript import (
 
 KERNEL_RELATIVE_PATH = Path("kernel.js")
 PARSER_RELATIVE_PATH = Path("vendor") / "meriyah.umd.min.js"
-KERNEL_SHA256 = "70dc77d3172ce04fc34b56b0885936a0b7e522bad94396be92ba319d9df96ae8"
+KERNEL_SHA256 = "971f0ae8f78bcc0fb1327a40cb23b39874d2bb41b2c96dd434acb673cdd03b47"
 PARSER_SHA256 = "446def5e8718bb25a18d9bb0bdc1a8b40f4ddde8c071a08c970638b6bdfc4562"
 
 
