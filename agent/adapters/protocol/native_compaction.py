@@ -17,6 +17,7 @@ from agent.adapters.protocol.native_history import recent_turns
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
+    resume_thread,
 )
 from agent.application.turns.compact_result import CompactEvent
 
@@ -71,11 +72,11 @@ class NativeCompaction:
                 extensions = self.runtime.extensions(self.cwd)
                 async with AsyncAgentRuntimeClient(with_mcp_environment(config, extensions)) as client:
                     await client.initialize()
-                    resumed = await client.thread_resume(tid, {
-                        "sandbox": "read-only", "approvalPolicy": "never", "config": extensions,
-                    })
+                    await resume_thread(
+                        client, tid, config, {"sandbox": "read-only", "approvalPolicy": "never"}, extensions,
+                    )
                     await verify_hooks(client, tid, extensions)
-                    known = {turn.id for turn in resumed.thread.turns}
+                    previous = await anext(recent_turns(client, tid, limit=1), None)
                     attempted = True
                     try:
                         await client.thread_compact(tid)
@@ -95,12 +96,12 @@ class NativeCompaction:
                     history = []
                     async with asyncio.timeout(10):
                         async for current in recent_turns(client, tid, limit=4, full=True):
-                            if current.id in known:
+                            if previous is not None and current.id == previous.id:
                                 break
                             history.append(current)
                             if any(isinstance(i.root, ContextCompactionThreadItem) for i in current.items):
                                 break
-        except (AgentRuntimeError, OSError, ValueError) as exc:
+        except (AgentRuntimeError, OSError, ValueError, RuntimeError) as exc:
             if history is None:
                 if attempted:
                     yield CompactEvent("unknown", cid=cid, sid=sid, message="压缩结果待确认")

@@ -210,6 +210,18 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
         stream_policy="interactive_panel",
     ),
     TuiCommandSpec(
+        "goal", "/goal", "View a goal or run with /goal run <tokens> <objective>",
+        accepts_arguments=True, surface_on_bare=True, stream_policy="local_snapshot",
+    ),
+    TuiCommandSpec(
+        "queue", "/queue", "View inputs queued in the execution kernel",
+        surface_on_bare=True, stream_policy="local_snapshot",
+    ),
+    TuiCommandSpec(
+        "timeline", "/timeline", "View recent thread events",
+        surface_on_bare=True, stream_policy="local_snapshot",
+    ),
+    TuiCommandSpec(
         "ps", "/ps", "View terminals",
         surface_on_bare=True,
         stream_policy="local_snapshot",

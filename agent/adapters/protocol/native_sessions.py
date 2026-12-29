@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sqlite3
+import tomllib
 import typing
 from dataclasses import (
     dataclass,
@@ -19,7 +20,10 @@ from agent.adapters.protocol.native_extensions import (
     project_server_status,
     with_mcp_environment,
 )
-from agent.adapters.protocol.native_history import final_reply_item
+from agent.adapters.protocol.native_history import (
+    final_reply_item,
+    recorded_turn,
+)
 from agent.application.turns.transcript import record_turn_finished
 from agent.domain.transcripts import TranscriptReplay
 from agent.ports.conversation import (
@@ -50,6 +54,7 @@ if typing.TYPE_CHECKING:
         AsyncAgentRuntimeClient,
         ReceiptStore,
     )
+    from agent_runtime.generated.v2_all import ThreadResumeResponse
     from agent.adapters.protocol.native_callbacks import (
         HostCallbacks,
         Payload,
@@ -147,6 +152,57 @@ class NativeConnection:
                     await observer
 
 
+def _settings_delta(previous: AgentRuntimeConfig, current: AgentRuntimeConfig) -> Payload | None:
+    """仅允许在凭据、模型能力、工作区和其余进程参数不变时热切换模型及推理强度。"""
+    if previous == current:
+        return {}
+    if replace(previous, config_overrides=current.config_overrides) != current:
+        return None
+    keys = {"model": "model", "model_reasoning_effort": "effort"}
+    before = tomllib.loads("\n".join(previous.config_overrides))
+    after = tomllib.loads("\n".join(current.config_overrides))
+    delta: Payload = {}
+    for key in before.keys() | after.keys():
+        if before.get(key) == after.get(key):
+            continue
+        value = after.get(key)
+        if key not in keys or not isinstance(value, str):
+            return None
+        delta[keys[key]] = value
+    return delta
+
+
+async def resume_thread(
+    client: AsyncAgentRuntimeClient, tid: str, config: AgentRuntimeConfig,
+    params: Payload, extensions: Payload,
+) -> ThreadResumeResponse:
+    """恢复时只请求线程元数据，按当前模型配置覆盖并核对内核持久设置。"""
+    overrides = dict(extensions)
+    options: Payload = {**params, "excludeTurns": True, "config": overrides}
+    configured = tomllib.loads("\n".join(config.config_overrides))
+    model = configured.get("model")
+    provider = configured.get("model_provider")
+    effort = configured.get("model_reasoning_effort")
+    if isinstance(model, str):
+        options["model"] = model
+    if isinstance(provider, str):
+        options["modelProvider"] = provider
+    if isinstance(effort, str):
+        overrides["model_reasoning_effort"] = effort
+    thread = await client.thread_resume(tid, options)
+    if thread.thread.id != tid:
+        raise RuntimeError("内核恢复了不同的会话")
+    if (
+        (isinstance(model, str) and thread.model != model)
+        or (isinstance(provider, str) and thread.model_provider != provider)
+        or (isinstance(effort, str) and (
+            thread.reasoning_effort is None or thread.reasoning_effort.value != effort
+        ))
+    ):
+        raise RuntimeError("内核未确认当前模型或推理强度，已停止提交")
+    return thread
+
+
 @contextlib.asynccontextmanager
 async def connect_thread(
     runtime: NativeRuntime, sessions: NativeSessions | None, host: HostCallbacks,
@@ -179,17 +235,27 @@ async def connect_thread(
     connection.host = host
     try:
         if previous is not None and tid and not review and (
-            previous.tid == tid and previous.config == config and previous.settings == settings
+            previous.tid == tid and previous.settings == settings
             and previous.notifications is not None and not previous.notifications.done()
+            and (delta := _settings_delta(previous.config, config)) is not None
         ):
             try:
                 # 仅在提交之前恢复退出的进程，不能重试实际任务。
                 async with asyncio.timeout(3):
+                    if delta:
+                        await connection.client.update_settings(tid, delta)
                     current = await connection.client.thread_read(tid, include_turns=False)
                 if current.thread.id != tid:
                     raise RuntimeError("内核返回了不同的会话")
-                if await runtime.current_skill_rules(connection.client, ctx.cwd) != previous.skill_rules:
+                effort = current.thread.reasoning_effort
+                if (
+                    ("model" in delta and current.thread.model != delta["model"])
+                    or ("effort" in delta and (effort is None or effort.value != delta["effort"]))
+                    or await runtime.current_skill_rules(connection.client, ctx.cwd) != previous.skill_rules
+                ):
                     connection = NativeConnection(config, settings, host=host)
+                else:
+                    connection.config = config
             except (AgentRuntimeError, OSError, TimeoutError):
                 connection = NativeConnection(config, settings, host=host)
         elif previous is not None:
@@ -210,14 +276,11 @@ async def connect_thread(
             overrides: Payload = {**extensions, **connection.skill_rules}
             if permissions.sandbox_mode == "workspace-write":
                 overrides["sandbox_workspace_write.network_access"] = network
-            options: Payload = {**params, "config": overrides}
             creating = tid is None
             if tid:
-                thread = await client.thread_resume(tid, options)
-                if thread.thread.id != tid:
-                    raise RuntimeError("内核恢复了不同的会话")
+                thread = await resume_thread(client, tid, config, params, overrides)
             else:
-                thread = await client.thread_start({**options, "dynamicTools": specs})
+                thread = await client.thread_start({**params, "config": overrides, "dynamicTools": specs})
                 tid = thread.thread.id
             sandbox = thread.sandbox.root
             expected = {
@@ -336,8 +399,8 @@ class NativeSessions:
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
-                    turn = await client.reconcile_turn(tid, turn_id)
-            except AgentRuntimeError:
+                    turn = await recorded_turn(client, store, tid, turn_id)
+            except (AgentRuntimeError, OSError, ValueError):
                 return None
         if turn is None or turn.id != receipt.turn_id or turn.status.value not in {"completed", "failed", "interrupted"}:
             return None
@@ -399,7 +462,9 @@ class NativeSessions:
         preferences = self.runtime.active_preferences
         with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
             config = self.runtime.configure(cwd, preferences() if preferences else {}, store, operation="fork")
-            params: dict[str, ThawedJsonValue] = {"cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never"}
+            params: dict[str, ThawedJsonValue] = {
+                "cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "excludeTurns": True,
+            }
             extensions = self.runtime.extensions(cwd)
             if extensions:
                 params["config"] = extensions

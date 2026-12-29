@@ -10,6 +10,7 @@ from agent.ports import RunRecoveryRequired
 from agent.application.turns.observation import TurnObservationCallbacks
 from agent.application.turns.run_result import RunResult
 from agent.protocol import ReviewIntent
+from agent.protocol.commands import GoalRun
 from agent.protocol.json_value import ThawedJsonValue
 from agent.ports.presentation import (
     ApplicationSink,
@@ -331,6 +332,7 @@ async def run_tui_model_turn(
     attachments: typing.Iterable[typing.Mapping[str, typing.Any]] = (),
     environment_snapshot: typing.Mapping[str, typing.Any] | None = None,
     turn_id: str | None = None,
+    goal: GoalRun | None = None,
     prompt_extras: typing.Mapping[str, typing.Any] | None = None,
     on_prompt_prepared: typing.Callable[
                             [list[dict[str, typing.Any]]],
@@ -369,6 +371,8 @@ async def run_tui_model_turn(
         ),
         "turn_id": turn_id,
     }
+    if goal is not None:
+        prompt_kwargs["goal"] = goal
     if extras:
         prompt_kwargs["extras"] = extras
     if turn_input_control is None:

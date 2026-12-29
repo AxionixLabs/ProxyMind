@@ -27,6 +27,7 @@ from agent.ports import (
 )
 from agent.ports import OutputSessionFactory
 from agent.ports.turns import ExecutionKernel
+from agent.protocol.commands import GoalRun
 
 if typing.TYPE_CHECKING:
     from agent.ports import McpSessionPort
@@ -44,6 +45,7 @@ async def prepare_root_turn(
     attachments: typing.Iterable[Mapping[str, typing.Any]],
     extras: Mapping[str, typing.Any] | None,
     turn_id: str | None,
+    goal: GoalRun | None = None,
     session_mode: typing.Literal["create", "existing"] | None = None,
     approval_coordinator: ApprovalCoordinatorPort | None = None,
     execution_policy: ExecutionPolicy | None = None,
@@ -89,6 +91,7 @@ async def prepare_root_turn(
     )
     return TurnExecution(
         context=context,
+        goal=goal,
         message=message,
         metadata=canonical_metadata,
         additional_context=conversation_turn.additional_context,
@@ -107,6 +110,7 @@ async def run_root_turn(
     *,
     message: str,
     kernel: ExecutionKernel[RunResult],
+    goal: GoalRun | None = None,
     approval_coordinator: ApprovalCoordinatorPort | None = None,
     execution_policy: ExecutionPolicy | None = None,
     execution_runtime: TurnExecutionRuntimePort,
@@ -137,6 +141,8 @@ async def run_root_turn(
         if isinstance(raw_attachments, (list, tuple))
         else ()
     )
+    if goal is not None and (not isinstance(goal, GoalRun) or kernel.review or attachments or source != "tui"):
+        return RunResult(status="failed", error="目标只能由本地交互会话通过纯文本启动")
     raw_extras = kwargs.get("extras")
     execution = await prepare_root_turn(
         session,
@@ -148,6 +154,7 @@ async def run_root_turn(
         metadata=metadata,
         attachments=attachments,
         extras=raw_extras if isinstance(raw_extras, dict) else None,
+        goal=goal,
         turn_id=kwargs.pop("turn_id", None),
         session_mode=session_mode,
         approval_coordinator=approval_coordinator,

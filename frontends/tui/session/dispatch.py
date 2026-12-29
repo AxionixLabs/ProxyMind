@@ -19,7 +19,9 @@ from agent.ports.presentation import (
     StyledBlock,
     TextSpan,
 )
+from agent.protocol.commands import GoalRun
 from agent.stores.sessions import INTERACTIVE_HISTORY_SOURCES
+from frontends.terminal.text import sanitize_terminal_line
 from frontends.tui.contracts.resume import (
     ResumeRow,
     ResumeSessionStatus
@@ -203,6 +205,7 @@ class DispatchAction(enum.Enum):
     HANDLED = "handled"
     MODEL_TURN = "model_turn"
     REVIEW_TURN = "review_turn"
+    GOAL_TURN = "goal_turn"
     EXIT = "exit"
 
 
@@ -235,10 +238,18 @@ class TuiCommandDispatcher(object):
         self.review_preparation = review_preparation or review_git
         self.application = host.frontend.application
         self.mailbox = TuiMailboxFeature(runtime, host)
+        self._goal: GoalRun | None = None
         self._prepared_review: ReviewTarget | None = None
         self._local_tasks: dict[str, asyncio.Task[None]] = {}
         self._stream_action_resolvers = self._build_stream_action_resolvers()
         self._validate_stream_action_resolvers()
+
+    def take_goal(self) -> GoalRun:
+        """仅将本次用户明确指定的目标移交给前台根轮次。"""
+        goal, self._goal = self._goal, None
+        if goal is None:
+            raise RuntimeError("没有待启动的目标")
+        return goal
 
     def take_prepared_review(self) -> ReviewTarget:
         """取出一次命令分派已冻结且尚未执行的 Review。"""
@@ -344,6 +355,9 @@ class TuiCommandDispatcher(object):
                     ),
                 )
             ),
+            "goal": self._task_snapshot_action,
+            "queue": self._task_snapshot_action,
+            "timeline": self._task_snapshot_action,
             "ps": lambda _request: StreamLocalAction(
                 key="ps",
                 name="tui background terminals snapshot",
@@ -942,6 +956,44 @@ class TuiCommandDispatcher(object):
             ))
         self._present()
 
+    def _task_snapshot_action(self, request: StreamCommandRequest) -> StreamLocalAction:
+        """活动任务内只允许查询、暂停或清除已有目标。"""
+        return StreamLocalAction(
+            key=request.normalized.split()[0], name="tui thread tasks",
+            factory=lambda: self._show_thread_task(request.normalized),
+        )
+
+    async def _show_thread_task(self, command: str) -> None:
+        """展示当前线程的任务摘要，内核事件和队列内容不进入新一轮输入。"""
+        tasks = self.host.thread_tasks
+        cid, sid = self.host.conversation.cid, self.host.conversation.sid
+        try:
+            if command == "/queue":
+                messages = await tasks.queued(cid, sid)
+                detail = "\n".join(f"{pos}. {sanitize_terminal_line(text)}" for pos, text in enumerate(messages, 1))
+                text = detail or "No inputs queued in the kernel."
+            elif command == "/timeline":
+                records = await tasks.timeline(cid, sid, 25)
+                text = "\n".join(
+                    sanitize_terminal_line(f"{row.position}  {row.turn_id[:8]}  {row.kind}  {row.status}")
+                    for row in records
+                ) or "No events in this thread."
+            elif command in ("/goal", "/goal pause", "/goal clear"):
+                action: typing.Literal["get", "pause", "clear"] = (
+                    "pause" if command == "/goal pause" else "clear" if command == "/goal clear" else "get"
+                )
+                goal = await tasks.goal(cid, sid, action)
+                text = "No goal set."
+                if goal is not None:
+                    budget = f"/{goal.budget}" if goal.budget is not None else ""
+                    text = f"{goal.status}  ·  {goal.tokens}{budget} tokens\n{sanitize_terminal_line(goal.objective)}"
+            else:
+                text = "Use /goal run <tokens> <objective> while idle, /goal pause or /goal clear."
+        except (OSError, RuntimeError, ValueError) as error:
+            self._present(text_block(sanitize_terminal_line(str(error)), FAILURE_STYLE))
+            return
+        self._present(text_block(text, BODY_STYLE))
+
     async def _choose_skill(self) -> None:
         """打开当前运行时可用的 skill 选择面板。"""
         await choose_skill(self.runtime, self.host.settings.config, await self.host.skill_catalog())
@@ -1328,6 +1380,21 @@ class TuiCommandDispatcher(object):
 
         if matches_command(command, "provider"):
             await self._switch_provider()
+            return DispatchAction.HANDLED
+
+        if command.startswith("/goal run "):
+            parts = prompt_text.strip().split(maxsplit=3)
+            try:
+                if len(parts) != 4 or not parts[2].isdecimal():
+                    raise ValueError("Use /goal run <tokens> <objective>.")
+                self._goal = GoalRun(parts[3], int(parts[2]))
+            except ValueError as error:
+                self._present(text_block(str(error), FAILURE_STYLE))
+                return DispatchAction.HANDLED
+            return DispatchAction.GOAL_TURN
+
+        if command in ("/queue", "/timeline", "/goal") or command.startswith("/goal "):
+            await self._show_thread_task(command)
             return DispatchAction.HANDLED
 
         if matches_command(command, "ps"):

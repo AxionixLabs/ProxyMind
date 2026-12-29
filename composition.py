@@ -7,6 +7,7 @@ from pathlib import Path
 from agent.adapters.protocol.native_agents import NativeAgents
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import NativeSessions
+from agent.adapters.protocol.native_tasks import NativeTasks
 from agent.adapters.protocol.native_terminals import NativeTerminals
 from agent.application import RuntimeServices
 from agent.application.services import SubscriptionRuntimeBuilder
@@ -357,6 +358,7 @@ class ApplicationHost:
             thread_deletion=self.local_sessions,
         )
         self.subagents = NativeAgents(self.local_sessions)
+        self.thread_tasks = NativeTasks(self.local_sessions)
         self.terminals = NativeTerminals(self.local_sessions, self.conversation)
         self.service_runtime = ServiceRuntimeOwner()
 

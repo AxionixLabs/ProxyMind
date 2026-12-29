@@ -8,7 +8,10 @@ import typing
 from agent.protocol.items import select_reply
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import AsyncAgentRuntimeClient
+    from agent_runtime import (
+        AsyncAgentRuntimeClient,
+        ReceiptStore,
+    )
     from agent_runtime.generated.v2_all import Turn
 
 
@@ -74,6 +77,42 @@ async def load_turn_items(client: AsyncAgentRuntimeClient, tid: str, turn: Turn)
         if cursor in cursors:
             raise ValueError("内核返回重复条目游标")
         cursors.add(cursor)
+
+
+async def recorded_turn(
+    client: AsyncAgentRuntimeClient, receipts: ReceiptStore, tid: str, key: str,
+) -> Turn | None:
+    """按回执定位单轮，持续目标还需核对目标终态，禁止把中间轮次当成成功。"""
+    from agent_runtime.generated.v2_all import (
+        ThreadGoalGetResponse,
+        TurnStatus,
+    )
+
+    receipt = receipts.turn(tid, key)
+    if receipt is None or not receipt.turn_id:
+        return None
+    state = receipt.state
+    if state == "active":
+        goal = (await client.request(
+            "thread/goal/get", {"threadId": tid}, response_model=ThreadGoalGetResponse,
+        )).goal
+        if goal is not None and (goal.thread_id != tid or goal.status.value == "active"):
+            return None
+        state = goal.status.value if goal else "cleared"
+    async for turn in recent_turns(client, tid):
+        if turn.id != receipt.turn_id:
+            if receipt.state == "active":
+                return None
+            continue
+        if turn.status == TurnStatus.in_progress:
+            return None
+        result = await load_turn_items(client, tid, turn)
+        if receipts.turn(tid, key) != receipt:
+            return None
+        if state not in {"accepted", "complete"} and result.status == TurnStatus.completed:
+            return result.model_copy(update={"status": TurnStatus.interrupted})
+        return result
+    return None
 
 
 if __name__ == '__main__':

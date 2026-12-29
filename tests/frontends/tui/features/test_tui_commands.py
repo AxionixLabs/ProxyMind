@@ -140,6 +140,9 @@ def test_root_command_completion_order_is_stable() -> None:
         "/export",
         "/raw",
         "/copy",
+        "/goal",
+        "/queue",
+        "/timeline",
         "/ps",
         "/stop",
         "/mcp",
@@ -463,7 +466,33 @@ def test_complete_command_remains_available_to_the_menu() -> None:
 def test_command_matching_prioritizes_exact_alias() -> None:
     assert [
         item.display_text for item in _slash_completions("/q")
-    ] == ["/q", "/quit"]
+    ] == ["/q", "/queue", "/quit"]
+
+
+@pytest.mark.anyio
+async def test_thread_task_commands_are_local_except_explicit_budgeted_execution():
+    views = []
+    tasks = SimpleNamespace(
+        goal=AsyncMock(return_value=None), queued=AsyncMock(return_value=("waiting",)),
+        timeline=AsyncMock(return_value=()),
+    )
+    host = SimpleNamespace(
+        frontend=SimpleNamespace(application=SimpleNamespace(emit=views.append)),
+        conversation=_conversation(cid="cid", sid="sid"), thread_tasks=tasks,
+    )
+    dispatcher = TuiCommandDispatcher(host, TuiRuntime(), SimpleNamespace(), SimpleNamespace())
+    for command in ("/goal", "/queue", "/timeline", "/goal pause", "/goal clear", "/goal run 0 invalid"):
+        assert await dispatcher.dispatch(command) is DispatchAction.HANDLED
+    assert [call.args for call in tasks.goal.await_args_list] == [
+        ("cid", "sid", action) for action in ("get", "pause", "clear")
+    ]
+    tasks.queued.assert_awaited_once_with("cid", "sid")
+    tasks.timeline.assert_awaited_once_with("cid", "sid", 25)
+    assert await dispatcher.dispatch("/goal run 1234 Preserve Case") is DispatchAction.GOAL_TURN
+    goal = dispatcher.take_goal()
+    assert goal.objective == "Preserve Case" and goal.budget == 1234
+    with pytest.raises(RuntimeError):
+        dispatcher.take_goal()
 
 
 def test_command_matching_distinguishes_empty_and_argument_states() -> None:

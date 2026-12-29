@@ -42,6 +42,19 @@ class TurnControlReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class GoalRun:
+    """仅由本地用户显式启动的目标，使用内核的令牌预算约束持续执行。"""
+
+    objective: str
+    budget: int
+
+    def __post_init__(self) -> None:
+        """在持久化请求前拒绝空目标、非法预算和超出内核整数范围的值。"""
+        if not self.objective.strip() or isinstance(self.budget, bool) or not 0 < self.budget <= 2**63 - 1:
+            raise ValueError("目标需要非空正文和正整数令牌预算")
+
+
+@dataclass(frozen=True, slots=True)
 class SteerTurnInput:
     """描述一项可幂等提交到活动 Turn 的引导输入。"""
 

@@ -23,6 +23,7 @@ from agent.ports import (
     TurnForegroundLifecyclePort,
     WorkspaceRuntime,
 )
+from agent.ports.conversation import ThreadTasksPort
 from agent.ports.mcp_runtime import (
     McpControlRequest,
     McpControlResult,
@@ -253,6 +254,7 @@ class TuiApplicationHost(ResumeApplicationHost, typing.Protocol):
     settings: TuiSettingsPort
     subagents: TuiSubagentPort
     terminals: KernelTerminalPort
+    thread_tasks: ThreadTasksPort
     subscription: TuiSubscriptionOwnerPort
     workspace_runtime: WorkspaceRuntime
 

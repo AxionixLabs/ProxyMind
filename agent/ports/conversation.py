@@ -44,6 +44,44 @@ class ConfirmedTurn:
     recovered_reply: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class GoalSnapshot:
+    """当前线程的目标状态和内核累计用量。"""
+
+    objective: str
+    status: str
+    tokens: int
+    budget: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineRecord:
+    """不含模型上下文和工具原文的内核历史索引。"""
+
+    position: int
+    kind: str
+    turn_id: str
+    status: str = ""
+
+
+class ThreadTasksPort(typing.Protocol):
+    """由本地线程适配器实现，管理操作必须核对当前工作区和会话，不自行提交任务。"""
+
+    async def goal(
+        self, cid: str, sid: str, action: typing.Literal["get", "pause", "clear"],
+    ) -> GoalSnapshot | None:
+        """读取、暂停或清除已保存的目标，启动目标由根轮次负责。"""
+        ...
+
+    async def queued(self, cid: str, sid: str) -> tuple[str, ...]:
+        """按内核顺序返回排队输入的文本摘要，前端不得再次出队。"""
+        ...
+
+    async def timeline(self, cid: str, sid: str, limit: int) -> tuple[TimelineRecord, ...]:
+        """返回当前线程最近的历史索引。"""
+        ...
+
+
 @typing.runtime_checkable
 class LocalSessionsPort(typing.Protocol):
     """由本地内核适配器按会话身份提供追加输入、终态对账和分支操作。"""
@@ -222,7 +260,7 @@ class RootConversationPort(typing.Protocol):
 
     @property
     def session_retired(self) -> bool:
-        """返回当前会话是否已完成远端删除并退出可恢复生命周期。"""
+        """返回当前会话是否已完成内核线程删除并退出可恢复生命周期。"""
         ...
 
     @property
@@ -278,7 +316,7 @@ class RootConversationPort(typing.Protocol):
         source: str = "bind",
         workspace_change: WorkspaceChangePort | None = None,
     ) -> dict[str, str] | None:
-        """绑定指定远端会话坐标。"""
+        """绑定指定会话坐标。"""
         ...
 
     async def end(self, *, reason: SessionEndReason) -> None:
@@ -290,7 +328,7 @@ class RootConversationPort(typing.Protocol):
         ...
 
     async def delete_current(self, request_id: str) -> SessionDeletionResult:
-        """删除当前根会话并返回远端与本地清理的类型化结果。"""
+        """删除当前根会话并返回内核线程与宿主记录清理的类型化结果。"""
         ...
 
     async def delete_session(

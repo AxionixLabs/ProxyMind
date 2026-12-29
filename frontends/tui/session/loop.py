@@ -510,6 +510,7 @@ async def _run_tui_loop(
             finally:
                 runtime.discard_pending_submission()
 
+        goal = dispatcher.take_goal() if action is DispatchAction.GOAL_TURN else None
         if action is DispatchAction.EXIT:
             runtime.set_turn_start_pending(False)
             runtime.finish_command_layout()
@@ -626,6 +627,7 @@ async def _run_tui_loop(
                 environment_snapshot=command.environment_snapshot_value(),
                 turn_id=turn_id,
                 prompt_extras=command.extras_value(),
+                goal=goal,
                 on_prompt_prepared=bind_prompt_attachments,
                 turn_input_control=turn_input_control,
             )

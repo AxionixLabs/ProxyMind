@@ -9,6 +9,7 @@ from dataclasses import (
 )
 from types import MappingProxyType
 
+from agent.protocol.commands import GoalRun
 from .context import TurnContext
 
 __all__ = ("TurnExecution",)
@@ -24,6 +25,7 @@ class TurnExecution:
     additional_context: tuple[str, ...] = ()
     system_message: str = ""
     input_payload: typing.Mapping[str, typing.Any] = field(default_factory=dict)
+    goal: GoalRun | None = None
 
     def __post_init__(self) -> None:
         """固定执行元数据并校验会话标识一致。"""

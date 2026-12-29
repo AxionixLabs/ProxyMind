@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_history import recorded_turn
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
@@ -229,6 +230,37 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("stored", "current", "latest", "expected"), [
+    ("active", "active", "physical", None),
+    ("active", "paused", "other", None),
+    ("active", "paused", "physical", "interrupted"),
+    ("active", "complete", "physical", "completed"),
+    ("budgetLimited", None, "other", "interrupted"),
+    ("accepted", None, "other", "completed"),
+])
+async def test_receipt_checks_last_goal_turn_and_pages_only_the_matched_items(stored, current, latest, expected):
+    sdk = pytest.importorskip("agent_runtime")
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    client = AsyncMock()
+    pages = []
+    if current:
+        pages.append(SimpleNamespace(goal=SimpleNamespace(thread_id="tid", status=api.ThreadGoalStatus(current))))
+    for identity in ([latest, "physical"] if latest != "physical" else [latest]):
+        turn = api.Turn.model_validate({"id": identity, "status": "completed", "items": []})
+        pages.append(SimpleNamespace(data=[turn], next_cursor="next" if identity != "physical" else None))
+    pages.append(SimpleNamespace(data=[], next_cursor=None))
+    client.request.side_effect = pages
+    with sdk.ReceiptStore() as store:
+        key = ("turn", "tid", "logical")
+        store.claim(key, {})
+        store.record(key, stored, "physical", {})
+        result = await recorded_turn(client, store, "tid", "logical")
+    assert (result.status.value if result else None) == expected
+    item_requests = [call.args[1]["turnId"] for call in client.request.await_args_list if call.args[0] == "thread/items/list"]
+    assert item_requests == (["physical"] if expected else [])
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("already_written", [False, True])
 async def test_disconnect_recovers_one_final_answer_before_unlocking(tmp_path, already_written):
     sdk = pytest.importorskip("agent_runtime")
@@ -268,10 +300,16 @@ async def test_disconnect_recovers_one_final_answer_before_unlocking(tmp_path, a
         await application.submit(command, disconnect)
         with patch.object(NativeRuntime, "configure"), patch.object(sdk, "AsyncAgentRuntimeClient") as create:
             create.return_value.__aenter__.return_value = client
-            client.reconcile_turn.return_value = turn.model_copy(update={"id": "different"})
+            page = SimpleNamespace(data=[turn.model_copy(update={"id": "different"})], next_cursor=None)
+            items = SimpleNamespace(
+                data=[SimpleNamespace(turn_id=turn.id, item=item) for item in turn.items],
+                next_cursor=None,
+            )
+            client.request.return_value = page
             mismatch = await application.reconcile_local_session(command.session_id, sessions)
             assert mismatch.pending and not mismatch.confirmed_turns
-            client.reconcile_turn.return_value = turn
+            page.data = [turn.model_copy(update={"items": []})]
+            client.request.side_effect = [page, items, page, items]
             unwritable = replace(sessions, writer=Mock())
             missing = await application.reconcile_local_session(command.session_id, unwritable)
             assert missing.pending and not missing.confirmed_turns
@@ -284,7 +322,9 @@ async def test_disconnect_recovers_one_final_answer_before_unlocking(tmp_path, a
             host.conversation.confirm_recovery.assert_called_once_with(result.confirmed_turns[0])
             assert runtime.queue_background_block.call_count == int(not already_written)
             assert await sessions.reconcile_turn(coordinates) == ConfirmedTurn(coordinates, "completed")
-            assert client.reconcile_turn.await_count == 3
+            assert [call.args[0] for call in client.request.await_args_list] == [
+                "thread/turns/list", "thread/turns/list", "thread/items/list", "thread/turns/list", "thread/items/list",
+            ]
             client.submit_once.assert_not_called()
         events = TranscriptReader(path).read()
         assert events[-1].event == "turn.completed"

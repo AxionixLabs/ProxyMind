@@ -31,10 +31,12 @@ from agent.adapters.protocol.native_extensions import (
     verify_hooks,
     with_mcp_environment,
 )
+from agent.adapters.protocol.native_history import recorded_turn
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     connect_thread,
 )
+from agent.adapters.protocol.native_tasks import run_goal
 from agent.adapters.protocol.turn_setup import (
     prepare_stream_turn,
     review_target,
@@ -644,12 +646,7 @@ class NativeKernel:
                 if not tid:
                     raise RuntimeError("内核未确认线程")
                 await verify_hooks(client, tid, extensions)
-                try:
-                    result = await self._submit(client, tid, execution, sink)
-                except (AgentRuntimeError, OSError, TimeoutError) as exc:
-                    if client.receipts.turn(tid, ctx.turn_id):
-                        return RunResult(status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}")
-                    raise
+                result = await self._submit(client, tid, execution, sink)
                 menu = self.runtime.mcp_menu() if self.runtime.mcp_menu else None
                 if (
                     menu is not None and "mcp_servers" in extensions
@@ -666,6 +663,8 @@ class NativeKernel:
         execution: TurnExecution, sink: NativeOutput,
     ) -> RunResult:
         """在发送前原子占用幂等键，重复请求只读历史，不重放副作用。"""
+        from agent_runtime import AgentRuntimeError
+
         key = execution.context.turn_id
         ctx = execution.context
         state = ctx.session_state
@@ -674,6 +673,9 @@ class NativeKernel:
         if state is not None:
             state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=False)
         try:
+            if execution.goal is not None:
+                sink.submission_result = await run_goal(client, tid, execution, sink, self.sessions)
+                return sink.submission_result
             if self.review_request is not None:
                 submission = await client.review_once(tid, key, review_target(self.review_request))
             else:
@@ -681,9 +683,17 @@ class NativeKernel:
                     tid, key, turn_inputs(execution.message, execution.input_payload.get("attachments", ())),
                 )
             if not submission.submitted or submission.turn_id is None:
-                sink.submission_result = await sink.finish(await client.reconcile_turn(tid, key))
+                sink.submission_result = await sink.finish(await recorded_turn(client, client.receipts, tid, key))
             else:
                 sink.submission_result = await self._stream_turn(client, tid, submission.turn_id, execution, sink)
+            return sink.submission_result
+        except (AgentRuntimeError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            if not client.receipts.turn(tid, key):
+                sink.submission_result = RunResult(status="failed", error=str(exc))
+            elif sink.submission_result.status == "reconciliation_required":
+                sink.submission_result = RunResult(
+                    status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}",
+                )
             return sink.submission_result
         finally:
             if state is not None and sink.submission_result is not None and sink.submission_result.status in {"completed", "failed", "interrupted"}:
@@ -739,10 +749,10 @@ class NativeKernel:
         except asyncio.CancelledError:
             if sink.host is not None:
                 sink.host.active_turn = None
-            with contextlib.suppress(AgentRuntimeError, OSError, TimeoutError):
+            with contextlib.suppress(AgentRuntimeError, OSError, ValueError):
                 async with asyncio.timeout(3):
                     await client.turn_interrupt(tid, turn_id)
-                    sink.submission_result = await sink.finish(await client.reconcile_turn(tid, key))
+                    sink.submission_result = await sink.finish(await recorded_turn(client, client.receipts, tid, key))
             raise
         finally:
             if sink.host is not None:

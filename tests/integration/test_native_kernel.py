@@ -47,6 +47,7 @@ from agent.adapters.protocol.native_sessions import (
     ThreadBinding,
     connect_thread,
 )
+from agent.adapters.protocol.native_tasks import NativeTasks
 from agent.adapters.protocol.turn_setup import review_target
 from agent.application.config.settings import FeatureSettings
 from agent.application.turns.run_result import RunResult
@@ -61,6 +62,7 @@ from agent.ports.session_deletion import (
 )
 from agent.protocol import ReviewIntent
 from agent.protocol.commands import (
+    GoalRun,
     SteerTurnInput,
     SubmitTurnCommand,
 )
@@ -157,8 +159,10 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
     sessions = NativeSessions(runtime, Mock(), lambda: str(tmp_path), Mock(), Mock())
     kernel = NativeKernel(runtime, Mock(), sessions=sessions)
     ctx = SimpleNamespace(cid="c", sid="s", turn_id="t", session_state=Mock())
-    execution = SimpleNamespace(context=ctx, message="start", input_payload={})
+    execution = SimpleNamespace(context=ctx, message="start", input_payload={}, goal=None)
     client = AsyncMock()
+    client.receipts = Mock()
+    client.receipts.turn.return_value = None
     client.unregister_turn_notifications = Mock()
     client.submit_once.return_value = sdk.TurnSubmission("native-turn", True)
     sink = Mock()
@@ -219,6 +223,7 @@ async def test_fork_unknown_result_is_never_resubmitted(tmp_path):
         with pytest.raises(RuntimeError, match="阻止重复创建"):
             await sessions.fork_session(**args)
         client.thread_fork.assert_awaited_once()
+        assert client.thread_fork.await_args.args[1]["excludeTurns"] is True
     writer.assert_not_called()
 
 
@@ -692,6 +697,8 @@ async def test_native_compaction_records_only_one_confirmed_completion():
 @pytest.mark.anyio
 @pytest.mark.parametrize(("stage", "expected"), [
     ("initialize", "failed"),
+    ("baseline", "failed"),
+    ("wrong-model", "failed"),
     ("rejected", "failed"),
     ("thread_compact", "unknown"),
     ("next_notification", "unknown"),
@@ -720,7 +727,9 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
         "id": "compact", "type": "contextCompaction", "startedAtMs": 10, "completedAtMs": 117,
     })
     previous = SimpleNamespace(id="previous", status=api.TurnStatus.completed, items=[item], error=None)
-    client.thread_resume.return_value.thread.turns = [previous]
+    client.thread_resume.return_value = SimpleNamespace(
+        thread=SimpleNamespace(id="thread"), model="old" if stage == "wrong-model" else "local", model_provider="host",
+    )
     client.next_notification.side_effect = [
         SimpleNamespace(payload=api.ThreadStatusChangedNotification.model_validate({
             "threadId": "thread", "status": {"type": status, "activeFlags": []},
@@ -730,10 +739,13 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
     if stage != "missing":
         status = api.TurnStatus(stage) if stage in {"failed", "inProgress"} else api.TurnStatus.completed
         turns.append(SimpleNamespace(id="turn", status=status, items=[item], error=None))
-    client.request.return_value = SimpleNamespace(data=turns[::-1], next_cursor=None)
+    client.request.side_effect = [
+        TransportClosedError("closed") if stage == "baseline" else SimpleNamespace(data=[previous], next_cursor=None),
+        TransportClosedError("closed") if stage == "request" else SimpleNamespace(data=turns[::-1], next_cursor=None),
+    ]
     if stage == "rejected":
         client.thread_compact.side_effect = InvalidParamsError(-32602, "invalid thread")
-    elif stage in {"initialize", "thread_compact", "next_notification", "request", "__aexit__"}:
+    elif stage in {"initialize", "thread_compact", "next_notification", "__aexit__"}:
         getattr(client, stage).side_effect = TransportClosedError("closed")
 
     events = [event async for event in NativeCompaction(runtime, cwd).stream(
@@ -743,18 +755,50 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
     )]
     assert [event.status for event in events] == ["started", expected]
     client.initialize.assert_awaited_once()
-    assert client.thread_compact.await_count == (0 if stage == "initialize" else 1)
+    assert client.thread_compact.await_count == (0 if stage in {"initialize", "baseline", "wrong-model"} else 1)
+    if stage != "initialize":
+        assert client.thread_resume.await_args.args[1]["excludeTurns"] is True
+    if stage not in {"initialize", "wrong-model"}:
+        assert client.request.await_args_list[0].args[1]["limit"] == 1
     if expected == "completed":
         assert (events[-1].turn_id, events[-1].item_id, events[-1].latency_ms) == ("turn", "compact", 107)
+
+
+@pytest.mark.anyio
+async def test_goal_preflight_failure_can_retry_but_unknown_result_cannot(tmp_path):
+    sdk = pytest.importorskip("agent_runtime")
+    kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
+    context = SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock())
+    execution = SimpleNamespace(context=context, goal=GoalRun("Test", 10))
+    client = Mock(request=AsyncMock(), cancel_goal_operation=AsyncMock())
+    client.request.side_effect = [SimpleNamespace(goal=None), SimpleNamespace(goal=None), TimeoutError()]
+    route = Mock()
+    route.turn_for_interrupt.return_value = None
+    route.is_finished.return_value = False
+    client.register_goal_operation.side_effect = [RuntimeError("busy"), route, route]
+    sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set())
+    with sdk.ReceiptStore() as store:
+        client.receipts = store
+        assert (await kernel._submit(client, "tid", execution, sink)).status == "failed"
+        assert store.turn("tid", "key") is None
+        client.cancel_goal_operation.assert_not_awaited()
+        for _ in range(2):
+            assert (await kernel._submit(client, "tid", execution, sink)).status == "reconciliation_required"
+        assert [call.args[0] for call in client.request.await_args_list] == [
+            "thread/goal/get", "thread/goal/get", "thread/goal/set",
+        ]
+        client.cancel_goal_operation.assert_awaited_once_with(route)
+        assert client.unregister_goal_operation.call_count == 2
 
 
 @pytest.mark.anyio
 async def test_unknown_receipt_does_not_resubmit(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
-    execution = SimpleNamespace(context=SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock()), message="hello", input_payload={})
+    execution = SimpleNamespace(context=SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock()), message="hello", input_payload={}, goal=None)
     client = AsyncMock()
-    client.reconcile_turn.return_value = None
+    client.receipts = Mock()
+    client.receipts.turn.return_value = None
     sink = AsyncMock()
     sink.finish.return_value = RunResult(status="reconciliation_required")
     client.submit_once.return_value = sdk.TurnSubmission(None, False)
@@ -762,7 +806,8 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
     client.submit_once.assert_awaited_once_with("tid", "key", [{"type": "text", "text": "hello"}])
     execution.context.session_state.observe_kernel_turn.assert_called_once_with("c", "s", "key", terminal=False)
     client.turn_start.assert_not_awaited()
-    client.reconcile_turn.assert_awaited_once_with("tid", "key")
+    client.receipts.turn.assert_called_once_with("tid", "key")
+    client.request.assert_not_awaited()
     sink.finish.assert_awaited_once_with(None)
 
 
@@ -1174,6 +1219,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                 assert [event.status for event in events] == ["started", "completed"], events[-1].message
                 assert events[-1].turn_id and events[-1].item_id
                 assert not sessions.connections
+                await _verify_goal(runtime, sessions, history, preferences, cwd, cid, sid, requests)
                 sessions = NativeSessions(runtime, Mock(), lambda: cwd, Mock(), Mock())
                 request = ThreadDeletionRequest("test", ThreadDeletionTarget(cid, sid))
                 assert await sessions.delete(request) == await sessions.recover(request)
@@ -1181,6 +1227,60 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
         finally:
             model.shutdown()
             thread.join()
+
+
+async def _verify_goal(runtime, sessions, history, preferences, cwd, cid, sid, requests):
+    kernel = NativeKernel(runtime, history, sessions=sessions)
+    tasks = NativeTasks(sessions)
+    context = SimpleNamespace(
+        cwd=cwd, cid=cid, sid=sid, session_state=None, turn_id="goal-once",
+        permissions=PermissionSettings("read-only", "never"),
+    )
+    execution = SimpleNamespace(
+        context=context, message="/goal run 20 Test", system_message="", additional_context=(),
+        input_payload={}, goal=GoalRun("Test", 20),
+    )
+    before = len(requests)
+    for _ in range(2):
+        host = HostCallbacks(context, {}, preferences, None)
+        sink = NativeOutput(
+            SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
+            {}, {}, AsyncMock(), set(), host=host,
+        )
+        async with asyncio.timeout(20):
+            result = await kernel._execute(execution, host, sink)
+        assert result.status == "interrupted" and result.reason == "budgetLimited", result
+        assert result.assistant_text == f"reply-{before + 2}"
+        assert not sessions.active_threads and host.active_turn is None
+        assert len(requests) == before + 2
+    goal = await tasks.goal(cid, sid, "get")
+    assert goal.status == "budgetLimited" and goal.tokens == goal.budget == 20
+    assert (await tasks.timeline(cid, sid, 3))[-1].kind == "turnCompleted"
+    assert await tasks.queued(cid, sid) == ()
+    assert await tasks.goal(cid, sid, "clear") is None
+    assert await tasks.goal(cid, sid, "get") is None
+    with pytest.raises(ValueError, match="没有内核线程"):
+        await tasks.queued(cid, "another")
+
+    context.turn_id = "goal-interrupt"
+    execution.goal = GoalRun("Test interrupt", 2000)
+    host = HostCallbacks(context, {}, preferences, None)
+    sink = NativeOutput(
+        SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
+        {}, {}, AsyncMock(), set(), host=host,
+    )
+    async with asyncio.timeout(20):
+        operation = asyncio.create_task(kernel._execute(execution, host, sink))
+        while host.active_turn is None and not operation.done():
+            await asyncio.sleep(0.001)
+        operation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await operation
+    assert sink.submission_result.status == "interrupted"
+    assert sink.submission_result.response_id
+    assert host.active_turn is None and not sessions.active_threads
+    assert (await tasks.goal(cid, sid, "get")).status == "paused"
+    assert await tasks.goal(cid, sid, "clear") is None
 
 
 async def _verify_connection_lifecycle(runtime, sessions, history, preferences, cwd, cid, sid):
@@ -1197,7 +1297,7 @@ async def _verify_connection_lifecycle(runtime, sessions, history, preferences, 
             {}, {}, AsyncMock(), set(), host=host,
         )
         execution = SimpleNamespace(
-            context=context, message=key, system_message="", additional_context=(), input_payload={},
+            context=context, message=key, system_message="", additional_context=(), input_payload={}, goal=None,
         )
         result = await kernel._execute(execution, host, sink)
         assert result.ok, result.error
@@ -1208,11 +1308,26 @@ async def _verify_connection_lifecycle(runtime, sessions, history, preferences, 
     first = await execute("reuse-1", "never")
     second = await execute("reuse-2", "never")
     assert first is second
+    preferences["primary"].update(model="local-test-2", reasoning_effort="high")
+    updated = await execute("hot-settings", "never")
+    assert updated is second
+    current = (await updated.client.thread_read(updated.tid)).thread
+    assert current.model == "local-test-2" and current.reasoning_effort.value == "high"
+    preferences["primary"] = {**preferences["primary"], "model": "local-test", "reasoning_effort": "low"}
     changed = await execute("changed", "on-request")
     assert changed is not second and changed.tid == second.tid
-    await changed.client.close()
+    current = (await changed.client.thread_read(changed.tid)).thread
+    assert current.model == "local-test" and current.reasoning_effort.value == "low"
+    preferences["primary"].update(model="local-test-3", model_context_window=500000, reasoning_effort="medium")
+    resized = await execute("changed-window", "on-request")
+    assert resized is not changed and resized.tid == changed.tid
+    current = (await resized.client.thread_read(resized.tid)).thread
+    assert current.model == "local-test-3" and current.reasoning_effort.value == "medium"
+    await resized.client.close()
     recovered = await execute("recovered", "on-request")
-    assert recovered is not changed and recovered.tid == changed.tid
+    assert recovered is not resized and recovered.tid == resized.tid
+    current = (await recovered.client.thread_read(recovered.tid)).thread
+    assert current.model == "local-test-3" and current.reasoning_effort.value == "medium"
     reviewer = await execute("reviewer", "on-request", reviewer="auto_review")
     assert reviewer is not recovered and reviewer.tid == recovered.tid
     online = await execute("network", "on-request", reviewer="auto_review", network="enabled")
