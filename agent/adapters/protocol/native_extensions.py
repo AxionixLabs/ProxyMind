@@ -158,6 +158,7 @@ async def project_servers(client: AsyncAgentRuntimeClient, tid: str, menu: McpRu
     from agent_runtime import AgentRuntimeError
     from agent_runtime.generated.v2_all import ListMcpServerStatusResponse
 
+    revision = menu.connection_revision
     params: Payload = {"threadId": tid, "detail": "toolsAndAuthOnly"}
     observed: dict[str, McpServiceSnapshot] = {}
     try:
@@ -186,7 +187,8 @@ async def project_servers(client: AsyncAgentRuntimeClient, tid: str, menu: McpRu
                 params["cursor"] = page.next_cursor
     except (AgentRuntimeError, TimeoutError, OSError, ValueError):
         return
-    menu.observe(observed)
+    if menu.connection_revision == revision:
+        menu.observe(observed)
 
 
 if __name__ == '__main__':

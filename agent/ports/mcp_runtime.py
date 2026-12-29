@@ -118,8 +118,8 @@ class McpRuntime(typing.Protocol):
     """宿主菜单持有工作区选择，从协议适配器接收内核快照。"""
 
     @property
-    def restart_revision(self) -> str | None:
-        """返回最近一次有效重启请求的版本，工作区切换后作废。"""
+    def connection_revision(self) -> str:
+        """返回有效连接版本，切换工作区或重启服务时递进。"""
         ...
 
     def selections(self, servers: ThawedJsonValue) -> dict[str, bool]:

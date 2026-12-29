@@ -53,9 +53,9 @@ class NativeRuntime:
     mcp_menu: typing.Callable[[], McpRuntime | None] | None = None
 
     def mcp_revision(self) -> str | None:
-        """取得当前工作区显式重启请求的版本，供会话判断连接能否复用。"""
+        """取得当前工作区的内核连接版本，供会话判断连接能否复用。"""
         menu = self.mcp_menu() if self.mcp_menu else None
-        return menu.restart_revision if menu else None
+        return menu.connection_revision if menu else None
 
     def extensions(self, cwd: str, *, include_mcp: bool = True) -> dict[str, ThawedJsonValue]:
         """为一次新建、恢复或分支冻结扩展声明。"""

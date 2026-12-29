@@ -34,14 +34,14 @@ class McpRuntimeOwner:
     def reset(self) -> None:
         """切换工作区时清除临时选择，使之前的菜单请求失效。"""
         self._id = uuid.uuid4().hex
-        self._restart_revision: str | None = None
+        self._connection_revision = self._id
         self._selection.clear()
         self._observed.clear()
 
     @property
-    def restart_revision(self) -> str | None:
-        """仅在显式重启服务后要求会话重新建立通道。"""
-        return self._restart_revision
+    def connection_revision(self) -> str:
+        """拒绝旧工作区或重启前连接发来的状态。"""
+        return self._connection_revision
 
     def selections(self, servers: ThawedJsonValue) -> dict[str, bool]:
         """服务配置变化时使旧菜单与临时授权失效，避免同名服务继承授权。"""
@@ -110,7 +110,7 @@ class McpRuntimeOwner:
             updated = replace(entry, state="pending" if enabled else "stopped", tools=(), discovered=0)
             outcomes.append(McpServiceOutcome(name, "applied", updated))
         if request.action == "restart" and any(item.outcome == "applied" for item in outcomes):
-            self._restart_revision = uuid.uuid4().hex
+            self._connection_revision = uuid.uuid4().hex
         return McpControlResult(request, tuple(outcomes))
 
 

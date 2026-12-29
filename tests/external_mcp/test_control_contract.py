@@ -40,6 +40,7 @@ async def test_selection_and_restart_only_apply_to_the_requested_services(tmp_pa
     }
     menu = McpRuntimeOwner(SimpleNamespace(workspace=tmp_path, load=lambda: {"mcp_servers": servers}))
     snapshot = menu.snapshot
+    revision = menu.connection_revision
 
     async def select(action, target):
         request = McpControlRequest(snapshot.runtime_id, snapshot.workspace, action, target)
@@ -56,12 +57,12 @@ async def test_selection_and_restart_only_apply_to_the_requested_services(tmp_pa
     assert await select("stop", McpSingleService("all")) == {"all": "applied"}
     assert menu.selections(servers) == {"all": False, "docs": True}
     assert await select("restart", McpSingleService("docs")) == {"docs": "disabled"}
-    assert menu.restart_revision is None
+    assert menu.connection_revision == revision
     assert menu.selections(servers) == {"all": False}
     assert await select("start", McpAllServices()) == {"all": "applied", "docs": "disabled"}
-    assert menu.restart_revision is None
+    assert menu.connection_revision == revision
     for _ in range(2):
-        previous = menu.restart_revision
+        previous = menu.connection_revision
         assert await select("restart", McpAllServices()) == {"all": "applied", "docs": "disabled"}
-        assert menu.restart_revision and previous != menu.restart_revision
+        assert previous != menu.connection_revision
     assert servers["docs"]["enabled"] is False
