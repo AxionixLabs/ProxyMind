@@ -870,6 +870,38 @@ async def test_pending_source_does_not_reappear_after_authoritative_replacement(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("draft", "final"), [
+    ("", ""),
+    ("- run script\n", "- run script\n"),
+    ("running\n", "finished"),
+    ("pending\n", ""),
+])
+async def test_final_assistant_text_keeps_committed_paragraph_once(draft: str, final: str) -> None:
+    with create_pipe_input() as pipe_input:
+        runtime = TuiRuntime(input_obj=pipe_input, output_obj=DummyOutput())
+        output = TuiOutputControl("", runtime=runtime, animate=False)
+        content = TuiContentSink(output, surface_context=OUTPUT_SURFACE_CONTEXT)
+        prefix = ("## " if not draft else "") + "已写并验证通过：`greet.py`\n\n"
+        await runtime.open()
+        try:
+            await content.emit(AssistantTextDelta(prefix + draft, RESPONSE_IDENTITY, item_id="reply"))
+            assert runtime.document.blocks[-1].raw_text == prefix
+            await content.emit(AssistantSegmentCompleted(
+                RESPONSE_IDENTITY, item_id="reply", final_text=prefix + final,
+            ))
+            await content.emit(AssistantOutputBoundary())
+            for text in (_document_text(runtime.document), _transcript_text(runtime.document)):
+                assert text.count("已写并验证通过") == 1
+                assert text.count("• ") == 1
+                if final:
+                    assert text.count(final.strip()) == 1
+                if draft and draft != final:
+                    assert draft.strip() not in text
+        finally:
+            await runtime.close()
+
+
+@pytest.mark.anyio
 async def test_incomplete_animated_line_never_creates_a_transient_block() -> None:
     runtime = TuiRuntime()
     output = TuiOutputControl("", runtime=runtime, animate=True)

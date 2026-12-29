@@ -648,13 +648,13 @@ class TuiOutputControl(OutputControlPort):
         else:
             self._stream_oldest_pending_at = None
 
-    def _reset_stream_state(self) -> None:
-        """清空当前增量渲染和显示行队列。"""
+    def _reset_stream_state(self, *, committed_end: int = 0) -> None:
+        """从已提交的正文末尾重新建立增量渲染和显示行队列。"""
         self._cancel_stream_resize()
         self._markdown_stream.reset()
 
-        self._stream_source_end = 0
-        self._stream_committed_source_end = 0
+        self._stream_source_end = committed_end
+        self._stream_committed_source_end = committed_end
         self._stream_stable_source_len = 0
         self._stream_stable_row_count = 0
         self._stream_width = 0
@@ -836,12 +836,15 @@ class TuiOutputControl(OutputControlPort):
         self._finish_assistant_filter(render=False)
 
         value = sanitize_terminal_text(str(text or ""))
+        # 完整回复包含已写入滚动区的 Markdown 段落，只重绘仍可修改的尾部。
+        prefix = self.assistant.text[:self._stream_committed_source_end]
+        committed_end = len(prefix) if value.startswith(prefix) else 0
         self.assistant.text = value
         self.assistant.boundary_pending = False
         self._assistant_filter.reset()
-        self._reset_stream_state()
+        self._reset_stream_state(committed_end=committed_end)
 
-        if value:
+        if len(value) > committed_end:
             self._refresh_stream_rows(len(value))
             self._reveal_all_stream_rows()
         elif self.runtime.document.active_kind == "assistant":
