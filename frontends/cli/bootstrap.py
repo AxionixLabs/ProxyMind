@@ -420,7 +420,6 @@ async def _run_application(
             spec=runtime_spec,
             platform=platform,
             packaged=packaged,
-            env_symbol=os.path.pathsep,
             app_desc=const.APP_DESC,
         )
 

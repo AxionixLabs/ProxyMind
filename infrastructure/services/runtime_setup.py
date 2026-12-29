@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import os
 import stat
 from pathlib import Path
 
@@ -41,36 +40,6 @@ def resolve_service_runtime(
         level=level,
         packaged=packaged,
         working_directory=(None if packaged else application_root),
-    )
-
-
-def prepend_runtime_paths(
-    spec: ServiceRuntimeSpec,
-    *,
-    env_symbol: str,
-) -> None:
-    """把运行时依赖目录加入 PATH。"""
-    current = os.environ.get("PATH", "")
-
-    existing = {
-        os.path.normcase(os.path.normpath(item))
-        for item in current.split(env_symbol)
-        if item
-    }
-
-    missing = [
-        entry
-        for entry in spec.path_entries
-        if os.path.normcase(os.path.normpath(entry)) not in existing
-    ]
-
-    if not missing:
-        return None
-
-    os.environ["PATH"] = env_symbol.join(
-        [*missing, current]
-        if current
-        else missing
     )
 
 

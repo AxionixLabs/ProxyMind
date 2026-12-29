@@ -97,13 +97,11 @@ npm 只同步客户端目录。可选运行库使用 `artifacts/runtimes/<组件
 包含原生目录 `runtime/`、构建清单 `artifact.json` 和最终 ZIP。此目录不进入客户端或源码包。
 
 推送运行库相关改动到 `main` 时，GitHub Actions 的 **Runtime Packages** 会在 Windows x64 和
-macOS ARM64 上自动准备工具、测试、构建并校验四个归档。普通构建不读取发布凭据，不上传运行包，
-仅缓存依赖。工作流和本地构建使用相同的依赖检查。
+macOS ARM64 上自动测试、构建并校验四个归档。普通构建不读取发布凭据，不上传运行包。
 
-`python build.py helix` 和 `python build.py runtimes` 在编译工具服务前自动补齐缺失或空的原生依赖文件。
-文件齐全时直接复用。缺件优先使用校验通过的本地缓存，首次构建且没有缓存时需要联网。
-单独构建客户端、桌面运行库或使用 `--upload-only` 时跳过该步骤。
-如需提前准备，可运行 `python -m sidecars.helix.dependencies`，具体步骤见仓库内的 `sidecars/helix/compile.md`。
+工具服务构建不下载、缓存或分发 ADB、FFmpeg、FFprobe 和 k6。构建和 `--upload-only`
+都会拒绝夹带这些程序或旧依赖目录的归档。Android 设备工具按需使用系统安装的 ADB，
+详见[本地工具服务构建](../sidecars/helix/compile.md)。
 
 双端自托管定向验收可在 **Run workflow** 单独勾选 `self_hosted`，不使用发布凭据。正式发布时，在 **Run workflow** 选择 `main` 并勾选默认关闭的 `publish`。
 两个原生任务分别向 R2 暂存不可变归档、读回核对，只通过任务输出传递摘要和修订信息。

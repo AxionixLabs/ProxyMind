@@ -50,11 +50,13 @@ class DeviceManage(object):
         return self.resolve(serial)
 
     async def connect(self) -> list[Device]:
-        if not shutil.which("adb"):
-            raise RuntimeError("ADB not found in PATH")
+        """调用设备工具时才检查系统安装的调试桥。"""
+        adb = shutil.which("adb")
+        if not adb:
+            raise RuntimeError("Android device tools require adb. Install Android SDK Platform-Tools and add adb to PATH.")
 
         logger.debug("adb devices probing")
-        resp = await Flux.cmd_line(["adb", "devices"])
+        resp = await Flux.cmd_line([adb, "devices"])
 
         if not resp or not (lines := [line.strip() for line in resp.splitlines() if line.strip()]):
             raise RuntimeError("Device not connected")

@@ -30,7 +30,7 @@ def _cached_exec_env() -> EnvironmentProvider:
     return EnvironmentProvider(
         tools={
             name: tool_bin(name)
-            for name in ("adb", "k6", "ffmpeg", "ffprobe", "framix", "memrix")
+            for name in ("framix", "memrix")
         },
         extensions={},
     )

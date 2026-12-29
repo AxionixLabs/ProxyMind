@@ -115,10 +115,20 @@ def inventory(root: Path) -> dict[str, Member]:
     return files
 
 
+def verify_service_contents(files: dict[str, Member]) -> None:
+    """阻止本地残留目录或独立命令通过新构建和已有归档再次分发。"""
+    for name in files:
+        parts = name.replace("\\", "/").casefold().split("/")
+        if "requires" in parts or parts[-1].removesuffix(".exe") in {"adb", "ffmpeg", "ffprobe", "k6"}:
+            raise ValueError(f"Unexpected bundled tool in service archive: {name}")
+
+
 def package(target: Target, folder: Path) -> None:
     """以固定顺序和时间戳归档，保留工具服务目录及执行权限。"""
     runtime = folder / "runtime"
     files = inventory(runtime)
+    if target.name == service.APP_NAME:
+        verify_service_contents(files)
     archive = folder / "package.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
         for name in files:
@@ -159,6 +169,8 @@ def validate(target: Target, folder: Path) -> Artifact:
     desktop = target.name == "cua"
     mac = target.station == "darwin"
     archive = folder / artifact.filename
+    if not desktop:
+        verify_service_contents(artifact.files)
     if (archive.is_symlink() or not 0 < artifact.size <= (256 * 1024**2 if desktop else 2 * 1024**3)
             or archive.stat().st_size != artifact.size or digest(archive) != artifact.hash):
         raise ValueError("Runtime archive size or hash mismatch")
@@ -259,10 +271,6 @@ def build(target: Target, identity: str, notary_profile: str | None, *, replace_
                            "-p:RestoreLockedMode=true", f"-p:Version={target.version}", "-o", str(runtime)]
                 subprocess.run(command, cwd=ROOT / "sidecars/cua_windows", env=environment, check=True)
             else:
-                subprocess.run(
-                    [sys.executable, "-m", "sidecars.helix.dependencies"],
-                    cwd=ROOT, env=environment, check=True,
-                )
                 subprocess.run(build_command(target.station, runtime), cwd=ROOT, env=environment, check=True)
                 staging = runtime / f"{target.name}.dist"
                 if target.station == "darwin" and staging.is_dir() and not any(staging.iterdir()):

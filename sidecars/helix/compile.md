@@ -7,11 +7,9 @@ python -m pip install -r requirements.txt
 python build.py helix
 ```
 
-编译前自动检查 `sidecars/helix/requires/windows/` 或 `sidecars/helix/requires/macos/`。
-首次构建会准备 ADB、k6、FFmpeg、FFprobe 及配套文件。后续构建只补齐缺失或空的文件，保留已有非空文件。
-缺件优先从 `.cache/runtime-tools/` 获取，缓存缺失或校验失败时再联网下载。
-缓存和新下载的归档均需通过 SHA-256 校验。脚本在临时目录启动本次解出的工具，检查通过后再写入目标目录。
-准备失败时停止编译。也可以单独运行 `python -m sidecars.helix.dependencies` 提前准备工具。
+构建和启动服务都不需要 ADB、FFmpeg、FFprobe 或 k6。构建脚本不会下载或打包这些程序，
+服务也不会修改 PATH。使用 Android 设备功能时，请自行安装 Android SDK Platform-Tools，
+确保从启动客户端的终端可以运行 `adb version`。
 
 平台快捷脚本优先使用仓库的虚拟环境。
 
