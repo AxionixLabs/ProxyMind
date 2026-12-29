@@ -128,12 +128,21 @@ class McpRuntimeSnapshot:
 class McpRuntime(typing.Protocol):
     """宿主菜单持有工作区选择，从协议适配器接收内核快照。"""
 
+    @property
+    def restart_revision(self) -> str | None:
+        """返回最近一次有效重启请求的版本，工作区切换后作废。"""
+        ...
+
     def selections(self, servers: ThawedJsonValue) -> dict[str, bool]:
         """返回用户对下一次内核会话的临时启用选择。"""
         ...
 
     def observe(self, services: dict[str, McpServiceSnapshot]) -> None:
         """接收内核返回的服务状态，不保存连接对象。"""
+        ...
+
+    def observe_startup(self, name: str, state: McpConnectionState) -> None:
+        """接收活动线程内单个服务的启动阶段，在完整快照到达前更新菜单。"""
         ...
 
 

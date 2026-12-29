@@ -10,6 +10,7 @@ from pathlib import Path
 from agent.protocol.json_value import ThawedJsonValue
 from agent.ports.mcp_runtime import (
     McpConfigReader,
+    McpConnectionState,
     McpControlRequest,
     McpControlResult,
     McpRuntimeSnapshot,
@@ -26,15 +27,21 @@ class McpRuntimeOwner:
         """保存配置读取端口，首次显示菜单时读取服务。"""
         self._config = config
         self._selection: dict[str, bool] = {}
-        self._observed: dict[str, McpServiceSnapshot] = {}
+        self._observed: dict[str, McpServiceSnapshot | McpConnectionState] = {}
         self._revision: bytes | None = None
         self.reset()
 
     def reset(self) -> None:
         """切换工作区时清除临时选择，使之前的菜单请求失效。"""
         self._id = uuid.uuid4().hex
+        self._restart_revision: str | None = None
         self._selection.clear()
         self._observed.clear()
+
+    @property
+    def restart_revision(self) -> str | None:
+        """仅在显式重启服务后要求会话重新建立通道。"""
+        return self._restart_revision
 
     def selections(self, servers: ThawedJsonValue) -> dict[str, bool]:
         """服务配置变化时使旧菜单与临时授权失效，避免同名服务继承授权。"""
@@ -47,6 +54,10 @@ class McpRuntimeOwner:
     def observe(self, services: dict[str, McpServiceSnapshot]) -> None:
         """接收已完成轮次的内核快照。"""
         self._observed = dict(services)
+
+    def observe_startup(self, name: str, state: McpConnectionState) -> None:
+        """只替换对应服务的状态，重启期间不展示上一个连接的工具。"""
+        self._observed[name] = state
 
     @property
     def snapshot(self) -> McpRuntimeSnapshot:
@@ -63,7 +74,10 @@ class McpRuntimeOwner:
                 "stdio" if values.get("command") else "streamable_http",
             )
             if current is not None and self._selection.get(name, enabled):
-                entry = replace(current, config_enabled=enabled, transport=entry.transport)
+                if isinstance(current, McpServiceSnapshot):
+                    entry = replace(current, config_enabled=enabled, transport=entry.transport)
+                else:
+                    entry = replace(entry, state=current)
             services.append(entry)
         return McpRuntimeSnapshot(self._id, workspace, tuple(services))
 
@@ -95,6 +109,8 @@ class McpRuntimeOwner:
             self._observed.pop(name, None)
             updated = replace(entry, state="pending" if enabled else "stopped", tools=(), discovered=0)
             outcomes.append(McpServiceOutcome(name, "applied", updated))
+        if request.action == "restart" and any(item.outcome == "applied" for item in outcomes):
+            self._restart_revision = uuid.uuid4().hex
         return McpControlResult(request, tuple(outcomes))
 
 

@@ -11,7 +11,11 @@ from http.server import (
 )
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import (
+    parse_qs,
+    urlencode,
+    urlsplit,
+)
 from unittest.mock import (
     AsyncMock,
     Mock,
@@ -20,20 +24,27 @@ from unittest.mock import (
 
 import pytest
 
+from agent.adapters.protocol.native import (
+    NativeKernel,
+    NativeOutput,
+)
 from agent.adapters.protocol.native_callbacks import HostCallbacks
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_extensions import (
     hook_config,
     mcp_config,
+    project_server_status,
     project_servers,
     verify_hooks,
     with_mcp_environment,
 )
 from agent.adapters.protocol.native_login import NativeMcpLogin
+from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.domain.mcp_oauth import (
     McpOAuthLoginRequest,
     McpOAuthTarget,
 )
+from agent.domain.policies import PermissionSettings
 from agent.harness.mcp.owner import McpRuntimeOwner
 from agent.ports.mcp_runtime import (
     McpControlRequest,
@@ -60,6 +71,7 @@ async def test_menu_controls_only_next_turn_and_rejects_stale_workspace(tmp_path
     assert not servers["docs"]["enabled"]
     await menu.control(McpControlRequest(first.runtime_id, first.workspace, "restart", request.target))
     assert menu.snapshot.services[0].state == "stopped"
+    assert menu.restart_revision is None
     await menu.control(request)
     servers["docs"]["command"] = "different"
     assert not menu.selections(servers)
@@ -67,6 +79,146 @@ async def test_menu_controls_only_next_turn_and_rejects_stale_workspace(tmp_path
     menu.reset()
     with pytest.raises(RuntimeError):
         await menu.control(request)
+
+
+@pytest.mark.anyio
+async def test_mcp_startup_status_is_scoped_and_restart_expires_on_workspace_switch(tmp_path):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    servers = {"docs": {"url": "https://example.test/mcp"}}
+    config = SimpleNamespace(workspace=tmp_path, load=lambda: {"mcp_servers": servers})
+    menu = McpRuntimeOwner(config)
+    first = menu.snapshot
+    for thread, environment in [("other", None), ("current", "env")]:
+        event = api.McpServerStatusUpdatedNotification(
+            thread_id=thread, environment_id=environment, status="ready", name="docs",
+        )
+        project_server_status(event, menu, "current")
+    assert menu.snapshot.services[0].state == "pending"
+    for status, state in [("starting", "starting"), ("ready", "ready"), ("failed", "failed"), ("cancelled", "stopped")]:
+        event = api.McpServerStatusUpdatedNotification(
+            thread_id="current", status=status, name="docs", error="private",
+        )
+        project_server_status(event, menu, "current")
+        service = menu.snapshot.services[0]
+        assert (service.state, service.transport) == (state, "streamable_http")
+        assert service.connection_error is None
+    request = McpControlRequest(first.runtime_id, first.workspace, "restart", McpSingleService("docs"))
+    await menu.control(request)
+    assert menu.restart_revision and menu.snapshot.services[0].state == "pending"
+    config.workspace = tmp_path / "new"
+    menu.reset()
+    assert menu.restart_revision is None and not menu.selections(servers)
+    with pytest.raises(RuntimeError, match="workspace"):
+        await menu.control(request)
+
+
+def test_disabled_mcp_does_not_validate_unused_oauth_parameters():
+    servers = {"docs": {
+        "url": "https://example.test/mcp", "enabled": False,
+        "oauth": {"client_metadata_url": "https://example.test/meta"},
+    }}
+    assert mcp_config(servers, {})["mcp_servers"]["docs"] == {
+        "url": "https://example.test/mcp", "enabled": False,
+    }
+    with pytest.raises(ValueError, match="OAuth"):
+        mcp_config(servers, {"docs": True})
+    assert servers["docs"]["enabled"] is False
+
+
+@pytest.mark.anyio
+async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_thread(tmp_path, repository_root):
+    pytest.importorskip("agent_runtime")
+    binary = NativeRuntime.discover(repository_root, tmp_path).binary
+    if not binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    cwd = tmp_path / "workspace"
+
+    def add_skill(name):
+        folder = cwd / ".agents" / "skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Local skill {name}\n---\nExample.\n", encoding="utf-8",
+        )
+
+    add_skill("visible-skill")
+    add_skill("hidden-skill")
+    fixture = FixtureSpec(tmp_path, "sample", repository=repository_root)
+    servers = {"sample": {
+        "enabled": True, "required": True, "command": sys.executable,
+        "args": list(fixture.arguments()), "cwd": str(repository_root),
+    }}
+    menu = McpRuntimeOwner(SimpleNamespace(workspace=cwd, load=lambda: {"mcp_servers": servers}))
+    runtime = NativeRuntime(
+        binary, tmp_path / "kernel", skill_settings=lambda: {"enabled": ["visible-skill"]},
+        extension_settings=lambda _: ((), servers), mcp_menu=lambda: menu,
+    )
+    history = Mock()
+    history.read_transcript.return_value = []
+    sessions = NativeSessions(runtime, history, lambda: str(cwd), Mock(), str)
+    kernel = NativeKernel(runtime, history, sessions=sessions)
+    prompts = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            prompts.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            response = {"id": f"resp_{len(prompts)}"}
+            item = {
+                "type": "message", "id": f"msg_{len(prompts)}", "role": "assistant",
+                "content": [{"type": "output_text", "text": "done"}],
+            }
+            for event in (
+                {"type": "response.created", "response": response},
+                {"type": "response.output_item.done", "item": item},
+                {"type": "response.completed", "response": response},
+            ):
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+    async def execute(key):
+        context = SimpleNamespace(
+            cwd=str(cwd), cid="client", sid="session", session_state=None, turn_id=key,
+            permissions=PermissionSettings("read-only", "never"),
+        )
+        host = HostCallbacks(context, {}, {"primary": {
+            "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
+            "model": "test", "route": "responses",
+        }}, None)
+        sink = NativeOutput(
+            SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
+            {}, {}, AsyncMock(), set(), host=host,
+        )
+        execution = SimpleNamespace(context=context, message=key, system_message="", additional_context=(), input_payload={})
+        result = await kernel._execute(execution, host, sink)
+        assert result.ok, result.error
+        return sessions.connections["client", "session"]
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        worker = threading.Thread(target=model.serve_forever, daemon=True)
+        worker.start()
+        try:
+            async with asyncio.timeout(60):
+                first = await execute("initial")
+                assert "visible-skill" in prompts[0]
+                assert await execute("same") is first
+                add_skill("unexpected-skill")
+                filtered = await execute("new-file")
+                assert filtered is not first and filtered.tid == first.tid
+                snapshot = menu.snapshot
+                await menu.control(McpControlRequest(
+                    snapshot.runtime_id, snapshot.workspace, "restart", McpSingleService("sample"),
+                ))
+                restarted = await execute("restart")
+                assert restarted is not filtered and restarted.tid == first.tid
+                assert await execute("reuse") is restarted
+        finally:
+            await sessions.close()
+            model.shutdown()
+            worker.join()
+    assert all("hidden-skill" not in prompt and "unexpected-skill" not in prompt for prompt in prompts)
+    started = [fact.pid for fact in read_facts(fixture.facts_path) if fact.event == "process.started"]
+    assert len(started) == len(set(started)) == 3
 
 
 @pytest.mark.anyio
@@ -195,7 +347,7 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
             assert "calls.txt" not in str(config.config_overrides)
             ask = AsyncMock(return_value=SimpleNamespace(decision=policy))
             context = SimpleNamespace(
-                turn_id="host-turn", permissions=SimpleNamespace(approval_policy="on-request"),
+                sid="host-session", turn_id="host-turn", permissions=PermissionSettings("read-only", "on-request"),
                 approval_coordinator=SimpleNamespace(request_outcome=ask),
             )
             host = HostCallbacks(context, {}, {}, None)

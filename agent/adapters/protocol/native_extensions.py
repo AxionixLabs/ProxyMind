@@ -17,6 +17,7 @@ from agent.domain.hooks import (
 )
 from agent.domain.mcp_authorization import McpAuthorizationStatus
 from agent.ports.mcp_runtime import (
+    McpConnectionState,
     McpRuntime,
     McpServiceSnapshot,
 )
@@ -31,6 +32,7 @@ if typing.TYPE_CHECKING:
         AgentRuntimeConfig,
         AsyncAgentRuntimeClient,
     )
+    from agent_runtime.generated.v2_all import McpServerStatusUpdatedNotification
 
 Payload = dict[str, ThawedJsonValue]
 
@@ -107,7 +109,7 @@ def mcp_config(raw: ThawedJsonValue, selections: dict[str, bool]) -> Payload:
         if name in selections:
             server["enabled"] = selections[name]
         options = value.get("oauth")
-        if isinstance(options, dict):
+        if isinstance(options, dict) and server.get("enabled") is not False:
             if options.get("client_metadata_url"):
                 raise ValueError(f"内核不支持指定 OAuth 元数据地址 {name}")
             if "scopes" in options:
@@ -137,6 +139,16 @@ def with_mcp_environment(config: AgentRuntimeConfig, extensions: Payload) -> Age
                 raise ValueError(f"MCP 服务 {name} 的认证变量与内核环境冲突")
             env[variable] = os.environ[variable]
     return replace(config, env=env)
+
+
+def project_server_status(event: McpServerStatusUpdatedNotification, menu: McpRuntime, tid: str) -> None:
+    """只投影当前线程的工作区服务状态，省略可能含有认证信息的原始错误。"""
+    if event.thread_id != tid or event.environment_id is not None:
+        return
+    states: dict[str, McpConnectionState] = {
+        "starting": "starting", "ready": "ready", "failed": "failed", "cancelled": "stopped",
+    }
+    menu.observe_startup(event.name, states[event.status.value])
 
 
 async def project_servers(client: AsyncAgentRuntimeClient, tid: str, menu: McpRuntime) -> None:

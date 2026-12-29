@@ -52,6 +52,11 @@ class NativeRuntime:
     extension_settings: typing.Callable[[str], tuple[tuple[HookDefinitionConfig, ...], ThawedJsonValue]] | None = None
     mcp_menu: typing.Callable[[], McpRuntime | None] | None = None
 
+    def mcp_revision(self) -> str | None:
+        """取得当前工作区显式重启请求的版本，供会话判断连接能否复用。"""
+        menu = self.mcp_menu() if self.mcp_menu else None
+        return menu.restart_revision if menu else None
+
     def extensions(self, cwd: str, *, include_mcp: bool = True) -> dict[str, ThawedJsonValue]:
         """为一次新建、恢复或分支冻结扩展声明。"""
         if self.extension_settings is None:
@@ -101,7 +106,9 @@ class NativeRuntime:
         """从指定工作区的内核目录读取本地技能，保留内核禁用状态。"""
         from agent_runtime.generated.v2_all import SkillsListResponse
 
-        catalog = await client.request("skills/list", {"cwds": [cwd]}, response_model=SkillsListResponse)
+        catalog = await client.request(
+            "skills/list", {"cwds": [cwd], "forceReload": True}, response_model=SkillsListResponse,
+        )
         if len(catalog.data) != 1 or Path(catalog.data[0].cwd).resolve() != Path(cwd).resolve():
             raise ValueError("无法核对当前工作区的技能目录")
         result = []
@@ -143,12 +150,18 @@ class NativeRuntime:
     async def skills_config(self, client: AsyncAgentRuntimeClient, cwd: str) -> dict[str, ThawedJsonValue]:
         """按内核实际发现的路径应用用户选择，正文及索引由内核加载。"""
         await self._register_skills(client)
+        return await self.current_skill_rules(client, cwd)
+
+    async def current_skill_rules(self, client: AsyncAgentRuntimeClient, cwd: str) -> dict[str, ThawedJsonValue]:
+        """提交前核对内核发现的新路径，避免复用连接时新增技能越过名称筛选。"""
         selection = SkillSelection.parse(self.skill_settings() if self.skill_settings else None)
         if not selection.enabled and not selection.disabled:
             return {}
+        disabled = {
+            str(skill.entry) for skill in await self._catalog(client, cwd) if not selection.allows(skill.name)
+        }
         rules: list[ThawedJsonValue] = [
-            {"path": str(skill.entry), "enabled": False}
-            for skill in await self._catalog(client, cwd) if not selection.allows(skill.name)
+            {"path": path, "enabled": False} for path in sorted(disabled)
         ]
         return {"skills.config": rules} if rules else {}
 
