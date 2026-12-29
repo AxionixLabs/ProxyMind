@@ -3,9 +3,9 @@ import path from "node:path";
 
 function stateHome() {
   return path.resolve(
-    process.env.MIND_STATE_HOME ||
-    process.env.MIND_HOME ||
-    path.join(os.homedir(), ".mind")
+    process.env.PIKA_STATE_HOME ||
+    process.env.PIKA_HOME ||
+    path.join(os.homedir(), ".pika")
   );
 }
 

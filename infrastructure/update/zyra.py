@@ -25,6 +25,7 @@ from pydantic import (
 from infrastructure.config.paths import is_packaged_executable
 from infrastructure.errors import AppError
 from infrastructure.platform.file_lock import FileLease
+from metadata import const
 from observability import observe
 from protocol.schema.json_value import (
     JsonObject,
@@ -196,7 +197,7 @@ class RuntimeSource:
         if progress is not None:
             environment["ZYRA_PROGRESS"] = "1"
         process = await asyncio.create_subprocess_exec(
-            str(self.installer), action, self.component, "--client", "mind", *args,
+            str(self.installer), action, self.component, "--client", const.APP_NAME, *args,
             cwd=self.installer.parent, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE if progress is not None else asyncio.subprocess.DEVNULL,
             env=environment,

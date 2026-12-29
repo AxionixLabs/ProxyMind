@@ -119,8 +119,8 @@ def test_service_writes_outside_host_roots(
         **os.environ,
         "HOME": str(tmp_path),
         "USERPROFILE": str(tmp_path),
-        "MIND_HOME": str(tmp_path / "config"),
-        "MIND_STATE_HOME": str(tmp_path / "state"),
+        "PIKA_HOME": str(tmp_path / "config"),
+        "PIKA_STATE_HOME": str(tmp_path / "state"),
         "HELIX_HOME": str(tmp_path / home) if home else "",
         "HELIX_STORAGE_ROOT": str(tmp_path / storage) if storage else "",
     }
@@ -144,7 +144,7 @@ def test_service_writes_outside_host_roots(
     result, = root.glob("outputs/engine/tool/*/result.txt")
     assert result.read_text(encoding="utf-8") == "ok"
     assert not list(tmp_path.rglob(".write_probe_*"))
-    for directory in {".mind", "config", "state", ".helix", "custom-home"} - {expected}:
+    for directory in {".pika", "config", "state", ".helix", "custom-home"} - {expected}:
         assert not (tmp_path / directory).exists()
 
 

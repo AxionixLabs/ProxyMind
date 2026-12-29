@@ -138,7 +138,7 @@ async def test_install_progress_and_receipt_use_separate_channels(tmp_path: Path
         assert await source.invoke("ensure", progress=progress) == b"proof"
     assert progress["stage"] == "downloading" and progress["phase"] == 0.5
     assert progress["done"] == 50 and progress["total"] == 100
-    assert launch.await_args.args == (str(installer), "ensure", "sky", "--client", "mind")
+    assert launch.await_args.args == (str(installer), "ensure", "sky", "--client", "pika")
     assert launch.await_args.kwargs["cwd"] == tmp_path
     assert launch.await_args.kwargs["env"]["ZYRA_PROGRESS"] == "1"
     assert "HELIX_MCP_AUTH_KEY" not in launch.await_args.kwargs["env"]

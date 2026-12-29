@@ -1,5 +1,5 @@
 {
-  "name": "@craftline/workspace",
+  "name": "@popkit/workspace",
   "private": true,
   "description": "CLI distribution workspace.",
   "type": "module",

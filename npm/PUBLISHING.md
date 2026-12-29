@@ -9,7 +9,7 @@
 1. 参照[维护指南](../docs/maintainer-guide.md#统一客户端发布)，将两端各自输出的 R2 内容上传至桶根。可选组件由 `python build.py runtimes` 生成。
 2. 用各自构建目录内的安装器核对 `kernel`、`sky`、`rg`、`helix` 和 `cua` 的下载清单。
 3. 进入终端打印的本批 npm 包目录 `artifacts/release/<版本>/<本次构建>/npm/`，运行 `npm whoami` 核对发布账户，必要时执行 `npm login`。不要将令牌写入仓库。
-4. 用本批的两个 `.tgz` 在临时目录执行 `npm install --offline --no-audit --no-fund <平台包路径> <主包路径>`，运行本地 `mind --version` 检查版本和启动路径。
+4. 用本批的两个 `.tgz` 在临时目录执行 `npm install --offline --no-audit --no-fund <平台包路径> <主包路径>`，运行本地 `pika --version` 检查版本和启动路径。
 
 ## 发布顺序
 
@@ -18,22 +18,22 @@
 Windows x64
 
 ```powershell
-npm publish ./craftline-mind-win32-<版本>.tgz --access public
+npm publish ./popkit-pika-win32-<版本>.tgz --access public
 ```
 
 macOS ARM64
 
 ```shell
-npm publish ./craftline-mind-darwin-<版本>.tgz --access public
+npm publish ./popkit-pika-darwin-<版本>.tgz --access public
 ```
 
 确认两个平台的同版本都可下载后，从任一端发布一次主包。
 
 ```shell
-npm view @craftline/mind-win32@<版本> version
-npm view @craftline/mind-darwin@<版本> version
-npm publish ./craftline-mind-<版本>.tgz --access public
-npm view @craftline/mind@<版本> version
+npm view @popkit/pika-win32@<版本> version
+npm view @popkit/pika-darwin@<版本> version
+npm publish ./popkit-pika-<版本>.tgz --access public
+npm view @popkit/pika@<版本> version
 ```
 
 主包通过精确版本的可选依赖选择本机平台包。两个平台都在 `applications/ClientRuntime/` 中提供 CLI 和安装器，无需单独发布 Zyra。

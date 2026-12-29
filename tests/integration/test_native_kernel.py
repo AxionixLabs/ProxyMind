@@ -1202,7 +1202,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
             "ZYRA_BIN", "ZYRA_INSTALL_ROOT",
         }}
-        env.setdefault("ZYRA_INSTALL_ROOT", str(tmp_path / "Zyra" / "Mind"))
+        env.setdefault("ZYRA_INSTALL_ROOT", str(tmp_path / "Zyra" / "Pika"))
         env.update({
             "HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
             f"{const.APP_NAME.upper()}_HOME": str(tmp_path), STATE_HOME_ENV: str(tmp_path),

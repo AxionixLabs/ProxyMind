@@ -3,8 +3,8 @@
 Install with:
 
 ```bash
-npm install -g @craftline/mind
+npm install -g @popkit/pika
 ```
 
-The package installs a `mind` command and loads the platform runtime from the
+The package installs a `pika` command and loads the platform runtime from the
 matching optional dependency.

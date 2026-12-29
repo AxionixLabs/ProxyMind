@@ -1,6 +1,6 @@
 {
-  "name": "@craftline/mind-darwin",
-  "version": "1.3.2",
+  "name": "@popkit/pika-darwin",
+  "version": "0.1.0",
   "description": "macOS runtime for the desktop client.",
   "os": [
     "darwin"

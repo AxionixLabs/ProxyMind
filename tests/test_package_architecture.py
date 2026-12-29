@@ -6,6 +6,7 @@
 import ast
 import re
 
+from metadata import const
 from tests.architecture.source_inventory import (
     LEGACY_APP,
     LEGACY_CORE,
@@ -123,7 +124,7 @@ def test_python_sources_start_with_canonical_header() -> None:
         if tuple(lines[header_index:header_index + 2]) != canonical_header:
             violations.append(str(relative))
             continue
-        if sdk and any("mind" in line.casefold() for line in lines):
+        if sdk and any("pika" in line.casefold() for line in lines):
             violations.append(f"{relative} contains a host brand in the protocol SDK")
 
     assert not violations, "production modules lack the canonical header:\n" + "\n".join(
@@ -133,7 +134,7 @@ def test_python_sources_start_with_canonical_header() -> None:
 
 def test_source_names_and_docstrings_are_brand_neutral() -> None:
     """检查源码、资源文件名和代码定义及其文档，不为入口文件保留例外。"""
-    brands = ("mind", "helix", "代理思维", "双螺旋")
+    brands = (const.APP_NAME, "helix", const.APP_CN, "双螺旋")
     violations: list[str] = []
     for path in _all_python_sources():
         relative = path.relative_to(PROJECT_ROOT)
@@ -154,7 +155,7 @@ def test_source_names_and_docstrings_are_brand_neutral() -> None:
 
 def test_client_display_text_excludes_legacy_brand_literals() -> None:
     """拦截旧品牌字面量。新显示名可与领域术语重名，改名效果由隔离构建测试验证。"""
-    names = {"Mind", "代理思维", "Helix", "双螺旋"}
+    names = {const.APP_DESC, const.APP_CN, "Helix", "双螺旋"}
     violations: list[str] = []
     for path in _production_python_sources():
         relative = path.relative_to(PROJECT_ROOT)
@@ -168,13 +169,13 @@ def test_client_display_text_excludes_legacy_brand_literals() -> None:
         if path.suffix not in {".html", ".js", ".css", ".webmanifest"}:
             continue
         source = path.read_text(encoding="utf-8")
-        if any(word in source for word in names | {"MIND"}):
+        if any(word in source for word in names | {"PIKA"}):
             violations.append(str(path.relative_to(PROJECT_ROOT)))
     assert not violations, violations
 
 
 def test_published_copy_excludes_legacy_brand_literals() -> None:
-    """文档和发布文案只保留可执行命令、环境变量、安装路径及外部地址。"""
+    """仓库首页标题与产品元数据保持一致，正文只保留命令、环境变量、安装路径及外部地址。"""
     site = PROJECT_ROOT / "website" / "docs"
     npm = PROJECT_ROOT / "npm"
     sources = [
@@ -200,14 +201,19 @@ def test_published_copy_excludes_legacy_brand_literals() -> None:
         *(site / "src").rglob("*.astro"),
         *(site / "src" / "content" / "docs").glob("*.md"),
     ]
-    identifiers = re.compile(r"\bMIND_[A-Z_]+\b")
+    heading = f"# {const.APP_DESC} · {const.APP_CN}"
+    readme = PROJECT_ROOT / "README.md"
+    assert readme.read_text(encoding="utf-8").splitlines()[0] == heading
+    identifiers = re.compile(r"\bPIKA_[A-Z_]+\b")
     violations: list[str] = []
     for path in sources:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if path == readme and number == 1:
+                continue
             text = identifiers.sub("", line)
-            if any(name in text for name in ("Mind", "MIND", "代理思维", "Helix", "双螺旋")) or "proxymind" in text.casefold():
+            if any(name in text for name in (const.APP_DESC, "PIKA", const.APP_CN, "Helix", "双螺旋")):
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}:{number}")
-            if re.search(r'(?:website|site)/mind\b|mind-documentation|id="[^"]*(?:mind|helix)', text, re.I):
+            if re.search(r'(?:website|site)/pika\b|pika-documentation|id="[^"]*(?:pika|helix)', text, re.I):
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}:{number}")
     assert not violations, violations
 

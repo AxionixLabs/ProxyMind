@@ -1,6 +1,6 @@
 #!/bin/bash
 
-EXE_PATH="$(cd "$(dirname "$0")" && pwd)/mind"
+EXE_PATH="$(cd "$(dirname "$0")" && pwd)/pika"
 
 if [ ! -x "$EXE_PATH" ]; then
     osascript - "$EXE_PATH" <<'APPLESCRIPT'

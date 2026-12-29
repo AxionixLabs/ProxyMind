@@ -22,7 +22,7 @@ python build.py helix
 macOS 保留应用的标准启动入口，运行文件位于应用内部的 `Contents/Resources/runtime/`。打包时本地签名，并在 ZIP 解压后复核程序和应用签名。
 本地可反复执行该命令，新包通过校验后替换同版本目录。正式发布的同平台同版本只接受相同的 ZIP 内容。
 用原包重新生成手动上传目录使用 `python build.py helix --export-only`，发布内容变化时先修改版本号。
-发布后通过客户端确认下载或运行 `mind upgrade helix` 安装到 Zyra 客户端根下的
+发布后通过客户端确认下载或运行 `pika upgrade helix` 安装到 Zyra 客户端根下的
 `runtimes/helix/<平台>/<完整摘要>/`。
 
 安装包显示名和版本取自 `sidecars/helix/utilities/const.py` 的 `APP_DESC`、`APP_VERSION`。

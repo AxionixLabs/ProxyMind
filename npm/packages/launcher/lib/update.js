@@ -51,7 +51,7 @@ function updateWorkerPath() {
 }
 
 function shouldSkipUpdateCheck(args, packageInfo) {
-  if (process.env.MIND_NO_UPDATE_CHECK === "1") return true;
+  if (process.env.PIKA_NO_UPDATE_CHECK === "1") return true;
   if (!process.stdin.isTTY || !process.stdout.isTTY) return true;
   if (args.includes("--upgrade")) return true;
   if (!packageInfo.packageName || !packageInfo.currentVersion) return true;

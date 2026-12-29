@@ -1,3 +1,3 @@
 # Windows CLI Runtime
 
-Windows runtime package for `@craftline/mind`.
+Windows runtime package for `@popkit/pika`.
