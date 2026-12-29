@@ -350,6 +350,7 @@ def _domain_decision(
         "acceptAndRemember": ApprovalDecisionKind.APPLY_AMENDMENT,
         "acceptWithExecpolicyAmendment": ApprovalDecisionKind.APPLY_AMENDMENT,
         "applyNetworkPolicyAmendment": ApprovalDecisionKind.APPLY_AMENDMENT,
+        "denyWithNetworkPolicyAmendment": ApprovalDecisionKind.APPLY_AMENDMENT,
         "grantForTurn": ApprovalDecisionKind.GRANT_FOR_RUN,
         "grantForTurnWithStrictAutoReview": (
             ApprovalDecisionKind.GRANT_FOR_RUN_WITH_STRICT_AUTO_REVIEW
@@ -365,7 +366,9 @@ def _domain_decision(
     amendment = None
     if kind is ApprovalDecisionKind.APPLY_AMENDMENT:
         amendment = ApprovalAmendment(
-            operation=AmendmentOperation.ALLOW,
+            operation=(
+                AmendmentOperation.DENY if value == "denyWithNetworkPolicyAmendment" else AmendmentOperation.ALLOW
+            ),
             action_fingerprint=action.fingerprint,
         )
     decision = ApprovalDecision(
@@ -394,7 +397,13 @@ def _legacy_outcome(fact: ApprovalFact) -> LegacyOutcome:
         )
     elif kind is ApprovalDecisionKind.APPLY_AMENDMENT:
         if fact.action_kind is ApprovalActionKind.NETWORK:
-            decision = "applyNetworkPolicyAmendment"
+            amendment = outcome.decision.amendment
+            if amendment is None:
+                raise ValueError("missing network approval amendment")
+            decision = (
+                "denyWithNetworkPolicyAmendment"
+                if amendment.operation is AmendmentOperation.DENY else "applyNetworkPolicyAmendment"
+            )
         elif fact.action_kind is ApprovalActionKind.MCP:
             decision = "acceptAndRemember"
         else:

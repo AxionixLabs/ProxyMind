@@ -29,6 +29,7 @@ DECISION_LABELS: dict[str, str] = {
     "acceptAndRemember": "Yes, and don't ask again for this MCP tool",
     "acceptWithExecpolicyAmendment": "Yes, and don't ask again for this command prefix",
     "applyNetworkPolicyAmendment": "Yes, and allow this host in the future",
+    "denyWithNetworkPolicyAmendment": "No, and block this host in the future",
     "grantForTurn": "Yes, grant these permissions for this turn",
     "grantForTurnWithStrictAutoReview": "Yes, grant for this turn with strict auto review",
     "grantForSession": "Yes, grant these permissions for this session",
@@ -81,6 +82,16 @@ def approval_decisions(
             if not decision:
                 raise ValueError("available_decisions contains an empty item")
             if decision in seen:
+                continue
+            if (
+                decision == "denyWithNetworkPolicyAmendment"
+                and kind == "network_access" and approval.get("kernel_approval") is True
+                and approval.get("proposed_network_deny_amendment") == {
+                    "host": approval.get("host"), "action": "deny",
+                }
+            ):
+                seen.add(decision)
+                decisions.append(decision)
                 continue
             if (
                 decision not in TOOL_APPROVAL_DECISIONS

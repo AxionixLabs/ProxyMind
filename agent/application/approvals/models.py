@@ -16,7 +16,7 @@ if typing.TYPE_CHECKING:
     from .presentation import ApprovalPresentation
 
 ApprovalDecisionValue: typing.TypeAlias = (
-    ToolApprovalDecision | typing.Literal["acceptAndRemember"]
+    ToolApprovalDecision | typing.Literal["acceptAndRemember", "denyWithNetworkPolicyAmendment"]
 )
 
 ApprovalDecisionSource = typing.Literal[
@@ -53,6 +53,8 @@ def normalize_approval_decision(value: object) -> ApprovalDecisionValue:
         return "acceptWithExecpolicyAmendment"
     if normalized == "applyNetworkPolicyAmendment":
         return "applyNetworkPolicyAmendment"
+    if normalized == "denyWithNetworkPolicyAmendment":
+        return "denyWithNetworkPolicyAmendment"
     if normalized == "grantForTurn":
         return "grantForTurn"
     if normalized == "grantForTurnWithStrictAutoReview":

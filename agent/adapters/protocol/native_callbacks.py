@@ -249,9 +249,13 @@ def _approval_decisions(approval: Payload, params: Payload) -> Payload:
                 approval["proposed_execpolicy_amendment"] = {"command": prefix}
             elif name == _NETWORK_RULE and approval["kind"] == "network_access":
                 amendment = rule.get("network_policy_amendment")
-                if amendment != {"host": approval["host"], "action": "allow"}:
+                if amendment == {"host": approval["host"], "action": "allow"}:
+                    approval["proposed_network_policy_amendment"] = amendment
+                elif amendment == {"host": approval["host"], "action": "deny"}:
+                    name = "denyWithNetworkPolicyAmendment"
+                    approval["proposed_network_deny_amendment"] = amendment
+                else:
                     continue
-                approval["proposed_network_policy_amendment"] = amendment
             else:
                 continue
             if name in choices and choices[name] != option:
@@ -373,7 +377,8 @@ class HostCallbacks:
             return {"decision": "decline"}
         approval["available_decisions"] = list(choices)
         outcome = await coordinator.request_outcome(approval)
-        return {"decision": choices.get(outcome.decision, "decline")}
+        refusal = "cancel" if "cancel" in choices and "decline" not in choices else "decline"
+        return {"decision": choices.get(outcome.decision, refusal)}
 
     async def _permissions(self, params: Payload) -> Payload:
         """只回传用户明确批准的范围，授权状态和过期由内核管理。"""

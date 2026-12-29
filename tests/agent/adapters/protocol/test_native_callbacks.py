@@ -160,7 +160,7 @@ async def test_kernel_command_decisions_never_widen(kernel_approval, params_delt
     host, prompt, params = kernel_approval
     prompt.return_value = SimpleNamespace(decision="acceptForSession")
     result = await host.answer("item/commandExecution/requestApproval", {**params, **params_delta})
-    assert result == {"decision": "decline"}
+    assert result == {"decision": "decline" if "decline" in decisions else "cancel"}
     request = build_approval_request(prompt.await_args.args[0])
     assert request.key.kind == kind
     assert request.decisions == decisions
@@ -201,6 +201,27 @@ async def test_kernel_network_amendment_shows_exact_target(kernel_approval):
     request = build_approval_request(prompt.await_args.args[0])
     assert request.presentation.network_target == "socks5_tcp://docs.test"
     assert request.decisions == ("accept", "acceptForSession", decision, "cancel")
+
+
+@pytest.mark.anyio
+async def test_kernel_network_deny_keeps_wire_shape_and_replays_as_deny(kernel_approval):
+    host, prompt, params = kernel_approval
+    name = "applyNetworkPolicyAmendment"
+    options = [
+        {name: {"network_policy_amendment": {"host": "docs.test", "action": action}}}
+        for action in ("allow", "deny")
+    ]
+    params.update(
+        networkApprovalContext={"host": "docs.test", "protocol": "https"},
+        availableDecisions=["accept", *options, "cancel"],
+    )
+    prompt.return_value = SimpleNamespace(decision="denyWithNetworkPolicyAmendment")
+    for _ in range(2):
+        result = await host.answer("item/commandExecution/requestApproval", params)
+        assert result == {"decision": options[1]}
+    prompt.assert_awaited_once()
+    request = build_approval_request(prompt.await_args.args[0])
+    assert request.decisions == ("accept", name, "denyWithNetworkPolicyAmendment", "cancel")
 
 
 @pytest.mark.anyio

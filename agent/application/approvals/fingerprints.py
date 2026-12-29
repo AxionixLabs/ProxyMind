@@ -95,6 +95,7 @@ def approval_action_fingerprint(
         },
     }
     if payload.get("kernel_approval") is True:
+        fields["request_id"] = payload.get("request_id")
         fields["available_decisions"] = payload.get("available_decisions")
         fields["additional_permissions"] = payload.get("additional_permissions")
         fields["environment_id"] = payload.get("environment_id")
