@@ -588,17 +588,6 @@ class OutputControlPort(ABC):
         """记录不直接展示的输出内容。"""
         ...
 
-    @abstractmethod
-    def record_tool_arguments(
-        self,
-        name: str,
-        arguments: dict[str, typing.Any],
-        *,
-        call_id: str | None = None,
-    ) -> None:
-        """记录工具参数审计信息。"""
-        ...
-
 
 class OutputPort(OutputControlPort):
     """描述终端渲染适配器需要的完整输出能力。"""

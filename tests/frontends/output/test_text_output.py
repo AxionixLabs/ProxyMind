@@ -266,40 +266,6 @@ async def test_text_output_strips_external_ansi_and_resets_on_close() -> None:
     assert "\x1b[" not in "".join(record.parts)
 
 
-def test_text_tool_labels_are_colored_without_mcp_prefix_or_color_leak() -> None:
-    stderr = io.StringIO()
-    record = _RecordWriter()
-    state = TextOutputState(
-        record_writer=record,
-        stdout=io.StringIO(),
-        stderr=stderr,
-        color=True,
-    )
-    control = TextOutputControl(state)
-
-    control.record_tool_arguments("mcp__docs__search", {})
-    control.record_tool_arguments(
-        "exec_command",
-        {"command": "pytest -q", "cwd": "D:/workspace"},
-    )
-    control.record_tool_arguments(
-        "write_stdin",
-        {"session_id": "session-1", "stdin": "\n"},
-    )
-
-    assert stderr.getvalue() == (
-        f"{ANSI_CYAN}mcp__docs__search{ANSI_RESET}\n"
-        f"{ANSI_CYAN}exec{ANSI_RESET}\n"
-        "pytest -q in D:/workspace\n"
-    )
-    assert "mcp:" not in stderr.getvalue()
-    assert "".join(record.parts) == (
-        "mcp__docs__search\n"
-        "exec\n"
-        "pytest -q in D:/workspace\n"
-    )
-
-
 @pytest.mark.anyio
 async def test_text_write_stdin_only_emits_completed_result() -> None:
     stderr = io.StringIO()
@@ -309,13 +275,8 @@ async def test_text_write_stdin_only_emits_completed_result() -> None:
         stderr=stderr,
         color=False,
     )
-    control = TextOutputControl(state)
     sink = TextPresentationSink(state)
 
-    control.record_tool_arguments(
-        "write_stdin",
-        {"session_id": "session-1", "stdin": "\n"},
-    )
     await sink.emit(NativeToolResultView(
         name="write_stdin",
         arguments={"session_id": "session-1", "stdin": "\n"},
@@ -328,27 +289,6 @@ async def test_text_write_stdin_only_emits_completed_result() -> None:
         "Wrote stdin session-1 succeeded in 3ms:\n"
         "ready\n"
     )
-
-
-def test_text_js_repl_start_prints_source() -> None:
-    stderr = io.StringIO()
-    record = _RecordWriter()
-    state = TextOutputState(
-        record_writer=record,
-        stdout=io.StringIO(),
-        stderr=stderr,
-        color=False,
-    )
-    control = TextOutputControl(state)
-    source = "await host.tool('shell_command', {command: 'echo ready'});"
-
-    control.record_tool_arguments(
-        "js_repl",
-        {"code": source, "timeout_ms": 30000},
-    )
-
-    assert stderr.getvalue() == f"JavaScript\n{source}\n"
-    assert "".join(record.parts) == f"JavaScript\n{source}\n"
 
 
 @pytest.mark.anyio

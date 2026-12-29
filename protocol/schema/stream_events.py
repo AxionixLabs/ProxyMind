@@ -8,7 +8,7 @@ from dataclasses import (
     field,
 )
 
-from protocol.schema.turn_lifecycle import TurnCompletedStatus
+TurnCompletedStatus: typing.TypeAlias = typing.Literal["completed", "failed", "interrupted", "cancelled"]
 
 EffectReplay: typing.TypeAlias = typing.Literal[
     "safe",

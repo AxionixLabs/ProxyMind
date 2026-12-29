@@ -329,49 +329,6 @@ class JsonOutputControl(OutputControlPort):
         _ = text
         return None
 
-    def record_tool_arguments(
-        self,
-        name: str,
-        arguments: dict[str, typing.Any],
-        *,
-        call_id: typing.Optional[str] = None
-    ) -> None:
-        """写出工具项目开始事件。"""
-        self.state.flush_assistant()
-
-        tool = str(name or "tool")
-        if tool.strip() == "write_stdin":
-            return None
-
-        args = dict(arguments) if isinstance(arguments, dict) else {}
-        item_id = self.state.item_id(str(call_id or ""))
-
-        if tool in {"shell_command", "exec_command"}:
-            item = {
-                "id": item_id,
-                "type": "command_execution",
-                "command": str(args.get("command") or args.get("cmd") or tool),
-                "aggregated_output": "",
-                "exit_code": None,
-                "status": "in_progress",
-            }
-        elif tool == "apply_patch":
-            item = {
-                "id": item_id,
-                "type": "file_change",
-                "patch": str(args.get("patch") or ""),
-                "status": "in_progress",
-            }
-        else:
-            item = {
-                "id": item_id,
-                "type": _tool_item_type(tool),
-                "name": tool,
-                "arguments": args,
-                "status": "in_progress",
-            }
-        self.state.emit({"type": "item.started", "item": item})
-
     def flush(self) -> None:
         """刷新输出记录。"""
         self.state.record_writer.flush()

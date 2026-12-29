@@ -5,10 +5,6 @@ from .approvals import (
     ApprovalCoordinatorPort,
     ApprovalOutcomePort,
 )
-from .approval_core import (
-    ApprovalActionCoordinatorPort,
-    ApprovalReviewFeedPort,
-)
 from .capabilities import (
     CapabilityError,
     EnvironmentSnapshotCapability,
@@ -237,9 +233,7 @@ from .workspace import (
 )
 
 __all__ = (
-    "ApprovalActionCoordinatorPort",
     "ApprovalReviewCompleted",
-    "ApprovalReviewFeedPort",
     "ApprovalReviewStarted",
     "ApprovalCoordinatorPort",
     "ApprovalOutcomePort",

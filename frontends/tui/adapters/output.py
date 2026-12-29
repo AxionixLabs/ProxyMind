@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 import asyncio
-import json
 import time
 import typing
 from functools import partial
@@ -16,10 +15,8 @@ from agent.ports import (
 )
 from agent.ports.presentation import StyledBlock
 from frontends.output.recording import StreamRecordWriter
-from frontends.output.sanitize import sanitize_value
 from frontends.terminal.text import (
     TerminalTextFilter,
-    sanitize_terminal_line,
     sanitize_styled_block,
     sanitize_terminal_text,
 )
@@ -132,25 +129,6 @@ class TuiOutputControl(OutputControlPort):
     def terminal_height(self) -> int:
         """返回当前 TUI 高度。"""
         return self.runtime.terminal_height
-
-    @staticmethod
-    def _audit_payload(arguments: dict[str, typing.Any]) -> str:
-        """生成工具参数审计 JSON。"""
-        try:
-            value = sanitize_value(arguments, max_depth=6, max_items=50)
-            return json.dumps(
-                value,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-                default=str,
-            )
-        except Exception as exc:
-            return json.dumps(
-                {"error": f"{type(exc).__name__}: {exc}"},
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
 
     def _render_markdown_block(
         self,
@@ -708,22 +686,6 @@ class TuiOutputControl(OutputControlPort):
         """标记下一段流式内容边界。"""
         self._finish_assistant_filter(render=True)
         self.assistant.mark_boundary()
-
-    def record_tool_arguments(
-        self,
-        name: str,
-        arguments: dict[str, typing.Any],
-        *,
-        call_id: typing.Optional[str] = None
-    ) -> None:
-        """记录工具调用参数审计信息。"""
-        tool_name = sanitize_terminal_line(name) or "tool"
-        safe_call_id = sanitize_terminal_line(call_id)
-        call_part = f" call_id={safe_call_id}" if safe_call_id else ""
-
-        self.record_writer.write_audit(
-            f"# tool_args tool={tool_name}{call_part} arguments={self._audit_payload(arguments)}"
-        )
 
     def record_presentation_block(self, text: str) -> None:
         """把原位完成的展示正文写入当前输出记录。"""

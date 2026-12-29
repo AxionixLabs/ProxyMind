@@ -284,47 +284,6 @@ class TextOutputControl(OutputControlPort):
         """绑定共享的文本输出状态。"""
         self.state = state
 
-    def record_tool_arguments(
-        self,
-        name: str,
-        arguments: dict[str, typing.Any],
-        *,
-        call_id: typing.Optional[str] = None
-    ) -> None:
-        """输出工具调用标题和参数摘要。"""
-        self.state.settle_assistant()
-
-        tool = _tool_name(name)
-        safe_call_id = sanitize_terminal_line(call_id)
-        if tool == "write_stdin":
-            if safe_call_id:
-                self.state.record_writer.write_audit(
-                    f"tool {tool} call_id={safe_call_id}"
-                )
-        else:
-            args = arguments if isinstance(arguments, dict) else {}
-
-            if tool in {"shell_command", "exec_command"}:
-                command = _line(args.get("command") or args.get("cmd") or tool)
-                cwd = _line(args.get("cwd") or ".")
-
-                self.state.process("exec", style=ANSI_CYAN)
-                self.state.process(f"\n{command} in {cwd}\n")
-
-            elif tool == "js_repl":
-                code = sanitize_terminal_text(args.get("code") or "").strip("\n")
-                self.state.process("JavaScript", style=ANSI_CYAN)
-                self.state.process(f"\n{code}\n" if code else "\n")
-
-            else:
-                self.state.process(tool, style=ANSI_CYAN)
-                self.state.process("\n")
-
-            if safe_call_id:
-                self.state.record_writer.write_audit(
-                    f"tool {tool} call_id={safe_call_id}"
-                )
-
     def flush(self) -> None:
         """刷新文本记录。"""
         self.state.record_writer.flush()

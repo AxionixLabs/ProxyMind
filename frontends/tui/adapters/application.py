@@ -26,14 +26,11 @@ from ..core.models import (
 )
 from ..core.runtime import TuiRuntime
 from ..core.styles import (
-    assistant_block,
-    prompt_style,
     styled_block_fragments,
     text_block,
 )
 
 MUTED = semantic_text_style(TerminalSemanticRole.SECONDARY)
-REVIEW_STATUS = semantic_text_style(TerminalSemanticRole.ACCENT)
 BRIGHT = semantic_text_style(TerminalSemanticRole.PRIMARY, bold=True)
 SUCCESS = semantic_text_style(TerminalSemanticRole.SUCCESS, bold=True)
 WARNING = semantic_text_style(TerminalSemanticRole.ATTENTION, bold=True)
@@ -116,30 +113,12 @@ class TuiApplicationSink(ApplicationSink):
             self.runtime.queue_background_block(block)
             return None
         block_kind: TuiBlockKind = (
-            "assistant"
-            if view.type in {"review.completed", "review.cancelled"}
-            else "notice"
-            if view.type in {
-                "review.failed",
-                "review.reconciliation_required",
-                "tui.interrupted",
-            }
-            else "system"
+            "notice" if view.type in {"review.failed", "tui.interrupted"} else "system"
         )
         if isinstance(view.renderable, FragmentBlock):
             self._commit_block(view.type, view.renderable, block_kind)
             return None
         if isinstance(view.renderable, StyledBlock):
-            if view.type in {"review.started", "review.finished"}:
-                self._commit_block(
-                    view.type,
-                    FragmentBlock(((
-                        prompt_style(REVIEW_STATUS),
-                        view.renderable.plain_text,
-                    ),)),
-                    block_kind,
-                )
-                return None
             fill_character = str(view.payload.get("line_fill_character") or "")
             line_fill = (
                 LineFill(
@@ -155,7 +134,7 @@ class TuiApplicationSink(ApplicationSink):
             )
             self._commit_block(
                 view.type,
-                assistant_block(block) if block_kind == "assistant" else block,
+                block,
                 block_kind,
             )
             return None
