@@ -558,6 +558,8 @@ def test_turn_stream_protocol_boundaries_have_single_owners() -> None:
 
     adapter_paths = (
         PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native_callbacks.py",
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native_compaction.py",
+        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native_history.py",
         PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native_sessions.py",
         PROJECT_ROOT / "agent" / "adapters" / "protocol" / "turn_setup.py",
         PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py",

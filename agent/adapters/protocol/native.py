@@ -24,16 +24,15 @@ from agent.adapters.protocol.native_callbacks import (
     host_tools,
     host_catalog,
 )
+from agent.adapters.protocol.native_compaction import compaction_latency
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_extensions import (
     project_servers,
     verify_hooks,
     with_mcp_environment,
 )
-from agent.adapters.protocol.native_history import recent_turns
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
-    ThreadBinding,
     connect_thread,
 )
 from agent.adapters.protocol.turn_setup import (
@@ -46,7 +45,6 @@ from agent.application.config.settings import (
     FeatureSettings,
 )
 from agent.application.tools.execution import ToolExecutionAdapter
-from agent.application.turns.compact_result import CompactEvent
 from agent.application.turns.execution import (
     TurnExecution,
 )
@@ -82,6 +80,7 @@ from agent.ports import (
     TurnInputEventHandler,
 )
 from agent.ports.content import (
+    AssistantResponseSuperseded,
     AssistantSegmentCompleted,
     AssistantTextDelta,
     ResponseIdentity,
@@ -113,18 +112,10 @@ from protocol.schema.stream_events import (
 if typing.TYPE_CHECKING:
     from agent_runtime import AsyncAgentRuntimeClient
     from agent_runtime.generated.v2_all import (
-        ContextCompactionThreadItem,
         HookRunSummary,
         ThreadItem,
         Turn,
     )
-
-
-def _compaction_latency(item: ContextCompactionThreadItem) -> int | None:
-    """仅在内核提供起止时间时计算压缩耗时。"""
-    if item.started_at_ms is None or item.completed_at_ms is None:
-        return None
-    return max(0, item.completed_at_ms - item.started_at_ms)
 
 
 @dataclass(slots=True)
@@ -155,6 +146,7 @@ class NativeOutput:
 
     phases: dict[str, AssistantTextPhase] = field(default_factory=dict)
     progress: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict)
+    retry_pending: bool = False
 
     async def project_progress(self, item_id: str, name: str, delta: str) -> None:
         """限频展示最近的可打印片段，完整结果只由条目终态写入转录。"""
@@ -242,7 +234,7 @@ class NativeOutput:
                 event_seq=self.compaction_seq, item_id=item.id, item_kind="context_compaction",
                 item_status="completed" if completed else "in_progress",
                 phase="mid_turn" if self.tool_starts or self.buffered else "pre_turn",
-                trigger="automatic", reason="context_limit", latency_ms=_compaction_latency(item),
+                trigger="automatic", reason="context_limit", latency_ms=compaction_latency(item),
             )
             await self.activity.context_compaction(change)
             await handle_lifecycle_event(change, presentation=self.output.presentation, transcript=self.transcript)
@@ -417,12 +409,28 @@ class NativeOutput:
             error=turn.error.message if turn.error else None, response_id=turn.id,
         )
 
+    async def project_retry(self) -> None:
+        """只作废未完成的增量正文，已确认的消息与工具结果继续保留。"""
+        self.identity = replace(self.identity, attempt=self.identity.attempt + 1)
+        await self.activity.provider_retry_started(
+            presentation_epoch=self.identity.presentation_epoch, round_no=self.identity.round,
+            attempt=self.identity.attempt,
+        )
+        self.retry_pending = True
+        for item_id in sorted(self.buffered.difference(self.segments)):
+            await self.output.content.emit(AssistantResponseSuperseded(
+                self.identity.turn_id, self.identity.presentation_epoch, self.identity.round,
+                self.identity.attempt, item_id=item_id,
+            ))
+            self.buffered.discard(item_id)
+
     async def stream(self, client: AsyncAgentRuntimeClient, turn_id: str) -> RunResult:
         """订阅当前轮次的增量和完成事件。"""
         from agent_runtime.generated.v2_all import (
             AgentMessageDeltaNotification,
             AgentMessageThreadItem,
             CommandExecutionOutputDeltaNotification,
+            ErrorNotification,
             FileChangeOutputDeltaNotification,
             FileChangeThreadItem,
             HookCompletedNotification,
@@ -439,6 +447,18 @@ class NativeOutput:
 
         while True:
             event = (await client.next_turn_notification(turn_id)).payload
+            if isinstance(event, ErrorNotification):
+                if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
+                    continue
+                if event.will_retry:
+                    await self.project_retry()
+                    continue
+            if self.retry_pending and isinstance(event, (
+                AgentMessageDeltaNotification, ItemStartedNotification, ItemCompletedNotification,
+                PlanDeltaNotification, TurnPlanUpdatedNotification, TurnCompletedNotification, ErrorNotification,
+            )):
+                await self.activity.provider_retry_completed()
+                self.retry_pending = False
             if isinstance(event, (
                 CommandExecutionOutputDeltaNotification, FileChangeOutputDeltaNotification,
                 McpToolCallProgressNotification, PlanDeltaNotification, TurnDiffUpdatedNotification,
@@ -721,98 +741,6 @@ class NativeKernel:
                 if self.sessions.active_threads.get(scope[1]) is active:
                     del self.sessions.active_threads[scope[1]]
             client.unregister_turn_notifications(turn_id)
-
-
-@dataclass(frozen=True, slots=True)
-class NativeCompaction:
-    """手动压缩当前工作区已绑定的本地线程。"""
-
-    runtime: NativeRuntime
-    cwd: str
-    sessions: NativeSessions | None = None
-
-    async def stream(self, *, cid: str, sid: str, pref_config: Payload) -> typing.AsyncIterator[CompactEvent]:
-        """只压缩已绑定的线程，以本次新增的压缩记录确认终态。"""
-        if not self.runtime.home.is_dir():
-            yield CompactEvent("failed", error_type="empty_history")
-            return
-        binding = ThreadBinding(self.runtime.home, self.cwd, cid, sid)
-        tid = binding.resolve()
-        if not tid:
-            yield CompactEvent("failed", error_type="empty_history")
-            return
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
-            ReceiptStore,
-        )
-        from agent_runtime.errors import JsonRpcError
-        from agent_runtime.generated.v2_all import (
-            ContextCompactionThreadItem,
-            ThreadStatusChangedNotification,
-        )
-
-        if self.sessions is not None:
-            await self.sessions.close_session(cid, sid)
-        yield CompactEvent("started", cid=cid, sid=sid)
-        attempted = False
-        history = None
-        try:
-            with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
-                config = self.runtime.configure(self.cwd, pref_config, store, operation="compact")
-                extensions = self.runtime.extensions(self.cwd)
-                async with AsyncAgentRuntimeClient(with_mcp_environment(config, extensions)) as client:
-                    await client.initialize()
-                    resumed = await client.thread_resume(tid, {
-                        "sandbox": "read-only", "approvalPolicy": "never", "config": extensions,
-                    })
-                    await verify_hooks(client, tid, extensions)
-                    known = {turn.id for turn in resumed.thread.turns}
-                    attempted = True
-                    try:
-                        await client.thread_compact(tid)
-                    except JsonRpcError:
-                        attempted = False
-                        raise
-                    # SDK 将轮次事件隔离在专用队列，压缩接口只返回空回执。
-                    active = False
-                    async with asyncio.timeout(180):
-                        while True:
-                            event = (await client.next_notification()).payload
-                            if not isinstance(event, ThreadStatusChangedNotification) or event.thread_id != tid:
-                                continue
-                            active = active or event.status.root.type == "active"
-                            if active and event.status.root.type == "idle":
-                                break
-                    history = []
-                    async with asyncio.timeout(10):
-                        async for current in recent_turns(client, tid, limit=4, full=True):
-                            if current.id in known:
-                                break
-                            history.append(current)
-                            if any(isinstance(i.root, ContextCompactionThreadItem) for i in current.items):
-                                break
-        except (AgentRuntimeError, OSError, ValueError) as exc:
-            if history is None:
-                if attempted:
-                    yield CompactEvent("unknown", cid=cid, sid=sid, message="压缩结果待确认")
-                else:
-                    yield CompactEvent("failed", cid=cid, sid=sid, message=str(exc))
-                return
-
-        for turn in history:
-            item = next((i.root for i in turn.items if isinstance(i.root, ContextCompactionThreadItem)), None)
-            if item is None:
-                continue
-            if turn.status.value == "inProgress":
-                break
-            yield CompactEvent(
-                "completed" if turn.status.value == "completed" else "failed",
-                cid=cid, sid=sid, turn_id=turn.id, item_id=item.id,
-                latency_ms=_compaction_latency(item), message=turn.error.message if turn.error else "",
-            )
-            return
-        yield CompactEvent("unknown", cid=cid, sid=sid, message="未找到压缩完成记录")
 
 
 if __name__ == '__main__':

@@ -30,7 +30,6 @@ from mcp import (
 from mcp.client.stdio import stdio_client
 
 from agent.adapters.protocol.native import (
-    NativeCompaction,
     NativeKernel,
     NativeOutput,
 )
@@ -40,6 +39,7 @@ from agent.adapters.protocol.native_callbacks import (
     host_catalog,
     host_tools,
 )
+from agent.adapters.protocol.native_compaction import NativeCompaction
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_sessions import (
     NativeConnection,

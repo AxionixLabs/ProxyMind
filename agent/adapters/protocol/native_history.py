@@ -74,3 +74,7 @@ async def load_turn_items(client: AsyncAgentRuntimeClient, tid: str, turn: Turn)
         if cursor in cursors:
             raise ValueError("内核返回重复条目游标")
         cursors.add(cursor)
+
+
+if __name__ == '__main__':
+    pass

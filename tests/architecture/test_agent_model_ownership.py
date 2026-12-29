@@ -335,7 +335,7 @@ def test_compaction_result_and_runtime_orchestration_have_separate_owners() -> N
     assert not legacy_runtime_path.is_file(), "legacy runtime compaction module still exists"
 
     runtime_path = PROJECT_ROOT / "agent" / "harness" / "execution" / "compaction.py"
-    adapter_path = PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py"
+    adapter_path = PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native_compaction.py"
     ports_path = PROJECT_ROOT / "agent" / "ports" / "compaction.py"
     result_path = PROJECT_ROOT / "agent" / "application" / "turns" / "compact_result.py"
     assert runtime_path.is_file(), "Harness compaction orchestration is missing"

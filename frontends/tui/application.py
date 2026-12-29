@@ -28,6 +28,7 @@ from agent.ports.mcp_runtime import (
     McpControlResult,
     McpRuntimeSnapshot,
 )
+from agent.ports.process_tools import KernelTerminalPort
 from agent.ports.workspace import WorkspaceChangePort
 from frontends.runtime import Frontend
 from infrastructure.config.layers import ConfigResolution
@@ -251,6 +252,7 @@ class TuiApplicationHost(ResumeApplicationHost, typing.Protocol):
     service_runtime: TuiServiceRuntimePort
     settings: TuiSettingsPort
     subagents: TuiSubagentPort
+    terminals: KernelTerminalPort
     subscription: TuiSubscriptionOwnerPort
     workspace_runtime: WorkspaceRuntime
 

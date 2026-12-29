@@ -6,11 +6,8 @@ import os
 import typing
 from pathlib import Path
 
-from agent.adapters.protocol.native import (
-    NativeCompaction,
-    NativeKernel,
-)
-from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native import NativeKernel
+from agent.adapters.protocol.native_compaction import NativeCompaction
 from agent.application import RuntimeServices
 from agent.application.approvals.presenter import ApprovalPresenterPort
 from agent.application.config.settings import (
