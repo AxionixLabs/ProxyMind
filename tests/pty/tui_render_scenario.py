@@ -4,6 +4,7 @@ import sys
 import typing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from prompt_toolkit.application import Application
 
@@ -165,6 +166,7 @@ async def _run_process_completion(runtime: TuiRuntime, facts: ScenarioFacts) -> 
     lifecycle = ProcessLifecycle()
     host = SimpleNamespace(
         lifecycle=lifecycle,
+        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
         conversation=SimpleNamespace(cid=_SURFACE.cid, sid=_SURFACE.sid),
         workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
             running_exec_sessions=manager.running_snapshot,
