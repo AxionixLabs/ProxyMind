@@ -75,6 +75,7 @@ def build_native_tool_result_view(
     cost_ms: int | None = None,
     call_id: str = "",
     text: str = "",
+    declined: bool = False,
 ) -> NativeToolResultView | PatchView:
     """把原生工具结果转换为不包含前端渲染数据的结果视图。"""
     normalized_name = str(name or "tool").strip() or "tool"
@@ -94,7 +95,7 @@ def build_native_tool_result_view(
     return NativeToolResultView(
         name=normalized_name,
         arguments=normalized_arguments,
-        ok=bool(ok),
+        status="declined" if declined else "completed" if ok else "failed",
         data=normalized_data,
         cost_ms=normalized_cost_ms,
         call_id=str(call_id or ""),

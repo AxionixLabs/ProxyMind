@@ -29,7 +29,10 @@ from agent.application.views import (
     RunIncompleteView,
     RunStartedView,
 )
-from agent.application.views.builders.tools import build_native_tool_result_view
+from agent.application.views.builders.tools import (
+    build_generic_tool_result_view,
+    build_native_tool_result_view,
+)
 
 
 class _RecordWriter(object):
@@ -168,6 +171,29 @@ async def test_json_output_preserves_structured_approval_review_terminal() -> No
         "rationale": "The command is read-only and explicitly requested.",
         "source": "agent",
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("name", "kind"), [("file_change", "file_change"), ("mcp__sample__file_change", "mcp_tool_call")])
+async def test_json_kernel_file_change_is_distinct_from_external_tool(name, kind) -> None:
+    stdout = io.StringIO()
+    sink = JsonPresentationSink(JsonOutputState(_RecordWriter(), stdout))
+    await sink.emit(build_generic_tool_result_view(name, "example.txt\n+test", ok=False, status="declined"))
+    item = json.loads(stdout.getvalue())["item"]
+    assert item["type"] == kind and item["status"] == "declined"
+    assert item["text"] == "example.txt\n+test"
+
+
+@pytest.mark.anyio
+async def test_json_declined_command_has_no_process_exit_code() -> None:
+    stdout = io.StringIO()
+    sink = JsonPresentationSink(JsonOutputState(_RecordWriter(), stdout))
+    await sink.emit(build_native_tool_result_view(
+        "exec_command", {"command": "echo test"}, ok=False, declined=True, call_id="declined",
+    ))
+    item = json.loads(stdout.getvalue())["item"]
+    assert item["type"] == "command_execution" and item["command"] == "echo test"
+    assert item["status"] == "declined" and item["exit_code"] is None
 
 
 @pytest.mark.anyio

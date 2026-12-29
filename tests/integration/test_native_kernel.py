@@ -451,13 +451,17 @@ def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("case", ["command", "dynamic", "files"])
+@pytest.mark.parametrize("case", ["command", "declined", "dynamic", "files"])
 async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_path, case):
     api = pytest.importorskip("agent_runtime.generated.v2_all")
     payload = {
         "command": {
             "type": "commandExecution", "command": "exit 7", "commandActions": [], "cwd": str(tmp_path),
             "status": "failed", "aggregatedOutput": "failed command", "exitCode": 7,
+        },
+        "declined": {
+            "type": "commandExecution", "command": "echo test", "commandActions": [], "cwd": str(tmp_path),
+            "status": "declined",
         },
         "dynamic": {
             "type": "dynamicToolCall", "tool": "test_tool", "arguments": {"q": "query"},
@@ -476,13 +480,16 @@ async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_
         await sink.project_item(item, completed=completed)
     started, finished = transcript.append.call_args_list
     assert started.args == ("tool.started",)
-    assert finished.args == ("tool.failed" if case == "command" else "tool.completed",)
+    assert finished.args == ("tool.failed" if case in {"command", "declined"} else "tool.completed",)
     assert finished.kwargs["payload"]["result"]["text"] == {
-        "command": "failed command", "dynamic": "found", "files": "example.txt\n+hello",
+        "command": "failed command", "declined": "", "dynamic": "found", "files": "example.txt\n+hello",
     }[case]
     start, result = output.presentation.emit.await_args_list
     assert start.args[0].call_id == result.args[0].call_id == "call-1"
-    assert result.args[0].ok == (case != "command")
+    assert result.args[0].ok == (case not in {"command", "declined"})
+    if case in {"command", "declined"}:
+        assert result.args[0].status == finished.kwargs["payload"]["status"] == payload["status"]
+        assert start.args[0].arguments["command"] == result.args[0].arguments["command"] == payload["command"]
 
 
 @pytest.mark.anyio

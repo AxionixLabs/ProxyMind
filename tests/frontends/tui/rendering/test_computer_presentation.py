@@ -56,21 +56,21 @@ def _stable(runtime):
 
 
 def _result(call_id, action="observe", *, ok=True, error=""):
-    return NativeToolResultView("computer", {"action": action, "screenshot": True}, ok,
+    return NativeToolResultView("computer", {"action": action, "screenshot": True}, "completed" if ok else "failed",
                                 {"error": error} if error else {"image": {"width": 100, "height": 60}, "tree": {"nodes": [{"name": "FULL RESULT"}]}},
                                 12, call_id)
 
 
 @pytest.mark.parametrize("width", [1, 3, 4, 20, 40, 80])
 def test_computer_summary_respects_width_and_requires_screenshot_evidence(width):
-    view = NativeToolResultView("computer", {"action": "observe", "screenshot": True}, True, {"image": None}, 10)
+    view = NativeToolResultView("computer", {"action": "observe", "screenshot": True}, "completed", {"image": None}, 10)
     display = render_computer_activity((computer_action(view),), finished=True, terminal_width=width)
     assert all(len(line) <= width for line in display.plain_text.splitlines())
     assert "Captured screenshot" not in display.plain_text
 
 
 def test_computer_full_transcript_keeps_failure_explanation():
-    view = NativeToolResultView("computer", {"action": "observe", "window": "window-1"}, False,
+    view = NativeToolResultView("computer", {"action": "observe", "window": "window-1"}, "failed",
                                 {"error": "stale_observation"}, 10, "one", "The window changed during capture.")
     transcript = render_presentation_transcript_view(view)[0].plain_text
     assert "The window changed during capture." in transcript
@@ -83,7 +83,7 @@ def test_computer_full_transcript_keeps_failure_explanation():
     ("unverifiable", "Text replacement unconfirmed", UNCONFIRMED_DOT_STYLE),
 ])
 def test_text_replacement_summary_reports_readback_without_contents(effect, label, style):
-    view = NativeToolResultView("computer", {"action": "set_value", "text": "PRIVATE INPUT"}, True,
+    view = NativeToolResultView("computer", {"action": "set_value", "text": "PRIVATE INPUT"}, "completed",
                                 {"effect": effect, "eventsSubmitted": 1, "requiresObservation": True}, 10, "one")
     display = render_computer_activity((computer_action(view),), finished=True, terminal_width=80)
     assert label in display.plain_text and "PRIVATE INPUT" not in display.plain_text

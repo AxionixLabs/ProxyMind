@@ -45,11 +45,16 @@ class NativeToolResultView:
 
     name: str
     arguments: dict[str, typing.Any]
-    ok: bool
+    status: ToolResultStatus
     data: typing.Any
     cost_ms: int | None
     call_id: str = ""
     text: str = ""
+
+    @property
+    def ok(self) -> bool:
+        """从工具终态派生成功标记，保留未获批准的事实。"""
+        return self.status == "completed"
 
 
 if __name__ == '__main__':

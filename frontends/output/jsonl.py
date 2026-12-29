@@ -102,7 +102,7 @@ def _terminal_payload(
 
 def _command(arguments: dict[str, typing.Any], data: dict[str, typing.Any]) -> str:
     """提取命令文本。"""
-    return str(data.get("command") or arguments.get("command") or arguments.get("cmd") or "")
+    return str(data.get("command") or arguments.get("command") or "")
 
 
 def _aggregated_output(data: dict[str, typing.Any]) -> str:
@@ -120,6 +120,8 @@ def _aggregated_output(data: dict[str, typing.Any]) -> str:
 def _tool_item_type(name: str) -> str:
     """根据工具名称选择结构化项目类型。"""
     normalized = str(name or "").strip().lower()
+    if normalized == "file_change":
+        return "file_change"
     if normalized in {"web_search", "search_query"} or normalized.startswith("web_"):
         return "web_search"
     if normalized.startswith("collab"):
@@ -445,7 +447,7 @@ class JsonPresentationSink(PresentationSink):
                 "command": _command(view.arguments, data),
                 "aggregated_output": _aggregated_output(data),
                 "exit_code": data.get("exit_code") if not view.ok else data.get("exit_code", 0),
-                "status": "completed" if view.ok else "failed",
+                "status": view.status,
             }
 
         self._item_completed(view.call_id, item)
@@ -518,7 +520,7 @@ class JsonPresentationSink(PresentationSink):
                 "type": _tool_item_type(view.name),
                 "name": view.name,
                 "text": view.text,
-                "status": "completed" if view.ok else "failed",
+                "status": view.status,
             })
             return None
 

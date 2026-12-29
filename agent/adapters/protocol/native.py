@@ -248,7 +248,7 @@ class NativeOutput:
         duration = None
         if isinstance(item, CommandExecutionThreadItem):
             name = "exec_command"
-            arguments = {"cmd": item.command, "workdir": str(item.cwd)}
+            arguments = {"command": item.command, "cwd": str(item.cwd)}
             duration = item.duration_ms
             text = item.aggregated_output or ""
             data = {"output": text, "exit_code": item.exit_code}
@@ -341,6 +341,7 @@ class NativeOutput:
         if isinstance(item, CommandExecutionThreadItem):
             view = build_native_tool_result_view(
                 name, arguments, ok=ok, data=data, cost_ms=duration, call_id=item.id, text=text,
+                declined=status == "declined",
             )
         else:
             view = build_generic_tool_result_view(

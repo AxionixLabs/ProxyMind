@@ -454,6 +454,18 @@ def test_history_transcript_merges_patch_lifecycle_into_one_cell() -> None:
     assert "Applying patch" not in display
 
 
+def test_declined_command_history_does_not_report_a_process_failure() -> None:
+    entry = TranscriptEntry("t", "tool.failed", "sid", "turn", "tool", {
+        "name": "exec_command", "status": "declined", "call_id": "c",
+        "arguments": {"command": "echo test"},
+        "result": {"ok": False, "text": "", "data": {"exit_code": None}, "attachments": []},
+    })
+    block, = history._render_replay_blocks((entry,), terminal_width=80)
+    for text in (fragments_text(block.display_block.fragments), fragments_text(block.transcript_block.fragments), block.raw_text):
+        assert "Command declined" in text and "echo test" in text
+        assert "Failed" not in text and "stderr empty" not in text
+
+
 def test_history_patch_failure_reads_current_result_envelope() -> None:
     entry = TranscriptEntry(
         timestamp="2026-08-02T00:00:00.000Z",

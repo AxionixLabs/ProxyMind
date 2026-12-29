@@ -634,6 +634,7 @@ def _tool_blocks(
             name,
             arguments,
             ok=result.ok,
+            declined=name == "exec_command" and payload.get("status") == "declined",
             data=result.data,
             cost_ms=_duration_ms(payload),
             call_id=call_id,

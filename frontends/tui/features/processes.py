@@ -176,7 +176,7 @@ def _append_exec_completion(
         name="exec_command",
         call_id=execution.call_id,
         arguments={"command": execution.command, "cwd": execution.cwd},
-        ok=execution.exit_code == 0,
+        status="completed" if execution.exit_code == 0 else "failed",
         cost_ms=execution.elapsed_ms,
         data={
             "command": execution.command,

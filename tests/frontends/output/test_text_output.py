@@ -280,7 +280,7 @@ async def test_text_write_stdin_only_emits_completed_result() -> None:
     await sink.emit(NativeToolResultView(
         name="write_stdin",
         arguments={"session_id": "session-1", "stdin": "\n"},
-        ok=True,
+        status="completed",
         data={"session_id": "session-1", "output": "ready"},
         cost_ms=3,
     ))

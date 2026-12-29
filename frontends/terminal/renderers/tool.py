@@ -194,6 +194,13 @@ def render_native_tool_result_view(
     syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
 ) -> tuple[StyledBlock, ...]:
     """把原生编码工具结果视图转换为中立展示块。"""
+    if view.status == "declined":
+        title = _display_title(
+            _declined_command(view), terminal_width=terminal_width, measure_width=measure_width,
+        )
+        return (StyledBlock(plain_text=title, spans=(
+            TextSpan(title, semantic_text_style(TerminalSemanticRole.ATTENTION)),
+        )),)
     spec = tool_display_spec(view.name)
     if spec.kind is ToolDisplayKind.COMPUTER:
         return (render_computer_activity((computer_action(view),), finished=True,
@@ -354,6 +361,8 @@ def render_generic_tool_result_transcript_view(view: GenericToolResultView) -> S
 
 def render_native_tool_result_transcript_view(view: NativeToolResultView) -> tuple[StyledBlock, ...]:
     """把原生编码工具结果转换为完整记录块。"""
+    if view.status == "declined":
+        return (StyledBlock(plain_text=_declined_command(view)),)
     spec = tool_display_spec(view.name)
     if spec.kind is ToolDisplayKind.COMPUTER:
         return (_transcript_block("Used computer" if view.ok else "Computer action failed",
@@ -418,6 +427,8 @@ def render_generic_tool_result_raw_text(view: GenericToolResultView) -> str:
 
 def render_native_tool_result_raw_text(view: NativeToolResultView) -> tuple[str, ...]:
     """把原生工具结果转换为无装饰文本块。"""
+    if view.status == "declined":
+        return (_declined_command(view),)
     spec = tool_display_spec(view.name)
     if spec.kind is ToolDisplayKind.COMPUTER:
         return ("\n".join(part for part in (_json_text(view.arguments), view.text, _json_text(view.data)) if part),)
@@ -553,6 +564,12 @@ def _command_result_transcript_block(
             *status_spans,
         ),
     )
+
+
+def _declined_command(view: NativeToolResultView) -> str:
+    """展示审批拒绝，避免为未启动的命令生成进程回执。"""
+    command = _command_text(view.arguments.get("command"))
+    return f"Command declined · {command}" if command else "Command declined"
 
 
 def _command_text(value: typing.Any) -> str:

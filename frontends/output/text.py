@@ -357,6 +357,9 @@ class TextPresentationSink(PresentationSink):
 
     def _native_result(self, view: NativeToolResultView) -> None:
         """输出原生 coding 工具结果。"""
+        if view.status == "declined":
+            self.state.process("Command declined.\n")
+            return
         data = _payload(view.data)
         if view.name == "apply_patch":
             label = "completed" if view.ok else "failed"
