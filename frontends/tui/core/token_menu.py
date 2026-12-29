@@ -120,6 +120,10 @@ class TokenMenuState(object):
         """记录已关闭的 skill token。"""
         self._dismissed_skill_token = token
 
+    def clear_skill_dismissal(self) -> None:
+        """新建技能搜索时解除上一份草稿的关闭状态。"""
+        self._dismissed_skill_token = None
+
 
 def _token_occurrences_before(text: str, token: str, before: int) -> int:
     """统计指定位置之前完整 token 的出现次数。"""

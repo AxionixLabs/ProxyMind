@@ -361,6 +361,7 @@ class TuiInputModel(object):
         self._selected_skill_tokens: tuple[_SelectedSkillToken, ...] = ()
         self._selected_skill_document: str = ""
         self._skill_search_mode_index: int = 0
+        self._skill_search_placeholder: bool = False
         self._mention_popup_active: bool = False
         self._history_search: _TuiHistorySearchSession | None = None
         self._kill_buffer = _TuiKillBuffer()
@@ -1245,7 +1246,12 @@ class TuiInputModel(object):
             binding_filter=completion_menu_open,
         )
         def _(event) -> None:
-            self.dismiss_completion_menu(event.app.current_buffer)
+            buffer = event.app.current_buffer
+            if self._skill_search_placeholder and buffer.text == "@":
+                buffer.cancel_completion()
+                buffer.document = Document("")
+            else:
+                self.dismiss_completion_menu(buffer)
             event.app.invalidate()
 
         turn_interrupt = ordinary_input & Condition(
@@ -2219,8 +2225,21 @@ class TuiInputModel(object):
             )
         )
 
+    def open_skill_search(self, buffer: Buffer) -> None:
+        """从技能菜单打开补全，取消时只撤回尚未编辑的占位符。"""
+        self.clear_selected_skill()
+        self._token_menu_state.clear_skill_dismissal()
+        buffer.document = Document("@")
+        self._skill_search_placeholder = True
+        self.refresh_completion_menu(buffer)
+        self.notify_input_layout()
+
     def reopen_completion_menu(self, buffer) -> None:
         """在输入内容变化后允许补全菜单重新显示。"""
+        if buffer.text != "@":
+            self._skill_search_placeholder = False
+        if not buffer.text:
+            self._token_menu_state.clear_skill_dismissal()
         history_dismissed = self._history_completion_dismissed
         self._history_completion_dismissed = False
         self._update_selected_skills(buffer.text)
@@ -2255,6 +2274,7 @@ class TuiInputModel(object):
 
     def clear_selected_skill(self) -> None:
         """在替换整份草稿时清除原有 skill 元素。"""
+        self._skill_search_placeholder = False
         self._selected_skill_tokens = ()
         self._selected_skill_document = ""
 

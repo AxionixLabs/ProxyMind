@@ -18,7 +18,6 @@ from agent.domain.mcp_elicitation import (
 )
 from frontends.tui.features.mcp_elicitation import present_elicitation
 
-from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.eventloop.utils import call_soon_threadsafe
 from prompt_toolkit.input.base import Input
 from prompt_toolkit.output.base import Output
@@ -1629,12 +1628,7 @@ class TuiRuntime(object):
 
     def open_skill_search(self) -> None:
         """在主输入框中放入 `@` 并打开原生 skill 补全。"""
-        self.replace_input_text("@")
-        self.screen.input.buffer.start_completion(
-            select_first=False,
-            complete_event=CompleteEvent(text_inserted=True),
-        )
-        self.input_model.notify_input_layout()
+        self.input_model.open_skill_search(self.screen.input.buffer)
         self.invalidate()
 
     def bind_submitted_turn(

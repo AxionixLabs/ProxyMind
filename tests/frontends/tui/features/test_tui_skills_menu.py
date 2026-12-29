@@ -94,6 +94,37 @@ async def test_skills_root_opens_list_in_main_input(
 
 
 @pytest.mark.anyio
+async def test_skill_list_escape_drops_only_the_generated_prefix(tmp_path: Path) -> None:
+    with create_pipe_input() as pipe:
+        runtime = TuiRuntime(input_obj=pipe, output_obj=DummyOutput())
+        runtime.input_model.set_skills((_skill(tmp_path, "browser"),))
+        await runtime.open()
+        try:
+            buffer = runtime.screen.input.buffer
+            for from_menu, query, expected in (
+                (False, "@", "@"),
+                (True, "", ""),
+                (True, "bro", "@bro"),
+                (True, "", ""),
+            ):
+                buffer.reset()
+                if from_menu:
+                    runtime.open_skill_search()
+                pipe.send_text(query + "\x1b")
+                async with asyncio.timeout(2):
+                    while buffer.text != expected or buffer.complete_state is not None:
+                        await asyncio.sleep(0.01)
+                assert runtime.input_model.completion_menu_completions(buffer.document) is None
+            pipe.send_text("/model\r")
+            async with asyncio.timeout(2):
+                while buffer.text != "/model ":
+                    await asyncio.sleep(0.01)
+            assert runtime.submissions.message_queue.empty()
+        finally:
+            await runtime.close()
+
+
+@pytest.mark.anyio
 async def test_manage_skills_toggles_persist_and_refresh_input_snapshot(
     tmp_path: Path,
 ) -> None:
