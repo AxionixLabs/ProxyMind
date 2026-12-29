@@ -22,7 +22,7 @@
 2. 激活虚拟环境，执行 `python -m pip install -r requirements.txt`。有完整的 `../Eidos/dist/manifest.json` 时优先核验并使用交付包。没有清单时，命令会编译当前平台的服务及辅助程序，调用上游 `host_bundle.py stage`，生成配套 Python wheel，再通过现有安装入口校验。清单不合格会中止。
 3. 默认在 Sky 中执行 `npm ci`、构建及宿主定向测试。已有可信平台产物时可将 `SKY_DIST` 设为包含 `manifest.json` 的绝对目录，跳过源码构建。两种方式都要经过协议和文件校验。
 4. 构建机使用已锁定的 ripgrep 15.2.0 官方压缩包。优先读取 `.cache/runtime-rg/`，缺失或失效时从官方 Release 下载。可设置绝对路径 `RG_ARCHIVE` 指定离线归档。两种方式均核对归档与二进制 SHA-256。版本、目标及摘要见 `tools/runtime_rg.py`。
-5. Zyra 分别制作 Sky 和 RG 的发行包，内嵌公钥、清单地址和最低序号。正式构建还会检查已发布的工具服务和桌面组件。客户端携带安装器和内核，其他四个组件按需安装。
+5. Zyra 分别制作内核、Sky 和 RG 的发行包，内嵌公钥、清单地址和最低序号。正式构建还会检查已发布的工具服务和桌面组件。客户端携带安装器、SDK 和许可声明，原生内核和其余组件按需安装。
 
 | 命令 | 行为 |
 | --- | --- |
@@ -31,7 +31,7 @@
 | `python build.py release --sky-only` | 只预演脚本运行库，加 `--publish` 后独立发布，无需构建客户端 |
 | `python build.py release --rg-only` | 只预演搜索工具，加 `--publish` 后独立发布 |
 | `python build.py release --preview-sidecars` | 将本机已构建的工具服务和桌面归档加入预演，禁止与发布选项组合 |
-| `python build.py release --publish` | 显式发布 Sky、RG 和当前平台 npm 包。双端同版本齐备后才发布启动器 |
+| `python build.py release --publish` | 显式发布内核、Sky、RG 和当前平台 npm 包。双端同版本齐备后才发布启动器 |
 | `python build.py release --publish --launcher-only` | 两端已发布但启动器未发布时单独重试，无需重编平台程序 |
 
 ### 打包产物
@@ -40,6 +40,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `kernel/` | 本批次完整的原生内核组、配套 SDK wheel、许可和清单，仅供制包和校验 |
 | `rg/bin/`、`rg/licenses/` | 单个搜索程序和分开的上游许可资料 |
 | `public/<组件>/<平台>/<版本>/<完整摘要>.zip` | 下载归档。平台为 `win32-x64` 或 `darwin-arm64` |
 | `public/<组件>/<平台>/stable.signed.json` | 对应签名清单 |
@@ -49,35 +50,15 @@
 系统安装包另存到 `artifacts/installers/`。原生组件的构建目录见[可选运行库发布](#可选运行库发布)。预演使用一次性密钥和回环地址，不读取生产凭据。在本次目录运行 `python -m http.server 48761 --bind 127.0.0.1 --directory public`，将 `ZYRA_INSTALL_ROOT` 指向全新临时目录，再用配套安装器验收。不要公开上传本次目录或分发预演客户端。
 
 **首次正式发布**前先确认发行许可、签名和公证，按下文配置专用公开下载桶。先准备两端的工具服务和桌面组件，再逐端执行客户端发布。每个平台需使用未发布的客户端版本，完成预演并登录 npm。
-发布入口复核公开地址，使用随包安装器实际安装并核验 Sky 和 RG，再上传 npm 包并比对完整性。启动器仅在两端同版本可下载后发布。已完成的单平台发布不会自动撤回。
+发布入口复核公开地址，使用随包安装器实际安装并核验内核、Sky 和 RG，再上传 npm 包并比对完整性。启动器仅在两端同版本可下载后发布。已完成的单平台发布不会自动撤回。
 
 ## 安装执行内核
 
-激活客户端虚拟环境并安装 `requirements.txt`。将可信的 Eidos 宿主交付包解压到客户端仓库旁的
-`Eidos/dist/`，确保 `../Eidos/dist/manifest.json` 直接可读。仅拉取源码或编译单个服务程序无法生成完整交付包。
-在客户端仓库根目录运行以下命令即可安装内核并打包。
+常规发行使用 `python build.py release`。独立构建时，将 `ZYRA_BIN` 指向可信安装器的绝对路径，将 `EIDOS_BUILD_DIST` 指向同批次宿主交付目录（默认为 `../Eidos/dist`），再执行 `python build.py`。构建按清单校验平台原生组、SDK wheel 和许可，核对安装器内嵌的版本与原生组完整摘要，并通过 pip 的 `direct_url.json` 确认实际安装的 wheel。内核有变化时须提供新的 SDK 配套版本，不能用同一发行版本覆盖不同内容。
 
-```shell
-python build.py
-```
+也可用 `python build.py kernel /path/to/dist --sha256 <manifest-sha256>` 从已知清单摘要安装开发 SDK。该命令仅缓存清单和许可，未显式指定交付目录且同级清单缺失时可离线复用。`schematic/kernel` 随包仅保留 `kernel.LICENSE` 和 `kernel.NOTICE`。不要向源码仓库提交内核二进制。
 
-构建以同级目录中的交付包为准，不联网下载或比较远端版本。首次构建、清单变化或本机安装校验失败时，
-脚本自动安装当前平台的内核和配套 Python SDK。即使版本号相同，更新清单也会触发安装。
-清单未变且校验通过时跳过安装。未找到清单时可离线复用校验通过的本机安装。清单存在但无效、缺文件或摘要不符时停止构建。
-
-自动安装信任本机同级目录，请确保只有可信用户可写。脚本检查协议版本 1、版本和提交号格式，
-并按清单核对当前平台程序、wheel、LICENSE 和 NOTICE 的大小及 SHA-256。完整 Git 提交号用于追溯来源。
-如需独立校验清单来源，将交付包放在自动发现目录以外，使用从可信构建记录取得的摘要手动安装。
-
-```shell
-python build.py kernel /path/to/dist --sha256 <manifest-sha256>
-python build.py
-```
-
-原生程序、声明文件和清单保存在 `schematic/kernel/macos/` 或 `schematic/kernel/windows/`，
-搜索命令由 Zyra 独立安装。不要向客户端仓库提交原生二进制。
-编译前会核对协议、文件摘要和 SDK 版本，并检查 pip 写入的 `direct_url.json` 中的 wheel 摘要是否与清单一致。
-对话和沙箱启动时都会检查内核与 SDK 的版本是否一致。
+首次使用本机执行能力时，宿主调用 `zyra verify kernel --client mind --expected-version <SDK版本>`，缺失时再通过 `ensure` 校验签名、下载和探测动态工具。服务启动时还要匹配 SDK 版本。旧 SDK 只使用仍获授权的对应版本。匹配失败会停止启动。
 
 开发时也可以在同一份源码树中构建 `npm run build:server`，在客户端虚拟环境执行
 `python -m pip install /path/to/Eidos/sdk/python`，将 `EIDOS_SERVER_BIN` 设为所生成程序的绝对路径。
@@ -166,7 +147,7 @@ macOS 桌面包默认使用 ad-hoc 签名，分发公证包请在构建时提供
   `https://auth.tools.local/issuer` 和 `tool-service-mcp` 校验签发者和受众。两端需要配套升级。
 - 客户端和 npm 平台包均不捆绑工具服务。先发布独立服务归档和对应平台清单，再验证
   `mind upgrade helix`。工具服务从 0.2.0 起由宿主启动时传入本地认证凭据。新版本需配套宿主。
-  安装根下的 `runtimes/<组件>/<平台>/<完整摘要>/` 分别存放工具服务、桌面组件与脚本运行库。搜索工具单独放在 `bin/<摘要前16位>/`，安装器记录在 `.installer/`。更新不会覆盖正在使用的旧目录。
+  安装根下的 `runtimes/<组件>/<平台>/<完整摘要>/` 存放工具服务与桌面组件，`runtimes/cua_node/<摘要前16位>/bin/` 存放 Node 和 `node_modules`。搜索工具和原生内核分别放在各自的 `bin/<摘要前16位>/`，安装器记录在 `.installer/`。更新不会覆盖正在使用的旧目录。
 - Windows 默认安装到 `AgentClient`，运行时位于 `ClientRuntime` 子目录。npm 从 `artifacts/client/`
   同步，包内运行目录为 Windows 的 `applications/ClientRuntime/` 和 macOS 的 `applications/Client.app/`。
   安装器和官网的署名取自 `metadata.const.AUTHOR`。
