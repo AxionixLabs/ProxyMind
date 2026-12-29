@@ -6,9 +6,7 @@ on:
       - main
     paths:
       - README.md
-      - ARCHITECTURE_SYSTEM.md
       - ARCHITECTURE.md
-      - ARCHITECTURE_SCORECARD.md
       - AGENTS.md
       - LICENSE.md
       - docs/**
@@ -24,9 +22,7 @@ on:
       - main
     paths:
       - README.md
-      - ARCHITECTURE_SYSTEM.md
       - ARCHITECTURE.md
-      - ARCHITECTURE_SCORECARD.md
       - AGENTS.md
       - LICENSE.md
       - docs/**
@@ -120,7 +116,7 @@ jobs:
           mkdir -p $DOCS_TARGET_DIR
           mkdir -p $SITE_TARGET_DIR
           mkdir -p $DOCS_TARGET_DIR/metadata
-          cp README.md ARCHITECTURE_SYSTEM.md ARCHITECTURE.md ARCHITECTURE_SCORECARD.md AGENTS.md LICENSE.md $DOCS_TARGET_DIR/
+          cp README.md ARCHITECTURE.md AGENTS.md LICENSE.md "$DOCS_TARGET_DIR/"
           cp metadata/const.py $DOCS_TARGET_DIR/metadata/
           rsync -a --delete docs/ $DOCS_TARGET_DIR/docs/
           rsync -a --delete \
