@@ -120,30 +120,62 @@ def install(source: Download, cache: Path, root: Path) -> None:
 
 
 def check_tools(root: Path, system: str) -> None:
-    """启动四个程序检查架构、执行权限及动态库是否可用。"""
+    """只启动本次从校验过的归档解出的程序，检查架构、权限和动态库。"""
     suffix = ".exe" if system == "win32" else ""
     for name in ("platform-tools/adb", "k6/k6", "ffmpeg/bin/ffmpeg", "ffmpeg/bin/ffprobe"):
         binary = root / (name + suffix)
+        if not binary.is_file():
+            continue
         if system == "darwin":
             binary.chmod(0o755)
         flag = "-version" if name.startswith("ffmpeg/") else "version"
         subprocess.run([str(binary), flag], check=True, timeout=30)
 
 
+def missing_files(target: Path, sources: tuple[Download, ...]) -> list[str]:
+    """按平台清单查找缺失或空的文件，拒绝通过链接写到工具目录之外。"""
+    if target.resolve() != target or (target.exists() and not target.is_dir()):
+        raise ValueError(f"Invalid tools directory: {target}")
+    missing = []
+    for source in sources:
+        for _, relative in source.files:
+            path = target / relative
+            if path.resolve() != path or (path.exists() and not path.is_file()):
+                raise ValueError(f"Invalid tool path: {path}")
+            if not path.is_file() or not path.stat().st_size:
+                missing.append(relative)
+    return missing
+
+
 def prepare(system: str, root: Path, cache: Path) -> None:
-    """在同卷临时目录验收全部依赖，成功后一次移入目标目录。"""
+    """仅获取缺件所在的归档，在暂存区验收后补齐本机工具。"""
     sources = downloads(system)
+    root = root.parent.resolve() / root.name
     target = root / ("macos" if system == "darwin" else "windows")
-    if target.exists() or target.is_symlink():
-        raise FileExistsError(f"Refusing to replace existing tools: {target}")
+    missing = missing_files(target, sources)
+    if not missing:
+        return
+    print(f"Preparing native tools in {target}: {', '.join(missing)}", flush=True)
     root.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as scratch:
         staging = Path(scratch) / "tools"
         for source in sources:
-            install(source, cache, staging)
+            if any(relative in missing for _, relative in source.files):
+                install(source, cache, staging)
+        for relative in missing:
+            if not (staging / relative).stat().st_size:
+                raise ValueError(f"Empty tool file: {relative}")
         check_tools(staging, system)
-        staging.rename(target)
+        if missing_files(target, sources) != missing:
+            raise RuntimeError(f"Tool directory changed during preparation: {target}")
+        if not target.exists():
+            staging.rename(target)
+            return
+        for relative in missing:
+            destination = target / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            (staging / relative).replace(destination)
 
 
 def main() -> None:

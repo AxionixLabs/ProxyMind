@@ -1,12 +1,19 @@
 # 本地工具服务构建
 
-在仓库根目录安装服务依赖和 Nuitka 后，运行对应平台的构建入口。脚本优先使用仓库的虚拟环境。
+在 Windows x64 或 macOS ARM64 上激活虚拟环境，在仓库根目录执行以下命令。
 
-在缺少本机工具目录的新工作区，先执行 `python -m sidecars.helix.dependencies`。
-它为 Windows x64 或 macOS ARM64 下载 Android Platform Tools、k6 和 FFmpeg 工具，
-以 SHA-256 校验原始文件并启动 ADB、k6、FFmpeg 和 FFprobe。全部成功后才写入
-`sidecars/helix/requires/windows/` 或 `sidecars/helix/requires/macos/`，遇到已有目录会停止。
-下载缓存位于 `.cache/runtime-tools/`，命中缓存仍会校验。GitHub Actions 会自动完成此步骤。
+```shell
+python -m pip install -r requirements.txt
+python build.py helix
+```
+
+编译前自动检查 `sidecars/helix/requires/windows/` 或 `sidecars/helix/requires/macos/`。
+首次构建会准备 ADB、k6、FFmpeg、FFprobe 及配套文件。后续构建只补齐缺失或空的文件，保留已有非空文件。
+缺件优先从 `.cache/runtime-tools/` 获取，缓存缺失或校验失败时再联网下载。
+缓存和新下载的归档均需通过 SHA-256 校验。脚本在临时目录启动本次解出的工具，检查通过后再写入目标目录。
+准备失败时停止编译。也可以单独运行 `python -m sidecars.helix.dependencies` 提前准备工具。
+
+平台快捷脚本优先使用仓库的虚拟环境。
 
 | 平台 | 命令 | 产物 |
 | --- | --- | --- |

@@ -256,6 +256,10 @@ def build(target: Target, identity: str, notary_profile: str | None, *, replace_
                            "-p:RestoreLockedMode=true", f"-p:Version={target.version}", "-o", str(runtime)]
                 subprocess.run(command, cwd=ROOT / "sidecars/cua_windows", env=environment, check=True)
             else:
+                subprocess.run(
+                    [sys.executable, "-m", "sidecars.helix.dependencies"],
+                    cwd=ROOT, env=environment, check=True,
+                )
                 subprocess.run(build_command(target.station, runtime), cwd=ROOT, env=environment, check=True)
                 staging = runtime / f"{target.name}.dist"
                 if target.station == "darwin" and staging.is_dir() and not any(staging.iterdir()):

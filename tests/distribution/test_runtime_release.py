@@ -60,6 +60,10 @@ def test_local_rebuild_replaces_only_validated_output(tool):
     old_archive = target.folder / previous.filename
 
     def compile_service(command, **kwargs):
+        assert kwargs["cwd"] == release.ROOT and kwargs["check"]
+        assert not any(key.startswith("RUNTIME_R2_") for key in kwargs["env"])
+        if command == [sys.executable, "-m", "sidecars.helix.dependencies"]:
+            return
         assert command[-1] == "sidecars/helix/service.py"
         output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output-dir="))
         root = Path(output) / "helix.dist"
@@ -67,12 +71,26 @@ def test_local_rebuild_replaces_only_validated_output(tool):
         (root / "helix.exe").write_bytes(b"new executable")
         assert old_archive.is_file()
 
-    with patch.object(release.subprocess, "run", side_effect=compile_service):
+    with patch.object(release.subprocess, "run", side_effect=compile_service) as run:
         current = release.build(target, "-", None)
+    assert run.call_count == 2
+    assert run.call_args_list[0].args[0] == [sys.executable, "-m", "sidecars.helix.dependencies"]
     assert current.hash != previous.hash
     assert not old_archive.exists()
     assert release.validate(target, target.folder) == current
     assert list(target.folder.parent.iterdir()) == [target.folder]
+
+
+def test_failed_tool_preparation_stops_before_compiling(tool):
+    target, previous = tool
+    with (
+        patch.object(release.subprocess, "run", side_effect=OSError("download failed")) as run,
+        pytest.raises(OSError, match="download failed"),
+    ):
+        release.build(target, "-", None)
+    run.assert_called_once()
+    assert run.call_args.args[0] == [sys.executable, "-m", "sidecars.helix.dependencies"]
+    assert release.validate(target, target.folder) == previous
 
 
 def test_failed_rebuild_keeps_previous_release(tool):

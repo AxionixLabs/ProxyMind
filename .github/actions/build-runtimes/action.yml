@@ -17,9 +17,6 @@ runs:
     - name: Test packaging and publication without credentials
       shell: bash
       run: python -m pytest -q tests/distribution/test_runtime*.py sidecars/helix/tests
-    - name: Prepare and execute pinned native tools
-      shell: bash
-      run: python -m sidecars.helix.dependencies
-    - name: Build and verify both runtime archives
+    - name: Prepare native tools, build and verify both runtime archives
       shell: bash
       run: python build.py runtimes
