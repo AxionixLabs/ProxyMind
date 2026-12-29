@@ -594,11 +594,11 @@ def create_cli_parser() -> CliArgumentParser:
     mcp_login_parser.add_argument("name", metavar="NAME", help="Original configured MCP server name")
     mcp_login_parser.add_argument("--scopes", metavar="SCOPES", help="Comma-separated scopes; an empty string explicitly requests no scopes")
     mcp_login_parser.add_argument("--timeout-sec", type=float, metavar="SECONDS", help="Total login timeout (default: config or 300 seconds)")
-    mcp_login_parser.add_argument("--manual", action="store_true", help="Manual callbacks are unavailable with this kernel")
+    mcp_login_parser.add_argument("--manual", action="store_true", help="Open the authorization URL yourself and paste the redirect URL in a hidden prompt")
     mcp_login_parser.add_argument("-h", "--help", action="help", help="Print help")
     mcp_logout_parser = mcp_subparsers.add_parser(
-        "logout", prog=f"{const.APP_NAME} mcp logout", help="MCP logout is unavailable with this kernel",
-        description="Revoke authorization at the provider. The kernel has no MCP logout command.",
+        "logout", prog=f"{const.APP_NAME} mcp logout", help="Clear local MCP OAuth credentials",
+        description="Clear stored OAuth credentials for this MCP server. Provider grants remain unchanged.",
         help_title=f"{const.APP_DESC} MCP Logout", usage="%(prog)s [OPTIONS] <NAME>", add_help=False,
     )
     mcp_logout_parser.add_argument("name", metavar="NAME", help="Original configured MCP server name")

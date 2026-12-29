@@ -4,7 +4,7 @@ import json
 import pytest
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from frontends.cli import mcp_registry
 from frontends.cli.commands import (
@@ -16,6 +16,24 @@ from frontends.cli.commands import (
 from frontends.cli.entry import run
 from frontends.cli.parser import parse_cli_command
 from infrastructure.config.store import ConfigStore
+
+
+@pytest.mark.anyio
+async def test_manual_login_and_logout_route_to_selected_registration(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text('[mcp_servers.docs]\nurl = "https://example.test/mcp"\n', encoding="utf-8")
+    service = AsyncMock()
+    service.logout.side_effect = [True, False]
+    output = StringIO()
+    with patch.object(mcp_registry, "application_config_path", return_value=config):
+        for args in (["login", "docs", "--manual"], ["logout", "docs"], ["logout", "docs"]):
+            assert await mcp_registry.run_mcp_registry_command(
+                parse_cli_command(["mcp", *args]), output_stream=output, oauth_factory=lambda _: service,
+            ) == 0
+    assert service.login.await_args.kwargs == {"manual": True}
+    assert service.login.await_args.args[0].target == service.logout.await_args.args[0]
+    assert "Removed local OAuth credentials" in output.getvalue()
+    assert "No local OAuth credentials found" in output.getvalue()
 
 
 def test_mcp_add_parses_runtime_policy_fields() -> None:
