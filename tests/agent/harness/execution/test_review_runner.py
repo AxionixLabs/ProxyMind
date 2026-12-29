@@ -130,4 +130,3 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
         controller.execution
     )
     assert run_review_turn.await_args.kwargs["lifecycle"] is lifecycle
-    assert "approval_ledger" not in run_review_turn.await_args.kwargs

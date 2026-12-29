@@ -340,7 +340,6 @@ def test_session_approval_cache_separates_full_execution_identity(tmp_path) -> N
         "tty": True,
         "additional_permissions": {"network": ["example.com"]},
         "policy_fingerprint": "policy-a",
-        "patch_scope": ("src/app.py",),
     }
 
     manager.add_approval_for_session(
@@ -363,7 +362,6 @@ def test_session_approval_cache_separates_full_execution_identity(tmp_path) -> N
         ("tty", False),
         ("additional_permissions", {"network": ["other.example"]}),
         ("policy_fingerprint", "policy-b"),
-        ("patch_scope", ("src/other.py",)),
     ):
         changed = dict(identity)
         changed[field_name] = changed_value
@@ -374,48 +372,6 @@ def test_session_approval_cache_separates_full_execution_identity(tmp_path) -> N
             sandbox_permissions="require_escalated",
             **changed,
         ).state == "needs_approval"
-
-
-def test_patch_session_approval_is_cached_per_file(tmp_path) -> None:
-    manager = ExecPolicyManager(workspace_root=tmp_path, rules_paths=())
-
-    manager.add_patch_approval_for_session(
-        ("src/app.py", "src/lib.py"),
-        cwd=tmp_path,
-        environment_id="env-a",
-    )
-
-    assert manager.patch_scope_approved_for_session(
-        ("src/app.py",),
-        cwd=tmp_path,
-        environment_id="env-a",
-    ) is True
-    assert manager.patch_scope_approved_for_session(
-        ("src/lib.py", "src/app.py"),
-        cwd=tmp_path,
-        environment_id="env-a",
-    ) is True
-    assert manager.patch_scope_approved_for_session(
-        ("src/other.py",),
-        cwd=tmp_path,
-        environment_id="env-a",
-    ) is False
-    assert manager.patch_scope_approved_for_session(
-        ("src/app.py",),
-        cwd=tmp_path,
-        environment_id="env-b",
-    ) is False
-
-
-def test_empty_patch_scope_does_not_match_or_create_session_approval(tmp_path) -> None:
-    manager = ExecPolicyManager(workspace_root=tmp_path, rules_paths=())
-
-    manager.add_patch_approval_for_session((), cwd=tmp_path)
-
-    assert manager.patch_scope_approved_for_session((), cwd=tmp_path) is False
-    assert manager.patch_scope_approved_for_session(
-        ("src/app.py",), cwd=tmp_path
-    ) is False
 
 
 def test_sandbox_permission_helpers_validate_and_select_host_mode() -> None:

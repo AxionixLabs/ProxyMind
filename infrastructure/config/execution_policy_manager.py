@@ -49,14 +49,6 @@ class ExecApprovalCacheKey:
     sandbox_permissions: SandboxPermission
     additional_permissions: str
     policy_fingerprint: str
-    patch_scope: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class ApplyPatchApprovalCacheKey:
-    """保存补丁会话批准对应的环境和单个文件。"""
-    environment_id: str
-    path: str
 
 
 def _stable_json(value: object) -> str:
@@ -78,19 +70,6 @@ def _normalize_bool(value: object) -> bool:
     if isinstance(value, str):
         return value.strip().casefold() in {"1", "true", "yes", "on"}
     return bool(value)
-
-
-def _normalize_patch_scope(value: object) -> tuple[str, ...]:
-    """规范化补丁审批涉及的文件范围。"""
-    if value is None:
-        return ()
-    if isinstance(value, (str, Path)):
-        values = (str(value),)
-    elif isinstance(value, Iterable):
-        values = tuple(str(item) for item in value)
-    else:
-        values = (str(value),)
-    return tuple(sorted({item.strip() for item in values if item.strip()}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +123,6 @@ class ExecPolicyManager:
         ).expanduser().resolve()
 
         self._session_approvals: set[ExecApprovalCacheKey] = set()
-        self._session_patch_approvals: set[ApplyPatchApprovalCacheKey] = set()
 
         self._write_lock = threading.RLock()
 
@@ -190,7 +168,6 @@ class ExecPolicyManager:
         tty: object = False,
         additional_permissions: object = None,
         policy_fingerprint: object = None,
-        patch_scope: object = None,
     ) -> Evaluation:
         """评估命令并返回策略决定。"""
         permission = normalize_sandbox_permission(sandbox_permissions)
@@ -226,7 +203,6 @@ class ExecPolicyManager:
             tty=tty,
             additional_permissions=additional_permissions,
             policy_fingerprint=policy_fingerprint,
-            patch_scope=patch_scope,
         )
         with self._write_lock:
             session_approved = session_key in self._session_approvals
@@ -248,7 +224,6 @@ class ExecPolicyManager:
         tty: object = False,
         additional_permissions: object = None,
         policy_fingerprint: object = None,
-        patch_scope: object = None,
     ) -> ExecutionPolicyRequirement:
         """按三态模型生成本地执行要求。"""
         permission = normalize_sandbox_permission(sandbox_permissions)
@@ -264,7 +239,6 @@ class ExecPolicyManager:
             tty=tty,
             additional_permissions=additional_permissions,
             policy_fingerprint=policy_fingerprint,
-            patch_scope=patch_scope,
         )
         if evaluation.decision == Decision.Forbidden:
             if (
@@ -308,7 +282,6 @@ class ExecPolicyManager:
             tty=tty,
             additional_permissions=additional_permissions,
             policy_fingerprint=policy_fingerprint,
-            patch_scope=patch_scope,
         )
         with self._write_lock:
             session_approved = session_key in self._session_approvals
@@ -351,7 +324,6 @@ class ExecPolicyManager:
         tty: object = False,
         additional_permissions: object = None,
         policy_fingerprint: object = None,
-        patch_scope: object = None,
     ) -> None:
         """在当前应用会话内精确批准一次命令形态。"""
         key = self._session_key(
@@ -363,48 +335,11 @@ class ExecPolicyManager:
             tty=tty,
             additional_permissions=additional_permissions,
             policy_fingerprint=policy_fingerprint,
-            patch_scope=patch_scope,
         )
         if not key.command:
             raise ValueError("session approval command is required")
         with self._write_lock:
             self._session_approvals.add(key)
-
-    def patch_scope_approved_for_session(
-        self,
-        patch_scope: object,
-        *,
-        cwd: str | Path | None = None,
-        environment_id: object = "",
-    ) -> bool:
-        """判断补丁涉及的全部文件是否已获本会话批准。"""
-        keys = self._patch_approval_keys(
-            patch_scope,
-            cwd=cwd,
-            environment_id=environment_id,
-        )
-        if not keys:
-            return False
-        with self._write_lock:
-            return all(key in self._session_patch_approvals for key in keys)
-
-    def add_patch_approval_for_session(
-        self,
-        patch_scope: object,
-        *,
-        cwd: str | Path | None = None,
-        environment_id: object = "",
-    ) -> None:
-        """将补丁中的每个文件加入本会话批准集合。"""
-        keys = self._patch_approval_keys(
-            patch_scope,
-            cwd=cwd,
-            environment_id=environment_id,
-        )
-        if not keys:
-            return None
-        with self._write_lock:
-            self._session_patch_approvals.update(keys)
 
     def execpolicy_command_prefix(
         self,
@@ -688,7 +623,6 @@ class ExecPolicyManager:
         tty: object = False,
         additional_permissions: object = None,
         policy_fingerprint: object = None,
-        patch_scope: object = None,
     ) -> ExecApprovalCacheKey:
         """生成会话级精确批准使用的稳定键。"""
         raw_cwd = Path(cwd or self.workspace_root).expanduser()
@@ -710,44 +644,7 @@ class ExecPolicyManager:
                 if policy_fingerprint is not None and str(policy_fingerprint).strip()
                 else self.policy_fingerprint
             ),
-            patch_scope=_normalize_patch_scope(patch_scope),
         )
-
-    def _patch_approval_keys(
-        self,
-        patch_scope: object,
-        *,
-        cwd: str | Path | None,
-        environment_id: object,
-    ) -> tuple[ApplyPatchApprovalCacheKey, ...]:
-        """生成按文件拆分的补丁会话批准键。"""
-        base = Path(cwd or self.workspace_root).expanduser()
-        if not base.is_absolute():
-            base = self.workspace_root / base
-        try:
-            base = base.resolve()
-        except (OSError, RuntimeError, ValueError):
-            base = Path(os.path.normpath(str(base)))
-
-        raw_values = _normalize_patch_scope(patch_scope)
-        keys: set[ApplyPatchApprovalCacheKey] = set()
-        normalized_environment = str(environment_id or "").strip()
-        if not normalized_environment:
-            normalized_environment = os.path.normcase(str(self.workspace_root))
-        for raw_path in raw_values:
-            path = Path(raw_path).expanduser()
-            if not path.is_absolute():
-                path = base / path
-            try:
-                normalized_path = os.path.normcase(str(path.resolve()))
-            except (OSError, RuntimeError, ValueError):
-                normalized_path = os.path.normcase(os.path.normpath(str(path)))
-            if normalized_path:
-                keys.add(ApplyPatchApprovalCacheKey(
-                    environment_id=normalized_environment,
-                    path=normalized_path,
-                ))
-        return tuple(sorted(keys, key=lambda key: (key.environment_id, key.path)))
 
     def _has_allow_prefix(self, prefix: tuple[str, ...]) -> bool:
         """判断当前策略是否已包含相同的简单允许前缀。"""

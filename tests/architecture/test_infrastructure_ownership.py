@@ -921,24 +921,8 @@ def test_workspace_coding_has_infrastructure_ownership() -> None:
         "\n".join(legacy_imports)
     )
 
-    domain_violations = _forbidden_imports(
-        "agent/domain/patches",
-        {
-            "backend",
-            "engine",
-            "frontends",
-            "infrastructure",
-            "metadata",
-            LEGACY_APP,
-            LEGACY_CORE,
-            "observability",
-            "protocol",
-            "server",
-        },
-    )
-    assert not domain_violations, "patch domain crosses boundaries:\n" + (
-        "\n".join(domain_violations)
-    )
+    for package in ("agent/domain/patches", "infrastructure/workspace/patches"):
+        assert not any((PROJECT_ROOT / package).rglob("*.py"))
 
     infrastructure_violations = _forbidden_imports(
         "infrastructure/workspace",

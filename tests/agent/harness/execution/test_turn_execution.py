@@ -20,7 +20,6 @@ from agent.application.turns.context import (
     TurnContext
 )
 from agent.application.turns.execution import TurnExecution
-from agent.stores.approvals.ledger import ApprovalCallLedger
 from agent.harness.sessions.conversation import ConversationTurn
 from agent.harness.execution import root_runner as root_turns
 from agent.application.turns.transcript import build_turn_input_payload
@@ -73,7 +72,7 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
         approval_coordinator=object(),
         workspace_runtime=SimpleNamespace(
             execution_policy=object(),
-            coding=SimpleNamespace(preview_patch=Mock()),
+            coding=SimpleNamespace(),
         ),
         execution=object(),
         turn_foreground_lifecycle=object(),
@@ -93,7 +92,6 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     assert kernel.effect_journal is controller.runtime_services.create_effect_journal
     controller.runtime_services.create_effect_journal.assert_not_called()
     assert "protocol_client" not in run_root_turn.await_args.kwargs
-    assert "approval_ledger" not in run_root_turn.await_args.kwargs
 
 
 def _child_execution() -> TurnExecution:
@@ -510,7 +508,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
         permissions=permissions,
         history_workspace="D:/workspace",
         workspace_root="D:/workspace",
-        permission_grants=None,
         output_record_path="D:/logs/output.log",
         transcript_path_for_session=(
             lambda _sid: "D:/sessions/session.jsonl"
@@ -530,8 +527,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
         )),
         with_mcp_session=with_mcp_session,
         frontend=SimpleNamespace(runtime=runtime, application=Mock()),
-        approval_call_ledger=ApprovalCallLedger(),
-        approval_ledger=ApprovalCallLedger(),
         tool_profile_for_turn=Mock(return_value=None),
     )
 

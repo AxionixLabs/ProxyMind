@@ -11,9 +11,7 @@ from agent.domain.policies import PermissionSettings
 from agent.protocol.context_usage import ContextUsageRecord
 from protocol.schema.stream_events import StreamEvent
 from protocol.schema.turn_inputs import TurnInput
-from .approvals import ApprovalLedger
 from .mcp_session import McpSessionPort
-from .permissions import PermissionGrantReader
 
 if typing.TYPE_CHECKING:
     from agent.application.turns.execution import TurnExecution
@@ -149,11 +147,6 @@ class RootTurnSessionPort(typing.Protocol):
         ...
 
     @property
-    def permission_grants(self) -> PermissionGrantReader | None:
-        """返回当前会话的权限授予读取端口。"""
-        ...
-
-    @property
     def output_record_path(self) -> str:
         """返回根轮次输出记录路径。"""
         ...
@@ -161,11 +154,6 @@ class RootTurnSessionPort(typing.Protocol):
     @property
     def permissions(self) -> PermissionSettings:
         """返回当前根会话的默认权限设置。"""
-        ...
-
-    @property
-    def approval_ledger(self) -> ApprovalLedger | None:
-        """返回根轮次使用的审批调用账本。"""
         ...
 
     def snapshot(self) -> dict[str, str]:

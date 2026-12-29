@@ -33,7 +33,10 @@ from agent.application.tools.context import (
     NESTED_TOOL_DISPATCH_META_KEY,
     ToolHandlerContext,
 )
-from agent.application.tools.authorization import ToolTurnInterrupted
+from agent.application.tools.authorization import (
+    ExecutionAuthorizationError,
+    ToolTurnInterrupted,
+)
 from infrastructure.mcp.local_tool_registry import ToolRegistry
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.mcp.composite_session import CompositeToolSession
@@ -1274,6 +1277,37 @@ async def test_js_repl_nested_shell_uses_local_approval(tmp_path: Path) -> None:
     assert coordinator.requests[0]["tool"] == "shell_command"
     assert coordinator.requests[0]["command"] == "rm -rf nested"
     coding.shell_command.assert_awaited_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("preset", ["auto", "full-access"])
+async def test_nested_permission_requests_cannot_reuse_kernel_grants(tmp_path: Path, preset: str) -> None:
+    turn = TurnContext.create(
+        agent=AgentContext.root("sid_local"), cid="cid_local", sid="sid_local", source="test",
+        pref_config={}, cwd=str(tmp_path), permissions=preset_permissions(preset), turn_id="turn_local",
+    )
+    runtime = ToolHandlerContext(session=SimpleNamespace(), turn_context=turn, pref_config={})
+    policy = ExecPolicyManager(workspace_root=tmp_path, rules_paths=())
+    coordinator = AsyncMock()
+    coordinator.request_outcome.return_value = SimpleNamespace(decision="acceptForSession")
+    with pytest.raises(ExecutionAuthorizationError) as failure:
+        await _authorize_nested_tool(
+            runtime, tool="shell_command", call_id="nested", execution_policy=policy,
+            approval_coordinator=coordinator,
+            arguments={
+                "command": "echo hello", "sandbox_permissions": "with_additional_permissions",
+                "additional_permissions": {"file_system": {"read": ["relative"]}},
+            },
+        )
+    if preset == "full-access":
+        assert failure.value.reason == "additional_permissions_approval_required"
+        coordinator.request_outcome.assert_not_awaited()
+    else:
+        assert failure.value.reason == "nested_tool_approval_denied"
+        request = coordinator.request_outcome.await_args.args[0]
+        assert request["sid"] == turn.sid and request["turn_id"] == turn.turn_id
+        assert request["available_decisions"] == ["accept", "decline", "cancel"]
+        assert request["additional_permissions"] == {"file_system": {"read": [str(tmp_path / "relative")]}}
 
 
 @pytest.mark.anyio

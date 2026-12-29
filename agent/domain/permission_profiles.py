@@ -1,24 +1,15 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import copy
-import hashlib
-import json
 import os
 import typing
 from pathlib import Path
 
 __all__ = (
-    "PermissionGrantScope",
     "PermissionProfile",
     "PermissionValue",
-    "copy_permission_profile",
-    "intersect_permission_profiles",
-    "merge_permission_profiles",
     "normalize_permission_profile",
     "normalize_working_directory",
-    "permission_profile_covers",
-    "permission_profile_key",
 )
 
 
@@ -29,14 +20,6 @@ PermissionValue: typing.TypeAlias = (
     | dict[str, "PermissionValue"]
 )
 PermissionProfile: typing.TypeAlias = dict[str, PermissionValue]
-PermissionGrantScope: typing.TypeAlias = typing.Literal["turn", "session"]
-
-
-def copy_permission_profile(value: object) -> PermissionProfile:
-    """复制权限对象；非对象值按空权限处理。"""
-    if not isinstance(value, dict):
-        return {}
-    return _copy_object(value, field_name="permissions")
 
 
 def normalize_permission_profile(
@@ -171,66 +154,6 @@ def normalize_working_directory(
         return raw
 
 
-def intersect_permission_profiles(
-    requested: object,
-    granted: object,
-) -> PermissionProfile:
-    """返回授权资料与原始申请的结构化交集。"""
-    intersection = _intersect_value(
-        copy_permission_profile(requested),
-        copy_permission_profile(granted),
-    )
-    return intersection if isinstance(intersection, dict) else {}
-
-
-def merge_permission_profiles(
-    *profiles: PermissionProfile,
-) -> PermissionProfile:
-    """合并权限对象，并对列表中的 JSON 值去重。"""
-    result: PermissionProfile = {}
-    for profile in profiles:
-        for key, value in profile.items():
-            if key not in result:
-                result[key] = copy.deepcopy(value)
-                continue
-            current = result[key]
-            if isinstance(current, dict) and isinstance(value, dict):
-                result[key] = merge_permission_profiles(current, value)
-            elif isinstance(current, list) and isinstance(value, list):
-                current.extend(
-                    copy.deepcopy(item)
-                    for item in value
-                    if item not in current
-                )
-    return result
-
-
-def permission_profile_covers(container: object, candidate: object) -> bool:
-    """判断一个权限对象是否完整覆盖另一个权限对象。"""
-    if isinstance(candidate, dict):
-        return isinstance(container, dict) and all(
-            key in container and permission_profile_covers(container[key], value)
-            for key, value in candidate.items()
-        )
-    if isinstance(candidate, list):
-        return isinstance(container, list) and all(
-            any(permission_profile_covers(item, value) for item in container)
-            for value in candidate
-        )
-    return container == candidate
-
-
-def permission_profile_key(profile: PermissionProfile) -> str:
-    """生成规范权限对象的稳定内容键。"""
-    encoded = json.dumps(
-        profile,
-        ensure_ascii=True,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(memoryview(encoded.encode("utf-8"))).hexdigest()
-
-
 def _normalize_permission_path(
     value: object,
     cwd: str | os.PathLike[str] | None,
@@ -259,30 +182,6 @@ def _normalize_permission_path(
         normalized[key] = _normalize_permission_path(path_value, cwd)
         return normalized
     raise ValueError("permission path must be a string or object")
-
-
-def _intersect_value(
-    requested: PermissionValue,
-    granted: PermissionValue,
-) -> PermissionValue:
-    if isinstance(requested, dict) and isinstance(granted, dict):
-        result: dict[str, PermissionValue] = {}
-        for key, value in granted.items():
-            if key in requested:
-                item = _intersect_value(requested[key], value)
-                if item not in (None, {}, []):
-                    result[key] = item
-        return result
-    if isinstance(requested, list) and isinstance(granted, list):
-        result: list[PermissionValue] = []
-        for item in granted:
-            for candidate in requested:
-                intersection = _intersect_value(candidate, item)
-                if intersection not in (None, {}, []):
-                    result.append(intersection)
-                    break
-        return result
-    return copy.deepcopy(granted) if requested == granted else None
 
 
 def _copy_object(value: dict[object, object], *, field_name: str) -> PermissionProfile:

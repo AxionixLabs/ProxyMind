@@ -281,7 +281,7 @@ def domain_action_from_request(request: ApprovalRequest) -> ApprovalAction:
             ),
         )
     if kind == "apply_patch":
-        files = payload.get("files") or payload.get("patch_scope")
+        files = payload.get("files")
         file_values = (
             tuple(str(item) for item in files)
             if isinstance(files, (list, tuple)) and files

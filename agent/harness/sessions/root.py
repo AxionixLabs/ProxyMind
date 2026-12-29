@@ -27,9 +27,7 @@ from agent.harness.sessions.conversation import (
     ConversationTurn,
 )
 from agent.ports import (
-    ApprovalLedger,
     ConversationHistoryPort,
-    PermissionGrantReader,
     TranscriptFactory,
 )
 from agent.protocol import AssistantReplySnapshot
@@ -138,8 +136,6 @@ class RootConversationSession:
         permissions: PermissionProvider,
         preference_config: PreferenceConfigProvider,
         fresh_preferences: FreshPreferenceProvider,
-        permission_grants: PermissionGrantReader | None,
-        approval_ledger: ApprovalLedger | None,
         output_record_path: str,
         transcript_factory: TranscriptFactory,
         transcript_path_for: TranscriptPathProvider,
@@ -157,8 +153,6 @@ class RootConversationSession:
         self._permissions = permissions
         self._preference_config = preference_config
         self._fresh_preferences = fresh_preferences
-        self._permission_grants = permission_grants
-        self._approval_ledger = approval_ledger
         self._output_record_path = str(output_record_path or "")
         self._transcript_factory = transcript_factory
         self._transcript_path_for = transcript_path_for
@@ -278,19 +272,9 @@ class RootConversationSession:
         return self._permissions()
 
     @property
-    def permission_grants(self) -> PermissionGrantReader | None:
-        """返回当前会话的权限授予读取端口。"""
-        return self._permission_grants
-
-    @property
     def output_record_path(self) -> str:
         """返回根轮次输出记录路径。"""
         return self._output_record_path
-
-    @property
-    def approval_ledger(self) -> ApprovalLedger | None:
-        """返回当前会话共享的审批调用账本。"""
-        return self._approval_ledger
 
     @property
     def transcript_factory(self) -> TranscriptFactory:

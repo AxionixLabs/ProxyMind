@@ -3,8 +3,6 @@
 
 from .approvals import (
     ApprovalCoordinatorPort,
-    ApprovalLedger,
-    ApprovalLedgerState,
     ApprovalOutcomePort,
 )
 from .approval_core import (
@@ -143,11 +141,6 @@ from .output import (
     TurnTerminal,
     TurnTerminalStatus,
 )
-from .patching import WorkspacePatchPort
-from .permissions import (
-    PermissionGrantPort,
-    PermissionGrantReader,
-)
 from .persistence import (
     EffectIntent,
     EffectJournal,
@@ -249,8 +242,6 @@ __all__ = (
     "ApprovalReviewCompleted",
     "ApprovalReviewFeedPort",
     "ApprovalReviewStarted",
-    "ApprovalLedger",
-    "ApprovalLedgerState",
     "ApprovalCoordinatorPort",
     "ApprovalOutcomePort",
     "EffectIntent",
@@ -286,8 +277,6 @@ __all__ = (
     "RunRecoveryResolutionRecord",
     "RunSnapshot",
     "RootConversationPort",
-    "PermissionGrantReader",
-    "PermissionGrantPort",
     "AgentIdentity",
     "McpSessionPort",
     "NetworkBlockedHandler",
@@ -313,7 +302,6 @@ __all__ = (
     "JavaScriptFailureKind",
     "JavaScriptResetDisposition",
     "JavaScriptSessionLifecyclePort",
-    "WorkspacePatchPort",
     "WorkspaceProcessPort",
     "WRITE_STDIN_DEFAULT_WAIT_MS",
     "WRITE_STDIN_EMPTY_MAX_WAIT_MS",

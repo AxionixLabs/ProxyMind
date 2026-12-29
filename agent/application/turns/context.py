@@ -11,9 +11,7 @@ from dataclasses import (
 from agent.domain.policies import PermissionSettings
 from agent.ports import (
     ApprovalCoordinatorPort,
-    ApprovalLedger,
     ExecutionPolicy,
-    PermissionGrantReader,
     TurnSessionContextPort,
     TurnSessionStatePort,
     TurnCleanupPort,
@@ -170,10 +168,8 @@ class TurnContext:
     model: str
     cwd: str
     permissions: PermissionSettings
-    permission_grants: PermissionGrantReader | None = None
     approval_coordinator: ApprovalCoordinatorPort | None = None
     execution_policy: ExecutionPolicy | None = None
-    approval_ledger: ApprovalLedger | None = None
     transcript_factory: TranscriptFactory | None = None
     cleanup: TurnCleanupPort | None = None
     session_context: TurnSessionContextPort | None = None
@@ -196,10 +192,8 @@ class TurnContext:
         pref_config: dict[str, typing.Any],
         cwd: str,
         permissions: PermissionSettings,
-        permission_grants: PermissionGrantReader | None = None,
         approval_coordinator: ApprovalCoordinatorPort | None = None,
         execution_policy: ExecutionPolicy | None = None,
-        approval_ledger: ApprovalLedger | None = None,
         transcript_factory: TranscriptFactory | None = None,
         cleanup: TurnCleanupPort | None = None,
         session_context: TurnSessionContextPort | None = None,
@@ -239,10 +233,8 @@ class TurnContext:
             model=model,
             cwd=str(cwd or "").strip(),
             permissions=permissions,
-            permission_grants=permission_grants,
             approval_coordinator=approval_coordinator,
             execution_policy=execution_policy,
-            approval_ledger=approval_ledger,
             transcript_factory=transcript_factory,
             cleanup=cleanup,
             session_context=session_context,

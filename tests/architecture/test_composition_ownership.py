@@ -135,8 +135,6 @@ def test_legacy_application_uses_application_or_owned_state_entry() -> None:
         "agent.ports.subscription",
         "agent.protocol.json_value",
         "agent.protocol",
-        "agent.stores.approvals.ledger",
-        "agent.stores.approvals.permissions",
         "agent.stores.agents.graph",
         "agent.stores.sessions",
         "agent.stores",

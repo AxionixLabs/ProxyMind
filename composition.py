@@ -28,7 +28,6 @@ from agent.harness.sessions.root import RootConversationSession
 from agent.harness.subscription.owner import SubscriptionRuntimeOwner
 from agent.harness.sessions.workspace_change import WorkspaceChange
 from agent.ports import (
-    ApprovalLedger,
     AttachmentStatePort,
     FrontendActivityPort,
     FrontendPort,
@@ -48,10 +47,8 @@ from agent.ports.desktop import (
 from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.effects.journal import LocalEffectJournal
 from agent.stores.runs.store import SQLiteRunStore
-from agent.stores.approvals.ledger import ApprovalCallLedger
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
 from agent.stores.approvals.grants import InMemorySessionGrantStore
-from agent.stores.approvals.permissions import PermissionGrantStore
 from agent.stores.sessions import (
     ConversationHistoryStore,
     normalize_workspace,
@@ -232,8 +229,6 @@ class ApplicationHost:
             fact_store=SQLiteApprovalFactStore(approval_fact_db_path()),
             grant_store=InMemorySessionGrantStore(),
         )
-        self.approval_call_ledger = ApprovalCallLedger()
-        self.permission_grants = PermissionGrantStore()
 
         network_policy = StaticNetworkPolicy()
         network_service_holder: dict[str, NetworkApprovalService] = {}
@@ -339,12 +334,6 @@ class ApplicationHost:
             preference_config=self.settings.preference_config,
             fresh_preferences=(
                 lambda ttl_sec: self.settings.fresh_preferences(ttl_sec=ttl_sec)
-            ),
-            permission_grants=self.permission_grants,
-            approval_ledger=(
-                self.approval_call_ledger
-                if isinstance(self.approval_call_ledger, ApprovalLedger)
-                else None
             ),
             output_record_path=str(self.report.output_record_path or ""),
             transcript_factory=transcripts.writer,

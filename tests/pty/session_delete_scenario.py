@@ -111,7 +111,7 @@ async def run(directory: Path, mode: str) -> int:
         history,
         workspace=lambda: str(directory), permissions=lambda: preset_permissions("auto"),
         preference_config=lambda: {"primary": {"model": "isolated-test"}}, fresh_preferences=preferences,
-        permission_grants=None, approval_ledger=None, output_record_path="",
+        output_record_path="",
         transcript_factory=transcripts.writer, transcript_path_for=transcripts.path_for_session,
         javascript_session_cleanup=cleanup,
         desktop_session_cleanup=cleanup,

@@ -34,7 +34,6 @@ from agent.ports.javascript import (
 from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_YIELD_MS
 from agent.ports.process_tools import WRITE_STDIN_DEFAULT_WAIT_MS
 from agent.ports.workspace import ExecutionPolicy
-from protocol.schema.tool_approval import TOOL_APPROVAL_ACCEPT_DECISIONS
 
 __all__ = (
     "JS_REPL_RESET_TOOL",
@@ -393,7 +392,6 @@ async def _authorize_nested_tool(
         tty=arguments.get("tty"),
         additional_permissions=additional_permissions,
         policy_fingerprint=arguments.get("policy_fingerprint"),
-        patch_scope=arguments.get("patch_scope"),
     )
     if requirement.state == "forbidden":
         raise ExecutionAuthorizationError(
@@ -405,12 +403,6 @@ async def _authorize_nested_tool(
     additional_approval_required = (
         sandbox_permissions == "with_additional_permissions"
         and bool(additional_permissions)
-        and not _nested_permission_granted(
-        runtime,
-        arguments,
-        permissions=additional_permissions,
-        cwd=command_cwd,
-    )
     )
     if (
         additional_approval_required
@@ -440,6 +432,13 @@ async def _authorize_nested_tool(
         agent = runtime.turn_context.agent
         approval: dict[str, typing.Any] = {
             "id": f"nested_{call_id}",
+            "sid": runtime.turn_context.sid,
+            "turn_id": runtime.turn_context.turn_id,
+            "cwd": command_cwd,
+            "sandbox_permissions": sandbox_permissions,
+            "environment_id": canonical.get("environment_id"),
+            "tty": canonical.get("tty"),
+            "additional_permissions": additional_permissions,
             "call_id": call_id,
             "tool": tool,
             "arguments": canonical,
@@ -457,7 +456,9 @@ async def _authorize_nested_tool(
         }
 
         amendment = requirement.proposed_execpolicy_amendment
-        if amendment is not None:
+        if additional_approval_required:
+            approval["available_decisions"] = ["accept", "decline", "cancel"]
+        elif amendment is not None:
             approval["proposed_execpolicy_amendment"] = {
                 "id": amendment.id,
                 "command_prefix": list(amendment.command_prefix),
@@ -482,8 +483,9 @@ async def _authorize_nested_tool(
                 f"nested {tool} approval cancelled the turn"
             )
 
-        approved = decision in TOOL_APPROVAL_ACCEPT_DECISIONS
-        if decision == "acceptForSession":
+        approved = decision == "accept"
+        if not additional_approval_required and decision == "acceptForSession":
+            approved = True
             execution_policy.add_approval_for_session(
                 str(canonical.get("command") or ""),
                 tool=tool,
@@ -493,9 +495,8 @@ async def _authorize_nested_tool(
                 tty=canonical.get("tty"),
                 additional_permissions=canonical.get("additional_permissions"),
                 policy_fingerprint=canonical.get("policy_fingerprint"),
-                patch_scope=canonical.get("patch_scope"),
             )
-        elif decision == "acceptWithExecpolicyAmendment":
+        elif not additional_approval_required and decision == "acceptWithExecpolicyAmendment":
             proposal = approval_execpolicy_amendment(approval)
             if proposal is None:
                 approved = False
@@ -504,6 +505,7 @@ async def _authorize_nested_tool(
                     execution_policy.persist_execpolicy_amendment({
                         "command_prefix": list(proposal.command_prefix),
                     })
+                    approved = True
                 except (OSError, UnicodeError, ValueError):
                     approved = False
 
@@ -512,27 +514,6 @@ async def _authorize_nested_tool(
             "nested_tool_approval_denied",
             f"nested {tool} call was not approved",
         )
-
-
-def _nested_permission_granted(
-    runtime: ToolHandlerContext,
-    arguments: dict[str, typing.Any],
-    *,
-    permissions: dict[str, typing.Any],
-    cwd: typing.Any,
-) -> bool:
-    """判断嵌套命令是否已有覆盖申请的权限。"""
-    store = runtime.turn_context.permission_grants
-    if store is None:
-        return False
-    return bool(store.has_grant(
-        cid=runtime.turn_context.cid,
-        sid=runtime.turn_context.sid,
-        turn_id=runtime.turn_context.turn_id,
-        environment_id=arguments.get("environment_id"),
-        cwd=cwd,
-        permissions=permissions,
-    ))
 
 
 def _authorization_failure(

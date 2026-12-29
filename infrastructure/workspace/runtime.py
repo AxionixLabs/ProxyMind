@@ -4,7 +4,6 @@
 import os
 import typing
 
-from agent.domain.patches.parsing import PatchParser
 from agent.ports.capabilities import SandboxMode
 from agent.ports.process_tools import (
     EXEC_COMMAND_DEFAULT_YIELD_MS,
@@ -18,10 +17,6 @@ from infrastructure.workspace.commands.profile import CommandExecutionProfile
 from infrastructure.workspace.commands.shell import ShellCommandExecutor
 from infrastructure.workspace.commands.user_shell import UserShellExecution
 from infrastructure.workspace.context import WorkspaceContext
-from infrastructure.workspace.patches.applier import PatchApplier
-from infrastructure.workspace.patches.diagnostics import PatchDiagnostics
-from infrastructure.workspace.patches.operations import TextPatchOperations
-from infrastructure.workspace.patches.planner import PatchPlanner
 
 
 class WorkspaceCoding(WorkspaceContext):
@@ -46,22 +41,6 @@ class WorkspaceCoding(WorkspaceContext):
             relative_path=self.relative_path,
         )
 
-        patch_diagnostics = PatchDiagnostics(self)
-        patch_applier = PatchApplier(
-            self,
-            diagnostics=patch_diagnostics,
-        )
-        patch_planner = PatchPlanner(
-            self,
-            parser=PatchParser(),
-            applier=patch_applier,
-            diagnostics=patch_diagnostics,
-        )
-        self._patches = TextPatchOperations(
-            self,
-            planner=patch_planner,
-            diagnostics=patch_diagnostics,
-        )
         self._command_policy = CommandExecutionProfile(self)
         self._file_audit = WorkspaceFileAudit(self)
 
@@ -315,20 +294,6 @@ class WorkspaceCoding(WorkspaceContext):
     async def close(self) -> None:
         """关闭全部本地进程会话。"""
         await self._process_sessions.close()
-
-    def preview_patch(
-        self,
-        *,
-        patch: str,
-        expected_sha256: dict[str, str] | None = None,
-        force: bool = False,
-    ) -> dict[str, typing.Any]:
-        """生成不写入工作区的补丁预览。"""
-        return self._patches.preview_patch(
-            patch=patch,
-            expected_sha256=expected_sha256,
-            force=force,
-        )
 
 
 if __name__ == '__main__':

@@ -76,8 +76,6 @@ def _root_session(
         permissions=lambda: preset_permissions("auto"),
         preference_config=lambda: {"primary": {"model": "test-model"}},
         fresh_preferences=fresh_preferences,
-        permission_grants=None,
-        approval_ledger=None,
         output_record_path="D:/logs/output.log",
         transcript_factory=Mock(return_value=transcript),
         transcript_path_for=lambda _sid: "D:/sessions/session.jsonl",
@@ -248,7 +246,6 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     host.javascript_execution = SimpleNamespace()
     host.desktop_execution = SimpleNamespace()
     host.approval_coordinator = SimpleNamespace()
-    host.permission_grants = SimpleNamespace()
     host.runtime_services = SimpleNamespace(
         create_client_tool_registry=Mock(side_effect=ValueError("bad registry") if fail_preparation else None),
     )
@@ -260,7 +257,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     def create_coding(**kwargs):
         coding = SimpleNamespace(
             root=kwargs["root"], user_shell=SimpleNamespace(), close=AsyncMock(),
-            preview_patch=Mock(), running_exec_sessions=AsyncMock(return_value={"items": []}),
+            running_exec_sessions=AsyncMock(return_value={"items": []}),
         )
         codings.append(coding)
         return coding

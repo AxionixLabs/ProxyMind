@@ -17,7 +17,6 @@ from .network import (
     NetworkBlockedHandlerFactory,
     NetworkPolicyPort,
 )
-from .patching import WorkspacePatchPort
 from .process_tools import (
     UserShellPort,
     WorkspaceProcessPort,
@@ -74,11 +73,10 @@ class CodingRuntime(typing.Protocol):
 
 class WorkspaceCodingPort(
     CodingRuntime,
-    WorkspacePatchPort,
     WorkspaceProcessPort,
     typing.Protocol,
 ):
-    """聚合一个工作区内共享生命周期的进程与补丁能力。"""
+    """聚合一个工作区内共享生命周期的命令与进程能力。"""
 
 
 @typing.runtime_checkable
@@ -99,29 +97,8 @@ class ExecutionPolicy(typing.Protocol):
         tty: object,
         additional_permissions: object,
         policy_fingerprint: object,
-        patch_scope: object,
     ) -> ExecutionPolicyRequirement:
         """按当前策略判定命令是否允许、需要审批或禁止。"""
-        ...
-
-    def patch_scope_approved_for_session(
-        self,
-        patch_scope: object,
-        *,
-        cwd: WorkspaceRoot | None,
-        environment_id: object,
-    ) -> bool:
-        """判断补丁范围是否已获当前会话批准。"""
-        ...
-
-    def add_patch_approval_for_session(
-        self,
-        patch_scope: object,
-        *,
-        cwd: WorkspaceRoot | None,
-        environment_id: object,
-    ) -> None:
-        """记录当前会话已批准的补丁范围。"""
         ...
 
     def add_approval_for_session(
@@ -135,7 +112,6 @@ class ExecutionPolicy(typing.Protocol):
         tty: object,
         additional_permissions: object,
         policy_fingerprint: object,
-        patch_scope: object,
     ) -> None:
         """记录当前会话已批准的命令形态。"""
         ...

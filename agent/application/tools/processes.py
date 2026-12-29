@@ -37,7 +37,6 @@ WRITE_STDIN_TOOL = "write_stdin"
 _EXECUTION_ONLY_FIELDS = frozenset({
     "environment_id",
     "justification",
-    "patch_scope",
     "policy_fingerprint",
     "tty",
 })
