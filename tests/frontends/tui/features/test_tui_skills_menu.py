@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
 
-from pathlib import Path
 import asyncio
-import io
-import threading
-import time
-from functools import partial
+import contextlib
+import typing
+from pathlib import Path
 from unittest.mock import (
     AsyncMock,
-    Mock,
+    call,
+    patch,
 )
 
 import pytest
@@ -17,24 +16,51 @@ from prompt_toolkit.input.defaults import create_pipe_input
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.output import DummyOutput
 
-from infrastructure.config.session import ConfigSession
-from infrastructure.config.store import ConfigStore
 from agent.application.config.skills import SkillSpec
+from agent.ports.workspace import (
+    FileSearchMatch,
+    FileSearchQuery,
+)
 from frontends.tui.core.input import TuiInputModel
-from frontends.tui.core.menu import TUI_MENU_STYLE, TuiMenu
+from frontends.tui.core.menu import (
+    TUI_MENU_STYLE,
+    TuiMenu,
+)
 from frontends.tui.core.models import (
     MenuEmptyAcceptAction,
     MenuFooterHint,
 )
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.features import skills as skills_feature
-from frontends.tui.rendering.fragments import fragments_text
 from frontends.tui.prompting import files as file_search_module
 from frontends.tui.prompting.files import FileSearchManager
 from frontends.tui.prompting.skills import (
     SkillTokenLexer,
     skill_match_score,
 )
+from frontends.tui.rendering.fragments import fragments_text
+from infrastructure.config.session import ConfigSession
+from infrastructure.config.store import ConfigStore
+
+
+class _FileSearchBackend:
+    """通过异步查询控制结果到达时机，记录每个弹窗的连接生命周期。"""
+
+    def __init__(self, *matches: FileSearchMatch) -> None:
+        self.connect = AsyncMock()
+        self.query = AsyncMock(return_value=matches)
+        self.roots: list[Path] = []
+        self.closed: list[Path] = []
+
+    @contextlib.asynccontextmanager
+    async def open(self, root: Path) -> typing.AsyncIterator[FileSearchQuery]:
+        """在上下文退出时登记已释放的工作区。"""
+        self.roots.append(root)
+        await self.connect(root)
+        try:
+            yield self.query
+        finally:
+            self.closed.append(root)
 
 
 def _skill(tmp_path: Path, name: str = "APP QA") -> SkillSpec:
@@ -446,19 +472,20 @@ async def test_at_popup_left_and_right_switch_search_mode_footer(
             await runtime.close()
 
 
-def test_at_popup_reopen_resets_mode_and_restarts_identical_search(
+@pytest.mark.anyio
+async def test_at_popup_reopen_resets_mode_and_restarts_identical_search(
     tmp_path: Path,
 ) -> None:
     """验证相同 `@` 查询在新 popup 中不会继承旧搜索会话。"""
-    (tmp_path / "foo.txt").write_text("content", encoding="utf-8")
+    backend = _FileSearchBackend(FileSearchMatch("foo.txt", False))
     runtime = TuiRuntime(TuiInputModel(workspace_root=tmp_path))
+    runtime.input_model.file_search.bind(backend)
     buffer = runtime.screen.input.buffer
     text = "@foo @foo"
     try:
         buffer.document = Document(text, cursor_position=len("@foo"))
         runtime.input_model.refresh_completion_menu(buffer)
-        first_session = runtime.input_model.file_search._session
-        assert first_session is not None
+        await _wait_for_file_completions(runtime, buffer.document)
 
         runtime.input_model._skill_search_mode_index = 2
         runtime.input_model.dismiss_completion_menu(buffer)
@@ -466,15 +493,19 @@ def test_at_popup_reopen_resets_mode_and_restarts_identical_search(
         runtime.input_model.sync_completion_menu(buffer)
 
         assert runtime.input_model.skill_search_mode == "All Results"
-        assert runtime.input_model.file_search._session is not first_session
+        await _wait_for_file_completions(runtime, buffer.document)
+        assert backend.query.await_args_list == [call("foo"), call("foo")]
+        assert backend.roots == [tmp_path.resolve()] * 2
     finally:
-        runtime.input_model.close_file_search()
+        await runtime.input_model.close_file_search()
+    assert backend.closed == backend.roots
 
 
 @pytest.mark.anyio
 async def test_at_plugins_mode_query_finishes_loading(tmp_path: Path) -> None:
     """验证切到 Plugins 后继续输入时文件搜索等待状态仍会收敛。"""
     runtime = TuiRuntime(TuiInputModel(workspace_root=tmp_path))
+    runtime.input_model.file_search.bind(_FileSearchBackend())
     buffer = runtime.screen.input.buffer
     try:
         buffer.document = Document("@")
@@ -493,7 +524,7 @@ async def test_at_plugins_mode_query_finishes_loading(tmp_path: Path) -> None:
         assert runtime.input_model.skill_search_mode == "Plugins"
         assert runtime.input_model.completion_empty_message(buffer.document) == "no matches"
     finally:
-        runtime.input_model.close_file_search()
+        await runtime.input_model.close_file_search()
 
 
 def test_at_sigiled_skill_alias_switches_to_dollar_sigil(
@@ -511,252 +542,229 @@ def test_at_sigiled_skill_alias_switches_to_dollar_sigil(
     assert [completion.text for completion in completions] == ["$review "]
 
 
-@pytest.fixture
-def file_search_tools(monkeypatch: pytest.MonkeyPatch, file_search_path: str) -> None:
-    """仅为当前补全测试注入工具查找路径。"""
-    tools = Mock(wraps=file_search_module.shutil)
-    tools.which = partial(file_search_module.shutil.which, path=file_search_path)
-    monkeypatch.setattr(file_search_module, "shutil", tools)
-
-
 @pytest.mark.anyio
-@pytest.mark.usefixtures("file_search_tools")
-async def test_at_filesystem_search_filters_and_inserts_paths(
-    tmp_path: Path,
-) -> None:
-    """验证 `@` 文件候选的类型、匹配高亮和插入文本。"""
-    (tmp_path / ".git").mkdir()
-    (tmp_path / "AGENTS.md").write_text("content", encoding="utf-8")
-    (tmp_path / "app").mkdir()
-
+async def test_at_filesystem_search_filters_and_inserts_paths(tmp_path: Path) -> None:
+    """验证文件和目录使用查询返回的顺序、类型与高亮位置。"""
+    backend = _FileSearchBackend(
+        FileSearchMatch("AGENTS.md", False, (0,)),
+        FileSearchMatch("app", True, (0,)),
+    )
     runtime = TuiRuntime(TuiInputModel(workspace_root=tmp_path))
+    runtime.input_model.file_search.bind(backend)
     buffer = runtime.screen.input.buffer
-    buffer.document = Document("@a")
-    runtime.input_model.refresh_completion_menu(buffer)
-    await _wait_for_file_completions(runtime, buffer.document, minimum=2)
-    runtime.input_model.refresh_completion_menu(buffer)
+    try:
+        buffer.document = Document("@a")
+        runtime.input_model.refresh_completion_menu(buffer)
+        completions = await _wait_for_file_completions(runtime, buffer.document, minimum=2)
+        runtime.input_model.refresh_completion_menu(buffer)
+        snapshot = runtime.input_model.token_menu_snapshot(buffer)
+        assert snapshot is not None
+        assert [item.kind for item in snapshot.items] == ["file-mention", "directory-mention"]
+        assert snapshot.items[0].match_indices == (0,)
+        assert [item.meta_text for item in snapshot.items] == ["./  File", "./  Dir"]
 
-    snapshot = runtime.input_model.token_menu_snapshot(buffer)
-    assert snapshot is not None
-    assert [item.kind for item in snapshot.items] == [
-        "file-mention",
-        "directory-mention",
-    ]
-    assert snapshot.items[0].match_indices == (0,)
-    assert [item.meta_text for item in snapshot.items] == [
-        "./  File",
-        "./  Dir",
-    ]
+        runtime.input_model.cycle_skill_search_mode(1)
+        runtime.input_model._apply_menu_completion(buffer, completions[1])
+        assert buffer.text == "app "
 
-    runtime.input_model._skill_search_mode_index = 1
-    runtime.input_model.refresh_completion_menu(buffer)
-    completion = next(
-        item
-        for item in runtime.input_model.completion_menu_completions(
-            buffer.document
-        )
-        if item.display_text == "app"
-    )
-    runtime.input_model._apply_menu_completion(buffer, completion)
-    assert buffer.text == "app "
-
-    empty_buffer = runtime.screen.input.buffer
-    empty_buffer.document = Document("@zzz")
-    runtime.input_model.refresh_completion_menu(empty_buffer)
-    deadline = asyncio.get_running_loop().time() + 2.0
-    while (
-        runtime.input_model.completion_empty_message(empty_buffer.document)
-        != "no matches"
-    ):
-        if asyncio.get_running_loop().time() >= deadline:
-            raise AssertionError("empty file search did not complete")
-        await asyncio.sleep(0.01)
-    assert runtime.screen._completion_fallback_fragments() == [
-        ("class:completion-menu.empty.mention", "  no matches"),
-    ]
-    empty_style = runtime.input_model.style.get_attrs_for_style_str(
-        "class:completion-menu.empty.mention"
-    )
-    assert empty_style.italic
-    assert not empty_style.dim
-    runtime.input_model.close_file_search()
+        backend.query.return_value = ()
+        buffer.document = Document("@zzz")
+        runtime.input_model.refresh_completion_menu(buffer)
+        async with asyncio.timeout(2):
+            while runtime.input_model.completion_empty_message(buffer.document) != "no matches":
+                await asyncio.sleep(0.01)
+        assert runtime.screen._completion_fallback_fragments() == [
+            ("class:completion-menu.empty.mention", "  no matches"),
+        ]
+        empty_style = runtime.input_model.style.get_attrs_for_style_str("class:completion-menu.empty.mention")
+        assert empty_style.italic and not empty_style.dim
+    finally:
+        await runtime.input_model.close_file_search()
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("file_search_tools")
-async def test_at_file_search_respects_ignore_boundaries(tmp_path: Path) -> None:
-    """验证 Git 元数据被排除，同时保留可搜索的普通隐藏文件。"""
-    (tmp_path / ".git" / "objects").mkdir(parents=True)
-    (tmp_path / ".git" / "objects" / "private-target").write_text(
-        "metadata",
-        encoding="utf-8",
-    )
-    (tmp_path / ".gitignore").write_text("ignored/\n", encoding="utf-8")
-    (tmp_path / "ignored").mkdir()
-    (tmp_path / "ignored" / "ignored-target.txt").write_text(
-        "ignored",
-        encoding="utf-8",
-    )
-    (tmp_path / ".hidden-target.txt").write_text("hidden", encoding="utf-8")
-    (tmp_path / "visible-target.txt").write_text("visible", encoding="utf-8")
-
-    runtime = TuiRuntime(TuiInputModel(workspace_root=tmp_path))
-    document = Document("@target")
-    completions = await _wait_for_file_completions(
-        runtime,
-        document,
-        minimum=2,
-    )
-    paths = {completion.text.strip().replace("\\", "/") for completion in completions}
-
-    assert "visible-target.txt" in paths
-    assert ".hidden-target.txt" in paths
-    assert not any(path.startswith(".git/") for path in paths)
-    assert not any(path.startswith("ignored/") for path in paths)
-    runtime.input_model.close_file_search()
+async def test_at_tab_applies_unicode_file_and_highlights_only_filename(tmp_path: Path) -> None:
+    relative = "src/👩‍💻target.txt"
+    start = relative.index("tar")
+    backend = _FileSearchBackend(FileSearchMatch(relative, False, (start, start + 1, start + 2)))
+    with create_pipe_input() as pipe:
+        runtime = TuiRuntime(TuiInputModel(workspace_root=tmp_path), input_obj=pipe, output_obj=DummyOutput())
+        runtime.input_model.file_search.bind(backend)
+        await runtime.open()
+        try:
+            buffer = runtime.screen.input.buffer
+            pipe.send_text("@tar")
+            async with asyncio.timeout(2):
+                while buffer.text != "@tar" or buffer.complete_state is None:
+                    await asyncio.sleep(0.01)
+            snapshot = runtime.input_model.token_menu_snapshot(buffer)
+            assert snapshot is not None
+            assert snapshot.items[0].match_indices == (3, 4, 5)
+            pipe.send_text("\t")
+            async with asyncio.timeout(2):
+                while buffer.text != f"{Path(relative)} ":
+                    await asyncio.sleep(0.01)
+        finally:
+            await runtime.close()
+    assert backend.closed == backend.roots
 
 
-def test_at_file_search_does_not_scan_on_input_thread(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """验证首次文件枚举不会阻塞处理按键的线程。"""
-    release = threading.Event()
-    entered = threading.Event()
-    worker_threads: list[int] = []
+@pytest.mark.anyio
+async def test_at_file_search_remains_responsive_and_closes_pending_query(tmp_path: Path) -> None:
+    entered = asyncio.Event()
+    stopped = asyncio.Event()
 
-    class FakeProcess(object):
-        def __init__(self) -> None:
-            self.stdout = io.BytesIO(b"alpha.txt\0")
-
-        def poll(self):
-            return 0
-
-        def terminate(self) -> None:
-            release.set()
-
-        def wait(self) -> int:
-            return 0
-
-    def open_search_process(*_args, **_kwargs):
-        worker_threads.append(threading.get_ident())
+    async def blocked(text: str) -> tuple[FileSearchMatch, ...]:
         entered.set()
-        release.wait(timeout=1.0)
-        return FakeProcess()
+        try:
+            await asyncio.Event().wait()
+            return ()
+        finally:
+            stopped.set()
 
-    monkeypatch.setattr(file_search_module.shutil, "which", lambda name: "rg" if name == "rg" else None)
-    monkeypatch.setattr(file_search_module.subprocess, "Popen", open_search_process)
-
+    backend = _FileSearchBackend()
+    backend.query.side_effect = blocked
     search = FileSearchManager()
-    timer = threading.Timer(0.5, release.set)
-    timer.start()
-    started = time.monotonic()
+    search.bind(backend)
     try:
         assert search.completions("@a", workspace_root=tmp_path) == ()
-        elapsed = time.monotonic() - started
-        assert entered.wait(timeout=1.0)
-        assert elapsed < 0.2
-        assert all(
-            thread_id != threading.get_ident()
-            for thread_id in worker_threads
-        )
+        await asyncio.wait_for(entered.wait(), 2)
+        assert search.empty_message("@a") == "loading..."
+        assert search.completions("@a", workspace_root=tmp_path) == ()
+        backend.query.assert_awaited_once_with("a")
+    finally:
+        await asyncio.wait_for(search.close(), 2)
+    assert stopped.is_set()
+    assert backend.closed == [tmp_path.resolve()]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("switch_workspace", [False, True])
+async def test_at_file_search_retires_connection_still_opening(
+    tmp_path: Path, switch_workspace: bool,
+) -> None:
+    """菜单关闭或切换工作区后，旧连接即使启动成功也只能退出。"""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    refreshed = asyncio.Event()
+    old = tmp_path / "old"
+    new = tmp_path / "new"
+
+    async def connect(root: Path) -> None:
+        if root == old:
+            entered.set()
+            await release.wait()
+
+    backend = _FileSearchBackend(FileSearchMatch("target.txt", False))
+    backend.connect.side_effect = connect
+    search = FileSearchManager()
+    search.bind(backend)
+    search.bind_refresh(refreshed.set)
+    try:
+        assert search.completions("@target", workspace_root=old) == ()
+        await asyncio.wait_for(entered.wait(), 2)
+        if switch_workspace:
+            assert search.completions("@target", workspace_root=new) == ()
+            await asyncio.wait_for(refreshed.wait(), 2)
+            refreshed.clear()
+            release.set()
+            async with asyncio.timeout(2):
+                while old not in backend.closed:
+                    await asyncio.sleep(0)
+            assert search.completions("@target", workspace_root=new)[0].text == "target.txt "
+            backend.query.assert_awaited_once_with("target")
+        else:
+            search.cancel()
+            closing = asyncio.create_task(search.close())
+            await asyncio.sleep(0)
+            assert not closing.done()
+            release.set()
+            await asyncio.wait_for(closing, 2)
+            backend.query.assert_not_awaited()
+        assert not refreshed.is_set()
     finally:
         release.set()
-        timer.cancel()
-        search.close()
+        await search.close()
+    assert backend.closed == backend.roots
 
 
-@pytest.mark.usefixtures("file_search_tools")
-def test_at_file_search_rejects_stale_query_results(tmp_path: Path) -> None:
-    """验证快速改写查询后旧快照不会覆盖最新结果。"""
-    (tmp_path / ".git").mkdir()
-    (tmp_path / "alpha-target.txt").write_text("alpha", encoding="utf-8")
-    (tmp_path / "beta-target.txt").write_text("beta", encoding="utf-8")
+@pytest.mark.anyio
+@pytest.mark.parametrize("stale_failure", [False, True])
+async def test_at_file_search_rejects_stale_query_results(tmp_path: Path, stale_failure: bool) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    latest_started = asyncio.Event()
+    latest = asyncio.Event()
+    refreshed = asyncio.Event()
 
+    async def query(text: str) -> tuple[FileSearchMatch, ...]:
+        if text == "alpha":
+            started.set()
+            await release.wait()
+            if stale_failure:
+                raise RuntimeError("obsolete query failed")
+        elif text == "beta":
+            latest_started.set()
+            await latest.wait()
+        return (FileSearchMatch(f"{text}.txt", False),)
+
+    backend = _FileSearchBackend()
+    backend.query.side_effect = query
     search = FileSearchManager()
+    search.bind(backend)
+    search.bind_refresh(refreshed.set)
     try:
-        search.completions("@alpha", workspace_root=tmp_path)
-        search.completions("@beta", workspace_root=tmp_path)
-
-        deadline = time.monotonic() + 2.0
-        completions = ()
-        while time.monotonic() < deadline:
-            completions = search.completions("@beta", workspace_root=tmp_path)
-            if any("beta-target.txt" in item.text for item in completions):
-                break
-            time.sleep(0.01)
-
-        paths = {item.text.strip().replace("\\", "/") for item in completions}
-        assert "beta-target.txt" in paths
-        assert "alpha-target.txt" not in paths
+        assert search.completions("@first", workspace_root=tmp_path) == ()
+        await asyncio.wait_for(refreshed.wait(), 2)
+        assert search.completions("@first", workspace_root=tmp_path)[0].text == "first.txt "
+        refreshed.clear()
+        assert search.completions("@alpha", workspace_root=tmp_path) == ()
+        await asyncio.wait_for(started.wait(), 2)
+        assert search.completions("@beta", workspace_root=tmp_path) == ()
+        release.set()
+        await asyncio.wait_for(latest_started.wait(), 2)
+        assert search.completions("@beta", workspace_root=tmp_path) == ()
+        assert search.empty_message("@beta") == "loading..."
+        refreshed.clear()
+        latest.set()
+        await asyncio.wait_for(refreshed.wait(), 2)
+        assert [item.text for item in search.completions("@beta", workspace_root=tmp_path)] == ["beta.txt "]
+        assert backend.query.await_args_list == [call("first"), call("alpha"), call("beta")]
+        if not stale_failure:
+            assert backend.roots == [tmp_path.resolve()]
     finally:
-        search.close()
+        await search.close()
+    assert backend.closed == backend.roots
 
 
-def test_at_file_search_failure_finishes_loading(
-    tmp_path: Path,
-    monkeypatch,
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", ["open", "query"])
+async def test_at_file_search_failure_settles_and_retries_only_after_new_input(
+    tmp_path: Path, failure: str,
 ) -> None:
-    """验证后台匹配失败不会让当前查询永久停留在 loading。"""
-    observed: list[tuple[str, type[BaseException], str]] = []
-
-    def fail_matching(*_args, **_kwargs):
-        raise RuntimeError("matching failed")
-
-    monkeypatch.setattr(file_search_module, "_ranked_entries", fail_matching)
-    monkeypatch.setattr(
-        file_search_module,
-        "observe_exception",
-        lambda event, error, *, level: observed.append(
-            (event, type(error), level)
-        ),
-    )
+    backend = _FileSearchBackend(FileSearchMatch("ok.txt", False))
+    error = RuntimeError("file search unavailable")
+    failed_operation = backend.connect if failure == "open" else backend.query
+    failed_operation.side_effect = error
+    refreshed = asyncio.Event()
     search = FileSearchManager()
+    search.bind(backend)
+    search.bind_refresh(refreshed.set)
     try:
-        assert search.completions("@broken", workspace_root=tmp_path) == ()
-        deadline = time.monotonic() + 2.0
-        while search.empty_message("@broken") == "loading...":
-            if time.monotonic() >= deadline:
-                raise AssertionError("failed file search did not settle")
-            time.sleep(0.01)
-
-        assert search.completions("@broken", workspace_root=tmp_path) == ()
-        assert search.empty_message("@broken") == "no matches"
-        assert observed == [
-            ("file_search.matcher.failed", RuntimeError, "WARNING")
-        ]
+        with patch.object(file_search_module, "observe_exception") as observe:
+            assert search.completions("@broken", workspace_root=tmp_path) == ()
+            await asyncio.wait_for(refreshed.wait(), 2)
+            assert search.completions("@broken", workspace_root=tmp_path) == ()
+            assert search.empty_message("@broken") == "no matches"
+            observe.assert_called_once_with("file_search.failed", error, level="WARNING")
+        assert backend.roots == [tmp_path.resolve()]
+        failed_operation.side_effect = None
+        refreshed.clear()
+        assert search.completions("@ok", workspace_root=tmp_path) == ()
+        await asyncio.wait_for(refreshed.wait(), 2)
+        assert search.completions("@ok", workspace_root=tmp_path)[0].text == "ok.txt "
     finally:
-        search.close()
-
-
-def test_at_file_search_start_failure_finishes_loading(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """验证后台会话启动失败也会立即结束当前等待状态。"""
-    observed: list[tuple[str, type[BaseException], str]] = []
-
-    def fail_start(_session) -> None:
-        raise RuntimeError("session failed to start")
-
-    monkeypatch.setattr(file_search_module._FileSearchSession, "start", fail_start)
-    monkeypatch.setattr(
-        file_search_module,
-        "observe_exception",
-        lambda event, error, *, level: observed.append(
-            (event, type(error), level)
-        ),
-    )
-    search = FileSearchManager()
-    try:
-        assert search.completions("@broken", workspace_root=tmp_path) == ()
-        assert search.empty_message("@broken") == "no matches"
-        assert search.completions("@broken", workspace_root=tmp_path) == ()
-        assert observed == [
-            ("file_search.session.start_failed", RuntimeError, "WARNING")
-        ]
-    finally:
-        search.close()
+        await search.close()
 
 
 def test_at_plugin_uses_brand_and_cyan_selection_styles(

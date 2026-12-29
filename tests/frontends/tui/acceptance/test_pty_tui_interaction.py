@@ -27,12 +27,8 @@ def _spawn_tui(
     *,
     size: TerminalSize = TerminalSize(rows=24, columns=100),
     terminal: TerminalEnvironment = TerminalEnvironment(),
-    search_path: str | None = None,
 ):
     """在真实 PTY 中启动产品 TUI 测试场景。"""
-    environment = os.environ.copy()
-    if search_path is not None:
-        environment["PATH"] = search_path
     return spawn_terminal(
         [
             sys.executable,
@@ -42,7 +38,7 @@ def _spawn_tui(
             str(facts_path),
         ],
         cwd=Path.cwd(),
-        env=environment,
+        env=os.environ,
         size=size,
         terminal=terminal,
         failure_artifact_directory=facts_path.parent / "artifacts",
@@ -342,7 +338,6 @@ def test_tab_completion_precedes_submission(tmp_path: Path) -> None:
 )
 def test_tab_prioritizes_skill_and_file_completion(
     tmp_path: Path,
-    file_search_path: str,
     scenario: str,
     query: str,
     candidate: str,
@@ -350,7 +345,7 @@ def test_tab_prioritizes_skill_and_file_completion(
 ) -> None:
     """验证 skill 和文件候选打开时 Tab 只应用候选。"""
     facts_path = tmp_path / "facts.json"
-    with _spawn_tui(scenario, facts_path, search_path=file_search_path) as terminal:
+    with _spawn_tui(scenario, facts_path) as terminal:
         _wait_for_tui_ready(terminal, scenario)
         terminal.write_user_text(query)
         terminal.wait_for_screen_text(candidate)

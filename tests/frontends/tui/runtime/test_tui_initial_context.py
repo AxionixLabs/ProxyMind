@@ -2,7 +2,11 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+    patch,
+)
 
 import pytest
 from prompt_toolkit.input.defaults import create_pipe_input
@@ -23,6 +27,7 @@ async def test_prompt_context_is_loaded_before_runtime_open() -> None:
     workspace_updates = []
     host = SimpleNamespace(
         skill_catalog=AsyncMock(return_value=()),
+        file_search=Mock(),
         conversation=SimpleNamespace(context_usage=ContextUsageProjection()),
         history_workspace=Path("D:/workspace"),
         frontend=SimpleNamespace(runtime=runtime),
@@ -99,6 +104,7 @@ async def test_first_trust_keeps_input_hidden_until_startup_finishes() -> None:
 
             host = SimpleNamespace(
                 skill_catalog=AsyncMock(return_value=()),
+                file_search=Mock(),
                 conversation=SimpleNamespace(context_usage=ContextUsageProjection()),
                 history_workspace=workspace,
                 frontend=SimpleNamespace(runtime=runtime),

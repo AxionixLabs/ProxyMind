@@ -31,18 +31,14 @@ async def _wait_until(predicate: typing.Callable[[], bool]) -> None:
 
 
 @pytest.mark.anyio
-async def test_file_search_refresh_ignores_loop_close_race() -> None:
+async def test_file_search_refresh_ignores_closed_screen() -> None:
     with create_pipe_input() as pipe_input:
         runtime = TuiRuntime(input_obj=pipe_input, output_obj=DummyOutput())
         await runtime.open()
-        try:
-            with patch(
-                "frontends.tui.core.runtime.call_soon_threadsafe",
-                side_effect=RuntimeError("Event loop is closed"),
-            ):
-                runtime._schedule_file_search_refresh()
-        finally:
-            await runtime.close()
+        await runtime.close()
+        with patch.object(runtime.input_model, "sync_completion_menu") as refresh:
+            runtime._refresh_file_search_results()
+            refresh.assert_not_called()
 
 
 @pytest.mark.anyio

@@ -4,6 +4,7 @@
 import os
 import typing
 from dataclasses import dataclass
+from pathlib import Path
 
 from agent.domain.execution_policy import (
     ExecutionPolicyAmendment,
@@ -29,6 +30,9 @@ __all__ = (
     "ExecutionPolicyAmendment",
     "ExecutionPolicyFactory",
     "ExecutionPolicyRequirement",
+    "FileSearchMatch",
+    "FileSearchPort",
+    "FileSearchQuery",
     "WorkspaceChangePort",
     "WorkspaceCodingPort",
     "WorkspaceResources",
@@ -38,6 +42,26 @@ __all__ = (
 )
 
 WorkspaceRoot: typing.TypeAlias = str | os.PathLike[str]
+
+
+@dataclass(frozen=True, slots=True)
+class FileSearchMatch:
+    """保存工作区相对路径，命中位置按正斜杠路径的 Python 字符下标计。"""
+
+    relative: str
+    is_directory: bool
+    indices: tuple[int, ...] = ()
+
+
+FileSearchQuery: typing.TypeAlias = typing.Callable[[str], typing.Awaitable[tuple[FileSearchMatch, ...]]]
+
+
+class FileSearchPort(typing.Protocol):
+    """由内核适配器提供按工作区隔离的搜索，调用方退出上下文时释放连接。"""
+
+    def open(self, root: Path) -> typing.AsyncContextManager[FileSearchQuery]:
+        """为一次补全菜单提供可连续查询的搜索函数，按内核顺序返回结果。"""
+        ...
 
 
 @dataclass(frozen=True)

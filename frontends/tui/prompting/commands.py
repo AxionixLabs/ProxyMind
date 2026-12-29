@@ -12,10 +12,7 @@ from prompt_toolkit.completion import (
 
 from agent.application.config.skills import SkillSpec
 from metadata import const
-from .files import (
-    FileSearchManager,
-    file_completions
-)
+from .files import FileSearchManager
 from .skills import (
     skill_completions,
     skill_query_token
@@ -646,13 +643,9 @@ class SlashCommandCompleter(Completer):
         if token is None:
             return None
         if token.startswith("@"):
-            return tuple(
-                (*skill_completions(text, self._skills()),
-                 *file_completions(
-                     text,
-                     workspace_root=self._workspace_root(),
-                     search=self._file_search,
-                 ))
+            return (
+                *skill_completions(text, self._skills()),
+                *self._file_search.completions(text, workspace_root=self._workspace_root()),
             )
         return tuple(skill_completions(text, self._skills()))
 

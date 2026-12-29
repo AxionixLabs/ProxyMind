@@ -757,8 +757,8 @@ class TuiInputModel(object):
             self._mention_popup_active = False
             if not mention_query:
                 self._skill_search_mode_index = 0
-                if was_active:
-                    self.file_search.cancel()
+            if was_active:
+                self.file_search.cancel()
             return None
 
         if self._mention_popup_active:
@@ -2161,12 +2161,12 @@ class TuiInputModel(object):
         self._input_layout_handler = handler
 
     def bind_file_search_refresh(self, handler: typing.Callable[[], None]) -> None:
-        """绑定后台文件搜索结果到达后的线程安全刷新动作。"""
+        """绑定异步文件搜索结果到达后的刷新动作。"""
         self.file_search.bind_refresh(handler)
 
-    def close_file_search(self) -> None:
+    async def close_file_search(self) -> None:
         """关闭当前后台文件搜索会话。"""
-        self.file_search.close()
+        await self.file_search.close()
 
     def completion_empty_message(self, document: Document) -> str:
         """返回当前补全空状态应展示的文字。"""
@@ -2301,6 +2301,7 @@ class TuiInputModel(object):
                     ))
                     if token.startswith("@"):
                         self._mention_popup_active = False
+                        self.file_search.cancel()
         buffer.cancel_completion()
 
     def select_default_completion(self, buffer) -> None:

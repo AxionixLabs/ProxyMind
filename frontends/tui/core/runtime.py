@@ -18,7 +18,6 @@ from agent.domain.mcp_elicitation import (
 )
 from frontends.tui.features.mcp_elicitation import present_elicitation
 
-from prompt_toolkit.eventloop.utils import call_soon_threadsafe
 from prompt_toolkit.input.base import Input
 from prompt_toolkit.output.base import Output
 
@@ -355,9 +354,7 @@ class TuiRuntime(object):
             self._report_missing_backtrack,
         )
         self.input_model.bind_input_layout(self.screen.refresh_input_layout)
-        self.input_model.bind_file_search_refresh(
-            self._schedule_file_search_refresh
-        )
+        self.input_model.bind_file_search_refresh(self._refresh_file_search_results)
 
         self.activity = TuiActivity(
             set_renderable=lambda block: self.screen.set_activity_renderable(
@@ -1975,25 +1972,9 @@ class TuiRuntime(object):
         """请求重新绘制当前稳定画布。"""
         self.screen.invalidate()
 
-    def _schedule_file_search_refresh(self) -> None:
-        """把后台文件搜索更新投递到 TUI 事件循环。"""
-        application = self.screen.application
-        loop = application.loop
-        if not application.is_running or loop is None or loop.is_closed():
-            return
-        try:
-            call_soon_threadsafe(
-                self._refresh_file_search_results,
-                loop=loop,
-            )
-        except RuntimeError:
-            # Ctrl+C 关闭 Application 的同时，文件搜索线程可能刚好完成。
-            # `is_closed()` 检查与跨线程投递之间存在不可避免的竞态。
-            return None
-
     def _refresh_file_search_results(self) -> None:
-        """在 TUI 线程应用最新文件搜索快照。"""
-        if self._closing:
+        """在当前事件循环应用搜索快照，忽略屏幕退出后的结果。"""
+        if self._closing or not self.screen.application.is_running:
             return
         buffer = self.screen.input.buffer
         self.input_model.sync_completion_menu(buffer)
@@ -2555,7 +2536,7 @@ class TuiRuntime(object):
             await self.screen.approval.close()
             await self._finish_approval_session()
 
-        self.input_model.close_file_search()
+        await self.input_model.close_file_search()
 
         self._menu_actions.clear()
 

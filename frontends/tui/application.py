@@ -30,7 +30,10 @@ from agent.ports.mcp_runtime import (
     McpRuntimeSnapshot,
 )
 from agent.ports.process_tools import KernelTerminalPort
-from agent.ports.workspace import WorkspaceChangePort
+from agent.ports.workspace import (
+    FileSearchPort,
+    WorkspaceChangePort,
+)
 from frontends.runtime import Frontend
 from infrastructure.config.layers import ConfigResolution
 from infrastructure.config.session import ConfigSession
@@ -218,6 +221,7 @@ class ResumeApplicationHost(typing.Protocol):
     lifecycle: ProcessLifecyclePort
     settings: TuiSettingsPort
     workspace_runtime: WorkspaceRuntime
+    file_search: FileSearchPort
 
     async def skill_catalog(self) -> tuple[SkillSpec, ...]:
         """由组合根在当前工作区读取内核技能，供启动、恢复和菜单刷新使用。"""

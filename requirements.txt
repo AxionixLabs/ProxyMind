@@ -11,6 +11,7 @@ jsonschema==4.26.0
 rich==14.2.0
 loguru==0.7.3
 prompt_toolkit==3.0.52
+wcwidth==0.9.6
 Pygments==2.19.2
 markdown-it-py==4.2.0
 

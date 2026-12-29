@@ -8,6 +8,7 @@
 
 import argparse
 import asyncio
+import contextlib
 import json
 import sys
 import time
@@ -30,6 +31,10 @@ from agent.ports import (
     AssistantTextDelta,
     OutputSurfaceContext,
     ResponseIdentity,
+)
+from agent.ports.workspace import (
+    FileSearchMatch,
+    FileSearchQuery,
 )
 from agent.protocol.json_value import (
     ThawedJsonValue,
@@ -67,6 +72,24 @@ from agent.protocol.commands import (
     SteerTurnInput,
     TurnCoordinates,
 )
+
+
+class _ScenarioFileSearch:
+    """向真实补全菜单提供固定的异步文件候选。"""
+
+    @contextlib.asynccontextmanager
+    async def open(self, root: Path) -> typing.AsyncIterator[FileSearchQuery]:
+        """只响应当前工作区的文件补全场景。"""
+        assert root == Path.cwd().resolve()
+
+        async def query(text: str) -> tuple[FileSearchMatch, ...]:
+            """按场景给定的完整输入返回候选，忽略中间按键。"""
+            await asyncio.sleep(0)
+            if text != "tui_scen":
+                return ()
+            return (FileSearchMatch("tests/pty/tui_scenario.py", is_directory=False),)
+
+        yield query
 
 
 class LocalTurn:
@@ -1637,6 +1660,7 @@ async def _run(scenario: str, facts_path: Path) -> None:
         ),))
     elif scenario == "completion_file":
         runtime.input_model.set_workspace_root(Path.cwd())
+        runtime.input_model.file_search.bind(_ScenarioFileSearch())
     elif scenario == "history_search_keys":
         runtime.input_model.history.append_submission(
             "alpha old",

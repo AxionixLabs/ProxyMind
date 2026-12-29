@@ -226,6 +226,7 @@ async def preload_tui_prompt_context(host: "ResumeApplicationHost", *, resuming:
 
     selection = SkillSelection.parse(host.settings.config.load().get("skills"))
     runtime.input_model.set_skills(selection.selected(await host.skill_catalog()))
+    runtime.input_model.file_search.bind(host.file_search)
     runtime.input_model.set_workspace_root(host.history_workspace)
 
     pref_result, exec_result = await asyncio.gather(
