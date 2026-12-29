@@ -760,7 +760,7 @@ if __name__ == "__main__":
             folder = "windows" if sys.platform == "win32" else "macos"
             install_kernel(args.source, args.sha256, Path(const.SCHEMATIC) / const.KERNEL / folder)
         else:
-            from runtime_release import main
+            from tools.runtime_release import main
 
             main()
     except AppError as _e:

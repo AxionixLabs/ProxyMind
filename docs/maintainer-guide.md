@@ -94,7 +94,7 @@ Windows x64 使用 .NET 10，macOS ARM64 使用 Xcode。工具服务需要 Nuitk
 macOS 桌面包默认使用 ad-hoc 签名，分发公证包请在构建时提供
 `--identity 'Developer ID Application: <持有人> (<TEAMID>)' --notary-profile '<钥匙串配置>'`。
 
-仅在发布环境执行 `python -m pip install -r requirements-release.txt`。
+开发、构建和发布统一执行 `python -m pip install -r requirements.txt`。发布工具放在 `tools/`，仅在上传时加载对象存储客户端并读取发布凭据。
 统一在 GitHub 的 `runtime-production` 环境中配置 `RUNTIME_R2_ACCOUNT_ID`、`RUNTIME_R2_BUCKET`、
 `RUNTIME_R2_ACCESS_KEY_ID`、`RUNTIME_R2_SECRET_ACCESS_KEY`。使用专用发布凭据，
 环境仅允许 `main` 分支，权限限定到 AppServer 签名使用的私有桶。

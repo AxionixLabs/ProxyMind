@@ -13,11 +13,11 @@ from unittest.mock import (
 
 import pytest
 
-import runtime_release as release
-import runtime_storage as storage
 from infrastructure.errors import AppError
 from metadata import const
-from runtime_storage import (
+from tools import runtime_release as release
+from tools import runtime_storage as storage
+from tools.runtime_storage import (
     ReleaseBucket,
     publish,
 )
@@ -80,7 +80,7 @@ def test_explicit_publish_only_after_build_or_validation(tool, mode):
         patch.object(sys, "platform", "win32"),
         patch.object(release.platform, "machine", return_value="AMD64"),
         patch.object(release, "build", return_value=artifact) as build,
-        patch("runtime_storage.publish") as send,
+        patch.object(storage, "publish") as send,
     ):
         release.main()
     assert build.called == (mode != "--upload-only")
@@ -92,7 +92,7 @@ def test_explicit_publish_only_after_build_or_validation(tool, mode):
 def test_bad_second_archive_prevents_all_uploads(tool):
     with (
         patch.object(sys, "argv", ["build.py", "runtimes", "--upload-only", "--station", "win32"]),
-        patch("runtime_storage.publish") as send,
+        patch.object(storage, "publish") as send,
         pytest.raises(FileNotFoundError),
     ):
         release.main()
@@ -257,7 +257,7 @@ def test_stage_emits_metadata_without_switching_manifests(tool, tmp_path):
     bucket = Mock()
     bucket.revision.return_value = None
     with (
-        patch.object(sys, "argv", ["runtime_storage", "stage"]),
+        patch.object(sys, "argv", ["tools.runtime_storage", "stage"]),
         patch.object(storage, "os", environ={"GITHUB_OUTPUT": str(output)}),
         patch.object(storage, "sys", platform=target.station),
         patch.object(storage, "ReleaseBucket", return_value=bucket),

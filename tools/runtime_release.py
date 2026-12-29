@@ -32,7 +32,7 @@ from infrastructure.sidecars.assets import (
 )
 from infrastructure.update.runtime import Upgrade
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "artifacts/runtimes"
 PLATFORMS = {"darwin": "macos-arm64", "win32": "win-x64"}
 CUA_VERSION = "0.1.0"
@@ -268,7 +268,7 @@ def main() -> None:
         releases.append((target, artifact))
         print(target.folder / artifact.filename, flush=True)
     if args.upload or args.upload_only:
-        from runtime_storage import publish
+        from tools.runtime_storage import publish
 
         publish(releases)
 

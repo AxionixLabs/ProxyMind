@@ -24,7 +24,7 @@ from pydantic import (
 
 from backend.utilities import const as service
 from metadata import const
-from runtime_release import (
+from tools.runtime_release import (
     CUA_VERSION,
     PLATFORMS,
     Artifact,
@@ -66,7 +66,7 @@ class ReleaseBucket:
             import boto3
             from botocore.config import Config
         except ImportError as error:
-            raise RuntimeError("Install requirements-release.txt to upload runtime artifacts") from error
+            raise RuntimeError("Install requirements.txt to upload runtime artifacts") from error
         self.bucket = bucket
         self.client = boto3.client(
             "s3", endpoint_url=f"https://{account}.r2.cloudflarestorage.com", region_name="auto",
