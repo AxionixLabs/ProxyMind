@@ -47,6 +47,8 @@ class ElicitationField:
     min_items: int = 0
     max_items: int = 64
     format: str | None = None
+    choice_descriptions: tuple[tuple[str, str], ...] = ()
+    allow_other: bool = False
 
     def validate(self, value: FormValue) -> None:
         """验证用户输入的真实类型和已声明约束，错误不包含输入正文。"""
@@ -63,7 +65,7 @@ class ElicitationField:
                 valid = valid and (self.minimum is None or value >= self.minimum) and (self.maximum is None or value <= self.maximum)
         elif self.kind == "string" and isinstance(value, str):
             valid = self.min_length <= len(value) <= self.max_length
-            valid = valid and (not self.choices or value in dict(self.choices))
+            valid = valid and (not self.choices or self.allow_other or value in dict(self.choices))
             if valid and self.format is not None:
                 valid = _valid_format(value, self.format)
         elif self.kind == "array" and isinstance(value, tuple):
@@ -92,7 +94,7 @@ def _valid_format(value: str, format_name: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ElicitationRequest:
-    """描述一次本地 MCP 交互；身份包含连接生成的唯一 ID 和来源调用，不进入线上审批协议。"""
+    """描述一次本地表单或内核提问，保留展示来源和调用身份，不进入线上审批协议。"""
 
     request_id: str
     server: str
@@ -102,6 +104,7 @@ class ElicitationRequest:
     url: str | None = None
     url_host: str | None = None
     elicitation_id: str | None = None
+    origin: typing.Literal["mcp", "user_input"] = "mcp"
 
     def validate_response(self, response: "ElicitationResponse") -> None:
         """在发送前再次核对结果，拒绝未知字段、重复字段及非 accept 的数据。"""

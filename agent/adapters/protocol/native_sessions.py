@@ -18,14 +18,19 @@ from pathlib import Path
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_extensions import (
     project_server_status,
+    project_servers,
     with_mcp_environment,
 )
 from agent.adapters.protocol.native_history import (
     final_reply_item,
     recorded_turn,
 )
+from agent.application.config.skills import SkillSelection
 from agent.application.turns.transcript import record_turn_finished
-from agent.domain.transcripts import TranscriptReplay
+from agent.domain.transcripts import (
+    TranscriptEntry,
+    TranscriptReplay,
+)
 from agent.ports.conversation import (
     ConfirmedTurn,
     ConversationHistoryPort,
@@ -81,6 +86,33 @@ class ThreadBinding:
             row = db.execute("SELECT tid FROM threads WHERE cwd=? AND cid=? AND sid=?", key).fetchone()
             return str(row[0]) if row else None
 
+    def discard(self, tid: str) -> None:
+        """仅撤销明确拒收首条输入的空线程，不触碰已由另一线程接管的绑定。"""
+        with contextlib.closing(sqlite3.connect(self.home / "threads.sqlite3")) as db, db:
+            db.execute(
+                "DELETE FROM threads WHERE cwd=? AND cid=? AND sid=? AND tid=?",
+                (self.cwd, self.cid, self.sid, tid),
+            )
+
+
+def _history_messages(history: ConversationHistoryPort, sid: str) -> typing.Iterator[TranscriptEntry]:
+    """只复制可用于对话的用户和助手消息，拒收的输入不得借导入或分支重新投递。"""
+    entries = tuple(entry for entry in history.read_transcript(sid) if entry.session_id == sid)
+    excluded: set[str] = set()
+    for entry in entries:
+        if not entry.turn_id or entry.actor != "system":
+            continue
+        if entry.event == "turn.started" and entry.payload.get("client_message_id") == entry.turn_id:
+            excluded.add(entry.turn_id)
+        elif entry.event in {"turn.completed", "turn.interrupted", "turn.failed"}:
+            if entry.payload.get("input_rejected") is True:
+                excluded.add(entry.turn_id)
+            else:
+                excluded.discard(entry.turn_id)
+    for entry in TranscriptReplay(entries).build():
+        if entry.event == "message.created" and entry.actor in ("user", "assistant") and entry.turn_id not in excluded:
+            yield entry
+
 
 @dataclass(slots=True, repr=False)
 class NativeConnection:
@@ -91,24 +123,93 @@ class NativeConnection:
     resources: contextlib.AsyncExitStack = field(default_factory=contextlib.AsyncExitStack)
     client: AsyncAgentRuntimeClient = field(init=False)
     tid: str | None = None
+    initial_binding: ThreadBinding | None = None
     host: HostCallbacks | None = None
     tools: list[Payload] = field(default_factory=list)
     reusable: bool = False
     skill_rules: Payload = field(default_factory=dict)
     notifications: asyncio.Task[None] | None = None
+    inventory: asyncio.Task[None] | None = None
+    skills_refresh: asyncio.Task[None] | None = None
+    skills_dirty: bool = False
+
+    def refresh_servers(self, runtime: NativeRuntime, tid: str) -> None:
+        """异步刷新已完成轮次的工具清单，旧线程或旧连接不得回写。"""
+        menu = runtime.mcp_menu() if runtime.mcp_menu else None
+        if menu is None or self.tid != tid or menu.connection_revision != self.settings["mcpRevision"]:
+            return
+        if self.inventory is not None:
+            self.inventory.cancel()
+
+        def current() -> bool:
+            """分页期间连接、线程和菜单均须保持有效。"""
+            return (
+                self.inventory is asyncio.current_task() and self.tid == tid
+                and runtime.mcp_menu is not None and runtime.mcp_menu() is menu
+                and menu.connection_revision == self.settings["mcpRevision"]
+            )
+
+        self.inventory = asyncio.create_task(
+            project_servers(self.client, tid, menu, current=current), name="mcp-inventory",
+        )
+
+    async def _refresh_skills(self, runtime: NativeRuntime, tid: str, cwd: str) -> None:
+        """合并同时写入的技能变化，目录失效时保留上次可用快照。"""
+        from agent_runtime import AgentRuntimeError
+
+        while self.skills_dirty and runtime.on_skills is not None:
+            self.skills_dirty = False
+            try:
+                async with asyncio.timeout(5):
+                    catalog = await runtime.skill_catalog(self.client, cwd)
+            except (AgentRuntimeError, OSError, ValueError):
+                if runtime.on_warning and self.skills_refresh is asyncio.current_task():
+                    runtime.on_warning(cwd, "技能目录刷新失败，已保留上次结果。")
+                continue
+            if self.tid != tid or self.skills_refresh is not asyncio.current_task():
+                return
+            if not self.skills_dirty:
+                selection = SkillSelection.parse(runtime.skill_settings() if runtime.skill_settings else None)
+                runtime.on_skills(cwd, selection.selected(catalog))
 
     async def observe(self, runtime: NativeRuntime, tid: str) -> None:
         """独占连接级通知，轮次流和独立管理操作各自使用专用订阅。"""
         from agent_runtime import AgentRuntimeError
-        from agent_runtime.generated.v2_all import McpServerStatusUpdatedNotification
+        from agent_runtime.generated.v2_all import (
+            ConfigWarningNotification,
+            GuardianWarningNotification,
+            McpServerStatusUpdatedNotification,
+            SkillsChangedNotification,
+            WarningNotification,
+        )
 
+        warnings: set[str] = set()
+        cwd = self.config.cwd
+        if not cwd:
+            raise ValueError("内核连接缺少工作区")
         try:
             while True:
                 event = (await self.client.next_notification()).payload
+                if self.tid != tid or self.notifications is not asyncio.current_task():
+                    return
                 if isinstance(event, McpServerStatusUpdatedNotification) and runtime.mcp_menu:
                     menu = runtime.mcp_menu()
                     if menu is not None and runtime.mcp_revision() == self.settings["mcpRevision"]:
                         project_server_status(event, menu, tid)
+                elif isinstance(event, SkillsChangedNotification) and runtime.on_skills:
+                    self.skills_dirty = True
+                    if self.skills_refresh is None or self.skills_refresh.done():
+                        self.skills_refresh = asyncio.create_task(
+                            self._refresh_skills(runtime, tid, cwd), name="skills-refresh",
+                        )
+                elif isinstance(event, ConfigWarningNotification) and runtime.on_warning:
+                    # 配置错误的 details 可能包含原始配置行和凭据。
+                    if event.summary not in warnings:
+                        warnings.add(event.summary)
+                        runtime.on_warning(cwd, event.summary)
+                elif isinstance(event, (WarningNotification, GuardianWarningNotification)) and runtime.on_warning:
+                    if event.thread_id is None or event.thread_id == tid:
+                        runtime.on_warning(cwd, event.message)
         except (AgentRuntimeError, OSError):
             self.reusable = False
 
@@ -141,15 +242,16 @@ class NativeConnection:
     async def close(self) -> None:
         """解除回调并等待进程和回执库关闭。"""
         self.host = None
-        observer, self.notifications = self.notifications, None
-        if observer is not None:
-            observer.cancel()
+        tasks = [task for task in (self.notifications, self.inventory, self.skills_refresh) if task is not None]
+        self.notifications = self.inventory = self.skills_refresh = None
+        for task in tasks:
+            task.cancel()
         try:
             await self.resources.aclose()
         finally:
-            if observer is not None:
+            for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
-                    await observer
+                    await task
 
 
 def _settings_delta(previous: AgentRuntimeConfig, current: AgentRuntimeConfig) -> Payload | None:
@@ -299,13 +401,14 @@ async def connect_thread(
             else:
                 messages = [
                     {"role": str(entry.actor), "content": str(entry.payload["content"])}
-                    for entry in TranscriptReplay(history.read_transcript(ctx.sid)).build()
-                    if entry.event == "message.created" and entry.actor in ("user", "assistant")
-                    and entry.turn_id != ctx.turn_id and entry.payload.get("content")
+                    for entry in _history_messages(history, ctx.sid)
+                    if entry.turn_id != ctx.turn_id and entry.payload.get("content")
                 ]
                 if messages:
                     await client.import_history(tid, messages)
                 binding.resolve(tid)
+                if not messages:
+                    connection.initial_binding = binding
             connection.tid = tid
             connection.notifications = asyncio.create_task(connection.observe(runtime, tid))
         elif tid and connection.tools != specs:
@@ -315,6 +418,7 @@ async def connect_thread(
         connection.tools = specs
         yield connection
     finally:
+        connection.initial_binding = None
         connection.host = None
         if not connection.reusable or review or sessions is None or sessions.connections.get(scope) is not connection:
             if sessions is not None and sessions.connections.get(scope) is connection:
@@ -374,6 +478,15 @@ class NativeSessions:
                     items.add(item_id)
         return None, items
 
+    def _has_input_marker(self, coordinates: TurnCoordinates) -> bool:
+        """只有带有本次提交标记的普通输入才能按消息标识恢复。"""
+        markers = [
+            entry.payload.get("client_message_id") for entry in self.history.read_transcript(coordinates.sid)
+            if entry.session_id == coordinates.sid and entry.turn_id == coordinates.turn_id
+            and entry.event == "turn.started" and entry.actor == "system"
+        ]
+        return markers == [coordinates.turn_id]
+
     async def reconcile_turn(self, coordinates: TurnCoordinates) -> ConfirmedTurn | None:
         """先查本地终态，断线时据内核回执补齐遗漏的终答和终态，最后才能解除门禁。"""
         confirmed, _ = self._local_turn(coordinates)
@@ -391,18 +504,26 @@ class NativeSessions:
         tid = ThreadBinding(self.runtime.home, cwd, coordinates.cid, sid).resolve()
         if tid is None:
             return None
-        with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
+        receipts = str(self.runtime.home / "receipts.sqlite3")
+        with ReceiptStore(receipts) as store:
             receipt = store.turn(tid, turn_id)
-            if receipt is None or not receipt.turn_id:
+            if receipt is None:
+                return None
+            recover_input = receipt.turn_id is None
+            if recover_input and (receipt.state != "unknown" or not self._has_input_marker(coordinates)):
                 return None
             config = await self.runtime.configure(cwd, {}, store, operation="management")
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
-                    turn = await recorded_turn(client, store, tid, turn_id)
+                    turn = await recorded_turn(
+                        client, store, tid, turn_id, client_message_id=turn_id if recover_input else None,
+                    )
             except (AgentRuntimeError, OSError, ValueError):
                 return None
-        if turn is None or turn.id != receipt.turn_id or turn.status.value not in {"completed", "failed", "interrupted"}:
+        if turn is None or not turn.id or turn.status.value not in {"completed", "failed", "interrupted"}:
+            return None
+        if not recover_input and turn.id != receipt.turn_id:
             return None
         # 仅在本地补写期间串行化跨进程对账，不持锁等待内核。
         with contextlib.closing(sqlite3.connect(self.runtime.home / "threads.sqlite3")) as db, db:
@@ -415,6 +536,11 @@ class NativeSessions:
             confirmed, items = self._local_turn(coordinates)
             if confirmed is not None:
                 return confirmed
+            if recover_input:
+                # SDK 的原始回执可能迟到，不用无条件写入覆盖它。
+                with ReceiptStore(receipts) as current:
+                    if current.turn(tid, turn_id) != receipt or not self._has_input_marker(coordinates):
+                        return None
             reply = final_reply_item(turn) if turn.status.value == "completed" else None
             text = ""
             sink = self.writer(self.path(sid), session_id=sid, turn_id=turn_id)
@@ -428,11 +554,35 @@ class NativeSessions:
                     # 记录器在磁盘不可写时可能只上报告警，读回成功后才能写终态。
                     if item_id not in self._local_turn(coordinates)[1]:
                         return None
-                record_turn_finished(sink, status=turn.status.value, error=turn.error.message if turn.error else None)
+                record_turn_finished(
+                    sink, status=turn.status.value, error=turn.error.message if turn.error else None,
+                    terminal_meta={"kernel_thread_id": tid, "kernel_turn_id": turn.id} if recover_input else None,
+                )
             finally:
                 sink.close()
             confirmed, _ = self._local_turn(coordinates)
             return replace(confirmed, recovered_reply=text) if confirmed else None
+
+    def _recovered_boundary(self, tid: str, turn_id: str) -> str | None:
+        """从原线程唯一绑定的会话中读取已确认的物理轮次，分支副本不能充当原件。"""
+        with contextlib.closing(sqlite3.connect(self.runtime.home / "threads.sqlite3")) as db:
+            rows = db.execute(
+                "SELECT cid,sid FROM threads WHERE cwd=? AND tid=?", (self.workspace(), tid),
+            ).fetchall()
+        if len(rows) != 1:
+            return None
+        cid, sid = rows[0]
+        if not self._has_input_marker(TurnCoordinates(cid, sid, turn_id)):
+            return None
+        matches = [
+            entry.payload.get("kernel_turn_id") for entry in self.history.read_transcript(sid)
+            if entry.session_id == sid and entry.turn_id == turn_id and entry.actor == "system"
+            and entry.event in {"turn.completed", "turn.interrupted", "turn.failed"}
+            and entry.payload.get("kernel_thread_id") == tid
+        ]
+        if len(matches) == 1 and isinstance(matches[0], str) and matches[0].strip():
+            return matches[0]
+        return None
 
     def _boundary(self, store: ReceiptStore, tid: str, turn_id: str) -> str:
         """沿分支来源查找原始轮次回执，不能把宿主消息标识当作内核轮次标识。"""
@@ -443,6 +593,10 @@ class NativeSessions:
                 receipt = store.turn(tid, turn_id)
                 if receipt and receipt.turn_id:
                     return receipt.turn_id
+                if receipt is not None:
+                    if receipt.state == "unknown" and (physical := self._recovered_boundary(tid, turn_id)):
+                        return physical
+                    break
                 row = db.execute("SELECT parent FROM lineage WHERE child=?", (tid,)).fetchone()
                 if not row:
                     break
@@ -484,12 +638,9 @@ class NativeSessions:
         prompt_source: typing.Literal["none", "server", "client"], before_turn_id: str | None = None,
     ) -> ConversationForkReceipt:
         """复制展示消息，已有线程的执行历史交给内核分支，未确认的请求禁止重放。"""
-        entries = TranscriptReplay(self.history.read_transcript(sid)).build()
         prompt = None
         copied = []
-        for entry in entries:
-            if entry.event != "message.created" or entry.actor not in ("user", "assistant"):
-                continue
+        for entry in _history_messages(self.history, sid):
             if before_turn_id and entry.turn_id == before_turn_id:
                 if entry.actor == "user":
                     prompt = ForkPrompt(

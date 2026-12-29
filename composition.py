@@ -20,7 +20,10 @@ from agent.application.config.settings import (
     AgentSettings,
     FeatureSettings,
 )
-from agent.application.config.skills import SkillSpec
+from agent.application.config.skills import (
+    SkillCatalogReceiver,
+    SkillSpec,
+)
 from agent.application.turns.foreground import ApplicationTurnForegroundLifecycle
 from agent.domain.approvals import ManagedNetworkRule
 from agent.domain.hooks import HookDefinitionConfig
@@ -48,6 +51,7 @@ from agent.ports.desktop import (
     DesktopExecutionPort,
     DesktopSessionLifecyclePort,
 )
+from agent.ports.presentation import ApplicationView
 from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.effects.journal import LocalEffectJournal
 from agent.stores.runs.store import SQLiteRunStore
@@ -72,6 +76,7 @@ from infrastructure.config.runtime_paths import (
 )
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.settings_session import SettingsSession
+from infrastructure.mcp.errors import redact_external_text
 from infrastructure.persistence.conversation_history import LocalConversationHistory
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
 from infrastructure.platform.network import StaticNetworkPolicy
@@ -320,6 +325,7 @@ class ApplicationHost:
             transcripts=transcripts,
         )
         root = application_layout.root if application_layout else Path(__file__).resolve().parent
+        receiver = self.frontend.runtime
         self.local_sessions = NativeSessions(
             NativeRuntime.discover(
                 root, state_home(), active_preferences=self.settings.preference_config,
@@ -327,6 +333,8 @@ class ApplicationHost:
                 extension_settings=self._extension_settings,
                 mcp_menu=lambda: self.execution.external_mcp,
                 skill_settings=lambda: self.settings.config.load().get("skills"),
+                on_warning=self._kernel_warning,
+                on_skills=receiver.refresh_skills if isinstance(receiver, SkillCatalogReceiver) else None,
             ),
             history, lambda: self.history_workspace,
             transcripts.writer, transcripts.path_for_session,
@@ -453,6 +461,17 @@ class ApplicationHost:
             self.execution.rebuild_client_registry()
             observe("workspace.changed", workspace=self.history_workspace)
         return self.history_workspace
+
+    def _kernel_warning(self, cwd: str, message: str) -> None:
+        """在当前工作区显示内核警告，命令行输出与模型正文分离。"""
+        if cwd != self.history_workspace:
+            return
+        warning = " ".join(redact_external_text(message).split())[:500]
+        if warning:
+            self.frontend.application.emit(ApplicationView(
+                type="config.warning", renderable=f"Warning: {warning}",
+                payload={"warnings": (warning,), "stream": "stderr"},
+            ))
 
     async def skill_catalog(self) -> tuple[SkillSpec, ...]:
         """为当前工作区加载内核技能，目录不可用时仍允许用户进入输入界面。"""

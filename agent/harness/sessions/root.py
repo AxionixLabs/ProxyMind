@@ -32,7 +32,10 @@ from agent.ports import (
 )
 from agent.protocol import AssistantReplySnapshot
 from agent.protocol.items import select_reply
-from agent.protocol.context_usage import ContextUsageRecord
+from agent.protocol.context_usage import (
+    ContextUsageRecord,
+    SessionTokenUsageRecord,
+)
 from agent.ports.conversation import (
     ConfirmedTurn,
     ContextUsageFeed,
@@ -148,7 +151,7 @@ class RootConversationSession:
         session_runtime_close: SessionRuntimeClose | None = None,
     ) -> None:
         self._history = history
-        self._manual_compaction_pending = False
+        self._manual_compaction_pending: int | None = None
         self._workspace = workspace
         self._permissions = permissions
         self._preference_config = preference_config
@@ -215,10 +218,10 @@ class RootConversationSession:
             return None
         return SessionExitSnapshot(
             cid=cid, sid=sid, disposition=disposition,
-            record=self._context_usage.view.record,
+            record=self._context_usage.committed,
             execution_settled=(
                 self._terminal_observed and not self._pending_turns
-                and not self._manual_compaction_pending
+                and self._manual_compaction_pending is None
             ),
             deletion_request_id=request_id,
         )
@@ -341,7 +344,7 @@ class RootConversationSession:
         self._exit_snapshot = None
         self._exit_snapshot_released = False
         self._state.fork_source_available = not initial
-        self._manual_compaction_pending = False
+        self._manual_compaction_pending = None
         self._pending_turns.clear()
         self._terminal_observed = False
         record = None if initial else self._history.load_context_usage(cid, sid)
@@ -399,7 +402,45 @@ class RootConversationSession:
         """按会话和触发方式识别手动压缩，完成记录可携带内核轮次标识。"""
         if (event.cid, event.sid) != (self.cid, self.sid) or event.trigger != "manual" or event.phase != "standalone":
             return
-        self._manual_compaction_pending = event.status in {"started", "unknown"}
+        previous = self._context_usage.committed
+        if event.status in {"started", "unknown"}:
+            # 记住压缩开始时的下一条用量序号，防止完成回执覆盖期间收到的新计数。
+            if event.status == "started" or self._manual_compaction_pending is None:
+                self._manual_compaction_pending = previous.event_seq + 1 if previous else 1
+            return
+        expected = self._manual_compaction_pending
+        self._manual_compaction_pending = None
+        if (
+            event.status == "completed" and previous is not None and previous.last_total_tokens is not None
+            and expected == previous.event_seq + 1
+        ):
+            self.record_context_usage(replace(
+                previous, turn_id=event.turn_id, event_seq=previous.event_seq + 1,
+                last_total_tokens=None, usage_source="unknown",
+            ))
+
+    def preview_context_usage(
+        self, cid: str, sid: str, turn_id: str, *, model: str, window: int | None,
+        last: int, total: SessionTokenUsageRecord,
+    ) -> None:
+        """只预览当前待确认轮次的内核快照，多个物理轮次共用一个提交序号。"""
+        if (cid, sid) != (self.cid, self.sid) or turn_id not in self._pending_turns:
+            return
+        previous = self._context_usage.committed
+        self._context_usage.preview(ContextUsageRecord(
+            cid, sid, turn_id, previous.event_seq + 1 if previous else 1,
+            1, window, last, total, "provider", model, "local",
+        ))
+
+    def finish_context_usage(self, cid: str, sid: str, turn_id: str, *, confirmed: bool) -> None:
+        """结算同一根轮次仍在显示的快照，失败或失联时恢复上次实报。"""
+        record = self._context_usage.view.record
+        if record is None or (record.cid, record.sid, record.turn_id) != (cid, sid, turn_id):
+            return
+        if confirmed:
+            self.record_context_usage(record)
+        else:
+            self._context_usage.preview(None)
 
     def record_context_usage(self, record: ContextUsageRecord) -> None:
         """先缓存当前会话的新事实，再提交展示投影。"""
@@ -725,7 +766,7 @@ class RootConversationSession:
                     )
             else:
                 candidate = candidate or self._capture_exit("archived" if reason == "archive" else "recoverable")
-            latest = self._context_usage.view.record
+            latest = self._context_usage.committed
             if candidate is not None and latest is not None and (
                 candidate.record is None or latest.event_seq > candidate.record.event_seq
             ):
@@ -733,7 +774,7 @@ class RootConversationSession:
         self._exit_snapshot = None
         if reason == "error":
             self._exit_snapshot_released = True
-        self._manual_compaction_pending = False
+        self._manual_compaction_pending = None
         if reason != "archive":
             self._context_usage.close(clear_listeners=reason == "exit")
         cid = str(self._state.cid or "").strip()
@@ -856,10 +897,10 @@ class RootConversationSession:
             if self._session_runtime_close is not None:
                 await self._session_runtime_close(cid, sid)
             if is_current:
-                latest = self._context_usage.view.record
+                latest = self._context_usage.committed
                 if latest is not None and self._exit_snapshot is not None:
                     self._exit_snapshot = replace(self._exit_snapshot, record=latest)
-                self._manual_compaction_pending = False
+                self._manual_compaction_pending = None
                 self._context_usage.close()
                 path = self._transcript_path_for(sid)
                 await self._finish_end(

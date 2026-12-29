@@ -15,6 +15,7 @@ from dataclasses import (
 )
 from pathlib import Path
 
+from agent.adapters.protocol.native_config import HOST_CALLBACK_TIMEOUT_SEC
 from agent.application.mcp.elicitation import (
     elicitation_form,
     elicitation_text,
@@ -39,6 +40,7 @@ from agent.domain.tool_policy import CUA_REPL_JS_TOOL
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.protocol.json_value import ThawedJsonValue
+from observability import observe
 
 if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import FileChangeThreadItem
@@ -265,6 +267,35 @@ def _approval_decisions(approval: Payload, params: Payload) -> Payload:
     return choices
 
 
+def _question_field(question: ThawedJsonValue) -> ElicitationField:
+    """保留提问选项和描述，额外允许自填不会取消原有选项。"""
+    if not isinstance(question, dict) or question.get("isSecret", False) is not False:
+        raise ValueError("不支持的提问")
+    name = elicitation_text(question.get("id"), limit=256)
+    prompt = elicitation_text(question.get("question"))
+    header = elicitation_text(question.get("header", ""))
+    other = question.get("isOther", False)
+    if not name.strip() or not prompt.strip() or not isinstance(other, bool):
+        raise ValueError("无效的提问")
+    descriptions: dict[str, str] = {}
+    options = question.get("options")
+    if options is not None:
+        if not isinstance(options, list):
+            raise ValueError("无效的提问选项")
+        for option in options:
+            if not isinstance(option, dict):
+                raise ValueError("无效的提问选项")
+            label = elicitation_text(option.get("label"))
+            if not label.strip() or label in descriptions:
+                raise ValueError("选项名称为空或重复")
+            descriptions[label] = elicitation_text(option.get("description", ""))
+    return ElicitationField(
+        name, prompt, header, "string", True, min_length=1,
+        choices=tuple((label, label) for label in descriptions),
+        choice_descriptions=tuple(descriptions.items()), allow_other=other,
+    )
+
+
 @dataclass(slots=True)
 class HostCallbacks:
     """绑定单轮工具快照和交互端口，拒绝未声明的请求。"""
@@ -331,6 +362,30 @@ class HostCallbacks:
         return {"files": paths, "patch": "\n".join(lines)} if paths else None
 
     async def answer(self, method: str, params: Payload) -> Payload:
+        """在 SDK 截止前撤下未完成的交互，超时按各自正式契约收束。"""
+        deadline = asyncio.timeout(HOST_CALLBACK_TIMEOUT_SEC)
+        try:
+            async with deadline:
+                response = await self._dispatch(method, params)
+            if not deadline.expired():
+                return response
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+        observe("kernel.callback.timeout", level="WARNING", method=method)
+        if method == "item/tool/call":
+            return {"success": False, "contentItems": [{
+                "type": "inputText", "text": "Host tool timed out. Verify the outcome before retrying.",
+            }]}
+        if method == "item/tool/requestUserInput":
+            return {"answers": {}}
+        if method == "mcpServer/elicitation/request":
+            return {"action": "cancel", "content": None, "_meta": None}
+        if method == "item/permissions/requestApproval":
+            return {"permissions": {}, "scope": "turn"}
+        return {"decision": "cancel"}
+
+    async def _dispatch(self, method: str, params: Payload) -> Payload:
         """在当前事件循环等待工具、用户输入和最小范围的一次性审批。"""
         if method == "item/tool/call":
             return await self._call(params)
@@ -488,30 +543,25 @@ class HostCallbacks:
     async def _ask(self, params: Payload) -> Payload:
         """将内核问题投递到宿主交互队列，取消或非交互执行时不代答。"""
         questions = params.get("questions")
-        if self.elicitation is None or not isinstance(questions, list) or not questions:
+        item = params.get("itemId")
+        if (
+            self.elicitation is None or not isinstance(questions, list) or not questions
+            or not isinstance(item, str) or not item.strip()
+        ):
             return {"answers": {}}
-        fields: list[ElicitationField] = []
-        for question in questions:
-            if not isinstance(question, dict) or question.get("isSecret"):
-                return {"answers": {}}
-            name, prompt = question.get("id"), question.get("question")
-            if not isinstance(name, str) or not name or not isinstance(prompt, str):
-                return {"answers": {}}
-            options = question.get("options")
-            labels = [
-                str(option["label"]) for option in options
-                if isinstance(option, dict) and option.get("label")
-            ] if isinstance(options, list) else []
-            fields.append(ElicitationField(
-                name, prompt, str(question.get("header") or ""), "string", True,
-                choices=tuple((label, label) for label in labels) if not question.get("isOther") else (),
-            ))
         ctx = self.context
-        item = str(params.get("itemId") or params.get("turnId") or ctx.turn_id)
-        response = await self.elicitation.request_elicitation(ElicitationRequest(
-            f"{ctx.turn_id}-{item}", "local", McpInvocation(ctx.sid, ctx.turn_id, item, ctx.agent.agent_id),
-            "请补充任务信息", tuple(fields),
-        ))
+        try:
+            fields = tuple(_question_field(question) for question in questions)
+            if len({field.name for field in fields}) != len(fields):
+                return {"answers": {}}
+            request = ElicitationRequest(
+                f"{ctx.turn_id}-{item}", "local", McpInvocation(ctx.sid, ctx.turn_id, item, ctx.agent.agent_id),
+                "请补充任务信息", fields, origin="user_input",
+            )
+            response = await self.elicitation.request_elicitation(request)
+            request.validate_response(response)
+        except ValueError:
+            return {"answers": {}}
         if response.action != "accept":
             return {"answers": {}}
         return {"answers": {key: {"answers": [str(value)]} for key, value in response.content}}

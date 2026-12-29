@@ -1,21 +1,29 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
+from __future__ import annotations
+
 import base64
 import typing
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from agent.application.turns.execution import TurnExecution
+from agent.application.turns.run_result import RunResult
 from agent.ports import (
     OutputSession,
     OutputSessionFactory,
     OutputSurfaceContext,
+    TurnInputEventHandler,
+    TurnSessionContextPort,
 )
-from agent.ports import TurnSessionContextPort
+from agent.ports.transcript import TranscriptSink
 from agent.protocol import ReviewIntent
+from agent.protocol.commands import SteerTurnInput
 from agent.protocol.json_value import (
     JsonValue,
     ThawedJsonValue,
+    thaw_object,
 )
 from protocol.schema.identifiers import short_uid
 from protocol.schema.review import (
@@ -24,6 +32,19 @@ from protocol.schema.review import (
     ReviewCustomTarget,
     parse_review_target,
 )
+from protocol.schema.stream_events import (
+    MarkerEvent,
+    TurnInputAcceptedEvent,
+)
+
+if typing.TYPE_CHECKING:
+    from agent_runtime import (
+        AsyncAgentRuntimeClient,
+        TurnSubmission,
+    )
+    from agent_runtime.errors import JsonRpcError
+
+    from agent.adapters.protocol.native_sessions import NativeSessions
 
 Callback = typing.Callable[..., typing.Any]
 
@@ -58,6 +79,100 @@ def turn_inputs(
                 raise ValueError("请使用图片或 UTF-8 文本附件") from exc
             items.append({"type": "text", "text": f"{file.get('filename')}\n{text}"})
     return items
+
+
+def _input_rejected(error: JsonRpcError) -> bool:
+    """仅识别提交接口明确拒收的请求、方法、参数和队列过载错误。"""
+    return error.code in {-32600, -32601, -32602, -32001}
+
+
+async def submit_input(
+    client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution, review: ReviewIntent | None,
+) -> TurnSubmission | RunResult:
+    """按轮次身份提交一次，只有普通输入明确被拒收时才返回本地失败结果。"""
+    from agent_runtime.errors import JsonRpcError
+
+    key = execution.context.turn_id
+    if review is not None:
+        return await client.review_once(tid, key, review_target(review))
+    try:
+        items = turn_inputs(execution.message, execution.input_payload.get("attachments", ()))
+    except ValueError as error:
+        if client.receipts.turn(tid, key) is not None:
+            raise
+        return RunResult(status="failed", reason="input_rejected", error=str(error))
+    try:
+        return await client.submit_once(tid, key, items, {"clientUserMessageId": key})
+    except JsonRpcError as error:
+        if not _input_rejected(error):
+            raise
+        return RunResult(status="failed", reason="input_rejected", error=str(error))
+
+
+@contextmanager
+def bind_turn_input(
+    sessions: NativeSessions | None, client: AsyncAgentRuntimeClient, tid: str, turn_id: str,
+    execution: TurnExecution, transcript: TranscriptSink, input_event: TurnInputEventHandler | None,
+) -> typing.Iterator[None]:
+    """在物理轮次存续期间绑定追加输入，仅在内核确认后写入本地消息。"""
+    from agent_runtime import AgentRuntimeError
+    from agent_runtime.errors import JsonRpcError
+    from agent_runtime.generated.v2_all import TurnSteerResponse
+
+    ctx = execution.context
+    outcomes: dict[str, tuple[SteerTurnInput, bool | None]] = {}
+
+    async def steer(value: SteerTurnInput) -> bool | None:
+        """只投递一次，无法确认时交给前端保留草稿。"""
+        message_id = value.client_message_id
+        if message_id in outcomes:
+            previous, outcome = outcomes[message_id]
+            return outcome if previous == value else None
+        outcomes[message_id] = (value, None)
+        try:
+            items = turn_inputs(value.text, value.attachments)
+        except ValueError:
+            outcomes[message_id] = (value, False)
+            return False
+        try:
+            response = await client.request("turn/steer", {
+                "threadId": tid, "expectedTurnId": turn_id,
+                "clientUserMessageId": message_id, "input": items,
+            }, response_model=TurnSteerResponse)
+        except JsonRpcError as error:
+            if _input_rejected(error):
+                outcomes[message_id] = (value, False)
+                return False
+            return None
+        except (AgentRuntimeError, OSError, ValueError):
+            return None
+        if response.turn_id != turn_id:
+            return None
+        outcomes[message_id] = (value, True)
+        payload: dict[str, ThawedJsonValue] = {"content": value.text, "client_message_id": message_id}
+        if value.attachments:
+            payload["attachments"] = [thaw_object(file, field_name="attachment") for file in value.attachments]
+        transcript.append("message.created", actor="user", payload=payload)
+        if input_event is not None:
+            input_event(TurnInputAcceptedEvent(
+                type="turn.input.accepted", turn_id=ctx.turn_id, client_message_id=message_id,
+            ))
+        return True
+
+    scope = (ctx.cid, ctx.sid, ctx.turn_id)
+    active = (tid, client)
+    if sessions is not None:
+        sessions.controls[scope] = steer
+        sessions.active_threads[ctx.sid] = active
+    try:
+        if input_event is not None:
+            input_event(MarkerEvent(type="turn.started", cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id))
+        yield
+    finally:
+        if sessions is not None and sessions.controls.get(scope) is steer:
+            del sessions.controls[scope]
+            if sessions.active_threads.get(ctx.sid) is active:
+                del sessions.active_threads[ctx.sid]
 
 
 @dataclass(frozen=True, slots=True)

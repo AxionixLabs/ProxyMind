@@ -243,6 +243,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     host = ApplicationHost.__new__(ApplicationHost)
     catalog = AsyncMock(return_value=())
     host.local_sessions = SimpleNamespace(runtime=SimpleNamespace(list_skills=catalog))
+    host.file_search = Mock()
     host.history_workspace = normalize_workspace(launch)
     host.settings = SettingsSession(config, Preferences(config), preset_permissions("auto"))
     host.javascript_execution = SimpleNamespace()

@@ -40,6 +40,8 @@ def build_turn_input_payload(
 def record_turn_started(
     transcript: TranscriptSink,
     execution: TurnExecution,
+    *,
+    client_message_id: str | None = None,
 ) -> None:
     """写入会话边界、轮次边界和用户输入。"""
     context = execution.context
@@ -65,7 +67,10 @@ def record_turn_started(
             payload=session_payload,
         )
 
-    transcript.append("turn.started", actor="system")
+    transcript.append(
+        "turn.started", actor="system",
+        payload={"client_message_id": client_message_id} if client_message_id else None,
+    )
     transcript.append(
         "message.created",
         actor="user",

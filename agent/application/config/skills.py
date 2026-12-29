@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
+import typing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,15 @@ class SkillSpec:
     source: str
     root: Path
     entry: Path
+
+
+@typing.runtime_checkable
+class SkillCatalogReceiver(typing.Protocol):
+    """接收内核刷新后的技能目录，交互前端只能替换当前工作区的补全快照。"""
+
+    def refresh_skills(self, cwd: str, skills: tuple[SkillSpec, ...]) -> None:
+        """在输入界面存活期间应用已按用户配置筛选的技能。"""
+        ...
 
 
 @dataclass(frozen=True, slots=True)

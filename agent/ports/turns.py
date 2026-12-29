@@ -8,7 +8,7 @@ from collections.abc import (
 )
 
 from agent.domain.policies import PermissionSettings
-from agent.protocol.context_usage import ContextUsageRecord
+from agent.protocol.context_usage import SessionTokenUsageRecord
 from protocol.schema.stream_events import StreamEvent
 from protocol.schema.turn_inputs import TurnInput
 from .mcp_session import McpSessionPort
@@ -223,8 +223,15 @@ class TurnSessionStatePort(typing.Protocol):
         """接收内核提交和终态事实，准备阶段不改变会话状态。"""
         ...
 
-    def record_context_usage(self, record: ContextUsageRecord) -> None:
-        """保存当前根会话的完整用量事实，拒绝跨会话或旧记录。"""
+    def preview_context_usage(
+        self, cid: str, sid: str, turn_id: str, *, model: str, window: int | None,
+        last: int, total: SessionTokenUsageRecord,
+    ) -> None:
+        """只向当前根轮次发布内核的实时用量，不将预览写入历史。"""
+        ...
+
+    def finish_context_usage(self, cid: str, sid: str, turn_id: str, *, confirmed: bool) -> None:
+        """按内核终态提交或撤销匹配轮次的用量预览。"""
         ...
 
     def queue_turn_context(self, contexts: typing.Iterable[str]) -> None:

@@ -157,6 +157,7 @@ async def test_child_control_requires_current_parent_and_live_turn(tmp_path, nam
 @pytest.mark.parametrize(("cancel", "confirmed"), [(False, True), (True, True), (True, False)])
 async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_path, cancel, confirmed):
     sdk = pytest.importorskip("agent_runtime")
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     sessions = NativeSessions(runtime, Mock(), lambda: str(tmp_path), Mock(), Mock())
     kernel = NativeKernel(runtime, Mock(), sessions=sessions)
@@ -167,6 +168,7 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
     client.receipts.turn.return_value = None
     client.unregister_turn_notifications = Mock()
     client.submit_once.return_value = sdk.TurnSubmission("native-turn", True)
+    client.request.return_value = api.TurnSteerResponse(turn_id="native-turn")
     sink = Mock()
     events = []
     sink.input_event = events.append
@@ -182,6 +184,7 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
         ))
         for _ in range(2):
             assert await sessions.steer("c", "s", "t", value)
+        assert await sessions.steer("c", "s", "t", SteerTurnInput("message", "changed")) is None
         assert [e.type for e in events] == ["turn.started", "turn.input.accepted"]
         assert events[-1].client_message_id == "message"
         if cancel:
@@ -198,7 +201,10 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
         client.turn_interrupt.assert_not_awaited()
     client.submit_once.assert_awaited_once()
     assert [call.kwargs["terminal"] for call in ctx.session_state.observe_kernel_turn.call_args_list] == ([False, True] if confirmed else [False])
-    client.turn_steer.assert_awaited_once_with("thread", "native-turn", [{"type": "text", "text": "more"}])
+    client.request.assert_awaited_once_with("turn/steer", {
+        "threadId": "thread", "expectedTurnId": "native-turn", "clientUserMessageId": "message",
+        "input": [{"type": "text", "text": "more"}],
+    }, response_model=api.TurnSteerResponse)
     client.unregister_turn_notifications.assert_called_once_with("native-turn")
     sink.transcript.append.assert_called_once()
     assert not sessions.controls and not sessions.active_threads
@@ -233,6 +239,10 @@ async def test_fork_unknown_result_is_never_resubmitted(tmp_path):
 async def test_fork_replays_edits_once_and_restores_selected_input(tmp_path):
     history, writer = Mock(), Mock()
     history.read_transcript.return_value = (
+        TranscriptEntry("t", "message.created", "s", "rejected", "user", {"content": "declined"}),
+        TranscriptEntry("t", "turn.failed", "s", "rejected", "system", {"input_rejected": True}),
+        TranscriptEntry("t", "turn.started", "s", "unsent", "system", {"client_message_id": "unsent"}),
+        TranscriptEntry("t", "message.created", "s", "unsent", "user", {"content": "uncertain"}),
         TranscriptEntry("t", "message.created", "s", "1", "user", {"content": "before"}),
         TranscriptEntry("t", "message.updated", "s", "1", "user", {"content": "edited"}),
         TranscriptEntry("t", "message.created", "s", "1", "assistant", {"content": "reply"}),
@@ -816,6 +826,103 @@ async def test_goal_preflight_failure_can_retry_but_unknown_result_cannot(tmp_pa
 
 
 @pytest.mark.anyio
+async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_path, repository_root):
+    sdk = pytest.importorskip("agent_runtime")
+    from agent_runtime.errors import TransportClosedError
+    from agent.application.turns.context import (
+        AgentContext,
+        TurnContext,
+    )
+    from agent.application.turns.execution import TurnExecution
+    from agent.ports import (
+        OutputSession,
+        TurnSessionContextPort,
+    )
+    from agent.protocol import TurnCoordinates
+    from infrastructure.persistence.transcripts import (
+        TranscriptReader,
+        TranscriptWriter,
+    )
+
+    binary = NativeRuntime.discover(repository_root, tmp_path).binary
+    if binary is None or not binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    runtime = NativeRuntime(binary, tmp_path / "kernel")
+    cwd = str(tmp_path.resolve())
+    path = tmp_path / "history.jsonl"
+    history = Mock()
+    history.read_transcript.side_effect = lambda sid: TranscriptReader(path).read()
+    sessions = NativeSessions(runtime, history, lambda: cwd, TranscriptWriter, lambda sid: str(path))
+    kernel = NativeKernel(runtime, history, sessions=sessions)
+    binding = ThreadBinding(runtime.home, cwd, "cid", "sid")
+    requests = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append([m["content"] for m in body["messages"] if m["role"] == "user"])
+            _send_chat_reply(self, body["model"], {"role": "assistant", "content": "confirmed"})
+
+    def output(_, *, context, animate):
+        return Mock(
+            spec=OutputSession, context=context, open=AsyncMock(), close=AsyncMock(),
+            activity=AsyncMock(), content=AsyncMock(), presentation=AsyncMock(),
+        )
+
+    async def run(key, text):
+        context = TurnContext(
+            agent=AgentContext.root("sid"), cid="cid", sid="sid", turn_id=key, source="test",
+            model="local", cwd=cwd, permissions=PermissionSettings("read-only", "never"),
+            session_context=Mock(spec=TurnSessionContextPort, animate=False),
+            transcript_path=str(path), transcript_factory=TranscriptWriter,
+        )
+        return await kernel.run(TurnExecution(context, text), profile, None, [], {}, output)
+
+    start = sdk.AgentRuntimeClient.turn_start
+    completed = []
+
+    def lose_response(client, *args, **kwargs):
+        started = start(client, *args, **kwargs)
+        completed.append(client.wait_for_turn_completed(started.turn.id).turn.id)
+        raise TransportClosedError("lost start acknowledgement")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        profile = {"primary": {
+            "enabled": True, "provider": "local", "model": "local", "route": "chat_completions",
+            "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+        }}
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            async with asyncio.timeout(30):
+                rejected = await run("first", "x" * 1_048_577)
+                assert rejected.status == "failed" and rejected.reason == "input_rejected"
+                assert binding.resolve() is None and not requests
+                with patch.object(sdk.AgentRuntimeClient, "turn_start", lose_response):
+                    assert (await run("second", "corrected")).status == "reconciliation_required"
+                tid = binding.resolve()
+                assert tid and len(completed) == 1
+                assert len(requests) == 1 and requests[0][-1] == "corrected"
+                assert "x" * 100 not in str(requests[0])
+                coordinates = TurnCoordinates("cid", "sid", "second")
+                confirmed = await sessions.reconcile_turn(coordinates)
+                assert confirmed and confirmed.status == "completed" and confirmed.recovered_reply == "confirmed"
+                again = await sessions.reconcile_turn(coordinates)
+                assert again and not again.recovered_reply
+                with sdk.ReceiptStore(str(runtime.home / "receipts.sqlite3")) as store:
+                    assert store.turn(tid, "second").state == "unknown"
+                    assert sessions._boundary(store, tid, "second") == completed[0]
+                assert (await run("third", "x" * 1_048_577)).status == "failed"
+                assert binding.resolve() == tid
+                assert (await run("fourth", "continue")).ok
+                assert binding.resolve() == tid and len(requests) == 2
+        finally:
+            await sessions.close()
+            server.shutdown()
+            worker.join()
+
+
+@pytest.mark.anyio
 async def test_unknown_receipt_does_not_resubmit(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
@@ -827,7 +934,9 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
     sink.finish.return_value = RunResult(status="reconciliation_required")
     client.submit_once.return_value = sdk.TurnSubmission(None, False)
     await kernel._submit(client, "tid", execution, sink)
-    client.submit_once.assert_awaited_once_with("tid", "key", [{"type": "text", "text": "hello"}])
+    client.submit_once.assert_awaited_once_with(
+        "tid", "key", [{"type": "text", "text": "hello"}], {"clientUserMessageId": "key"},
+    )
     execution.context.session_state.observe_kernel_turn.assert_called_once_with("c", "s", "key", terminal=False)
     client.turn_start.assert_not_awaited()
     client.receipts.turn.assert_called_once_with("tid", "key")
@@ -901,6 +1010,79 @@ def _send_chat_reply(handler: BaseHTTPRequestHandler, model: str, reply: dict) -
         }
         handler.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
     handler.wfile.write(b"data: [DONE]\n\n")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("interactive", [False, True])
+async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repository_root, interactive):
+    pytest.importorskip("agent_runtime")
+    binary = NativeRuntime.discover(repository_root, tmp_path).binary
+    if binary is None or not binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    runtime = NativeRuntime(binary, tmp_path / "kernel")
+    history = Mock()
+    history.read_transcript.return_value = []
+    dialog = AsyncMock() if interactive else None
+    if dialog is not None:
+        dialog.request_elicitation.return_value = ElicitationResponse("accept", (("target", "Custom"),))
+    kernel = NativeKernel(runtime, history, dialog)
+    catalogs = []
+    answers = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            names = {tool.get("function", {}).get("name") for tool in body["tools"]}
+            catalogs.append("request_user_input" in names)
+            answers.extend(json.loads(msg["content"]) for msg in body["messages"] if msg["role"] == "tool")
+            reply = {"role": "assistant", "content": "done"}
+            if catalogs[0] and len(catalogs) == 1:
+                arguments = {"questions": [{
+                    "id": "target", "question": "Choose a target", "header": "Target",
+                    "options": [
+                        {"label": "A", "description": "First"},
+                        {"label": "B", "description": "Second"},
+                    ],
+                }]}
+                reply = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "ask", "type": "function",
+                    "function": {"name": "request_user_input", "arguments": json.dumps(arguments)},
+                }]}
+            _send_chat_reply(self, body["model"], reply)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        worker = threading.Thread(target=model.serve_forever, daemon=True)
+        worker.start()
+        try:
+            context = SimpleNamespace(
+                cwd=str(tmp_path), cid="client", sid="session", session_state=None, turn_id="question",
+                agent=SimpleNamespace(agent_id="root"), permissions=PermissionSettings("read-only", "never"),
+            )
+            host = HostCallbacks(context, {}, {"primary": {
+                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
+                "model": "mock", "route": "chat_completions",
+            }}, dialog)
+            sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(), host=host)
+            execution = SimpleNamespace(
+                context=context, message="ask", system_message="", additional_context=(), input_payload={}, goal=None,
+            )
+            async with asyncio.timeout(15):
+                result = await kernel._execute(execution, host, sink)
+            assert result.ok, result.error
+        finally:
+            model.shutdown()
+            worker.join()
+    assert catalogs == ([True, True] if interactive else [False])
+    if dialog is not None:
+        dialog.request_elicitation.assert_awaited_once()
+        request = dialog.request_elicitation.await_args.args[0]
+        assert request.origin == "user_input"
+        field, = request.fields
+        assert field.allow_other and field.choices == (("A", "A"), ("B", "B"))
+        assert field.choice_descriptions == (("A", "First"), ("B", "Second"))
+        assert answers == [{"answers": {"target": {"answers": ["Custom"]}}}]
+    else:
+        assert not answers
 
 
 @requires_desktop_cli

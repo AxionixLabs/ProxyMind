@@ -3,7 +3,28 @@ from pathlib import Path
 
 import pytest
 
-from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_config import (
+    HOST_CALLBACK_TIMEOUT_SEC,
+    NativeRuntime,
+)
+from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_TIMEOUT_SEC
+
+
+@pytest.mark.anyio
+async def test_kernel_capabilities_follow_frontend_and_allow_callback_cleanup(tmp_path):
+    pytest.importorskip("agent_runtime")
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    preferences = {"primary": {"enabled": True, "model": "test", "base_url": "http://127.0.0.1:1/v1"}}
+    for interactive in (True, False):
+        config = await runtime.configure(str(tmp_path), preferences, None, user_input=interactive)
+        assert config.tool_capabilities["userInput"] is interactive
+        assert ("userInput" in config.required_capabilities) is interactive
+        assert ("features.default_mode_request_user_input=true" in config.config_overrides) is interactive
+        assert config.callback_timeout > HOST_CALLBACK_TIMEOUT_SEC >= EXEC_COMMAND_DEFAULT_TIMEOUT_SEC + 210
+    management = await runtime.configure(str(tmp_path), {}, None, operation="management", user_input=True)
+    assert management.tool_capabilities is None
+    assert "userInput" not in management.required_capabilities
+    assert "features.default_mode_request_user_input=true" not in management.config_overrides
 
 
 @pytest.mark.anyio

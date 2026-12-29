@@ -24,6 +24,31 @@ def form(fields):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("actions", "answer"), [
+    (["choice:0"], "A"),
+    (["other", "Custom"], "Custom"),
+    (["other", None, "choice:1"], "B"),
+])
+async def test_agent_questions_keep_choices_descriptions_and_custom_answer(actions, answer):
+    field = ElicitationField(
+        "q", "Choose", "Target", "string", True, choices=(("A", "A"), ("B", "B")),
+        choice_descriptions=(("A", "First"), ("B", "Second")), allow_other=True,
+    )
+    request = ElicitationRequest(
+        "input", "local", McpInvocation("s", "t", "c", "root"), "Select a target",
+        fields=(field,), origin="user_input",
+    )
+    select = AsyncMock(side_effect=["field:0", *actions, "accept"])
+    response = await present_elicitation(request, select)
+    assert response.content == (("q", answer),)
+    overview, choices = [call.args[0] for call in select.await_args_list[:2]]
+    assert "MCP" not in overview.title
+    assert [(item.label, item.detail) for item in choices.options] == [
+        ("A", "First"), ("B", "Second"), ("Other", "Enter your own answer"),
+    ]
+
+
+@pytest.mark.anyio
 async def test_form_edits_validates_and_reviews_defaults_before_submit():
     request = form((
         ElicitationField("name", "Name", "", "string", True, min_length=1),

@@ -12,6 +12,7 @@ from dataclasses import (
 from functools import partial
 from pathlib import Path
 
+from agent.application.config.skills import SkillSpec
 from agent.domain.mcp_elicitation import (
     ElicitationRequest,
     ElicitationResponse,
@@ -1971,6 +1972,13 @@ class TuiRuntime(object):
     def invalidate(self) -> None:
         """请求重新绘制当前稳定画布。"""
         self.screen.invalidate()
+
+    def refresh_skills(self, cwd: str, skills: tuple[SkillSpec, ...]) -> None:
+        """只更新当前工作区的技能，保留正在编辑的输入和光标。"""
+        if self._closing or self.input_model.workspace_root != Path(cwd):
+            return
+        self.input_model.set_skills(skills)
+        self.invalidate()
 
     def _refresh_file_search_results(self) -> None:
         """在当前事件循环应用搜索快照，忽略屏幕退出后的结果。"""

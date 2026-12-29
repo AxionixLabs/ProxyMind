@@ -25,6 +25,18 @@ class ContextUsageProjection:
         """返回当前可见快照。"""
         return self._view
 
+    @property
+    def committed(self) -> ContextUsageRecord | None:
+        """返回已确认的会话用量，退出和恢复不采用进行中的预览。"""
+        return self._record
+
+    def preview(self, record: ContextUsageRecord | None) -> None:
+        """展示本轮最近快照或撤回预览，均不推进已提交序号。"""
+        if record is None:
+            self._publish_record(self._record)
+        elif self.accepts(record):
+            self._publish_record(record)
+
     def subscribe(self, listener: Callable[[ContextUsageView], None]) -> Callable[[], None]:
         """立即交付当前值并返回幂等的取消订阅函数。"""
         self._listeners.append(listener)
@@ -52,7 +64,7 @@ class ContextUsageProjection:
         if initial:
             self._publish(ContextUsageView("initial"))
         else:
-            self._publish_record()
+            self._publish_record(record)
 
     def accepts(self, record: ContextUsageRecord) -> bool:
         """仅接收活动会话中比已保存事实更新的事件序号。"""
@@ -71,7 +83,7 @@ class ContextUsageProjection:
         if not self.accepts(record):
             return False
         self._record = record
-        self._publish_record()
+        self._publish_record(record)
         return True
 
     def close(self, *, clear_listeners: bool = False) -> None:
@@ -82,9 +94,8 @@ class ContextUsageProjection:
         if clear_listeners:
             self._listeners.clear()
 
-    def _publish_record(self) -> None:
+    def _publish_record(self, record: ContextUsageRecord | None) -> None:
         """根据可靠计数的可用性形成展示状态。"""
-        record = self._record
         known = record is not None and (
             (record.model_context_window is not None and record.last_total_tokens is not None)
             or (

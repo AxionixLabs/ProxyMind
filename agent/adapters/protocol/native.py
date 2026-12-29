@@ -27,7 +27,6 @@ from agent.adapters.protocol.native_callbacks import (
 from agent.adapters.protocol.native_compaction import compaction_latency
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_extensions import (
-    project_servers,
     verify_hooks,
     with_mcp_environment,
 )
@@ -38,9 +37,9 @@ from agent.adapters.protocol.native_sessions import (
 )
 from agent.adapters.protocol.native_tasks import run_goal
 from agent.adapters.protocol.turn_setup import (
+    bind_turn_input,
     prepare_stream_turn,
-    review_target,
-    turn_inputs,
+    submit_input,
 )
 from agent.application.config.settings import (
     AgentSettings,
@@ -91,11 +90,7 @@ from agent.ports.conversation import ConversationHistoryPort
 from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.ports.process_tools import KernelTerminalPort
 from agent.ports.transcript import TranscriptSink
-from agent.protocol.context_usage import (
-    ContextUsageRecord,
-    SessionTokenUsageRecord,
-)
-from agent.protocol.commands import SteerTurnInput
+from agent.protocol.context_usage import SessionTokenUsageRecord
 from agent.protocol import ReviewIntent
 from agent.protocol.items import (
     AssistantTextPhase,
@@ -106,11 +101,7 @@ from agent.protocol.json_value import (
     freeze_json,
     thaw_object,
 )
-from protocol.schema.stream_events import (
-    ContextCompactionEvent,
-    MarkerEvent,
-    TurnInputAcceptedEvent,
-)
+from protocol.schema.stream_events import ContextCompactionEvent
 
 if typing.TYPE_CHECKING:
     from agent_runtime import AsyncAgentRuntimeClient
@@ -133,8 +124,6 @@ class NativeOutput:
     usage: dict[str, int]
     activity: TurnActivityProjector
     buffered: set[str]
-    total: SessionTokenUsageRecord | None = None
-    window: int | None = None
     input_event: TurnInputEventHandler | None = None
     compactions: dict[str, bool] = field(default_factory=dict)
     compaction_seq: int = 0
@@ -142,6 +131,8 @@ class NativeOutput:
     tool_starts: set[str] = field(default_factory=set)
     tool_results: set[str] = field(default_factory=set)
     pending_commands: dict[str, str] = field(default_factory=dict)
+    terminal_wait: tuple[str, str, str] | None = None
+    terminal_wait_seq: int = 0
     host: HostCallbacks | None = None
     last_plan: PlanUpdateView | None = None
     proposed_plans: set[str] = field(default_factory=set)
@@ -152,6 +143,28 @@ class NativeOutput:
     phases: dict[str, AssistantTextPhase] = field(default_factory=dict)
     progress: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict)
     retry_pending: bool = False
+
+    async def end_terminal_wait(self) -> None:
+        """撤下当前连续轮询的等待提示，不推断命令已结束。"""
+        if self.terminal_wait is not None:
+            _, process_id, wait_id = self.terminal_wait
+            self.terminal_wait = None
+            await self.activity.terminal_wait_completed(wait_id, process_id)
+
+    async def terminal_interaction(self, item_id: str, process_id: str, *, has_input: bool) -> None:
+        """按调用及进程身份合并终端轮询，输入内容不进入展示或转录。"""
+        if self.pending_commands.get(item_id) != process_id or not process_id.strip() or not item_id.strip():
+            return
+        if not has_input and self.terminal_wait and self.terminal_wait[:2] == (item_id, process_id):
+            return
+        await self.end_terminal_wait()
+        if has_input:
+            await self.project_progress(item_id, "write_stdin", "Interacted with background terminal")
+            return
+        self.terminal_wait_seq += 1
+        wait_id = f"terminal:{self.terminal_wait_seq}:{item_id}"
+        self.terminal_wait = (item_id, process_id, wait_id)
+        await self.activity.terminal_wait_started(wait_id, process_id)
 
     async def project_progress(self, item_id: str, name: str, delta: str) -> None:
         """限频展示最近的可打印片段，完整结果只由条目终态写入转录。"""
@@ -251,6 +264,8 @@ class NativeOutput:
         if isinstance(item, CommandExecutionThreadItem):
             name = "exec_command"
             if completed:
+                if self.terminal_wait and self.terminal_wait[0] == item.id:
+                    await self.end_terminal_wait()
                 self.pending_commands.pop(item.id, None)
             elif item.process_id and item.id not in self.tool_results:
                 self.pending_commands[item.id] = item.process_id
@@ -395,6 +410,7 @@ class NativeOutput:
 
         if turn is None or turn.status.value == "inProgress":
             return RunResult(status="reconciliation_required", error="内核尚未确认执行结果，已阻止重复提交")
+        await self.end_terminal_wait()
         for item in turn.items:
             if isinstance(item.root, AgentMessageThreadItem):
                 if item.root.phase is not None:
@@ -457,18 +473,32 @@ class NativeOutput:
             ItemStartedNotification,
             McpToolCallProgressNotification,
             PlanDeltaNotification,
+            TerminalInteractionNotification,
             ThreadTokenUsageUpdatedNotification,
             TurnDiffUpdatedNotification,
             TurnCompletedNotification,
             TurnPlanUpdatedNotification,
         )
 
-        if isinstance(event, ErrorNotification):
+        if isinstance(event, (
+            AgentMessageDeltaNotification, CommandExecutionOutputDeltaNotification, ErrorNotification,
+            FileChangeOutputDeltaNotification, ItemCompletedNotification, ItemStartedNotification,
+            McpToolCallProgressNotification, PlanDeltaNotification, TerminalInteractionNotification,
+            ThreadTokenUsageUpdatedNotification, TurnDiffUpdatedNotification, TurnPlanUpdatedNotification,
+        )):
             if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
                 return None
-            if event.will_retry:
-                await self.project_retry()
+        elif isinstance(event, TurnCompletedNotification):
+            if event.turn.id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
                 return None
+        if isinstance(event, TerminalInteractionNotification):
+            await self.terminal_interaction(event.item_id, event.process_id, has_input=bool(event.stdin))
+            return None
+        if isinstance(event, (AgentMessageDeltaNotification, ItemStartedNotification, ErrorNotification)):
+            await self.end_terminal_wait()
+        if isinstance(event, ErrorNotification) and event.will_retry:
+            await self.project_retry()
+            return None
         if self.retry_pending and isinstance(event, (
             AgentMessageDeltaNotification, ItemStartedNotification, ItemCompletedNotification,
             PlanDeltaNotification, TurnPlanUpdatedNotification, TurnCompletedNotification, ErrorNotification,
@@ -479,13 +509,13 @@ class NativeOutput:
             CommandExecutionOutputDeltaNotification, FileChangeOutputDeltaNotification,
             McpToolCallProgressNotification, PlanDeltaNotification, TurnDiffUpdatedNotification,
         )):
-            if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
-                return None
             if isinstance(event, McpToolCallProgressNotification):
                 await self.project_progress(event.item_id, "mcp", event.message)
             elif isinstance(event, TurnDiffUpdatedNotification):
                 await self.project_progress(f"diff-{turn_id}", "diff", event.diff)
             elif isinstance(event, CommandExecutionOutputDeltaNotification):
+                if self.terminal_wait and self.terminal_wait[0] == event.item_id:
+                    await self.end_terminal_wait()
                 await self.project_progress(event.item_id, "exec_command", event.delta)
             elif isinstance(event, FileChangeOutputDeltaNotification):
                 await self.project_progress(event.item_id, "file_change", event.delta)
@@ -522,12 +552,17 @@ class NativeOutput:
         elif isinstance(event, ThreadTokenUsageUpdatedNotification):
             usage = event.token_usage.last
             self.usage.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, total_tokens=usage.total_tokens)
-            self.window = event.token_usage.model_context_window
-            total = event.token_usage.total
-            self.total = SessionTokenUsageRecord(
-                total.total_tokens, total.input_tokens, total.cached_input_tokens, None,
-                total.output_tokens, total.reasoning_output_tokens, 1, 0,
-            )
+            if self.host is not None and self.host.context.session_state is not None:
+                ctx = self.host.context
+                total = event.token_usage.total
+                self.host.context.session_state.preview_context_usage(
+                    ctx.cid, ctx.sid, ctx.turn_id, model=ctx.model or "local",
+                    window=event.token_usage.model_context_window, last=usage.total_tokens,
+                    total=SessionTokenUsageRecord(
+                        total.total_tokens, total.input_tokens, total.cached_input_tokens,
+                        total.cache_write_input_tokens, total.output_tokens, total.reasoning_output_tokens, 1, 0,
+                    ),
+                )
         elif isinstance(event, TurnCompletedNotification):
             return await self.finish(event.turn)
         return None
@@ -590,7 +625,10 @@ class NativeKernel:
                 metadata=dict(execution.metadata), message=execution.message, pref_config=preferences,
                 workdir=ctx.cwd, permissions=ctx.permissions, turn_id=ctx.turn_id,
             ))
-            record_turn_started(transcript, execution)
+            record_turn_started(
+                transcript, execution,
+                client_message_id=ctx.turn_id if execution.goal is None and not self.review else None,
+            )
             sink.input_event = prepared.callbacks.input_event
             try:
                 exported = {} if self.review else host_tools(tools)
@@ -610,14 +648,14 @@ class NativeKernel:
                 result = RunResult(status="failed", error=f"请安装内核交付包中的本地执行 SDK (agent-runtime-sdk) · {exc}")
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result = RunResult(status="failed", error=str(exc))
-            # 目标因预算停止时，已结束的内核轮次仍有确定的累计用量。
-            if ctx.session_state is not None and sink.total and result.status in {"completed", "interrupted"}:
-                previous = self.history.load_context_usage(ctx.cid, ctx.sid)
-                ctx.session_state.record_context_usage(ContextUsageRecord(
-                    ctx.cid, ctx.sid, ctx.turn_id, previous.event_seq + 1 if previous else 1,
-                    1, sink.window, sink.usage.get("total_tokens"), sink.total, "provider",
-                    ctx.model or "local", "local",
-                ))
+            finally:
+                # 本地取消不代表内核已确认中断，预算停止则有已结算的物理轮次。
+                if ctx.session_state is not None and sink.usage:
+                    submitted = sink.submission_result
+                    ctx.session_state.finish_context_usage(
+                        ctx.cid, ctx.sid, ctx.turn_id,
+                        confirmed=submitted is not None and submitted.status in {"completed", "interrupted"},
+                    )
             if result.ok:
                 if ctx.session_state is not None:
                     ctx.session_state.remember_assistant_reply(result.assistant_text)
@@ -633,7 +671,10 @@ class NativeKernel:
         finally:
             try:
                 settled = sink.submission_result or result
-                record_turn_finished(transcript, status=settled.status, usage=settled.usage, error=settled.error)
+                record_turn_finished(
+                    transcript, status=settled.status, usage=settled.usage, error=settled.error,
+                    terminal_meta={"input_rejected": True} if settled.reason == "input_rejected" else None,
+                )
                 if prepared.callbacks.stream_end:
                     prepared.callbacks.stream_end("settled" if result.ok else "cancelled" if result.status == "interrupted" else "fatal")
                 await activity.turn_terminal(normalize_turn_terminal_status(result.status))
@@ -652,6 +693,7 @@ class NativeKernel:
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         config = await self.runtime.configure(
             ctx.cwd, host.preferences, None,
+            user_input=not self.review and host.elicitation is not None,
             features=FeatureSettings() if self.review else self.features, agents=self.agents,
         )
         extensions = self.runtime.extensions(ctx.cwd, include_mcp=not self.review)
@@ -673,13 +715,11 @@ class NativeKernel:
                     raise RuntimeError("内核未确认线程")
                 await verify_hooks(client, tid, extensions)
                 result = await self._submit(client, tid, execution, sink)
-                menu = self.runtime.mcp_menu() if self.runtime.mcp_menu else None
-                if (
-                    menu is not None and "mcp_servers" in extensions
-                    and connection.settings["mcpRevision"] == self.runtime.mcp_revision()
-                ):
-                    await project_servers(client, tid, menu)
+                if result.reason == "input_rejected" and connection.initial_binding is not None:
+                    connection.initial_binding.discard(tid)
                 connection.reusable = result.status == "completed"
+                if connection.reusable and "mcp_servers" in extensions:
+                    connection.refresh_servers(self.runtime, tid)
                 return result
         except (AgentRuntimeError, OSError, TimeoutError) as exc:
             return RunResult(status="failed", error=str(exc))
@@ -702,12 +742,10 @@ class NativeKernel:
             if execution.goal is not None:
                 sink.submission_result = await run_goal(client, tid, execution, sink, self.sessions)
                 return sink.submission_result
-            if self.review_request is not None:
-                submission = await client.review_once(tid, key, review_target(self.review_request))
-            else:
-                submission = await client.submit_once(
-                    tid, key, turn_inputs(execution.message, execution.input_payload.get("attachments", ())),
-                )
+            submission = await submit_input(client, tid, execution, self.review_request)
+            if isinstance(submission, RunResult):
+                sink.submission_result = submission
+                return submission
             if not submission.submitted or submission.turn_id is None:
                 sink.submission_result = await sink.finish(await recorded_turn(client, client.receipts, tid, key))
             else:
@@ -730,48 +768,16 @@ class NativeKernel:
         execution: TurnExecution, sink: NativeOutput,
     ) -> RunResult:
         """绑定活动轮次控制并在取消时核验内核结果。"""
-        key = execution.context.turn_id
         from agent_runtime import AgentRuntimeError
 
-        accepted: dict[str, bool | None] = {}
-
-        async def steer(value: SteerTurnInput) -> bool | None:
-            """只投递一次，无法确认时交给前端保留草稿。"""
-            message_id = value.client_message_id
-            if message_id in accepted:
-                return accepted[message_id]
-            accepted[message_id] = None
-            try:
-                items = turn_inputs(value.text, value.attachments)
-            except ValueError:
-                accepted[message_id] = False
-                return False
-            try:
-                await client.turn_steer(tid, turn_id, items)
-            except (AgentRuntimeError, OSError):
-                return None
-            accepted[message_id] = True
-            payload: Payload = {"content": value.text, "client_message_id": message_id}
-            if value.attachments:
-                payload["attachments"] = [thaw_object(file, field_name="attachment") for file in value.attachments]
-            sink.transcript.append("message.created", actor="user", payload=payload)
-            if sink.input_event is not None:
-                sink.input_event(TurnInputAcceptedEvent(
-                    type="turn.input.accepted", turn_id=key, client_message_id=message_id,
-                ))
-            return True
-
-        scope = (execution.context.cid, execution.context.sid, key)
-        active = (tid, client)
+        key = execution.context.turn_id
         if sink.host is not None and not self.review:
             sink.host.active_turn = (tid, turn_id)
-        if self.sessions is not None and not self.review:
-            self.sessions.controls[scope] = steer
-            self.sessions.active_threads[scope[1]] = active
         try:
-            if sink.input_event is not None:
-                sink.input_event(MarkerEvent(type="turn.started", cid=scope[0], sid=scope[1], turn_id=key))
-            return await sink.stream(client, turn_id)
+            with bind_turn_input(
+                None if self.review else self.sessions, client, tid, turn_id, execution, sink.transcript, sink.input_event,
+            ):
+                return await sink.stream(client, turn_id)
         except asyncio.CancelledError:
             if sink.host is not None:
                 sink.host.active_turn = None
@@ -783,10 +789,6 @@ class NativeKernel:
         finally:
             if sink.host is not None:
                 sink.host.active_turn = None
-            if self.sessions is not None and self.sessions.controls.get(scope) is steer:
-                del self.sessions.controls[scope]
-                if self.sessions.active_threads.get(scope[1]) is active:
-                    del self.sessions.active_threads[scope[1]]
             client.unregister_turn_notifications(turn_id)
 
 

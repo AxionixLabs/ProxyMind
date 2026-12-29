@@ -154,7 +154,10 @@ def project_server_status(event: McpServerStatusUpdatedNotification, menu: McpRu
     menu.observe_startup(event.name, states[event.status.value])
 
 
-async def project_servers(client: AsyncAgentRuntimeClient, tid: str, menu: McpRuntime) -> None:
+async def project_servers(
+    client: AsyncAgentRuntimeClient, tid: str, menu: McpRuntime, *,
+    current: typing.Callable[[], bool] | None = None,
+) -> None:
     """按线程分页读取连接和工具快照，状态查询失败不改变任务终态。"""
     from agent_runtime import AgentRuntimeError
     from agent_runtime.generated.v2_all import ListMcpServerStatusResponse
@@ -190,7 +193,7 @@ async def project_servers(client: AsyncAgentRuntimeClient, tid: str, menu: McpRu
                     )
     except (AgentRuntimeError, TimeoutError, OSError, ValueError):
         return
-    if menu.connection_revision == revision:
+    if menu.connection_revision == revision and (current is None or current()):
         menu.observe(observed)
 
 

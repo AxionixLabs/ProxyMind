@@ -24,6 +24,7 @@ from agent.application.config.skills import (
     SkillSelection,
     SkillSpec,
 )
+from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_TIMEOUT_SEC
 from metadata import const
 from protocol.schema.model_config import parse_model_context_config
 
@@ -36,6 +37,11 @@ if typing.TYPE_CHECKING:
     from agent.domain.hooks import HookDefinitionConfig
     from agent.ports.mcp_runtime import McpRuntime
     from agent.protocol.json_value import ThawedJsonValue
+
+
+# 除嵌套命令的执行时间外，为首次准备运行库和等待交互留出余量。
+HOST_CALLBACK_TIMEOUT_SEC = EXEC_COMMAND_DEFAULT_TIMEOUT_SEC + 300
+_CALLBACK_CLEANUP_SEC = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +57,8 @@ class NativeRuntime:
     extension_settings: typing.Callable[[str], tuple[tuple[HookDefinitionConfig, ...], ThawedJsonValue]] | None = None
     mcp_menu: typing.Callable[[], McpRuntime | None] | None = None
     resolver: typing.Callable[[str], typing.Awaitable[Path]] | None = None
+    on_warning: typing.Callable[[str, str], None] | None = None
+    on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None
 
     def mcp_revision(self) -> str | None:
         """取得当前工作区的内核连接版本，供会话判断连接能否复用。"""
@@ -76,6 +84,8 @@ class NativeRuntime:
         extension_settings: typing.Callable[[str], tuple[tuple[HookDefinitionConfig, ...], ThawedJsonValue]] | None = None,
         mcp_menu: typing.Callable[[], McpRuntime | None] | None = None,
         resolver: typing.Callable[[str], typing.Awaitable[Path]] | None = None,
+        on_warning: typing.Callable[[str, str], None] | None = None,
+        on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None,
     ) -> NativeRuntime:
         """组合根提供安装器时只使用其验证的程序，源码开发可指定绝对路径。"""
         configured = os.environ.get("EIDOS_SERVER_BIN") if resolver is None else None
@@ -85,7 +95,7 @@ class NativeRuntime:
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
         return cls(
             binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
-            skill_settings, extension_settings, mcp_menu, resolver,
+            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills,
         )
 
     async def resolve_binary(self, sdk_version: str) -> Path:
@@ -141,9 +151,13 @@ class NativeRuntime:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
                     await self._register_skills(client)
-                    catalog = await self._catalog(client, cwd)
+                    return await self.skill_catalog(client, cwd)
             except AgentRuntimeError as error:
                 raise RuntimeError("无法读取内核技能目录") from error
+
+    async def skill_catalog(self, client: AsyncAgentRuntimeClient, cwd: str) -> tuple[SkillSpec, ...]:
+        """统一首次加载和目录变化时的工作区优先级与同名去重规则。"""
+        catalog = await self._catalog(client, cwd)
         priority = {"project": 0, "user": 1, "bundled": 2}
         unique: dict[str, SkillSpec] = {}
         for skill in sorted(catalog, key=lambda item: priority[item.source]):
@@ -184,6 +198,7 @@ class NativeRuntime:
         receipts: ReceiptStore | None,
         *,
         operation: typing.Literal["turn", "compact", "fork", "management"] = "turn",
+        user_input: bool = False,
         features: FeatureSettings = FeatureSettings(),
         agents: AgentSettings = AgentSettings(),
     ) -> AgentRuntimeConfig:
@@ -201,18 +216,21 @@ class NativeRuntime:
                 "COMSPEC", "PATHEXT", "AGENT_CA_CERTIFICATE",
             }
         }
-        interactive = operation == "turn"
+        is_turn = operation == "turn"
+        can_ask = is_turn and user_input
         overrides = [
             "analytics.enabled=false", "check_for_update_on_startup=false", "feedback.enabled=false",
             "tools.update_plan.enabled=true",
             "skills.bundled.enabled=false",
-            f"agents.enabled={str(interactive and features.subagents).lower()}",
-            f"features.multi_agent_v2.enabled={str(interactive and features.subagents).lower()}",
+            f"agents.enabled={str(is_turn and features.subagents).lower()}",
+            f"features.multi_agent_v2.enabled={str(is_turn and features.subagents).lower()}",
             f"agents.max_concurrent_threads_per_session={agents.max_concurrent_threads_per_session}",
             f"agents.max_depth={agents.max_depth}",
-            f"features.request_permissions_tool={str(interactive and features.request_permissions_tool).lower()}",
-            f"features.exec_permission_approvals={str(interactive and features.exec_permission_approvals).lower()}",
+            f"features.request_permissions_tool={str(is_turn and features.request_permissions_tool).lower()}",
+            f"features.exec_permission_approvals={str(is_turn and features.exec_permission_approvals).lower()}",
         ]
+        if can_ask:
+            overrides.append("features.default_mode_request_user_input=true")
         # Windows 的读写策略与执行后端独立。缺少后端时，即使只读命令也会被拒绝。
         if sys.platform == "win32" and not self._windows_sandbox_configured():
             overrides.append('windows.sandbox="unelevated"')
@@ -248,7 +266,7 @@ class NativeRuntime:
                 capabilities: list[str] = []
                 if wire in {"chat", "anthropic"}:
                     capabilities.append("apply_patch = true")
-                    if interactive and features.subagents:
+                    if is_turn and features.subagents:
                         overrides.append("features.multi_agent_v2.use_tool_namespace=false")
                 if "model_context_window" in limits:
                     capabilities.append(f"context_window = {limits['model_context_window']}")
@@ -280,11 +298,15 @@ class NativeRuntime:
             if key := os.environ.get("AGENT_MODEL_KEY"):
                 env["AGENT_MODEL_KEY"] = key
         binary = await self.resolve_binary(sdk_version)
+        required = ("approvals", "thread/tools/replace") if is_turn else ()
+        if can_ask:
+            required += ("userInput",)
         return AgentRuntimeConfig(
             server_bin=str(binary), home=str(self.home), cwd=cwd,
             config_overrides=tuple(overrides), env=env, expected_version=sdk_version,
-            required_capabilities=("approvals", "userInput", "thread/tools/replace") if operation == "turn" else (),
-            tool_capabilities={"dynamicTools": True, "userInput": True, "approvals": True} if operation == "turn" else None,
+            required_capabilities=required,
+            tool_capabilities={"dynamicTools": True, "userInput": can_ask, "approvals": True} if is_turn else None,
+            callback_timeout=HOST_CALLBACK_TIMEOUT_SEC + _CALLBACK_CLEANUP_SEC,
             receipts=receipts,
         )
 

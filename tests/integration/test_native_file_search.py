@@ -2,7 +2,13 @@
 
 import asyncio
 import os
+import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import (
+    AsyncMock,
+    patch,
+)
 
 import pytest
 from prompt_toolkit.document import Document
@@ -26,6 +32,59 @@ def root(tmp_path: Path) -> Path:
     workspace = tmp_path / "workspace"
     (workspace / ".git" / "objects").mkdir(parents=True)
     return workspace
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("cancel_during_walk", [False, True])
+async def test_search_owns_one_index_and_ignores_out_of_order_events(
+    root: Path, tmp_path: Path, cancel_during_walk: bool,
+) -> None:
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    queue = asyncio.Queue()
+    started = asyncio.Event()
+    client = AsyncMock()
+    client.next_notification.side_effect = queue.get
+
+    async def request(method, params, *, response_model):
+        session = params["sessionId"]
+        if method == "fuzzyFileSearch/sessionStart":
+            started.set()
+            queue.put_nowait(SimpleNamespace(payload=api.FuzzyFileSearchSessionCompletedNotification(sessionId="old")))
+            if not cancel_during_walk:
+                queue.put_nowait(SimpleNamespace(payload=api.FuzzyFileSearchSessionCompletedNotification(sessionId=session)))
+        elif method == "fuzzyFileSearch/sessionUpdate":
+            query = params["query"]
+            queue.put_nowait(SimpleNamespace(payload=api.FuzzyFileSearchSessionCompletedNotification(sessionId=session)))
+            for identity, word, path in [("old", query, "old"), (session, "old", "stale"), (session, query, query)]:
+                queue.put_nowait(SimpleNamespace(payload=api.FuzzyFileSearchSessionUpdatedNotification(
+                    sessionId=identity, query=word, files=[{
+                        "file_name": path, "root": str(root), "path": path, "match_type": "file", "score": 1,
+                    }],
+                )))
+        return response_model()
+
+    client.request.side_effect = request
+    backend = NativeFileSearch(NativeRuntime(Path(sys.executable), tmp_path / "home"))
+    with patch("agent_runtime.AsyncAgentRuntimeClient") as create:
+        create.return_value.__aenter__.return_value = client
+        if cancel_during_walk:
+            model = TuiInputModel(workspace_root=root)
+            model.file_search.bind(backend)
+            model.completion_menu_completions(Document("@a"))
+            await asyncio.wait_for(started.wait(), 2)
+            await asyncio.wait_for(model.close_file_search(), 2)
+        else:
+            async with backend.open(root) as search:
+                for query in ("a", "ab", "a"):
+                    assert [match.relative for match in await search(query)] == [query]
+        assert create.call_args.args[0].experimental_api
+    calls = client.request.await_args_list
+    assert len({call.args[1]["sessionId"] for call in calls}) == 1
+    assert [call.args[0] for call in calls] == [
+        "fuzzyFileSearch/sessionStart",
+        *(["fuzzyFileSearch/sessionUpdate"] * (0 if cancel_during_walk else 3)),
+        "fuzzyFileSearch/sessionStop",
+    ]
 
 
 @pytest.mark.anyio

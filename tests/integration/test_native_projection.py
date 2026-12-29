@@ -1,0 +1,205 @@
+# -*- coding: utf-8 -*-
+
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+)
+
+import pytest
+
+from agent.adapters.protocol.activity_events import TurnActivityProjector
+from agent.adapters.protocol.native import NativeOutput
+from agent.adapters.protocol.native_callbacks import HostCallbacks
+from agent.application.turns.compact_result import CompactEvent
+from agent.application.views.progress import ProgressView
+from agent.ports import (
+    OutputSurfaceContext,
+    ResponseIdentity,
+)
+from frontends.tui.adapters.session import create_tui_output_session
+from frontends.tui.core.runtime import TuiRuntime
+from frontends.tui.rendering.screen.surfaces import context_usage_label
+from tests.agent.harness.sessions.test_exit_usage_snapshot import (
+    record,
+    resumed,
+)
+from tests.frontends.tui.rendering.frame_scenarios import document_text
+
+
+def _usage(api, count: int):
+    usage = {
+        "inputTokens": count - 100, "outputTokens": 100, "totalTokens": count,
+        "cachedInputTokens": 0, "reasoningOutputTokens": 0,
+    }
+    return api.ThreadTokenUsageUpdatedNotification.model_validate({
+        "threadId": "thread", "turnId": "physical",
+        "tokenUsage": {"last": usage, "total": usage, "modelContextWindow": 100_000},
+    })
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_native_usage_previews_only_the_active_turn_and_commits_once(record, confirmed):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    session, resources = await resumed(record)
+    runtime = TuiRuntime()
+    runtime.bind_context_usage(session.context_usage)
+    session.observe_kernel_turn(record.cid, record.sid, "logical", terminal=False)
+    ctx = SimpleNamespace(
+        cid=record.cid, sid=record.sid, turn_id="logical", session_state=session, model="local",
+    )
+    sink = NativeOutput(
+        AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(),
+        source_thread=("thread", AsyncMock()), host=HostCallbacks(ctx, {}, {}, None),
+    )
+    event = _usage(api, 56_000)
+    for field in ("turn_id", "thread_id"):
+        await sink.consume(event.model_copy(update={field: "stale"}), "physical")
+    assert not sink.usage
+    assert session.context_usage.view.record == record
+    await sink.consume(_usage(api, 34_000), "physical")
+    assert runtime.screen.context_usage_label == "75% context left"
+    await sink.consume(event, "physical")
+    await sink.consume(event, "physical")
+    assert runtime.screen.context_usage_label == "50% context left"
+    resources.store.save_context_usage.assert_not_called()
+    session.observe_kernel_turn(record.cid, record.sid, "logical", terminal=True)
+    session.finish_context_usage(record.cid, record.sid, "logical", confirmed=confirmed)
+    current = session.context_usage.view.record
+    if confirmed:
+        assert current.event_seq == record.event_seq + 1 and current.turn_id == "logical"
+        assert current.total_token_usage.total_tokens == 56_000
+        resources.store.save_context_usage.assert_called_once_with(current)
+    else:
+        assert current == record
+        assert runtime.screen.context_usage_label == "91% context left"
+        resources.store.save_context_usage.assert_not_called()
+    await sink.consume(_usage(api, 78_000), "physical")
+    assert session.context_usage.view.record == current
+    await session.end(reason="exit")
+    assert session.take_exit_snapshot().record == current
+    await runtime.close()
+
+
+@pytest.mark.anyio
+async def test_exit_does_not_commit_unsettled_usage(record):
+    session, resources = await resumed(record)
+    session.observe_kernel_turn(record.cid, record.sid, "unsettled", terminal=False)
+    session.preview_context_usage(
+        record.cid, record.sid, "unsettled", model="local", window=100_000,
+        last=56_000, total=record.total_token_usage,
+    )
+    assert session.context_usage.view.record != record
+    await session.end(reason="exit")
+    assert session.take_exit_snapshot().record == record
+    resources.store.save_context_usage.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_manual_compaction_invalidates_only_the_old_context_percentage(record):
+    session, resources = await resumed(record)
+    event = CompactEvent("completed", cid=record.cid, sid=record.sid, turn_id="compact")
+    session.record_compaction(replace(event, sid="other"))
+    session.record_compaction(replace(event, status="failed"))
+    assert session.context_usage.view.record == record
+    session.record_compaction(replace(event, status="started"))
+    session.record_compaction(event)
+    session.record_compaction(event)
+    current = session.context_usage.view.record
+    assert current.last_total_tokens is None and current.usage_source == "unknown"
+    assert current.total_token_usage == record.total_token_usage
+    assert context_usage_label(session.context_usage.view) == ""
+    resources.store.save_context_usage.assert_called_once_with(current)
+
+
+@pytest.mark.anyio
+async def test_manual_compaction_does_not_invalidate_a_fresh_usage_event(record):
+    session, resources = await resumed(record)
+    started = CompactEvent("started", cid=record.cid, sid=record.sid)
+    session.record_compaction(started)
+    estimate = replace(
+        record, event_seq=record.event_seq + 1, usage_source="estimate", last_total_tokens=13_000,
+    )
+    session.record_context_usage(estimate)
+    session.record_compaction(replace(started, status="completed", turn_id="compact"))
+    assert session.context_usage.view.record == estimate
+    resources.store.save_context_usage.assert_called_once_with(estimate)
+
+
+@pytest.mark.anyio
+async def test_native_terminal_poll_is_scoped_coalesced_and_hides_stdin():
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    sink = NativeOutput(
+        AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(),
+        source_thread=("thread", AsyncMock()), pending_commands={"command": "123"},
+    )
+    event = api.TerminalInteractionNotification(
+        thread_id="thread", turn_id="turn", item_id="command", process_id="123", stdin="",
+    )
+    for field in ("thread_id", "turn_id", "item_id", "process_id"):
+        await sink.consume(event.model_copy(update={field: "stale"}), "turn")
+    sink.activity.terminal_wait_started.assert_not_awaited()
+    await sink.consume(event, "turn")
+    await sink.consume(event, "turn")
+    sink.activity.terminal_wait_started.assert_awaited_once()
+    await sink.consume(event.model_copy(update={"stdin": "secret-token"}), "turn")
+    sink.activity.terminal_wait_completed.assert_awaited_once()
+    assert sink.activity.terminal_wait_completed.await_args == sink.activity.terminal_wait_started.await_args
+    view = sink.output.presentation.emit.await_args.args[0]
+    assert isinstance(view, ProgressView) and view.item_id == event.item_id
+    assert "Interacted" in view.text
+    assert "secret-token" not in repr((sink.output.mock_calls, sink.activity.mock_calls, sink.progress))
+    await sink.consume(event, "turn")
+    await sink.consume(api.CommandExecutionOutputDeltaNotification(
+        thread_id="thread", turn_id="turn", item_id="command", delta="resumed",
+    ), "turn")
+    starts = sink.activity.terminal_wait_started.await_args_list
+    assert len(starts) == 2 and starts[0] != starts[1]
+    assert sink.activity.terminal_wait_completed.await_args_list == starts
+    sink.transcript.append.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_native_terminal_wait_leaves_tui_on_input_and_command_completion(tmp_path):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    runtime = TuiRuntime()
+    runtime.set_execution_active(True)
+    context = OutputSurfaceContext(surface_id="surface", cid="c", sid="s", turn_id="logical", agent_id="root")
+    output = create_tui_output_session("", context=context, runtime=runtime, animate=False)
+    await output.open()
+    sink = NativeOutput(
+        output, Mock(), ResponseIdentity("logical", 1, 1, 1), {}, {},
+        TurnActivityProjector(context, output.activity), set(), source_thread=("thread", AsyncMock()),
+    )
+    item = api.ThreadItem.model_validate({
+        "type": "commandExecution", "id": "command", "command": "sleep 30",
+        "commandActions": [], "cwd": str(tmp_path), "processId": "123", "status": "inProgress",
+    })
+    poll = api.TerminalInteractionNotification(
+        thread_id="thread", turn_id="turn", item_id="command", process_id="123", stdin="",
+    )
+
+    def activity() -> str:
+        block = runtime.screen.activity_block
+        return "".join(text for _, text in block.fragments) if block else ""
+
+    try:
+        await sink.project_item(item, completed=False)
+        await sink.consume(poll, "turn")
+        assert "Waiting for background terminal" in activity()
+        await sink.consume(poll.model_copy(update={"stdin": "secret-token"}), "turn")
+        assert "Waiting for background terminal" not in activity()
+        assert "Interacted with background terminal" in document_text(runtime.document)
+        assert "secret-token" not in document_text(runtime.document)
+        await sink.consume(poll, "turn")
+        assert "Waiting for background terminal" in activity()
+        item.root.status = api.CommandExecutionStatus.completed
+        await sink.project_item(item, completed=True)
+        await sink.consume(poll, "turn")
+        assert "Waiting for background terminal" not in activity()
+    finally:
+        await output.close()
+        runtime.set_execution_active(False)
+        await runtime.close()

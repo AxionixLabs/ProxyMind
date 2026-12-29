@@ -91,7 +91,7 @@ class FileSearchManager:
                 self._connected = True
                 while task is self._session:
                     await self._changed.wait()
-                    await asyncio.sleep(0.03)
+                    await asyncio.sleep(0)
                     self._changed.clear()
                     submitted = self._query
                     matches = await search(submitted)

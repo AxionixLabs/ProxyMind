@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import os
 import typing
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,23 +61,41 @@ class NativeFileSearch:
 
     @contextlib.asynccontextmanager
     async def open(self, root: Path) -> typing.AsyncIterator[FileSearchQuery]:
-        """经正式搜索接口读取工作区候选，退出菜单时回收内核连接。"""
+        """每个菜单只创建一个搜索索引，后续按键仅更新查询。"""
         from agent_runtime import (
             AgentRuntimeError,
             AsyncAgentRuntimeClient,
             ReceiptStore,
         )
-        from agent_runtime.generated.v2_all import FuzzyFileSearchResult
+        from agent_runtime.generated.v2_all import (
+            FuzzyFileSearchResult,
+            FuzzyFileSearchSessionCompletedNotification,
+            FuzzyFileSearchSessionUpdatedNotification,
+        )
 
-        class SearchResult(BaseModel):
-            files: list[FuzzyFileSearchResult]
+        class Acknowledgement(BaseModel):
+            """搜索会话的启停和查询更新只返回空确认。"""
+
+        session_id = uuid.uuid4().hex
+        indexed = asyncio.Event()
 
         async def fetch(query: str) -> list[FuzzyFileSearchResult]:
-            """保留内核返回的相关性顺序。"""
-            result = await client.request(
-                "fuzzyFileSearch", {"roots": [str(root)], "query": query}, response_model=SearchResult,
-            )
-            return result.files
+            """索引就绪后只接收当前会话、当前查询的匹配快照。"""
+            async with asyncio.timeout(_SEARCH_TIMEOUT):
+                # 完成通知不带查询词，并可能先于快照到达。只在首次遍历时用它确认索引就绪。
+                while not indexed.is_set():
+                    event = (await client.next_notification()).payload
+                    if isinstance(event, FuzzyFileSearchSessionCompletedNotification) and event.session_id == session_id:
+                        indexed.set()
+                await client.request(
+                    "fuzzyFileSearch/sessionUpdate", {"sessionId": session_id, "query": query},
+                    response_model=Acknowledgement,
+                )
+                while True:
+                    event = (await client.next_notification()).payload
+                    if isinstance(event, FuzzyFileSearchSessionUpdatedNotification):
+                        if event.session_id == session_id and event.query == query:
+                            return event.files
 
         async def search(text: str) -> tuple[FileSearchMatch, ...]:
             """仅在 Git 元数据占用满页名额时补查，保留首轮文件名排序。"""
@@ -96,11 +115,21 @@ class NativeFileSearch:
             async with asyncio.timeout(_SEARCH_TIMEOUT):
                 config = await self.runtime.configure(str(root), {}, receipts, operation="management")
             config.request_timeout = _SEARCH_TIMEOUT
-            config.experimental_api = False
+            config.experimental_api = True
             try:
                 async with AsyncAgentRuntimeClient(config) as client:
                     await client.initialize()
-                    yield search
+                    await client.request(
+                        "fuzzyFileSearch/sessionStart", {"sessionId": session_id, "roots": [str(root)]},
+                        response_model=Acknowledgement,
+                    )
+                    try:
+                        yield search
+                    finally:
+                        await client.request(
+                            "fuzzyFileSearch/sessionStop", {"sessionId": session_id},
+                            response_model=Acknowledgement,
+                        )
             except AgentRuntimeError as error:
                 raise RuntimeError("工作区文件搜索失败") from error
 

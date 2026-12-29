@@ -1,10 +1,14 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import (
+    AsyncMock,
+    patch,
+)
 
 import pytest
 
 from agent.adapters.protocol.native_callbacks import HostCallbacks
+from agent.application.approvals.coordinator import ApprovalCoordinator
 from agent.application.approvals.factory import build_approval_request
 from agent.application.approvals.legacy import (
     DomainApprovalCoordinator,
@@ -13,6 +17,7 @@ from agent.application.approvals.legacy import (
 from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.stores.approvals.facts import InMemoryApprovalFactStore
 from agent.stores.approvals.grants import InMemorySessionGrantStore
+from tests.agent.application.approvals.test_elicitation_queue import InputInteraction
 
 
 @pytest.fixture
@@ -28,6 +33,83 @@ def kernel_form():
         },
     }
     return host, params
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("change", [
+    {"isSecret": True},
+    {"isOther": "true"},
+    {"question": "\x1b[1m"},
+    {"options": [{"label": "A"}, {"label": "A"}]},
+    {"options": [{"label": "A", "description": 1}]},
+])
+async def test_kernel_questions_reject_unsupported_input_before_display(kernel_form, change):
+    host, _ = kernel_form
+    question = {"id": "choice", "question": "Select", **change}
+    result = await host.answer("item/tool/requestUserInput", {"itemId": "ask", "questions": [question]})
+    assert result == {"answers": {}}
+    host.elicitation.request_elicitation.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("response", [
+    ElicitationResponse("cancel"),
+    ElicitationResponse("decline"),
+    ElicitationResponse("accept", (("choice", "other"),)),
+    ElicitationResponse("accept", (("unknown", "A"),)),
+])
+async def test_kernel_questions_do_not_submit_cancelled_or_invalid_input(kernel_form, response):
+    host, _ = kernel_form
+    question = {"id": "choice", "question": "Select", "options": [{"label": "A"}], "isOther": False}
+    host.elicitation.request_elicitation.return_value = response
+    result = await host.answer("item/tool/requestUserInput", {"itemId": "ask", "questions": [question]})
+    assert result == {"answers": {}}
+
+
+@pytest.mark.anyio
+async def test_question_timeout_withdraws_presentation_and_releases_queue(kernel_form):
+    host, _ = kernel_form
+    presenter = InputInteraction()
+    queue = ApprovalCoordinator(presenter)
+    host.elicitation = queue
+    params = {"itemId": "ask", "questions": [{"id": "target", "question": "Select"}]}
+    try:
+        with patch("agent.adapters.protocol.native_callbacks.HOST_CALLBACK_TIMEOUT_SEC", 0.1):
+            result = await host.answer("item/tool/requestUserInput", params)
+        assert result == {"answers": {}}
+        await asyncio.wait_for(presenter.ended.wait(), 1)
+        assert presenter.decisions["host-turn-ask"].cancelled()
+        assert queue.snapshot.unresolved_count == 0
+    finally:
+        await queue.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("method", "denied"), [
+    ("item/permissions/requestApproval", {"permissions": {}, "scope": "turn"}),
+    ("item/commandExecution/requestApproval", {"decision": "cancel"}),
+    ("item/fileChange/requestApproval", {"decision": "cancel"}),
+    ("mcpServer/elicitation/request", {"action": "cancel", "content": None, "_meta": None}),
+    ("item/tool/call", {"success": False}),
+])
+async def test_callback_deadline_cannot_publish_late_success(kernel_form, method, denied):
+    host, _ = kernel_form
+
+    async def delayed(*args):
+        try:
+            await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            return {"success": True}
+        raise AssertionError("expected deadline")
+
+    with (
+        patch("agent.adapters.protocol.native_callbacks.HOST_CALLBACK_TIMEOUT_SEC", 0),
+        patch.object(HostCallbacks, "_dispatch", delayed),
+    ):
+        result = await host.answer(method, {})
+    assert all(result[key] == value for key, value in denied.items())
+    if method == "item/tool/call":
+        assert "timed out" in result["contentItems"][0]["text"]
 
 
 @pytest.mark.anyio

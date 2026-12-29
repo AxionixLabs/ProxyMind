@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import typing
+from dataclasses import replace
 
 from agent.domain.mcp_elicitation import (
     ElicitationField,
@@ -39,7 +40,10 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
     if field.kind == "boolean" and isinstance(current, bool):
         selected_index = 0 if current else 1
     elif isinstance(current, str) and field.choices:
-        selected_index = next((index for index, (value, _label) in enumerate(field.choices) if value == current), 0)
+        selected_index = next(
+            (index for index, (value, _label) in enumerate(field.choices) if value == current),
+            len(field.choices) if field.allow_other else 0,
+        )
     constraints = [field.description, f"Type: {field.kind}"]
     if field.kind == "string":
         constraints.append(f"Length: {field.min_length}–{field.max_length}")
@@ -58,7 +62,13 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
         elif field.kind == "boolean":
             options = (MenuOption("true", "Yes"), MenuOption("false", "No"))
         elif field.choices:
-            options = tuple(MenuOption(f"choice:{index}", label) for index, (_value, label) in enumerate(field.choices))
+            descriptions = dict(field.choice_descriptions)
+            options = tuple(
+                MenuOption(f"choice:{index}", label, descriptions.get(value, ""))
+                for index, (value, label) in enumerate(field.choices)
+            )
+            if field.allow_other:
+                options += (MenuOption("other", "Other", "Enter your own answer"),)
         else:
             options = ()
         if options and not field.required:
@@ -87,6 +97,13 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
             return current
         if options and result == "unset":
             return None
+        if options and field.allow_other and result == "other":
+            free_text = replace(field, choices=(), choice_descriptions=(), allow_other=False)
+            custom = current if isinstance(current, str) and current not in dict(field.choices) else None
+            answer = await _edit_field(free_text, custom, select)
+            if answer is None:
+                continue
+            return answer
         if field.kind == "array" and result.startswith("choice:"):
             selected_index = int(result.partition(":")[2])
             value = field.choices[selected_index][0]
@@ -136,16 +153,19 @@ async def present_elicitation(request: ElicitationRequest, select: SelectMenu) -
         ))
         return ElicitationResponse("accept" if decision == "accept" else "decline" if decision == "decline" else "cancel")
     fields = request.fields or ()
+    is_question = request.origin == "user_input"
+    if is_question:
+        source = f"Agent · {request.invocation.agent_id}"
     values = {field.name: field.default for field in fields if field.default is not None}
     error = ""
     while True:
         decision = await select(MenuRequest(
-            title=f"MCP · {request.server} · Review information",
+            title="Questions" if is_question else f"MCP · {request.server} · Review information",
             body=(source, request.message),
             body_wrap=True,
             options=tuple(MenuOption(f"field:{index}", field.title + (" *" if field.required else ""),
                 (_value_text(values[field.name])[:160] or '""') if field.name in values else "(unset)") for index, field in enumerate(fields))
-                + (MenuOption("accept", "Submit", "Send these values to this MCP server"),
+                + (MenuOption("accept", "Submit", "Send your answers to the agent" if is_question else "Send these values to this MCP server"),
                     MenuOption("decline", "Decline"), MenuOption("cancel", "Cancel")),
             status=error,
             footer_hint="Enter to edit or submit · Esc to cancel",

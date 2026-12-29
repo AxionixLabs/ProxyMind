@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent.adapters.protocol.native import NativeKernel
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_history import recorded_turn
 from agent.adapters.protocol.native_sessions import (
@@ -24,6 +25,7 @@ from agent.protocol import (
     SubmitTurnCommand,
     TurnCoordinates,
 )
+from agent.protocol.commands import SteerTurnInput
 from frontends.tui.core.queued import TuiSubmission
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.session.loop import _restore_recovery_commands
@@ -227,6 +229,106 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
 
     assert dispatched == ["run-second", "run-third"]
     assert accepted == ["run-first"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("case", "expected"), [
+    ("no_turn", False), ("busy", False), ("lost", None), ("internal", None), ("foreign", None),
+])
+async def test_steer_checks_explicit_rejection_and_response_identity(tmp_path, case, expected):
+    errors = pytest.importorskip("agent_runtime.errors")
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    runtime = NativeRuntime(tmp_path / "runtime", tmp_path)
+    sessions = NativeSessions(runtime, Mock(), str, Mock(), str)
+    kernel = NativeKernel(runtime, sessions.history, sessions=sessions)
+    client = Mock()
+    client.request = AsyncMock(
+        side_effect={
+            "no_turn": errors.InvalidRequestError(-32600, "no active turn to steer"),
+            "busy": errors.JsonRpcError(-32001, "overloaded"),
+            "lost": errors.TransportClosedError("lost"),
+            "internal": errors.InternalRpcError(-32603, "unknown"),
+        }.get(case),
+        return_value=api.TurnSteerResponse(turn_id="other"),
+    )
+    context = SimpleNamespace(cid="c", sid="s", turn_id="host")
+    sink = Mock()
+    events = []
+    sink.input_event = events.append
+
+    async def stream(_client, _turn):
+        value = SteerTurnInput("m", "additional message")
+        for _ in range(2):
+            assert await sessions.steer("c", "s", "host", value) is expected
+        return RunResult(status="completed")
+
+    sink.stream = stream
+    await kernel._stream_turn(client, "tid", "physical", SimpleNamespace(context=context), sink)
+    client.request.assert_awaited_once()
+    assert [event.type for event in events] == ["turn.started"]
+    sink.transcript.append.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_rejection_during_stream_does_not_undo_an_accepted_turn(tmp_path):
+    sdk = pytest.importorskip("agent_runtime")
+    errors = pytest.importorskip("agent_runtime.errors")
+    kernel = NativeKernel(NativeRuntime(tmp_path / "runtime", tmp_path), Mock())
+    context = SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock())
+    execution = SimpleNamespace(context=context, goal=None, message="hello", input_payload={})
+    client = Mock()
+    client.submit_once = AsyncMock(return_value=sdk.TurnSubmission("physical", True))
+    sink = Mock()
+    sink.stream = AsyncMock(side_effect=errors.InvalidParamsError(-32602, "later request failed"))
+    with sdk.ReceiptStore() as store:
+        token = ("turn", "tid", "key")
+        store.claim(token, {})
+        store.record(token, "accepted", "physical", {})
+        client.receipts = store
+        result = await kernel._submit(client, "tid", execution, sink)
+        assert result.status == "reconciliation_required"
+        context.session_state.observe_kernel_turn.assert_called_once_with("c", "s", "key", terminal=False)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["unique", "missing", "duplicate", "changed", "legacy", "active"])
+async def test_unknown_start_requires_unique_input_across_all_pages(case):
+    sdk = pytest.importorskip("agent_runtime")
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    client = AsyncMock()
+
+    def page(turn, message_id, cursor=None):
+        return api.ThreadItemsListResponse.model_validate({
+            "data": [{"turnId": turn, "item": {
+                "id": f"item-{turn}", "type": "userMessage", "clientId": message_id, "content": [],
+            }}],
+            "nextCursor": cursor,
+        })
+
+    client.request.side_effect = [
+        page("physical", "logical" if case != "missing" else None, "next"),
+        page("other" if case == "duplicate" else "physical", "logical" if case == "duplicate" else "steer"),
+        api.ThreadTurnsListResponse.model_validate({"data": [
+            {"id": "compact", "status": "completed", "items": []},
+            {"id": "physical", "status": "inProgress" if case == "active" else "completed", "items": []},
+        ]}),
+        page("physical", "different" if case == "changed" else "logical"),
+    ]
+    with sdk.ReceiptStore() as store:
+        store.claim(("turn", "tid", "logical"), {})
+        original = store.turn("tid", "logical")
+        result = await recorded_turn(
+            client, store, "tid", "logical", client_message_id=None if case == "legacy" else "logical",
+        )
+        assert (result.id if result else None) == ("physical" if case == "unique" else None)
+        assert store.turn("tid", "logical") == original
+    if case == "legacy":
+        client.request.assert_not_called()
+    else:
+        first, second = client.request.await_args_list[:2]
+        assert "turnId" not in first.args[1]
+        assert second.args[1]["cursor"] == "next"
+    client.submit_once.assert_not_called()
 
 
 @pytest.mark.anyio
