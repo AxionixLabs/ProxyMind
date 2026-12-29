@@ -366,8 +366,19 @@ def macos_bundle_executables(
     )
 
 
-KERNEL_REVISION = "c3c97d8d82bd5bde7c3f34bbd771314c66ba5e06"
-KERNEL_VERSION = "0.1.0"
+class KernelFile(typing.NamedTuple):
+    size: int
+    sha256: str
+
+
+class KernelManifest(typing.NamedTuple):
+    version: str
+    files: dict[str, KernelFile]
+
+    @property
+    def wheel(self) -> str:
+        """仅选择与本次交付内核同版本的 SDK。"""
+        return f"agent_runtime_sdk-{self.version}-py3-none-any.whl"
 
 
 def kernel_assets(ops: str) -> dict[str, str]:
@@ -382,41 +393,56 @@ def kernel_assets(ops: str) -> dict[str, str]:
     }
 
 
-def verify_kernel_files(manifest: bytes, directory: Path, assets: dict[str, str]) -> str:
-    """按锁定版本和交付清单核对实际将使用的文件。"""
+def parse_kernel_manifest(manifest: bytes) -> KernelManifest:
+    """校验交付清单，提交号用于追溯，版本用于选择配套 SDK。"""
     try:
         index = json.loads(manifest)
     except (ValueError, UnicodeError) as error:
         raise AppError("Invalid runtime manifest") from error
-    if (
-        not isinstance(index, dict) or index.get("version") != KERNEL_VERSION
-        or index.get("revision") != KERNEL_REVISION or index.get("protocolVersion") != 1
-        or not isinstance(index.get("files"), dict)
-    ):
-        raise AppError("Unexpected local runtime version, revision or protocol")
+    if not isinstance(index, dict) or not isinstance(index.get("files"), dict):
+        raise AppError("Invalid runtime manifest")
+    if type(index.get("protocolVersion")) is not int or index["protocolVersion"] != 1:
+        raise AppError("Unsupported runtime protocol")
+    version = index.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise AppError("Invalid runtime version")
+    revision = index.get("revision")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise AppError("Invalid runtime revision")
+    files = {}
+    for name, spec in index["files"].items():
+        if not isinstance(spec, dict):
+            raise AppError(f"Invalid runtime manifest entry {name}")
+        size, digest = spec.get("bytes"), spec.get("sha256")
+        if type(size) is not int or size <= 0 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise AppError(f"Invalid runtime manifest entry {name}")
+        files[name] = KernelFile(size, digest)
+    bundle = KernelManifest(version, files)
+    if "sdk/" + bundle.wheel not in files:
+        raise AppError(f"Missing agent-runtime-sdk wheel for {version}")
+    return bundle
+
+
+def verify_kernel_files(bundle: KernelManifest, directory: Path, assets: dict[str, str]) -> None:
+    """按交付清单核对实际将使用的文件。"""
     for name, destination in assets.items():
         entry = directory / destination
-        spec = index["files"].get(name)
-        if not isinstance(spec, dict) or not entry.is_file() or entry.is_symlink():
+        spec = bundle.files.get(name)
+        if spec is None or not entry.is_file() or entry.is_symlink():
             raise AppError(f"Invalid local runtime asset {name}")
         with entry.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        size = entry.stat().st_size
-        if not size or size != spec.get("bytes") or digest != spec.get("sha256"):
+        if entry.stat().st_size != spec.size or digest != spec.sha256:
             raise AppError(f"Runtime integrity check failed for {name}")
-    wheel = index["files"].get(f"sdk/agent_runtime_sdk-{KERNEL_VERSION}-py3-none-any.whl")
-    digest = wheel.get("sha256") if isinstance(wheel, dict) else None
-    if not isinstance(digest, str) or len(digest) != 64:
-        raise AppError("Missing agent-runtime-sdk wheel digest")
-    return digest
 
 
 def install_kernel(source: Path, checksum: str, target: Path) -> None:
-    """仅从用户指定的本地交付包安装固定版本的内核及 SDK。"""
+    """从已核对清单摘要的本地交付包安装内核及配套 SDK。"""
     manifest = (source / "manifest.json").read_bytes()
     if hashlib.sha256(manifest).hexdigest() != checksum.lower():
         raise AppError("Runtime manifest checksum mismatch")
-    wheel = f"agent_runtime_sdk-{KERNEL_VERSION}-py3-none-any.whl"
+    bundle = parse_kernel_manifest(manifest)
+    wheel = bundle.wheel
     assets = kernel_assets(sys.platform)
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
@@ -427,7 +453,7 @@ def install_kernel(source: Path, checksum: str, target: Path) -> None:
             if not entry.is_file() or entry.is_symlink() or entry.parent.is_symlink():
                 raise AppError(f"Invalid local runtime asset {name}")
             shutil.copyfile(entry, stage / destination)
-        verify_kernel_files(manifest, stage, staged)
+        verify_kernel_files(bundle, stage, staged)
         (stage / "manifest.json").write_bytes(manifest)
         subprocess.run([
             sys.executable, "-m", "pip", "install", "--no-index", "--no-deps",
@@ -455,13 +481,15 @@ def validate_kernel_assets(ops: str, kernel: Path) -> None:
     manifest = kernel / "manifest.json"
     if not manifest.is_file() or manifest.is_symlink():
         raise AppError(f"Install the kernel bundle before building: {manifest}")
-    wheel_hash = verify_kernel_files(manifest.read_bytes(), kernel, kernel_assets(ops))
+    bundle = parse_kernel_manifest(manifest.read_bytes())
+    verify_kernel_files(bundle, kernel, kernel_assets(ops))
+    wheel_hash = bundle.files["sdk/" + bundle.wheel].sha256
     try:
         sdk = importlib.metadata.distribution("agent-runtime-sdk")
     except importlib.metadata.PackageNotFoundError as exc:
         raise AppError("Install the local agent-runtime-sdk wheel before building") from exc
-    if sdk.version != KERNEL_VERSION:
-        raise AppError(f"Expected agent-runtime-sdk {KERNEL_VERSION}")
+    if sdk.version != bundle.version:
+        raise AppError(f"Expected agent-runtime-sdk {bundle.version}")
     try:
         origin = json.loads(sdk.read_text("direct_url.json") or "{}")
     except ValueError as error:
@@ -580,6 +608,7 @@ async def packaging() -> tuple[
         f"--assume-yes-for-downloads", f"--show-progress", f"--show-memory",
         f"--include-package=pygments",
         "--include-package=agent_runtime",
+        "--include-distribution-metadata=agent-runtime-sdk",
         f"--include-data-dir=infrastructure/services/configuration_host/assets=web",
         f"--include-data-dir=sidecars/js_repl=sidecars/js_repl",
         f"--output-folder-name={const.APP_NAME}",

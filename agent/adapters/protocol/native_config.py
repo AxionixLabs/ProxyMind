@@ -185,7 +185,10 @@ class NativeRuntime:
         agents: AgentSettings = AgentSettings(),
     ) -> AgentRuntimeConfig:
         """按轮冻结模型配置，模型密钥仅通过子进程环境传递。"""
-        from agent_runtime import AgentRuntimeConfig
+        from agent_runtime import (
+            AgentRuntimeConfig,
+            __version__ as sdk_version,
+        )
 
         if not self.binary.is_file():
             raise FileNotFoundError(f"缺少本地执行内核 {self.binary}，请设置 EIDOS_SERVER_BIN")
@@ -277,7 +280,7 @@ class NativeRuntime:
                 env["AGENT_MODEL_KEY"] = key
         return AgentRuntimeConfig(
             server_bin=str(self.binary), home=str(self.home), cwd=cwd,
-            config_overrides=tuple(overrides), env=env, expected_version="0.1.0",
+            config_overrides=tuple(overrides), env=env, expected_version=sdk_version,
             required_capabilities=("approvals", "userInput", "thread/tools/replace") if operation == "turn" else (),
             tool_capabilities={"dynamicTools": True, "userInput": True, "approvals": True} if operation == "turn" else None,
             receipts=receipts,

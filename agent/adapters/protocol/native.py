@@ -582,7 +582,7 @@ class NativeKernel:
                     )
                 result = await self._execute(execution, callbacks, sink)
             except ImportError as exc:
-                result = RunResult(status="failed", error=f"请安装匹配的本地执行 SDK (agent-runtime-sdk 0.1.0) · {exc}")
+                result = RunResult(status="failed", error=f"请安装内核交付包中的本地执行 SDK (agent-runtime-sdk) · {exc}")
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result = RunResult(status="failed", error=str(exc))
             if result.ok:

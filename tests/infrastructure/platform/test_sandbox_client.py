@@ -63,7 +63,10 @@ async def test_windows_command_scratch_scope_and_terminal_error(tmp_path, writab
 
     runtime.request.side_effect = request
     client = SandboxClient(workspace_root=tmp_path, executable=Path(__file__), platform="win32")
-    with patch.object(sdk, "AgentRuntimeClient", return_value=runtime):
+    with (
+        patch.object(sdk, "__version__", "1.2.3"),
+        patch.object(sdk, "AgentRuntimeClient", return_value=runtime) as connect,
+    ):
         try:
             process = await client.spawn(
                 argv=("pwsh",), cwd=tmp_path, env={"Temp": "original"}, stdin_open=False,
@@ -72,6 +75,7 @@ async def test_windows_command_scratch_scope_and_terminal_error(tmp_path, writab
             assert await process.wait() != 0
         finally:
             await client.close()
+    assert connect.call_args.args[0].expected_version == "1.2.3"
     assert len(observed) == 1
     assert process.timed_out is writable
     assert process.execution_outcome_unknown is not writable

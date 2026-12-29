@@ -289,6 +289,7 @@ class SandboxClient:
             from agent_runtime import (
                 AgentRuntimeConfig,
                 AgentRuntimeClient,
+                __version__ as sdk_version,
             )
             from agent_runtime.errors import InternalRpcError
             from agent_runtime.generated.v2_all import CommandExecResponse
@@ -311,7 +312,7 @@ class SandboxClient:
                         }
                 config = AgentRuntimeConfig(
                     server_bin=str(self.executable), home=home, cwd=str(self.workspace_root),
-                    env=environment, expected_version="0.1.0", request_timeout=timeout_ms / 1000 + 10,
+                    env=environment, expected_version=sdk_version, request_timeout=timeout_ms / 1000 + 10,
                     config_overrides=overrides + ("analytics.enabled=false", "check_for_update_on_startup=false"),
                 )
                 connection = AgentRuntimeClient(config)

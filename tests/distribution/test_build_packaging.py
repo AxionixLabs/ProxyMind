@@ -16,13 +16,17 @@ from metadata import const
 from tests.fixtures import public_identifiers as published
 
 
-def test_kernel_install_checks_all_files_before_replacement(tmp_path):
+@pytest.mark.parametrize(("version", "revision"), [
+    ("0.1.0", "a" * 40),
+    ("1.2.3", "b" * 40),
+])
+def test_kernel_install_checks_all_files_before_replacement(tmp_path, version, revision):
     source = tmp_path / "dist"
     target = tmp_path / "schematic" / "kernel" / "macos"
     target.mkdir(parents=True)
     binary = target / "eidos-server"
     binary.write_bytes(b"previous")
-    wheel = f"agent_runtime_sdk-{build.KERNEL_VERSION}-py3-none-any.whl"
+    wheel = f"agent_runtime_sdk-{version}-py3-none-any.whl"
     files = {}
     for name in ("macos-arm64/eidos-server", "LICENSE", "NOTICE", "sdk/" + wheel):
         path = source / name
@@ -31,8 +35,8 @@ def test_kernel_install_checks_all_files_before_replacement(tmp_path):
         path.write_bytes(data)
         files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
     manifest = json.dumps({
-        "protocolVersion": 1, "version": build.KERNEL_VERSION,
-        "revision": build.KERNEL_REVISION, "files": files,
+        "protocolVersion": 1, "version": version,
+        "revision": revision, "files": files,
     }).encode()
     (source / "manifest.json").write_bytes(manifest)
     checksum = hashlib.sha256(manifest).hexdigest()
@@ -55,7 +59,7 @@ def test_kernel_install_checks_all_files_before_replacement(tmp_path):
     assert (target / "manifest.json").read_bytes() == manifest
     with patch.object(build.importlib.metadata, "distribution") as distribution:
         sdk = distribution.return_value
-        sdk.version = build.KERNEL_VERSION
+        sdk.version = version
         digest = files["sdk/" + wheel]["sha256"]
         sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": digest}}})
         build.validate_kernel_assets("darwin", target)
@@ -63,12 +67,30 @@ def test_kernel_install_checks_all_files_before_replacement(tmp_path):
         sdk.read_text.return_value = json.dumps({"archive_info": {"hashes": {"sha256": "0" * 64}}})
         with pytest.raises(build.AppError, match="wheel does not match"):
             build.validate_kernel_assets("darwin", target)
-        with patch.object(build, "KERNEL_REVISION", "0" * 40), pytest.raises(build.AppError, match="revision"):
-            build.validate_kernel_assets("darwin", target)
         binary.write_bytes(b"corrupt")
         with pytest.raises(build.AppError, match="integrity"):
             build.validate_kernel_assets("darwin", target)
     install.assert_called_once()
+
+
+@pytest.mark.parametrize(("change", "error"), [
+    ({"protocolVersion": 2}, "protocol"),
+    ({"protocolVersion": True}, "protocol"),
+    ({"revision": "abc1234"}, "revision"),
+    ({"revision": None}, "revision"),
+    ({"version": "../1.2.3"}, "version"),
+    ({"version": "1.2.4"}, "wheel"),
+])
+def test_invalid_kernel_manifest_fails_before_install(tmp_path, change, error):
+    manifest = json.dumps({
+        "protocolVersion": 1, "version": "1.2.3", "revision": "a" * 40,
+        "files": {"sdk/agent_runtime_sdk-1.2.3-py3-none-any.whl": {"bytes": 1, "sha256": "0" * 64}},
+        **change,
+    }).encode()
+    (tmp_path / "manifest.json").write_bytes(manifest)
+    with pytest.raises(build.AppError, match=error):
+        build.install_kernel(tmp_path, hashlib.sha256(manifest).hexdigest(), tmp_path / "target")
+    assert not (tmp_path / "target").exists()
 
 
 async def _empty_stream():
@@ -189,10 +211,10 @@ def test_local_runtime_requires_matching_sdk_and_binary(tmp_path, monkeypatch) -
     for name, filename in build.kernel_assets("darwin").items():
         (tmp_path / filename).write_bytes(b"host")
         files[name] = {"bytes": 4, "sha256": hashlib.sha256(b"host").hexdigest()}
-    files[f"sdk/agent_runtime_sdk-{build.KERNEL_VERSION}-py3-none-any.whl"] = {"sha256": "0" * 64}
+    files["sdk/agent_runtime_sdk-1.2.3-py3-none-any.whl"] = {"bytes": 1, "sha256": "0" * 64}
     (tmp_path / "manifest.json").write_text(json.dumps({
-        "protocolVersion": 1, "version": build.KERNEL_VERSION,
-        "revision": build.KERNEL_REVISION, "files": files,
+        "protocolVersion": 1, "version": "1.2.3",
+        "revision": "c" * 40, "files": files,
     }))
     monkeypatch.setattr(build.importlib.metadata, "distribution", lambda name: SimpleNamespace(version="0.2.0"))
     with pytest.raises(build.AppError, match="agent-runtime-sdk"):

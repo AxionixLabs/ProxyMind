@@ -6,6 +6,14 @@ import pytest
 from agent.adapters.protocol.native_config import NativeRuntime
 
 
+def test_runtime_expects_installed_sdk_version(tmp_path, monkeypatch):
+    sdk = pytest.importorskip("agent_runtime")
+    monkeypatch.setattr(sdk, "__version__", "1.2.3")
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    config = runtime.configure(str(tmp_path), {}, None, operation="management")
+    assert config.expected_version == "1.2.3"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows sandbox backend")
 def test_windows_sandbox_defaults_only_when_unconfigured(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
