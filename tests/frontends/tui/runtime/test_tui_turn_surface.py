@@ -27,8 +27,6 @@ from agent.ports import (
     OutputSurfaceContext,
     PassiveOutputActivity,
     PresentationSuperseded,
-    RecoveryActivityMode,
-    RecoveryChanged,
     ResponseIdentity,
     RetryChanged,
     SurfaceClosed,
@@ -113,7 +111,7 @@ def test_compaction_reducer_rejects_duplicate_old_items_and_superseded_epochs() 
 
 
 @pytest.mark.anyio
-async def test_compaction_observation_clock_survives_approval_and_recovery_and_resets_per_item() -> None:
+async def test_compaction_observation_clock_survives_approval_and_resets_per_item() -> None:
     now = [10.0]
     projections = []
 
@@ -136,38 +134,12 @@ async def test_compaction_observation_clock_survives_approval_and_recovery_and_r
     now[0] = 30.0
     await coordinator.emit(ApprovalPresentationChanged(**_scope(context), active=False))
     assert projections[-1].compaction_started_at == 10.0
-    await coordinator.emit(RecoveryChanged(**_scope(context), mode="replaying", event_seq=2))
     now[0] = 40.0
-    await coordinator.emit(RecoveryChanged(**_scope(context), mode="caught_up", event_seq=2))
-    assert projections[-1].compaction_started_at == 10.0
     await coordinator.emit(_compaction(context, "compact_2", seq=3))
     assert projections[-1].compaction_started_at == 40.0
     await coordinator.close()
     assert not coordinator.pending_timer
     assert projections[-1].compaction_started_at is None
-
-
-@pytest.mark.anyio
-async def test_cold_replay_only_starts_compaction_clock_after_catching_up() -> None:
-    now = [10.0]
-    projections = []
-
-    async def apply(projection):
-        projections.append(projection)
-
-    context = _context()
-    coordinator = TuiTurnSurfaceCoordinator(
-        context, apply, clock=lambda: now[0],
-        timing=TurnSurfaceTiming(retry_min_visible_sec=0),
-    )
-    await coordinator.open()
-    await coordinator.emit(RecoveryChanged(**_scope(context), mode="replaying", event_seq=0))
-    await coordinator.emit(_compaction(context))
-    assert all(projection.indicator != "compacting" for projection in projections)
-    now[0] = 60.0
-    await coordinator.emit(RecoveryChanged(**_scope(context), mode="caught_up", event_seq=1))
-    assert projections[-1].compaction_started_at == 60.0
-    await coordinator.close()
 
 
 def test_reducer_tracks_content_wait_and_terminal_idempotently() -> None:
@@ -314,21 +286,6 @@ def test_turn_running_and_status_visibility_are_independent() -> None:
     state = reduce_turn_surface(state, ApprovalPresentationChanged(
         **_scope(context),
         active=False,
-    ))
-    assert project_turn_surface(state).visible
-
-    state = reduce_turn_surface(state, RecoveryChanged(
-        **_scope(context),
-        mode="replaying",
-        event_seq=8,
-    ))
-    assert state.lifecycle == "active"
-    assert state.status_requested
-    assert project_turn_surface(state).title == "Recovering"
-    state = reduce_turn_surface(state, RecoveryChanged(
-        **_scope(context),
-        mode="caught_up",
-        event_seq=9,
     ))
     assert project_turn_surface(state).visible
 
@@ -497,110 +454,6 @@ def test_reducer_clears_review_lease_on_presentation_supersede() -> None:
     assert project_turn_surface(state).indicator == "hidden"
 
 
-def test_reducer_suppresses_replay_and_restores_latest_projection() -> None:
-    context = _context()
-    state = _active_state(context)
-    state = reduce_turn_surface(state, ModelWaitRequested(
-        **_scope(context),
-        revision=1,
-        reason="initial",
-    ))
-    state = reduce_turn_surface(state, RecoveryChanged(
-        **_scope(context),
-        mode="replaying",
-        event_seq=8,
-    ))
-    retry_started = RetryChanged(
-        **_scope(context),
-        source="provider",
-        state="started",
-        presentation_epoch=1,
-        round=1,
-        attempt=2,
-    )
-    state = reduce_turn_surface(state, retry_started)
-
-    assert project_turn_surface(state).title == "Recovering"
-
-    state = reduce_turn_surface(state, RecoveryChanged(
-        **_scope(context),
-        mode="caught_up",
-        event_seq=8,
-    ))
-    assert project_turn_surface(state).indicator == "retrying"
-    stale = RecoveryChanged(
-        **_scope(context),
-        mode="live",
-        event_seq=7,
-    )
-    assert reduce_turn_surface(state, stale) is state
-
-
-def test_transport_retry_overlays_visible_content_without_replacing_it() -> None:
-    """验证断网重连临时恢复活动提示，但不释放当前正文所有权。"""
-    context = _context()
-    state = _active_state(context)
-    identity = _identity()
-    buffered = AssistantBuffered(
-        **_scope(context),
-        identity=identity,
-        item_id="item_answer",
-    )
-    visible = AssistantVisible(
-        **_scope(context),
-        identity=identity,
-        item_id="item_answer",
-    )
-    retry_started = RetryChanged(
-        **_scope(context),
-        source="transport",
-        state="started",
-        presentation_epoch=1,
-        round=1,
-        attempt=1,
-    )
-    retry_completed = RetryChanged(
-        **_scope(context),
-        source="transport",
-        state="completed",
-        presentation_epoch=1,
-        round=1,
-        attempt=1,
-    )
-
-    state = reduce_turn_surface(state, buffered)
-    state = reduce_turn_surface(state, visible)
-    state = reduce_turn_surface(state, retry_started)
-
-    assert state.content == "visible"
-    assert state.visible_item is not None
-    assert state.visible_item.identity == identity
-    assert project_turn_surface(state) == SurfaceProjection(
-        "retrying",
-        title="Retrying",
-        detail="transport",
-        revision=4,
-    )
-
-    state = reduce_turn_surface(state, RecoveryChanged(
-        **_scope(context),
-        mode="replaying",
-        event_seq=8,
-    ))
-    assert project_turn_surface(state).title == "Recovering"
-    state = reduce_turn_surface(state, retry_completed)
-    state = reduce_turn_surface(state, RecoveryChanged(
-        **_scope(context),
-        mode="caught_up",
-        event_seq=8,
-    ))
-
-    assert state.content == "visible"
-    assert state.visible_item is not None
-    assert state.visible_item.identity == identity
-    assert project_turn_surface(state).indicator == "hidden"
-
-
 def test_provider_retry_atomically_releases_superseded_visible_content() -> None:
     context = _context()
     state = _active_state(context)
@@ -620,7 +473,6 @@ def test_provider_retry_atomically_releases_superseded_visible_content() -> None
 
     retry_started = RetryChanged(
         **_scope(context),
-        source="provider",
         state="started",
         presentation_epoch=1,
         round=1,
@@ -634,7 +486,6 @@ def test_provider_retry_atomically_releases_superseded_visible_content() -> None
     assert reduce_turn_surface(state, visible) is state
     state = reduce_turn_surface(state, RetryChanged(
         **_scope(context),
-        source="provider",
         state="completed",
         presentation_epoch=1,
         round=1,
@@ -779,65 +630,6 @@ async def test_visible_content_supersedes_an_inflight_async_projection() -> None
 
 
 @pytest.mark.anyio
-async def test_transport_retry_restores_indicator_after_content_is_visible() -> None:
-    """验证断网可重新取得活动区，且 replay 不与现有正文争夺画面。"""
-    context = _context(surface_id="surface_visible_transport_retry")
-    projections: list[SurfaceProjection] = []
-
-    async def apply(projection: SurfaceProjection) -> None:
-        projections.append(projection)
-
-    def apply_immediate(projection: SurfaceProjection) -> None:
-        projections.append(projection)
-
-    coordinator = TuiTurnSurfaceCoordinator(
-        context,
-        apply,
-        apply_immediate_projection=apply_immediate,
-        timing=TurnSurfaceTiming(retry_min_visible_sec=0.0),
-    )
-    identity = _identity()
-    await coordinator.open()
-    await coordinator.emit(AssistantBuffered(
-        **_scope(context),
-        identity=identity,
-        item_id="item_answer",
-    ))
-    coordinator.emit_assistant_visible(AssistantVisible(
-        **_scope(context),
-        identity=identity,
-        item_id="item_answer",
-    ))
-    assert projections[-1].indicator == "hidden"
-
-    await coordinator.emit(RetryChanged(
-        **_scope(context),
-        source="transport",
-        state="started",
-        presentation_epoch=1,
-        round=1,
-        attempt=1,
-    ))
-
-    assert coordinator.state.content == "visible"
-    assert projections[-1] == SurfaceProjection(
-        "retrying",
-        title="Retrying",
-        detail="transport",
-        revision=4,
-    )
-
-    await coordinator.emit(RecoveryChanged(
-        **_scope(context),
-        mode="replaying",
-        event_seq=8,
-    ))
-    assert coordinator.state.content == "visible"
-    assert projections[-1].title == "Recovering"
-    await coordinator.close()
-
-
-@pytest.mark.anyio
 async def test_tool_status_is_immediate_and_survives_bare_completion() -> None:
     """验证工具开始立即显示状态且裸完成不撤销 Turn 状态行。"""
     context = _context(surface_id="surface_fast_tool")
@@ -877,9 +669,9 @@ async def test_tool_status_is_immediate_and_survives_bare_completion() -> None:
 
 
 @pytest.mark.anyio
-async def test_coordinator_owns_transport_retry_minimum_visibility() -> None:
-    """验证传输层只报告事实，最短可见时间和陈旧 timer 属于 coordinator。"""
-    context = _context(surface_id="surface_transport_retry")
+async def test_coordinator_owns_provider_retry_minimum_visibility() -> None:
+    """验证模型重试的最短可见时间与过期计时器由协调器控制。"""
+    context = _context(surface_id="surface_provider_retry")
     projections: list[SurfaceProjection] = []
 
     async def apply(projection: SurfaceProjection) -> None:
@@ -898,7 +690,6 @@ async def test_coordinator_owns_transport_retry_minimum_visibility() -> None:
     ))
     first = RetryChanged(
         **_scope(context),
-        source="transport",
         state="started",
         presentation_epoch=1,
         round=1,
@@ -909,7 +700,6 @@ async def test_coordinator_owns_transport_retry_minimum_visibility() -> None:
 
     await coordinator.emit(RetryChanged(
         **_scope(context),
-        source="transport",
         state="completed",
         presentation_epoch=1,
         round=1,
@@ -918,7 +708,6 @@ async def test_coordinator_owns_transport_retry_minimum_visibility() -> None:
     assert coordinator.pending_timer
     await coordinator.emit(RetryChanged(
         **_scope(context),
-        source="transport",
         state="started",
         presentation_epoch=1,
         round=1,
@@ -929,7 +718,6 @@ async def test_coordinator_owns_transport_retry_minimum_visibility() -> None:
 
     await coordinator.emit(RetryChanged(
         **_scope(context),
-        source="transport",
         state="completed",
         presentation_epoch=1,
         round=1,
@@ -940,7 +728,7 @@ async def test_coordinator_owns_transport_retry_minimum_visibility() -> None:
 
 
 @pytest.mark.anyio
-async def test_tui_transport_retry_uses_typed_surface_until_terminal() -> None:
+async def test_tui_provider_retry_uses_typed_surface_until_terminal() -> None:
     """验证真实 TUI 仅根据 typed retry 投影 Retrying 并由终态立即收束。"""
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
@@ -960,16 +748,10 @@ async def test_tui_transport_retry_uses_typed_surface_until_terminal() -> None:
     lease = runtime.activity.lease("wait")
     started_at = runtime.activity._wait_started_at
 
-    await activity.transport_recovery_changed("reconnecting", 3)
+    await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=2)
     assert "Retrying" in _activity_text(runtime)
-    await activity.transport_recovery_changed("replaying", 3)
+    await activity.provider_retry_completed()
     assert "Retrying" in _activity_text(runtime)
-    timer = coordinator._timer
-    assert timer is not None
-    await timer
-    assert "Recovering" in _activity_text(runtime)
-    await activity.transport_recovery_changed("caught_up", 5)
-    assert "Recovering" in _activity_text(runtime)
     timer = coordinator._timer
     assert timer is not None
     await timer
@@ -1003,69 +785,14 @@ async def test_retry_replacement_does_not_expose_thinking_between_attempts() -> 
             presentation_epoch=1, round_no=1, attempt=3,
         )
         assert projections == []
-        assert len(coordinator.state.retries) == 1
-        assert coordinator.state.retries[0].attempt == 3
+        assert coordinator.state.retry is not None
+        assert coordinator.state.retry.attempt == 3
     finally:
         await coordinator.close()
 
 
 @pytest.mark.anyio
-async def test_fast_replay_keeps_retry_until_latest_wait_projection() -> None:
-    context = _context(surface_id="surface_fast_replay")
-    projections = []
-
-    async def apply(projection: SurfaceProjection) -> None:
-        projections.append(projection)
-
-    coordinator = TuiTurnSurfaceCoordinator(
-        context, apply, timing=TurnSurfaceTiming(retry_min_visible_sec=0.03),
-    )
-    await coordinator.open()
-    activity = TurnActivityProjector(context, coordinator)
-    try:
-        await activity.request_model_wait("initial")
-        await activity.transport_recovery_changed("reconnecting", 1)
-        projections.clear()
-        await activity.transport_recovery_changed("replaying", 1)
-        await activity.transport_recovery_changed("caught_up", 1)
-        assert projections == []
-        timer = coordinator._timer
-        assert timer is not None
-        await timer
-        assert [projection.title for projection in projections] == ["Thinking"]
-    finally:
-        await coordinator.close()
-
-
-@pytest.mark.anyio
-async def test_disconnect_during_replay_returns_to_retry_without_hiding() -> None:
-    context = _context(surface_id="surface_replay_disconnect")
-    projections = []
-
-    async def apply(projection: SurfaceProjection) -> None:
-        projections.append(projection)
-
-    coordinator = TuiTurnSurfaceCoordinator(
-        context, apply, timing=TurnSurfaceTiming(retry_min_visible_sec=0.0),
-    )
-    await coordinator.open()
-    activity = TurnActivityProjector(context, coordinator)
-    try:
-        await activity.transport_recovery_changed("reconnecting", 1)
-        await activity.transport_recovery_changed("replaying", 2)
-        await activity.transport_recovery_changed("reconnecting", 2)
-        await activity.transport_recovery_changed("replaying", 3)
-        assert [projection.title for projection in projections] == [
-            "Retrying", "Recovering", "Retrying", "Recovering",
-        ]
-        assert all(projection.visible for projection in projections)
-        assert coordinator.state.retries == ()
-    finally:
-        await coordinator.close()
-
-
-@pytest.mark.anyio
-async def test_tool_completion_cannot_cut_short_transport_retry_display() -> None:
+async def test_tool_completion_cannot_cut_short_provider_retry_display() -> None:
     context = _context(surface_id="surface_retry_tool_completion")
     projections = []
 
@@ -1081,10 +808,10 @@ async def test_tool_completion_cannot_cut_short_transport_retry_display() -> Non
     try:
         await activity.tool_started("one", "client")
         await activity.tool_started("two", "client")
-        await activity.transport_recovery_changed("reconnecting", 1)
+        await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=1)
         await coordinator.emit_batch((
             RetryChanged(
-                **_scope(context), source="transport", state="completed",
+                **_scope(context), state="completed",
                 presentation_epoch=1, round=1, attempt=1,
             ),
             ToolCompleted(**_scope(context), tool_id="one", tool_kind="client"),
@@ -1099,8 +826,7 @@ async def test_tool_completion_cannot_cut_short_transport_retry_display() -> Non
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("recovery", ["replaying", "gap"])
-async def test_manual_approval_pauses_recovery_until_batch_ends(recovery) -> None:
+async def test_manual_approval_pauses_retry_until_batch_ends() -> None:
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
     context = _context(surface_id="surface_recovery_approval")
@@ -1109,15 +835,15 @@ async def test_manual_approval_pauses_recovery_until_batch_ends(recovery) -> Non
     activity = TurnActivityProjector(context, session.activity)
     try:
         await activity.request_model_wait("initial")
-        await activity.recovery_changed(recovery, event_seq=1)
-        assert "Recovering" in _activity_text(runtime)
+        await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=2)
+        assert "Retrying" in _activity_text(runtime)
         await runtime.begin_approval_session()
         assert runtime.activity.lease("wait") is None
         assert runtime.activity._wait_paused
-        await activity.recovery_changed(recovery, event_seq=2)
+        await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=3)
         assert runtime.activity.lease("wait") is None
         await runtime.end_approval_session()
-        assert "Recovering" in _activity_text(runtime)
+        assert "Retrying" in _activity_text(runtime)
     finally:
         await runtime.end_approval_session()
         await session.close()
@@ -1125,10 +851,7 @@ async def test_manual_approval_pauses_recovery_until_batch_ends(recovery) -> Non
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("source", ("provider", "transport", "replaying"))
-async def test_recovered_buffered_body_takes_surface_without_thinking_flash(
-    source: typing.Literal["provider", "transport", "replaying"],
-) -> None:
+async def test_retried_buffered_body_takes_surface_without_thinking_flash() -> None:
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
     context = _context(surface_id="surface_recovery_buffered")
@@ -1141,25 +864,12 @@ async def test_recovered_buffered_body_takes_surface_without_thinking_flash(
     identity = _identity()
     try:
         await activity.request_model_wait("initial")
-        if source == "provider":
-            await activity.provider_retry_started(
-                presentation_epoch=1, round_no=1, attempt=1,
-            )
-        else:
-            await activity.transport_recovery_changed("reconnecting", 1)
-            if source == "replaying":
-                await activity.transport_recovery_changed("replaying", 1)
+        await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=1)
         await activity.assistant_buffered(identity, "final", phase="final_answer")
         lease = runtime.activity.lease("wait")
-        title = "Recovering" if source == "replaying" else "Retrying"
-        assert title in _activity_text(runtime)
-
-        if source == "provider":
-            await activity.provider_retry_completed()
-        else:
-            await activity.transport_recovery_changed("caught_up", 2)
-
-        assert title in _activity_text(runtime)
+        assert "Retrying" in _activity_text(runtime)
+        await activity.provider_retry_completed()
+        assert "Retrying" in _activity_text(runtime)
         assert runtime.activity.lease("wait") == lease
         assert coordinator.pending_timer
         await session.content.emit(AssistantTextDelta(
@@ -1173,7 +883,7 @@ async def test_recovered_buffered_body_takes_surface_without_thinking_flash(
 
 
 @pytest.mark.anyio
-async def test_final_text_settling_after_recovery_does_not_revive_thinking() -> None:
+async def test_final_text_settling_does_not_revive_thinking() -> None:
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
     context = _context(surface_id="surface_recovery_final")
@@ -1189,9 +899,6 @@ async def test_final_text_settling_after_recovery_does_not_revive_thinking() -> 
         await session.content.emit(AssistantTextDelta(
             "Final response\n", identity, item_id="final", phase="final_answer",
         ))
-        await activity.transport_recovery_changed("reconnecting", 1)
-        await activity.transport_recovery_changed("replaying", 1)
-        await activity.transport_recovery_changed("caught_up", 2)
         await session.content.emit(AssistantSegmentCompleted(
             identity, item_id="final", phase="final_answer",
         ))
@@ -1554,89 +1261,6 @@ async def test_tui_visible_content_atomically_replaces_activity_surface() -> Non
 
     await session.close()
     runtime.set_execution_active(False)
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("overlay", ("replaying", "gap", "transport"))
-async def test_tui_content_preserves_recovery_surface_until_caught_up(
-    overlay: typing.Literal["replaying", "gap", "transport"],
-) -> None:
-    runtime = TuiRuntime()
-    runtime.set_execution_active(True)
-    context = _context(surface_id="surface_recovered_content")
-    session = create_tui_output_session(
-        "",
-        context=context,
-        runtime=runtime,
-        animate=False,
-    )
-    coordinator = session.activity
-    assert isinstance(coordinator, TuiTurnSurfaceCoordinator)
-    coordinator.timing = TurnSurfaceTiming(retry_min_visible_sec=0.0)
-    identity = _identity()
-
-    await session.open()
-    try:
-        if overlay == "transport":
-            await coordinator.emit(RetryChanged(
-                **_scope(context),
-                source="transport",
-                state="started",
-                presentation_epoch=1,
-                round=1,
-                attempt=1,
-            ))
-        else:
-            await coordinator.emit(RecoveryChanged(
-                **_scope(context),
-                mode=overlay,
-                event_seq=1,
-            ))
-        activity_text = _activity_text(runtime)
-        lease = runtime.activity.lease("wait")
-        assert lease is not None
-        assert ("Retrying" if overlay == "transport" else "Recovering") in activity_text
-
-        await coordinator.emit(AssistantBuffered(
-            **_scope(context),
-            identity=identity,
-            item_id="item_recovered",
-        ))
-        await session.content.emit(AssistantTextDelta(
-            "recovered answer\n",
-            identity,
-            item_id="item_recovered",
-        ))
-
-        assert coordinator.state.content == "visible"
-        assert coordinator.state.lifecycle == "active"
-        assert _activity_text(runtime) == activity_text
-        assert runtime.activity.lease("wait") == lease
-
-        if overlay == "transport":
-            await coordinator.emit(RetryChanged(
-                **_scope(context),
-                source="transport",
-                state="completed",
-                presentation_epoch=1,
-                round=1,
-                attempt=1,
-            ))
-        else:
-            await coordinator.emit(RecoveryChanged(
-                **_scope(context),
-                mode="caught_up",
-                event_seq=2,
-            ))
-        assert coordinator.state.lifecycle == "active"
-        assert runtime.activity.lease("wait") is None
-    finally:
-        await session.close()
-        runtime.set_execution_active(False)
-
-    assert [block.raw_text for block in runtime.document.blocks] == [
-        "recovered answer\n",
-    ]
 
 
 @pytest.mark.anyio
@@ -2106,10 +1730,7 @@ async def test_tui_unterminated_tail_hides_wait_after_text_done() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("recovery", ("live", "replaying", "gap"))
-async def test_output_close_flushes_partial_text_before_surface_closes(
-    recovery: RecoveryActivityMode,
-) -> None:
+async def test_output_close_flushes_partial_text_before_surface_closes() -> None:
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
     context = _context(surface_id="surface_partial_close")
@@ -2129,11 +1750,6 @@ async def test_output_close_flushes_partial_text_before_surface_closes(
         **_scope(context),
         revision=1,
         reason="initial",
-    ))
-    await coordinator.emit(RecoveryChanged(
-        **_scope(context),
-        mode=recovery,
-        event_seq=1,
     ))
     await coordinator.emit(AssistantBuffered(
         **_scope(context),

@@ -45,9 +45,6 @@ __all__ = (
     "OutputSurfaceContext",
     "PassiveOutputActivity",
     "PresentationSuperseded",
-    "RecoveryActivityMode",
-    "RecoveryChanged",
-    "RetryActivitySource",
     "RetryActivityState",
     "RetryChanged",
     "STREAM_OUTPUT",
@@ -83,14 +80,7 @@ ToolActivityKind = typing.Literal[
     "plan",
     "nested",
 ]
-RetryActivitySource = typing.Literal["transport", "provider"]
 RetryActivityState = typing.Literal["started", "completed"]
-RecoveryActivityMode = typing.Literal[
-    "live",
-    "replaying",
-    "caught_up",
-    "gap",
-]
 TurnTerminalStatus = typing.Literal[
     "completed",
     "failed",
@@ -393,9 +383,8 @@ class ApprovalReviewCompleted(_ApprovalReviewActivityEvent):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RetryChanged(_ScopedActivityEvent):
-    """描述一个独立重试来源开始或结束。"""
+    """描述内核发起的模型重试及其结束。"""
 
-    source: RetryActivitySource
     state: RetryActivityState
     presentation_epoch: int
     round: int
@@ -404,34 +393,12 @@ class RetryChanged(_ScopedActivityEvent):
     def __post_init__(self) -> None:
         """校验 retry Attempt 身份。"""
         _ScopedActivityEvent.__post_init__(self)
-        if self.source not in {"transport", "provider"}:
-            raise ValueError("retry activity source is invalid")
         if self.state not in {"started", "completed"}:
             raise ValueError("retry activity state is invalid")
         for field_name in ("presentation_epoch", "round", "attempt"):
             value = getattr(self, field_name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"retry {field_name} must be positive")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RecoveryChanged(_ScopedActivityEvent):
-    """描述事件流恢复投影模式和当前持久水位。"""
-
-    mode: RecoveryActivityMode
-    event_seq: int
-
-    def __post_init__(self) -> None:
-        """校验恢复水位。"""
-        _ScopedActivityEvent.__post_init__(self)
-        if self.mode not in {"live", "replaying", "caught_up", "gap"}:
-            raise ValueError("recovery activity mode is invalid")
-        if (
-            isinstance(self.event_seq, bool)
-            or not isinstance(self.event_seq, int)
-            or self.event_seq < 0
-        ):
-            raise ValueError("recovery event_seq must be non-negative")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -476,7 +443,6 @@ OutputActivityEvent: typing.TypeAlias = (
     | ApprovalReviewStarted
     | ApprovalReviewCompleted
     | RetryChanged
-    | RecoveryChanged
     | TurnTerminal
     | SurfaceClosed
 )

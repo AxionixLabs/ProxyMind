@@ -67,7 +67,6 @@ class InterruptPhase(enum.Enum):
     TOOL = "tool"
     APPROVAL = "approval"
     PROVIDER_RETRY = "provider_retry"
-    TRANSPORT_RETRY = "transport_retry"
     REPLAY = "replay"
 
 
@@ -683,10 +682,7 @@ def _turn_phase_from_interrupt(phase: InterruptPhase) -> TurnPhase:
         return TurnPhase.TOOL
     if phase is InterruptPhase.APPROVAL:
         return TurnPhase.APPROVAL
-    if phase in {
-        InterruptPhase.PROVIDER_RETRY,
-        InterruptPhase.TRANSPORT_RETRY,
-    }:
+    if phase is InterruptPhase.PROVIDER_RETRY:
         return TurnPhase.RETRY
     return TurnPhase.REPLAY
 

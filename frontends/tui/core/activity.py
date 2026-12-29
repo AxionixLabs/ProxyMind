@@ -712,12 +712,7 @@ class TuiActivity(object):
 
         retrying = self._turn_surface_indicator == "retrying"
         family: StatusFamily
-        if not retrying:
-            family = "wait"
-        elif self._turn_surface_detail == "transport":
-            family = "retry"
-        else:
-            family = "provider_retry"
+        family = "provider_retry" if retrying else "wait"
 
         block = _status_block(
             self._turn_surface_title or (

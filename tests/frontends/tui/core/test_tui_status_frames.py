@@ -104,7 +104,6 @@ def test_activity_breathing_palette_preserves_weight_and_visible_trough(backgrou
     (
         ("wait", "Thinking"),
         ("wait", "处理中"),
-        ("retry", "Retrying"),
         ("provider_retry", "Retrying"),
         ("wait", "Waiting for background terminal"),
     ),
@@ -188,10 +187,10 @@ def test_wait_and_retry_indicators_alternate_hollow_and_solid_glyphs() -> None:
             )[1]
             for index in range(60)
         }
-        for family in ("retry", "wait")
+        for family in ("provider_retry", "wait")
     }
 
-    assert indicators == {"retry": {"◦", "•"}, "wait": {"◦", "•"}}
+    assert indicators == {"provider_retry": {"◦", "•"}, "wait": {"◦", "•"}}
     assert all(
         get_cwidth(glyph) == 1
         for family in indicators.values()
@@ -225,7 +224,7 @@ def test_retry_palette_keeps_wait_sweep_geometry() -> None:
     )
     retrying = render_status_fragments(
         "Retrying",
-        family="retry",
+        family="provider_retry",
         phase=phase,
         animated=True,
         color_level=TerminalColorLevel.TRUECOLOR,
@@ -238,31 +237,6 @@ def test_retry_palette_keeps_wait_sweep_geometry() -> None:
     assert thinking_emphasis == retrying_emphasis
     assert tuple(style for style, _text in thinking) != tuple(
         style for style, _text in retrying
-    )
-
-
-def test_provider_retry_palette_keeps_geometry_and_uses_distinct_colors() -> None:
-    phase = 0.73
-    network_retry = render_status_fragments(
-        "Retrying",
-        family="retry",
-        phase=phase,
-        animated=True,
-        color_level=TerminalColorLevel.TRUECOLOR,
-    )
-    provider_retry = render_status_fragments(
-        "Retrying",
-        family="provider_retry",
-        phase=phase,
-        animated=True,
-        color_level=TerminalColorLevel.TRUECOLOR,
-    )
-
-    assert tuple("bold" in style for style, _text in network_retry[2:]) == tuple(
-        "bold" in style for style, _text in provider_retry[2:]
-    )
-    assert tuple(style for style, _text in network_retry) != tuple(
-        style for style, _text in provider_retry
     )
 
 
@@ -309,7 +283,7 @@ def test_status_sweep_uses_display_width_and_fixed_codex_period() -> None:
 
     assert 0.0 < short_step < long_step
     assert status_interval("wait") == SWEEP_FRAME_INTERVAL_SECONDS
-    assert status_phase_rate("retry") == status_phase_rate("wait") == 1.0
+    assert status_phase_rate("provider_retry") == status_phase_rate("wait") == 1.0
 
 
 def test_status_sweep_uses_codex_padding_and_restarts_after_two_seconds() -> None:

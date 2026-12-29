@@ -380,7 +380,6 @@ async def _run_turn_surfaces(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
         await session.activity.emit(RetryChanged(
             surface_id=_SURFACE.surface_id,
             turn_id=_SURFACE.turn_id,
-            source="provider",
             state="started",
             presentation_epoch=1,
             round=1,
@@ -396,7 +395,6 @@ async def _run_turn_surfaces(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
         await session.activity.emit(RetryChanged(
             surface_id=_SURFACE.surface_id,
             turn_id=_SURFACE.turn_id,
-            source="provider",
             state="completed",
             presentation_epoch=1,
             round=1,

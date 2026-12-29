@@ -811,7 +811,7 @@ async def _run_interrupt_feedback(
     runtime.screen.application.after_render += capture_interrupted_frame
 
     async def turn() -> None:
-        """在中断前后持续投递旧轮事件，检查重连和迟到输出不会复活动画。"""
+        """在中断前后持续投递旧轮事件，检查重试和迟到输出不会复活动画。"""
         await session.open()
         await activity.request_model_wait("initial")
         identity = ResponseIdentity(_TURN_ID, 1, 1, 1)
@@ -828,8 +828,6 @@ async def _run_interrupt_feedback(
             ))
         elif phase == "provider_retry":
             await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=2)
-        elif phase == "reconnect":
-            await activity.transport_recovery_changed("reconnecting", 3)
         elif phase == "terminal_wait":
             await activity.terminal_wait_started(
                 "call-feedback", "process-feedback", command="long-running command",
@@ -859,9 +857,8 @@ async def _run_interrupt_feedback(
         facts.stage = "feedback_pending"
         facts.write()
         while not release_terminal.exists():
-            await activity.transport_recovery_changed("reconnecting", 3)
-            await activity.transport_recovery_changed("replaying", 3)
-            await activity.transport_recovery_changed("caught_up", 3)
+            await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=3)
+            await activity.provider_retry_completed()
             await activity.request_model_wait("server_thinking")
             if runtime.document.active_block is not None or runtime.screen.activity_block is not None:
                 raise AssertionError("interrupted Turn presentation became visible again")
@@ -971,7 +968,7 @@ async def _run_ctrl_c_exit(
                 name="shell_command",
             )
         elif phase == "retry":
-            await activity.transport_recovery_changed("reconnecting", 3)
+            await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=2)
         elif phase == "terminal_wait":
             await activity.terminal_wait_started(
                 "call-pty-wait",

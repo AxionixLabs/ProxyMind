@@ -131,7 +131,7 @@ def _details(facts: dict[str, ThawedJsonValue]) -> dict[str, ThawedJsonValue]:
 
 @pytest.mark.parametrize("phase", (
     "early", "thinking", "streaming", "tool", "computer", "provider_retry",
-    "reconnect", "terminal_wait", "slow_ack", "response_lost", "timeout",
+    "terminal_wait", "slow_ack", "response_lost", "timeout",
     "scrollback", "resize",
 ))
 def test_ctrl_c_feedback_precedes_remote_settlement(

@@ -1717,7 +1717,7 @@ async def test_escape_wait_survives_old_cleanup_and_hands_off_without_empty_fram
                 await _render_next_frame(runtime)
 
                 await old.activity.emit(RetryChanged(
-                    surface_id="surface_old", turn_id="old", source="transport", state="started",
+                    surface_id="surface_old", turn_id="old", state="started",
                     presentation_epoch=1, round=1, attempt=1,
                 ))
                 await _render_next_frame(runtime)

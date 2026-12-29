@@ -271,9 +271,9 @@ class JsonOutputState:
         return output_item_id
 
     def invalidate_assistant_item(self, item_id: str) -> list[str]:
-        """按稳定 item ID 使一个已完成 assistant 项失效。"""
-        item_id = str(item_id or "").strip()
-        item_id = self.preferred_item_ids.get(item_id, item_id)
+        """撤销中断的正文片段，允许内核在重试时复用条目标识。"""
+        original = item_id.strip()
+        item_id = self.preferred_item_ids.get(original, original)
         if (
             not item_id
             or item_id not in self._assistant_item_identities
@@ -281,6 +281,11 @@ class JsonOutputState:
         ):
             return []
         self._invalidated_assistant_item_ids.add(item_id)
+        identity = self._assistant_item_identities[item_id]
+        self._completed_assistant_item_ids.discard((identity.turn_id, original))
+        # 保留已输出 ID 的占用，避免后续正文沿用作废记录的 JSONL 身份。
+        if original in self.preferred_item_ids:
+            del self.preferred_item_ids[original]
         return [item_id]
 
     def invalidate_assistant_items(

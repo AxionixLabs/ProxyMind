@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
+from dataclasses import replace
+
 from agent.ports import (
     ApprovalReviewCompleted,
     ApprovalReviewStarted,
@@ -10,15 +12,10 @@ from agent.ports import (
     ContextCompactionChanged,
     ModelWaitReason,
     ModelWaitRequested,
-    OutputActivityEvent,
     OutputActivityPort,
     OutputSurfaceContext,
     PresentationSuperseded,
-    RecoveryActivityMode,
-    RecoveryChanged,
     ResponseIdentity,
-    RetryActivitySource,
-    RetryActivityState,
     RetryChanged,
     TerminalWaitCompleted,
     TerminalWaitStarted,
@@ -29,7 +26,6 @@ from agent.ports import (
     ToolStarted,
     TurnTerminal,
     TurnTerminalStatus,
-    TransportRecoveryPhase,
 )
 from protocol.schema.stream_events import ContextCompactionEvent
 
@@ -61,45 +57,8 @@ class TurnActivityProjector:
         self.context = context
         self.activity = activity
         self._model_wait_revision: int = 0
-        self._presentation_epoch: int = 1
-        self._round: int = 1
-        self._attempt: int = 1
-        self._event_seq: int = 0
-        self._transport_retry_generation: int = 0
-        self._active_retries: dict[
-            RetryActivitySource,
-            tuple[int, int, int],
-        ] = {}
+        self._retry: RetryChanged | None = None
         self._terminal_status: TurnTerminalStatus | None = None
-
-    def observe_presentation(
-        self,
-        *,
-        presentation_epoch: int,
-        round_no: int,
-        attempt: int,
-    ) -> None:
-        """更新已通过 Canonical Item 验证的展示 Attempt 身份。"""
-        for field_name, value in (
-            ("presentation_epoch", presentation_epoch),
-            ("round", round_no),
-            ("attempt", attempt),
-        ):
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f"{field_name} must be positive")
-        self._presentation_epoch = presentation_epoch
-        self._round = round_no
-        self._attempt = attempt
-
-    def observe_event_seq(self, event_seq: int | None) -> None:
-        """推进当前输出会话已验证的持久事件水位。"""
-        if event_seq is None:
-            return None
-        if isinstance(event_seq, bool) or not isinstance(event_seq, int):
-            raise TypeError("event_seq must be an integer")
-        if event_seq < self._event_seq:
-            return None
-        self._event_seq = event_seq
 
     async def request_model_wait(self, reason: ModelWaitReason) -> None:
         """以当前输出会话内单调 revision 登记模型等待。"""
@@ -310,25 +269,6 @@ class TurnActivityProjector:
             presentation_epoch=presentation_epoch,
         ))
 
-    async def retry_changed(
-        self,
-        source: RetryActivitySource,
-        state: RetryActivityState,
-        *,
-        presentation_epoch: int,
-        round_no: int,
-        attempt: int,
-    ) -> None:
-        """登记一个具名重试来源的状态变化。"""
-        await self.activity.emit(RetryChanged(
-            **self._scope(),
-            source=source,
-            state=state,
-            presentation_epoch=presentation_epoch,
-            round=round_no,
-            attempt=attempt,
-        ))
-
     async def provider_retry_started(
         self,
         *,
@@ -336,145 +276,22 @@ class TurnActivityProjector:
         round_no: int,
         attempt: int,
     ) -> None:
-        """用服务端的模型 Attempt 身份启动 provider retry lease。"""
-        self.observe_presentation(
-            presentation_epoch=presentation_epoch,
-            round_no=round_no,
-            attempt=attempt,
+        """原子替换当前模型重试提示，避免连续重试时短暂显示等待状态。"""
+        started = RetryChanged(
+            **self._scope(), state="started", presentation_epoch=presentation_epoch,
+            round=round_no, attempt=attempt,
         )
-        await self._start_retry(
-            "provider",
-            presentation_epoch=presentation_epoch,
-            round_no=round_no,
-            attempt=attempt,
-        )
+        if self._retry == started:
+            return
+        events = (replace(self._retry, state="completed"), started) if self._retry else (started,)
+        await self.activity.emit_batch(events)
+        self._retry = started
 
     async def provider_retry_completed(self) -> None:
-        """释放当前 provider retry lease。"""
-        await self._complete_retry("provider")
-
-    async def transport_recovery_changed(
-        self,
-        phase: TransportRecoveryPhase,
-        event_seq: int,
-    ) -> None:
-        """投影传输重连、静默 replay 和追平边界。"""
-        self.observe_event_seq(event_seq)
-        if phase == "reconnecting":
-            if "transport" in self._active_retries:
-                return None
-            self._transport_retry_generation += 1
-            await self._start_retry(
-                "transport",
-                presentation_epoch=self._presentation_epoch,
-                round_no=self._round,
-                attempt=self._transport_retry_generation,
-                recovery=RecoveryChanged(
-                    **self._scope(), mode="live", event_seq=self._event_seq,
-                ),
-            )
-            return None
-        if phase == "replaying":
-            await self._complete_retry("transport", recovery=RecoveryChanged(
-                **self._scope(), mode="replaying", event_seq=self._event_seq,
-            ))
-            return None
-        if phase == "caught_up":
-            await self._complete_retry("transport", recovery=RecoveryChanged(
-                **self._scope(), mode="caught_up", event_seq=self._event_seq,
-            ))
-            return None
-        if phase == "closed":
-            await self._complete_retry("transport")
-            return None
-        raise ValueError("transport recovery phase is invalid")
-
-    async def close_retries(self) -> None:
-        """幂等释放当前输出会话的全部 retry lease。"""
-        events = tuple(
-            event
-            for source in tuple(self._active_retries)
-            if (event := self._retry_completion(source)) is not None
-        )
-        if events:
-            await self.activity.emit_batch(events)
-            self._active_retries.clear()
-
-    async def _start_retry(
-        self,
-        source: RetryActivitySource,
-        *,
-        presentation_epoch: int,
-        round_no: int,
-        attempt: int,
-        recovery: RecoveryChanged | None = None,
-    ) -> None:
-        """替换同来源的旧 retry lease 并登记新身份。"""
-        identity = (presentation_epoch, round_no, attempt)
-        if self._active_retries.get(source) == identity:
-            return None
-        started = RetryChanged(
-            **self._scope(),
-            source=source,
-            state="started",
-            presentation_epoch=presentation_epoch,
-            round=round_no,
-            attempt=attempt,
-        )
-        completed = self._retry_completion(source)
-        events: list[OutputActivityEvent] = []
-        if recovery is not None:
-            events.append(recovery)
-        if completed is not None:
-            events.append(completed)
-        events.append(started)
-        await self.activity.emit_batch(tuple(events))
-        self._active_retries[source] = identity
-
-    def _retry_completion(self, source: RetryActivitySource) -> RetryChanged | None:
-        """构造当前 retry 的释放事实，提交成功前保留原身份。"""
-        identity = self._active_retries.get(source)
-        if identity is None:
-            return None
-        presentation_epoch, round_no, attempt = identity
-        return RetryChanged(
-            **self._scope(),
-            source=source,
-            state="completed",
-            presentation_epoch=presentation_epoch,
-            round=round_no,
-            attempt=attempt,
-        )
-
-    async def _complete_retry(
-        self,
-        source: RetryActivitySource,
-        *,
-        recovery: RecoveryChanged | None = None,
-    ) -> None:
-        """原子释放 retry 并提交同一传输边界的恢复状态。"""
-        events: list[OutputActivityEvent] = []
-        completed = self._retry_completion(source)
-        if completed is not None:
-            events.append(completed)
-        if recovery is not None:
-            events.append(recovery)
-        if events:
-            await self.activity.emit_batch(tuple(events))
-            self._active_retries.pop(source, None)
-
-    async def recovery_changed(
-        self,
-        mode: RecoveryActivityMode,
-        *,
-        event_seq: int,
-    ) -> None:
-        """登记当前输出会话的恢复模式和水位。"""
-        await self.activity.emit(RecoveryChanged(
-            **self._scope(),
-            mode=mode,
-            event_seq=event_seq,
-        ))
+        """模型恢复输出时结束当前重试提示。"""
+        if self._retry is not None:
+            await self.activity.emit(replace(self._retry, state="completed"))
+            self._retry = None
 
     async def turn_terminal(self, status: TurnTerminalStatus) -> None:
         """登记 Turn 的确定终态或对账暂停态。"""
@@ -486,17 +303,13 @@ class TurnActivityProjector:
             **self._scope(),
             status=status,
         ))
+        self._retry = None
         self._terminal_status = status
 
     @property
     def terminal_status(self) -> TurnTerminalStatus | None:
         """返回已投影的 Turn 终态。"""
         return self._terminal_status
-
-    @property
-    def event_seq(self) -> int:
-        """返回当前输出会话已确认的持久事件水位。"""
-        return self._event_seq
 
     def _scope(self) -> dict[str, str]:
         """返回当前输出会话的事件 scope。"""

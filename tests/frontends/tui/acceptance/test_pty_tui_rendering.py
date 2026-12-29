@@ -269,7 +269,6 @@ def test_continuous_handoffs_keep_one_animation_owner_in_real_tty(tmp_path: Path
             ("handoff_retry", "Retrying"),
             ("handoff_approval", "Calling remote_tool"),
             ("handoff_retry_restored", "Retrying"),
-            ("handoff_recovery", "Recovering"),
             ("handoff_resumed", "Calling remote_tool"),
             ("handoff_same_name", "Calling remote_tool"),
             ("handoff_resize", "query='two'"),
@@ -317,10 +316,10 @@ def test_continuous_handoffs_keep_one_animation_owner_in_real_tty(tmp_path: Path
                     if title_style is None:
                         title_style = style
                     assert style == title_style
-                if stage in {"handoff_retry", "handoff_approval", "handoff_retry_restored", "handoff_recovery", "handoff_cancel_paused"}:
+                if stage in {"handoff_retry", "handoff_approval", "handoff_retry_restored", "handoff_cancel_paused"}:
                     assert "• Calling remote_tool" in snapshot.visible_text
                 if stage in {"handoff_approval", "handoff_cancel_paused"}:
-                    assert "Retrying" not in snapshot.visible_text and "Recovering" not in snapshot.visible_text
+                    assert "Retrying" not in snapshot.visible_text
                 if stage == "handoff_same_name":
                     assert "Called remote_tool" in snapshot.visible_text
                     assert snapshot.visible_text.count("Calling remote_tool") == 1
@@ -360,7 +359,7 @@ def test_continuous_handoffs_keep_one_animation_owner_in_real_tty(tmp_path: Path
             assert isinstance(text, str)
             assert "Thinking" not in text
             if frame["stage"] == "handoff_terminal":
-                assert all(label not in text for label in ("Calling", "Using computer", "Retrying", "Recovering", "LATE RESULT"))
+                assert all(label not in text for label in ("Calling", "Using computer", "Retrying", "LATE RESULT"))
         (tmp_path / "handoff-frames.txt").write_text("\n\n".join(snapshots), encoding="utf-8")
         terminal.save_failure_artifacts(tmp_path / "terminal-recording")
 

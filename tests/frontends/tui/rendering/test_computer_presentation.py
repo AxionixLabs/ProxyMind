@@ -13,7 +13,6 @@ from agent.application.views.builders.tools import build_generic_tool_result_vie
 from agent.ports import (
     ApprovalPresentationChanged,
     OutputSurfaceContext,
-    RecoveryChanged,
     ToolCompleted,
     ToolStarted,
     TurnTerminal,
@@ -227,8 +226,6 @@ async def test_computer_replay_deduplicates_results_and_freezes_animation():
         session = create_tui_output_session("", context=_context(), runtime=runtime)
         await session.open()
         try:
-            if replay:
-                await session.activity.emit(RecoveryChanged(**_scope(), mode="replaying", event_seq=1))
             for call_id in ("one", "two"):
                 if not replay:
                     await _start(session, call_id)

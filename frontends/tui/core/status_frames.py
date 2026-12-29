@@ -15,7 +15,6 @@ from .models import (
 
 StatusFamily = typing.Literal[
     "wait",
-    "retry",
     "provider_retry"
 ]
 
@@ -91,7 +90,6 @@ def render_tool_indicator_at_width(
 
 _FAMILY_STYLE_CLASSES: dict[StatusFamily, str] = {
     "wait": "class:terminal.accent",
-    "retry": "class:terminal.attention.plain",
     "provider_retry": "class:terminal.brand",
 }
 
@@ -105,10 +103,6 @@ class SweepProfile(object):
 
 SWEEP_PROFILES: dict[StatusFamily, SweepProfile] = {
     "wait": SweepProfile(
-        dim_glyph="◦",
-        peak_glyph="•",
-    ),
-    "retry": SweepProfile(
         dim_glyph="◦",
         peak_glyph="•",
     ),

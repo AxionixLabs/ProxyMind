@@ -28,10 +28,7 @@ from agent.ports import (
     OutputActivityPort,
     OutputSurfaceContext,
     PresentationSuperseded,
-    RecoveryActivityMode,
-    RecoveryChanged,
     ResponseIdentity,
-    RetryActivitySource,
     RetryChanged,
     SurfaceClosed,
     SurfaceTurnStarted,
@@ -112,9 +109,8 @@ class ApprovalReviewActivity:
 
 @dataclass(frozen=True, slots=True)
 class RetryActivity:
-    """保存一个重试来源及其所属 provider Attempt。"""
+    """记录当前响应的模型重试代次。"""
 
-    source: RetryActivitySource
     presentation_epoch: int
     round: int
     attempt: int
@@ -152,10 +148,7 @@ class TurnSurfaceState:
     approval_presentation_active: bool = False
     approval_reviews: tuple[ApprovalReviewActivity, ...] = ()
     completed_approval_reviews: tuple[ApprovalReviewActivity, ...] = ()
-    retries: tuple[RetryActivity, ...] = ()
-    completed_retries: tuple[RetryActivity, ...] = ()
-    recovery: RecoveryActivityMode = "live"
-    recovery_event_seq: int = 0
+    retry: RetryActivity | None = None
     terminal_status: str = ""
     compaction: ContextCompactionChanged | None = None
     revision: int = 0
@@ -287,20 +280,6 @@ def project_turn_surface(state: TurnSurfaceState) -> SurfaceProjection:
             hidden_wait_timing="pause",
             revision=revision,
         )
-    if state.recovery in {"replaying", "gap"}:
-        return SurfaceProjection(
-            "retrying",
-            title="Recovering",
-            detail="Restoring conversation",
-            revision=revision,
-        )
-    if any(item.source == "transport" for item in state.retries):
-        return SurfaceProjection(
-            "retrying",
-            title="Retrying",
-            detail="transport",
-            revision=revision,
-        )
     if state.compaction is not None and state.compaction.status == "started":
         return SurfaceProjection(
             "compacting",
@@ -315,7 +294,7 @@ def project_turn_surface(state: TurnSurfaceState) -> SurfaceProjection:
             hidden_wait_timing="continue",
             revision=revision,
         )
-    if state.retries:
+    if state.retry is not None:
         return SurfaceProjection(
             "retrying",
             title="Retrying",
@@ -623,25 +602,21 @@ class TuiTurnSurfaceCoordinator(OutputActivityPort):
                 )
 
     def _projection(self) -> SurfaceProjection:
-        """为纯投影补上当前 Item 的本地观察时钟，重放追平前不启动新时钟。"""
+        """记录当前压缩项首次在本地出现的时间。"""
         event = self.state.compaction
         if self.state.lifecycle != "active" or event is None or event.status != "started":
             self._compaction_clock = None
         elif self._compaction_clock is None or self._compaction_clock[:2] != (
             event.item_id, event.presentation_epoch,
         ):
-            self._compaction_clock = (
-                (event.item_id, event.presentation_epoch, self._clock())
-                if self.state.recovery not in {"replaying", "gap"}
-                else None
-            )
+            self._compaction_clock = (event.item_id, event.presentation_epoch, self._clock())
         projection = project_turn_surface(self.state)
         if projection.indicator == "compacting" and self._compaction_clock is not None:
             return replace(projection, compaction_started_at=self._compaction_clock[2])
         return projection
 
     def _retry_remaining(self) -> float:
-        """返回当前重试或恢复提示尚需保留的最短可见时间。"""
+        """返回当前重试提示尚需保留的最短可见时间。"""
         return max(
             0.0,
             self._retry_visible_until
@@ -793,11 +768,7 @@ def _reduce_active_surface(
             ),
             model_wait_revision=None,
             model_wait_reason=None,
-            retries=tuple(
-                retry
-                for retry in state.retries
-                if retry.presentation_epoch != event.superseded_epoch
-            ),
+            retry=state.retry if state.retry and state.retry.presentation_epoch != event.superseded_epoch else None,
             approval_reviews=tuple(
                 review
                 for review in state.approval_reviews
@@ -994,105 +965,20 @@ def _reduce_active_surface(
             ),
         )
     if isinstance(event, RetryChanged):
-        retry = RetryActivity(
-            event.source,
-            event.presentation_epoch,
-            event.round,
-            event.attempt,
-        )
-        if event.state == "started":
-            if _presentation_epoch_is_superseded(
-                state,
-                event.presentation_epoch,
-            ):
-                return state
-            if retry in state.completed_retries:
-                return state
-            provider_boundary = next(
-                (
-                    item
-                    for item in state.provider_retry_boundaries
-                    if item.presentation_epoch == event.presentation_epoch
-                    and item.round == event.round
-                ),
-                None,
-            )
-            if (
-                event.source == "provider"
-                and provider_boundary is not None
-                and provider_boundary.attempt > event.attempt
-            ):
-                return state
-            active = next(
-                (
-                    item
-                    for item in state.retries
-                    if item.source == event.source
-                ),
-                None,
-            )
-            if active is not None and _retry_order(active) > _retry_order(retry):
-                return state
-            without_source = tuple(
-                item for item in state.retries if item.source != event.source
-            )
-            updated = replace(
-                state,
-                status_requested=True,
-                retries=(*without_source, retry),
-            )
-            if event.source != "provider":
-                return updated
-            existing_boundaries = tuple(
-                item
-                for item in state.provider_retry_boundaries
-                if (
-                    item.presentation_epoch == event.presentation_epoch
-                    and item.round == event.round
-                )
-            )
-            if not existing_boundaries or all(
-                item.attempt < event.attempt
-                for item in existing_boundaries
-            ):
-                updated = replace(
-                    updated,
-                    provider_retry_boundaries=(
-                        *(
-                            item
-                            for item in state.provider_retry_boundaries
-                            if not (
-                                item.presentation_epoch == event.presentation_epoch
-                                and item.round == event.round
-                            )
-                        ),
-                        retry,
-                    ),
-                )
-            return _clear_superseded_content(updated)
-        matching = tuple(
-            item
-            for item in state.retries
-            if item.source == event.source
-            and item.presentation_epoch == event.presentation_epoch
-            and item.round == event.round
-            and item.attempt == event.attempt
-        )
-        if not matching:
+        retry = RetryActivity(event.presentation_epoch, event.round, event.attempt)
+        if event.state == "completed":
+            return replace(state, retry=None) if state.retry == retry else state
+        if _presentation_epoch_is_superseded(state, event.presentation_epoch):
             return state
-        return replace(
-            state,
-            retries=tuple(item for item in state.retries if item not in matching),
-            completed_retries=(*state.completed_retries, retry),
-        )
-    if isinstance(event, RecoveryChanged):
-        if event.event_seq < state.recovery_event_seq:
+        if any(_retry_order(item) >= _retry_order(retry) for item in state.provider_retry_boundaries):
             return state
-        return replace(
-            state,
-            recovery=event.mode,
-            recovery_event_seq=event.event_seq,
+        previous = tuple(
+            item for item in state.provider_retry_boundaries
+            if (item.presentation_epoch, item.round) != (event.presentation_epoch, event.round)
         )
+        return _clear_superseded_content(replace(
+            state, status_requested=True, retry=retry, provider_retry_boundaries=(*previous, retry),
+        ))
     if isinstance(event, TurnTerminal):
         return replace(
             state,
@@ -1107,7 +993,7 @@ def _reduce_active_surface(
             terminal_waits=(),
             approval_presentation_active=False,
             approval_reviews=(),
-            retries=(),
+            retry=None,
             terminal_status=event.status,
         )
     if isinstance(event, SurfaceClosed):
@@ -1123,7 +1009,7 @@ def _reduce_active_surface(
             terminal_waits=(),
             approval_presentation_active=False,
             approval_reviews=(),
-            retries=(),
+            retry=None,
         )
     raise TypeError(f"unsupported output activity event: {type(event).__name__}")
 
@@ -1137,7 +1023,7 @@ def _status_sources_active(state: TurnSurfaceState) -> bool:
         or state.terminal_waits
         or state.approval_presentation_active
         or state.approval_reviews
-        or state.retries
+        or state.retry
     )
 
 
@@ -1208,7 +1094,7 @@ def _clear_superseded_content(state: TurnSurfaceState) -> TurnSurfaceState:
 
 
 def _retry_order(retry: RetryActivity) -> tuple[int, int, int]:
-    """返回同一重试来源用于拒绝陈旧开始事件的稳定顺序。"""
+    """按展示代次、轮次和尝试序号排列模型重试事件。"""
     return (retry.presentation_epoch, retry.round, retry.attempt)
 
 

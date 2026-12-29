@@ -22,7 +22,6 @@ from agent.ports import AssistantSegmentCompleted
 from agent.ports import AssistantSettled
 from agent.ports import AssistantTextDelta
 from agent.ports import ResponseIdentity
-from agent.ports import RecoveryChanged
 from agent.ports import RetryChanged
 from agent.ports import TerminalWaitCompleted
 from agent.ports import TerminalWaitStarted
@@ -278,7 +277,6 @@ async def _run_stream_retry(
         await session.activity.emit(RetryChanged(
             surface_id=_SURFACE.surface_id,
             turn_id=_SURFACE.turn_id,
-            source="provider",
             state="started",
             presentation_epoch=1,
             round=1,
@@ -290,7 +288,6 @@ async def _run_stream_retry(
         await session.activity.emit(RetryChanged(
             surface_id=_SURFACE.surface_id,
             turn_id=_SURFACE.turn_id,
-            source="provider",
             state="completed",
             presentation_epoch=1,
             round=1,
@@ -850,16 +847,13 @@ async def _run_handoffs(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
         await session.presentation.emit(earlier_desktop)
         await session.presentation.emit(desktop_result)
         await checkpoint("handoff_late_computer")
-        await session.activity.emit(RetryChanged(**scope, source="transport", state="started", presentation_epoch=1, round=1, attempt=1))
+        await session.activity.emit(RetryChanged(**scope, state="started", presentation_epoch=1, round=1, attempt=1))
         await checkpoint("handoff_retry")
         await runtime.begin_approval_session()
         await checkpoint("handoff_approval")
         await runtime.end_approval_session()
         await checkpoint("handoff_retry_restored")
-        await session.activity.emit(RecoveryChanged(**scope, mode="replaying", event_seq=1))
-        await session.activity.emit(RetryChanged(**scope, source="transport", state="completed", presentation_epoch=1, round=1, attempt=1))
-        await checkpoint("handoff_recovery")
-        await session.activity.emit(RecoveryChanged(**scope, mode="caught_up", event_seq=2))
+        await session.activity.emit(RetryChanged(**scope, state="completed", presentation_epoch=1, round=1, attempt=1))
         await _wait_until(lambda: runtime.activity._turn_surface_indicator == "tool", "recovered tool animation")
         await checkpoint("handoff_resumed")
         await session.presentation.emit(build_generic_tool_result_view("remote_tool", "FIRST RESULT", ok=True, call_id="one"))

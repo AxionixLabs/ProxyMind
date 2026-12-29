@@ -24,12 +24,6 @@ from agent.protocol.json_value import (
     thaw_object,
 )
 
-TransportRecoveryPhase: typing.TypeAlias = typing.Literal[
-    "reconnecting",
-    "replaying",
-    "caught_up",
-    "closed",
-]
 ToolServiceState: typing.TypeAlias = typing.Literal[
     "stopped",
     "starting",
