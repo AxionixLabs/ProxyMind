@@ -20,6 +20,8 @@ from unittest.mock import AsyncMock
 import pytest
 from mcp import types as mcp_types
 
+from agent.application.approvals.coordinator import ApprovalCoordinator
+from agent.application.approvals.legacy import DomainApprovalCoordinator
 from agent.application.approvals.models import ApprovalOutcome
 from agent.application.tools.processes import process_tools
 from agent.application.tools.javascript import (
@@ -45,6 +47,7 @@ from main import (
     create_javascript_provider,
     create_workspace_coding,
 )
+from infrastructure.config.execution_policy import PolicyParser
 from infrastructure.config.execution_policy_manager import ExecPolicyManager
 from agent.ports.capabilities import SandboxMode
 from agent.ports.javascript import (
@@ -68,7 +71,12 @@ from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
 from infrastructure.mcp.nested_tool_results import nested_tool_output
 from agent.composition import open_effect_journal
 from agent.application.config.settings import FeatureSettings
-from agent.domain.policies import preset_permissions
+from agent.domain.policies import (
+    PermissionSettings,
+    preset_permissions,
+)
+from agent.stores.approvals.facts import InMemoryApprovalFactStore
+from agent.stores.approvals.grants import InMemorySessionGrantStore
 from tests.fixtures import public_identifiers as published
 
 
@@ -1277,6 +1285,64 @@ async def test_js_repl_nested_shell_uses_local_approval(tmp_path: Path) -> None:
     assert coordinator.requests[0]["tool"] == "shell_command"
     assert coordinator.requests[0]["command"] == "rm -rf nested"
     coding.shell_command.assert_awaited_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("change", [
+    {"sid": "other"}, {"cid": "other"}, {"tool": "shell_command"}, {"workspace": "other"},
+    {"mode": "read-only"}, {"network": "enabled"}, {"reviewer": "auto_review"}, {"policy": "untrusted"},
+    {"args": {"command": "echo other"}}, {"args": {"cwd": "other"}}, {"args": {"environment_id": "other"}},
+    {"args": {"shell": "/bin/bash"}}, {"args": {"tty": True}}, {"args": {"sandbox_permissions": "require_escalated"}},
+    {"rules": 'prefix_rule(pattern=["other"], decision="prompt")'},
+])
+async def test_nested_session_approval_matches_only_the_same_execution_boundary(tmp_path, change):
+    prompt_rule = 'prefix_rule(pattern=["echo"], decision="prompt")\n'
+    manager = ExecPolicyManager(workspace_root=tmp_path, rules_paths=(), policy=PolicyParser.new(prompt_rule).build())
+    ui = SimpleNamespace(
+        approval_source="user", approval_snapshot_changed=lambda snapshot: None,
+        begin_approval_session=AsyncMock(), end_approval_session=AsyncMock(),
+        present_approval=AsyncMock(return_value="acceptForSession"),
+    )
+    grants = InMemorySessionGrantStore()
+    coordinator = DomainApprovalCoordinator(
+        ApprovalCoordinator(ui), fact_store=InMemoryApprovalFactStore(), grant_store=grants,
+    )
+
+    async def authorize(
+        turn_id, *, sid="session", cid="client", tool="exec_command", workspace=".",
+        mode="workspace-write", network="restricted", reviewer="user", policy="on-request", args=None, rules="",
+    ):
+        if rules:
+            manager.policy = PolicyParser.new(prompt_rule + rules).build()
+        turn = TurnContext.create(
+            agent=AgentContext.root(sid), cid=cid, sid=sid, source="test", pref_config={},
+            cwd=str(tmp_path / workspace), turn_id=f"turn_{turn_id}",
+            permissions=PermissionSettings(mode, policy, approvals_reviewer=reviewer, network_access=network),
+        )
+        runtime = ToolHandlerContext(session=SimpleNamespace(), turn_context=turn, pref_config={}, call_id="outer")
+        await _authorize_nested_tool(
+            runtime, tool=tool, call_id="nested", execution_policy=manager,
+            approval_coordinator=coordinator,
+            arguments={"command": "echo hello", "policy_fingerprint": "untrusted", **(args or {})},
+        )
+
+    try:
+        await authorize("first")
+        await authorize("second")
+        assert ui.present_approval.await_count == 1
+        await authorize("third", **change)
+        assert ui.present_approval.await_count == 2
+        manager.policy = PolicyParser.new('prefix_rule(pattern=["echo"], decision="forbidden")').build()
+        with pytest.raises(ExecutionAuthorizationError) as failure:
+            await authorize("forbidden")
+        assert failure.value.reason == "local_exec_policy_forbidden"
+        assert ui.present_approval.await_count == 2
+        manager.policy = PolicyParser.new(prompt_rule).build()
+        await grants.clear("session")
+        await authorize("reopened")
+        assert ui.present_approval.await_count == 3
+    finally:
+        await coordinator.close()
 
 
 @pytest.mark.anyio

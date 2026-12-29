@@ -143,24 +143,6 @@ def test_forbidden_segment_is_stricter_than_allowed_segment(tmp_path) -> None:
     ).decision is Decision.Forbidden
 
 
-def test_session_approval_is_exact_and_does_not_override_forbidden(tmp_path) -> None:
-    policy = PolicyParser.new(
-        'prefix_rule(pattern=["blocked"], decision="forbidden")\n'
-    ).build()
-    manager = ExecPolicyManager(
-        workspace_root=tmp_path,
-        policy=policy,
-        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
-    )
-
-    manager.add_approval_for_session("rm -rf build", cwd=tmp_path)
-    manager.add_approval_for_session("blocked command", cwd=tmp_path)
-
-    assert manager.decide("rm -rf build", cwd=tmp_path).decision is Decision.Allow
-    assert manager.decide("rm -rf other", cwd=tmp_path).decision is Decision.Prompt
-    assert manager.decide("blocked command", cwd=tmp_path).decision is Decision.Forbidden
-
-
 def test_persistent_amendment_updates_memory_and_local_rules(tmp_path) -> None:
     rules_path = tmp_path / published.DEFAULT_HOME / "rules" / "default.rules"
     manager = ExecPolicyManager(
@@ -286,7 +268,7 @@ def test_requirement_matches_codex_three_state_amendment_and_bypass(tmp_path) ->
     assert escalated_adb.state == "needs_approval"
 
 
-def test_require_escalated_requests_host_approval_and_is_session_scoped(tmp_path) -> None:
+def test_require_escalated_requests_host_approval(tmp_path) -> None:
     manager = ExecPolicyManager(workspace_root=tmp_path, rules_paths=())
 
     requirement = manager.create_exec_approval_requirement_for_command(
@@ -313,65 +295,6 @@ def test_require_escalated_requests_host_approval_and_is_session_scoped(tmp_path
         sandbox_permissions="require_escalated",
     )
     assert full_access.state == "skip"
-
-    manager.add_approval_for_session(
-        "rm -rf build",
-        cwd=tmp_path,
-        sandbox_permissions="require_escalated",
-    )
-    assert manager.create_exec_approval_requirement_for_command(
-        "rm -rf build",
-        cwd=tmp_path,
-        sandbox_mode="workspace-write",
-        sandbox_permissions="require_escalated",
-    ).state == "skip"
-    assert manager.create_exec_approval_requirement_for_command(
-        "rm -rf build",
-        cwd=tmp_path,
-        sandbox_mode="workspace-write",
-        sandbox_permissions="use_default",
-    ).state == "needs_approval"
-
-
-def test_session_approval_cache_separates_full_execution_identity(tmp_path) -> None:
-    manager = ExecPolicyManager(workspace_root=tmp_path, rules_paths=())
-    identity = {
-        "environment_id": "env-a",
-        "tty": True,
-        "additional_permissions": {"network": ["example.com"]},
-        "policy_fingerprint": "policy-a",
-    }
-
-    manager.add_approval_for_session(
-        "echo hello",
-        cwd=tmp_path,
-        sandbox_permissions="require_escalated",
-        **identity,
-    )
-
-    assert manager.create_exec_approval_requirement_for_command(
-        "echo hello",
-        cwd=tmp_path,
-        sandbox_mode="workspace-write",
-        sandbox_permissions="require_escalated",
-        **identity,
-    ).state == "skip"
-
-    for field_name, changed_value in (
-        ("environment_id", "env-b"),
-        ("tty", False),
-        ("additional_permissions", {"network": ["other.example"]}),
-        ("policy_fingerprint", "policy-b"),
-    ):
-        changed = dict(identity)
-        changed[field_name] = changed_value
-        assert manager.create_exec_approval_requirement_for_command(
-            "echo hello",
-            cwd=tmp_path,
-            sandbox_mode="workspace-write",
-            sandbox_permissions="require_escalated",
-            **changed,
-        ).state == "needs_approval"
 
 
 def test_sandbox_permission_helpers_validate_and_select_host_mode() -> None:

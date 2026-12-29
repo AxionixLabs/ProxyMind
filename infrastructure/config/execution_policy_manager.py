@@ -11,7 +11,6 @@ from collections.abc import (
     Iterable,
     Sequence,
 )
-from dataclasses import dataclass
 from pathlib import Path
 
 from agent.domain.execution_policy import (
@@ -25,7 +24,6 @@ from agent.domain.execution_policy import (
     Policy,
     PrefixPattern,
     PrefixRule,
-    SandboxPermission,
     normalize_sandbox_permission,
 )
 from agent.ports.network import NetworkRulePort
@@ -36,70 +34,6 @@ from infrastructure.platform.command_safety.is_dangerous_command import (
     dangerous_command_match as _dangerous_command_match,
 )
 from metadata import const
-
-
-@dataclass(frozen=True, slots=True)
-class ExecApprovalCacheKey:
-    """保存会话级命令批准的完整身份。"""
-    tool: str
-    command: tuple[str, ...]
-    cwd: str
-    environment_id: str
-    tty: bool
-    sandbox_permissions: SandboxPermission
-    additional_permissions: str
-    policy_fingerprint: str
-
-
-def _stable_json(value: object) -> str:
-    """将结构化值转换为稳定文本，供身份比较使用。"""
-    try:
-        return json.dumps(
-            value,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        )
-    except (TypeError, ValueError):
-        return str(value or "")
-
-
-def _normalize_bool(value: object) -> bool:
-    """按常见文本值规范化布尔字段。"""
-    if isinstance(value, str):
-        return value.strip().casefold() in {"1", "true", "yes", "on"}
-    return bool(value)
-
-
-@dataclass(frozen=True, slots=True)
-class ExecApprovalRequest:
-    """描述一次需要本地执行策略判断的命令请求。"""
-    command: tuple[str, ...]
-    approval_policy: str = "on-request"
-    sandbox_mode: str = "workspace-write"
-    cwd: str = ""
-    sandbox_permissions: SandboxPermission = "use_default"
-
-    @classmethod
-    def from_command(
-        cls,
-        command: Sequence[str] | str,
-        *,
-        approval_policy: str = "on-request",
-        sandbox_mode: str = "workspace-write",
-        cwd: str = "",
-        sandbox_permissions: object = "use_default",
-    ) -> "ExecApprovalRequest":
-        """从字符串或词元创建执行审批请求。"""
-        words = _split_command(command)
-        return cls(
-            command=tuple(words),
-            approval_policy=str(approval_policy or "on-request"),
-            sandbox_mode=str(sandbox_mode or "workspace-write"),
-            cwd=str(cwd or ""),
-            sandbox_permissions=normalize_sandbox_permission(sandbox_permissions),
-        )
 
 
 class ExecPolicyManager:
@@ -122,8 +56,6 @@ class ExecPolicyManager:
             or default_config_home() / "rules" / "default.rules"
         ).expanduser().resolve()
 
-        self._session_approvals: set[ExecApprovalCacheKey] = set()
-
         self._write_lock = threading.RLock()
 
         self.rules_paths = tuple(
@@ -134,8 +66,9 @@ class ExecPolicyManager:
 
     @property
     def policy_fingerprint(self) -> str:
-        """返回当前规则集合的稳定指纹。"""
-        encoded = _stable_json(self.policy).encode("utf-8")
+        """按当前工作区和已加载的规则生成授权指纹。"""
+        with self._write_lock:
+            encoded = repr((str(self.workspace_root), self.policy)).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
     @staticmethod
@@ -161,13 +94,7 @@ class ExecPolicyManager:
         *,
         approval_policy: str = "on-request",
         sandbox_mode: str = "workspace-write",
-        cwd: str | Path | None = None,
-        tool: str = "shell_command",
         sandbox_permissions: object = "use_default",
-        environment_id: object = "",
-        tty: object = False,
-        additional_permissions: object = None,
-        policy_fingerprint: object = None,
     ) -> Evaluation:
         """评估命令并返回策略决定。"""
         permission = normalize_sandbox_permission(sandbox_permissions)
@@ -181,7 +108,7 @@ class ExecPolicyManager:
                 sandbox_permissions=permission,
             )
 
-        evaluation = self.policy.check_multiple_with_options(
+        return self.policy.check_multiple_with_options(
             commands,
             MatchOptions(
                 resolve_host_executables=True,
@@ -192,38 +119,14 @@ class ExecPolicyManager:
             heuristics_fallback=exec_policy_fallback,
         )
 
-        if evaluation.decision == Decision.Forbidden:
-            return evaluation
-        session_key = self._session_key(
-            command,
-            tool=tool,
-            cwd=cwd,
-            sandbox_permissions=permission,
-            environment_id=environment_id,
-            tty=tty,
-            additional_permissions=additional_permissions,
-            policy_fingerprint=policy_fingerprint,
-        )
-        with self._write_lock:
-            session_approved = session_key in self._session_approvals
-        if session_approved:
-            return Evaluation(decision=Decision.Allow, matched_rules=())
-        return evaluation
-
     def create_exec_approval_requirement_for_command(
         self,
         command: Sequence[str] | str,
         *,
         approval_policy: str = "on-request",
         sandbox_mode: str = "workspace-write",
-        cwd: str | Path | None = None,
-        tool: str = "shell_command",
         amendment_id: str = "",
         sandbox_permissions: object = "use_default",
-        environment_id: object = "",
-        tty: object = False,
-        additional_permissions: object = None,
-        policy_fingerprint: object = None,
     ) -> ExecutionPolicyRequirement:
         """按三态模型生成本地执行要求。"""
         permission = normalize_sandbox_permission(sandbox_permissions)
@@ -232,13 +135,7 @@ class ExecPolicyManager:
             command,
             approval_policy=approval_policy,
             sandbox_mode=sandbox_mode,
-            cwd=cwd,
-            tool=tool,
             sandbox_permissions=permission,
-            environment_id=environment_id,
-            tty=tty,
-            additional_permissions=additional_permissions,
-            policy_fingerprint=policy_fingerprint,
         )
         if evaluation.decision == Decision.Forbidden:
             if (
@@ -273,23 +170,10 @@ class ExecPolicyManager:
                 ),
             )
 
-        session_key = self._session_key(
-            command,
-            tool=tool,
-            cwd=cwd,
-            sandbox_permissions=permission,
-            environment_id=environment_id,
-            tty=tty,
-            additional_permissions=additional_permissions,
-            policy_fingerprint=policy_fingerprint,
-        )
-        with self._write_lock:
-            session_approved = session_key in self._session_approvals
         if (
             permission == "require_escalated"
             and str(sandbox_mode or "workspace-write") != "danger-full-access"
             and not evaluation.matched_rules
-            and not session_approved
         ):
             if str(approval_policy or "").strip().casefold() == "never":
                 return ExecutionPolicyRequirement.forbidden(
@@ -312,34 +196,6 @@ class ExecPolicyManager:
                 else None
             ),
         )
-
-    def add_approval_for_session(
-        self,
-        command: Sequence[str] | str,
-        *,
-        tool: str = "shell_command",
-        cwd: str | Path | None = None,
-        sandbox_permissions: object = "use_default",
-        environment_id: object = "",
-        tty: object = False,
-        additional_permissions: object = None,
-        policy_fingerprint: object = None,
-    ) -> None:
-        """在当前应用会话内精确批准一次命令形态。"""
-        key = self._session_key(
-            command,
-            tool=tool,
-            cwd=cwd,
-            sandbox_permissions=sandbox_permissions,
-            environment_id=environment_id,
-            tty=tty,
-            additional_permissions=additional_permissions,
-            policy_fingerprint=policy_fingerprint,
-        )
-        if not key.command:
-            raise ValueError("session approval command is required")
-        with self._write_lock:
-            self._session_approvals.add(key)
 
     def execpolicy_command_prefix(
         self,
@@ -464,26 +320,6 @@ class ExecPolicyManager:
                     port=port,
                 ))
         return self.writable_rules_path
-
-    def check(
-        self,
-        command: Sequence[str] | str,
-        *,
-        approval_policy: str = "on-request",
-        sandbox_mode: str = "workspace-write",
-        cwd: str | Path | None = None,
-        tool: str = "shell_command",
-        sandbox_permissions: object = "use_default",
-    ) -> Evaluation:
-        """按策略检查命令。"""
-        return self.decide(
-            command,
-            approval_policy=approval_policy,
-            sandbox_mode=sandbox_mode,
-            cwd=cwd,
-            tool=tool,
-            sandbox_permissions=sandbox_permissions,
-        )
 
     def load_exec_policy(self) -> Policy:
         """返回当前管理器加载的本地策略。"""
@@ -611,40 +447,6 @@ class ExecPolicyManager:
             if requirement_path not in discovered:
                 discovered.append(requirement_path)
         return tuple(discovered)
-
-    def _session_key(
-        self,
-        command: Sequence[str] | str,
-        *,
-        tool: str,
-        cwd: str | Path | None,
-        sandbox_permissions: object = "use_default",
-        environment_id: object = "",
-        tty: object = False,
-        additional_permissions: object = None,
-        policy_fingerprint: object = None,
-    ) -> ExecApprovalCacheKey:
-        """生成会话级精确批准使用的稳定键。"""
-        raw_cwd = Path(cwd or self.workspace_root).expanduser()
-        resolved_cwd = (
-            raw_cwd.resolve()
-            if raw_cwd.is_absolute()
-            else (self.workspace_root / raw_cwd).resolve()
-        )
-        return ExecApprovalCacheKey(
-            tool=str(tool or "shell_command").strip(),
-            command=tuple(_split_command(command)),
-            cwd=os.path.normcase(str(resolved_cwd)),
-            environment_id=str(environment_id or "").strip(),
-            tty=_normalize_bool(tty),
-            sandbox_permissions=normalize_sandbox_permission(sandbox_permissions),
-            additional_permissions=_stable_json(additional_permissions),
-            policy_fingerprint=(
-                str(policy_fingerprint).strip()
-                if policy_fingerprint is not None and str(policy_fingerprint).strip()
-                else self.policy_fingerprint
-            ),
-        )
 
     def _has_allow_prefix(self, prefix: tuple[str, ...]) -> bool:
         """判断当前策略是否已包含相同的简单允许前缀。"""

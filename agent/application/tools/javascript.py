@@ -21,6 +21,7 @@ from agent.application.tools.execution_results import (
 )
 from agent.application.tools.results import LocalToolResult
 from agent.domain.execution_policy import validate_sandbox_permission_arguments
+from agent.domain.identifiers import derive_stable_id
 from agent.domain.permission_profiles import normalize_permission_profile
 from agent.ports.approvals import ApprovalCoordinatorPort
 from agent.ports.javascript import (
@@ -384,14 +385,8 @@ async def _authorize_nested_tool(
         str(arguments.get("command") or ""),
         approval_policy=permissions.approval_policy,
         sandbox_mode=permissions.sandbox_mode,
-        cwd=command_cwd,
-        tool=tool,
         amendment_id=f"local-rule-{call_id}",
         sandbox_permissions=sandbox_permissions,
-        environment_id=arguments.get("environment_id"),
-        tty=arguments.get("tty"),
-        additional_permissions=additional_permissions,
-        policy_fingerprint=arguments.get("policy_fingerprint"),
     )
     if requirement.state == "forbidden":
         raise ExecutionAuthorizationError(
@@ -429,11 +424,25 @@ async def _authorize_nested_tool(
                 f"approval coordinator is required for nested {tool} command",
             )
 
-        agent = runtime.turn_context.agent
+        turn = runtime.turn_context
+        agent = turn.agent
         approval: dict[str, typing.Any] = {
-            "id": f"nested_{call_id}",
-            "sid": runtime.turn_context.sid,
-            "turn_id": runtime.turn_context.turn_id,
+            "id": derive_stable_id("nested", turn.cid, turn.sid, turn.turn_id, agent.agent_id, runtime.call_id, call_id),
+            "sid": turn.sid,
+            "turn_id": turn.turn_id,
+            "nested_scope": {
+                "cid": turn.cid,
+                "agent": agent.agent_id,
+                "workspace": turn.cwd,
+                "cwd": canonical.get("cwd"),
+                "tool": tool,
+                "shell": canonical.get("shell"),
+                "sandbox_mode": permissions.sandbox_mode,
+                "approval_policy": permissions.approval_policy,
+                "approvals_reviewer": permissions.approvals_reviewer,
+                "network_access": permissions.network_access,
+                "policy_fingerprint": execution_policy.policy_fingerprint,
+            },
             "cwd": command_cwd,
             "sandbox_permissions": sandbox_permissions,
             "environment_id": canonical.get("environment_id"),
@@ -485,17 +494,7 @@ async def _authorize_nested_tool(
 
         approved = decision == "accept"
         if not additional_approval_required and decision == "acceptForSession":
-            approved = True
-            execution_policy.add_approval_for_session(
-                str(canonical.get("command") or ""),
-                tool=tool,
-                cwd=canonical.get("cwd") or runtime.turn_context.cwd,
-                sandbox_permissions=sandbox_permissions,
-                environment_id=canonical.get("environment_id"),
-                tty=canonical.get("tty"),
-                additional_permissions=canonical.get("additional_permissions"),
-                policy_fingerprint=canonical.get("policy_fingerprint"),
-            )
+            approved = amendment is None
         elif not additional_approval_required and decision == "acceptWithExecpolicyAmendment":
             proposal = approval_execpolicy_amendment(approval)
             if proposal is None:

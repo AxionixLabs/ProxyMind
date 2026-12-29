@@ -83,37 +83,21 @@ class WorkspaceCodingPort(
 class ExecutionPolicy(typing.Protocol):
     """定义绑定工作区的本地执行策略端口。"""
 
+    @property
+    def policy_fingerprint(self) -> str:
+        """绑定当前工作区及生效的规则，规则变化后旧授权不可复用。"""
+        ...
+
     def create_exec_approval_requirement_for_command(
         self,
         command: typing.Sequence[str] | str,
         *,
         approval_policy: str,
         sandbox_mode: str,
-        cwd: WorkspaceRoot | None,
-        tool: str,
         amendment_id: str,
         sandbox_permissions: object,
-        environment_id: object,
-        tty: object,
-        additional_permissions: object,
-        policy_fingerprint: object,
     ) -> ExecutionPolicyRequirement:
         """按当前策略判定命令是否允许、需要审批或禁止。"""
-        ...
-
-    def add_approval_for_session(
-        self,
-        command: typing.Sequence[str] | str,
-        *,
-        tool: str,
-        cwd: WorkspaceRoot | None,
-        sandbox_permissions: object,
-        environment_id: object,
-        tty: object,
-        additional_permissions: object,
-        policy_fingerprint: object,
-    ) -> None:
-        """记录当前会话已批准的命令形态。"""
         ...
 
     def persist_execpolicy_amendment(
