@@ -40,5 +40,5 @@ async def test_spawn_uses_configured_working_directory(
     finally:
         await server.close()
 
-    assert calls[0][0] == (sys.executable, "-m", "backend.service", "--level", "INFO")
+    assert calls[0][0] == (sys.executable, "-m", "sidecars.helix.service", "--level", "INFO")
     assert calls[0][1]["cwd"] == str(tmp_path)

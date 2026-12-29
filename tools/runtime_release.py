@@ -24,13 +24,13 @@ from pydantic import (
     Field,
 )
 
-from backend.compile import build_command
-from backend.utilities import const as service
 from infrastructure.sidecars.assets import (
     MACOS_DESKTOP_EXECUTABLE,
     desktop_runtime_files,
 )
 from infrastructure.update.runtime import Upgrade
+from sidecars.helix.compile import build_command
+from sidecars.helix.utilities import const as service
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "artifacts/runtimes"
@@ -138,8 +138,8 @@ def package(target: Target, folder: Path) -> None:
     (folder / "artifact.json").write_text(artifact.model_dump_json(indent=2) + "\n", encoding="utf-8")
 
 
-def validate(target: Target, folder: Path) -> Artifact:
-    """复用安装器的解压边界，验证实际待上传字节及平台入口。"""
+def read_artifact(target: Target, folder: Path) -> Artifact:
+    """读取受限大小的本地清单并核对其归属及归档文件名。"""
     manifest = folder / "artifact.json"
     if folder.is_symlink() or manifest.is_symlink() or manifest.stat().st_size > 16 * 1024**2:
         raise ValueError("Invalid runtime manifest path or size")
@@ -150,6 +150,14 @@ def validate(target: Target, folder: Path) -> Artifact:
     if (artifact.service != target.name or artifact.version != target.version or artifact.station != target.station
             or artifact.arch != target.platform.split("-")[1] or artifact.filename != target.filename(artifact.hash)):
         raise ValueError("Runtime identity mismatch")
+    return artifact
+
+
+def validate(target: Target, folder: Path) -> Artifact:
+    """复用安装器的解压边界，验证实际待上传字节及平台入口。"""
+    artifact = read_artifact(target, folder)
+    desktop = target.name == "cua"
+    mac = target.station == "darwin"
     archive = folder / artifact.filename
     if (archive.is_symlink() or not 0 < artifact.size <= (256 * 1024**2 if desktop else 2 * 1024**3)
             or archive.stat().st_size != artifact.size or digest(archive) != artifact.hash):
@@ -198,10 +206,37 @@ def validate(target: Target, folder: Path) -> Artifact:
     return artifact
 
 
-def build(target: Target, identity: str, notary_profile: str | None) -> Artifact:
-    """在同卷暂存区构建，验收完成后移入全新的版本目录。"""
+def commit_build(target: Target, work: Path, *, replace_existing: bool) -> None:
+    """仅替换已识别的本地构建目录，切换失败时还原上一次构建。"""
     folder = target.folder
-    if folder.exists():
+    if not folder.exists():
+        work.rename(folder)
+        return
+    if not replace_existing or folder.is_symlink() or folder.resolve() != folder.parent.resolve() / folder.name:
+        raise FileExistsError(f"Refusing to replace {folder}")
+    manifest = folder / "artifact.json"
+    if not manifest.is_file() or manifest.is_symlink():
+        raise FileExistsError(f"Unrecognized build directory: {folder}")
+    previous = read_artifact(target, folder)
+    allowed = {"runtime", "artifact.json", previous.filename}
+    if any(entry.name not in allowed or entry.is_symlink() for entry in folder.iterdir()):
+        raise FileExistsError(f"Unexpected files in {folder}")
+    backup = folder.with_name(f".{folder.name}.previous")
+    if backup.exists() or backup.is_symlink():
+        raise FileExistsError(f"Check the previous build before retrying: {backup}")
+    folder.rename(backup)
+    try:
+        work.rename(folder)
+    except OSError:
+        backup.rename(folder)
+        raise
+    shutil.rmtree(backup)
+
+
+def build(target: Target, identity: str, notary_profile: str | None, *, replace_existing: bool = True) -> Artifact:
+    """在同卷暂存区构建，完成归档验收后才切换本地版本目录。"""
+    folder = target.folder
+    if folder.is_symlink() or (not replace_existing and folder.exists()):
         raise FileExistsError(f"{folder} already exists. Use --upload-only or select a new version.")
     folder.parent.mkdir(parents=True, exist_ok=True)
     environment = {k: v for k, v in os.environ.items() if not k.startswith("RUNTIME_R2_")}
@@ -227,7 +262,7 @@ def build(target: Target, identity: str, notary_profile: str | None) -> Artifact
                     staging.rmdir()
             package(target, work)
         artifact = validate(target, work)
-        work.rename(folder)
+        commit_build(target, work, replace_existing=replace_existing)
     return artifact
 
 
@@ -249,7 +284,7 @@ def main() -> None:
         if args.station != sys.platform or platform.machine().lower() not in machines.get(sys.platform, set()):
             parser.error("Build on macOS ARM64 or Windows x64, or use --upload-only --station")
         if args.helix_version != service.APP_VERSION:
-            parser.error("The tool service build version is defined in backend/utilities/const.py")
+            parser.error("The tool service build version is defined in sidecars/helix/utilities/const.py")
     if (args.identity != "-" or args.notary_profile) and (
         args.upload_only or args.component == service.APP_NAME or args.station != "darwin"
     ):
@@ -258,13 +293,15 @@ def main() -> None:
     if args.station not in PLATFORMS:
         parser.error("Select --station win32 or darwin for an existing release")
     targets = [Target(name, args.station, args.cua_version if name == "cua" else args.helix_version) for name in names]
-    if not args.upload_only:
+    if args.upload:
         for target in targets:
             if target.folder.exists():
                 parser.error(f"{target.folder} already exists. Use --upload-only or select a new version.")
     releases: list[tuple[Target, Artifact]] = []
     for target in targets:
-        artifact = validate(target, target.folder) if args.upload_only else build(target, args.identity, args.notary_profile)
+        artifact = validate(target, target.folder) if args.upload_only else build(
+            target, args.identity, args.notary_profile, replace_existing=not args.upload,
+        )
         releases.append((target, artifact))
         print(target.folder / artifact.filename, flush=True)
     if args.upload or args.upload_only:

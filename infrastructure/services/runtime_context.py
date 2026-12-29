@@ -27,7 +27,7 @@ class ServiceRuntimeSpec:
     def launch_command(self) -> list[str]:
         """在准备完成后按会话固定的版本生成命令。"""
         if not self.packaged:
-            return [sys.executable, "-m", "backend.service", "--level", self.level]
+            return [sys.executable, "-m", "sidecars.helix.service", "--level", self.level]
         entry = self.installer.selected
         if entry is None:
             raise AppError("Tool service runtime has not been verified")

@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/terminal-quality.yml'
       - 'agent/**'
-      - 'backend/**'
+      - 'sidecars/helix/**'
       - 'protocol/**'
       - 'frontends/**'
       - 'infrastructure/**'
@@ -113,8 +113,8 @@ jobs:
       - name: Syntax and architecture checks
         if: matrix.os == 'ubuntu-latest'
         run: |
-          python -m compileall -q agent protocol frontends infrastructure observability metadata backend
-          python -m pytest backend/tests -q
+          python -m compileall -q agent protocol frontends infrastructure observability metadata sidecars/helix
+          python -m pytest sidecars/helix/tests -q
           python -m pytest tests/test_package_architecture.py tests/architecture -q
       - name: Real terminal rendering acceptance
         # 避免 pytest prepend 模式将 tests/pty 暴露为标准库同名顶层包。

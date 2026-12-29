@@ -1,0 +1,28 @@
+# 本地工具服务构建
+
+在仓库根目录安装服务依赖和 Nuitka 后，运行对应平台的构建入口。脚本优先使用仓库的虚拟环境。
+
+在缺少本机工具目录的新工作区，先执行 `python -m sidecars.helix.dependencies`。
+它为 Windows x64 或 macOS ARM64 下载 Android Platform Tools、k6 和 FFmpeg 工具，
+以 SHA-256 校验原始文件并启动 ADB、k6、FFmpeg 和 FFprobe。全部成功后才写入
+`sidecars/helix/requires/windows/` 或 `sidecars/helix/requires/macos/`，遇到已有目录会停止。
+下载缓存位于 `.cache/runtime-tools/`，命中缓存仍会校验。GitHub Actions 会自动完成此步骤。
+
+| 平台 | 命令 | 产物 |
+| --- | --- | --- |
+| Windows | `sidecars\helix\compile.bat` | `artifacts/runtimes/helix/win-x64/<版本>/runtime/helix.dist/helix.exe` |
+| macOS | `bash sidecars/helix/compile.sh` | `artifacts/runtimes/helix/macos-arm64/<版本>/runtime/helix.app` |
+
+两个入口均调用 `python build.py helix`，归档与发布见[维护指南](../../docs/maintainer-guide.md#可选运行库发布)。客户端构建会排除这些目录，npm 平台包也不包含服务。
+本地可反复执行该命令，新包通过校验后替换同版本目录。正式发布的同平台同版本只接受相同的 ZIP 内容。
+重发原包使用 `python build.py helix --upload-only`，发布内容变化时先修改版本号。
+发布后通过客户端确认下载或运行 `mind upgrade helix` 安装到用户状态根下的
+`runtimes/tool-service/<平台>/<版本>-<摘要前16位>/`。
+
+安装包显示名和版本取自 `sidecars/helix/utilities/const.py` 的 `APP_DESC`、`APP_VERSION`。
+源码启动和打包构建共用 `sidecars/helix/service.py`。构建脚本通过 `APP_NAME` 指定可执行文件和分发目录的名称。
+修改显示名时保留已发布的运行库路径、macOS 包标识和 MCP 注册名。
+
+开发时在仓库根目录运行 `python -m sidecars.helix.service`，用 `python -m sidecars.helix.service --help` 查看参数。
+服务日志默认写入 `~/.helix/storage/service.log`，工具默认输出写入同级的 `outputs/` 子目录。
+`HELIX_STORAGE_ROOT` 优先于 `HELIX_HOME`，两者均可覆盖默认根目录。

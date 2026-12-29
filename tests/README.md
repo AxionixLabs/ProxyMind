@@ -20,7 +20,7 @@
 4. 根组合和资源 owner 归入 `composition/`，构建与发布布局归入 `distribution/`。
 5. 人工连接真实服务、设备或账号的脚本归入 `manual/`，且文件名不以 `test_` 开头。
 6. `test_package_architecture.py` 是稳定的根级架构审计入口，不移动、不删除。
-7. 客户端测试不直接验证独立 `backend/` 服务包，但保留客户端禁止依赖 backend 的边界审计。
+7. 工具服务测试位于 `sidecars/helix/tests/`，客户端测试保留双向依赖边界审计。
 
 目录不用于表达 unit、integration、slow 或平台属性。新增 marker 前必须先有维护者实际使用的
 测试选择命令。
@@ -69,7 +69,7 @@ PTY 资源由上下文管理器关闭。场景优先使用事件同步，真实�
 
 - `tests/` 根目录只允许 `conftest.py`、`README.md` 和稳定架构审计入口；
 - 不允许新增 `support/`、`utils/`、`common/` 等通用测试包；
-- 客户端测试不得直接导入独立 `backend` 服务实现；
+- 客户端测试不得直接导入 `sidecars.helix` 服务实现。
 - 可迁移测试不得通过 `Path(__file__).parents[...]` 推导仓库根。
 
 这些规则属于发布收口边界。普通业务迭代只运行受影响目录；目录、依赖方向或发布门禁变化时才

@@ -6,6 +6,7 @@ import stat
 import struct
 import sys
 import zipfile
+from pathlib import Path
 from unittest.mock import (
     Mock,
     patch,
@@ -50,8 +51,59 @@ def test_archive_reproducible_with_fixed_root_and_no_symbols(tool, tmp_path):
     release.package(target, target.folder)
     assert path.read_bytes() == original
     with pytest.raises(FileExistsError):
-        release.build(target, "-", None)
+        release.build(target, "-", None, replace_existing=False)
     assert path.read_bytes() == original
+
+
+def test_local_rebuild_replaces_only_validated_output(tool):
+    target, previous = tool
+    old_archive = target.folder / previous.filename
+
+    def compile_service(command, **kwargs):
+        assert command[-1] == "sidecars/helix/service.py"
+        output = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--output-dir="))
+        root = Path(output) / "helix.dist"
+        root.mkdir()
+        (root / "helix.exe").write_bytes(b"new executable")
+        assert old_archive.is_file()
+
+    with patch.object(release.subprocess, "run", side_effect=compile_service):
+        current = release.build(target, "-", None)
+    assert current.hash != previous.hash
+    assert not old_archive.exists()
+    assert release.validate(target, target.folder) == current
+    assert list(target.folder.parent.iterdir()) == [target.folder]
+
+
+def test_failed_rebuild_keeps_previous_release(tool):
+    target, previous = tool
+    with patch.object(release.subprocess, "run"), pytest.raises(ValueError):
+        release.build(target, "-", None)
+    assert release.validate(target, target.folder) == previous
+    missing = target.folder.parent / "missing"
+    with pytest.raises(FileNotFoundError):
+        release.commit_build(target, missing, replace_existing=True)
+    assert release.validate(target, target.folder) == previous
+    extra = target.folder / "unrelated"
+    extra.write_bytes(b"keep")
+    with pytest.raises(FileExistsError, match="Unexpected files"):
+        release.commit_build(target, missing, replace_existing=True)
+    assert extra.read_bytes() == b"keep"
+
+
+def test_build_and_publish_refuses_existing_output(tool):
+    target, _ = tool
+    with (
+        patch.object(sys, "argv", ["build.py", target.name, "--upload"]),
+        patch.object(sys, "platform", "win32"),
+        patch.object(release.platform, "machine", return_value="AMD64"),
+        patch.object(release, "build") as build,
+        patch.object(storage, "publish") as send,
+        pytest.raises(SystemExit),
+    ):
+        release.main()
+    build.assert_not_called()
+    send.assert_not_called()
 
 
 def test_archive_missing_executable_never_published(tool):
@@ -73,7 +125,7 @@ def test_runtime_version_is_not_a_path():
 def test_explicit_publish_only_after_build_or_validation(tool, mode):
     target, artifact = tool
     argv = ["build.py", target.name, "--station", "win32"] + ([mode] if mode else [])
-    if mode != "--upload-only":
+    if mode == "--upload":
         target.folder.rename(target.folder.with_name("prior"))
     with (
         patch.object(sys, "argv", argv),
@@ -84,6 +136,8 @@ def test_explicit_publish_only_after_build_or_validation(tool, mode):
     ):
         release.main()
     assert build.called == (mode != "--upload-only")
+    if build.called:
+        assert build.call_args.kwargs["replace_existing"] == (mode == "")
     assert send.called == bool(mode)
     if mode:
         send.assert_called_once_with([(target, artifact)])
@@ -112,8 +166,12 @@ def test_archive_upload_readback_and_conditional_activation(tool, remote):
     storage.bucket = "test"
     storage.client = Mock()
     stream = io.BytesIO(b"0" * len(body) if remote == "damaged" else body)
-    storage.client.get_object.return_value = {"Body": stream}
-    with patch.object(storage, "revision", side_effect=[None, None] if remote == "missing" else ["old", "object"]):
+    marker = json.dumps({"sha256": artifact.hash}).encode()
+    storage.client.list_objects_v2.return_value = {}
+    storage.client.get_object.side_effect = lambda **kwargs: {
+        "Body": stream if kwargs["Key"].endswith(".zip") else io.BytesIO(marker)
+    }
+    with patch.object(storage, "revision", return_value=None if remote == "missing" else "old"):
         if remote == "damaged":
             with pytest.raises(ValueError, match="verification"):
                 publish([tool], storage)
@@ -123,11 +181,14 @@ def test_archive_upload_readback_and_conditional_activation(tool, remote):
         publish([tool], storage)
     prefix = f"runtimes/{target.name}/win-x64"
     key = f"{prefix}/0.1.0/{artifact.hash}.zip"
-    storage.client.get_object.assert_called_once_with(Bucket="test", Key=key)
+    storage.client.get_object.assert_any_call(Bucket="test", Key=key)
     assert stream.closed
     writes = storage.client.put_object.call_args_list
     if remote == "missing":
-        assert len(writes) == 2 and writes[0].kwargs["IfNoneMatch"] == "*" and writes[0].kwargs["Key"] == key
+        assert len(writes) == 3 and writes[0].kwargs["IfNoneMatch"] == "*" and writes[0].kwargs["Key"] == key
+        assert writes[1].kwargs["Key"] == f"{prefix}/0.1.0/version.json"
+        assert writes[1].kwargs["IfNoneMatch"] == "*"
+        assert json.loads(writes[1].kwargs["Body"]) == {"sha256": artifact.hash}
         assert writes[-1].kwargs["IfNoneMatch"] == "*"
     else:
         assert len(writes) == 1 and writes[-1].kwargs["IfMatch"] == "old"
@@ -136,6 +197,39 @@ def test_archive_upload_readback_and_conditional_activation(tool, remote):
     assert stable["host"] == const.SERVICE_NAME
     assert stable["hash"] == artifact.hash and stable["service"] == target.name
     assert stable["arch"] == "x64" and stable["size"] == len(body)
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_same_version_with_different_bytes_cannot_be_published(tool, recorded):
+    target, artifact = tool
+    prefix = f"runtimes/{target.name}/{target.platform}/{target.version}"
+    bucket = ReleaseBucket.__new__(ReleaseBucket)
+    bucket.bucket = "test"
+    bucket.client = Mock()
+    other = "0" * 64
+    bucket.client.get_object.return_value = {"Body": io.BytesIO(json.dumps({"sha256": other}).encode())}
+    bucket.client.list_objects_v2.return_value = {"Contents": [{"Key": f"{prefix}/{other}.zip"}]}
+    with patch.object(bucket, "revision", return_value="old" if recorded else None):
+        with pytest.raises(ValueError, match="Immutable"):
+            publish([(target, artifact)], bucket)
+    bucket.client.put_object.assert_not_called()
+
+
+def test_concurrent_version_claim_blocks_stable_change(tool):
+    target, artifact = tool
+    bucket = ReleaseBucket.__new__(ReleaseBucket)
+    bucket.bucket = "test"
+    bucket.client = Mock()
+    bucket.client.list_objects_v2.return_value = {}
+    bucket.client.put_object.side_effect = OSError("precondition failed")
+    with (
+        patch.object(bucket, "revision", return_value=None),
+        patch.object(bucket, "ensure_archive"),
+        pytest.raises(OSError, match="precondition"),
+    ):
+        publish([(target, artifact)], bucket)
+    bucket.client.put_object.assert_called_once()
+    assert bucket.client.put_object.call_args.kwargs["Key"].endswith("/version.json")
 
 
 def test_second_upload_failure_keeps_both_stable_versions(tool):
@@ -212,7 +306,7 @@ def test_signed_archive_bytes_preserved():
     assert "not notarized" in json.loads(bucket.activate.call_args.args[2])["notes"]
 
 
-@pytest.mark.parametrize("failure", [None, "incomplete", "swapped", "missing", "conflict", "malformed"])
+@pytest.mark.parametrize("failure", [None, "incomplete", "swapped", "missing", "conflict", "malformed", "immutable"])
 def test_only_complete_matrix_activates(failure):
     results = {}
     bucket = Mock()
@@ -232,6 +326,8 @@ def test_only_complete_matrix_activates(failure):
         results["win32"] = results["darwin"]
     if failure == "malformed":
         results["win32"] = "[{}]"
+    if failure == "immutable":
+        bucket.verify_version.side_effect = [None, None, None, ValueError("Immutable runtime version")]
     if failure in ("missing", "conflict"):
         bucket.revision.side_effect = ["old"] * 6 + ([None] if failure == "missing" else ["old", "new"])
     if failure:
@@ -266,6 +362,9 @@ def test_stage_emits_metadata_without_switching_manifests(tool, tmp_path):
         storage.main()
     bucket.activate.assert_not_called()
     bucket.ensure_archive.assert_called_once()
+    bucket.verify_version.assert_called_once_with(
+        f"runtimes/{target.name}/{target.platform}/{target.version}", artifact.hash, bind=False,
+    )
     platform, data = output.read_text().strip().split("=", 1)
     assert platform == target.station
     item, = storage.STAGED.validate_json(data)

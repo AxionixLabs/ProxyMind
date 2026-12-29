@@ -72,22 +72,12 @@ def test_tests_do_not_create_generic_utility_packages() -> None:
     assert present == []
 
 
-def test_client_tests_do_not_import_backend() -> None:
-    """确保客户端测试树不直接验证独立 backend 服务实现。"""
-    violations: list[str] = []
-    for path in TESTS_ROOT.rglob("*.py"):
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            imported: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                imported = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                imported = (node.module or "",)
-            for module in imported:
-                if module.partition(".")[0] == "backend":
-                    relative = path.relative_to(PROJECT_ROOT)
-                    violations.append(f"{relative}:{node.lineno} -> {module}")
-
+def test_tool_service_is_independent_of_client_packages() -> None:
+    """客户端及其测试不得直接导入子进程实现，工具服务也不能反向导入客户端。"""
+    client = {"agent", "frontends", "protocol", "infrastructure", "metadata", "observability"}
+    violations = _forbidden_imports("sidecars/helix", client | {"main", "composition", "tools"})
+    for package in client | {"tests"}:
+        violations.extend(_forbidden_imports(package, {"backend", "sidecars"}))
     assert violations == []
 
 
@@ -194,9 +184,9 @@ def test_published_copy_excludes_legacy_brand_literals() -> None:
         PROJECT_ROOT / "build.iss",
         PROJECT_ROOT / "schematic" / "resources" / "documents" / "app_license.txt",
         *(PROJECT_ROOT / "sidecars" / "cua_windows").glob("*.cs"),
-        PROJECT_ROOT / "backend" / "compile.md",
-        *(PROJECT_ROOT / "backend" / "web").glob("*.html"),
-        PROJECT_ROOT / "backend" / "web" / "static" / "site.webmanifest",
+        PROJECT_ROOT / "sidecars" / "helix" / "compile.md",
+        *(PROJECT_ROOT / "sidecars" / "helix" / "web").glob("*.html"),
+        PROJECT_ROOT / "sidecars" / "helix" / "web" / "static" / "site.webmanifest",
         *(PROJECT_ROOT / "docs").rglob("*.md"),
         *(PROJECT_ROOT / ".github" / "workflows").glob("*.yml"),
         *npm.glob("*.md"),
@@ -329,6 +319,7 @@ def test_protocol_layers_remain_one_directional() -> None:
 def test_historical_source_packages_are_retired() -> None:
     """确保阶段 5 已退役包不能重新承载生产源码。"""
     retired_packages = (
+        "backend",
         "engine",
         LEGACY_APP,
         LEGACY_CORE,

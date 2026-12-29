@@ -1,0 +1,144 @@
+# -*- coding: utf-8 -*-
+# Notes: Licensed runtime only — keep it private.
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+import jwt
+import pytest
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from fastapi.testclient import TestClient
+
+from sidecars.helix.compile import build_command
+from sidecars.helix.middlewares.mid_auth import (
+    ServiceTokenVerifier,
+    derive_hs256_secret,
+)
+from sidecars.helix.routers import register_routers
+from sidecars.helix.utilities import const
+from sidecars.helix.utilities.paths import resource_path
+
+
+@pytest.mark.anyio
+async def test_service_verifies_client_identity_and_rejects_untrusted_claims() -> None:
+    assert const.RS_URL == "http://127.0.0.1:3333/tools/mcp"
+    now = int(time.time())
+    key = derive_hs256_secret(ts=now)
+    verifier = ServiceTokenVerifier()
+    claims = {
+        "iss": "https://auth.tools.local/issuer",
+        "aud": "tool-service-mcp",
+        "exp": now + 120,
+        "scope": "user",
+    }
+    access = await verifier.verify_token(jwt.encode(claims, key, algorithm="HS256"))
+    assert access is not None
+    assert access.client_id == "agent-client"
+    assert access.scopes == ["user"]
+    for field in ("iss", "aud"):
+        invalid = jwt.encode({**claims, field: "untrusted"}, key, algorithm="HS256")
+        assert await verifier.verify_token(invalid) is None
+
+
+@pytest.mark.parametrize(
+    ("home", "storage", "expected"),
+    [
+        ("", "", ".helix"),
+        ("custom-home", "", "custom-home"),
+        ("", "data", "data"),
+        ("custom-home", "data", "data"),
+    ],
+)
+def test_service_writes_outside_host_roots(
+    tmp_path: Path, home: str, storage: str, expected: str,
+) -> None:
+    environment = {
+        **os.environ,
+        "HOME": str(tmp_path),
+        "USERPROFILE": str(tmp_path),
+        "MIND_HOME": str(tmp_path / "config"),
+        "MIND_STATE_HOME": str(tmp_path / "state"),
+        "HELIX_HOME": str(tmp_path / home) if home else "",
+        "HELIX_STORAGE_ROOT": str(tmp_path / storage) if storage else "",
+    }
+    subprocess.run(
+        [
+            sys.executable, "-c",
+            "from loguru import logger\n"
+            "from sidecars.helix.utilities.runtime.pipeline import Active\n"
+            "from sidecars.helix.utilities.storage.output import mk_out_dir\n"
+            "Active.active('INFO')\n"
+            "logger.info('service started')\n"
+            "output = mk_out_dir('', 'engine', 'tool')\n"
+            "(output / 'result.txt').write_text('ok', encoding='utf-8')",
+        ],
+        cwd=Path(__file__).resolve().parents[3],
+        env=environment,
+        check=True,
+    )
+    root = tmp_path / expected / "storage"
+    assert "service started" in (root / "service.log").read_text(encoding="utf-8")
+    result, = root.glob("outputs/engine/tool/*/result.txt")
+    assert result.read_text(encoding="utf-8") == "ok"
+    assert not list(tmp_path.rglob(".write_probe_*"))
+    for directory in {".mind", "config", "state", ".helix", "custom-home"} - {expected}:
+        assert not (tmp_path / directory).exists()
+
+
+def test_web_display_name_is_independent_of_service_identity() -> None:
+    app = FastAPI()
+    register_routers(app)
+    app.mount("/static", StaticFiles(directory=resource_path("web", "static")))
+    with patch.object(const, "APP_DESC", "North & South"), TestClient(app) as client:
+        for route in ("/", "/idle", "/logs"):
+            page = client.get(route)
+            assert page.status_code == 200
+            assert "North &amp; South" in page.text
+            assert "__APP_" not in page.text
+        manifest = client.get("/static/site.webmanifest").json()
+        assert manifest["name"] == manifest["short_name"] == "North & South"
+        assert client.get("/healthz").json()["service"] == "tool-service"
+
+
+def test_package_display_name_preserves_entry_and_bundle_identity() -> None:
+    with patch.object(const, "APP_DESC", "North & South"):
+        windows = build_command("win32", Path("output"))
+        macos = build_command("darwin", Path("output"))
+    assert "--product-name=North & South" in windows
+    assert "--macos-app-name=North & South" in macos
+    assert "--macos-signed-app-name=Helix" in macos
+    assert windows[-1] == macos[-1] == "sidecars/helix/service.py"
+    assert "--include-raw-dir=sidecars/helix/requires/windows=requires/windows" in windows
+    assert "--include-raw-dir=sidecars/helix/requires/macos=requires/macos" in macos
+    root = Path(__file__).resolve().parents[3]
+    assert (root / windows[-1]).is_file()
+    for command, option in (
+        (windows, "--windows-icon-from-ico="),
+        (macos, "--macos-app-icon="),
+    ):
+        assert "--output-filename=helix" in command
+        assert "--output-folder-name=helix" in command
+        assert "--include-data-dir=sidecars/helix/web=web" in command
+        icon, = (arg.removeprefix(option) for arg in command if arg.startswith(option))
+        assert (root / icon).is_file()
+
+
+def test_module_command_displays_service_help(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[3]
+    result = subprocess.run(
+        [sys.executable, "-m", "sidecars.helix.service", "--help"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root), "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+        check=True,
+    )
+    assert const.APP_DESC in result.stdout
+    assert "python -m sidecars.helix.service" in result.stdout
+    assert "--level" in result.stdout

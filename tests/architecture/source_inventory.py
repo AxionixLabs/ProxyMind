@@ -94,7 +94,6 @@ def production_python_sources() -> tuple[Path, ...]:
         ".git",
         ".venv",
         "__pycache__",
-        "backend",
         "build",
         "schematic",
         "test",
@@ -104,7 +103,8 @@ def production_python_sources() -> tuple[Path, ...]:
     return tuple(
         path
         for path in all_python_sources()
-        if not excluded_parts.intersection(
+        if not path.is_relative_to(PROJECT_ROOT / "sidecars" / "helix")
+        and not excluded_parts.intersection(
             path.relative_to(PROJECT_ROOT).parts
         )
         and not path.name.startswith("test_")

@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/runtimes.yml'
       - '.github/actions/build-runtimes/**'
-      - 'backend/**'
+      - 'sidecars/helix/**'
       - 'sidecars/cua_*/**'
       - 'build.py'
       - 'tools/runtime_*.py'

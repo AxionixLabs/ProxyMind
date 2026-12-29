@@ -10,16 +10,16 @@ runs:
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: .cache/runtime-tools
-        key: runtime-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/dependencies.py') }}
+        key: runtime-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sidecars/helix/dependencies.py') }}
     - name: Install project dependencies
       shell: bash
       run: python -m pip install -r requirements.txt
     - name: Test packaging and publication without credentials
       shell: bash
-      run: python -m pytest -q tests/distribution/test_runtime*.py backend/tests
+      run: python -m pytest -q tests/distribution/test_runtime*.py sidecars/helix/tests
     - name: Prepare and execute pinned native tools
       shell: bash
-      run: python -m backend.dependencies
+      run: python -m sidecars.helix.dependencies
     - name: Build and verify both runtime archives
       shell: bash
       run: python build.py runtimes

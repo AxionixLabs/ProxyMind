@@ -47,8 +47,8 @@ Thumbs.db
 # 项目本地生成内容
 applications/
 /artifacts/
-backend/requires/
-backend/data/
+sidecars/helix/requires/
+sidecars/helix/data/
 data/
 schematic/supports/
 /schematic/kernel/

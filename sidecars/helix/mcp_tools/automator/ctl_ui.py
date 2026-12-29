@@ -1,0 +1,251 @@
+# -*- coding: utf-8 -*-
+# Notes: Licensed runtime only — keep it private.
+
+from mcp.server import FastMCP
+from mcp.types import CallToolResult
+
+from sidecars.helix.mcp_hub.hub_manage import DeviceManage
+from sidecars.helix.mcp_tools.automator.schemas.schema_ui import (
+    EdgeArg,
+    IgnoreCaseArg,
+    InputTextArg,
+    LocatorArg,
+    LocatorByArg,
+    LocatorValueArg,
+    MatchModeArg,
+    MaxSwipesArg,
+    OptionalLocatorByArg,
+    OptionalLocatorValueArg,
+    ReplaceTextArg,
+    ScrollBeforeClickArg,
+    ScrollDirectionArg,
+    TimeoutArg,
+    WidgetViewArg
+)
+from sidecars.helix.mcp_tools.shared import SerialArg
+from sidecars.helix.middlewares.mid_task import task_middleware
+from sidecars.helix.utilities.runtime import (
+    AppContext, Idle
+)
+from sidecars.helix.utilities.tool_result import build_tool_result
+
+
+def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
+    @mcp.tool(
+        description=(
+            "按指定方向反复滚动，直到到达顶部或底部边界。"
+            " 该工具会根据页面稳定性判断是否已经无法继续滚动。"
+            " 适合列表或详情页边界探测，不适合精确定位具体控件。"
+        ),
+        meta={"hidden": False, "domain": "device", "class": "ui"}
+    )
+    @task_middleware("scroll_to_edge")
+    async def scroll_to_edge(
+        edge: EdgeArg,
+        serial: SerialArg = None
+    ) -> CallToolResult:
+
+        args = {
+            "edge": edge
+        }
+
+        device = await manage.resolve_fresh(serial)
+
+        job_id = await idle.job_begin(f"ui.scroll_to_edge.{args.get('edge')}", args=args)
+        try:
+            raw = await device.scroll_to_edge(**args)
+        finally:
+            await idle.job_final(job_id)
+
+        return build_tool_result(tool="scroll_to_edge", args=args, raw=raw, target=device.serial)
+
+    @mcp.tool(
+        description=(
+            "持续滚动当前页面，直到目标元素出现在视口内，或达到超时和滑动上限。"
+            " 命中后会返回节点摘要，不会点击目标；需要点击时请使用 `click` 并开启 `scroll`。"
+            " `match` 和 `ignore_case` 仅对字符串类定位生效，`bbox` 走坐标匹配。"
+        ),
+        meta={"hidden": False, "domain": "device", "class": "ui"}
+    )
+    @task_middleware("scroll_into_view")
+    async def scroll_into_view(
+        by: LocatorByArg,
+        value: LocatorValueArg,
+        match: MatchModeArg = "eq",
+        ignore_case: IgnoreCaseArg = False,
+        direction: ScrollDirectionArg = "down",
+        timeout: TimeoutArg = 12.0,
+        max_swipes: MaxSwipesArg = 12,
+        serial: SerialArg = None
+    ) -> CallToolResult:
+
+        args = {
+            "by": by,
+            "value": value,
+            "match": match,
+            "ignore_case": ignore_case,
+            "direction": direction,
+            "timeout": timeout,
+            "max_swipes": max_swipes
+        }
+
+        device = await manage.resolve_fresh(serial)
+        raw = await device.scroll_into_view(**args)
+
+        return build_tool_result(tool="scroll_into_view", args=args, raw=raw, target=device.serial)
+
+    @mcp.tool(
+        description=(
+            "等待目标节点出现在当前页面，并点击其中心点。"
+            " `scroll` 为 true 时，当前页面等待未命中后会继续滚动查找并点击。"
+            " `match` 和 `ignore_case` 仅对字符串类定位生效，`bbox` 走坐标匹配。"
+        ),
+        meta={"hidden": False, "domain": "device", "class": "ui"}
+    )
+    @task_middleware("click")
+    async def click(
+        by: LocatorByArg,
+        value: LocatorValueArg,
+        match: MatchModeArg = "eq",
+        ignore_case: IgnoreCaseArg = False,
+        timeout: TimeoutArg = 3.0,
+        scroll: ScrollBeforeClickArg = False,
+        direction: ScrollDirectionArg = "down",
+        max_swipes: MaxSwipesArg = 12,
+        serial: SerialArg = None
+    ) -> CallToolResult:
+
+        args = {
+            "by": by,
+            "value": value,
+            "match": match,
+            "ignore_case": ignore_case,
+            "timeout": timeout,
+            "scroll": scroll,
+            "direction": direction,
+            "max_swipes": max_swipes
+        }
+
+        device = await manage.resolve_fresh(serial)
+        raw = await device.click(**args)
+
+        return build_tool_result(tool="click", args=args, raw=raw, target=device.serial)
+
+    @mcp.tool(
+        description=(
+            "向输入框注入文本。"
+            " 传入定位参数时会先等待并点击目标控件；不传定位参数时使用当前输入焦点。"
+            " `replace` 为 true 时会在输入前清空当前输入焦点内容。"
+            " 依赖 AdbIME 可用，输入法未安装、未启用或系统限制时会失败。"
+        ),
+        meta={"hidden": False, "domain": "device", "class": "ui"}
+    )
+    @task_middleware("input_text")
+    async def input_text(
+        text: InputTextArg,
+        by: OptionalLocatorByArg = None,
+        value: OptionalLocatorValueArg = None,
+        match: MatchModeArg = "eq",
+        ignore_case: IgnoreCaseArg = False,
+        timeout: TimeoutArg = 3.0,
+        replace: ReplaceTextArg = False,
+        serial: SerialArg = None
+    ) -> CallToolResult:
+
+        args = {
+            "text": text,
+            "by": by,
+            "value": value,
+            "match": match,
+            "ignore_case": ignore_case,
+            "timeout": timeout,
+            "replace": replace
+        }
+
+        device = await manage.resolve_fresh(serial)
+        raw = await device.input_text(**args)
+
+        return build_tool_result(tool="input_text", args=args, raw=raw, target=device.serial)
+
+    @mcp.tool(
+        description=(
+            "清空当前已有焦点的输入框内容。"
+            " 该工具依赖可编辑焦点和 AdbIME，不会主动帮你选中输入框。"
+            " 前置条件不满足时可能无效果。"
+        ),
+        meta={"hidden": False, "domain": "device", "class": "ui"}
+    )
+    @task_middleware("clear_text")
+    async def clear_text(
+        serial: SerialArg = None
+    ) -> CallToolResult:
+        device = await manage.resolve_fresh(serial)
+        raw = await device.clear_text()
+
+        return build_tool_result(tool="clear_text", args={}, raw=raw, target=device.serial)
+
+    @mcp.tool(
+        description=(
+            "读取设备当前前台焦点信息。"
+            " 该工具优先返回 package 和 activity，不会触发任何页面操作。"
+            " 系统无法完整解析时 activity 可能为空。"
+        ),
+        meta={"hidden": False, "domain": "device", "class": "ui"}
+    )
+    @task_middleware("current_focus")
+    async def current_focus(
+        serial: SerialArg = None
+    ) -> CallToolResult:
+        device = await manage.resolve_fresh(serial)
+        raw = await device.current_focus()
+
+        return build_tool_result(tool="current_focus", args={}, raw=raw, target=device.serial)
+
+    @mcp.tool(
+        description=(
+            "Dump 当前页面层级并解析为 Widget 列表。"
+            " `view` 用来限制返回范围，可选全部控件、可交互控件或具备可信标识的控件。"
+            " 该工具只读取当前层级快照，不会自动滚动或重试。"
+        ),
+        meta={"hidden": False, "domain": "device", "class": "ui"}
+    )
+    @task_middleware("current_widgets")
+    async def current_widgets(
+        view: WidgetViewArg = "all",
+        serial: SerialArg = None
+    ) -> CallToolResult:
+
+        args = {
+            "view": view
+        }
+
+        device = await manage.resolve_fresh(serial)
+        raw = await device.current_widgets(**args)
+
+        return build_tool_result(tool="current_widgets", args=args, raw=raw, target=device.serial)
+
+    @mcp.tool(
+        description=(
+            "对给定 locator 执行一次定位诊断，并返回排障所需的诊断结果。"
+            " 结果可能包含截图、页面层级、候选节点和命中情况。"
+        ),
+        meta={"hidden": False, "domain": "device", "class": "ui"}
+    )
+    @task_middleware("heal_element")
+    async def heal_element(
+        locator: LocatorArg,
+        serial: SerialArg = None
+    ) -> CallToolResult:
+
+        args = {
+            "locator": locator
+        }
+
+        device = await manage.resolve_fresh(serial)
+        raw = await device.heal_element(**args)
+
+        return build_tool_result(tool="heal_element", args=args, raw=raw, target=device.serial)
+
+
+if __name__ == '__main__':
+    pass

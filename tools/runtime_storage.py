@@ -22,8 +22,8 @@ from pydantic import (
     TypeAdapter,
 )
 
-from backend.utilities import const as service
 from metadata import const
+from sidecars.helix.utilities import const as service
 from tools.runtime_release import (
     CUA_VERSION,
     PLATFORMS,
@@ -44,6 +44,10 @@ class Storage(typing.Protocol):
 
     def ensure_archive(self, key: str, path: Path, artifact: Artifact) -> None:
         """写入不可变对象，完整读回并核对字节数及摘要。"""
+        ...
+
+    def verify_version(self, prefix: str, digest: str, *, bind: bool) -> None:
+        """核对版本目录已有归档，在切换稳定清单前以条件写入绑定唯一摘要。"""
         ...
 
     def activate(self, key: str, revision: str | None, document: bytes) -> None:
@@ -109,6 +113,23 @@ class ReleaseBucket:
         if total != artifact.size or sha.hexdigest() != artifact.hash:
             raise ValueError(f"Remote archive verification failed: {key}")
 
+    def verify_version(self, prefix: str, digest: str, *, bind: bool) -> None:
+        """保护已有版本目录，并用原子创建的记录阻止并发发布替换内容。"""
+        key = f"{prefix}/version.json"
+        if self.revision(key) is not None:
+            response = self.client.get_object(Bucket=self.bucket, Key=key)
+            with closing(response["Body"]) as stream:
+                if json.loads(stream.read(1024)) != {"sha256": digest}:
+                    raise ValueError(f"Immutable runtime version: {prefix}")
+            return
+        # 尚无版本记录的历史发布也必须匹配原归档，不能直接绑定新内容。
+        existing = self.client.list_objects_v2(Bucket=self.bucket, Prefix=f"{prefix}/", MaxKeys=2)
+        allowed = {key, f"{prefix}/{digest}.zip"}
+        if existing.get("IsTruncated") or any(item["Key"] not in allowed for item in existing.get("Contents", [])):
+            raise ValueError(f"Immutable runtime version: {prefix}")
+        if bind:
+            self.activate(key, None, json.dumps({"sha256": digest}).encode())
+
     def activate(self, key: str, revision: str | None, document: bytes) -> None:
         """按读取时的版本条件提交清单，冲突交由发布者检查。"""
         condition = {"IfNoneMatch": "*"} if revision is None else {"IfMatch": revision}
@@ -138,6 +159,7 @@ def stage(releases: list[tuple[Target, Artifact]], bucket: Storage) -> list[Stag
     for target, artifact in releases:
         prefix = f"runtimes/{target.name}/{target.platform}"
         revision = bucket.revision(f"{prefix}/stable.json")
+        bucket.verify_version(f"{prefix}/{target.version}", artifact.hash, bind=False)
         archive = f"{prefix}/{target.version}/{artifact.hash}.zip"
         bucket.ensure_archive(archive, target.folder / artifact.filename, artifact)
         pending.append(Staged(
@@ -149,7 +171,10 @@ def stage(releases: list[tuple[Target, Artifact]], bucket: Storage) -> list[Stag
 
 
 def activate(pending: list[Staged], bucket: Storage) -> None:
-    """用每份清单的原修订号做条件写入。"""
+    """整批版本绑定成功后，才用每份清单的原修订号做条件写入。"""
+    for item in pending:
+        target = Target(item.service, item.station, item.version)
+        bucket.verify_version(f"runtimes/{target.name}/{target.platform}/{target.version}", item.hash, bind=True)
     for item in pending:
         target = Target(item.service, item.station, item.version)
         key = f"runtimes/{target.name}/{target.platform}/stable.json"
