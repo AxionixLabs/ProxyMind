@@ -31,6 +31,7 @@ const syncTargets = [
 
 let synced = 0;
 for (const { platform, structure, entries } of syncTargets) {
+  if (process.argv.includes("--current") && platform !== process.platform) continue;
   const sources = entries.map(([source, target]) => [path.join(sourceApplications, source), target]);
   const missing = sources.filter(([source]) => !existsSync(source));
   if (missing.length) {

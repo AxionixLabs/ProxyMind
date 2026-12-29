@@ -840,7 +840,8 @@ async def post_build() -> None:
     await asyncio.gather(
         *(asyncio.create_task(task()) for task in [input_stream, error_stream])
     )
-    await transports.wait()
+    if await transports.wait():
+        raise AppError("Client compilation failed")
 
     await forward_dependencies()
 
@@ -852,6 +853,10 @@ if __name__ == "__main__":
         if len(sys.argv) == 1:
             os.chdir(Path(__file__).resolve().parent)
             asyncio.run(post_build())
+        elif sys.argv[1] == "release":
+            from tools.client_release import main
+
+            main(sys.argv[2:])
         elif sys.argv[1] == "kernel":
             parser = argparse.ArgumentParser(prog="build.py kernel")
             parser.add_argument("source", type=Path)

@@ -93,7 +93,7 @@ class ReleaseBucket:
             raise ValueError("Missing remote revision")
         return etag
 
-    def ensure_archive(self, key: str, path: Path, artifact: Artifact) -> None:
+    def ensure_archive(self, key: str, path: Path, artifact: Member) -> None:
         """首次写入禁止覆盖，重试与首次上传均验证远端实际内容。"""
         if self.revision(key) is None:
             with path.open("rb") as stream:
