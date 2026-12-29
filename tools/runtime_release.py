@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""可选运行库的本机构建、归档验收与手动发布目录生成。"""
+"""可选运行库的本机构建、归档验收和签名发布。"""
 
 import argparse
 import hashlib
@@ -32,7 +32,10 @@ from infrastructure.sidecars.assets import (
 from infrastructure.update.runtime import Upgrade
 from sidecars.helix.compile import build_command
 from sidecars.helix.utilities import const as service
-from tools import runtime_export
+from tools import (
+    runtime_export,
+    runtime_upload,
+)
 from tools.runtime_feed import (
     TARGETS,
     Channel,
@@ -326,14 +329,16 @@ def manifest_digest(artifact: Artifact) -> str:
 
 
 def main(argv: list[str]) -> None:
-    """打包同平台组件，全部验收后只生成手动上传目录。"""
+    """全部验收并导出后，仅在本地明确启用时上传同平台的两个组件。"""
     parser = argparse.ArgumentParser(
         prog="python build.py", allow_abbrev=False,
         usage="%(prog)s [runtimes | helix | cua] [options]",
-        description="无参数打包正式客户端、系统安装包和 npm 包。runtimes 打包两个可选组件。两种构建均生成 R2 手动上传目录。",
+        description="无参数打包正式客户端。runtimes 打包两个可选组件，仓库根 .env 启用 RUNTIME_R2_AUTO_UPLOAD=true 后自动上传。",
     )
     parser.add_argument("component", choices=(service.APP_NAME, "cua", "runtimes"))
-    parser.add_argument("--export-only", action="store_true", help="用现有归档重新签发，不编译")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--export-only", action="store_true", help="用现有归档重新签发，不编译、不上传")
+    mode.add_argument("--retry-upload", action="store_true", help="仅 runtimes 可用，复验已构建的归档并重试上传")
     parser.add_argument("--cua-version", default=CUA_VERSION, help="本次桌面组件版本")
     parser.add_argument("--identity", default="-")
     parser.add_argument("--notary-profile")
@@ -342,23 +347,39 @@ def main(argv: list[str]) -> None:
     station = sys.platform
     if platform.machine().lower() not in machines.get(station, set()):
         parser.error("Build on macOS ARM64 or Windows x64")
+    reuse = args.export_only or args.retry_upload
+    if args.retry_upload and args.component != "runtimes":
+        parser.error("--retry-upload 只用于 runtimes")
     if (args.identity != "-" or args.notary_profile) and (
-        args.export_only or args.component == service.APP_NAME or station != "darwin"
+        reuse or args.component == service.APP_NAME or station != "darwin"
     ):
         parser.error("Signing options require a macOS desktop build")
     names = (service.APP_NAME, "cua") if args.component == "runtimes" else (args.component,)
     try:
+        upload = None
+        if args.component == "runtimes" and not args.export_only:
+            upload = runtime_upload.read_config(ROOT / ".env")
+        if args.retry_upload and upload is None:
+            raise AppError("请先在 .env 中开启 RUNTIME_R2_AUTO_UPLOAD=true 并配置 R2 凭据")
         publisher = runtime_export.local_publisher(station, os.environ)
         assets = []
         for name in names:
             target = Target(name, station, args.cua_version if name == "cua" else service.APP_VERSION)
-            artifact = validate(target, target.folder) if args.export_only else build(
+            artifact = validate(target, target.folder) if reuse else build(
                 target, args.identity, args.notary_profile,
             )
             channel = Channel(publisher.base, name, TARGETS[station])
             entry = channel.entry(target.version, artifact.size, artifact.hash, manifest_digest(artifact))
             assets.append(runtime_export.prepare(publisher, channel, entry, target.folder / artifact.filename))
-        runtime_export.export(OUTPUT.parent / "r2", publisher, tuple(assets))
+        batch = tuple(assets)
+        folder = runtime_export.export(OUTPUT.parent / "r2", publisher, batch, manual=upload is None)
+        if upload is not None:
+            try:
+                runtime_upload.publish(upload, folder, publisher, batch)
+            except AppError:
+                print(f"请核对上方各组件的发布进度，修复问题后可执行 python build.py runtimes "
+                      f"--retry-upload --cua-version {args.cua_version}", flush=True)
+                raise
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         raise AppError(f"运行库打包失败 {error}") from error
 

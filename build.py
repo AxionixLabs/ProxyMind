@@ -832,15 +832,14 @@ async def post_build(kernel: KernelBuild) -> None:
 
 
 def main(argv: list[str]) -> None:
-    """无参数构建本机正式发行包，运行库命令单独生成手动上传目录。"""
-    from tools import (
-        client_release,
-        runtime_release,
-    )
-
+    """无参数只生成正式发行包，可选组件由独立的运行库命令处理。"""
     if argv:
+        from tools import runtime_release
+
         runtime_release.main(argv)
     else:
+        from tools import client_release
+
         client_release.main()
 
 

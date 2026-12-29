@@ -7,6 +7,9 @@ __pycache__/
 .venv/
 venv/
 env/
+.env
+.env.*
+!.env.example
 
 # 打包与构建产物
 build/

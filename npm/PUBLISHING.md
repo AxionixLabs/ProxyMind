@@ -6,7 +6,7 @@
 
 ## 发布前检查
 
-1. 参照[维护指南](../docs/maintainer-guide.md#统一客户端发布)，将两端各自输出的 R2 内容上传至桶根。可选组件由 `python build.py runtimes` 生成。
+1. 参照[维护指南](../docs/maintainer-guide.md#统一客户端发布)，将两端客户端各自输出的 R2 内容上传至桶根。可选组件由 `python build.py runtimes` 生成，可单独开启自动上传。
 2. 用各自构建目录内的安装器核对 `kernel`、`sky`、`rg`、`helix` 和 `cua` 的下载清单。
 3. 进入终端打印的本批 npm 包目录 `artifacts/release/<版本>/<本次构建>/npm/`，运行 `npm whoami` 核对发布账户，必要时执行 `npm login`。不要将令牌写入仓库。
 4. 用本批的两个 `.tgz` 在临时目录执行 `npm install --offline --no-audit --no-fund <平台包路径> <主包路径>`，运行本地 `pika --version` 检查版本和启动路径。

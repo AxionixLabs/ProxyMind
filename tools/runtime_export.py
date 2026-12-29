@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""在独立目录生成手工上传的公开对象，只通过公开下载地址读取发行状态。"""
+"""在独立目录生成可发布的公开对象，只通过公开下载地址读取发行状态。"""
 
 import hashlib
 import json
@@ -166,7 +166,7 @@ def write_asset(root: Path, publisher: Publisher, asset: Prepared) -> None:
     (root / channel.key).write_bytes(asset.signed)
 
 
-def export(root: Path, publisher: Publisher, assets: tuple[Prepared, ...]) -> Path:
+def export(root: Path, publisher: Publisher, assets: tuple[Prepared, ...], *, manual: bool = True) -> Path:
     """每批单独落盘，全部通过才显示可上传目录，不混入旧包、密钥或构建中间文件。"""
     download_base(publisher.base)
     if not assets or len({item.channel.target for item in assets}) != 1:
@@ -182,8 +182,9 @@ def export(root: Path, publisher: Publisher, assets: tuple[Prepared, ...]) -> Pa
         stamp = time.strftime("%Y%m%d-%H%M%S")
         destination = root / f"{target}-{stamp}-{Path(temporary).name.removeprefix('.stage-')}"
         work.rename(destination)
-    print(f"手动上传目录 {destination}", flush=True)
-    print("将目录内的内容上传到 R2 桶根，保留子目录，先传版本目录，最后覆盖 stable.signed.json。未自动上传。")
+    print(f"R2 产物目录 {destination}", flush=True)
+    if manual:
+        print("将目录内的内容上传到 R2 桶根，保留子目录，先传版本目录，最后覆盖 stable.signed.json。未自动上传。")
     return destination
 
 
