@@ -24,6 +24,7 @@ from infrastructure.update.assets import ToolServiceInstaller
 from infrastructure.update.zyra import RuntimeSource
 from metadata import const
 from tests.fixtures import public_identifiers as published
+from tests.fixtures.entry_permissions import track_entry_permissions
 
 
 @pytest.mark.anyio
@@ -74,7 +75,11 @@ def service_release(root: Path, platform: str, version: str = "1.0.0") -> bytes:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("platform", ["win32", "darwin"])
-async def test_service_download_uses_versioned_cache_and_late_launch(tmp_path: Path, platform: str) -> None:
+async def test_service_download_uses_versioned_cache_and_late_launch(
+    tmp_path: Path, platform: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if platform == "darwin":
+        track_entry_permissions(monkeypatch, published.SERVICE_COMPONENT)
     root = tmp_path / "runtimes"
     first = service_release(tmp_path, platform)
     next_release = service_release(tmp_path, platform, "2.0.0")

@@ -3,7 +3,10 @@
 import asyncio
 import hashlib
 import json
+import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import (
@@ -14,7 +17,7 @@ from unittest.mock import (
 
 import pytest
 
-from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol import native_config
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.update import (
     kernel,
@@ -27,6 +30,18 @@ from infrastructure.update.kernel_manifest import (
 )
 from metadata import const
 from tests.fixtures import public_identifiers as published
+
+
+@contextmanager
+def _runtime_environment(env: dict[str, str]) -> Iterator[None]:
+    """只替换内核发现和安装器读取的环境，保留系统架构与用户目录探测所需的信息。"""
+    runtime_os = SimpleNamespace(environ=env, access=os.access, X_OK=os.X_OK)
+    with (
+        patch.object(kernel, "os", runtime_os),
+        patch.object(zyra, "os", runtime_os),
+        patch.object(native_config, "os", runtime_os),
+    ):
+        yield
 
 
 def _group(tmp_path: Path, digest: str = "a" * 64) -> zyra.Receipt:
@@ -57,7 +72,7 @@ async def test_packaged_clients_never_follow_foreign_install_roots(tmp_path: Pat
     installer.chmod(0o700)
     env = {"ZYRA_INSTALL_ROOT": "/foreign", "EIDOS_INSTALL_ROOT": "/foreign", "ZYRA_BIN": "/other"}
     with (
-        patch.object(zyra.os, "environ", env),
+        _runtime_environment(env),
         patch.object(zyra.sys, "executable", str(tmp_path / published.COMMAND)),
         patch.object(zyra.sys, "frozen", True, create=True),
         patch.object(asyncio, "create_subprocess_exec", return_value=_process(None)) as launch,
@@ -77,7 +92,8 @@ async def test_managed_kernel_is_lazy_sdk_pinned_and_cannot_use_environment_over
     installer.write_bytes(b"installer")
     installer.chmod(0o700)
     with (
-        patch.object(kernel.os, "environ", {"EIDOS_SERVER_BIN": "ignored", "ZYRA_BIN": "ignored"}),
+        _runtime_environment({"EIDOS_SERVER_BIN": "ignored", "ZYRA_BIN": "ignored"}),
+        patch.object(kernel, "runtimes_dir", return_value=tmp_path / "runtimes"),
         patch.object(sdk, "__version__", active.version),
         patch.object(kernel, "version", return_value=active.version),
         patch.object(zyra.RuntimeSource, "schedule") as updates,
@@ -85,7 +101,7 @@ async def test_managed_kernel_is_lazy_sdk_pinned_and_cannot_use_environment_over
             _process(None), _process(active), _process(active),
         ]) as launch,
     ):
-        runtime = NativeRuntime.discover(tmp_path, tmp_path, resolver=kernel.kernel_resolver(layout))
+        runtime = native_config.NativeRuntime.discover(tmp_path, tmp_path, resolver=kernel.kernel_resolver(layout))
         launch.assert_not_called()
         config = await runtime.configure(str(tmp_path), {}, None, operation="management")
         assert config.server_bin == active.entry
@@ -159,12 +175,12 @@ async def test_untrusted_or_unmatched_kernel_never_launches(tmp_path: Path, faul
 @pytest.mark.anyio
 async def test_source_override_requires_explicit_absolute_path(tmp_path: Path) -> None:
     layout = ApplicationLayout("source", sys.platform, tmp_path / "main.py", tmp_path)
-    with patch.object(kernel.os, "environ", {"EIDOS_SERVER_BIN": sys.executable}):
-        runtime = NativeRuntime.discover(tmp_path, tmp_path, resolver=kernel.kernel_resolver(layout))
+    with _runtime_environment({"EIDOS_SERVER_BIN": sys.executable}):
+        runtime = native_config.NativeRuntime.discover(tmp_path, tmp_path, resolver=kernel.kernel_resolver(layout))
         assert await runtime.resolve_binary("0.1.0") == Path(sys.executable)
-    with patch.object(kernel.os, "environ", {"EIDOS_SERVER_BIN": "eidos-server"}):
+    with _runtime_environment({"EIDOS_SERVER_BIN": "eidos-server"}):
         with pytest.raises(ValueError, match="绝对路径"):
-            NativeRuntime.discover(tmp_path, tmp_path, resolver=kernel.kernel_resolver(layout))
+            native_config.NativeRuntime.discover(tmp_path, tmp_path, resolver=kernel.kernel_resolver(layout))
 
 
 def _local_group(root: Path, ops: str) -> Path:
@@ -199,7 +215,7 @@ async def test_offline_kernel_is_bound_to_application_and_rechecked(tmp_path, op
     with (
         patch.object(kernel, "sys", SimpleNamespace(platform=ops)),
         patch.object(zyra, "sys", SimpleNamespace(platform=ops, modules=sys.modules, executable=sys.executable)),
-        patch.object(kernel.os, "environ", {}),
+        _runtime_environment({}),
         patch.object(kernel, "version", return_value="0.1.0"),
         patch.object(kernel, "native_target", return_value="darwin-arm64" if ops == "darwin" else "win32-x64"),
         patch.object(kernel, "macos_path_has_quarantine", return_value=False),
@@ -229,7 +245,7 @@ async def test_invalid_sibling_manifest_never_falls_back_to_cached_files(tmp_pat
     (sibling / "manifest.json").write_bytes(b"not a manifest")
     with (
         patch.object(kernel, "sys", SimpleNamespace(platform="darwin")),
-        patch.object(kernel.os, "environ", {}),
+        _runtime_environment({}),
         patch.object(zyra.RuntimeSource, "invoke") as invoke,
     ):
         resolve = kernel.kernel_resolver(layout)
