@@ -261,6 +261,40 @@ async def test_receipt_checks_last_goal_turn_and_pages_only_the_matched_items(st
 
 
 @pytest.mark.anyio
+async def test_matching_turn_on_a_looping_history_page_is_not_confirmed():
+    sdk = pytest.importorskip("agent_runtime")
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    client = AsyncMock()
+    client.request.side_effect = [
+        api.ThreadTurnsListResponse.model_validate({
+            "data": [{"id": turn, "status": "completed", "items": []}], "nextCursor": "loop",
+        })
+        for turn in ("other", "physical")
+    ]
+    with sdk.ReceiptStore() as store:
+        key = ("turn", "tid", "logical")
+        store.claim(key, {})
+        store.record(key, "accepted", "physical", {})
+        with pytest.raises(ValueError, match="重复历史游标"):
+            await recorded_turn(client, store, "tid", "logical")
+    assert client.request.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_foreign_goal_cannot_unlock_a_pending_turn():
+    sdk = pytest.importorskip("agent_runtime")
+    client = AsyncMock()
+    client.request.return_value = SimpleNamespace(goal=SimpleNamespace(thread_id="other"))
+    with sdk.ReceiptStore() as store:
+        key = ("turn", "tid", "logical")
+        store.claim(key, {})
+        store.record(key, "active", "physical", {})
+        assert await recorded_turn(client, store, "tid", "logical") is None
+    client.request.assert_awaited_once()
+    assert client.request.await_args.args == ("thread/goal/get", {"threadId": "tid"})
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("already_written", [False, True])
 async def test_disconnect_recovers_one_final_answer_before_unlocking(tmp_path, already_written):
     sdk = pytest.importorskip("agent_runtime")

@@ -11,6 +11,7 @@ import re
 import typing
 from dataclasses import replace
 
+from agent.adapters.protocol.native_queries import query_pages
 from agent.domain.hooks import (
     DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT,
     HOOK_EVENT_CONFIG_SPECS,
@@ -163,8 +164,13 @@ async def project_servers(client: AsyncAgentRuntimeClient, tid: str, menu: McpRu
     observed: dict[str, McpServiceSnapshot] = {}
     try:
         async with asyncio.timeout(3):
-            while True:
-                page = await client.request("mcpServerStatus/list", params, response_model=ListMcpServerStatusResponse)
+            async for page in query_pages(
+                lambda cursor: client.request(
+                    "mcpServerStatus/list", {**params, "cursor": cursor} if cursor else params,
+                    response_model=ListMcpServerStatusResponse,
+                ),
+                repeated=ValueError("内核返回重复 MCP 状态游标"),
+            ):
                 for item in page.data:
                     if item.environment_id is not None or item.plugin_id is not None:
                         continue
@@ -182,9 +188,6 @@ async def project_servers(client: AsyncAgentRuntimeClient, tid: str, menu: McpRu
                         "streamable_http" if item.http_origin else "stdio",
                         tools=tuple(sorted(item.tools)), discovered=len(item.tools), authorization=auth,
                     )
-                if not page.next_cursor:
-                    break
-                params["cursor"] = page.next_cursor
     except (AgentRuntimeError, TimeoutError, OSError, ValueError):
         return
     if menu.connection_revision == revision:

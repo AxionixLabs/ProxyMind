@@ -13,6 +13,7 @@ from pydantic import (
     ValidationError,
 )
 
+from agent.adapters.protocol.native_queries import query_pages
 from agent.adapters.protocol.native_sessions import (
     NativeConnection,
     NativeSessions,
@@ -70,17 +71,20 @@ class NativeTerminals:
         """按线程读取完整清单，拒绝重复进程和循环游标。"""
         from agent_runtime import AgentRuntimeError
 
+        async def fetch(cursor: str | None) -> _Page:
+            """请求前后都核对原连接，拒绝中途切换过的会话。"""
+            self._check(connection, tid)
+            page = await connection.client.request(
+                "thread/backgroundTerminals/list",
+                {"threadId": tid, **({"cursor": cursor} if cursor else {})}, response_model=_Page,
+            )
+            self._check(connection, tid)
+            return page
+
         rows: dict[str, KernelTerminal] = {}
-        seen: set[str] = set()
-        params = {"threadId": tid}
         try:
             async with asyncio.timeout(5):
-                while True:
-                    self._check(connection, tid)
-                    page = await connection.client.request(
-                        "thread/backgroundTerminals/list", params, response_model=_Page,
-                    )
-                    self._check(connection, tid)
+                async for page in query_pages(fetch, repeated=RuntimeError("Invalid kernel terminal cursor")):
                     for row in page.data:
                         if row.process_id in rows or not row.process_id.strip() or not row.item_id.strip():
                             raise RuntimeError("Invalid kernel terminal identity")
@@ -88,12 +92,7 @@ class NativeTerminals:
                             item_id=row.item_id, process_id=row.process_id, command=row.command, cwd=row.cwd,
                             os_pid=row.os_pid, cpu_percent=row.cpu_percent, rss_kb=row.rss_kb,
                         )
-                    if not page.next_cursor:
-                        return tuple(rows.values())
-                    if page.next_cursor in seen:
-                        raise RuntimeError("Invalid kernel terminal cursor")
-                    seen.add(page.next_cursor)
-                    params = {"threadId": tid, "cursor": page.next_cursor}
+                return tuple(rows.values())
         except (AgentRuntimeError, OSError, TimeoutError, ValidationError) as error:
             raise RuntimeError("Unable to read kernel background terminals") from error
 

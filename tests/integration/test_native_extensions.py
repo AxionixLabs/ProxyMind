@@ -135,6 +135,33 @@ async def test_pending_mcp_snapshot_cannot_overwrite_newer_connection(tmp_path, 
     assert menu.snapshot.services[0].state == "starting"
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("last_cursor", [None, "first"])
+async def test_mcp_snapshot_requires_complete_pages_without_cursor_cycles(last_cursor):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    menu = Mock(connection_revision="active")
+    service = {
+        "name": "docs", "runtimeStatus": "connected", "authStatus": "unsupported",
+        "resources": [], "resourceTemplates": [], "tools": {},
+    }
+    client = AsyncMock()
+    client.request.side_effect = [
+        api.ListMcpServerStatusResponse(data=[service], nextCursor="first"),
+        api.ListMcpServerStatusResponse(data=[], nextCursor="second"),
+        api.ListMcpServerStatusResponse(data=[], nextCursor=last_cursor),
+    ]
+    await project_servers(client, "thread", menu)
+    params = {"threadId": "thread", "detail": "toolsAndAuthOnly"}
+    assert [call.args[1] for call in client.request.await_args_list] == [
+        params, {**params, "cursor": "first"}, {**params, "cursor": "second"},
+    ]
+    if last_cursor:
+        menu.observe.assert_not_called()
+    else:
+        menu.observe.assert_called_once()
+        assert menu.observe.call_args.args[0]["docs"].state == "ready"
+
+
 def test_disabled_mcp_does_not_validate_unused_oauth_parameters():
     servers = {"docs": {
         "url": "https://example.test/mcp", "enabled": False,

@@ -44,9 +44,7 @@ from infrastructure.platform.sandbox import (
     sandbox_backend_name,
 )
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
-from infrastructure.workspace.commands.audit import WorkspaceFileAudit
 from infrastructure.workspace.commands.sandbox_failures import map_sandbox_failure
-from infrastructure.workspace.commands.shell import ShellCommandExecutor
 from infrastructure.workspace.context import (
     WorkspaceComponent,
     WorkspaceContext,
@@ -57,18 +55,10 @@ from observability import observe_exception
 class ProcessCommandExecutor(WorkspaceComponent):
     """提供可持续读写的 shell 会话工具。"""
 
-    def __init__(
-        self,
-        core: WorkspaceContext,
-        *,
-        file_audit: WorkspaceFileAudit,
-        sessions: ProcessSessionManager
-    ) -> None:
-        """保存工作区、文件审计和进程会话依赖。"""
+    def __init__(self, core: WorkspaceContext, *, sessions: ProcessSessionManager) -> None:
+        """保存工作区和进程会话管理器。"""
         super().__init__(core)
-        self._file_audit = file_audit
         self._session_manager = sessions
-        self._sessions = sessions.sessions
 
     async def exec_command(
         self,
@@ -92,7 +82,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
         sandbox_mode: str,
         sandbox_permissions: SandboxPermission,
         additional_permissions: PermissionProfile | None,
-        audit_files: bool = False,
     ) -> dict[str, typing.Any]:
         """启动一个可持续读取和写入的 shell 命令会话。"""
         await self._session_manager.cleanup()
@@ -195,11 +184,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
         exec_cmd = list(runtime.prefix or [])
         exec_cmd.append(cmd)
 
-        audit_mode = ShellCommandExecutor.audit_mode_for_command(
-            cmd,
-            audit_files=audit_files,
-        )
-        audit_before = self._capture_shell_audit(audit_mode)
         started = time.perf_counter()
 
         try:
@@ -218,8 +202,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
                 owner_turn_id=turn_id,
                 call_id=call_id,
                 environment_id=str(environment_id or "").strip() or "default",
-                audit_mode=audit_mode,
-                audit_before=audit_before,
                 env=env,
                 sandbox_mode=sandbox_mode,
                 additional_permissions=normalized_additional_permissions,
@@ -336,7 +318,7 @@ class ProcessCommandExecutor(WorkspaceComponent):
         if not exec_session_id:
             return self.fail_result("session_id_empty", tool="write_stdin")
 
-        session = self._sessions.get(exec_session_id)
+        session = self._session_manager.get(exec_session_id)
         if session is None:
             return self.fail_result(
                 "exec_session_not_found",
@@ -456,30 +438,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
             tool="write_stdin",
             session_id=session.session_id,
             error="execution_policy_blocked",
-        )
-
-    async def running_sessions_snapshot(self) -> dict[str, typing.Any]:
-        """返回当前仍在运行的命令会话摘要。"""
-        return await self._session_manager.running_snapshot()
-
-    async def session_output_snapshot(
-        self,
-        *,
-        session_id: str,
-        max_output_chars: int = 12000
-    ) -> dict[str, typing.Any]:
-        """返回命令会话的只读输出快照，不消费增量缓冲。"""
-        sid = str(session_id or "").strip()
-        output_limit = self._bounded_int(
-            max_output_chars,
-            default=12000,
-            minimum=1024,
-            maximum=120000
-        )
-
-        return await self._session_manager.output_snapshot(
-            sid,
-            max_output_chars=output_limit,
         )
 
     async def _apply_control_or_stdin(
@@ -620,8 +578,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
             data["execution_outcome_unknown"] = True
 
         if session.finalized:
-            data["shell_file_changes"] = self._final_file_changes(session)
-            data["shell_write_detected"] = bool(data["shell_file_changes"].get("changed"))
             self._session_manager.remove(session.session_id)
 
         controlled_stop = (
@@ -646,30 +602,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
             self.core.enrich_failure_facts(data)
 
         return data
-
-    def _capture_shell_audit(self, mode: str) -> dict[str, typing.Any] | None:
-        """按审计模式采集文件指纹。"""
-        if mode == "off":
-            return None
-        return self._file_audit.capture_file_fingerprints(hash_files=mode == "full")
-
-    def _final_file_changes(self, session: ExecSession) -> dict[str, typing.Any]:
-        """计算会话生命周期内的文件变化。"""
-        if session.audit_mode == "off":
-            return {
-                "changed": False,
-                "change_count": 0,
-                "created": [],
-                "modified": [],
-                "deleted": [],
-                "created_count": 0,
-                "modified_count": 0,
-                "deleted_count": 0,
-                "truncated": False
-            }
-
-        audit_after = self._capture_shell_audit(session.audit_mode)
-        return self._file_audit.diff_file_fingerprints(session.audit_before, audit_after)
 
     @staticmethod
     def _result_from_data(

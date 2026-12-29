@@ -127,8 +127,6 @@ class ProcessSessionSpec(object):
     call_id: str = ""
     environment_id: str = ""
     execution_id: str = ""
-    audit_mode: str = "off"
-    audit_before: dict[str, typing.Any] | None = None
     stdin_enabled: bool = True
     env: dict[str, str] | None = None
     background: bool | None = None
@@ -236,8 +234,6 @@ class ProcessSession(object):
         self.expires_at = self.started_at + spec.timeout_sec
         self.expires_monotonic = self.started_monotonic + spec.timeout_sec
         self.idle_timeout_sec = spec.idle_timeout_sec
-        self.audit_mode = spec.audit_mode
-        self.audit_before = spec.audit_before
         self.tty = spec.tty
         self.terminal_size = spec.terminal_size
 

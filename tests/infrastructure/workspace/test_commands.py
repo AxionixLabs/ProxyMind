@@ -12,6 +12,23 @@ from infrastructure.workspace.runtime import WorkspaceCoding
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("tool", ["shell_command", "exec_command"])
+async def test_command_does_not_claim_unobserved_file_changes(tmp_path: Path, tool: str) -> None:
+    coding = WorkspaceCoding(tmp_path, process_sessions=ProcessSessionManager())
+    try:
+        execute = coding.shell_command if tool == "shell_command" else coding.exec_command
+        result = await execute(command="echo changed > marker.txt")
+    finally:
+        await coding.close()
+
+    assert result["ok"] and result["data"]["exit_code"] == 0
+    assert (tmp_path / "marker.txt").stat().st_size > 0
+    assert result["data"].keys().isdisjoint({
+        "file_audit_enabled", "file_audit_mode", "shell_file_changes", "shell_write_detected",
+    })
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(("timeout", "output_limit"), [(299, 24_000), (300, 12_000)])
 async def test_shell_output_limit_tracks_requested_timeout(
     tmp_path: Path, timeout: int, output_limit: int,

@@ -5,6 +5,10 @@ from __future__ import annotations
 
 import typing
 
+from agent.adapters.protocol.native_queries import (
+    query_pages,
+    read_goal,
+)
 from agent.protocol.items import select_reply
 
 if typing.TYPE_CHECKING:
@@ -36,23 +40,17 @@ async def recent_turns(
     """从最新轮次向前翻页，调用方找到目标后即可停止。"""
     from agent_runtime.generated.v2_all import ThreadTurnsListResponse
 
-    cursor = None
-    cursors: set[str] = set()
-    while True:
-        page = await client.request("thread/turns/list", {
+    async for page in query_pages(
+        lambda cursor: client.request("thread/turns/list", {
             "threadId": tid, "limit": limit, "cursor": cursor,
             "sortDirection": "desc", "itemsView": "full" if full else "notLoaded",
-        }, response_model=ThreadTurnsListResponse)
+        }, response_model=ThreadTurnsListResponse),
+        repeated=ValueError("内核返回重复历史游标"),
+    ):
         if len({turn.id for turn in page.data}) != len(page.data):
             raise ValueError("内核返回重复轮次")
         for turn in page.data:
             yield turn
-        cursor = page.next_cursor
-        if not cursor:
-            return
-        if cursor in cursors:
-            raise ValueError("内核返回重复历史游标")
-        cursors.add(cursor)
 
 
 async def load_turn_items(client: AsyncAgentRuntimeClient, tid: str, turn: Turn) -> Turn:
@@ -60,42 +58,32 @@ async def load_turn_items(client: AsyncAgentRuntimeClient, tid: str, turn: Turn)
     from agent_runtime.generated.v2_all import ThreadItemsListResponse
 
     items = []
-    cursors: set[str] = set()
-    cursor = None
-    while True:
-        page = await client.request("thread/items/list", {
+    async for page in query_pages(
+        lambda cursor: client.request("thread/items/list", {
             "threadId": tid, "turnId": turn.id, "cursor": cursor,
             "sortDirection": "asc", "limit": 64,
-        }, response_model=ThreadItemsListResponse)
+        }, response_model=ThreadItemsListResponse),
+        repeated=ValueError("内核返回重复条目游标"),
+    ):
         for entry in page.data:
             if entry.turn_id != turn.id:
                 raise ValueError("内核返回了不同轮次的条目")
             items.append(entry.item)
-        cursor = page.next_cursor
-        if not cursor:
-            return turn.model_copy(update={"items": items})
-        if cursor in cursors:
-            raise ValueError("内核返回重复条目游标")
-        cursors.add(cursor)
+    return turn.model_copy(update={"items": items})
 
 
 async def recorded_turn(
     client: AsyncAgentRuntimeClient, receipts: ReceiptStore, tid: str, key: str,
 ) -> Turn | None:
     """按回执定位单轮，持续目标还需核对目标终态，禁止把中间轮次当成成功。"""
-    from agent_runtime.generated.v2_all import (
-        ThreadGoalGetResponse,
-        TurnStatus,
-    )
+    from agent_runtime.generated.v2_all import TurnStatus
 
     receipt = receipts.turn(tid, key)
     if receipt is None or not receipt.turn_id:
         return None
     state = receipt.state
     if state == "active":
-        goal = (await client.request(
-            "thread/goal/get", {"threadId": tid}, response_model=ThreadGoalGetResponse,
-        )).goal
+        goal = await read_goal(client, tid)
         if goal is not None and (goal.thread_id != tid or goal.status.value == "active"):
             return None
         state = goal.status.value if goal else "cleared"

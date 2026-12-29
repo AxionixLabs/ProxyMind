@@ -20,7 +20,6 @@ from agent.ports.process_tools import (
     ProcessSessionSnapshot,
 )
 from infrastructure.platform.process_sessions import ProcessSessionManager
-from infrastructure.workspace.commands.audit import WorkspaceFileAudit
 from infrastructure.workspace.commands.process import ProcessCommandExecutor
 from infrastructure.workspace.commands.shell import ShellCommandExecutor
 from infrastructure.workspace.commands.user_shell import UserShellExecution
@@ -49,19 +48,8 @@ class WorkspaceCoding(WorkspaceContext):
             relative_path=self.relative_path,
         )
 
-        self._file_audit = WorkspaceFileAudit(self)
-
-        self._shell_command = ShellCommandExecutor(
-            self,
-            file_audit=self._file_audit,
-            sessions=self._process_sessions,
-        )
-
-        self._exec_command = ProcessCommandExecutor(
-            self,
-            file_audit=self._file_audit,
-            sessions=self._process_sessions,
-        )
+        self._shell_command = ShellCommandExecutor(self, sessions=self._process_sessions)
+        self._exec_command = ProcessCommandExecutor(self, sessions=self._process_sessions)
 
     async def shell_command(
         self,

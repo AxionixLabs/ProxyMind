@@ -17,6 +17,10 @@ from pydantic import (
 )
 
 from agent.adapters.protocol.native_history import recorded_turn
+from agent.adapters.protocol.native_queries import (
+    query_pages,
+    read_goal,
+)
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
@@ -96,7 +100,6 @@ class NativeTasks:
         """目标的启动必须经过根轮次和审批回调，菜单只能读、暂停和清除。"""
         from agent_runtime.generated.v2_all import (
             ThreadGoalClearResponse,
-            ThreadGoalGetResponse,
             ThreadGoalSetResponse,
         )
 
@@ -111,9 +114,7 @@ class NativeTasks:
                     "threadId": tid, "origin": "user", "status": "paused",
                 }, response_model=ThreadGoalSetResponse)).goal
             else:
-                goal = (await client.request(
-                    "thread/goal/get", {"threadId": tid}, response_model=ThreadGoalGetResponse,
-                )).goal
+                goal = await read_goal(client, tid)
             if goal is None:
                 return None
             if goal.thread_id != tid:
@@ -134,22 +135,17 @@ class NativeTasks:
             next_cursor: str | None = Field(alias="nextCursor")
 
         async with self._thread(cid, sid) as (client, tid):
-            cursor = None
-            seen: set[str] = set()
             rows = []
-            while True:
-                page = await client.request("thread/queue/list", {
+            async for page in query_pages(
+                lambda cursor: client.request("thread/queue/list", {
                     "threadId": tid, "cursor": cursor, "limit": 32,
-                }, response_model=QueuePage)
+                }, response_model=QueuePage),
+                repeated=ValueError("内核返回重复队列游标"),
+            ):
                 for entry in page.data:
                     text = " ".join(item.root.text for item in entry.input if isinstance(item.root, TextUserInput))
                     rows.append(text[:200] or "[attachment]")
-                cursor = page.next_cursor
-                if not cursor:
-                    return tuple(rows)
-                if cursor in seen:
-                    raise ValueError("内核返回重复队列游标")
-                seen.add(cursor)
+            return tuple(rows)
 
     async def timeline(self, cid: str, sid: str, limit: int) -> tuple[TimelineRecord, ...]:
         """只向前端投影最近的时间线位置、轮次和事件类型。"""
@@ -183,7 +179,6 @@ async def run_goal(
     from agent_runtime import AgentRuntimeError
     from agent_runtime.generated.v2_all import (
         ThreadGoalClearedNotification,
-        ThreadGoalGetResponse,
         ThreadGoalSetResponse,
         ThreadGoalUpdatedNotification,
         TurnStartedNotification,
@@ -200,8 +195,7 @@ async def run_goal(
         "tokenBudget": goal.budget, "status": "active",
     }
     if client.receipts.turn(tid, ctx.turn_id) is None:
-        old = await client.request("thread/goal/get", {"threadId": tid}, response_model=ThreadGoalGetResponse)
-        if old.goal is not None:
+        if await read_goal(client, tid) is not None:
             return RunResult(status="failed", error="已有目标，请先用 /goal 查看或 /goal clear 清除")
     route = client.register_goal_operation(tid)
     current = ""

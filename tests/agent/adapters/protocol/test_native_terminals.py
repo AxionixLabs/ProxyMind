@@ -47,6 +47,17 @@ async def test_paged_terminal_listing_checks_cursor_and_original_connection(term
 
 
 @pytest.mark.anyio
+async def test_repeated_terminal_cursor_aborts_before_termination(terminals):
+    adapter, connection, _ = terminals
+    connection.client.request.return_value = SimpleNamespace(data=[], next_cursor="loop")
+    with pytest.raises(RuntimeError, match="terminal cursor"):
+        await adapter.stop_all()
+    assert [call.args[0] for call in connection.client.request.await_args_list] == [
+        "thread/backgroundTerminals/list", "thread/backgroundTerminals/list",
+    ]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("change", ["session", "connection", "thread", "process", "malformed", "duplicate"])
 async def test_stale_or_ambiguous_terminal_never_receives_termination(terminals, change):
     adapter, connection, row = terminals

@@ -2,9 +2,7 @@
 # Notes: ==== Runtime ====
 
 import typing
-from dataclasses import (
-    dataclass
-)
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
@@ -28,19 +26,9 @@ class PatternToken:
         return cls(value=_normalise_token(value))
 
     @classmethod
-    def Single(cls, value: str) -> "PatternToken":
-        """使用枚举变体名称创建单值令牌。"""
-        return cls.single(value)
-
-    @classmethod
     def alts(cls, values: typing.Iterable[str]) -> "PatternToken":
         """创建候选值模式令牌。"""
         return cls(alternatives=tuple(_normalise_token(item) for item in values))
-
-    @classmethod
-    def Alts(cls, values: typing.Iterable[str]) -> "PatternToken":
-        """使用枚举变体名称创建候选令牌。"""
-        return cls.alts(values)
 
     def matches(self, value: str) -> bool:
         """判断一个命令词是否匹配当前令牌。"""

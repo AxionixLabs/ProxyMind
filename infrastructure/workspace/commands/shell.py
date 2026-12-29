@@ -3,7 +3,6 @@
 
 import asyncio
 import os
-import shlex
 import time
 import typing
 
@@ -35,7 +34,6 @@ from infrastructure.platform.sandbox import (
 )
 from infrastructure.platform.sandbox_denials import classify_sandbox_denial
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
-from infrastructure.workspace.commands.audit import WorkspaceFileAudit
 from infrastructure.workspace.commands.sandbox_failures import map_sandbox_failure
 from infrastructure.workspace.context import (
     WorkspaceComponent,
@@ -54,146 +52,10 @@ class ShellCommandExecutor(WorkspaceComponent):
     LONG_TASK_TIMEOUT_SEC = 300
     LONG_TASK_OUTPUT_LIMIT = 12_000
 
-    AUDIT_METADATA_COMMANDS = {
-        "cat",
-        "dir",
-        "echo",
-        "find",
-        "gc",
-        "gci",
-        "get-childitem",
-        "get-content",
-        "git",
-        "grep",
-        "head",
-        "ls",
-        "python",
-        "python3",
-        "py",
-        "select-string",
-        "sls",
-        "tail",
-        "type",
-        "where"
-    }
-
-    AUDIT_METADATA_PYTHON_FLAGS = {
-        "-c",
-        "-m",
-        "--version",
-        "-V"
-    }
-
-    AUDIT_METADATA_VERSION_COMMANDS = {
-        "go": {"version"},
-        "node": {"--version", "-v"},
-        "npm": {"--version", "-v", "version"},
-        "npx": {"--version", "-v"},
-        "java": {"-version", "--version"},
-        "javac": {"-version", "--version"},
-        "mvn": {"-version", "--version", "-v"},
-        "gradle": {"-version", "--version", "-v"}
-    }
-
-    AUDIT_METADATA_GIT_SUBCOMMANDS = {
-        "branch",
-        "diff",
-        "log",
-        "rev-parse",
-        "show",
-        "status"
-    }
-
-    def __init__(
-        self,
-        core: WorkspaceContext,
-        *,
-        file_audit: WorkspaceFileAudit,
-        sessions: ProcessSessionManager
-    ) -> None:
-        """保存工作区、文件审计和进程会话依赖。"""
+    def __init__(self, core: WorkspaceContext, *, sessions: ProcessSessionManager) -> None:
+        """保存工作区与受限命令使用的进程会话管理器。"""
         super().__init__(core)
-        self._file_audit = file_audit
         self._sessions = sessions
-
-    @classmethod
-    def audit_mode_for_command(
-        cls,
-        command: str,
-        *,
-        audit_files: bool
-    ) -> str:
-        """根据命令类型选择审计强度。"""
-        if not audit_files:
-            return "off"
-        text = str(command or "").strip()
-        if not text:
-            return "full"
-
-        if any(marker in text for marker in ("|", ">", "<", ";", "&", "`", "$(", "\n")):
-            return "full"
-
-        parts = cls._split_command(text)
-        if not parts:
-            return "full"
-
-        executable = os.path.basename(parts[0]).lower()
-        lowered = text.lower()
-
-        if executable == "git":
-            subcommand = parts[1].lower() if len(parts) > 1 else ""
-            return "metadata" if subcommand in cls.AUDIT_METADATA_GIT_SUBCOMMANDS else "full"
-
-        if executable in {"python", "python3", "py"}:
-            if cls._python_read_only(text):
-                return "metadata"
-            return "full"
-
-        version_flags = cls.AUDIT_METADATA_VERSION_COMMANDS.get(executable)
-        if version_flags:
-            if cls._version_command_matches(lowered, version_flags):
-                return "metadata"
-            return "full"
-
-        if executable in cls.AUDIT_METADATA_COMMANDS:
-            return "metadata"
-
-        return "full"
-
-    @staticmethod
-    def _split_command(command: str) -> list[str]:
-        """尽量按 shell 词法切分命令头，用于审计分类。"""
-        try:
-            parts = shlex.split(command, posix=True)
-        except ValueError:
-            parts = str(command or "").strip().split()
-        return [str(item) for item in parts if str(item or "").strip()]
-
-    @classmethod
-    def _python_read_only(cls, command: str) -> bool:
-        text = str(command or "").strip()
-        if not text:
-            return False
-        parts = cls._split_command(text)
-        if len(parts) < 2:
-            return False
-        return parts[1] in cls.AUDIT_METADATA_PYTHON_FLAGS or parts[1].lower() in cls.AUDIT_METADATA_PYTHON_FLAGS
-
-    @classmethod
-    def _version_command_matches(cls, text: str, flags: set[str]) -> bool:
-        parts = cls._split_command(text)
-        if not parts:
-            return False
-        normalized_args = {str(item).lower() for item in parts[1:]}
-        if not normalized_args:
-            return False
-        return normalized_args.issubset(flags)
-
-    def _capture_shell_audit(self, mode: str) -> dict[str, typing.Any] | None:
-        """按审计模式采集文件指纹。"""
-        if mode == "off":
-            return None
-        return self._file_audit.capture_file_fingerprints(hash_files=mode == "full")
 
     async def shell_command(
         self,
@@ -209,7 +71,6 @@ class ShellCommandExecutor(WorkspaceComponent):
         sandbox_mode: str,
         sandbox_permissions: SandboxPermission,
         additional_permissions: PermissionProfile | None,
-        audit_files: bool = False,
     ) -> dict[str, typing.Any]:
         """按当前权限执行单条命令并返回受限长度的输出。"""
         cmd = str(command or "")
@@ -305,9 +166,6 @@ class ShellCommandExecutor(WorkspaceComponent):
         exec_cmd = list(runtime.prefix or [])
         exec_cmd.append(cmd)
 
-        audit_mode = self.audit_mode_for_command(cmd, audit_files=audit_files)
-        audit_before = self._capture_shell_audit(audit_mode)
-
         try:
             if sandbox_mode in {"read-only", "workspace-read", "workspace-write"}:
                 capture = await self._run_sandbox_capture(
@@ -381,22 +239,6 @@ class ShellCommandExecutor(WorkspaceComponent):
             )
 
         elapsed_ms = capture.elapsed_ms
-        audit_after = self._capture_shell_audit(audit_mode)
-
-        shell_file_changes = self._file_audit.diff_file_fingerprints(
-            audit_before, audit_after
-        ) if audit_mode != "off" else {
-            "changed": False,
-            "change_count": 0,
-            "created": [],
-            "modified": [],
-            "deleted": [],
-            "created_count": 0,
-            "modified_count": 0,
-            "deleted_count": 0,
-            "truncated": False
-        }
-
         decoded_output = CapturedOutputDecoder(
             encoding=normalized_output_encoding,
             line_limit=self.OUTPUT_LINE_MAX_CHARS,
@@ -445,10 +287,6 @@ class ShellCommandExecutor(WorkspaceComponent):
             "stdout_truncated": stdout_truncated,
             "stderr_truncated": stderr_truncated,
             "truncated": stdout_truncated or stderr_truncated,
-            "file_audit_enabled": audit_mode != "off",
-            "file_audit_mode": audit_mode,
-            "shell_file_changes": shell_file_changes,
-            "shell_write_detected": bool(shell_file_changes.get("changed")),
             "exit_code": exit_code,
             "timed_out": capture.timed_out,
             "elapsed_ms": elapsed_ms,
