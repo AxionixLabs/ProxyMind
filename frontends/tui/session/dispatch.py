@@ -773,7 +773,8 @@ class TuiCommandDispatcher(object):
 
         selected = await choose_model_effort(
             self.runtime,
-            current.get("reasoning_effort"),
+            str(current.get("reasoning_effort") or ""),
+            route=str(current.get("route") or ""),
         )
 
         if selected is None:

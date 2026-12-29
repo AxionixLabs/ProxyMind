@@ -161,14 +161,20 @@ async def persist_primary_pref(
 
 async def choose_model_effort(
     runtime: "MenuSelectionPort",
-    current_effort: typing.Any
+    current_effort: str,
+    *,
+    route: str,
 ) -> str | None:
-    """在主 TUI 中选择模型推理强度。"""
+    """选择推理偏好，并区分本地设置与模型请求实际发送的参数。"""
     current = normalize_reasoning_effort(current_effort)
     return await runtime.select_menu(MenuRequest(
         title="Update Reasoning Effort",
         view_id="model:effort",
-        status="Choose the reasoning effort used by the primary model.",
+        status=(
+            "The current Chat Completions adapter omits this setting from requests."
+            if route == "chat_completions"
+            else "Choose the reasoning effort used by the primary model."
+        ),
         help_text="",
         footer_hint=STANDARD_MENU_FOOTER_HINT,
         description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
@@ -288,7 +294,7 @@ def reasoning_effort_changed_status_block(effort: typing.Any) -> FragmentBlock:
     normalized = normalize_reasoning_effort(effort)
     return fragment_block(
         TextSpan("• ", BODY_STYLE),
-        TextSpan("Reasoning effort changed to ", BRIGHT_STYLE),
+        TextSpan("Reasoning effort preference set to ", BRIGHT_STYLE),
         TextSpan(normalized, BRIGHT_STYLE),
     )
 
