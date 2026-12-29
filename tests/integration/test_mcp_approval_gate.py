@@ -27,7 +27,7 @@ def test_external_mcp_cannot_be_registered_as_dynamic_tools():
 async def test_native_mcp_approval_is_explicit_and_bound_to_current_thread(decision, expected):
     ask = AsyncMock(return_value=SimpleNamespace(decision=decision))
     context = SimpleNamespace(
-        turn_id="local", permissions=SimpleNamespace(approval_policy="on-request"),
+        sid="session", turn_id="local", permissions=SimpleNamespace(approval_policy="on-request"),
         approval_coordinator=SimpleNamespace(request_outcome=ask),
     )
     host = HostCallbacks(context, {}, {}, None)
@@ -45,6 +45,9 @@ async def test_native_mcp_approval_is_explicit_and_bound_to_current_thread(decis
     response = await host.answer(method, request)
     assert response["action"] == expected and response["_meta"] is None
     assert ask.await_args.args[0]["arguments"] == {"query": "abc"}
+    assert ask.await_args.args[0]["sid"] == "session"
+    assert ask.await_args.args[0]["kernel_approval"] is True
+    first = ask.await_args.args[0]["request_id"]
     assert ask.await_args.args[0]["server"] == "docs"
     assert ask.await_args.args[0]["available_decisions"] == ["accept", "cancel"]
 
@@ -54,3 +57,4 @@ async def test_native_mcp_approval_is_explicit_and_bound_to_current_thread(decis
 
     ask.side_effect = late_response
     assert (await host.answer(method, request))["action"] == "decline"
+    assert ask.await_args.args[0]["request_id"] != first

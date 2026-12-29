@@ -225,10 +225,11 @@ class ApplicationHost:
             snapshot_error_handler=_observe_approval_snapshot_failure,
         )
         self.elicitation = legacy_approval_coordinator if legacy_approval_coordinator.elicitation_supported else None
+        grants = InMemorySessionGrantStore()
         self.approval_coordinator = DomainApprovalCoordinator(
             legacy_approval_coordinator,
             fact_store=SQLiteApprovalFactStore(approval_fact_db_path()),
-            grant_store=InMemorySessionGrantStore(),
+            grant_store=grants,
         )
 
         network_policy = StaticNetworkPolicy()
@@ -328,6 +329,15 @@ class ApplicationHost:
             history, lambda: self.history_workspace,
             transcripts.writer, transcripts.path_for_session,
         )
+
+        async def close_session(cid: str, sid: str) -> None:
+            """结束内核会话时一并撤销该会话的宿主执行与联网授权。"""
+            try:
+                await self.local_sessions.close_session(cid, sid)
+            finally:
+                network_policy.clear_session(sid)
+                await grants.clear(sid)
+
         self.conversation = RootConversationSession(
             history,
             workspace=lambda: self.history_workspace,
@@ -341,7 +351,7 @@ class ApplicationHost:
             transcript_path_for=transcripts.path_for_session,
             javascript_session_cleanup=self.javascript_lifecycle.close_session,
             desktop_session_cleanup=self.desktop_lifecycle.close_session,
-            event_session_close=self.local_sessions.close_session,
+            event_session_close=close_session,
             await_cleanup=self.lifecycle.await_cleanup,
             session_deletion_store=deletion_store,
             thread_deletion=self.local_sessions,
