@@ -117,7 +117,7 @@ class CanonicalItem:
             raise ValueError("canonical item event sequence cannot move backwards")
         if self.phase is not None and (
             self.item_kind != "text"
-            or self.phase not in {"commentary", "final_answer"}
+            or self.phase not in {"commentary", "partial_answer", "final_answer"}
         ):
             raise ValueError("canonical assistant text phase is invalid")
         if not isinstance(self.payload, Mapping):

@@ -203,7 +203,7 @@ class _AssistantActivityEvent(_ScopedActivityEvent):
             raise ValueError("assistant activity identity does not match turn")
         if not isinstance(self.item_id, str) or not self.item_id.strip():
             raise ValueError("assistant activity item_id is required")
-        if self.phase not in {None, "commentary", "final_answer"}:
+        if self.phase not in {None, "commentary", "partial_answer", "final_answer"}:
             raise ValueError("assistant activity phase is invalid")
         object.__setattr__(self, "item_id", self.item_id.strip())
 

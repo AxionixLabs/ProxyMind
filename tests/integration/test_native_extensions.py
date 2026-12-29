@@ -72,7 +72,7 @@ async def test_menu_controls_only_next_turn_and_rejects_stale_workspace(tmp_path
     assert not servers["docs"]["enabled"]
     await menu.control(McpControlRequest(first.runtime_id, first.workspace, "restart", request.target))
     assert menu.snapshot.services[0].state == "stopped"
-    assert menu.restart_revision is None
+    assert menu.connection_revision == first.runtime_id
     await menu.control(request)
     servers["docs"]["command"] = "different"
     assert not menu.selections(servers)
@@ -105,12 +105,33 @@ async def test_mcp_startup_status_is_scoped_and_restart_expires_on_workspace_swi
         assert service.connection_error is None
     request = McpControlRequest(first.runtime_id, first.workspace, "restart", McpSingleService("docs"))
     await menu.control(request)
-    assert menu.restart_revision and menu.snapshot.services[0].state == "pending"
+    assert menu.connection_revision != first.runtime_id and menu.snapshot.services[0].state == "pending"
+    previous = menu.connection_revision
     config.workspace = tmp_path / "new"
     menu.reset()
-    assert menu.restart_revision is None and not menu.selections(servers)
+    assert menu.connection_revision not in {previous, first.runtime_id} and not menu.selections(servers)
     with pytest.raises(RuntimeError, match="workspace"):
         await menu.control(request)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("change", ["reset", "restart"])
+async def test_pending_mcp_snapshot_cannot_overwrite_newer_connection(tmp_path, change):
+    pytest.importorskip("agent_runtime")
+    servers = {"docs": {"command": "runner"}}
+    menu = McpRuntimeOwner(SimpleNamespace(workspace=tmp_path, load=lambda: {"mcp_servers": servers}))
+    first = menu.snapshot
+
+    async def delayed(*args, **kwargs):
+        if change == "reset":
+            menu.reset()
+        else:
+            await menu.control(McpControlRequest(first.runtime_id, first.workspace, "restart", McpSingleService("docs")))
+        menu.observe_startup("docs", "starting")
+        return SimpleNamespace(data=[], next_cursor=None)
+
+    await project_servers(Mock(request=AsyncMock(side_effect=delayed)), "thread", menu)
+    assert menu.snapshot.services[0].state == "starting"
 
 
 def test_disabled_mcp_does_not_validate_unused_oauth_parameters():
@@ -190,7 +211,7 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
             SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
             {}, {}, AsyncMock(), set(), host=host,
         )
-        execution = SimpleNamespace(context=context, message=key, system_message="", additional_context=(), input_payload={})
+        execution = SimpleNamespace(context=context, message=key, system_message="", additional_context=(), input_payload={}, goal=None)
         result = await kernel._execute(execution, host, sink)
         assert result.ok, result.error
         return sessions.connections["client", "session"]

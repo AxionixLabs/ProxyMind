@@ -6,6 +6,7 @@ import time
 import typing
 from dataclasses import (
     dataclass,
+    field,
     replace,
 )
 
@@ -75,7 +76,8 @@ class AssistantActivity:
 
     identity: ResponseIdentity
     item_id: str
-    phase: AssistantTextPhase | None
+    # 部分模型在条目完成时才提供阶段，展示身份仍由响应和条目标识确定。
+    phase: AssistantTextPhase | None = field(compare=False)
 
 
 @dataclass(frozen=True, slots=True)

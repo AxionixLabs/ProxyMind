@@ -111,6 +111,7 @@ from protocol.schema.stream_events import (
 
 if typing.TYPE_CHECKING:
     from agent_runtime import AsyncAgentRuntimeClient
+    from agent_runtime.models import NotificationPayload
     from agent_runtime.generated.v2_all import (
         HookRunSummary,
         ThreadItem,
@@ -350,7 +351,7 @@ class NativeOutput:
     async def buffer(self, item_id: str) -> None:
         """正文上屏前先向当前终端表面登记消息身份。"""
         if item_id not in self.buffered:
-            await self.activity.assistant_buffered(self.identity, item_id)
+            await self.activity.assistant_buffered(self.identity, item_id, phase=self.phases.get(item_id))
             self.buffered.add(item_id)
 
     async def finish_item(self, item_id: str, text: str) -> None:
@@ -363,7 +364,7 @@ class NativeOutput:
         await self.output.content.emit(AssistantSegmentCompleted(
             self.identity, final_text=text, item_id=item_id, phase=phase,
         ))
-        await self.activity.assistant_settled(self.identity, item_id)
+        await self.activity.assistant_settled(self.identity, item_id, phase=phase)
         payload: Payload = {"content": text, "item_id": item_id}
         if phase is not None:
             payload["phase"] = phase
@@ -426,6 +427,14 @@ class NativeOutput:
 
     async def stream(self, client: AsyncAgentRuntimeClient, turn_id: str) -> RunResult:
         """订阅当前轮次的增量和完成事件。"""
+        while True:
+            event = (await client.next_turn_notification(turn_id)).payload
+            result = await self.consume(event, turn_id)
+            if result is not None:
+                return result
+
+    async def consume(self, event: NotificationPayload, turn_id: str) -> RunResult | None:
+        """统一投影普通轮次和目标内各轮的事件，只有轮次完成才产生结果。"""
         from agent_runtime.generated.v2_all import (
             AgentMessageDeltaNotification,
             AgentMessageThreadItem,
@@ -445,75 +454,74 @@ class NativeOutput:
             TurnPlanUpdatedNotification,
         )
 
-        while True:
-            event = (await client.next_turn_notification(turn_id)).payload
-            if isinstance(event, ErrorNotification):
-                if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
-                    continue
-                if event.will_retry:
-                    await self.project_retry()
-                    continue
-            if self.retry_pending and isinstance(event, (
-                AgentMessageDeltaNotification, ItemStartedNotification, ItemCompletedNotification,
-                PlanDeltaNotification, TurnPlanUpdatedNotification, TurnCompletedNotification, ErrorNotification,
-            )):
-                await self.activity.provider_retry_completed()
-                self.retry_pending = False
-            if isinstance(event, (
-                CommandExecutionOutputDeltaNotification, FileChangeOutputDeltaNotification,
-                McpToolCallProgressNotification, PlanDeltaNotification, TurnDiffUpdatedNotification,
-            )):
-                if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
-                    continue
-                if isinstance(event, McpToolCallProgressNotification):
-                    await self.project_progress(event.item_id, "mcp", event.message)
-                elif isinstance(event, TurnDiffUpdatedNotification):
-                    await self.project_progress(f"diff-{turn_id}", "diff", event.diff)
-                elif isinstance(event, CommandExecutionOutputDeltaNotification):
-                    await self.project_progress(event.item_id, "exec_command", event.delta)
-                elif isinstance(event, FileChangeOutputDeltaNotification):
-                    await self.project_progress(event.item_id, "file_change", event.delta)
-                else:
-                    await self.project_progress(event.item_id, "plan", event.delta)
-            elif isinstance(event, AgentMessageDeltaNotification):
-                await self.buffer(event.item_id)
-                await self.output.content.emit(AssistantTextDelta(
-                    event.delta, self.identity, item_id=event.item_id, phase=self.phases.get(event.item_id),
-                ))
-            elif isinstance(event, (ItemStartedNotification, ItemCompletedNotification)):
-                item = event.item.root
-                if isinstance(item, AgentMessageThreadItem):
-                    if item.phase is not None:
-                        self.phases[item.id] = item.phase.value
-                    if isinstance(event, ItemCompletedNotification):
-                        await self.finish_item(item.id, item.text)
-                    continue
-                completed = isinstance(event, ItemCompletedNotification)
-                if isinstance(item, FileChangeThreadItem) and self.host is not None:
-                    await self.host.file_change(event.thread_id, event.turn_id, item, completed=completed)
-                await self.project_item(event.item, completed=completed)
-            elif isinstance(event, (HookStartedNotification, HookCompletedNotification)):
-                if (
-                    event.turn_id == turn_id and self.source_thread is not None
-                    and event.thread_id == self.source_thread[0]
-                ):
-                    await self.project_hook(event.run, completed=isinstance(event, HookCompletedNotification))
-            elif isinstance(event, TurnPlanUpdatedNotification):
-                await self.project_plan({
-                    "explanation": event.explanation or "",
-                    "plan": [{"step": step.step, "status": step.status.name} for step in event.plan],
-                })
-            elif isinstance(event, ThreadTokenUsageUpdatedNotification):
-                usage = event.token_usage.last
-                self.usage.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, total_tokens=usage.total_tokens)
-                self.window = event.token_usage.model_context_window
-                total = event.token_usage.total
-                self.total = SessionTokenUsageRecord(
-                    total.total_tokens, total.input_tokens, total.cached_input_tokens, None,
-                    total.output_tokens, total.reasoning_output_tokens, 1, 0,
-                )
-            elif isinstance(event, TurnCompletedNotification):
-                return await self.finish(event.turn)
+        if isinstance(event, ErrorNotification):
+            if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
+                return None
+            if event.will_retry:
+                await self.project_retry()
+                return None
+        if self.retry_pending and isinstance(event, (
+            AgentMessageDeltaNotification, ItemStartedNotification, ItemCompletedNotification,
+            PlanDeltaNotification, TurnPlanUpdatedNotification, TurnCompletedNotification, ErrorNotification,
+        )):
+            await self.activity.provider_retry_completed()
+            self.retry_pending = False
+        if isinstance(event, (
+            CommandExecutionOutputDeltaNotification, FileChangeOutputDeltaNotification,
+            McpToolCallProgressNotification, PlanDeltaNotification, TurnDiffUpdatedNotification,
+        )):
+            if event.turn_id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
+                return None
+            if isinstance(event, McpToolCallProgressNotification):
+                await self.project_progress(event.item_id, "mcp", event.message)
+            elif isinstance(event, TurnDiffUpdatedNotification):
+                await self.project_progress(f"diff-{turn_id}", "diff", event.diff)
+            elif isinstance(event, CommandExecutionOutputDeltaNotification):
+                await self.project_progress(event.item_id, "exec_command", event.delta)
+            elif isinstance(event, FileChangeOutputDeltaNotification):
+                await self.project_progress(event.item_id, "file_change", event.delta)
+            else:
+                await self.project_progress(event.item_id, "plan", event.delta)
+        elif isinstance(event, AgentMessageDeltaNotification):
+            await self.buffer(event.item_id)
+            await self.output.content.emit(AssistantTextDelta(
+                event.delta, self.identity, item_id=event.item_id, phase=self.phases.get(event.item_id),
+            ))
+        elif isinstance(event, (ItemStartedNotification, ItemCompletedNotification)):
+            item = event.item.root
+            if isinstance(item, AgentMessageThreadItem):
+                if item.phase is not None:
+                    self.phases[item.id] = item.phase.value
+                if isinstance(event, ItemCompletedNotification):
+                    await self.finish_item(item.id, item.text)
+                return None
+            completed = isinstance(event, ItemCompletedNotification)
+            if isinstance(item, FileChangeThreadItem) and self.host is not None:
+                await self.host.file_change(event.thread_id, event.turn_id, item, completed=completed)
+            await self.project_item(event.item, completed=completed)
+        elif isinstance(event, (HookStartedNotification, HookCompletedNotification)):
+            if (
+                event.turn_id == turn_id and self.source_thread is not None
+                and event.thread_id == self.source_thread[0]
+            ):
+                await self.project_hook(event.run, completed=isinstance(event, HookCompletedNotification))
+        elif isinstance(event, TurnPlanUpdatedNotification):
+            await self.project_plan({
+                "explanation": event.explanation or "",
+                "plan": [{"step": step.step, "status": step.status.name} for step in event.plan],
+            })
+        elif isinstance(event, ThreadTokenUsageUpdatedNotification):
+            usage = event.token_usage.last
+            self.usage.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, total_tokens=usage.total_tokens)
+            self.window = event.token_usage.model_context_window
+            total = event.token_usage.total
+            self.total = SessionTokenUsageRecord(
+                total.total_tokens, total.input_tokens, total.cached_input_tokens, None,
+                total.output_tokens, total.reasoning_output_tokens, 1, 0,
+            )
+        elif isinstance(event, TurnCompletedNotification):
+            return await self.finish(event.turn)
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -643,7 +651,10 @@ class NativeKernel:
                         return RunResult(status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}")
                     raise
                 menu = self.runtime.mcp_menu() if self.runtime.mcp_menu else None
-                if menu is not None and "mcp_servers" in extensions:
+                if (
+                    menu is not None and "mcp_servers" in extensions
+                    and connection.settings["mcpRevision"] == self.runtime.mcp_revision()
+                ):
                     await project_servers(client, tid, menu)
                 connection.reusable = result.status == "completed"
                 return result

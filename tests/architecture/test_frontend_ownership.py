@@ -1333,7 +1333,6 @@ def test_presentation_output_has_no_legacy_package_or_imports() -> None:
         "OutputSurfaceContext",
         "PassiveOutputActivity",
         "PresentationSuperseded",
-        "RecoveryChanged",
         "RetryChanged",
         "SurfaceClosed",
         "SurfaceTurnStarted",

@@ -1313,8 +1313,9 @@ async def test_tui_approval_pauses_and_resumes_same_wait_timer() -> None:
 
 
 @pytest.mark.anyio
-async def test_tui_restores_status_after_commentary_but_not_final_answer() -> None:
-    """验证真实 TUI 只在 commentary 流已收束后恢复状态组件。"""
+@pytest.mark.parametrize(("start", "end"), [("commentary", "commentary"), (None, "partial_answer")])
+async def test_tui_restores_status_after_progress_but_not_final_answer(start, end) -> None:
+    """验证中途消息阶段在完成时才确定也能恢复等待状态。"""
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
     context = _context(surface_id="surface_assistant_phase")
@@ -1332,26 +1333,26 @@ async def test_tui_restores_status_after_commentary_but_not_final_answer() -> No
     await activity.assistant_buffered(
         identity,
         "item_commentary",
-        phase="commentary",
+        phase=start,
     )
     await session.content.emit(AssistantTextDelta(
         "I will inspect it.\n",
         identity,
         item_id="item_commentary",
-        phase="commentary",
+        phase=start,
     ))
     assert runtime.activity.lease("wait") is None
 
     await session.content.emit(AssistantSegmentCompleted(
         identity,
         item_id="item_commentary",
-        phase="commentary",
+        phase=end,
     ))
     assert runtime.activity.lease("wait") is None
     await activity.assistant_settled(
         identity,
         "item_commentary",
-        phase="commentary",
+        phase=end,
     )
     assert "Thinking" in _activity_text(runtime)
     commentary_lease = runtime.activity.lease("wait")

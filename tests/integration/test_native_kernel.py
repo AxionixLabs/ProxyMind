@@ -108,6 +108,8 @@ async def test_final_reply_preserves_display_phases_without_joining_progress(pha
     assert (await sink.finish(turn)).assistant_text == expected
     assert final_reply_item(turn) == ((expected, expected) if expected else None)
     assert tuple(call.kwargs["payload"].get("phase") for call in transcript.append.call_args_list) == phases
+    for callback in (sink.activity.assistant_buffered, sink.activity.assistant_settled):
+        assert tuple(call.kwargs["phase"] for call in callback.await_args_list) == phases
 
 
 @pytest.mark.anyio
@@ -304,7 +306,11 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     assert result == {"success": True, "contentItems": [{"type": "inputText", "text": "ok\nhook"}]}
     runner.execute.assert_awaited_once()
     assert runner.execute.await_args.args[0].meta == {"service": True}
-    assert await host.answer("item/commandExecution/requestApproval", {"itemId": "i", "command": "ls"}) == {"decision": "decline"}
+    method = "item/commandExecution/requestApproval"
+    assert await host.answer(method, {
+        "itemId": "i", "command": "ls", "availableDecisions": ["accept", "decline"],
+    }) == {"decision": "decline"}
+    assert await host.answer(method, {"itemId": "j", "command": "ls"}) == {"decision": "cancel"}
     assert await host.answer("item/tool/requestUserInput", {
         "itemId": "ask", "questions": [{"id": "q", "question": "Continue?"}],
     }) == {"answers": {"q": {"answers": ["yes"]}}}
