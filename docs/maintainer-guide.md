@@ -100,8 +100,9 @@ npm 只同步客户端目录。可选运行库使用 `artifacts/runtimes/<组件
 macOS ARM64 上自动测试、构建并校验四个归档。普通构建不读取发布凭据，不上传运行包。
 
 工具服务构建不下载、缓存或分发 ADB、FFmpeg、FFprobe 和 k6。构建和 `--upload-only`
-都会拒绝夹带这些程序或旧依赖目录的归档。Android 设备工具按需使用系统安装的 ADB，
-详见[本地工具服务构建](../sidecars/helix/compile.md)。
+都会拒绝夹带这些程序或旧依赖目录的归档。使用 Android 设备工具前，请安装 Android SDK
+Platform-Tools，并在启动客户端的终端运行 `adb version` 确认可用。
+平台构建脚本和产物路径见源码仓库中的 `sidecars/helix/compile.md`。
 
 双端自托管定向验收可在 **Run workflow** 单独勾选 `self_hosted`，不使用发布凭据。正式发布时，在 **Run workflow** 选择 `main` 并勾选默认关闭的 `publish`。
 两个原生任务分别向 R2 暂存不可变归档、读回核对，只通过任务输出传递摘要和修订信息。
