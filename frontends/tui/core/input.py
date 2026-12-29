@@ -1239,22 +1239,26 @@ class TuiInputModel(object):
             )
         )
 
+        empty_parameter = ordinary_input & Condition(
+            lambda: not self.shell_mode and get_app().current_buffer.text in self.PARAMETERIZED_COMMANDS
+        )
+
         @bind_key_action(
             bindings,
             self.keymap.editor.cancel_completion,
             eager=True,
-            binding_filter=completion_menu_open,
+            binding_filter=completion_menu_open | empty_parameter,
         )
         def _(event) -> None:
             buffer = event.app.current_buffer
-            if self._skill_search_placeholder and buffer.text == "@":
+            if empty_parameter() or (self._skill_search_placeholder and buffer.text == "@"):
                 buffer.cancel_completion()
                 buffer.document = Document("")
             else:
                 self.dismiss_completion_menu(buffer)
             event.app.invalidate()
 
-        turn_interrupt = ordinary_input & Condition(
+        turn_interrupt = ordinary_input & ~empty_parameter & Condition(
             lambda: bool(
                 self.can_interrupt_turn()
                 and get_app().current_buffer.complete_state is None

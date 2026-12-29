@@ -511,6 +511,24 @@ async def test_enter_opens_parameter_input_for_complete_command() -> None:
 
 
 @pytest.mark.anyio
+async def test_escape_cancels_empty_parameter_before_next_command() -> None:
+    with create_pipe_input() as pipe_input:
+        runtime = TuiRuntime(input_obj=pipe_input, output_obj=DummyOutput())
+        await runtime.open()
+        try:
+            pipe_input.send_text("/model\r")
+            await wait_for_input_text(runtime, "/model ")
+            pipe_input.send_text("\x1b")
+            await wait_for_input_text(runtime, "")
+            pipe_input.send_text("/mcp\r")
+            submission = await wait_for_submission(runtime)
+            assert submission.value == "/mcp"
+            assert runtime.submissions.message_queue.empty()
+        finally:
+            await runtime.close()
+
+
+@pytest.mark.anyio
 async def test_unknown_slash_command_renders_non_selectable_empty_state() -> None:
     with create_pipe_input() as pipe_input:
         runtime = TuiRuntime(input_obj=pipe_input, output_obj=DummyOutput())
