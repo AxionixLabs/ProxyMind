@@ -33,6 +33,7 @@ from agent.ports import (
     TranscriptFactory,
 )
 from agent.protocol import AssistantReplySnapshot
+from agent.protocol.items import select_reply
 from agent.protocol.context_usage import ContextUsageRecord
 from agent.ports.conversation import ContextUsageFeed
 from agent.ports.session_deletion import (
@@ -77,12 +78,16 @@ def _last_copyable_assistant_reply(
     entries: Iterable[TranscriptEntry],
 ) -> AssistantReplySnapshot | None:
     """从归并后的记录恢复最近一条可复制 assistant 原文。"""
-    for entry in reversed(TranscriptReplay(entries).build()):
+    replies: dict[str, list[tuple[str, str | None]]] = {}
+    for entry in TranscriptReplay(entries).build():
         if entry.event != "message.created" or entry.actor != "assistant":
             continue
-        if entry.payload.get("phase") == "commentary":
-            continue
         content = entry.payload.get("content")
+        phase = entry.payload.get("phase")
+        if isinstance(content, str) and (phase is None or isinstance(phase, str)):
+            replies.setdefault(entry.turn_id, []).append((content, phase))
+    for messages in reversed(replies.values()):
+        content = select_reply(messages)
         if isinstance(content, str) and content.strip():
             return AssistantReplySnapshot.from_source(content)
     return None

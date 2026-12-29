@@ -13,7 +13,10 @@ from agent.ports import (
 )
 from agent.ports import TurnSessionContextPort
 from agent.protocol import ReviewIntent
-from agent.protocol.json_value import ThawedJsonValue
+from agent.protocol.json_value import (
+    JsonValue,
+    ThawedJsonValue,
+)
 from protocol.schema.identifiers import short_uid
 from protocol.schema.review import (
     ReviewBaseBranchTarget,
@@ -37,10 +40,12 @@ def review_target(request: ReviewIntent) -> dict[str, ThawedJsonValue]:
     return {"type": "uncommittedChanges"}
 
 
-def turn_inputs(execution: TurnExecution) -> list[dict[str, ThawedJsonValue]]:
+def turn_inputs(
+    message: str, attachments: typing.Iterable[typing.Mapping[str, JsonValue]],
+) -> list[dict[str, ThawedJsonValue]]:
     """将冻结的用户内容、图片和文本文件转换为内核输入。"""
-    items: list[dict[str, ThawedJsonValue]] = [{"type": "text", "text": execution.message}]
-    for file in execution.input_payload.get("attachments", ()):
+    items: list[dict[str, ThawedJsonValue]] = [{"type": "text", "text": message}] if message else []
+    for file in attachments:
         data = file.get("data_url")
         if not isinstance(data, str) or ";base64," not in data:
             raise ValueError("无效的附件")

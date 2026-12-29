@@ -741,7 +741,7 @@ def _reduce_active_surface(
         return replace(
             updated,
             status_requested=(
-                event.phase == "commentary"
+                event.phase in ("commentary", "partial_answer")
                 or _status_sources_active(updated)
             ),
         )
@@ -758,7 +758,7 @@ def _reduce_active_surface(
         return replace(
             state,
             status_requested=(
-                event.phase == "commentary" or _status_sources_active(state)
+                event.phase in ("commentary", "partial_answer") or _status_sources_active(state)
             ),
             content="settled",
             settled_items=(*state.settled_items, item),

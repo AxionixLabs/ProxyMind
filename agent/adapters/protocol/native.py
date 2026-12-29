@@ -30,6 +30,7 @@ from agent.adapters.protocol.native_extensions import (
     verify_hooks,
     with_mcp_environment,
 )
+from agent.adapters.protocol.native_history import recent_turns
 from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     ThreadBinding,
@@ -94,6 +95,10 @@ from agent.protocol.context_usage import (
 )
 from agent.protocol.commands import SteerTurnInput
 from agent.protocol import ReviewIntent
+from agent.protocol.items import (
+    AssistantTextPhase,
+    select_reply,
+)
 from agent.protocol.json_value import (
     ThawedJsonValue,
     freeze_json,
@@ -148,6 +153,7 @@ class NativeOutput:
     source_thread: tuple[str, AsyncAgentRuntimeClient] | None = None
     hook_runs: dict[str, bool] = field(default_factory=dict)
 
+    phases: dict[str, AssistantTextPhase] = field(default_factory=dict)
     progress: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict)
 
     async def project_progress(self, item_id: str, name: str, delta: str) -> None:
@@ -361,9 +367,15 @@ class NativeOutput:
             return
         await self.buffer(item_id)
         self.segments[item_id] = text
-        await self.output.content.emit(AssistantSegmentCompleted(self.identity, final_text=text, item_id=item_id))
+        phase = self.phases.get(item_id)
+        await self.output.content.emit(AssistantSegmentCompleted(
+            self.identity, final_text=text, item_id=item_id, phase=phase,
+        ))
         await self.activity.assistant_settled(self.identity, item_id)
-        self.transcript.append("message.created", actor="assistant", payload={"content": text, "item_id": item_id})
+        payload: Payload = {"content": text, "item_id": item_id}
+        if phase is not None:
+            payload["phase"] = phase
+        self.transcript.append("message.created", actor="assistant", payload=payload)
 
     async def finish(self, turn: Turn | None) -> RunResult:
         """只采纳已确认的终态，未知结果留待对账。"""
@@ -383,6 +395,8 @@ class NativeOutput:
             return RunResult(status="reconciliation_required", error="内核尚未确认执行结果，已阻止重复提交")
         for item in turn.items:
             if isinstance(item.root, AgentMessageThreadItem):
+                if item.root.phase is not None:
+                    self.phases[item.root.id] = item.root.phase.value
                 await self.finish_item(item.root.id, item.root.text)
             elif isinstance(item.root, (PlanThreadItem, SubAgentActivityThreadItem, ExitedReviewModeThreadItem)):
                 await self.project_item(item, completed=True)
@@ -391,13 +405,15 @@ class NativeOutput:
                 FileChangeThreadItem, McpToolCallThreadItem,
             )) and item.root.status.value != "inProgress":
                 await self.project_item(item, completed=True)
+        text = select_reply((message, self.phases.get(key)) for key, message in self.segments.items())
         if self.review_summary is not None:
             review_id, text = self.review_summary
-            if text not in self.segments.values() and text != "\n".join(self.segments.values()):
+            if text not in self.segments.values():
+                self.phases[review_id] = "final_answer"
                 await self.finish_item(review_id, text)
         return RunResult(
             status="completed" if turn.status.value == "completed" else "interrupted" if turn.status.value == "interrupted" else "failed",
-            assistant_text="\n".join(self.segments.values()), usage=self.usage,
+            assistant_text=text, usage=self.usage,
             error=turn.error.message if turn.error else None, response_id=turn.id,
         )
 
@@ -441,10 +457,14 @@ class NativeOutput:
                     await self.project_progress(event.item_id, "plan", event.delta)
             elif isinstance(event, AgentMessageDeltaNotification):
                 await self.buffer(event.item_id)
-                await self.output.content.emit(AssistantTextDelta(event.delta, self.identity, item_id=event.item_id))
+                await self.output.content.emit(AssistantTextDelta(
+                    event.delta, self.identity, item_id=event.item_id, phase=self.phases.get(event.item_id),
+                ))
             elif isinstance(event, (ItemStartedNotification, ItemCompletedNotification)):
                 item = event.item.root
                 if isinstance(item, AgentMessageThreadItem):
+                    if item.phase is not None:
+                        self.phases[item.id] = item.phase.value
                     if isinstance(event, ItemCompletedNotification):
                         await self.finish_item(item.id, item.text)
                     continue
@@ -563,9 +583,6 @@ class NativeKernel:
                 await activity.turn_terminal(normalize_turn_terminal_status(result.status))
             finally:
                 transcript.close()
-                for store in (ctx.permission_grants, ctx.approval_ledger):
-                    if store is not None:
-                        store.clear_turn(cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id)
                 await output.close(blink=result.status != "interrupted")
         return result
 
@@ -628,7 +645,9 @@ class NativeKernel:
             if self.review_request is not None:
                 submission = await client.review_once(tid, key, review_target(self.review_request))
             else:
-                submission = await client.submit_once(tid, key, turn_inputs(execution))
+                submission = await client.submit_once(
+                    tid, key, turn_inputs(execution.message, execution.input_payload.get("attachments", ())),
+                )
             if not submission.submitted or submission.turn_id is None:
                 sink.submission_result = await sink.finish(await client.reconcile_turn(tid, key))
             else:
@@ -655,13 +674,19 @@ class NativeKernel:
                 return accepted[message_id]
             accepted[message_id] = None
             try:
-                await client.turn_steer(tid, turn_id, value.text)
+                items = turn_inputs(value.text, value.attachments)
+            except ValueError:
+                accepted[message_id] = False
+                return False
+            try:
+                await client.turn_steer(tid, turn_id, items)
             except (AgentRuntimeError, OSError):
                 return None
             accepted[message_id] = True
-            sink.transcript.append("message.created", actor="user", payload={
-                "content": value.text, "client_message_id": message_id,
-            })
+            payload: Payload = {"content": value.text, "client_message_id": message_id}
+            if value.attachments:
+                payload["attachments"] = [thaw_object(file, field_name="attachment") for file in value.attachments]
+            sink.transcript.append("message.created", actor="user", payload=payload)
             if sink.input_event is not None:
                 sink.input_event(TurnInputAcceptedEvent(
                     type="turn.input.accepted", turn_id=key, client_message_id=message_id,
@@ -694,6 +719,7 @@ class NativeKernel:
                 del self.sessions.controls[scope]
                 if self.sessions.active_threads.get(scope[1]) is active:
                     del self.sessions.active_threads[scope[1]]
+            client.unregister_turn_notifications(turn_id)
 
 
 @dataclass(frozen=True, slots=True)

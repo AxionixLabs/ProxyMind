@@ -86,6 +86,30 @@ def test_review_targets_follow_kernel_contract(target, wire):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("phases", "expected"), [
+    (("commentary", "partial_answer", "final_answer"), "2"),
+    (("commentary", "partial_answer"), ""),
+    ((None, None), "1"),
+    (("final_answer", None), "0"),
+])
+async def test_final_reply_preserves_display_phases_without_joining_progress(phases, expected):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    from agent.adapters.protocol.native_history import final_reply_item
+
+    turn = api.Turn.model_validate({
+        "id": "t", "status": "completed", "items": [
+            {"id": str(i), "type": "agentMessage", "text": str(i), "phase": phase}
+            for i, phase in enumerate(phases)
+        ],
+    })
+    transcript = Mock()
+    sink = NativeOutput(SimpleNamespace(content=AsyncMock()), transcript, Mock(), {}, {}, AsyncMock(), set())
+    assert (await sink.finish(turn)).assistant_text == expected
+    assert final_reply_item(turn) == ((expected, expected) if expected else None)
+    assert tuple(call.kwargs["payload"].get("phase") for call in transcript.append.call_args_list) == phases
+
+
+@pytest.mark.anyio
 async def test_child_control_requires_current_parent_and_live_turn(tmp_path):
     pytest.importorskip("agent_runtime")
     history = Mock()
@@ -130,6 +154,7 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
     ctx = SimpleNamespace(cid="c", sid="s", turn_id="t", session_state=Mock())
     execution = SimpleNamespace(context=ctx, message="start", input_payload={})
     client = AsyncMock()
+    client.unregister_turn_notifications = Mock()
     client.submit_once.return_value = sdk.TurnSubmission("native-turn", True)
     sink = Mock()
     events = []
@@ -162,7 +187,8 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
         client.turn_interrupt.assert_not_awaited()
     client.submit_once.assert_awaited_once()
     assert [call.kwargs["terminal"] for call in ctx.session_state.observe_kernel_turn.call_args_list] == ([False, True] if confirmed else [False])
-    client.turn_steer.assert_awaited_once_with("thread", "native-turn", "more")
+    client.turn_steer.assert_awaited_once_with("thread", "native-turn", [{"type": "text", "text": "more"}])
+    client.unregister_turn_notifications.assert_called_once_with("native-turn")
     sink.transcript.append.assert_called_once()
     assert not sessions.controls and not sessions.active_threads
 
@@ -328,7 +354,7 @@ async def test_native_permission_request_only_returns_displayed_entries(tmp_path
     coordinator.request_outcome.return_value = SimpleNamespace(decision=decision)
     context = SimpleNamespace(
         approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
-        turn_id="turn", cwd=str(tmp_path),
+        sid="session", turn_id="turn", cwd=str(tmp_path),
     )
     host = HostCallbacks(context, {}, {}, None)
     method = "item/permissions/requestApproval"

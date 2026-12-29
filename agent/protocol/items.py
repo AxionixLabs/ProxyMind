@@ -18,8 +18,21 @@ from .json_value import (
 
 AssistantTextPhase: typing.TypeAlias = typing.Literal[
     "commentary",
+    "partial_answer",
     "final_answer",
 ]
+
+
+def select_reply(messages: typing.Iterable[tuple[str, str | None]]) -> str:
+    """按时间顺序选择最后一条显式终答，没有终答时使用最后一条未标注的正文。"""
+    final = None
+    fallback = ""
+    for text, phase in messages:
+        if phase == "final_answer":
+            final = text
+        elif phase is None:
+            fallback = text
+    return final if final is not None else fallback
 
 
 @dataclass(frozen=True, slots=True)
