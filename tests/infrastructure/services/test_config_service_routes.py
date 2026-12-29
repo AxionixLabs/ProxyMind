@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+import asyncio
+
 import httpx
 import pytest
 
@@ -8,6 +10,7 @@ from infrastructure.config.session import ConfigSession
 from infrastructure.config.schema import config_override
 from infrastructure.config.store import ConfigStore
 from infrastructure.config.preferences import config_to_preferences
+from infrastructure.errors import AppError
 from protocol.client.payload import request_llm_conf
 from infrastructure.config.providers import (
     SUPPORTED_PROVIDER_OPTIONS,
@@ -15,6 +18,7 @@ from infrastructure.config.providers import (
     default_route_for_kind,
 )
 from infrastructure.services.configuration_host.app import create_app
+from infrastructure.services.configuration_host.lifecycle import ConfigServiceRuntime
 from infrastructure.services.configuration_host.page import (
     asset_root,
     render_page,
@@ -25,6 +29,27 @@ from infrastructure.services.configuration_host.storage import (
     set_active_provider,
     update_provider,
 )
+
+
+@pytest.mark.anyio
+async def test_parallel_clients_own_separate_config_listeners(tmp_path):
+    session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
+    first = ConfigServiceRuntime(session)
+    second = ConfigServiceRuntime(session)
+    try:
+        await asyncio.gather(first.start(), second.start())
+        assert first.address != second.address
+        assert await first.probe_ready() and await second.probe_ready()
+        busy = ConfigServiceRuntime(session, preferred_port=first.address.port, port_scan_limit=1)
+        with pytest.raises(AppError, match="no available port"):
+            await busy.start()
+        await second.stop()
+        assert await first.probe_ready()
+        await second.start()
+        assert first.address != second.address and await second.probe_ready()
+    finally:
+        await second.stop()
+        await first.stop()
 
 
 def test_config_service_exposes_only_active_pages(tmp_path) -> None:

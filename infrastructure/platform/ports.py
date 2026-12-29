@@ -1,28 +1,11 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import asyncio
 import shutil
 import sys
 import typing
 
 from infrastructure.platform.terminal import Terminal
-
-
-async def port_available(port: int, *, host: str = "127.0.0.1") -> bool:
-    """判断指定本地端口是否可以绑定。"""
-    try:
-        server = await asyncio.start_server(
-            lambda reader, writer: None,
-            host=host,
-            port=port,
-        )
-    except OSError:
-        return False
-
-    server.close()
-    await server.wait_closed()
-    return True
 
 
 async def terminate_port_process(port: int) -> typing.Any:

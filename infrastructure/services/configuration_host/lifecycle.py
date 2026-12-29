@@ -3,6 +3,7 @@
 
 import asyncio
 import contextlib
+import socket
 import time
 
 import httpx
@@ -10,7 +11,6 @@ import uvicorn
 
 from infrastructure.config.session import ConfigSession
 from infrastructure.errors import AppError
-from infrastructure.platform.ports import port_available
 from observability import observe_exception
 from .app import create_app
 from .endpoints import (
@@ -51,31 +51,32 @@ class ConfigServiceRuntime(object):
         if self.task is not None and not self.task.done():
             return None
 
-        self.port = await self._find_available_port()
-
-        self.address = ConfigServiceAddress(
-            host=self.host,
-            port=self.port
-        )
-
         config = uvicorn.Config(
             app=create_app(self.config_session),
             host=self.host,
-            port=self.port,
+            port=self.preferred_port,
             log_level="critical",
             access_log=False,
             lifespan="on"
         )
 
+        listener = self._bind_listener()
+        self.port = listener.getsockname()[1]
+        self.address = ConfigServiceAddress(host=self.host, port=self.port)
+        config.port = self.port
         self.server = uvicorn.Server(config)
-
         self.task = asyncio.create_task(
-            self.server.serve(),
+            self.server.serve(sockets=[listener]),
             name="config service"
         )
+        self.task.add_done_callback(lambda _: listener.close())
         self.task.add_done_callback(self._task_done)
 
-        await self.wait_until_ready()
+        try:
+            await self.wait_until_ready()
+        except BaseException:
+            await self.stop()
+            raise
 
     async def stop(self) -> None:
         """停止配置服务。"""
@@ -126,12 +127,14 @@ class ConfigServiceRuntime(object):
             return False
         return isinstance(payload, dict) and payload.get("ready") is True
 
-    async def _find_available_port(self) -> int:
-        """查找配置服务可用端口，不占用工具服务默认端口 3333。"""
-        end_port = self.preferred_port + self.port_scan_limit
+    def _bind_listener(self) -> socket.socket:
+        """选定端口后持续持有监听套接字，防止其他客户端在服务启动前抢占。"""
+        end_port = min(65536, self.preferred_port + self.port_scan_limit)
         for port in range(self.preferred_port, end_port):
-            if await port_available(port, host=self.host):
-                return port
+            try:
+                return socket.create_server((self.host, port))
+            except OSError:
+                continue
 
         raise AppError(
             f"Config service has no available port from "
