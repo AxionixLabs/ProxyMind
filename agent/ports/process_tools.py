@@ -10,10 +10,17 @@ from agent.domain.permission_profiles import PermissionProfile
 from agent.ports.capabilities import SandboxMode
 
 __all__ = (
+    "SHELL_COMMAND_DEFAULT_TIMEOUT_SEC",
+    "EXEC_COMMAND_DEFAULT_COLUMNS",
+    "EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC",
+    "EXEC_COMMAND_DEFAULT_OUTPUT_CHARS",
+    "EXEC_COMMAND_DEFAULT_ROWS",
+    "EXEC_COMMAND_DEFAULT_TIMEOUT_SEC",
     "EXEC_COMMAND_DEFAULT_YIELD_MS",
     "EXEC_COMMAND_MAX_YIELD_MS",
     "EXEC_COMMAND_MIN_YIELD_MS",
     "EXEC_COMMAND_WINDOWS_MIN_YIELD_MS",
+    "WRITE_STDIN_DEFAULT_OUTPUT_CHARS",
     "WRITE_STDIN_DEFAULT_WAIT_MS",
     "WRITE_STDIN_EMPTY_MAX_WAIT_MS",
     "WRITE_STDIN_EMPTY_MIN_WAIT_MS",
@@ -27,10 +34,17 @@ __all__ = (
 )
 
 
+SHELL_COMMAND_DEFAULT_TIMEOUT_SEC = 60
+EXEC_COMMAND_DEFAULT_COLUMNS = 80
+EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC = 300
+EXEC_COMMAND_DEFAULT_OUTPUT_CHARS = 24_000
+EXEC_COMMAND_DEFAULT_ROWS = 24
+EXEC_COMMAND_DEFAULT_TIMEOUT_SEC = 1800
 EXEC_COMMAND_DEFAULT_YIELD_MS = 10_000
 EXEC_COMMAND_MIN_YIELD_MS = 250
 EXEC_COMMAND_WINDOWS_MIN_YIELD_MS = 10_000
 EXEC_COMMAND_MAX_YIELD_MS = 30_000
+WRITE_STDIN_DEFAULT_OUTPUT_CHARS = 12_000
 WRITE_STDIN_DEFAULT_WAIT_MS = 250
 WRITE_STDIN_MIN_WAIT_MS = 250
 WRITE_STDIN_MAX_WAIT_MS = 30_000
@@ -92,7 +106,7 @@ class WorkspaceProcessPort(typing.Protocol):
         *,
         command: str,
         cwd: str = ".",
-        timeout_sec: int = 60,
+        timeout_sec: int = SHELL_COMMAND_DEFAULT_TIMEOUT_SEC,
         output_encoding: str = "auto",
         sandbox_mode: SandboxMode = "danger-full-access",
         sandbox_permissions: SandboxPermission = "use_default",
@@ -112,12 +126,12 @@ class WorkspaceProcessPort(typing.Protocol):
         cwd: str = ".",
         shell: str | None = None,
         tty: bool = False,
-        terminal_rows: int = 24,
-        terminal_columns: int = 80,
+        terminal_rows: int = EXEC_COMMAND_DEFAULT_ROWS,
+        terminal_columns: int = EXEC_COMMAND_DEFAULT_COLUMNS,
         yield_time_ms: int = EXEC_COMMAND_DEFAULT_YIELD_MS,
-        max_output_chars: int = 24000,
-        timeout_sec: int = 1800,
-        idle_timeout_sec: int = 300,
+        max_output_chars: int = EXEC_COMMAND_DEFAULT_OUTPUT_CHARS,
+        timeout_sec: int = EXEC_COMMAND_DEFAULT_TIMEOUT_SEC,
+        idle_timeout_sec: int = EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC,
         cid: str = "",
         sid: str = "",
         run_id: str = "",
@@ -137,7 +151,7 @@ class WorkspaceProcessPort(typing.Protocol):
         session_id: str,
         stdin: str = "",
         wait_ms: int = WRITE_STDIN_DEFAULT_WAIT_MS,
-        max_output_chars: int = 12000,
+        max_output_chars: int = WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
         control: str = "none",
         terminal_rows: int | None = None,
         terminal_columns: int | None = None,

@@ -34,6 +34,7 @@ from build import (
     verify_kernel_files,
 )
 from infrastructure.errors import AppError
+from infrastructure.update.sky_manifest import verify_sky_manifest
 from metadata import const
 from tools import (
     runtime_feed,
@@ -59,7 +60,6 @@ from tools.runtime_storage import (
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "https://registry.npmjs.org"
 LAUNCHER = "@craftline/mind"
-WORKER = "bin/node_modules/@eidos/repl/worker.js"
 TARGETS = {"win32": "win-x64", "darwin": "macos-arm64"}
 
 
@@ -181,13 +181,6 @@ def prepare_script(source: Path, prebuilt: str | None) -> Path:
         run(source, "npm", "run", "build")
         run(source, "node", "--test", "--test-timeout=30000", "tests/host-worker.test.mjs")
         dist = source / "dist/cua_node"
-    manifest = json.loads((dist / "manifest.json").read_bytes())
-    api = manifest.get("node_repl") if isinstance(manifest, dict) else None
-    if not isinstance(api, dict) or type(api.get("protocol")) is not int or api != {"protocol": 1, "worker": WORKER}:
-        raise AppError("Expected Sky Node REPL protocol 1")
-    files = manifest.get("files")
-    if not isinstance(files, dict) or files.get(WORKER) != digest(dist / WORKER):
-        raise AppError("Worker integrity check failed")
     return dist
 
 
@@ -241,8 +234,11 @@ def prepare_object(
     manifest_pin = None
     if component == "sky":
         command = ("pack",)
-        version = json.loads((dist / "manifest.json").read_bytes())["version"]
-        manifest_pin = digest(dist / "manifest.json")
+        try:
+            sky = verify_sky_manifest(dist, channel.target)
+        except (OSError, ValueError, RecursionError) as exc:
+            raise AppError(f"Invalid Sky manifest: {exc}") from exc
+        version, manifest_pin = sky.version, sky.sha256
     elif component == "kernel":
         ops = sys.platform
         bundle = parse_kernel_manifest((dist / "manifest.json").read_bytes())

@@ -4,10 +4,7 @@
 """从宿主指定的安装器取得 Sky 运行时，不从项目目录发现程序。"""
 
 import asyncio
-import hashlib
-import json
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,34 +12,24 @@ from agent.ports.javascript import (
     JavaScriptExecutionError,
     JavaScriptFailureKind,
 )
-from agent.protocol.json_value import ThawedJsonValue
 from infrastructure.config.runtime_paths import runtimes_dir
+from infrastructure.update.sky_manifest import (
+    ENTRY,
+    NODE,
+    WORKER,
+    verify_sky_manifest,
+)
 from infrastructure.update.zyra import (
-    MAX_METADATA,
     Receipt,
     RuntimeSource,
     installer_available,
     native_target,
 )
 
-WORKER = "bin/node_modules/@eidos/repl/worker.js"
-ENTRY = "bin/node_modules/@eidos/cua-repl/index.js"
-NODE = "bin/node.exe" if sys.platform == "win32" else "bin/node"
-
 
 def _unavailable(reason: str) -> JavaScriptExecutionError:
     """返回不会泄露安装器诊断和本地路径的启动错误。"""
     return JavaScriptExecutionError(JavaScriptFailureKind.UNAVAILABLE, reason)
-
-
-def _document(data: bytes) -> dict[str, ThawedJsonValue]:
-    """读取长度受限的发行清单或安装回执。"""
-    if len(data) > MAX_METADATA:
-        raise ValueError("Oversized runtime metadata")
-    value: ThawedJsonValue = json.loads(data)
-    if not isinstance(value, dict):
-        raise ValueError("Invalid runtime metadata")
-    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,35 +47,16 @@ class JavaScriptBundle:
     @classmethod
     def from_verified(cls, receipt: Receipt) -> "JavaScriptBundle":
         """在版本切换前核验本机工作进程协议和绑定的文件。"""
-        digest = receipt.manifestSha256
         root = Path(receipt.root)
         node, worker, entry = root / NODE, root / WORKER, root / ENTRY
         if (
             receipt.node != str(node) or receipt.entry != str(entry)
             or not os.access(node, os.X_OK)
-            or any(not file.is_file() or file.is_symlink() for file in (node, worker, entry, root / "manifest.json"))
         ):
             raise ValueError("Invalid Sky runtime paths")
-        with (root / "manifest.json").open("rb") as stream:
-            raw = stream.read(MAX_METADATA + 1)
-        manifest = _document(raw)
-        api = manifest.get("node_repl")
-        files = manifest.get("files")
-        if (
-            hashlib.sha256(raw).hexdigest() != digest
-            or manifest.get("version") != receipt.version
-            or f"{manifest.get('platform')}-{manifest.get('arch')}" != receipt.target
-            or manifest.get("node_path") != NODE
-            or manifest.get("node_modules") != "bin/node_modules"
-            or manifest.get("mcp_entry") != ENTRY
-            or not isinstance(api, dict) or type(api.get("protocol")) is not int
-            or api.get("protocol") != 1 or api.get("worker") != WORKER
-            or not isinstance(files, dict) or NODE not in files or ENTRY not in files
-        ):
-            raise ValueError("Expected Sky Node REPL protocol 1")
-        with worker.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != files.get(WORKER):
-                raise ValueError("Invalid Sky worker digest")
+        manifest = verify_sky_manifest(root, receipt.target)
+        if manifest.version != receipt.version or manifest.sha256 != receipt.manifestSha256:
+            raise ValueError("Sky manifest does not match the installation receipt")
         return cls(node, worker)
 
 
@@ -112,7 +80,7 @@ async def resolve_bundle(installer: Path, *, install: bool) -> JavaScriptBundle:
             async with asyncio.timeout(180):
                 receipt = await source.receipt("ensure")
         else:
-            receipt = Receipt.parse(data, "sky", target)
+            receipt = source.parse_receipt(data)
         bundle = await asyncio.to_thread(JavaScriptBundle.from_verified, receipt)
         if install and data is not None:
             source.schedule(receipt, _validate_worker)

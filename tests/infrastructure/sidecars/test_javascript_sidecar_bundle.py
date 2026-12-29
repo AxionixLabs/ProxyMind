@@ -1,7 +1,5 @@
 import asyncio
-import hashlib
 import json
-import platform
 import sys
 from pathlib import Path
 from unittest.mock import (
@@ -18,40 +16,11 @@ from agent.ports.javascript import (
     JavaScriptFailureKind,
 )
 from infrastructure.sidecars.javascript import bundle
-from infrastructure.update import zyra
-
-
-def _receipt(tmp_path: Path, protocol: int = 1) -> dict[str, str]:
-    arch = "arm64" if platform.machine().lower() in {"arm64", "aarch64"} else "x64"
-    contents = b"worker"
-    manifest = json.dumps({
-        "version": "0.1.0",
-        "platform": sys.platform, "arch": arch,
-        "node_modules": "bin/node_modules",
-        "node_path": bundle.NODE,
-        "mcp_entry": bundle.ENTRY,
-        "node_repl": {"protocol": protocol, "worker": bundle.WORKER},
-        "files": {
-            bundle.NODE: hashlib.sha256(b"node").hexdigest(),
-            bundle.ENTRY: hashlib.sha256(b"entry").hexdigest(),
-            bundle.WORKER: hashlib.sha256(contents).hexdigest(),
-        },
-    }).encode()
-    digest = hashlib.sha256(manifest).hexdigest()
-    root = tmp_path / "runtimes" / "cua_node" / digest[:16]
-    (root / bundle.NODE).parent.mkdir(parents=True)
-    (root / bundle.WORKER).parent.mkdir(parents=True)
-    (root / bundle.ENTRY).parent.mkdir(parents=True)
-    (root / bundle.NODE).write_bytes(b"node")
-    (root / bundle.NODE).chmod(0o700)
-    (root / bundle.ENTRY).write_bytes(b"entry")
-    (root / bundle.WORKER).write_bytes(contents)
-    (root / "manifest.json").write_bytes(manifest)
-    return {
-        "component": "sky", "target": f"{sys.platform}-{arch}", "version": "0.1.0",
-        "root": str(root), "node": str(root / bundle.NODE), "entry": str(root / bundle.ENTRY),
-        "manifestSha256": digest,
-    }
+from infrastructure.update import (
+    sky_manifest,
+    zyra,
+)
+from tests.fixtures.sky import sky_receipt
 
 
 @pytest.mark.anyio
@@ -59,7 +28,7 @@ async def test_only_first_use_can_install_and_bad_receipts_do_not_trigger_instal
     installer = tmp_path / zyra.INSTALLER
     installer.touch(mode=0o700)
     installer.write_bytes(b"test installer")
-    receipt = _receipt(tmp_path)
+    receipt = sky_receipt(tmp_path)
     payload = json.dumps(receipt).encode()
     with (
         patch.object(zyra.RuntimeSource, "invoke", side_effect=[None, None, payload, payload, b"{}"]) as invoke,
@@ -112,7 +81,7 @@ async def test_never_execute_from_path_or_current_directory(tmp_path: Path) -> N
 
 
 def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path) -> None:
-    receipt = _receipt(tmp_path)
+    receipt = sky_receipt(tmp_path)
     for key, value in [
         ("component", "kernel"), ("target", "other"), ("version", "2.0.0"),
         ("node", str(tmp_path / "node")), ("root", "relative"),
@@ -128,8 +97,29 @@ def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path) 
     (root / "manifest.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="protocol"):
         bundle.JavaScriptBundle.from_receipt(json.dumps(receipt).encode())
+
+
+@pytest.mark.parametrize("invalid", [
+    {"protocol": True}, {"protocol": 2}, {"worker_protocol": True},
+    {"worker_protocol": 2}, {"extra_worker_field": True},
+])
+def test_sky_rejects_incompatible_manifest_even_when_digest_matches(tmp_path, invalid):
+    receipt = sky_receipt(tmp_path, **invalid)
     with pytest.raises(ValueError, match="protocol"):
-        bundle.JavaScriptBundle.from_receipt(json.dumps(_receipt(tmp_path, 2)).encode())
+        bundle.JavaScriptBundle.from_receipt(json.dumps(receipt).encode())
+
+
+def test_sky_rejects_ambiguous_protocol_and_oversized_worker(tmp_path: Path) -> None:
+    receipt = sky_receipt(tmp_path)
+    root = Path(receipt["root"])
+    size = (root / bundle.WORKER).stat().st_size
+    with patch.object(sky_manifest, "MAX_WORKER_BYTES", size):
+        assert sky_manifest.verify_sky_manifest(root, receipt["target"]).sha256 == receipt["manifestSha256"]
+    with patch.object(sky_manifest, "MAX_WORKER_BYTES", size - 1), pytest.raises(ValueError, match="Oversized"):
+        sky_manifest.verify_sky_manifest(root, receipt["target"])
+    (root / "manifest.json").write_bytes(b'{"protocol":2,"protocol":1}')
+    with pytest.raises(ValueError, match="Duplicate"):
+        sky_manifest.verify_sky_manifest(root, receipt["target"])
 
 
 @pytest.mark.anyio

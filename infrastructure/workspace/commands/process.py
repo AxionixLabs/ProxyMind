@@ -5,30 +5,39 @@ import os
 import time
 import typing
 
-from agent.ports import CapabilityError
-from agent.ports import TerminalSize
-from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_YIELD_MS
-from agent.ports.process_tools import EXEC_COMMAND_MAX_YIELD_MS
-from agent.ports.process_tools import EXEC_COMMAND_MIN_YIELD_MS
-from agent.ports.process_tools import EXEC_COMMAND_WINDOWS_MIN_YIELD_MS
-from agent.ports.process_tools import WRITE_STDIN_DEFAULT_WAIT_MS
-from agent.ports.process_tools import WRITE_STDIN_EMPTY_MAX_WAIT_MS
-from agent.ports.process_tools import WRITE_STDIN_EMPTY_MIN_WAIT_MS
-from agent.ports.process_tools import WRITE_STDIN_MAX_WAIT_MS
-from agent.ports.process_tools import WRITE_STDIN_MIN_WAIT_MS
 from agent.domain.execution_policy import (
+    SandboxPermission,
     effective_sandbox_mode,
     normalize_sandbox_permission,
 )
-from agent.domain.permission_profiles import normalize_permission_profile
+from agent.domain.permission_profiles import (
+    PermissionProfile,
+    normalize_permission_profile,
+)
+from agent.ports import (
+    CapabilityError,
+    TerminalSize,
+)
+from agent.ports.process_tools import (
+    EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC,
+    EXEC_COMMAND_DEFAULT_TIMEOUT_SEC,
+    EXEC_COMMAND_DEFAULT_YIELD_MS,
+    EXEC_COMMAND_MAX_YIELD_MS,
+    EXEC_COMMAND_MIN_YIELD_MS,
+    EXEC_COMMAND_WINDOWS_MIN_YIELD_MS,
+    WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
+    WRITE_STDIN_DEFAULT_WAIT_MS,
+    WRITE_STDIN_EMPTY_MAX_WAIT_MS,
+    WRITE_STDIN_EMPTY_MIN_WAIT_MS,
+    WRITE_STDIN_MAX_WAIT_MS,
+    WRITE_STDIN_MIN_WAIT_MS,
+)
 from infrastructure.platform.process_sessions import (
     ProcessSession as ExecSession,
     ProcessSessionManager,
     ProcessSessionSpec,
 )
-from infrastructure.platform.processes import (
-    wait_for_process,
-)
+from infrastructure.platform.processes import wait_for_process
 from infrastructure.platform.sandbox import (
     SandboxError,
     SandboxProcess,
@@ -36,7 +45,6 @@ from infrastructure.platform.sandbox import (
 )
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
 from infrastructure.workspace.commands.audit import WorkspaceFileAudit
-from infrastructure.workspace.commands.profile import CommandExecutionProfile
 from infrastructure.workspace.commands.sandbox_failures import map_sandbox_failure
 from infrastructure.workspace.commands.shell import ShellCommandExecutor
 from infrastructure.workspace.context import (
@@ -53,13 +61,11 @@ class ProcessCommandExecutor(WorkspaceComponent):
         self,
         core: WorkspaceContext,
         *,
-        command_policy: CommandExecutionProfile,
         file_audit: WorkspaceFileAudit,
         sessions: ProcessSessionManager
     ) -> None:
-        """保存共享运行时、执行策略和会话表。"""
+        """保存工作区、文件审计和进程会话依赖。"""
         super().__init__(core)
-        self._command_policy = command_policy
         self._file_audit = file_audit
         self._session_manager = sessions
         self._sessions = sessions.sessions
@@ -68,25 +74,25 @@ class ProcessCommandExecutor(WorkspaceComponent):
         self,
         *,
         command: str,
-        cwd: str = ".",
-        shell: str | None = None,
-        tty: bool = False,
-        terminal_rows: int = 24,
-        terminal_columns: int = 80,
-        yield_time_ms: int = EXEC_COMMAND_DEFAULT_YIELD_MS,
-        max_output_chars: int = 24000,
-        timeout_sec: int = 1800,
-        idle_timeout_sec: int = 300,
-        cid: str = "",
-        sid: str = "",
-        run_id: str = "",
-        turn_id: str = "",
-        call_id: str = "",
-        environment_id: str = "",
+        cwd: str,
+        shell: str | None,
+        tty: bool,
+        terminal_rows: int,
+        terminal_columns: int,
+        yield_time_ms: int,
+        max_output_chars: int,
+        timeout_sec: int,
+        idle_timeout_sec: int,
+        cid: str,
+        sid: str,
+        run_id: str,
+        turn_id: str,
+        call_id: str,
+        environment_id: str,
+        sandbox_mode: str,
+        sandbox_permissions: SandboxPermission,
+        additional_permissions: PermissionProfile | None,
         audit_files: bool = False,
-        sandbox_mode: str = "danger-full-access",
-        sandbox_permissions: object = "use_default",
-        additional_permissions: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any]:
         """启动一个可持续读取和写入的 shell 命令会话。"""
         await self._session_manager.cleanup()
@@ -137,26 +143,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
                 command=cmd,
             )
 
-        policy = self._command_policy.local_command_policy(
-            command=cmd,
-            cwd=cwd,
-            timeout_sec=timeout_sec,
-            tool="exec_command",
-            arguments={
-                "command": cmd,
-                "cwd": str(cwd or "."),
-                "tty": tty,
-                "terminal_rows": terminal_size.rows,
-                "terminal_columns": terminal_size.columns,
-                "yield_time_ms": yield_ms,
-                "max_output_chars": int(max_output_chars),
-                "timeout_sec": int(timeout_sec or 1800),
-                "idle_timeout_sec": int(idle_timeout_sec),
-            },
-        )
-        if not policy["ok"]:
-            return self._policy_blocked_result("exec_command", cmd, cwd, policy)
-
         workdir = self.resolve_path(cwd)
         if not workdir.is_dir():
             return self.fail_result(
@@ -166,7 +152,7 @@ class ProcessCommandExecutor(WorkspaceComponent):
                 cwd=cwd
             )
 
-        normalized_additional_permissions: dict[str, typing.Any] | None = None
+        normalized_additional_permissions: PermissionProfile | None = None
         if additional_permissions is not None:
             try:
                 normalized_additional_permissions = normalize_permission_profile(
@@ -181,11 +167,9 @@ class ProcessCommandExecutor(WorkspaceComponent):
                     detail=str(exc),
                 )
 
-        timeout = self._bounded_int(
-            policy.get("timeout_sec"), default=timeout_sec, minimum=1, maximum=7200
-        )
+        timeout = max(1, min(7200, int(timeout_sec or EXEC_COMMAND_DEFAULT_TIMEOUT_SEC)))
         idle_timeout = self._bounded_int(
-            idle_timeout_sec, default=300, minimum=1, maximum=1800
+            idle_timeout_sec, default=EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC, minimum=1, maximum=1800
         )
         output_limit = self._bounded_int(
             max_output_chars, default=self.max_output_chars, minimum=1024, maximum=120000
@@ -221,7 +205,7 @@ class ProcessCommandExecutor(WorkspaceComponent):
         try:
             session = await self._session_manager.start(ProcessSessionSpec(
                 command=cmd,
-                args=tuple([*(runtime.prefix or []), cmd]),
+                args=tuple(exec_cmd),
                 cwd=str(workdir),
                 display_cwd=self.relative_path(workdir),
                 runtime=runtime_info,
@@ -313,11 +297,7 @@ class ProcessCommandExecutor(WorkspaceComponent):
             elapsed_ms=elapsed_ms,
             extra={
                 "resolved_command": exec_cmd,
-                "risk": policy.get("risk"),
-                "category": policy.get("category"),
-                "risk_signals": policy.get("reasons") or [],
-                "execution_target": policy.get("execution_target"),
-                "project_types": policy.get("project_types") or [],
+                **self.core.local_command_metadata(),
                 "timeout_sec": timeout,
                 "idle_timeout_sec": idle_timeout,
                 "yield_time_ms": yield_ms,
@@ -333,22 +313,21 @@ class ProcessCommandExecutor(WorkspaceComponent):
             }
         )
 
-        self._record_shell_result(data)
         return self._result_from_data("exec_command", data)
 
     async def write_stdin(
         self,
         *,
         session_id: str,
-        stdin: str = "",
-        wait_ms: int = WRITE_STDIN_DEFAULT_WAIT_MS,
-        max_output_chars: int = 12000,
-        control: str = "none",
-        terminal_rows: int | None = None,
-        terminal_columns: int | None = None,
-        cid: str = "",
-        sid: str = "",
-        call_id: str = "",
+        stdin: str,
+        wait_ms: int,
+        max_output_chars: int,
+        control: str,
+        terminal_rows: int | None,
+        terminal_columns: int | None,
+        cid: str,
+        sid: str,
+        call_id: str,
     ) -> dict[str, typing.Any]:
         """向已有 shell 会话写入输入，或轮询增量输出。"""
         await self._session_manager.cleanup()
@@ -373,7 +352,7 @@ class ProcessCommandExecutor(WorkspaceComponent):
 
         output_limit = self._bounded_int(
             max_output_chars,
-            default=12000,
+            default=WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
             minimum=1024,
             maximum=120000
         )
@@ -456,7 +435,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
             }
         )
 
-        self._record_shell_result(data)
         return self._result_from_data("write_stdin", data)
 
     def _session_owner_error(
@@ -692,48 +670,6 @@ class ProcessCommandExecutor(WorkspaceComponent):
 
         audit_after = self._capture_shell_audit(session.audit_mode)
         return self._file_audit.diff_file_fingerprints(session.audit_before, audit_after)
-
-    def _record_shell_result(self, data: dict[str, typing.Any]) -> None:
-        """记录最近一次 shell 结果，供后续质量检查使用。"""
-        if not isinstance(data, dict):
-            return
-        record = dict(data)
-
-        self.core.last_shell_result = record
-
-        history = getattr(self.core, "validation_history", None)
-        if not isinstance(history, list):
-            history = []
-            self.core.validation_history = history
-        history.append(record)
-        del history[:-20]
-
-    def _policy_blocked_result(
-        self,
-        tool: str,
-        command: str,
-        cwd: str,
-        policy: dict[str, typing.Any]
-    ) -> dict[str, typing.Any]:
-        """构造执行策略拒绝结果。"""
-        data = {
-            "tool": tool,
-            "command": command,
-            "cwd": cwd,
-            "risk": policy.get("risk"),
-            "category": policy.get("category"),
-            "risk_signals": policy.get("reasons") or [],
-            "execution_target": policy.get("execution_target"),
-            "error": "execution_policy_blocked"
-        }
-        self._record_shell_result(data)
-        return {
-            "ok": False,
-            "text": f"{tool} blocked by execution policy",
-            "attachments": [],
-            "data": data,
-            "logs": []
-        }
 
     @staticmethod
     def _result_from_data(

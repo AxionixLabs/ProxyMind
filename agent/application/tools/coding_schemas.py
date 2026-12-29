@@ -4,9 +4,18 @@
 import copy
 import typing
 
-from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_YIELD_MS
-from agent.ports.process_tools import WRITE_STDIN_DEFAULT_WAIT_MS
-from agent.ports.process_tools import WRITE_STDIN_EMPTY_MAX_WAIT_MS
+from agent.ports.process_tools import (
+    EXEC_COMMAND_DEFAULT_COLUMNS,
+    EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC,
+    EXEC_COMMAND_DEFAULT_OUTPUT_CHARS,
+    EXEC_COMMAND_DEFAULT_ROWS,
+    EXEC_COMMAND_DEFAULT_TIMEOUT_SEC,
+    EXEC_COMMAND_DEFAULT_YIELD_MS,
+    SHELL_COMMAND_DEFAULT_TIMEOUT_SEC,
+    WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
+    WRITE_STDIN_DEFAULT_WAIT_MS,
+    WRITE_STDIN_EMPTY_MAX_WAIT_MS,
+)
 
 PERMISSION_PROFILE_SCHEMA: dict[str, typing.Any] = {
     "type": "object",
@@ -66,6 +75,39 @@ CUA_REPL_JS_RESET_INPUT_SCHEMA: dict[str, typing.Any] = {
     "additionalProperties": False,
 }
 
+_COMMAND_PROPERTIES = {
+    "cwd": {
+        "type": "string",
+        "default": ".",
+        "description": "命令工作目录。",
+    },
+    "sandbox_permissions": {
+        "type": "string",
+        "enum": [
+            "use_default",
+            "with_additional_permissions",
+            "require_escalated",
+        ],
+        "default": "use_default",
+        "description": (
+            "单条命令的沙箱覆盖；use_default 沿用当前会话权限，包括 Full Access；"
+            "with_additional_permissions 必须同时提供 additional_permissions；"
+            "require_escalated 请求宿主 shell，是否审批由当前策略决定。"
+        ),
+    },
+    "additional_permissions": {
+        **PERMISSION_PROFILE_SCHEMA,
+        "description": (
+            "仅在 sandbox_permissions 为 with_additional_permissions 时提供的 "
+            "文件系统或网络权限申请。"
+        ),
+    },
+    "justification": {
+        "type": "string",
+        "description": "可选的命令审批说明；仅在需要审批时展示，不改变 sandbox_permissions。",
+    },
+}
+
 SHELL_COMMAND_INPUT_SCHEMA: dict[str, typing.Any] = {
     "type": "object",
     "properties": {
@@ -73,47 +115,18 @@ SHELL_COMMAND_INPUT_SCHEMA: dict[str, typing.Any] = {
             "type": "string",
             "description": "要执行的 shell 命令字符串。",
         },
-        "cwd": {
-            "type": "string",
-            "default": ".",
-            "description": "命令工作目录。",
-        },
+        **copy.deepcopy(_COMMAND_PROPERTIES),
         "timeout_sec": {
             "type": "integer",
             "minimum": 1,
             "maximum": 600,
-            "default": 60,
+            "default": SHELL_COMMAND_DEFAULT_TIMEOUT_SEC,
             "description": "命令超时秒数。",
         },
         "output_encoding": {
             "type": "string",
             "default": "auto",
             "description": "输出文本编码；auto 自动判断，system 使用系统编码。",
-        },
-        "sandbox_permissions": {
-            "type": "string",
-            "enum": [
-                "use_default",
-                "with_additional_permissions",
-                "require_escalated",
-            ],
-            "default": "use_default",
-            "description": (
-                "单条命令的沙箱覆盖；use_default 沿用当前会话权限，包括 Full Access；"
-                "with_additional_permissions 必须同时提供 additional_permissions；"
-                "require_escalated 请求宿主 shell，是否审批由当前策略决定。"
-            ),
-        },
-        "additional_permissions": {
-            **PERMISSION_PROFILE_SCHEMA,
-            "description": (
-                "仅在 sandbox_permissions 为 with_additional_permissions 时提供的 "
-                "文件系统或网络权限申请。"
-            ),
-        },
-        "justification": {
-            "type": "string",
-            "description": "可选的命令审批说明；仅在需要审批时展示，不改变 sandbox_permissions。",
         },
     },
     "required": ["command"],
@@ -127,11 +140,7 @@ EXEC_COMMAND_INPUT_SCHEMA: dict[str, typing.Any] = {
             "type": "string",
             "description": "要启动的 shell 命令字符串。",
         },
-        "cwd": {
-            "type": "string",
-            "default": ".",
-            "description": "命令工作目录。",
-        },
+        **copy.deepcopy(_COMMAND_PROPERTIES),
         "shell": {
             "type": "string",
             "description": "可选 shell 可执行文件路径；省略时使用系统默认 shell。",
@@ -145,14 +154,14 @@ EXEC_COMMAND_INPUT_SCHEMA: dict[str, typing.Any] = {
             "type": "integer",
             "minimum": 1,
             "maximum": 32767,
-            "default": 24,
+            "default": EXEC_COMMAND_DEFAULT_ROWS,
             "description": "PTY 的初始字符行数，仅在 tty=true 时生效。",
         },
         "terminal_columns": {
             "type": "integer",
             "minimum": 1,
             "maximum": 32767,
-            "default": 80,
+            "default": EXEC_COMMAND_DEFAULT_COLUMNS,
             "description": "PTY 的初始字符列数，仅在 tty=true 时生效。",
         },
         "yield_time_ms": {
@@ -169,47 +178,22 @@ EXEC_COMMAND_INPUT_SCHEMA: dict[str, typing.Any] = {
             "type": "integer",
             "minimum": 1024,
             "maximum": 120000,
-            "default": 24000,
+            "default": EXEC_COMMAND_DEFAULT_OUTPUT_CHARS,
             "description": "本次返回输出的最大字符数。",
         },
         "timeout_sec": {
             "type": "integer",
             "minimum": 1,
             "maximum": 7200,
-            "default": 1800,
+            "default": EXEC_COMMAND_DEFAULT_TIMEOUT_SEC,
             "description": "会话最大存活秒数。",
         },
         "idle_timeout_sec": {
             "type": "integer",
             "minimum": 1,
             "maximum": 1800,
-            "default": 300,
+            "default": EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC,
             "description": "无读写活动后的自动清理秒数。",
-        },
-        "sandbox_permissions": {
-            "type": "string",
-            "enum": [
-                "use_default",
-                "with_additional_permissions",
-                "require_escalated",
-            ],
-            "default": "use_default",
-            "description": (
-                "单条命令的沙箱覆盖；use_default 沿用当前会话权限，包括 Full Access；"
-                "with_additional_permissions 必须同时提供 additional_permissions；"
-                "require_escalated 请求宿主 shell，是否审批由当前策略决定。"
-            ),
-        },
-        "additional_permissions": {
-            **PERMISSION_PROFILE_SCHEMA,
-            "description": (
-                "仅在 sandbox_permissions 为 with_additional_permissions 时提供的 "
-                "文件系统或网络权限申请。"
-            ),
-        },
-        "justification": {
-            "type": "string",
-            "description": "可选的命令审批说明；仅在需要审批时展示，不改变 sandbox_permissions。",
         },
     },
     "required": ["command"],
@@ -246,22 +230,10 @@ def _with_exec_permission_schema(
 ) -> dict[str, typing.Any]:
     """根据能力开关收窄命令沙箱覆盖参数。"""
     result = copy.deepcopy(schema)
-    properties = result.get("properties")
-    if not isinstance(properties, dict):
-        return result
-    sandbox = properties.get("sandbox_permissions")
-    if isinstance(sandbox, dict):
-        sandbox["enum"] = (
-            [
-                "use_default",
-                "with_additional_permissions",
-                "require_escalated",
-            ]
-            if exec_permission_approvals_enabled
-            else ["use_default", "require_escalated"]
-        )
     if not exec_permission_approvals_enabled:
-        properties.pop("additional_permissions", None)
+        properties = result["properties"]
+        properties["sandbox_permissions"]["enum"].remove("with_additional_permissions")
+        del properties["additional_permissions"]
     return result
 
 
@@ -291,7 +263,7 @@ WRITE_STDIN_INPUT_SCHEMA: dict[str, typing.Any] = {
             "type": "integer",
             "minimum": 1024,
             "maximum": 120000,
-            "default": 12000,
+            "default": WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
             "description": "本次返回输出的最大字符数。",
         },
         "control": {

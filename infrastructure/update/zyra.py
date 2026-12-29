@@ -5,6 +5,7 @@
 
 import asyncio
 import contextlib
+import json
 import os
 import platform
 import re
@@ -25,7 +26,10 @@ from infrastructure.config.paths import is_packaged_executable
 from infrastructure.errors import AppError
 from infrastructure.platform.file_lock import FileLease
 from observability import observe
-from protocol.schema.json_value import JsonValue
+from protocol.schema.json_value import (
+    JsonObject,
+    JsonValue,
+)
 
 INSTALLER = "zyra.exe" if sys.platform == "win32" else "zyra"
 MAX_METADATA = 65536
@@ -87,6 +91,27 @@ def installer_available(installer: Path) -> bool:
         return False
 
 
+def _unique_fields(pairs: list[tuple[str, JsonValue]]) -> JsonObject:
+    """拒绝不同解析器可能以不同顺序覆盖的重复字段。"""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate runtime metadata field")
+    return fields
+
+
+def parse_metadata(data: bytes) -> JsonObject:
+    """按相同大小与字段约束读取安装回执和发行清单。"""
+    if len(data) > MAX_METADATA:
+        raise ValueError("Oversized runtime metadata")
+    try:
+        value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    except RecursionError as exc:
+        raise ValueError("Invalid runtime metadata depth") from exc
+    if not isinstance(value, dict):
+        raise ValueError("Invalid runtime metadata")
+    return value
+
+
 class Receipt(BaseModel, strict=True):
     """描述安装器已验证的不可变版本，宿主仍须核对本平台的固定入口。"""
 
@@ -101,9 +126,7 @@ class Receipt(BaseModel, strict=True):
     @classmethod
     def parse(cls, data: bytes, component: str, target: str) -> "Receipt":
         """拒绝跨组件、跨平台、路径越界和未绑定摘要的回执。"""
-        if len(data) > MAX_METADATA:
-            raise ValueError("Oversized runtime receipt")
-        value = cls.model_validate_json(data)
+        value = cls.model_validate(parse_metadata(data))
         root = Path(value.root)
         folder = value.manifestSha256[:16] if component in {"rg", "kernel", "sky"} else value.manifestSha256
         if (

@@ -8,10 +8,15 @@ import time
 import typing
 
 from agent.domain.execution_policy import (
+    SandboxPermission,
     effective_sandbox_mode,
     normalize_sandbox_permission,
 )
-from agent.domain.permission_profiles import normalize_permission_profile
+from agent.domain.permission_profiles import (
+    PermissionProfile,
+    normalize_permission_profile,
+)
+from agent.ports.process_tools import SHELL_COMMAND_DEFAULT_TIMEOUT_SEC
 from infrastructure.platform.encoding import normalize_process_output_encoding
 from infrastructure.platform.output_decoder import CapturedOutputDecoder
 from infrastructure.platform.process_capture import (
@@ -31,20 +36,23 @@ from infrastructure.platform.sandbox import (
 from infrastructure.platform.sandbox_denials import classify_sandbox_denial
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
 from infrastructure.workspace.commands.audit import WorkspaceFileAudit
-from infrastructure.workspace.commands.profile import CommandExecutionProfile
 from infrastructure.workspace.commands.sandbox_failures import map_sandbox_failure
 from infrastructure.workspace.context import (
     WorkspaceComponent,
     WorkspaceContext,
 )
-from observability import observe
-from observability import observe_exception
+from observability import (
+    observe,
+    observe_exception,
+)
 
 
 class ShellCommandExecutor(WorkspaceComponent):
     """提供受控 shell 执行能力。"""
 
     OUTPUT_LINE_MAX_CHARS = 1000
+    LONG_TASK_TIMEOUT_SEC = 300
+    LONG_TASK_OUTPUT_LIMIT = 12_000
 
     AUDIT_METADATA_COMMANDS = {
         "cat",
@@ -100,13 +108,11 @@ class ShellCommandExecutor(WorkspaceComponent):
         self,
         core: WorkspaceContext,
         *,
-        command_policy: CommandExecutionProfile,
         file_audit: WorkspaceFileAudit,
         sessions: ProcessSessionManager
     ) -> None:
-        """保存共享运行时上下文、命令策略和文件审计依赖。"""
+        """保存工作区、文件审计和进程会话依赖。"""
         super().__init__(core)
-        self._command_policy = command_policy
         self._file_audit = file_audit
         self._sessions = sessions
 
@@ -189,38 +195,23 @@ class ShellCommandExecutor(WorkspaceComponent):
             return None
         return self._file_audit.capture_file_fingerprints(hash_files=mode == "full")
 
-    def _record_shell_result(self, data: dict[str, typing.Any]) -> None:
-        """记录最近一次 shell_command 结果，供后续质量检查使用。"""
-        if not isinstance(data, dict):
-            return
-        record = dict(data)
-
-        self.core.last_shell_result = record
-
-        history = getattr(self.core, "validation_history", None)
-        if not isinstance(history, list):
-            history = []
-            self.core.validation_history = history
-        history.append(record)
-        del history[:-20]
-
     async def shell_command(
         self,
         *,
         command: str,
-        cwd: str = ".",
-        timeout_sec: int = 60,
-        output_encoding: str = "auto",
-        cid: str = "",
-        sid: str = "",
-        run_id: str = "",
-        environment_id: str = "",
+        cwd: str,
+        timeout_sec: int,
+        output_encoding: str,
+        cid: str,
+        sid: str,
+        run_id: str,
+        environment_id: str,
+        sandbox_mode: str,
+        sandbox_permissions: SandboxPermission,
+        additional_permissions: PermissionProfile | None,
         audit_files: bool = False,
-        sandbox_mode: str = "danger-full-access",
-        sandbox_permissions: object = "use_default",
-        additional_permissions: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any]:
-        """按执行元数据运行 shell 命令，必要时返回云端沙盒交接结果。"""
+        """按当前权限执行单条命令并返回受限长度的输出。"""
         cmd = str(command or "")
         if not cmd.strip():
             return self.fail_result("command_empty")
@@ -258,47 +249,11 @@ class ShellCommandExecutor(WorkspaceComponent):
         try:
             normalized_output_encoding = normalize_process_output_encoding(output_encoding)
         except ValueError:
-            result = self.fail_result(
+            return self.fail_result(
                 "output_encoding_invalid",
                 command=cmd,
                 output_encoding=str(output_encoding or "")
             )
-            self._record_shell_result(result.get("data") or {})
-            return result
-
-        policy = self._command_policy.local_command_policy(
-            command=cmd,
-            cwd=cwd,
-            timeout_sec=timeout_sec,
-            tool="shell_command",
-            arguments={
-                "command": cmd,
-                "cwd": str(cwd or "."),
-                "timeout_sec": int(timeout_sec or 60),
-                "output_encoding": normalized_output_encoding,
-            },
-        )
-
-        if not policy["ok"]:
-            data = {
-                "command": cmd,
-                "risk": policy.get("risk"),
-                "category": policy.get("category"),
-                "risk_signals": policy.get("reasons") or [],
-                "project_types": policy.get("project_types") or [],
-                "execution_target": policy.get("execution_target"),
-                "error": "execution_policy_blocked"
-            }
-            result = {
-                "ok": False,
-                "text": "shell_command blocked by execution policy",
-                "attachments": [],
-                "data": data,
-                "logs": []
-            }
-
-            self._record_shell_result(data)
-            return result
 
         workdir = self.resolve_path(cwd)
         if not workdir.is_dir():
@@ -307,17 +262,15 @@ class ShellCommandExecutor(WorkspaceComponent):
                 "command": cmd,
                 "error": "cwd_not_directory"
             }
-            result = {
+            return {
                 "ok": False,
                 "text": "shell_command cwd is not a directory",
                 "attachments": [],
                 "data": data,
                 "logs": []
             }
-            self._record_shell_result(data)
-            return result
 
-        normalized_additional_permissions: dict[str, typing.Any] | None = None
+        normalized_additional_permissions: PermissionProfile | None = None
         if additional_permissions is not None:
             try:
                 normalized_additional_permissions = normalize_permission_profile(
@@ -331,8 +284,9 @@ class ShellCommandExecutor(WorkspaceComponent):
                     detail=str(exc),
                 )
 
-        effective_timeout = int(policy.get("timeout_sec") or timeout_sec or 60)
-        output_limit = int(policy.get("output_limit") or self.max_output_chars)
+        effective_timeout = max(1, int(timeout_sec or SHELL_COMMAND_DEFAULT_TIMEOUT_SEC))
+        long_task = effective_timeout >= self.LONG_TASK_TIMEOUT_SEC
+        output_limit = self.LONG_TASK_OUTPUT_LIMIT if long_task else self.max_output_chars
 
         env = os.environ.copy()
         runtime = ShellRuntimeResolver.resolve(env=env)
@@ -380,7 +334,7 @@ class ShellCommandExecutor(WorkspaceComponent):
                 )
         except SandboxError as exc:
             failure = map_sandbox_failure(exc)
-            result = self.fail_result(
+            return self.fail_result(
                 failure.reason,
                 tool="shell_command",
                 command=cmd,
@@ -393,8 +347,6 @@ class ShellCommandExecutor(WorkspaceComponent):
                 retryable=failure.retryable,
                 detail=failure.detail,
             )
-            self._record_shell_result(result["data"])
-            return result
         except Exception as exc:
             observe_exception(
                 "shell_command.internal_error",
@@ -410,7 +362,7 @@ class ShellCommandExecutor(WorkspaceComponent):
                     else "local"
                 ),
             )
-            result = self.fail_result(
+            return self.fail_result(
                 "tool_internal_error",
                 tool="shell_command",
                 command=cmd,
@@ -427,8 +379,6 @@ class ShellCommandExecutor(WorkspaceComponent):
                 ),
                 exception_type=type(exc).__name__,
             )
-            self._record_shell_result(result["data"])
-            return result
 
         elapsed_ms = capture.elapsed_ms
         audit_after = self._capture_shell_audit(audit_mode)
@@ -479,10 +429,7 @@ class ShellCommandExecutor(WorkspaceComponent):
             "command": cmd,
             "resolved_command": exec_cmd,
             "cwd": self.relative_path(workdir),
-            "risk": policy.get("risk"),
-            "category": policy.get("category"),
-            "risk_signals": policy.get("reasons") or [],
-            "execution_target": policy.get("execution_target"),
+            **self.core.local_command_metadata(),
             "runtime": runtime_info,
             "runtime_name": runtime.name,
             "sandbox_mode": sandbox_mode,
@@ -492,8 +439,7 @@ class ShellCommandExecutor(WorkspaceComponent):
                 if sandbox_mode in {"read-only", "workspace-read", "workspace-write"}
                 else "local"
             ),
-            "project_types": policy.get("project_types") or [],
-            "long_task": bool(policy.get("long_task")),
+            "long_task": long_task,
             "timeout_sec": effective_timeout,
             "output_limit": output_limit,
             "stdout_truncated": stdout_truncated,
@@ -542,8 +488,6 @@ class ShellCommandExecutor(WorkspaceComponent):
                 )
             self.core.enrich_failure_facts(data)
 
-        self._record_shell_result(data)
-
         return {
             "ok": ok,
             "text": f"shell_command {'ok' if ok else 'failed'} exit_code={exit_code} elapsed_ms={elapsed_ms}",
@@ -561,7 +505,7 @@ class ShellCommandExecutor(WorkspaceComponent):
         env: dict[str, str],
         timeout_sec: int,
         sandbox_mode: str,
-        additional_permissions: dict[str, typing.Any] | None,
+        additional_permissions: PermissionProfile | None,
         cid: str,
         sid: str,
         run_id: str,

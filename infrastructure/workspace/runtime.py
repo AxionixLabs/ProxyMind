@@ -4,16 +4,24 @@
 import os
 import typing
 
+from agent.domain.execution_policy import SandboxPermission
+from agent.domain.permission_profiles import PermissionProfile
 from agent.ports.capabilities import SandboxMode
 from agent.ports.process_tools import (
+    EXEC_COMMAND_DEFAULT_COLUMNS,
+    EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC,
+    EXEC_COMMAND_DEFAULT_OUTPUT_CHARS,
+    EXEC_COMMAND_DEFAULT_ROWS,
+    EXEC_COMMAND_DEFAULT_TIMEOUT_SEC,
     EXEC_COMMAND_DEFAULT_YIELD_MS,
+    SHELL_COMMAND_DEFAULT_TIMEOUT_SEC,
+    WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
     WRITE_STDIN_DEFAULT_WAIT_MS,
     ProcessSessionSnapshot,
 )
 from infrastructure.platform.process_sessions import ProcessSessionManager
 from infrastructure.workspace.commands.audit import WorkspaceFileAudit
 from infrastructure.workspace.commands.process import ProcessCommandExecutor
-from infrastructure.workspace.commands.profile import CommandExecutionProfile
 from infrastructure.workspace.commands.shell import ShellCommandExecutor
 from infrastructure.workspace.commands.user_shell import UserShellExecution
 from infrastructure.workspace.context import WorkspaceContext
@@ -41,19 +49,16 @@ class WorkspaceCoding(WorkspaceContext):
             relative_path=self.relative_path,
         )
 
-        self._command_policy = CommandExecutionProfile(self)
         self._file_audit = WorkspaceFileAudit(self)
 
         self._shell_command = ShellCommandExecutor(
             self,
-            command_policy=self._command_policy,
             file_audit=self._file_audit,
             sessions=self._process_sessions,
         )
 
         self._exec_command = ProcessCommandExecutor(
             self,
-            command_policy=self._command_policy,
             file_audit=self._file_audit,
             sessions=self._process_sessions,
         )
@@ -63,11 +68,11 @@ class WorkspaceCoding(WorkspaceContext):
         *,
         command: str,
         cwd: str = ".",
-        timeout_sec: int = 60,
+        timeout_sec: int = SHELL_COMMAND_DEFAULT_TIMEOUT_SEC,
         output_encoding: str = "auto",
         sandbox_mode: SandboxMode = "danger-full-access",
-        sandbox_permissions: object = "use_default",
-        additional_permissions: dict[str, typing.Any] | None = None,
+        sandbox_permissions: SandboxPermission = "use_default",
+        additional_permissions: PermissionProfile | None = None,
         cid: str = "",
         sid: str = "",
         run_id: str = "",
@@ -95,12 +100,12 @@ class WorkspaceCoding(WorkspaceContext):
         cwd: str = ".",
         shell: str | None = None,
         tty: bool = False,
-        terminal_rows: int = 24,
-        terminal_columns: int = 80,
+        terminal_rows: int = EXEC_COMMAND_DEFAULT_ROWS,
+        terminal_columns: int = EXEC_COMMAND_DEFAULT_COLUMNS,
         yield_time_ms: int = EXEC_COMMAND_DEFAULT_YIELD_MS,
-        max_output_chars: int = 24000,
-        timeout_sec: int = 1800,
-        idle_timeout_sec: int = 300,
+        max_output_chars: int = EXEC_COMMAND_DEFAULT_OUTPUT_CHARS,
+        timeout_sec: int = EXEC_COMMAND_DEFAULT_TIMEOUT_SEC,
+        idle_timeout_sec: int = EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC,
         cid: str = "",
         sid: str = "",
         run_id: str = "",
@@ -108,8 +113,8 @@ class WorkspaceCoding(WorkspaceContext):
         call_id: str = "",
         environment_id: str = "",
         sandbox_mode: SandboxMode = "danger-full-access",
-        sandbox_permissions: object = "use_default",
-        additional_permissions: dict[str, typing.Any] | None = None,
+        sandbox_permissions: SandboxPermission = "use_default",
+        additional_permissions: PermissionProfile | None = None,
     ) -> dict[str, typing.Any]:
         """启动可持续读写的 shell 命令会话。"""
         return await self._exec_command.exec_command(
@@ -140,7 +145,7 @@ class WorkspaceCoding(WorkspaceContext):
         session_id: str,
         stdin: str = "",
         wait_ms: int = WRITE_STDIN_DEFAULT_WAIT_MS,
-        max_output_chars: int = 12000,
+        max_output_chars: int = WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
         control: str = "none",
         terminal_rows: int | None = None,
         terminal_columns: int | None = None,

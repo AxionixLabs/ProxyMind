@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import typing
+from pathlib import Path
 
 from agent.application.approvals.amendments import approval_execpolicy_amendment
 from agent.application.tools.authorization import (
@@ -12,6 +13,9 @@ from agent.application.tools.authorization import (
 from agent.application.tools.coding_schemas import (
     CUA_REPL_JS_INPUT_SCHEMA,
     CUA_REPL_JS_RESET_INPUT_SCHEMA,
+    EXEC_COMMAND_INPUT_SCHEMA,
+    SHELL_COMMAND_INPUT_SCHEMA,
+    WRITE_STDIN_INPUT_SCHEMA,
 )
 from agent.application.tools.context import ToolHandlerContext
 from agent.application.tools.definitions import ClientTool
@@ -19,10 +23,18 @@ from agent.application.tools.execution_results import (
     client_execution_failure,
     client_execution_result,
 )
+from agent.application.tools.processes import (
+    EXEC_COMMAND_TOOL,
+    SHELL_COMMAND_TOOL,
+    WRITE_STDIN_TOOL,
+)
 from agent.application.tools.results import LocalToolResult
 from agent.domain.execution_policy import validate_sandbox_permission_arguments
 from agent.domain.identifiers import derive_stable_id
-from agent.domain.permission_profiles import normalize_permission_profile
+from agent.domain.permission_profiles import (
+    normalize_permission_profile,
+    normalize_working_directory,
+)
 from agent.domain.tool_policy import (
     CUA_REPL_JS_RESET_TOOL,
     CUA_REPL_JS_TOOL,
@@ -37,8 +49,6 @@ from agent.ports.javascript import (
     JavaScriptResetDisposition,
     NestedToolOutput,
 )
-from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_YIELD_MS
-from agent.ports.process_tools import WRITE_STDIN_DEFAULT_WAIT_MS
 from agent.ports.workspace import ExecutionPolicy
 
 __all__ = (
@@ -49,11 +59,12 @@ __all__ = (
 
 
 CUA_REPL_JS_TOOL_NAMES = frozenset({CUA_REPL_JS_TOOL, CUA_REPL_JS_RESET_TOOL})
-NESTED_PROCESS_TOOLS = frozenset({
-    "shell_command",
-    "exec_command",
-    "write_stdin",
-})
+_PROCESS_SCHEMAS = {
+    SHELL_COMMAND_TOOL: SHELL_COMMAND_INPUT_SCHEMA,
+    EXEC_COMMAND_TOOL: EXEC_COMMAND_INPUT_SCHEMA,
+    WRITE_STDIN_TOOL: WRITE_STDIN_INPUT_SCHEMA,
+}
+NESTED_PROCESS_TOOLS = frozenset(_PROCESS_SCHEMAS)
 
 CUA_REPL_JS_DESCRIPTION = (
     "在当前 sid 持有的持久 Node.js Kernel 中执行 JavaScript，支持顶层 await 和 fetch，"
@@ -230,7 +241,7 @@ def _cua_repl_js_arguments(arguments: dict[str, typing.Any]) -> dict[str, typing
             "cua_repl_js code must be a string",
         )
 
-    timeout_ms = arguments.get("timeout_ms", 30000)
+    timeout_ms = arguments.get("timeout_ms", CUA_REPL_JS_INPUT_SCHEMA["properties"]["timeout_ms"]["default"])
     if (
         isinstance(timeout_ms, bool)
         or not isinstance(timeout_ms, int)
@@ -260,84 +271,22 @@ def _nested_canonical_arguments(
     tool: str,
     arguments: dict[str, typing.Any],
 ) -> dict[str, typing.Any]:
-    """补齐嵌套进程工具需要的 canonical 默认参数。"""
-    if tool == "shell_command":
-        canonical = {
-            "command": str(arguments.get("command") or ""),
-            "cwd": str(arguments.get("cwd") or "."),
-            "timeout_sec": int(arguments.get("timeout_sec") or 60),
-            "output_encoding": str(arguments.get("output_encoding") or "auto"),
-            "sandbox_permissions": str(
-                arguments.get("sandbox_permissions") or "use_default"
-            ),
-            **(
-                {"justification": str(arguments.get("justification") or "")}
-                if "justification" in arguments
-                else {}
-            ),
-        }
-        if arguments.get("environment_id") not in (None, ""):
-            canonical["environment_id"] = str(arguments["environment_id"])
-        if arguments.get("additional_permissions") is not None:
-            canonical["additional_permissions"] = arguments[
-                "additional_permissions"
-            ]
-        return canonical
-    if tool == "exec_command":
-        canonical = {
-            "command": str(arguments.get("command") or ""),
-            "cwd": str(arguments.get("cwd") or "."),
-            "shell": str(arguments.get("shell") or "") or None,
-            "tty": bool(arguments.get("tty", False)),
-            "terminal_rows": int(arguments.get("terminal_rows") or 24),
-            "terminal_columns": int(arguments.get("terminal_columns") or 80),
-            "yield_time_ms": int(
-                arguments.get(
-                    "yield_time_ms",
-                    EXEC_COMMAND_DEFAULT_YIELD_MS,
-                )
-            ),
-            "max_output_chars": int(arguments.get("max_output_chars") or 24000),
-            "timeout_sec": int(arguments.get("timeout_sec") or 1800),
-            "idle_timeout_sec": int(arguments.get("idle_timeout_sec") or 300),
-            "sandbox_permissions": str(
-                arguments.get("sandbox_permissions") or "use_default"
-            ),
-            **(
-                {"justification": str(arguments.get("justification") or "")}
-                if "justification" in arguments
-                else {}
-            ),
-        }
-        if arguments.get("environment_id") not in (None, ""):
-            canonical["environment_id"] = str(arguments["environment_id"])
-        if arguments.get("additional_permissions") is not None:
-            canonical["additional_permissions"] = arguments[
-                "additional_permissions"
-            ]
-        return canonical
-    if tool == "write_stdin":
-        return {
-            "session_id": str(arguments.get("session_id") or ""),
-            "stdin": str(arguments.get("stdin") or ""),
-            "wait_ms": int(
-                arguments.get(
-                    "wait_ms",
-                    WRITE_STDIN_DEFAULT_WAIT_MS,
-                )
-            ),
-            "max_output_chars": int(arguments.get("max_output_chars") or 12000),
-            "control": str(arguments.get("control") or "none"),
-            **(
-                {
-                    "terminal_rows": int(arguments["terminal_rows"]),
-                    "terminal_columns": int(arguments["terminal_columns"]),
-                }
-                if str(arguments.get("control") or "none") == "resize"
-                else {}
-            ),
-        }
-    return dict(arguments)
+    """仅用进程工具公开字段与默认值生成审批参数，保留宿主的环境标识。"""
+    properties = _PROCESS_SCHEMAS[tool]["properties"]
+    ignore_size = tool == WRITE_STDIN_TOOL and arguments.get("control") != "resize"
+    canonical = {}
+    for name, field in properties.items():
+        if ignore_size and name in {"terminal_rows", "terminal_columns"}:
+            continue
+        if name in arguments:
+            canonical[name] = arguments[name]
+        elif "default" in field:
+            canonical[name] = field["default"]
+    if tool == EXEC_COMMAND_TOOL:
+        canonical["shell"] = arguments.get("shell") or None
+    if tool != WRITE_STDIN_TOOL and arguments.get("environment_id") not in (None, ""):
+        canonical["environment_id"] = str(arguments["environment_id"])
+    return canonical
 
 
 async def _authorize_nested_tool(
@@ -367,7 +316,10 @@ async def _authorize_nested_tool(
             str(error),
         ) from error
 
-    command_cwd = arguments.get("cwd") or runtime.turn_context.cwd
+    canonical = _nested_canonical_arguments(tool, arguments)
+    command_cwd = normalize_working_directory(
+        Path(runtime.turn_context.cwd) / str(canonical.get("cwd") or ".").strip()
+    )
     additional_permissions = arguments.get("additional_permissions")
     if additional_permissions is not None:
         try:
@@ -413,7 +365,6 @@ async def _authorize_nested_tool(
         or additional_approval_required
     )
     approved = not requires_approval
-    canonical = _nested_canonical_arguments(tool, arguments)
     if additional_permissions is not None:
         canonical["additional_permissions"] = additional_permissions
 

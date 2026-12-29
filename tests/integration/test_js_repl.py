@@ -8,6 +8,7 @@
 
 import asyncio
 import base64
+import inspect
 import json
 import os
 import re
@@ -50,6 +51,7 @@ from main import (
 from infrastructure.config.execution_policy import PolicyParser
 from infrastructure.config.execution_policy_manager import ExecPolicyManager
 from agent.ports.capabilities import SandboxMode
+from agent.ports.process_tools import WorkspaceProcessPort
 from agent.ports.javascript import (
     JavaScriptExecution,
     JavaScriptExecutionError,
@@ -65,6 +67,7 @@ from infrastructure.sidecars.javascript.process import (
 )
 from infrastructure.sidecars.javascript.protocol import FRAME_MAX_BYTES
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
+from infrastructure.workspace.runtime import WorkspaceCoding
 from infrastructure.platform.images import FileImageReader
 from agent.application.turns.context import AgentContext, ToolInvocation, TurnContext
 from agent.harness.tools.client_calls import ClientToolCallRunner
@@ -94,18 +97,31 @@ def test_javascript_failure_limits_model_diagnostics() -> None:
         assert "private-stderr" not in internal["text"]
 
 
-def test_nested_process_tool_defaults_match_public_contract() -> None:
-    exec_arguments = _nested_canonical_arguments(
-        "exec_command",
-        {"command": "echo test"},
-    )
-    write_arguments = _nested_canonical_arguments(
-        "write_stdin",
-        {"session_id": "exec_test"},
-    )
+@pytest.mark.parametrize("tool", ["shell_command", "exec_command", "write_stdin"])
+def test_nested_process_tool_defaults_match_public_contract(tool: str) -> None:
+    tools = process_tools(AsyncMock(spec=WorkspaceProcessPort))
+    schema = next(item.input_schema for item in tools if item.name == tool)
+    supplied = {"session_id": "exec_test"} if tool == "write_stdin" else {"command": "echo test"}
+    canonical = _nested_canonical_arguments(tool, supplied)
+    for name, field in schema["properties"].items():
+        if "default" in field:
+            assert canonical[name] == field["default"]
+            for owner in (WorkspaceProcessPort, WorkspaceCoding):
+                assert inspect.signature(getattr(owner, tool)).parameters[name].default == canonical[name]
+    assert _nested_canonical_arguments(tool, canonical) == canonical
 
-    assert exec_arguments["yield_time_ms"] == 10_000
-    assert write_arguments["wait_ms"] == 250
+
+def test_nested_approval_preserves_explicit_values_and_filters_untrusted_fields() -> None:
+    supplied = {"command": "echo test", "yield_time_ms": 0, "tty": False, "policy_fingerprint": "untrusted"}
+    command = _nested_canonical_arguments("exec_command", supplied)
+    assert command["yield_time_ms"] == 0 and command["tty"] is False and command["shell"] is None
+    assert "policy_fingerprint" not in command and "policy_fingerprint" in supplied
+    size = {"terminal_rows": 40, "terminal_columns": 120}
+    poll = {"session_id": "exec_test", "wait_ms": 0, **size}
+    read = _nested_canonical_arguments("write_stdin", poll)
+    assert read["wait_ms"] == 0 and not size.keys() & read.keys()
+    resized = _nested_canonical_arguments("write_stdin", {**poll, "control": "resize"})
+    assert size.items() <= resized.items()
 
 
 async def _execute(
@@ -1340,7 +1356,10 @@ async def test_nested_session_approval_matches_only_the_same_execution_boundary(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("preset", ["auto", "full-access"])
-async def test_nested_permission_requests_cannot_reuse_kernel_grants(tmp_path: Path, preset: str) -> None:
+@pytest.mark.parametrize("cwd", [None, "subdir"])
+async def test_nested_permission_requests_cannot_reuse_kernel_grants(
+    tmp_path: Path, preset: str, cwd: str | None,
+) -> None:
     turn = TurnContext.create(
         agent=AgentContext.root("sid_local"), cid="cid_local", sid="sid_local", source="test",
         pref_config={}, cwd=str(tmp_path), permissions=preset_permissions(preset), turn_id="turn_local",
@@ -1355,6 +1374,7 @@ async def test_nested_permission_requests_cannot_reuse_kernel_grants(tmp_path: P
             approval_coordinator=coordinator,
             arguments={
                 "command": "echo hello", "sandbox_permissions": "with_additional_permissions",
+                **({"cwd": cwd} if cwd else {}),
                 "additional_permissions": {"file_system": {"read": ["relative"]}},
             },
         )
@@ -1366,7 +1386,9 @@ async def test_nested_permission_requests_cannot_reuse_kernel_grants(tmp_path: P
         request = coordinator.request_outcome.await_args.args[0]
         assert request["sid"] == turn.sid and request["turn_id"] == turn.turn_id
         assert request["available_decisions"] == ["accept", "decline", "cancel"]
-        assert request["additional_permissions"] == {"file_system": {"read": [str(tmp_path / "relative")]}}
+        workdir = (tmp_path / (cwd or ".")).resolve()
+        assert request["cwd"] == str(workdir)
+        assert request["additional_permissions"] == {"file_system": {"read": [str(workdir / "relative")]}}
 
 
 @pytest.mark.anyio

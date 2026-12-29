@@ -783,7 +783,12 @@ async def test_goal_preflight_failure_can_retry_but_unknown_result_cannot(tmp_pa
     context = SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock())
     execution = SimpleNamespace(context=context, goal=GoalRun("Test", 10))
     client = Mock(request=AsyncMock(), cancel_goal_operation=AsyncMock())
-    client.request.side_effect = [SimpleNamespace(goal=None), SimpleNamespace(goal=None), TimeoutError()]
+    client.request.side_effect = [
+        SimpleNamespace(goal=SimpleNamespace(thread_id="tid")),
+        SimpleNamespace(goal=None),
+        SimpleNamespace(goal=None),
+        TimeoutError(),
+    ]
     route = Mock()
     route.turn_for_interrupt.return_value = None
     route.is_finished.return_value = False
@@ -791,14 +796,21 @@ async def test_goal_preflight_failure_can_retry_but_unknown_result_cannot(tmp_pa
     sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set())
     with sdk.ReceiptStore() as store:
         client.receipts = store
+        refused = await kernel._submit(client, "tid", execution, sink)
+        assert refused.status == "failed" and refused.error and "已有目标" in refused.error
+        assert store.turn("tid", "key") is None
+        client.register_goal_operation.assert_not_called()
         assert (await kernel._submit(client, "tid", execution, sink)).status == "failed"
         assert store.turn("tid", "key") is None
         client.cancel_goal_operation.assert_not_awaited()
         for _ in range(2):
             assert (await kernel._submit(client, "tid", execution, sink)).status == "reconciliation_required"
         assert [call.args[0] for call in client.request.await_args_list] == [
-            "thread/goal/get", "thread/goal/get", "thread/goal/set",
+            "thread/goal/get", "thread/goal/get", "thread/goal/get", "thread/goal/set",
         ]
+        assert client.request.await_args.args[1] == {
+            "threadId": "tid", "origin": "user", "objective": "Test", "tokenBudget": 10, "status": "active",
+        }
         client.cancel_goal_operation.assert_awaited_once_with(route)
         assert client.unregister_goal_operation.call_count == 2
 
@@ -1543,6 +1555,7 @@ async def _verify_goal(runtime, sessions, history, preferences, cwd, cid, sid, r
         with pytest.raises(asyncio.CancelledError):
             await operation
     assert sink.submission_result.status == "interrupted"
+    assert sink.submission_result.reason == "paused"
     assert sink.submission_result.response_id
     assert host.active_turn is None and not sessions.active_threads
     assert (await tasks.goal(cid, sid, "get")).status == "paused"

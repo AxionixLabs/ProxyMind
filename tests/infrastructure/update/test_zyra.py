@@ -49,6 +49,14 @@ def _check(active: Receipt, latest: Receipt, **changes: str) -> bytes:
     }).encode()
 
 
+def test_receipt_rejects_duplicate_fields(tmp_path: Path) -> None:
+    receipt = _receipt(tmp_path, "a" * 64)
+    raw = receipt.model_dump_json().encode()
+    assert Receipt.parse(raw, "sky", receipt.target) == receipt
+    with pytest.raises(ValueError, match="Duplicate"):
+        Receipt.parse(b'{"component":"other",' + raw[1:], "sky", receipt.target)
+
+
 @pytest.mark.anyio
 async def test_background_check_is_coalesced_and_activated_only_after_validation(tmp_path: Path) -> None:
     source = RuntimeSource(tmp_path / INSTALLER, "sky", "win32-x64", tmp_path / "meta")

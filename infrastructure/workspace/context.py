@@ -6,6 +6,7 @@ import os
 import typing
 from pathlib import Path
 
+from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_OUTPUT_CHARS
 from infrastructure.platform.encoding import (
     decode_process_output,
     process_output_encodings,
@@ -99,10 +100,7 @@ class WorkspaceContext(object):
 
         self.max_read_bytes: int = 512_000
         self.max_write_bytes: int = 1_000_000
-        self.max_output_chars: int = 24_000
-
-        self.last_shell_result: dict[str, typing.Any] | None = None
-        self.validation_history: list[dict[str, typing.Any]] = []
+        self.max_output_chars: int = EXEC_COMMAND_DEFAULT_OUTPUT_CHARS
 
     def relative_path(self, path: Path) -> str:
         """把路径转换为相对工作区的展示路径。"""
@@ -230,6 +228,17 @@ class WorkspaceContext(object):
         return hashlib.sha256(data).hexdigest()
 
     @staticmethod
+    def local_command_metadata() -> dict[str, str | list[str]]:
+        """为单次命令和持续命令的首次结果提供本地执行元数据。"""
+        return {
+            "risk": "local",
+            "category": "command",
+            "risk_signals": [],
+            "execution_target": "local",
+            "project_types": [],
+        }
+
+    @staticmethod
     def ok_result(text: str, **data: typing.Any) -> dict[str, typing.Any]:
         """构造统一的成功工具返回结构。"""
         payload = {"ok": True, **data}
@@ -344,16 +353,6 @@ class WorkspaceComponent(object):
     def max_output_chars(self) -> int:
         """返回命令输出的字符上限。"""
         return self.core.max_output_chars
-
-    @property
-    def last_shell_result(self) -> dict[str, typing.Any] | None:
-        """返回最近一次 shell 执行结果。"""
-        return self.core.last_shell_result
-
-    @property
-    def validation_history(self) -> list[dict[str, typing.Any]]:
-        """返回当前会话记录的验证历史。"""
-        return self.core.validation_history
 
     @staticmethod
     def decode_bytes(data: bytes) -> str:

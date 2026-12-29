@@ -168,6 +168,13 @@ class NativeTasks:
             return tuple(rows)
 
 
+def _goal_result(result: RunResult, state: str) -> RunResult:
+    """将已确认的目标停止原因用于实时、取消和回放结果，保留内核报告的错误。"""
+    if state in {"active", "complete"} or result.status not in {"completed", "interrupted"}:
+        return result
+    return replace(result, status="interrupted", reason=state, error=result.error or f"目标已停止 · {state}")
+
+
 async def run_goal(
     client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution,
     sink: NativeOutput, sessions: NativeSessions | None,
@@ -187,6 +194,7 @@ async def run_goal(
         raise ValueError("缺少目标")
     ctx = execution.context
     token = ("turn", tid, ctx.turn_id)
+    # SDK 的 start_goal_operation 会先清除旧目标，且不能传入用户授权来源和令牌预算。
     params = {
         "threadId": tid, "origin": "user", "objective": goal.objective,
         "tokenBudget": goal.budget, "status": "active",
@@ -205,9 +213,7 @@ async def run_goal(
         prior = client.receipts.claim(token, params)
         if prior is not None:
             result = await sink.finish(await recorded_turn(client, client.receipts, tid, ctx.turn_id))
-            if result.status == "interrupted" and prior.state != "active":
-                return replace(result, reason=prior.state, error=f"目标已停止 · {prior.state}")
-            return result
+            return _goal_result(result, prior.state)
         pending = True
         started = await client.request("thread/goal/set", params, response_model=ThreadGoalSetResponse)
         if started.goal.thread_id != tid or started.goal.token_budget != goal.budget:
@@ -216,12 +222,10 @@ async def run_goal(
             sessions.active_threads[ctx.sid] = active
         if sink.input_event:
             sink.input_event(MarkerEvent(type="turn.started", cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id))
+        # SDK 可能已预读后续轮次，按事件队列的顺序绑定审批和回执。
         while True:
-            if current:
+            async with asyncio.timeout(None if current else 30):
                 event = (await client.next_goal_notification(route)).payload
-            else:
-                async with asyncio.timeout(30):
-                    event = (await client.next_goal_notification(route)).payload
             if isinstance(event, ThreadGoalUpdatedNotification):
                 status = event.goal.status.value
             elif isinstance(event, ThreadGoalClearedNotification):
@@ -238,22 +242,17 @@ async def run_goal(
                     sink.host.active_turn = (tid, current)
             elif current:
                 result = await sink.consume(event, current)
-                if result is not None:
-                    completed = result
-                    current = ""
-                    if sink.host:
-                        sink.host.active_turn = None
-                    if not result.ok:
-                        break
-            if not current and status != "active" and completed is not None:
-                break
-        if completed is None:
-            raise RuntimeError("内核目标尚无终态")
-        pending = status == "active"
-        client.receipts.record(token, status, completed.response_id, {"turnId": completed.response_id})
-        if completed.ok and status != "complete":
-            return replace(completed, status="interrupted", reason=status, error=f"目标已停止 · {status}")
-        return completed
+                if result is None:
+                    continue
+                completed = result
+                current = ""
+                if sink.host:
+                    sink.host.active_turn = None
+            if current or completed is None or (completed.ok and status == "active"):
+                continue
+            pending = status == "active"
+            client.receipts.record(token, status, completed.response_id, {"turnId": completed.response_id})
+            return _goal_result(completed, status)
     finally:
         if sink.host:
             sink.host.active_turn = None
@@ -273,11 +272,7 @@ async def run_goal(
                             state = "cleared"
                         if route.is_finished() and last is not None and state != "active":
                             client.receipts.record(token, state, last.id, {"turnId": last.id})
-                            result = await sink.finish(last)
-                            sink.submission_result = (
-                                replace(result, status="interrupted", reason=state)
-                                if result.ok and state != "complete" else result
-                            )
+                            sink.submission_result = _goal_result(await sink.finish(last), state)
         finally:
             client.unregister_goal_operation(route)
             route.finish()

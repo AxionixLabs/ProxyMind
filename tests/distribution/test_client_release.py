@@ -14,7 +14,9 @@ import pytest
 
 import build
 from infrastructure.errors import AppError
+from infrastructure.update.sky_manifest import WORKER
 from metadata import const
+from tests.fixtures.sky import sky_receipt
 from tools import client_release as release
 from tools import runtime_feed as feed
 
@@ -102,22 +104,32 @@ def test_publish_uses_checked_tarball_and_remote_hash(tmp_path):
         assert run.call_args.args[1:4] == ("npm", "publish", str(archive))
 
 
-def test_worker_entry_must_be_pinned(tmp_path):
-    path = tmp_path / release.WORKER
-    path.parent.mkdir(parents=True)
-    path.write_bytes(b"worker")
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({
-        "node_repl": {"protocol": 1, "worker": release.WORKER},
-        "files": {release.WORKER: release.digest(path)},
+def test_worker_entry_must_be_pinned_before_packing(tmp_path):
+    receipt = sky_receipt(tmp_path)
+    dist = release.prepare_script(tmp_path, receipt["root"])
+    channel = feed.Channel(feed.PREVIEW, "sky", receipt["target"])
+    publisher = feed.Publisher(feed.PREVIEW, release.Ed25519PrivateKey.generate())
+    installer = tmp_path / "zyra"
+    archive = b"archive"
+    digest = hashlib.sha256(archive).hexdigest()
+    name = f"sky-{channel.target}-{digest}.zip"
+    (tmp_path / name).write_bytes(archive)
+    (tmp_path / "sky.json").write_text(json.dumps({
+        "schema": 1, "component": "sky", "target": channel.target,
+        "releases": [dict(version=receipt["version"], bytes=len(archive), sha256=digest,
+                          manifestSha256=receipt["manifestSha256"], url=channel.directory + "/" + name)],
     }))
-    assert release.prepare_script(tmp_path, str(tmp_path)) == tmp_path
-    path.write_bytes(b"tampered")
-    with pytest.raises(AppError, match="integrity"):
-        release.prepare_script(tmp_path, str(tmp_path))
-    manifest.write_text("{}")
-    with pytest.raises(AppError, match="protocol"):
-        release.prepare_script(tmp_path, str(tmp_path))
+    with patch.object(release, "run") as pack:
+        asset = release.prepare_object(installer, dist, tmp_path, publisher, channel, None)
+        assert asset.entry.manifestSha256 == receipt["manifestSha256"]
+        pack.assert_called_once_with(release.ROOT, str(installer), "pack", str(dist), str(tmp_path), channel.directory)
+        (dist / WORKER).write_bytes(b"tampered")
+        with pytest.raises(AppError, match="integrity"):
+            release.prepare_object(installer, dist, tmp_path, publisher, channel, None)
+        invalid = sky_receipt(tmp_path, extra_worker_field=True)
+        with pytest.raises(AppError, match="protocol"):
+            release.prepare_object(installer, Path(invalid["root"]), tmp_path, publisher, channel, None)
+        assert pack.call_count == 1
 
 
 @pytest.mark.parametrize("ops", ["darwin", "win32"])
