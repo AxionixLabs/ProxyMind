@@ -370,6 +370,8 @@ class TuiTurnInputControl(object):
 
     def _capture_payload(self, submission: TuiSubmission) -> TuiSubmission:
         """固定提交时有效的附件与扩展输入。"""
+        if submission.payload_bound:
+            return submission
         attachments: tuple[dict[str, typing.Any], ...] = ()
         if self._controller.attach.has_pending_attachments():
             attachments = tuple(

@@ -1,14 +1,21 @@
 """验证本地轮次、中断、输入回执与持久化门禁的故障窗口。"""
 
 import asyncio
+from dataclasses import replace
 from unittest.mock import (
     AsyncMock,
     Mock,
+    patch,
 )
 from types import SimpleNamespace
 
 import pytest
 
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.adapters.protocol.native_sessions import (
+    NativeSessions,
+    ThreadBinding,
+)
 from agent.application.turns.run_result import RunResult
 from agent.composition import open_turn_application
 from agent.ports import RunRecoveryRequired
@@ -18,7 +25,12 @@ from agent.protocol import (
 )
 from frontends.tui.core.queued import TuiSubmission
 from frontends.tui.core.runtime import TuiRuntime
+from frontends.tui.session.loop import _restore_recovery_commands
 from frontends.tui.session.turn_input import TuiTurnInputControl
+from infrastructure.persistence.transcripts import (
+    TranscriptReader,
+    TranscriptWriter,
+)
 from protocol.schema.stream_events import MarkerEvent
 from agent.ports.conversation import (
     ConfirmedTurn,
@@ -214,3 +226,100 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
 
     assert dispatched == ["run-second", "run-third"]
     assert accepted == ["run-first"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("already_written", [False, True])
+async def test_disconnect_recovers_one_final_answer_before_unlocking(tmp_path, already_written):
+    sdk = pytest.importorskip("agent_runtime")
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    application = open_turn_application(tmp_path / "runtime.db")
+    command = _durable_command(session_id="session", run_id="run", turn_id="turn")
+    coordinates = command.coordinates
+    assert coordinates is not None
+    tid = "native-thread"
+    ThreadBinding(tmp_path, "", coordinates.cid, coordinates.sid).resolve(tid)
+    with sdk.ReceiptStore(str(tmp_path / "receipts.sqlite3")) as store:
+        key = ("turn", tid, coordinates.turn_id)
+        store.claim(key, {})
+        store.record(key, "accepted", "native-turn", {})
+    path = tmp_path / "session.jsonl"
+    writer = TranscriptWriter(path, session_id=coordinates.sid, turn_id=coordinates.turn_id)
+    writer.open()
+    if already_written:
+        writer.append("message.created", actor="assistant", payload={"content": "done", "item_id": "reply"})
+    writer.append("turn.reconciliation_required", actor="system")
+    writer.close()
+    history = Mock()
+    history.read_transcript.side_effect = lambda sid: TranscriptReader(path).read()
+    sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), history, str, TranscriptWriter, lambda sid: str(path))
+    client = AsyncMock()
+    turn = api.Turn.model_validate({
+        "id": "native-turn", "status": "completed", "items": [
+            {"id": "progress", "type": "agentMessage", "phase": "commentary", "text": "progress"},
+            {"id": "reply", "type": "agentMessage", "phase": "final_answer", "text": "done"},
+        ],
+    })
+
+    async def disconnect(_command):
+        return RunResult(status="reconciliation_required")
+
+    try:
+        await application.submit(command, disconnect)
+        with patch.object(NativeRuntime, "configure"), patch.object(sdk, "AsyncAgentRuntimeClient") as create:
+            create.return_value.__aenter__.return_value = client
+            client.reconcile_turn.return_value = turn.model_copy(update={"id": "different"})
+            mismatch = await application.reconcile_local_session(command.session_id, sessions)
+            assert mismatch.pending and not mismatch.confirmed_turns
+            client.reconcile_turn.return_value = turn
+            unwritable = replace(sessions, writer=Mock())
+            missing = await application.reconcile_local_session(command.session_id, unwritable)
+            assert missing.pending and not missing.confirmed_turns
+            result = await application.reconcile_local_session(command.session_id, sessions)
+            assert not result.pending
+            assert result.confirmed_turns == (ConfirmedTurn(coordinates, "completed", "" if already_written else "done"),)
+            host = Mock()
+            runtime = Mock(terminal_width=80, hyperlinks_enabled=False)
+            _restore_recovery_commands(host, runtime, Mock(), result)
+            host.conversation.confirm_recovery.assert_called_once_with(result.confirmed_turns[0])
+            assert runtime.queue_background_block.call_count == int(not already_written)
+            assert await sessions.reconcile_turn(coordinates) == ConfirmedTurn(coordinates, "completed")
+            assert client.reconcile_turn.await_count == 3
+            client.submit_once.assert_not_called()
+        events = TranscriptReader(path).read()
+        assert events[-1].event == "turn.completed"
+        assert [e.payload["content"] for e in events if e.actor == "assistant"] == ["done"]
+    finally:
+        await application.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("text", ["", "inspect"])
+async def test_steering_preserves_bound_attachment_and_leaves_new_draft_alone(tmp_path, text):
+    runtime = TuiRuntime()
+    sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), Mock(), str, Mock(), str)
+    received = asyncio.Event()
+
+    async def send(value):
+        received.set()
+        return True
+
+    submit = AsyncMock(side_effect=send)
+    sessions.controls[("c", "s", "turn")] = submit
+    controller = Mock()
+    control = TuiTurnInputControl(
+        controller, runtime, _SessionState(), cid="c", sid="s", turn_id="turn", protocol_client=sessions,
+    )
+    try:
+        control.handle_event(MarkerEvent(type="turn.started", turn_id="turn"))
+        image = {"filename": "capture.png"}
+        assert control.submit(TuiSubmission(
+            value=text, editable_text=text, paste_store={}, attachments=(image,), payload_bound=True,
+        ), False)
+        await asyncio.wait_for(received.wait(), 1)
+        submit.assert_awaited_once()
+        value = submit.await_args.args[0]
+        assert value.text == text and value.attachments == (image,)
+        controller.attach.consume_pending_attachments.assert_not_called()
+    finally:
+        await control.close()
