@@ -424,7 +424,7 @@ async def _select_resume_session(
 
     async def unarchive_session(row: ResumeRow) -> ResumeRow:
         """恢复 CLI picker 中选择的 archived 会话。"""
-        await host.conversation.history.unarchive(cid=row.cid, sid=row.sid)
+        host.conversation.history.unarchive(cid=row.cid, sid=row.sid)
         return replace(row, status=ResumeSessionStatus.ACTIVE)
 
     runtime = require_tui_runtime(host.frontend.runtime)

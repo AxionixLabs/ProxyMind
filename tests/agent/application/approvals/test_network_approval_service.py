@@ -4,12 +4,13 @@ import pytest
 
 from agent.application.approvals.models import ApprovalOutcome
 from agent.application.approvals.network import NetworkApprovalService
-from agent.domain.approvals import NetworkProtocol, NetworkTarget
-from infrastructure.platform.network import (
+from agent.domain.approvals import (
     BlockedNetworkRequest,
     NetworkDecision,
-    StaticNetworkPolicy,
+    NetworkProtocol,
+    NetworkTarget,
 )
+from infrastructure.platform.network import StaticNetworkPolicy
 
 
 class _Coordinator:

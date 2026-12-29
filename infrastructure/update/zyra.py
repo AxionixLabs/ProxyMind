@@ -67,6 +67,13 @@ def runtime_environment(environment: typing.Mapping[str, str]) -> dict[str, str]
     }
 
 
+def is_link_or_reparse_point(path: Path) -> bool:
+    """不跟随链接，按文件属性识别符号链接和 Windows 目录联接等重解析点。"""
+    info = path.lstat()
+    attributes = getattr(info, "st_file_attributes", 0)
+    return stat.S_ISLNK(info.st_mode) or bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def installer_available(installer: Path) -> bool:
     """执行前检查安装器是绝对路径下的非空可执行普通文件。"""
     if not installer.is_absolute() or ".." in installer.parts:
@@ -102,7 +109,7 @@ class Receipt(BaseModel, strict=True):
         if (
             value.component != component or value.target != target
             or not root.is_absolute() or ".." in root.parts
-            or root.name != folder or root.is_symlink() or root.is_junction() or not root.is_dir()
+            or root.name != folder or is_link_or_reparse_point(root) or not root.is_dir()
             or (component == "kernel" and root.parent.name != "bin")
             or (component == "sky" and root.parts[-3:-1] != ("runtimes", "cua_node"))
         ):

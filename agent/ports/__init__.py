@@ -85,8 +85,6 @@ from .mcp_session import McpSessionPort
 from .network import (
     NetworkBlockedHandler,
     NetworkBlockedHandlerFactory,
-    NetworkBlockedRequest,
-    NetworkRulePort,
     NetworkPolicyPort,
 )
 from .media import (
@@ -269,8 +267,6 @@ __all__ = (
     "McpSessionPort",
     "NetworkBlockedHandler",
     "NetworkBlockedHandlerFactory",
-    "NetworkBlockedRequest",
-    "NetworkRulePort",
     "NetworkPolicyPort",
     "ImageAsset",
     "ImageReadError",

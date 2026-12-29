@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 
-from types import SimpleNamespace
+import asyncio
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import (
     AsyncMock,
     Mock,
+    call,
     patch,
 )
 
@@ -396,23 +398,22 @@ async def test_controller_closes_shared_resources_in_order() -> None:
 
 
 @pytest.mark.anyio
-async def test_process_resources_resume_at_failed_step() -> None:
+async def test_process_resources_finish_cleanup_then_retry_only_failed_steps() -> None:
     timeline = []
-    startup_attempts = []
     observe_failure = Mock()
+    startup_error = RuntimeError("startup cleanup failed")
+    desktop_error = OSError("desktop cleanup failed")
 
     async def step(name):
         timeline.append(name)
-
-    async def cancel_startup():
-        startup_attempts.append(None)
-        timeline.append("service_startup")
-        if len(startup_attempts) == 1:
-            raise RuntimeError("startup cleanup failed")
+        if name == "service_startup" and timeline.count(name) == 1:
+            raise startup_error
+        if name == "desktop" and timeline.count(name) <= 2:
+            raise desktop_error
 
     resources = ProcessResourceOwner(
         close_subscription=lambda: step("subscription"),
-        cancel_service_startup=cancel_startup,
+        cancel_service_startup=lambda: step("service_startup"),
         close_approvals=lambda: step("approvals"),
         close_javascript=lambda: step("javascript"),
         close_desktop=lambda: step("desktop"),
@@ -422,17 +423,15 @@ async def test_process_resources_resume_at_failed_step() -> None:
         observe_failure=observe_failure,
     )
 
-    with pytest.raises(RuntimeError, match="startup cleanup failed"):
+    with pytest.raises(ExceptionGroup) as caught:
         await resources.close()
-    failure = observe_failure.call_args.args[1]
-    assert observe_failure.call_args.args[0] == "service_startup"
-    assert isinstance(failure, RuntimeError)
-    await resources.close()
-    await resources.close()
-
+    assert caught.value.exceptions == (startup_error, desktop_error)
+    assert observe_failure.call_args_list == [
+        call("service_startup", startup_error),
+        call("desktop", desktop_error),
+    ]
     assert timeline == [
         "subscription",
-        "service_startup",
         "service_startup",
         "approvals",
         "javascript",
@@ -441,6 +440,49 @@ async def test_process_resources_resume_at_failed_step() -> None:
         "execution",
         "service_runtime",
     ]
+
+    timeline_before_retry = timeline.copy()
+    with pytest.raises(OSError, match="desktop cleanup failed"):
+        await resources.close()
+    await resources.close()
+    await resources.close()
+    assert timeline == [*timeline_before_retry, "service_startup", "desktop", "desktop"]
+
+
+@pytest.mark.anyio
+async def test_cancelled_resource_close_finishes_later_steps_before_propagating() -> None:
+    started = asyncio.Event()
+
+    async def stop_desktop():
+        started.set()
+        await asyncio.Future()
+
+    desktop = AsyncMock(side_effect=stop_desktop)
+    execution = AsyncMock()
+    service = AsyncMock()
+    resources = ProcessResourceOwner(
+        close_subscription=AsyncMock(),
+        cancel_service_startup=AsyncMock(),
+        close_approvals=AsyncMock(),
+        close_javascript=AsyncMock(),
+        close_desktop=desktop,
+        close_workspace=AsyncMock(),
+        close_execution=execution,
+        close_service=service,
+        observe_failure=Mock(),
+    )
+    closing = asyncio.create_task(resources.close())
+    await started.wait()
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+    execution.assert_awaited_once()
+    service.assert_awaited_once()
+    desktop.side_effect = None
+    await asyncio.gather(resources.close(), resources.close())
+    assert desktop.await_count == 2
+    execution.assert_awaited_once()
+    service.assert_awaited_once()
 
 
 @pytest.mark.anyio

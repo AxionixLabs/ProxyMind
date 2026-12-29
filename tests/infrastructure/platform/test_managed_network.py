@@ -7,12 +7,15 @@ from unittest.mock import patch
 
 import pytest
 
-from agent.domain.approvals import NetworkProtocol, NetworkTarget
-from infrastructure.platform.network import (
+from agent.domain.approvals import (
     BlockedNetworkRequest,
-    ManagedNetworkProxy,
     ManagedNetworkRule,
     NetworkDecision,
+    NetworkProtocol,
+    NetworkTarget,
+)
+from infrastructure.platform.network import (
+    ManagedNetworkProxy,
     StaticNetworkPolicy,
     managed_network_backend_name,
 )

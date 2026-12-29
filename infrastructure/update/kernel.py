@@ -21,6 +21,7 @@ from infrastructure.update.zyra import (
     RuntimeSource,
     installer_available,
     installer_path,
+    is_link_or_reparse_point,
     native_target,
     packaged_process,
 )
@@ -34,7 +35,7 @@ def _validate_kernel(receipt: Receipt) -> None:
         names = tuple(f"{name}.exe" for name in (*names, "agent-command-runner", "agent-windows-sandbox-setup"))
     if (
         receipt.entry != str(root / names[0]) or receipt.node is not None
-        or root.parent.is_symlink() or root.parent.is_junction()
+        or is_link_or_reparse_point(root.parent)
         or {file.name for file in root.iterdir()} != set(names)
     ):
         raise ValueError("Unexpected kernel executable group")

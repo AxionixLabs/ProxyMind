@@ -146,8 +146,8 @@ stores / capabilities / adapters / infrastructure / frontends
 2. `agent.composition.create_runtime_services` 创建与 UI 无关的运行服务。
 3. 根 `composition.py` 组装应用宿主、Session、执行资源、持久化和服务 owner。
 4. CLI、TUI、MCP 和 Subscription 接收已组装的 host、factory 或 port。
-5. `ProcessResourceOwner` 依序关闭前台 Turn、后台任务、MCP、Sidecar、服务、Sandbox、
-   Store 和观测资源；单项清理失败不得跳过后续资源。
+5. `ProcessResourceOwner` 串行关闭组合根登记的进程资源。单项清理失败或被取消时，
+   仍按原顺序尝试其余步骤，最后抛出原异常或多项异常组。再次关闭只重试未完成的步骤。
    内核会话结束时由 Eidos 回收外接 MCP 连接及 Hook 后台任务。
 
 跨前端传递的完整组合对象统一命名为 `host`。进入 feature 或 application 后继续收窄为
@@ -466,6 +466,8 @@ model intent
 - 参数在执行前校验，第三方结果在 adapter 边界转换。
 - Approval、Tool Call 和 Effect 各有稳定身份；`request_id` 只承担传输幂等。
 - 审批只决定当前动作，不成为平台或服务端的全局安全策略。
+- 网络阻断请求、目标和规则由 `agent.domain.approvals` 定义。应用层通过 `NetworkPolicyPort`
+  交付授权，平台代理负责执行。只有明确允许的规则可以作为持久授权加载或写入。
 - 外接 MCP 的发现、连接、工具筛选、审批策略、调用与清理由 Eidos 负责。宿主只传递有效配置和工作区临时选择，保留 `mcp__` 给内核，禁止把外接工具重复注册为动态工具或 JS 嵌套工具。
 - 新建、恢复、分支及压缩时适配器提交本次扩展配置。只读审查不注入外接服务。配置菜单的启停从下一轮生效，`mcpServerStatus/list` 只更新上轮快照，状态读取失败不改变任务终态。
 - `mcpServer/elicitation/request` 只处理当前线程和轮次的受支持表单。审批请求独立展示服务器、工具和参数，只有单次确认可返回接受。无交互端、禁用审批、未知元数据和过期响应均拒绝。

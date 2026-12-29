@@ -22,6 +22,7 @@ def test_agent_application_does_not_load_concrete_composition() -> None:
             "agent.composition",
             "agent.harness",
             "agent.stores",
+            "infrastructure",
         },
     )
 
@@ -345,7 +346,7 @@ def test_application_host_uses_owned_resources_without_legacy_facades() -> None:
 
     resource_source = resource_path.read_text(encoding="utf-8-sig")
     assert "class ProcessResourceOwner" in resource_source
-    assert "self._next_step" in resource_source
+    assert "self._pending" in resource_source
     assert "asyncio.Lock()" in resource_source
     assert "class ProcessResourcePort(typing.Protocol)" in (
         port_path.read_text(encoding="utf-8-sig")

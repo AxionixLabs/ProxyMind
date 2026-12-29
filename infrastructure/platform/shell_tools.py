@@ -15,6 +15,7 @@ from infrastructure.update.zyra import (
     RuntimeSource,
     installer_available,
     installer_path,
+    is_link_or_reparse_point,
 )
 from observability import observe
 
@@ -28,8 +29,9 @@ def _validate_rg(receipt: Receipt) -> None:
     directory = Path(receipt.root)
     entry = directory / ("rg.exe" if receipt.target == "win32-x64" else "rg")
     if (
-        os.pathsep in str(directory) or receipt.entry != str(entry) or directory.is_junction()
-        or list(directory.iterdir()) != [entry] or entry.is_symlink()
+        os.pathsep in str(directory) or receipt.entry != str(entry)
+        or is_link_or_reparse_point(directory) or list(directory.iterdir()) != [entry]
+        or is_link_or_reparse_point(entry)
         or not entry.is_file() or not entry.stat().st_size or not os.access(entry, os.X_OK)
     ):
         raise ValueError("Unexpected ripgrep executable or directory")

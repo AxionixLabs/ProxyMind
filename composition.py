@@ -21,6 +21,7 @@ from agent.application.config.settings import (
 )
 from agent.application.config.skills import SkillSpec
 from agent.application.turns.foreground import ApplicationTurnForegroundLifecycle
+from agent.domain.approvals import ManagedNetworkRule
 from agent.domain.hooks import HookDefinitionConfig
 from agent.protocol.json_value import ThawedJsonValue
 from agent.domain.policies import PermissionSettings
@@ -72,10 +73,7 @@ from infrastructure.config.session import ConfigSession
 from infrastructure.config.settings_session import SettingsSession
 from infrastructure.persistence.conversation_history import LocalConversationHistory
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
-from infrastructure.platform.network import (
-    ManagedNetworkRule,
-    StaticNetworkPolicy,
-)
+from infrastructure.platform.network import StaticNetworkPolicy
 from infrastructure.services.runtime_owner import ServiceRuntimeOwner
 from infrastructure.services.configuration_host import ConfigServiceRuntime
 from infrastructure.services.turn_environment import capture_turn_environment

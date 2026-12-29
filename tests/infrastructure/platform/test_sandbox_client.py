@@ -9,11 +9,13 @@ from unittest.mock import (
 import pytest
 
 from agent.capabilities import InMemoryProcessCapability
-from agent.domain.approvals import NetworkProtocol
-from agent.domain.approvals import NetworkTarget
+from agent.domain.approvals import (
+    NetworkDecision,
+    NetworkProtocol,
+    NetworkTarget,
+)
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.config.paths import resolve_application_layout
-from infrastructure.platform.network import NetworkDecision
 from infrastructure.platform.network import StaticNetworkPolicy
 from infrastructure.platform.sandbox import (
     SandboxClient,
@@ -110,7 +112,9 @@ def test_workspace_runtime_hydrates_persistent_network_rules(tmp_path) -> None:
     rules = tmp_path / published.DEFAULT_HOME / "rules"
     rules.mkdir(parents=True)
     (rules / "local.rules").write_text(
-        'network_rule(host="api.example.com", protocol="https", decision="allow")\n',
+        'network_rule(host="api.example.com", protocol="https", decision="allow")\n'
+        'network_rule(host="prompt.example.com", protocol="https", decision="prompt")\n'
+        'network_rule(host="blocked.example.com", protocol="https", decision="forbidden")\n',
         encoding="utf-8",
     )
     policy = StaticNetworkPolicy()
@@ -124,6 +128,8 @@ def test_workspace_runtime_hydrates_persistent_network_rules(tmp_path) -> None:
             NetworkProtocol.HTTPS,
             443,
         )) is NetworkDecision.ALLOW
+        for host in ("prompt.example.com", "blocked.example.com"):
+            assert policy.decide(NetworkTarget(host, NetworkProtocol.HTTPS, 443)) is NetworkDecision.DENY
     finally:
         asyncio.run(runtime.close())
 

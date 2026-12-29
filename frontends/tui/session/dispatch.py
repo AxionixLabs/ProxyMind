@@ -1090,7 +1090,7 @@ class TuiCommandDispatcher(object):
 
     async def _unarchive_resume_row(self, row: "ResumeRow") -> "ResumeRow":
         """恢复 Resume picker 中的 archived 会话。"""
-        await self.host.conversation.history.unarchive(
+        self.host.conversation.history.unarchive(
             cid=row.cid,
             sid=row.sid,
         )

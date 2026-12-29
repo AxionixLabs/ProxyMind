@@ -2,14 +2,19 @@
 
 import asyncio
 import json
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.platform import shell_tools
-from infrastructure.update.zyra import RuntimeSource
+from infrastructure.update.zyra import (
+    Receipt,
+    RuntimeSource,
+)
 
 
 def _layout(root: Path, platform: str = "win32") -> ApplicationLayout:
@@ -76,6 +81,35 @@ async def test_rejected_search_tool_preserves_path(tmp_path: Path, failure: str)
         await shell_tools.route_shell_tools(_layout(tmp_path, "darwin"))
         route.assert_not_called()
         updates.assert_not_called()
+
+
+def test_search_tool_rejects_windows_directory_junction(tmp_path: Path) -> None:
+    data = _receipt(tmp_path)
+    receipt = Receipt.parse(data, "rg", "win32-x64")
+    junction = SimpleNamespace(
+        st_mode=stat.S_IFDIR,
+        st_file_attributes=stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT,
+    )
+    with patch.object(Path, "lstat", autospec=True, return_value=junction):
+        with pytest.raises(ValueError, match="runtime receipt"):
+            Receipt.parse(data, "rg", "win32-x64")
+        with pytest.raises(ValueError, match="ripgrep"):
+            shell_tools._validate_rg(receipt)
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_search_tool_rechecks_links_after_receipt(tmp_path: Path, directory: bool) -> None:
+    receipt = Receipt.parse(_receipt(tmp_path), "rg", "win32-x64")
+    path = Path(receipt.root if directory else receipt.entry)
+    target = path.rename(tmp_path / "original")
+    try:
+        path.symlink_to(target, target_is_directory=directory)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows symlink privilege is unavailable")
+        raise
+    with pytest.raises(ValueError, match="ripgrep"):
+        shell_tools._validate_rg(receipt)
 
 
 @pytest.mark.anyio

@@ -57,6 +57,7 @@ from frontends.cli.parser import (
 from agent.harness.hooks.registry import HookRegistry
 from agent.harness.process_lifecycle import ProcessLifecycle
 from agent.ports import ProtocolCommandClient
+from agent.ports.conversation import ConversationHistoryPort
 from frontends.cli.selection import OutputMode, resolve_cli_output_mode
 from frontends.cli.dispatch import run_selected_command
 from agent.application.turns.run_result import RunResult
@@ -900,6 +901,30 @@ async def test_interactive_cli_resume_opens_picker_for_empty_snapshot(
         call.kwargs["preview_loader"],
         history_module.HistoryResumePreviewLoader,
     )
+
+
+@pytest.mark.anyio
+async def test_interactive_cli_picker_restores_an_archived_session() -> None:
+    async def restore(request):
+        return await request.unarchive_session(request.rows[0])
+
+    ids = {"cid": "cid_old_12345678", "sid": "sid_old_1_abcdef"}
+    history = Mock(spec=ConversationHistoryPort)
+    history.recent.return_value = [{**ids, "status": "archived"}]
+    history.unarchive.return_value = {**ids, "status": "active"}
+    runtime = Mock(spec=TuiRuntime)
+    runtime.terminal_capabilities = DEGRADED_TERMINAL_CAPABILITIES
+    runtime.view_resume_picker.side_effect = restore
+    host = SimpleNamespace(
+        frontend=SimpleNamespace(runtime=runtime),
+        history_workspace="D:/workspace",
+        conversation=SimpleNamespace(history=history),
+    )
+
+    selected = await cli_dispatch._select_resume_session(host, ResumeCommand())
+
+    history.unarchive.assert_called_once_with(**ids)
+    assert selected == {**ids, "status": "active"}
 
 
 @pytest.mark.anyio

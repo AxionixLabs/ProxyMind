@@ -25,8 +25,8 @@ class _CloseStep:
 class ProcessResourceOwner:
     """单一持有进程共享资源的关闭顺序和重试进度。
 
-    所有资源由组合根创建并注入。本对象不创建具体实现；关闭失败时保留当前步骤，
-    后续调用从失败点继续，已经完成的前置步骤不会重复执行。
+    所有资源由组合根创建并注入。每次关闭按序尝试全部待处理步骤，
+    只保留失败或被取消的步骤供后续调用重试。
     """
 
     def __init__(
@@ -44,7 +44,7 @@ class ProcessResourceOwner:
     ) -> None:
         """冻结资源关闭顺序。"""
 
-        self._steps = (
+        self._pending: tuple[_CloseStep, ...] = (
             _CloseStep("subscription", close_subscription),
             _CloseStep("service_startup", cancel_service_startup),
             _CloseStep("approvals", close_approvals),
@@ -54,24 +54,29 @@ class ProcessResourceOwner:
             _CloseStep("execution", close_execution),
             _CloseStep("service", close_service),
         )
-        self._next_step = 0
         self._close_lock = asyncio.Lock()
         self._observe_failure = observe_failure
 
     async def close(self) -> None:
-        """串行关闭资源，并在失败时保存可重试进度。"""
+        """串行尝试所有待关闭资源，收尾后再传播单项异常或异常组。"""
         async with self._close_lock:
-            if self._next_step >= len(self._steps):
-                return None
-
-            while self._next_step < len(self._steps):
-                step = self._steps[self._next_step]
+            remaining: list[_CloseStep] = []
+            failures: list[BaseException] = []
+            for step in self._pending:
                 try:
                     await step.close()
                 except BaseException as error:
-                    self._observe_failure(step.name, error)
-                    raise
-                self._next_step += 1
+                    remaining.append(step)
+                    failures.append(error)
+                    try:
+                        self._observe_failure(step.name, error)
+                    except BaseException as observation_error:
+                        failures.append(observation_error)
+            self._pending = tuple(remaining)
+            if len(failures) == 1:
+                raise failures[0]
+            if failures:
+                raise BaseExceptionGroup("Process resource cleanup failed", failures)
 
 
 if __name__ == '__main__':

@@ -83,6 +83,13 @@ class NetworkProtocol(enum.StrEnum):
     SOCKS5_UDP = "socks5_udp"
 
 
+class NetworkDecision(enum.StrEnum):
+    """表示受管网络策略对一次连接的判断。"""
+
+    ALLOW = "allow"
+    DENY = "deny"
+
+
 class McpApprovalMode(enum.StrEnum):
     """列出 MCP 工具配置支持的审批模式。"""
 
@@ -206,6 +213,51 @@ class NetworkTarget:
             raise ValueError("port must be an integer")
         if not 1 <= self.port <= 65535:
             raise ValueError("port must be between 1 and 65535")
+
+
+@dataclass(frozen=True, slots=True)
+class BlockedNetworkRequest:
+    """记录一次连接被阻断的目标和原因，供审批回调读取。"""
+
+    target: NetworkTarget
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ManagedNetworkRule:
+    """固定网络授权范围，供审批、规则持久化和代理策略共同使用。"""
+
+    host: str
+    protocol: NetworkProtocol
+    decision: NetworkDecision
+    port: int | None = None
+
+    def __post_init__(self) -> None:
+        """校验规则字段，避免运行时出现开放式默认值。"""
+        if not isinstance(self.host, str) or not self.host.strip():
+            raise ValueError("network rule host is required")
+        if not isinstance(self.protocol, NetworkProtocol):
+            raise ValueError("network rule protocol is invalid")
+        if not isinstance(self.decision, NetworkDecision):
+            raise ValueError("network rule decision is invalid")
+        if self.port is not None and (
+            isinstance(self.port, bool)
+            or not isinstance(self.port, int)
+            or not 1 <= self.port <= 65535
+        ):
+            raise ValueError("network rule port is invalid")
+
+    def matches(self, target: NetworkTarget) -> bool:
+        """判断规则是否匹配网络目标。"""
+        if target.protocol is not self.protocol:
+            return False
+        if self.port is not None and target.port != self.port:
+            return False
+        expected = self.host.strip().casefold().rstrip(".")
+        candidate = target.host.strip().casefold().rstrip(".")
+        if expected.startswith("*."):
+            expected = expected[2:]
+        return candidate == expected or candidate.endswith("." + expected)
 
 
 @dataclass(frozen=True, slots=True)

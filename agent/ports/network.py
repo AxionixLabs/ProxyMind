@@ -3,28 +3,24 @@
 
 import typing
 
-from agent.domain.approvals import NetworkTarget
+from agent.domain.approvals import (
+    BlockedNetworkRequest,
+    ManagedNetworkRule,
+    NetworkDecision,
+    NetworkTarget,
+)
 
 __all__ = (
     "NetworkBlockedHandler",
-    "NetworkBlockedRequest",
     "NetworkBlockedHandlerFactory",
-    "NetworkRulePort",
     "NetworkPolicyPort",
 )
-
-
-class NetworkBlockedRequest(typing.Protocol):
-    """定义执行层向审批用例报告的网络阻断快照。"""
-
-    target: NetworkTarget
-    reason: str
 
 
 class NetworkBlockedHandler(typing.Protocol):
     """定义处理单次网络阻断的异步回调。"""
 
-    async def __call__(self, request: NetworkBlockedRequest) -> None:
+    async def __call__(self, request: BlockedNetworkRequest) -> None:
         """等待审批决定并更新对应网络授权。"""
         ...
 
@@ -43,18 +39,10 @@ class NetworkBlockedHandlerFactory(typing.Protocol):
         ...
 
 
-class NetworkRulePort(typing.Protocol):
-    """定义可写入运行时策略的网络规则字段。"""
-
-    host: str
-    protocol: str
-    port: int | None
-
-
 class NetworkPolicyPort(typing.Protocol):
     """定义受管代理与审批用例共享的运行时网络策略。"""
 
-    def decide(self, target: NetworkTarget, *, session_id: str = "") -> str:
+    def decide(self, target: NetworkTarget, *, session_id: str = "") -> NetworkDecision:
         """评估目标当前是否允许连接。"""
         ...
 
@@ -66,7 +54,7 @@ class NetworkPolicyPort(typing.Protocol):
         """授予目标在指定 Session 内连接。"""
         ...
 
-    def install_rule(self, rule: NetworkRulePort) -> None:
+    def install_rule(self, rule: ManagedNetworkRule) -> None:
         """安装已确认的持久运行时规则。"""
         ...
 

@@ -577,11 +577,12 @@ def test_service_runtime_setup_is_infrastructure_owned() -> None:
     assert LEGACY_APP not in setup_source
     assert LEGACY_APP not in environment_source
     assert LEGACY_APP not in runtime_source
+    assert "prepend_runtime_paths" not in setup_source
+    assert "prepend_runtime_paths" not in runtime_source
 
     moved_names = {
         "runtime_status",
         "resolve_service_runtime",
-        "prepend_runtime_paths",
         "verify_runtime_paths",
         "authorize_runtime_files",
         "service_runtime_asset_missing",

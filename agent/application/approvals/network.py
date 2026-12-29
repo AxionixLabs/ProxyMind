@@ -9,14 +9,19 @@ from collections.abc import (
     Callable,
 )
 
-from agent.application.approvals.models import ApprovalOutcome
-from agent.domain.approvals import NetworkTarget
-from agent.ports.approvals import ApprovalCoordinatorPort
-from agent.ports.network import NetworkPolicyPort
-from infrastructure.platform.network import (
+from agent.domain.approvals import (
     BlockedNetworkRequest,
     ManagedNetworkRule,
     NetworkDecision,
+    NetworkTarget,
+)
+from agent.ports.approvals import (
+    ApprovalCoordinatorPort,
+    ApprovalOutcomePort,
+)
+from agent.ports.network import (
+    NetworkBlockedHandler,
+    NetworkPolicyPort,
 )
 
 __all__ = ("NetworkApprovalService",)
@@ -50,7 +55,7 @@ class NetworkApprovalService:
         run_id: str,
         environment_id: str,
         execution_id: str,
-    ) -> Callable[[BlockedNetworkRequest], Awaitable[None]]:
+    ) -> NetworkBlockedHandler:
         """创建绑定本地 Session/Run 身份的代理阻断回调。"""
         normalized_session = str(session_id or "").strip()
         normalized_run = str(run_id or "").strip()
@@ -79,7 +84,7 @@ class NetworkApprovalService:
         run_id: str,
         environment_id: str,
         execution_id: str,
-    ) -> ApprovalOutcome:
+    ) -> ApprovalOutcomePort:
         """展示 network_access 卡并按决定更新一次、Session 或持久规则。"""
         normalized_session = str(session_id or "").strip()
         normalized_run = str(run_id or "").strip()

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
 
+import pytest
+
+from agent.domain.approvals import (
+    ManagedNetworkRule,
+    NetworkDecision,
+    NetworkProtocol,
+)
 from infrastructure.config.execution_policy_manager import (
     ExecPolicyManager,
     commands_for_exec_policy,
@@ -12,11 +19,6 @@ from agent.domain.execution_policy import (
     normalize_sandbox_permission,
 )
 from infrastructure.config.execution_policy import PolicyParser
-from infrastructure.platform.network import (
-    ManagedNetworkRule,
-    NetworkDecision,
-)
-from agent.domain.approvals import NetworkProtocol
 from tests.fixtures import public_identifiers as published
 
 
@@ -201,6 +203,23 @@ def test_persistent_network_rule_updates_memory_and_local_rules(tmp_path) -> Non
     )
     assert manager.policy.network_rules[0].host == "api.example.com"
     assert manager.policy.network_rules[0].port == 443
+
+
+def test_network_rule_persistence_rejects_denied_target(tmp_path) -> None:
+    rules_path = tmp_path / "default.rules"
+    manager = ExecPolicyManager(
+        workspace_root=tmp_path,
+        rules_paths=(),
+        writable_rules_path=rules_path,
+    )
+    with pytest.raises(ValueError, match="only allow"):
+        manager.persist_network_rule(ManagedNetworkRule(
+            host="api.example.com",
+            protocol=NetworkProtocol.HTTPS,
+            decision=NetworkDecision.DENY,
+        ))
+    assert not rules_path.exists()
+    assert not manager.policy.network_rules
 
 
 def test_network_rule_port_is_enforced_for_command_urls() -> None:

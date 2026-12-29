@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 import asyncio
-import enum
 import ipaddress
 import os
 import socket
@@ -11,84 +10,26 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass
 from urllib.parse import (
     SplitResult,
     urlsplit,
 )
 
+from agent.domain import approvals
 from agent.domain.approvals import (
     NetworkProtocol,
     NetworkTarget,
 )
 from agent.ports.network import (
     NetworkBlockedHandler,
-    NetworkBlockedHandlerFactory,
     NetworkPolicyPort,
 )
 
 __all__ = (
-    "BlockedNetworkRequest",
     "ManagedNetworkProxy",
-    "ManagedNetworkRule",
-    "NetworkBlockedHandler",
-    "NetworkBlockedHandlerFactory",
-    "NetworkDecision",
     "StaticNetworkPolicy",
     "managed_network_backend_name",
 )
-
-
-class NetworkDecision(enum.StrEnum):
-    """表示静态受管网络规则的允许或拒绝结果。"""
-
-    ALLOW = "allow"
-    DENY = "deny"
-
-
-@dataclass(frozen=True, slots=True)
-class ManagedNetworkRule:
-    """保存一个按主机、协议和可选端口匹配的网络规则。"""
-
-    host: str
-    protocol: NetworkProtocol
-    decision: NetworkDecision
-    port: int | None = None
-
-    def __post_init__(self) -> None:
-        """校验规则字段，避免运行时出现开放式默认值。"""
-        if not isinstance(self.host, str) or not self.host.strip():
-            raise ValueError("network rule host is required")
-        if not isinstance(self.protocol, NetworkProtocol):
-            raise ValueError("network rule protocol is invalid")
-        if not isinstance(self.decision, NetworkDecision):
-            raise ValueError("network rule decision is invalid")
-        if self.port is not None and (
-            isinstance(self.port, bool)
-            or not isinstance(self.port, int)
-            or not 1 <= self.port <= 65535
-        ):
-            raise ValueError("network rule port is invalid")
-
-    def matches(self, target: NetworkTarget) -> bool:
-        """判断规则是否匹配网络目标。"""
-        if target.protocol is not self.protocol:
-            return False
-        if self.port is not None and target.port != self.port:
-            return False
-        expected = self.host.strip().casefold().rstrip(".")
-        candidate = target.host.strip().casefold().rstrip(".")
-        if expected.startswith("*."):
-            expected = expected[2:]
-        return candidate == expected or candidate.endswith("." + expected)
-
-
-@dataclass(frozen=True, slots=True)
-class BlockedNetworkRequest:
-    """保存一次被静态策略拒绝的网络目标。"""
-
-    target: NetworkTarget
-    reason: str
 
 
 class _UnsafeNetworkTarget(ValueError):
@@ -98,7 +39,7 @@ class _UnsafeNetworkTarget(ValueError):
 class StaticNetworkPolicy:
     """按 deny-wins 规则评估网络目标，未匹配时默认拒绝。"""
 
-    def __init__(self, rules: Sequence[ManagedNetworkRule] = ()) -> None:
+    def __init__(self, rules: Sequence[approvals.ManagedNetworkRule] = ()) -> None:
         """绑定不可变静态网络规则。"""
         self._rules = tuple(rules)
         self._once_grants: dict[tuple[str, NetworkProtocol, int], int] = {}
@@ -108,7 +49,7 @@ class StaticNetworkPolicy:
         ] = {}
 
     @property
-    def rules(self) -> tuple[ManagedNetworkRule, ...]:
+    def rules(self) -> tuple[approvals.ManagedNetworkRule, ...]:
         """返回规则快照。"""
         return self._rules
 
@@ -117,7 +58,7 @@ class StaticNetworkPolicy:
         target: NetworkTarget,
         *,
         session_id: str = "",
-    ) -> NetworkDecision:
+    ) -> approvals.NetworkDecision:
         """返回目标的静态决定，未命中时 fail closed。"""
         key = _target_key(target)
         if self._once_grants.get(key, 0):
@@ -126,19 +67,19 @@ class StaticNetworkPolicy:
                 self._once_grants[key] = remaining
             else:
                 del self._once_grants[key]
-            return NetworkDecision.ALLOW
+            return approvals.NetworkDecision.ALLOW
         normalized_session = session_id.strip()
         if normalized_session and key in self._session_grants.get(
             normalized_session,
             set(),
         ):
-            return NetworkDecision.ALLOW
+            return approvals.NetworkDecision.ALLOW
         matches = tuple(rule for rule in self._rules if rule.matches(target))
-        if any(rule.decision is NetworkDecision.DENY for rule in matches):
-            return NetworkDecision.DENY
-        if any(rule.decision is NetworkDecision.ALLOW for rule in matches):
-            return NetworkDecision.ALLOW
-        return NetworkDecision.DENY
+        if any(rule.decision is approvals.NetworkDecision.DENY for rule in matches):
+            return approvals.NetworkDecision.DENY
+        if any(rule.decision is approvals.NetworkDecision.ALLOW for rule in matches):
+            return approvals.NetworkDecision.ALLOW
+        return approvals.NetworkDecision.DENY
 
     def grant_once(self, target: NetworkTarget) -> None:
         """授予目标一次网络连接。"""
@@ -152,20 +93,20 @@ class StaticNetworkPolicy:
             raise ValueError("session_id is required for session grant")
         self._session_grants.setdefault(normalized, set()).add(_target_key(target))
 
-    def add_persistent_rule(self, target: NetworkTarget) -> ManagedNetworkRule:
+    def add_persistent_rule(self, target: NetworkTarget) -> approvals.ManagedNetworkRule:
         """添加允许目标主机和协议的持久运行时规则。"""
-        rule = ManagedNetworkRule(
+        rule = approvals.ManagedNetworkRule(
             host=target.host,
             protocol=target.protocol,
-            decision=NetworkDecision.ALLOW,
+            decision=approvals.NetworkDecision.ALLOW,
             port=target.port,
         )
         self.install_rule(rule)
         return rule
 
-    def install_rule(self, rule: ManagedNetworkRule) -> None:
+    def install_rule(self, rule: approvals.ManagedNetworkRule) -> None:
         """安装一条已经由外部持久化确认的规则。"""
-        if rule.decision is not NetworkDecision.ALLOW:
+        if rule.decision is not approvals.NetworkDecision.ALLOW:
             raise ValueError("only allow rules can be installed at runtime")
         self._rules = (*self._rules, rule)
 
@@ -379,15 +320,15 @@ class ManagedNetworkProxy:
 
     async def _allow_target(self, target: NetworkTarget) -> bool:
         """评估目标并在阻断时等待统一审批回调。"""
-        if self.policy.decide(target, session_id=self.session_id) is NetworkDecision.ALLOW:
+        if self.policy.decide(target, session_id=self.session_id) is approvals.NetworkDecision.ALLOW:
             return True
         callback = self._on_blocked
         if callback is not None:
             try:
-                await callback(BlockedNetworkRequest(target, "static_policy_denied"))
+                await callback(approvals.BlockedNetworkRequest(target, "static_policy_denied"))
             except Exception:
                 return False
-        return self.policy.decide(target, session_id=self.session_id) is NetworkDecision.ALLOW
+        return self.policy.decide(target, session_id=self.session_id) is approvals.NetworkDecision.ALLOW
 
     async def _handle_socks5(
         self,

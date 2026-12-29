@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from unittest.mock import (
     AsyncMock,
@@ -14,11 +15,14 @@ from frontends.terminal import (
     TerminalDownloadRenderer,
     download_renderer,
 )
+from frontends.tool_service.runtime import prepare_service_runtime
 from infrastructure.errors import AppError
+from infrastructure.services.runtime_context import ServiceRuntimeContext
 from infrastructure.services.runtime_setup import resolve_service_runtime
 from infrastructure.services.server_manager import ServerManage
 from infrastructure.update.assets import ToolServiceInstaller
 from infrastructure.update.zyra import RuntimeSource
+from metadata import const
 from tests.fixtures import public_identifiers as published
 
 
@@ -75,6 +79,10 @@ async def test_service_download_uses_versioned_cache_and_late_launch(tmp_path: P
     first = service_release(tmp_path, platform)
     next_release = service_release(tmp_path, platform, "2.0.0")
     spec = resolve_service_runtime(platform=platform, cache_root=root, level="INFO", packaged=True)
+    context = ServiceRuntimeContext(
+        spec=spec, platform=platform, packaged=True, app_desc=const.APP_DESC,
+    )
+    host_path = os.environ.get("PATH")
     assert spec.executable is None
     assert not root.exists()
     manager = ServerManage(spec)
@@ -91,7 +99,8 @@ async def test_service_download_uses_versioned_cache_and_late_launch(tmp_path: P
             with pytest.raises(AppError, match="verified"):
                 await manager.spawn()
             progress = AsyncMock()
-            assert await spec.installer.prepare(explicit_upgrade=False, progress=progress)
+            assert await prepare_service_runtime(context, progress=progress)
+            assert os.environ.get("PATH") == host_path
             assert progress.start.await_args.args[0]["final_label"] == "complete"
             progress.stop.assert_awaited_once()
             assert [call.args[0] for call in command.await_args_list] == ["verify", "ensure"]
@@ -101,6 +110,7 @@ async def test_service_download_uses_versioned_cache_and_late_launch(tmp_path: P
             with patch("asyncio.create_subprocess_exec", new_callable=AsyncMock) as spawn:
                 await manager.spawn()
                 assert spawn.await_args.args == (str(entry), "--level", "INFO")
+                assert os.environ.get("PATH") == host_path
         second = ToolServiceInstaller(root / "tool-service", platform=platform)
         assert second.current_path() == entry and second.selected is None
         with (

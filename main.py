@@ -20,7 +20,12 @@ from agent.application.mcp.oauth import McpOAuthService
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.observation import TurnObservationCallbacks
 from agent.composition import create_runtime_services
-from agent.domain.approvals import NetworkProtocol
+from agent.domain.approvals import (
+    ManagedNetworkRule,
+    NetworkDecision,
+    NetworkProtocol,
+)
+from agent.domain.execution_policy import Decision
 from agent.domain.policies import (
     NetworkAccess,
     PermissionSettings,
@@ -78,8 +83,6 @@ from infrastructure.platform.pty import LocalInteractiveProcessCapability
 from infrastructure.platform.sandbox import SandboxClient
 from infrastructure.platform.network import (
     ManagedNetworkProxy,
-    ManagedNetworkRule,
-    NetworkDecision,
     StaticNetworkPolicy,
 )
 from infrastructure.services.turn_environment import (
@@ -360,9 +363,9 @@ def create_workspace_runtime(
                 "socks5_udp": NetworkProtocol.SOCKS5_UDP,
             }
             for rule in manager.policy.network_rules:
-                protocol = protocol_map.get(
-                    str(getattr(rule.protocol, "value", rule.protocol)).casefold()
-                )
+                if rule.decision is not Decision.Allow:
+                    continue
+                protocol = protocol_map.get(rule.protocol.value)
                 if protocol is None:
                     continue
                 network_policy.install_rule(ManagedNetworkRule(

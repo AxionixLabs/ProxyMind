@@ -13,6 +13,10 @@ from collections.abc import (
 )
 from pathlib import Path
 
+from agent.domain.approvals import (
+    ManagedNetworkRule,
+    NetworkDecision,
+)
 from agent.domain.execution_policy import (
     Decision,
     Evaluation,
@@ -26,7 +30,6 @@ from agent.domain.execution_policy import (
     PrefixRule,
     normalize_sandbox_permission,
 )
-from agent.ports.network import NetworkRulePort
 from infrastructure.config.execution_policy import PolicyParser
 from infrastructure.config.paths import default_config_home
 from infrastructure.platform.command_safety.is_dangerous_command import (
@@ -264,35 +267,18 @@ class ExecPolicyManager:
                 self.policy.add_prefix_rule(rule)
         return self.writable_rules_path
 
-    def persist_network_rule(self, rule: NetworkRulePort) -> Path:
+    def persist_network_rule(self, rule: ManagedNetworkRule) -> Path:
         """校验并持久化用户确认的网络允许规则。"""
-        host = str(rule.host or "").strip()
-        if not host:
-            raise ValueError("network rule host is required")
-        raw_protocol = getattr(rule.protocol, "value", rule.protocol)
-        protocol = str(raw_protocol or "").strip().casefold()
-        if protocol not in {
-            "http",
-            "https",
-            "socks5_tcp",
-            "socks5_udp",
-        }:
-            raise ValueError("network rule protocol is invalid")
+        if rule.decision is not NetworkDecision.ALLOW:
+            raise ValueError("only allow rules can be persisted at runtime")
+        host = rule.host.strip()
+        protocol = rule.protocol.value
         port = rule.port
-        if port is not None and (
-            isinstance(port, bool)
-            or not isinstance(port, int)
-            or not 1 <= port <= 65535
-        ):
-            raise ValueError("network rule port is invalid")
         with self._write_lock:
             already_allowed = any(
-                str(existing.host).strip().casefold().rstrip(".")
+                existing.host.strip().casefold().rstrip(".")
                 == host.casefold().rstrip(".")
-                and str(getattr(existing.protocol, "value", existing.protocol))
-                .strip()
-                .casefold()
-                == protocol
+                and existing.protocol.value == protocol
                 and existing.port == port
                 and existing.decision is Decision.Allow
                 for existing in self.policy.network_rules

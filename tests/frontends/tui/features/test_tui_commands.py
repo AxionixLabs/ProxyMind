@@ -31,6 +31,10 @@ from agent.harness.process_lifecycle import ProcessLifecycle
 from agent.ports.conversation import LocalSessionsPort
 from agent.ports.session_deletion import SessionDeletionResult
 from agent.protocol import AssistantReplySnapshot
+from frontends.tui.contracts.resume import (
+    ResumeRow,
+    ResumeSessionStatus,
+)
 from frontends.tui.core.models import (
     MenuDescriptionLayout,
     STANDARD_MENU_FOOTER_HINT,
@@ -109,7 +113,7 @@ def _conversation(
                 if read_transcript is not None
                 else Mock(return_value=())
             ),
-            unarchive=AsyncMock(),
+            unarchive=Mock(return_value={"status": "active"}),
         ),
     )
 
@@ -1483,6 +1487,34 @@ async def test_resume_conversation_opens_picker_for_empty_snapshot(
         dispatch_module.HistoryResumePreviewLoader,
     )
     resume.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_resume_picker_activates_row_only_after_history_restores_it() -> None:
+    host = SimpleNamespace(frontend=SimpleNamespace(application=Mock()), conversation=_conversation())
+    dispatcher = TuiCommandDispatcher(host, Mock(), SimpleNamespace(), SimpleNamespace())
+    row = ResumeRow(
+        cid="cid_old_12345678",
+        sid="sid_old_1_abcdef",
+        title="Archived",
+        workspace="D:/workspace",
+        source="tui",
+        created_at_ms=1,
+        updated_at_ms=1,
+        status=ResumeSessionStatus.ARCHIVED,
+    )
+    unarchive = host.conversation.history.unarchive
+    unarchive.side_effect = LookupError("session not found")
+    with pytest.raises(LookupError, match="session not found"):
+        await dispatcher._unarchive_resume_row(row)
+    assert row.status is ResumeSessionStatus.ARCHIVED
+
+    unarchive.reset_mock(side_effect=True)
+    restored = await dispatcher._unarchive_resume_row(row)
+
+    unarchive.assert_called_once_with(cid=row.cid, sid=row.sid)
+    assert restored.key == row.key
+    assert restored.status is ResumeSessionStatus.ACTIVE
 
 
 @pytest.mark.anyio
