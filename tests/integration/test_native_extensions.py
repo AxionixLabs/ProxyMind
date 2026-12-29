@@ -40,6 +40,7 @@ from agent.adapters.protocol.native_extensions import (
 )
 from agent.adapters.protocol.native_login import NativeMcpLogin
 from agent.adapters.protocol.native_sessions import NativeSessions
+from agent.domain.hooks import HOOK_EVENT_NAMES
 from agent.domain.mcp_oauth import (
     McpOAuthLoginRequest,
     McpOAuthTarget,
@@ -219,6 +220,31 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
     assert all("hidden-skill" not in prompt and "unexpected-skill" not in prompt for prompt in prompts)
     started = [fact.pid for fact in read_facts(fixture.facts_path) if fact.event == "process.started"]
     assert len(started) == len(set(started)) == 3
+
+
+@pytest.mark.anyio
+async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_root):
+    sdk = pytest.importorskip("agent_runtime")
+    binary = NativeRuntime.discover(repository_root, tmp_path).binary
+    if not binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    runtime = NativeRuntime(binary, tmp_path / "kernel")
+    hooks = {event: [{"hooks": [{"type": "command", "command": "echo hook"}]}] for event in HOOK_EVENT_NAMES}
+    hooks["SubagentStart"] = [{"matcher": "worker", "hooks": [
+        {"type": "command", "command": "echo worker", "additionalContextLimit": 100},
+        {"type": "mcp_tool", "server": "docs", "tool": "ping", "input": {}, "additionalContextLimit": 200},
+    ]}]
+    extensions = hook_config(resolve_hook_definitions(hooks, source_scope="user", source_path=tmp_path / "config.toml"))
+    assert len(extensions["hooks"]["state"]) == len(HOOK_EVENT_NAMES) + 1
+    assert [item["hooks"][0]["additionalContextLimit"] for item in extensions["hooks"]["SubagentStart"]] == [100, 200]
+    with sdk.ReceiptStore() as store:
+        config = runtime.configure(str(tmp_path), {"primary": {
+            "enabled": True, "base_url": "http://127.0.0.1:9/v1", "model": "test", "route": "responses",
+        }}, store)
+        async with sdk.AsyncAgentRuntimeClient(config, approval_handler=AsyncMock()) as client:
+            await client.initialize()
+            thread = await client.thread_start({"cwd": str(tmp_path), "config": extensions})
+            await verify_hooks(client, thread.thread.id, extensions)
 
 
 @pytest.mark.anyio

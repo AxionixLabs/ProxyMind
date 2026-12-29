@@ -12,6 +12,8 @@ import typing
 from dataclasses import replace
 
 from agent.domain.hooks import (
+    DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT,
+    HOOK_EVENT_CONFIG_SPECS,
     CommandHookHandlerConfig,
     HookDefinitionConfig,
 )
@@ -55,15 +57,15 @@ def hook_config(approved: tuple[HookDefinitionConfig, ...]) -> Payload:
         if isinstance(handler, CommandHookHandlerConfig):
             spec["command"] = handler.command_for_platform(os.name)
             spec["async"] = handler.run_async
-            if (
-                item.event in {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit"}
-                and handler.additional_context_limit not in (None, 2500)
-            ):
-                spec["additionalContextLimit"] = handler.additional_context_limit
         else:
             if item.event == "SessionEnd":
                 raise ValueError("内核不支持 SessionEnd MCP Hook")
             spec.update(server=handler.server, tool=handler.tool, input=handler.input)
+        if (
+            HOOK_EVENT_CONFIG_SPECS[item.event].supports_additional_context
+            and handler.additional_context_limit not in (None, DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT)
+        ):
+            spec["additionalContextLimit"] = handler.additional_context_limit
         group: Payload = {"hooks": [spec]}
         if item.matcher:
             group["matcher"] = item.matcher

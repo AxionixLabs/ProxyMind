@@ -102,7 +102,6 @@ def _catalog(
                 event="PreToolUse",
                 description="Before a tool executes",
                 matcher_subject="tool_name",
-                control_policy="gate",
                 installed_count=1,
                 active_count=int(active),
                 review_count=int(trust_state in {"untrusted", "modified"}),
@@ -111,7 +110,6 @@ def _catalog(
                 event="PostToolUse",
                 description="After a tool executes",
                 matcher_subject="tool_name",
-                control_policy="notify",
                 installed_count=0,
                 active_count=0,
             ),
@@ -398,7 +396,6 @@ def test_hook_event_menu_uses_codex_descriptions_and_columns(
                 event="PreToolUse",
                 description="Before a tool executes",
                 matcher_subject="tool_name",
-                control_policy="gate",
                 installed_count=9999,
                 active_count=9999,
             ),
@@ -406,7 +403,6 @@ def test_hook_event_menu_uses_codex_descriptions_and_columns(
                 event="PostToolUse",
                 description="After a tool executes",
                 matcher_subject="tool_name",
-                control_policy="notify",
                 installed_count=0,
                 active_count=0,
             ),
@@ -640,18 +636,7 @@ async def test_hook_event_menu_renders_all_codex_events_without_gutter(tmp_path)
         and line.strip().split(maxsplit=1)[0] in event_names
     ]
 
-    assert [line.split(maxsplit=1)[0] for line in event_lines] == [
-        "PreToolUse",
-        "PermissionRequest",
-        "PostToolUse",
-        "PreCompact",
-        "PostCompact",
-        "SessionStart",
-        "SessionEnd",
-        "UserPromptSubmit",
-        "Stop",
-        "Interrupt",
-    ]
+    assert [line.split(maxsplit=1)[0] for line in event_lines] == [item.event for item in catalog.events]
     assert all("›" not in line for line in event_lines)
     assert all(not line.split(maxsplit=1)[0].rstrip(".").isdigit() for line in event_lines)
 

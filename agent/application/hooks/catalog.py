@@ -5,13 +5,11 @@ from dataclasses import dataclass
 
 from agent.domain.hook_trust import (
     HookTrustState,
-    hook_is_active,
     hook_is_toggleable,
     hook_is_trusted,
     hook_needs_review,
 )
 from agent.domain.hooks import (
-    HookControlPolicy,
     HookEventName,
     HookMatcherSubject,
     HookTrustPolicy,
@@ -48,11 +46,6 @@ class HookCatalogEntry:
     mcp_tool: str | None = None
 
     @property
-    def stable_key(self) -> str:
-        """返回用于刷新后恢复选中的稳定标识。"""
-        return self.key
-
-    @property
     def needs_review(self) -> bool:
         """返回当前 Hook 是否需要重新审核。"""
         return hook_needs_review(self.trust_state)
@@ -67,11 +60,6 @@ class HookCatalogEntry:
         """返回当前 Hook 是否允许用户切换启用状态。"""
         return hook_is_toggleable(self.trust_state, self.trust_policy)
 
-    @property
-    def computed_active(self) -> bool:
-        """返回按统一状态规则计算出的运行状态。"""
-        return hook_is_active(self.trust_state, self.enabled)
-
 
 @dataclass(frozen=True, slots=True)
 class HookEventSummary:
@@ -79,7 +67,6 @@ class HookEventSummary:
     event: HookEventName
     description: str
     matcher_subject: HookMatcherSubject | None
-    control_policy: HookControlPolicy
     installed_count: int
     active_count: int
     review_count: int = 0

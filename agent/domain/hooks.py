@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from metadata import const
 
 HookEventName = typing.Literal[
+    "PreModelRequest",
+    "PostModelRequest",
     "PreToolUse",
     "PermissionRequest",
     "PostToolUse",
@@ -16,6 +18,8 @@ HookEventName = typing.Literal[
     "SessionStart",
     "SessionEnd",
     "UserPromptSubmit",
+    "SubagentStart",
+    "SubagentStop",
     "Stop",
     "Interrupt",
 ]
@@ -24,12 +28,7 @@ HookMatcherSubject = typing.Literal[
     "tool_name",
     "compact_trigger",
     "session_reason",
-]
-
-HookControlPolicy = typing.Literal[
-    "gate",
-    "permission",
-    "notify",
+    "agent_type",
 ]
 
 HookTrustPolicy = typing.Literal[
@@ -37,19 +36,9 @@ HookTrustPolicy = typing.Literal[
     "content_hash",
 ]
 
-HookHandlerType = typing.Literal[
-    "command",
-    "mcp_tool",
-]
-
-HookUnsupportedHandlerType = typing.Literal[
-    "prompt",
-    "agent",
-]
-
 HookStateTable = dict[str, dict[str, bool | str]]
 
-_DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT = 2500
+DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT = 2500
 
 SessionEndReason = typing.Literal[
     "exit",
@@ -61,56 +50,24 @@ SessionEndReason = typing.Literal[
     "error",
 ]
 
-SESSION_END_REASONS: tuple[SessionEndReason, ...] = (
-    "exit",
-    "archive",
-    "reset",
-    "switch",
-    "idle",
-    "deleted",
-    "error",
-)
-
 CompactTriggerReason = typing.Literal[
     "manual",
     "auto",
     "overflow",
 ]
 
-COMPACT_TRIGGER_REASONS: tuple[CompactTriggerReason, ...] = (
-    "manual",
-    "auto",
-    "overflow",
-)
-
 CompactTriggerSource = typing.Literal[
     "client",
     "server"
 ]
 
-COMPACT_TRIGGER_SOURCES: tuple[CompactTriggerSource, ...] = (
-    "client",
-    "server",
-)
-
 CompactResultSource = typing.Literal["server", "fallback"]
-
-COMPACT_RESULT_SOURCES: tuple[CompactResultSource, ...] = (
-    "server",
-    "fallback",
-)
 
 CompactOutcome = typing.Literal[
     "completed",
     "failed",
     "interrupted",
 ]
-
-COMPACT_OUTCOMES: tuple[CompactOutcome, ...] = (
-    "completed",
-    "failed",
-    "interrupted",
-)
 
 HOOK_STATE_FIELDS = frozenset({
     "enabled",
@@ -127,101 +84,85 @@ class HookConfigError(ValueError):
 @dataclass(frozen=True, slots=True)
 class HookEventConfigSpec:
     """定义生命周期事件的配置约束。"""
-    name: HookEventName
     description: str
     matcher_subject: HookMatcherSubject | None
-    control_policy: HookControlPolicy
     supports_additional_context: bool
 
 
 HOOK_EVENT_CONFIG_SPECS: dict[HookEventName, HookEventConfigSpec] = {
+    "PreModelRequest": HookEventConfigSpec(
+        description="Before a model request",
+        matcher_subject=None,
+        supports_additional_context=False,
+    ),
+    "PostModelRequest": HookEventConfigSpec(
+        description="After a model request",
+        matcher_subject=None,
+        supports_additional_context=False,
+    ),
     "PreToolUse": HookEventConfigSpec(
-        name="PreToolUse",
         description="Before a tool executes",
         matcher_subject="tool_name",
-        control_policy="gate",
         supports_additional_context=True,
     ),
     "PermissionRequest": HookEventConfigSpec(
-        name="PermissionRequest",
         description="When permission is requested",
         matcher_subject="tool_name",
-        control_policy="permission",
         supports_additional_context=False,
     ),
     "PostToolUse": HookEventConfigSpec(
-        name="PostToolUse",
         description="After a tool executes",
         matcher_subject="tool_name",
-        control_policy="notify",
         supports_additional_context=True,
     ),
     "PreCompact": HookEventConfigSpec(
-        name="PreCompact",
         description="Before context compaction",
         matcher_subject="compact_trigger",
-        control_policy="gate",
         supports_additional_context=False,
     ),
     "PostCompact": HookEventConfigSpec(
-        name="PostCompact",
         description="After context compaction",
         matcher_subject="compact_trigger",
-        control_policy="notify",
         supports_additional_context=False,
     ),
     "SessionStart": HookEventConfigSpec(
-        name="SessionStart",
         description="When a new session starts",
         matcher_subject="session_reason",
-        control_policy="notify",
         supports_additional_context=True,
     ),
     "SessionEnd": HookEventConfigSpec(
-        name="SessionEnd",
         description="Right before a session ends",
         matcher_subject="session_reason",
-        control_policy="notify",
         supports_additional_context=False,
     ),
     "UserPromptSubmit": HookEventConfigSpec(
-        name="UserPromptSubmit",
         description="When the user submits a prompt",
         matcher_subject=None,
-        control_policy="gate",
         supports_additional_context=True,
     ),
+    "SubagentStart": HookEventConfigSpec(
+        description="When a subagent starts",
+        matcher_subject="agent_type",
+        supports_additional_context=True,
+    ),
+    "SubagentStop": HookEventConfigSpec(
+        description="Before a subagent stops",
+        matcher_subject="agent_type",
+        supports_additional_context=False,
+    ),
     "Stop": HookEventConfigSpec(
-        name="Stop",
         description=f"Right before {const.APP_DESC} ends its turn",
         matcher_subject=None,
-        control_policy="notify",
         supports_additional_context=False,
     ),
     "Interrupt": HookEventConfigSpec(
-        name="Interrupt",
         description="When an active root turn is interrupted",
         matcher_subject=None,
-        control_policy="notify",
         supports_additional_context=False,
     ),
 }
 
-HOOK_EVENT_NAMES: tuple[HookEventName, ...] = (
-    "PreToolUse",
-    "PermissionRequest",
-    "PostToolUse",
-    "PreCompact",
-    "PostCompact",
-    "SessionStart",
-    "SessionEnd",
-    "UserPromptSubmit",
-    "Stop",
-    "Interrupt",
-)
-
-if set(HOOK_EVENT_CONFIG_SPECS) != set(HOOK_EVENT_NAMES):
-    raise RuntimeError("hook event configuration does not match stable order")
+HOOK_EVENT_NAMES: tuple[HookEventName, ...] = tuple(HOOK_EVENT_CONFIG_SPECS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,20 +176,6 @@ class CommandHookHandlerConfig:
     timeout_sec: int
     run_async: bool
     additional_context_limit: int | None
-
-    @property
-    def selector(self) -> str:
-        """返回用于稳定身份区分的命令处理器选择器。"""
-        return self.type
-
-    @property
-    def effective_additional_context_limit(self) -> int:
-        """返回运行时使用的附加上下文阈值。"""
-        return (
-            self.additional_context_limit
-            if self.additional_context_limit is not None
-            else _DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT
-        )
 
     def command_for_platform(self, platform: str) -> str:
         """返回当前平台应执行的命令。"""
@@ -270,23 +197,9 @@ class McpToolHookHandlerConfig:
     additional_context_limit: int | None
 
     @property
-    def selector(self) -> str:
-        """返回用于稳定身份区分的 MCP 工具选择器。"""
-        return f"mcp_tool:{self.server}/{self.tool}"
-
-    @property
     def run_async(self) -> bool:
         """返回 MCP Hook 是否异步执行。"""
         return False
-
-    @property
-    def effective_additional_context_limit(self) -> int:
-        """返回 MCP Hook 使用的默认上下文阈值。"""
-        return (
-            self.additional_context_limit
-            if self.additional_context_limit is not None
-            else _DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT
-        )
 
 
 HookHandlerConfig: typing.TypeAlias = (

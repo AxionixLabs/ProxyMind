@@ -90,6 +90,8 @@ def test_catalog_summarizes_registered_events_and_hook_details(tmp_path) -> None
         )
         for item in catalog.events
     ] == [
+        ("PreModelRequest", 0, 0, "Before a model request"),
+        ("PostModelRequest", 0, 0, "After a model request"),
         ("PreToolUse", 1, 0, "Before a tool executes"),
         ("PermissionRequest", 0, 0, "When permission is requested"),
         ("PostToolUse", 1, 1, "After a tool executes"),
@@ -98,6 +100,8 @@ def test_catalog_summarizes_registered_events_and_hook_details(tmp_path) -> None
         ("SessionStart", 0, 0, "When a new session starts"),
         ("SessionEnd", 0, 0, "Right before a session ends"),
         ("UserPromptSubmit", 0, 0, "When the user submits a prompt"),
+        ("SubagentStart", 0, 0, "When a subagent starts"),
+        ("SubagentStop", 0, 0, "Before a subagent stops"),
         ("Stop", 0, 0, f"Right before {const.APP_DESC} ends its turn"),
         ("Interrupt", 0, 0, "When an active root turn is interrupted"),
     ]
@@ -109,13 +113,15 @@ def test_catalog_summarizes_registered_events_and_hook_details(tmp_path) -> None
     assert catalog.hooks[1].trust_state == "trusted"
     assert catalog.hooks[1].active
     assert [hook.display_order for hook in catalog.hooks] == [0, 1]
-    assert catalog.events[0].review_count == 1
-    assert catalog.events[2].review_count == 0
+    assert catalog.events[2].review_count == 1
+    assert catalog.events[4].review_count == 0
     assert catalog.warnings == ("skipping invalid hook",)
 
 
 def test_hook_event_names_use_the_stable_codex_order() -> None:
     assert HOOK_EVENT_NAMES == (
+        "PreModelRequest",
+        "PostModelRequest",
         "PreToolUse",
         "PermissionRequest",
         "PostToolUse",
@@ -124,6 +130,8 @@ def test_hook_event_names_use_the_stable_codex_order() -> None:
         "SessionStart",
         "SessionEnd",
         "UserPromptSubmit",
+        "SubagentStart",
+        "SubagentStop",
         "Stop",
         "Interrupt",
     )
@@ -177,12 +185,11 @@ def test_catalog_entry_exposes_unified_hook_state(
         workspace=tmp_path,
     ).hooks[0]
 
-    assert entry.stable_key == definition.key
+    assert entry.key == definition.key
     assert entry.enabled is enabled
     assert entry.needs_review is needs_review
     assert entry.trusted is trusted
     assert entry.toggleable is toggleable
-    assert entry.computed_active is active
     assert entry.active is active
 
 

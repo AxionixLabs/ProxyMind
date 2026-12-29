@@ -166,7 +166,6 @@ class HookRegistry:
                 event=event,
                 description=spec.description,
                 matcher_subject=spec.matcher_subject,
-                control_policy=spec.control_policy,
                 installed_count=sum(
                     item.definition.event == event
                     for item in resolved

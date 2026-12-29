@@ -1,6 +1,8 @@
 {
   "description": "All supported hook events",
   "hooks": {
+    "PreModelRequest": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
+    "PostModelRequest": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "PreToolUse": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "PermissionRequest": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
@@ -9,6 +11,8 @@
     "SessionStart": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
+    "SubagentStart": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
+    "SubagentStop": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "hook-test"}]}],
     "Interrupt": [{"hooks": [{"type": "command", "command": "hook-test"}]}]
   }

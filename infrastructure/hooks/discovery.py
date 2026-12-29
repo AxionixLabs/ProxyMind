@@ -10,16 +10,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent.domain.hooks import (
+    DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT,
     HOOK_EVENT_CONFIG_SPECS,
     HOOK_EVENT_NAMES,
-    _DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT,
     CommandHookHandlerConfig,
     HookConfigError,
     HookDefinitionConfig,
     HookEventName,
-    McpToolHookHandlerConfig,
     HookStateTable,
-    HookTrustPolicy
+    HookTrustPolicy,
+    McpToolHookHandlerConfig,
 )
 from metadata import const
 
@@ -670,7 +670,7 @@ def _normalize_hook_handler(
         event,
         raw.get(
             "additionalContextLimit",
-            _DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT,
+            DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT,
         ),
         explicitly_configured="additionalContextLimit" in raw,
         dotted=dotted,
@@ -972,7 +972,7 @@ def _normalize_additional_context_limit(
                 f"ignoring additionalContextLimit for {event} hook in {source}: "
                 "this event cannot emit additionalContext",
             )
-        return _DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT
+        return DEFAULT_ADDITIONAL_CONTEXT_TOKEN_LIMIT
 
     return value
 

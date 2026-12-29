@@ -590,41 +590,39 @@ def test_session_start_hook_accepts_reason_matcher() -> None:
 
 
 @pytest.mark.parametrize("event", ["SubagentStart", "SubagentStop"])
-def test_kernel_child_hooks_are_not_silently_registered_by_host(tmp_path, event):
+def test_kernel_child_hooks_keep_their_agent_type_matcher(tmp_path, event):
     store = ConfigStore(tmp_path / "config.toml")
-    store.path.write_text(
-        f'[[hooks.{event}]]\nhooks = [{{type = "command", command = "unused"}}]\n', encoding="utf-8",
-    )
+    store.update({
+        ("hooks", event): [{"matcher": "explorer|worker", "hooks": [_command_handler("check")]}],
+    })
     resolution = ConfigSession(store).resolve()
-    assert not resolution.hooks
-    assert any(event in warning for warning in resolution.hook_warnings)
+    assert [(item.event, item.matcher) for item in resolution.hooks] == [(event, "explorer|worker")]
+    assert not resolution.hook_warnings
 
 
 def test_hook_event_contracts_are_explicit() -> None:
-    expected = {
-        "PreToolUse": ("tool_name", "gate", True),
-        "PermissionRequest": ("tool_name", "permission", False),
-        "PostToolUse": ("tool_name", "notify", True),
-        "PreCompact": ("compact_trigger", "gate", False),
-        "PostCompact": ("compact_trigger", "notify", False),
-        "SessionStart": ("session_reason", "notify", True),
-        "UserPromptSubmit": (None, "gate", True),
-        "Stop": (None, "notify", False),
-        "SessionEnd": ("session_reason", "notify", False),
-        "Interrupt": (None, "notify", False),
+    assert {
+        event: (spec.matcher_subject, spec.supports_additional_context)
+        for event, spec in HOOK_EVENT_CONFIG_SPECS.items()
+    } == {
+        "PreModelRequest": (None, False),
+        "PostModelRequest": (None, False),
+        "PreToolUse": ("tool_name", True),
+        "PermissionRequest": ("tool_name", False),
+        "PostToolUse": ("tool_name", True),
+        "PreCompact": ("compact_trigger", False),
+        "PostCompact": ("compact_trigger", False),
+        "SessionStart": ("session_reason", True),
+        "SessionEnd": ("session_reason", False),
+        "UserPromptSubmit": (None, True),
+        "SubagentStart": ("agent_type", True),
+        "SubagentStop": ("agent_type", False),
+        "Stop": (None, False),
+        "Interrupt": (None, False),
     }
 
-    assert {
-        event: (
-            spec.matcher_subject,
-            spec.control_policy,
-            spec.supports_additional_context,
-        )
-        for event, spec in HOOK_EVENT_CONFIG_SPECS.items()
-    } == expected
 
-
-@pytest.mark.parametrize("event", ["UserPromptSubmit", "Stop"])
+@pytest.mark.parametrize("event", ["PreModelRequest", "PostModelRequest", "UserPromptSubmit", "Stop"])
 def test_hook_event_without_match_subject_ignores_matcher(event) -> None:
     config = normalize_config({
         "hooks": {

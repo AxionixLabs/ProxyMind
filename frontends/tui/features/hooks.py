@@ -299,7 +299,7 @@ def _hook_list_request(
 
 def _hook_row_label(entry: HookCatalogEntry, index: int) -> str:
     """返回 Hook 列表行。"""
-    marker = "!" if entry.needs_review else ("x" if entry.computed_active else " ")
+    marker = "!" if entry.needs_review else ("x" if entry.active else " ")
     suffix = (
         " · modified" if entry.trust_state == "modified"
         else " · new" if entry.trust_state == "untrusted"
