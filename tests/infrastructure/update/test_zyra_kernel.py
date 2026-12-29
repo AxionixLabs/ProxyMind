@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+import hashlib
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import (
     AsyncMock,
     Mock,
@@ -18,6 +20,12 @@ from infrastructure.update import (
     kernel,
     zyra,
 )
+from infrastructure.update.kernel_manifest import (
+    kernel_platform,
+    kernel_programs,
+    local_kernel_cache,
+)
+from metadata import const
 
 
 def _group(tmp_path: Path, digest: str = "a" * 64) -> zyra.Receipt:
@@ -156,3 +164,94 @@ async def test_source_override_requires_explicit_absolute_path(tmp_path: Path) -
     with patch.object(kernel.os, "environ", {"EIDOS_SERVER_BIN": "eidos-server"}):
         with pytest.raises(ValueError, match="绝对路径"):
             NativeRuntime.discover(tmp_path, tmp_path, resolver=kernel.kernel_resolver(layout))
+
+
+def _local_group(root: Path, ops: str) -> Path:
+    folder = kernel_platform(ops)
+    group = root / folder
+    group.mkdir(parents=True)
+    files = {}
+    for name in (*kernel_programs(ops), "agent_runtime_sdk-0.1.0-py3-none-any.whl"):
+        content = name.encode()
+        directory = "sdk" if name.endswith(".whl") else folder
+        files[f"{directory}/{name}"] = {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+        if directory == folder:
+            (group / name).write_bytes(content)
+            (group / name).chmod(0o700)
+    (root / "manifest.json").write_text(json.dumps({
+        "protocolVersion": 1, "version": "0.1.0", "revision": "a" * 40, "files": files,
+    }))
+    return group / kernel_programs(ops)[0]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("ops", ["darwin", "win32"])
+@pytest.mark.parametrize("location", ["sibling", "cache", "packaged"])
+async def test_offline_kernel_is_bound_to_application_and_rechecked(tmp_path, ops, location):
+    app = tmp_path / "client"
+    packaged = location == "packaged"
+    layout = ApplicationLayout("packaged" if packaged else "source", ops, app / "entry", app)
+    directory = {
+        "sibling": tmp_path / "Eidos/dist",
+        "cache": local_kernel_cache(app, ops),
+        "packaged": app / const.SCHEMATIC / const.KERNEL,
+    }[location]
+    expected = _local_group(directory, ops)
+    env = {"ZYRA_BIN": "/foreign", "EIDOS_SERVER_BIN": "/foreign"} if packaged else {}
+    with (
+        patch.object(kernel, "sys", SimpleNamespace(platform=ops)),
+        patch.object(zyra, "sys", SimpleNamespace(platform=ops, modules=sys.modules, executable=sys.executable)),
+        patch.object(kernel.os, "environ", env),
+        patch.object(kernel, "version", return_value="0.1.0"),
+        patch.object(kernel, "native_target", return_value="darwin-arm64" if ops == "darwin" else "win32-x64"),
+        patch.object(kernel, "macos_path_has_quarantine", return_value=False),
+        patch.object(zyra.RuntimeSource, "invoke") as invoke,
+        patch.object(zyra.RuntimeSource, "schedule") as updates,
+    ):
+        resolve = kernel.kernel_resolver(layout)
+        assert resolve is not None
+        assert await resolve("0.1.0") == expected
+        with pytest.raises(ValueError, match="版本"):
+            await resolve("0.1.1")
+        helper = expected.parent / kernel_programs(ops)[1]
+        helper.write_bytes(b"corrupt")
+        with pytest.raises(ValueError, match="integrity"):
+            await resolve("0.1.0")
+        invoke.assert_not_called()
+        updates.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_invalid_sibling_manifest_never_falls_back_to_cached_files(tmp_path):
+    app = tmp_path / "client"
+    layout = ApplicationLayout("source", "darwin", app / "main.py", app)
+    _local_group(local_kernel_cache(app, "darwin"), "darwin")
+    sibling = tmp_path / "Eidos/dist"
+    sibling.mkdir(parents=True)
+    (sibling / "manifest.json").write_bytes(b"not a manifest")
+    with (
+        patch.object(kernel, "sys", SimpleNamespace(platform="darwin")),
+        patch.object(kernel.os, "environ", {}),
+        patch.object(zyra.RuntimeSource, "invoke") as invoke,
+    ):
+        resolve = kernel.kernel_resolver(layout)
+        assert resolve is not None
+        with pytest.raises(ValueError, match="Invalid runtime manifest"):
+            await resolve("0.1.0")
+        invoke.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_managed_installation_failure_never_selects_a_local_group(tmp_path):
+    layout = ApplicationLayout("packaged", "darwin", tmp_path / "entry", tmp_path)
+    _local_group(tmp_path / const.SCHEMATIC / const.KERNEL, "darwin")
+    (tmp_path / zyra.INSTALLER).touch()
+    with (
+        patch.object(kernel, "version", return_value="0.1.0"),
+        patch.object(kernel, "_local_entry") as local,
+        pytest.raises(ValueError),
+    ):
+        resolve = kernel.kernel_resolver(layout)
+        assert resolve is not None
+        await resolve("0.1.0")
+    local.assert_not_called()

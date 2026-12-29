@@ -62,7 +62,6 @@ assert paths.CONFIG_HOME_ENV == published.CONFIG_HOME_ENV
 assert paths.STATE_HOME_ENV == published.STATE_HOME_ENV
 assert paths.SOURCE_ENTRY_NAME == "main.py"
 assert paths.default_state_home(environment={}, user_home=Path.cwd()) == Path.cwd() / published.DEFAULT_HOME
-assert const.WORKSPACE_DIRECTORY == "Workspace"
 assert (const.R_COLLECTION, const.R_RECOVERY) == ("Collection", "Recovery")
 assert const.MACOS_BUNDLE_ID == published.MACOS_BUNDLE_ID
 with patch.object(auth.config, "service_secret", return_value="isolated-test"):
@@ -85,11 +84,6 @@ for platform in ("win32", "darwin"):
         result = asyncio.run(build.packaging())
         prepare_kernel.assert_called_once_with(Path(build.__file__).resolve().parent)
     rename, flags = result[4:6]
-    build.prepare_workspace(platform, rename[1])
-    parent = rename[1] / "Contents" if platform == "darwin" else rename[1].parent
-    structure = parent / "Structure"
-    assert list(structure.iterdir()) == [structure / "Workspace"]
-    assert not list((structure / "Workspace").iterdir())
     if platform == "win32":
         assert rename[1].name == "ClientRuntime"
         assert "--product-name=North & South" in flags
@@ -121,6 +115,9 @@ for platform in ("win32", "darwin"):
     installer = (repository_root / "build.iss").read_text(encoding="utf-8")
     assert r"DefaultDirName={autopf}\AgentClient" in installer
     assert '#define MyAppAssocKey "AgentClient.File.myp"' in installer
+    assert {line.split('"')[1] for line in installer.splitlines() if line.startswith("Source:")} == {
+        r"artifacts\client\{#MyAppBatName}", r"artifacts\client\{#MyEngineName}\*",
+    }
     launcher = repository_root / "schematic/resources/automation/launch.bat"
     assert rf"%~dp0ClientRuntime\{published.WINDOWS_EXECUTABLE}" in launcher.read_text(encoding="utf-8")
     for stage in ("before", "after"):
@@ -156,7 +153,6 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     for root in (applications, applications / "North & South.app/Contents"):
-        (root / "Structure/Workspace").mkdir(parents=True)
         runtime = root / ("ClientRuntime" if root == applications else "MacOS")
         (runtime / ("zyra.exe" if root == applications else "zyra")).write_bytes(b"installer")
         kernel = runtime / "schematic/kernel"
@@ -218,18 +214,19 @@ def test_renamed_platform_packages_preserve_launcher_layout(
         result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
         assert result.returncode != 0 and "runtime installer" in result.stderr
         installer.write_bytes(b"installer")
-        extra = "Structure/Reports" if platform == "win32" else "Structure/Workspace/local"
-        (root / extra).mkdir()
+        (root / "Reports").mkdir()
         result = subprocess.run(verify, cwd=package, capture_output=True, text=True, timeout=30)
         assert result.returncode != 0
-        assert "Expected only an empty Workspace" in result.stderr
+        assert "Unexpected application entry" in result.stderr
 
-    private = applications / "Structure/Reports"
+    (applications / "Reports").mkdir()
+    private = applications / "North & South.app/Contents/Reports"
     private.mkdir()
     result = subprocess.run(
         ["node", "scripts/sync-applications.js"], cwd=npm, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode != 0
-    assert "Expected only an empty Workspace" in result.stderr
+    assert "Unexpected application entry" in result.stderr
     assert private.is_dir()
+    assert not (packages / "runtime-win32/applications/Reports").exists()
     assert (packages / "runtime-win32/applications" / windows_runtime).is_file()

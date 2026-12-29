@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import plistlib
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import (
@@ -14,6 +17,7 @@ import pytest
 import build
 from metadata import const
 from tests.fixtures import public_identifiers as published
+from tools import client_release
 
 
 def _write_bundle(source, ops, version, revision, wheel_data=b"sdk"):
@@ -169,6 +173,66 @@ def test_prepare_kernel_explains_missing_bundle_and_install(tmp_path):
         with pytest.raises(build.AppError, match="absolute"):
             build.prepare_kernel(tmp_path, environment={"EIDOS_BUILD_DIST": "relative"})
     assert str(tmp_path / "Eidos" / "dist" / "manifest.json") in str(error.value)
+
+
+@pytest.mark.parametrize("ops", ["darwin", "win32"])
+def test_local_build_automatically_stages_then_reuses_same_revision(tmp_path, ops):
+    source = tmp_path / "Eidos"
+    (source / "tools").mkdir(parents=True)
+    (source / "tools/host_bundle.py").touch()
+    (source / ".git").mkdir()
+    root = tmp_path / "client"
+    cache = build.local_kernel_cache(root, ops)
+
+    def stage(platform, checkout, directory):
+        assert checkout == source and platform == ops
+        return build.parse_kernel_manifest(_write_bundle(directory, ops, "1.0.0", "a" * 40))
+
+    with (
+        patch.object(build, "sys", SimpleNamespace(platform=ops)),
+        patch.object(client_release, "prepare_host", side_effect=stage) as prepare,
+        patch.object(client_release, "run", return_value="a" * 40) as revision,
+        patch.object(build, "prepare_sdk") as sdk,
+        patch.object(build, "verify_installer") as installer,
+    ):
+        first = build.prepare_kernel(root, environment={})
+        assert first.source == cache and first.installer is None
+        assert build.prepare_kernel(root, environment={}) == first
+        prepare.assert_called_once()
+        sdk.assert_called_with(cache, first.bundle)
+        installer.assert_not_called()
+        revision.return_value = "b" * 40
+        prepare.side_effect = build.AppError("build failed")
+        with pytest.raises(build.AppError, match="build failed"):
+            build.prepare_kernel(root, environment={})
+        assert build.read_kernel(cache)[0] == first.bundle
+
+
+@pytest.mark.parametrize("ops", ["darwin", "win32"])
+def test_local_build_checks_all_files_before_installing_sdk(tmp_path, ops):
+    source = tmp_path / "Eidos/dist"
+    root = tmp_path / "client"
+    _write_bundle(source, ops, "1.0.0", "c" * 40)
+    with (
+        patch.object(build, "sys", SimpleNamespace(platform=ops)),
+        patch.object(build, "prepare_sdk") as sdk,
+        patch.object(client_release, "prepare_host") as prepare,
+    ):
+        result = build.prepare_kernel(root, environment={})
+        assert result.source == source and result.installer is None
+        with pytest.raises(build.AppError, match="ZYRA_BIN"):
+            build.prepare_kernel(root, environment={"ZYRA_BIN": ""})
+        directory = source / build.kernel_platform(ops)
+        stray = directory / "unexpected"
+        stray.touch()
+        with pytest.raises(build.AppError, match="native group"):
+            build.prepare_kernel(root, environment={})
+        stray.unlink()
+        (directory / build.kernel_programs(ops)[1]).write_bytes(b"corrupt")
+        with pytest.raises(build.AppError, match="integrity"):
+            build.prepare_kernel(root, environment={})
+        sdk.assert_called_once()
+        prepare.assert_not_called()
 
 
 def test_prepare_kernel_rejects_redirected_install_before_pip(tmp_path):
@@ -347,15 +411,46 @@ def test_only_installer_native_groups_are_accepted() -> None:
         build.kernel_programs("other")
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS codesign is required")
+def test_macos_bundle_signature_covers_final_plist_and_resources(tmp_path):
+    app = tmp_path / "Local Test.app"
+    binary = app / "Contents" / "MacOS"
+    notices = binary / const.SCHEMATIC / const.KERNEL
+    notices.mkdir(parents=True)
+    for name in build.KERNEL_NOTICES.values():
+        (notices / name).write_text(name)
+    launcher = f"{const.APP_NAME}.sh"
+    for name in (const.APP_NAME, launcher):
+        program = binary / name
+        program.write_text("#!/bin/sh\nexit 0\n")
+        program.chmod(0o755)
+    plist = binary.parent / "Info.plist"
+    info = {"CFBundleExecutable": launcher, "CFBundlePackageType": "APPL", "CFBundleIdentifier": "local.test.app"}
+    plist.write_bytes(plistlib.dumps(info))
+    build.seal_macos_bundle(app)
+    check = ["/usr/bin/codesign", "--verify", "--deep", "--strict", app]
+    subprocess.run(check, check=True)
+    plist.write_bytes(plistlib.dumps({**info, "CFBundleVersion": "2"}))
+    assert subprocess.run(check, capture_output=True).returncode != 0
+    build.seal_macos_bundle(app)
+    (notices / "kernel.NOTICE").write_text("modified")
+    assert subprocess.run(check, capture_output=True).returncode != 0
+
+
 @pytest.mark.anyio
+@pytest.mark.parametrize("managed", [True, False])
+@pytest.mark.parametrize("tamper", [False, True])
 async def test_extensions_are_normalized_without_bundling_service(
         monkeypatch,
         tmp_path,
+        managed,
+        tamper,
 ) -> None:
     app = tmp_path / "artifacts/client"
     source_bundle = app / f"{const.APP_NAME}.app"
     target = source_bundle / "Contents" / "MacOS"
     target.mkdir(parents=True)
+    (target.parent / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": const.APP_NAME}))
 
     compiled_extension = target / "module.cpython-311-darwin.so"
     compiled_extension.write_bytes(b"application")
@@ -379,7 +474,9 @@ async def test_extensions_are_normalized_without_bundling_service(
     manifest = build.parse_kernel_manifest(_write_bundle(source, "darwin", "1.2.3", "c" * 40))
     installer = tmp_path / "installer"
     installer.write_bytes(b"installer")
-    runtime = build.KernelBuild(source, manifest, installer, hashlib.sha256(b"installer").hexdigest())
+    runtime = build.KernelBuild(source, manifest)
+    if managed:
+        runtime = build.KernelBuild(source, manifest, installer, hashlib.sha256(b"installer").hexdigest())
     provider_root.mkdir(parents=True)
     launcher.write_text("#!/bin/sh\n", encoding="utf-8")
 
@@ -411,25 +508,51 @@ async def test_extensions_are_normalized_without_bundling_service(
 
     monkeypatch.setattr(build, "packaging", AsyncMock(return_value=packaging_result))
     monkeypatch.setattr(build, "rename_so_files", observe_normalization)
-    monkeypatch.setattr(build, "rename_sensitive", AsyncMock())
     monkeypatch.setattr(build, "prepare_macos_bundle_assets", AsyncMock())
-    monkeypatch.setattr(build, "edit_plist_fields", AsyncMock())
     monkeypatch.setattr(build, "report_binary_info", AsyncMock())
     monkeypatch.setattr(build.Terminal, "cmd_link", AsyncMock(return_value=_CompletedTransport()))
 
-    await build.post_build()
+    target = renamed_bundle / "Contents" / "MacOS"
+    packaged = target / const.SCHEMATIC / "kernel"
+    native = target / "zyra" if managed else packaged / "macos-arm64" / "eidos-server"
+
+    def codesign(args, *, check):
+        assert check and args[0] == "/usr/bin/codesign"
+        assert plistlib.loads((target.parent / "Info.plist").read_bytes())["CFBundleExecutable"] == f"{const.APP_NAME}.sh"
+        if "--sign" in args:
+            assert "--deep" not in args and native not in args
+        if tamper and "--verify" in args and args[-1] == renamed_bundle:
+            native.write_bytes(b"modified during signing")
+
+    with patch.object(build.subprocess, "run", side_effect=codesign) as run:
+        if tamper:
+            with pytest.raises(build.AppError, match="Installer changed|integrity check failed"):
+                await build.post_build()
+            return
+        await build.post_build()
+    assert run.call_args_list[0].args[0][-1] == target / const.APP_NAME
+    assert packaged / "kernel.NOTICE" in run.call_args_list[1].args[0]
+    assert run.call_args_list[2].args[0][-1] == renamed_bundle
+    assert run.call_args.args[0][1:] == ["--verify", "--deep", "--strict", renamed_bundle]
 
     assert observations == [False]
+    assert {path.name for path in target.parent.iterdir()} == {"Info.plist", "MacOS"}
     assert not (target / const.SCHEMATIC / "sandbox").exists()
-    packaged = target / const.SCHEMATIC / "kernel"
-    assert {path.name for path in packaged.iterdir()} == {"kernel.LICENSE", "kernel.NOTICE"}
+    if managed:
+        assert {path.name for path in packaged.iterdir()} == {"kernel.LICENSE", "kernel.NOTICE"}
+        assert (target / "zyra").read_bytes() == b"installer"
+    else:
+        assert not (target / "zyra").exists()
+        assert {path.name for path in packaged.iterdir()} == {
+            "kernel.LICENSE", "kernel.NOTICE", "manifest.json", "macos-arm64",
+        }
+        assert build.parse_kernel_manifest(build.read_manifest(packaged)) == manifest
+        assert build.verify_local_group(packaged, "darwin", manifest).name == "eidos-server"
     assert (packaged / "kernel.LICENSE").read_bytes() == b"LICENSE"
     assert (packaged / "kernel.NOTICE").read_bytes() == b"NOTICE"
-    assert (target / "zyra").read_bytes() == b"installer"
     assert (target / f"{const.APP_NAME}.sh").is_file()
-    assert not compiled_extension.exists()
+    assert not (target / compiled_extension.name).exists()
     assert (target / "module.so").read_bytes() == b"application"
     assert not (target / const.SCHEMATIC / "supports").exists()
-    assert not provider_copy.exists()
     assert provider_extension.read_bytes() == b"provider-versioned"
     assert provider_destination.read_bytes() == b"provider-stable"

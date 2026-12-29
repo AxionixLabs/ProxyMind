@@ -12,7 +12,7 @@ export function syncProduct(checkOnly = false) {
     "-c",
     "import json; from metadata import const; print(json.dumps(dict(" +
       "name=const.APP_DESC, version=const.APP_VERSION, command=const.APP_NAME, " +
-      "engine=const.WINDOWS_ENGINE, structure=const.STRUCTURE, workspace=const.WORKSPACE_DIRECTORY, " +
+      "engine=const.WINDOWS_ENGINE, " +
       "service=const.TOOL_SERVICE_COMPONENT)))"
   ], { cwd: path.dirname(root), encoding: "utf8" }));
   for (const directory of workspaces) {

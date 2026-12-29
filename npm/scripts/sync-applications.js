@@ -15,22 +15,21 @@ const launcher = `${product.command}.bat`;
 const syncTargets = [
   {
     platform: "win32",
-    structure: product.structure,
+    root: sourceApplications,
     entries: [
       [product.engine, product.engine],
-      [launcher, launcher],
-      [product.structure, product.structure]
+      [launcher, launcher]
     ]
   },
   {
     platform: "darwin",
-    structure: path.join(bundle, "Contents", product.structure),
+    root: path.join(sourceApplications, bundle),
     entries: [[bundle, "Client.app"]]
   }
 ];
 
 let synced = 0;
-for (const { platform, structure, entries } of syncTargets) {
+for (const { platform, root, entries } of syncTargets) {
   if (process.argv.includes("--current") && platform !== process.platform) continue;
   const sources = entries.map(([source, target]) => [path.join(sourceApplications, source), target]);
   const missing = sources.filter(([source]) => !existsSync(source));
@@ -41,7 +40,7 @@ for (const { platform, structure, entries } of syncTargets) {
     continue;
   }
 
-  checkRuntimeLayout(path.join(sourceApplications, structure), platform, product);
+  checkRuntimeLayout(root, platform, product);
   const destination = path.join(workspaceRoot, "packages", `runtime-${platform}`, "applications");
   rmSync(destination, { recursive: true, force: true });
   mkdirSync(destination, { recursive: true });

@@ -146,7 +146,6 @@ def test_real_workspace_pack_uses_verified_binaries(tmp_path, repository_root, o
         release.prepare_host(ops, host, tmp_path / "wrong")
     client = tmp_path / "artifacts/client"
     root = client if ops == "win32" else client / f"{const.APP_DESC}.app/Contents"
-    (root / const.STRUCTURE / const.WORKSPACE_DIRECTORY).mkdir(parents=True)
     binary = root / (const.WINDOWS_ENGINE if ops == "win32" else "MacOS")
     kernel = binary / const.SCHEMATIC / const.KERNEL
     kernel.mkdir(parents=True)

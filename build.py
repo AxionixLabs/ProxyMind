@@ -33,6 +33,16 @@ from infrastructure.config.paths import SOURCE_ENTRY_NAME
 from infrastructure.errors import AppError
 from infrastructure.platform.macos_security import remove_macos_quarantine_tree
 from infrastructure.platform.terminal import Terminal
+from infrastructure.update.kernel_manifest import (
+    KernelManifest,
+    kernel_platform,
+    kernel_programs,
+    local_kernel_cache,
+    parse_kernel_manifest,
+    read_manifest,
+    verify_kernel_files,
+    verify_local_group,
+)
 from metadata import const
 from tools.runtime_feed import (
     TARGETS,
@@ -352,59 +362,78 @@ async def report_binary_info(command: list[str]) -> None:
 def macos_bundle_executables(
     target: Path,
     launcher: Path,
+    *,
+    managed: bool = True,
 ) -> tuple[Path, ...]:
     """返回 macOS 应用中必须具备执行权限的固定入口。"""
-    return (
-        target / const.APP_NAME,
-        target / launcher.name,
-        target / "zyra",
-    )
-
-
-class KernelFile(typing.NamedTuple):
-    size: int
-    sha256: str
-
-
-class KernelManifest(typing.NamedTuple):
-    version: str
-    files: dict[str, KernelFile]
-
-    @property
-    def wheel(self) -> str:
-        """仅选择与本次交付内核同版本的 SDK。"""
-        return f"agent_runtime_sdk-{self.version}-py3-none-any.whl"
+    entries = (target / const.APP_NAME, target / launcher.name)
+    if managed:
+        return (*entries, target / "zyra")
+    group = target / const.SCHEMATIC / const.KERNEL / kernel_platform("darwin")
+    return (*entries, *(group / name for name in kernel_programs("darwin")))
 
 
 class KernelBuild(typing.NamedTuple):
-    """随客户端分发安装器和许可，原生程序只参与构建前的完整性核验。"""
+    """本地构建使用已核验的程序组，发行构建改为携带受信安装器。"""
 
     source: Path
     bundle: KernelManifest
-    installer: Path
-    installer_sha256: str
+    installer: Path | None = None
+    installer_sha256: str | None = None
 
 
 KERNEL_NOTICES = {"LICENSE": "kernel.LICENSE", "NOTICE": "kernel.NOTICE"}
 
 
-def kernel_programs(ops: str) -> tuple[str, ...]:
-    """顺序与安装器原生组的清单摘要一致。"""
-    shared = ("eidos-server", "agent-runtime-exec-server", "agent-runtime-code-mode-host")
-    if ops == "darwin":
-        return shared
-    if ops == "win32":
-        return tuple(
-            name + ".exe" for name in (*shared, "agent-command-runner", "agent-windows-sandbox-setup")
-        )
-    raise AppError("Unsupported distribution platform")
+def seal_macos_bundle(app: Path) -> None:
+    """在入口和资源全部就位后完成本地签名，保留内核和安装器的原始签名。"""
+    binary = app / "Contents" / "MacOS"
+    assets = binary / const.SCHEMATIC
+    notices = assets / const.KERNEL
+    # MacOS 下的资源也会作为嵌套代码检查。显式列出宿主文件，递归签名会改写原生程序。
+    resources = sorted(
+        path for directory in (assets / "resources", assets / "skills")
+        for path in directory.rglob("*") if path.is_file() and not path.is_symlink()
+    )
+    resources.extend(notices / name for name in KERNEL_NOTICES.values())
+    if (notices / "manifest.json").is_file():
+        resources.append(notices / "manifest.json")
+
+    codesign = "/usr/bin/codesign"
+    sign = [codesign, "--force", "--sign", "-", "--timestamp=none"]
+    try:
+        subprocess.run([*sign, binary / const.APP_NAME], check=True)
+        subprocess.run([*sign, *resources], check=True)
+        subprocess.run([*sign, app], check=True)
+        subprocess.run([codesign, "--verify", "--strict", binary / const.APP_NAME], check=True)
+        subprocess.run([codesign, "--verify", "--deep", "--strict", app], check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise AppError(f"macOS 应用签名或验证失败: {app}: {error}") from error
+    compile_log(f"[✓] macOS 本地签名验证通过 {app}")
+
+
+def verify_packaged_kernel(binary: Path, ops: str, kernel: KernelBuild) -> None:
+    """对最终产物复核原生程序、清单及许可，避免签名等步骤改变交付内容。"""
+    notices = binary / const.SCHEMATIC / const.KERNEL
+    expected = set(KERNEL_NOTICES.values())
+    if kernel.installer is None:
+        expected.update(("manifest.json", kernel_platform(ops)))
+        if parse_kernel_manifest(read_manifest(notices)) != kernel.bundle:
+            raise AppError("Local kernel manifest changed during client build")
+        verify_local_group(notices, ops, kernel.bundle)
+    else:
+        installer = binary / ("zyra.exe" if ops == "win32" else "zyra")
+        with installer.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != kernel.installer_sha256:
+                raise AppError("Installer changed during client build")
+    if {path.name for path in notices.iterdir()} != expected:
+        raise AppError("Unexpected native files in client kernel directory")
+    verify_kernel_files(kernel.bundle, notices, KERNEL_NOTICES)
 
 
 def kernel_assets(ops: str) -> dict[str, str]:
     """列出单平台交付包的原生程序和许可文件。"""
-    platform = {"darwin": "macos-arm64", "win32": "win-x64"}.get(ops)
-    if platform is None:
-        raise AppError("Unsupported distribution platform")
+    platform = kernel_platform(ops)
     return {
         **{f"{platform}/{name}": name for name in kernel_programs(ops)},
         **KERNEL_NOTICES,
@@ -423,49 +452,6 @@ def kernel_digest(ops: str, bundle: KernelManifest) -> str:
         entries.append((name, spec.size, spec.sha256))
     manifest = (1, "kernel", TARGETS[ops], bundle.version, entries)
     return hashlib.sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
-
-
-def parse_kernel_manifest(manifest: bytes) -> KernelManifest:
-    """校验交付清单，提交号用于追溯，版本用于选择配套 SDK。"""
-    try:
-        index = json.loads(manifest)
-    except (ValueError, UnicodeError) as error:
-        raise AppError("Invalid runtime manifest") from error
-    if not isinstance(index, dict) or not isinstance(index.get("files"), dict):
-        raise AppError("Invalid runtime manifest")
-    if type(index.get("protocolVersion")) is not int or index["protocolVersion"] != 1:
-        raise AppError("Unsupported runtime protocol")
-    version = index.get("version")
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise AppError("Invalid runtime version")
-    revision = index.get("revision")
-    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise AppError("Invalid runtime revision")
-    files = {}
-    for name, spec in index["files"].items():
-        if not isinstance(spec, dict):
-            raise AppError(f"Invalid runtime manifest entry {name}")
-        size, digest = spec.get("bytes"), spec.get("sha256")
-        if type(size) is not int or size <= 0 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise AppError(f"Invalid runtime manifest entry {name}")
-        files[name] = KernelFile(size, digest)
-    bundle = KernelManifest(version, files)
-    if "sdk/" + bundle.wheel not in files:
-        raise AppError(f"Missing agent-runtime-sdk wheel for {version}")
-    return bundle
-
-
-def verify_kernel_files(bundle: KernelManifest, directory: Path, assets: dict[str, str]) -> None:
-    """按交付清单核对实际将使用的文件。"""
-    for name, destination in assets.items():
-        entry = directory / destination
-        spec = bundle.files.get(name)
-        if spec is None or not entry.is_file() or entry.is_symlink() or entry.parent.is_symlink():
-            raise AppError(f"Invalid local runtime asset {name}")
-        with entry.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if entry.stat().st_size != spec.size or digest != spec.sha256:
-            raise AppError(f"Runtime integrity check failed for {name}")
 
 
 def validate_sdk(bundle: KernelManifest) -> None:
@@ -506,14 +492,14 @@ def prepare_sdk(source: Path, bundle: KernelManifest) -> None:
 
 def read_kernel(source: Path, *, checksum: str | None = None, cached: bool = False) -> tuple[KernelManifest, bytes]:
     """完整交付包先验清单和所有平台文件，离线开发记录仅持有清单和两份许可。"""
-    manifest = source / "manifest.json"
-    if source.parent.is_symlink() or source.is_symlink() or manifest.is_symlink() or not manifest.is_file():
-        raise AppError(f"Invalid runtime manifest: {manifest}")
-    data = manifest.read_bytes()
+    data = read_manifest(source)
     if checksum is not None and hashlib.sha256(data).hexdigest() != checksum.lower():
         raise AppError("Runtime manifest checksum mismatch")
     bundle = parse_kernel_manifest(data)
-    paths = list(KERNEL_NOTICES) if cached else [*kernel_assets(sys.platform), "sdk/" + bundle.wheel]
+    paths = list(KERNEL_NOTICES)
+    if not cached:
+        verify_local_group(source, sys.platform, bundle)
+        paths.append("sdk/" + bundle.wheel)
     verify_kernel_files(bundle, source, {name: name for name in paths})
     return bundle, data
 
@@ -557,8 +543,45 @@ def verify_installer(ops: str, bundle: KernelManifest, configured: str | None) -
     return installer, digest
 
 
+def prepare_local_cache(root: Path, ops: str) -> Path:
+    """复用本地完整交付包。首次构建或上游更新时，在临时目录完成校验后再替换。"""
+    from tools.client_release import (
+        prepare_host,
+        run,
+    )
+
+    source = root.parent / "Eidos"
+    cache = local_kernel_cache(root, ops)
+    if any(path.is_symlink() for path in (source, source / "dist", cache, cache.parent, cache.parent.parent)):
+        raise AppError("Redirected kernel build directory")
+    if cache.exists():
+        current = parse_kernel_manifest(read_manifest(cache))
+        if not (source / ".git").exists() or run(source, "git", "rev-parse", "HEAD", capture=True) == current.revision:
+            return cache
+    if not (source / "tools/host_bundle.py").is_file():
+        raise AppError(
+            f"未找到 {source / 'dist/manifest.json'}。请将 Eidos 放到项目同级目录。"
+            "使用发行安装器时也可执行 python build.py kernel <目录> --sha256 <清单摘要>。"
+        )
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache.parent) as temporary:
+        stage = Path(temporary) / "bundle"
+        prepare_host(ops, source, stage)
+        read_kernel(stage)
+        previous = Path(temporary) / "previous"
+        if cache.exists():
+            cache.rename(previous)
+        try:
+            stage.rename(cache)
+        except OSError:
+            if previous.exists():
+                previous.rename(cache)
+            raise
+    return cache
+
+
 def prepare_kernel(root: Path, *, environment: typing.Mapping[str, str] | None = None) -> KernelBuild:
-    """发行版核对明确指定的交付包，独立构建可使用同级仓库或手动校验的 SDK 记录。"""
+    """默认离线装配本地程序组，指定安装器的发行构建仍严格核对独立清单。"""
     env = os.environ if environment is None else environment
     configured = env.get("EIDOS_BUILD_DIST")
     source = Path(configured) if configured is not None else root.parent / "Eidos" / "dist"
@@ -566,6 +589,13 @@ def prepare_kernel(root: Path, *, environment: typing.Mapping[str, str] | None =
         raise AppError("EIDOS_BUILD_DIST must be absolute")
     manifest = source / "manifest.json"
     cached = configured is None and not manifest.exists() and not manifest.is_symlink()
+    if "ZYRA_BIN" not in env:
+        if cached:
+            source = prepare_local_cache(root, sys.platform)
+        bundle, _ = read_kernel(source)
+        prepare_sdk(source, bundle)
+        compile_log(f"已核验本地执行内核 {bundle.version} ({bundle.revision[:8]}) {source}")
+        return KernelBuild(source, bundle)
     if cached:
         source = root / ".cache/kernel" / sys.platform
         if not (source / "manifest.json").is_file():
@@ -683,6 +713,8 @@ async def packaging() -> tuple[
         f"--assume-yes-for-downloads", f"--show-progress", f"--show-memory",
         f"--include-package=pygments",
         "--include-package=agent_runtime",
+        # 生成的协议类型集中在一个大型模块中，逐条优化会显著拖慢构建。
+        "--noinclude-custom-mode=agent_runtime.generated.v2_all:bytecode",
         "--include-distribution-metadata=agent-runtime-sdk",
         f"--include-data-dir=infrastructure/services/configuration_host/assets=web",
         f"--output-folder-name={const.APP_NAME}",
@@ -704,12 +736,6 @@ async def packaging() -> tuple[
         compile_log(f"writer={writer}")
 
     return ops, app, site_packages, target, rename, compile_cmd, launch, arch_info, kernel
-
-
-def prepare_workspace(ops: str, runtime: Path) -> None:
-    """在发行目录建立空工作区，运行报告由用户状态目录持有。"""
-    parent = runtime / "Contents" if ops == "darwin" else runtime.parent
-    (parent / const.STRUCTURE / const.WORKSPACE_DIRECTORY).mkdir(parents=True, exist_ok=True)
 
 
 async def post_build() -> None:
@@ -773,17 +799,10 @@ async def post_build() -> None:
                     shutil.copytree(src, dst, dirs_exist_ok=True)
                 progress.advance(task)
 
-        if set(path.name for path in notices.iterdir()) != set(KERNEL_NOTICES.values()):
-            raise AppError("Unexpected native files in client kernel directory")
-        verify_kernel_files(kernel.bundle, notices, KERNEL_NOTICES)
-        with installer.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != kernel.installer_sha256:
-                raise AppError("Installer changed during client build")
-
         await prepare_macos_bundle_assets(
             ops,
             target.parent.parent,
-            macos_bundle_executables(target, launch[1]),
+            macos_bundle_executables(target, launch[1], managed=kernel.installer is not None),
         )
 
         await rename_sensitive(*rename)
@@ -796,9 +815,12 @@ async def post_build() -> None:
 
         await sweep_cache_tree(app)
 
-        await asyncio.to_thread(prepare_workspace, ops, rename[-1])
-
-        await edit_plist_fields(ops, rename[-1], {"CFBundleExecutable": launch[1].name})
+        binary = rename[-1]
+        if ops == "darwin":
+            await edit_plist_fields(ops, rename[-1], {"CFBundleExecutable": launch[1].name})
+            await asyncio.to_thread(seal_macos_bundle, rename[-1])
+            binary = rename[-1] / "Contents" / "MacOS"
+        await asyncio.to_thread(verify_packaged_kernel, binary, ops, kernel)
         await report_binary_info(arch_info)
         if ops == "win32":
             write_windows_installer(app.parent.parent)
@@ -830,9 +852,16 @@ async def post_build() -> None:
         (skills, target / schematic.name / skills.name)
     ], [
         launch,
-        (kernel.installer, installer),
         *((kernel.source / name, notices / destination) for name, destination in KERNEL_NOTICES.items()),
     ]
+    if kernel.installer is not None:
+        local_file.append((kernel.installer, installer))
+    else:
+        platform = kernel_platform(ops)
+        local_file.append((kernel.source / "manifest.json", notices / "manifest.json"))
+        local_file.extend(
+            (kernel.source / platform / name, notices / platform / name) for name in kernel_programs(ops)
+        )
 
     dependencies = {
         "本地模块": local_pack,
