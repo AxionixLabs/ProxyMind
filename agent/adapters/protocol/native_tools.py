@@ -16,6 +16,7 @@ from agent.application.views.builders.tools import (
     build_tool_start_view,
 )
 from agent.application.views.progress import ProgressView
+from agent.domain.tool_policy import CUA_REPL_JS_TOOL
 from agent.ports import OutputSession
 from agent.protocol.json_value import (
     freeze_json,
@@ -239,12 +240,15 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
         ok = False
     if isinstance(item, CommandExecutionThreadItem) and item.exit_code not in (None, 0):
         ok = False
+    javascript = isinstance(item, DynamicToolCallThreadItem) and name == CUA_REPL_JS_TOOL
+    if javascript and sink.host is not None:
+        data = sink.host.take_javascript_result(item.id, ok=ok, text=text)
     payload.update({
         "ok": ok, "status": status, "duration_ms": duration,
         "result": {"ok": ok, "text": text, "data": data, "attachments": []},
     })
     sink.transcript.append("tool.completed" if ok else "tool.failed", actor="tool", payload=payload)
-    if isinstance(item, CommandExecutionThreadItem):
+    if isinstance(item, CommandExecutionThreadItem) or javascript:
         view = build_native_tool_result_view(
             name, arguments, ok=ok, data=data, cost_ms=duration, call_id=item.id, text=text,
             declined=status == "declined",

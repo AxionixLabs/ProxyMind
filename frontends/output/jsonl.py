@@ -21,7 +21,9 @@ from agent.application.views import (
     RunCompletedView,
     RunIncompleteView,
     RunStartedView,
-    ToolStartView
+    ToolDisplayKind,
+    ToolStartView,
+    tool_display_spec,
 )
 from agent.application.views.contracts import (
     PresentationSink,
@@ -511,17 +513,20 @@ class JsonPresentationSink(PresentationSink):
             })
             return None
 
-        if isinstance(view, NativeToolResultView):
-            self._native_result(view)
-            return None
-
-        if isinstance(view, GenericToolResultView):
+        if isinstance(view, GenericToolResultView) or (
+            isinstance(view, NativeToolResultView)
+            and tool_display_spec(view.name).kind is ToolDisplayKind.JAVASCRIPT
+        ):
             self._item_completed(view.call_id, {
                 "type": _tool_item_type(view.name),
                 "name": view.name,
                 "text": view.text,
                 "status": view.status,
             })
+            return None
+
+        if isinstance(view, NativeToolResultView):
+            self._native_result(view)
             return None
 
         if isinstance(view, ContextCompactionView):

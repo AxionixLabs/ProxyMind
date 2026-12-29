@@ -185,6 +185,29 @@ async def test_json_kernel_file_change_is_distinct_from_external_tool(name, kind
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("ok", "status"), [(True, "completed"), (False, "failed")])
+async def test_json_javascript_preserves_dynamic_tool_item(ok: bool, status: str) -> None:
+    stdout = io.StringIO()
+    sink = JsonPresentationSink(JsonOutputState(_RecordWriter(), stdout))
+    text = f"tool=cua_repl_js target=local ok={ok} result\ncontext"
+    await sink.emit(build_native_tool_result_view(
+        "cua_repl_js", {"code": "read()", "title": "读取记录"}, ok=ok, call_id="js",
+        text=text, data={"output": "result"} if ok else {"error": "failed"},
+    ))
+
+    assert json.loads(stdout.getvalue()) == {
+        "type": "item.completed",
+        "item": {
+            "id": "js",
+            "type": "mcp_tool_call",
+            "name": "cua_repl_js",
+            "text": text,
+            "status": status,
+        },
+    }
+
+
+@pytest.mark.anyio
 async def test_json_declined_command_has_no_process_exit_code() -> None:
     stdout = io.StringIO()
     sink = JsonPresentationSink(JsonOutputState(_RecordWriter(), stdout))

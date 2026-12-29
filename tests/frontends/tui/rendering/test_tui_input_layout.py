@@ -1939,7 +1939,7 @@ async def test_multiline_clear_restores_natural_layout_after_oversized_stream(
                     await _render_next_frame(runtime)
 
                 await _wait_for_scrollback_advance(runtime)
-                runtime.screen.set_activity_renderable(_block("Thinking"))
+                await runtime.activity.show_turn_surface("thinking", title="Thinking", model_wait=True, animated=False)
                 await presentation.emit(build_native_tool_result_view(
                     "cua_repl_js",
                     {"code": "const value = 1;"},
@@ -1973,7 +1973,7 @@ async def test_multiline_clear_restores_natural_layout_after_oversized_stream(
                 assert "tool output 29" not in _document_text(runtime.document)
                 assert "tool output 29" in _transcript_text(runtime.document)
 
-                runtime.screen.clear_activity_renderable()
+                runtime.activity.finish_wait()
                 idle_screen = await _render_next_frame(runtime)
                 idle_height = runtime.screen._visible_height()
                 idle_natural_height = runtime.screen._natural_visible_height()
@@ -1985,7 +1985,7 @@ async def test_multiline_clear_restores_natural_layout_after_oversized_stream(
                 assert idle_footer.ypos + idle_footer.height == idle_height
                 assert runtime.screen.canvas_spacer not in idle_positions
 
-                runtime.screen.set_activity_renderable(_block("Thinking"))
+                await runtime.activity.show_turn_surface("thinking", title="Thinking", model_wait=True, animated=False)
                 await _render_next_frame(runtime)
 
                 pasted = "\n".join(
@@ -2002,7 +2002,7 @@ async def test_multiline_clear_restores_natural_layout_after_oversized_stream(
                 await _render_next_frame(runtime)
                 assert runtime.screen._input_height() > 1
 
-                runtime.screen.clear_activity_renderable()
+                runtime.activity.finish_wait()
                 if clear_mode == "ctrl_u":
                     pipe_input.send_text(
                         "\x15" * (2 * (pasted.count("\n") + 1))

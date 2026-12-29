@@ -9,7 +9,7 @@ from dataclasses import (
     replace,
 )
 
-from agent.domain.tool_policy import merges_tool_start_event
+from agent.domain.tool_policy import CUA_REPL_JS_TOOL
 
 __all__ = (
     "TranscriptActor",
@@ -130,8 +130,6 @@ class TranscriptReplay:
         replay: list[TranscriptEntry] = []
         user_by_turn: dict[str, int] = {}
         last_user_index: int | None = None
-        pending_tools: dict[str, int] = {}
-        pending_unmerged_tools: dict[str, dict[str, typing.Any]] = {}
         compacted_items: dict[tuple[str | None, str], tuple[int, int]] = {}
 
         for entry in self.entries:
@@ -252,66 +250,69 @@ class TranscriptReplay:
                 replay.append(entry)
                 continue
 
-            if entry.event == "tool.started":
-                if (
-                    _payload_text(entry.payload, "name") == "apply_patch"
-                    and not isinstance(entry.payload.get("patch_preview"), dict)
-                ):
-                    continue
+            if entry.event in {
+                "tool.started",
+                "tool.completed",
+                "tool.failed",
+                "plan.updated",
+                "context.compaction.observation_stopped",
+                "turn.failed",
+                "turn.incomplete",
+                "turn.interrupted",
+            }:
                 replay.append(entry)
-                call_id = _payload_text(entry.payload, "call_id")
-                name = _payload_text(entry.payload, "name")
-                if call_id and merges_tool_start_event(name):
-                    pending_tools[call_id] = len(replay) - 1
-                elif call_id:
-                    pending_unmerged_tools[call_id] = {
-                        key: entry.payload[key]
-                        for key in ("name", "arguments")
-                        if key in entry.payload
-                    }
+
+        return self._merge_tool_calls(replay)
+
+    @staticmethod
+    def _merge_tool_calls(entries: list[TranscriptEntry]) -> tuple[TranscriptEntry, ...]:
+        """在助手消息的撤回与替换结束后，按稳定位置合并工具调用。"""
+        replay: list[TranscriptEntry] = []
+        positions: dict[str, int] = {}
+        for entry in entries:
+            if entry.event not in {"tool.started", "tool.completed", "tool.failed"}:
+                replay.append(entry)
                 continue
 
-            if entry.event not in {"tool.completed", "tool.failed"}:
-                if entry.event in {
-                    "plan.updated",
-                    "context.compacted",
-                    "context.compaction.failed",
-                    "context.compaction.observation_stopped",
-                    "turn.failed",
-                    "turn.incomplete",
-                    "turn.interrupted",
-                }:
-                    replay.append(entry)
+            name = _payload_text(entry.payload, "name")
+            starting = entry.event == "tool.started"
+            if starting and name == "apply_patch" and not isinstance(entry.payload.get("patch_preview"), dict):
                 continue
 
             call_id = _payload_text(entry.payload, "call_id")
-            target = pending_tools.pop(call_id, None) if call_id else None
-            if target is None:
-                metadata = (
-                    pending_unmerged_tools.pop(call_id, None)
-                    if call_id
-                    else None
-                )
-                if metadata:
-                    replay.append(replace(
-                        entry,
-                        payload={**metadata, **entry.payload},
-                    ))
+            target = positions.get(call_id)
+            if target is not None and _payload_text(replay[target].payload, "name") == CUA_REPL_JS_TOOL:
+                previous = replay[target]
+                if previous.session_id != entry.session_id or (
+                    previous.turn_id and entry.turn_id and previous.turn_id != entry.turn_id
+                ) or (name and name != CUA_REPL_JS_TOOL):
+                    target = None
+                elif starting or previous.event != "tool.started":
                     continue
+
+            if starting or target is None:
+                if call_id and (starting or name == CUA_REPL_JS_TOOL):
+                    positions[call_id] = len(replay)
                 replay.append(entry)
                 continue
 
             started = replay[target]
-            if (
-                entry.event == "tool.failed"
-                and _payload_text(started.payload, "name") == "apply_patch"
-            ):
-                replay.append(entry)
-                continue
+            tool = _payload_text(started.payload, "name")
+            payload = {**started.payload, **entry.payload}
+            if tool == CUA_REPL_JS_TOOL:
+                initial = started.payload.get("arguments")
+                final = entry.payload.get("arguments")
+                if isinstance(initial, dict):
+                    payload["arguments"] = {**initial, **final} if isinstance(final, dict) else initial
+            else:
+                del positions[call_id]
+                if entry.event == "tool.failed" and tool == "apply_patch":
+                    replay.append(entry)
+                    continue
             replay[target] = replace(
                 entry,
                 turn_id=entry.turn_id or started.turn_id,
-                payload={**started.payload, **entry.payload},
+                payload=payload,
             )
 
         return tuple(replay)

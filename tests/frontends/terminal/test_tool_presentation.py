@@ -1637,19 +1637,67 @@ def test_cua_repl_js_renders_source_then_result_as_two_card_states() -> None:
     rendered_start = "".join(span.text for span in start_block.spans)
     assert "Start-Process" in rendered_start
     assert "Running" not in rendered_start
-    assert transcript.plain_text == f"• cua_repl.js\n{source}"
-    assert result_block.plain_text.startswith("• cua_repl.js\n")
-    assert "Ran" not in result_block.plain_text
-    assert "Start-Process" not in result_block.plain_text
-    assert "JavaScript cell completed." in result_block.plain_text
-    assert completed.plain_text.count("• cua_repl.js") == 1
-    assert "\n  └ JavaScript cell completed." in completed.plain_text
-    assert completed_transcript.plain_text == (
-        "• cua_repl.js\nJavaScript cell completed."
+    assert transcript.plain_text == f"• cua_repl.js · 运行中\n{source}"
+    assert result_block.plain_text == completed.plain_text == "• cua_repl.js · 已完成"
+    assert completed_transcript.plain_text == f"• cua_repl.js · 已完成\n{source}"
+    assert render_javascript_result_raw_text(result) == ""
+
+
+@pytest.mark.parametrize("title", [None, 5, {}, " \n\t ", "\x1b[31m\u202e\x1b[0m"])
+def test_javascript_title_falls_back_without_deriving_a_label_from_source(title) -> None:
+    args = {"title": title, "code": "const secret = 'value';"}
+    start = render_tool_start_view(build_tool_start_view("cua_repl_js", args))
+    assert start.plain_text == "• cua_repl.js · 运行中"
+    result = build_native_tool_result_view("cua_repl_js", args, ok=False, text="Error: unavailable")
+    assert render_javascript_result_view(result).plain_text == "• cua_repl.js · 失败\n  └ Error: unavailable"
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_javascript_title_and_text_only_result_are_consistent_across_projections(ok) -> None:
+    args = {
+        "title": " \x1b]0;secret\x07检查\n  \x1b[32m页面\u202e\x1b[0m \t ",
+        "code": "read();",
+    }
+    output = "JavaScript cell completed." if ok else "TypeError: missing"
+    status = "已完成" if ok else "失败"
+    start = build_tool_start_view("cua_repl_js", args)
+    result = build_native_tool_result_view("cua_repl_js", args, ok=ok, data={}, text=output)
+    assert render_tool_start_view(start).plain_text == "• 检查 页面 · 运行中"
+    assert render_javascript_result_view(result).plain_text == f"• 检查 页面 · {status}\n  └ {output}"
+    assert render_presentation_transcript_view(result)[0].plain_text == (
+        f"• 检查 页面 · {status}\nread();\n\n{output}"
     )
-    assert "await host.tool" not in completed_transcript.plain_text
-    assert "Start-Process" not in completed_transcript.plain_text
-    assert "JavaScript cell completed." in completed_transcript.plain_text
+    assert render_presentation_raw_view(result) == (output,)
+
+
+def test_javascript_title_keeps_status_when_clipped_and_uses_explicit_empty_output() -> None:
+    args = {"title": "统计各模块的运行时间和平均延迟", "code": "measure();"}
+    start = build_tool_start_view("cua_repl_js", args)
+    result = build_native_tool_result_view(
+        "cua_repl_js", args, ok=True, data={"output": ""}, text="JavaScript cell completed.",
+    )
+    for view, status in [(start, "运行中"), (result, "已完成")]:
+        block = render_presentation_view(view, terminal_width=20, measure_width=get_cwidth)[0]
+        assert block.plain_text.splitlines()[0].endswith(f"… · {status}")
+        assert all(get_cwidth(line) <= 20 for line in block.plain_text.splitlines())
+        assert args["title"] in render_presentation_transcript_view(view)[0].plain_text
+    assert render_presentation_raw_view(result) == ("",)
+
+
+def test_javascript_title_does_not_override_error_marker_with_shell_action_style() -> None:
+    args = {"title": "Waited for background terminal", "code": "check();"}
+    result = build_native_tool_result_view("cua_repl_js", args, ok=False, text="Error: missing")
+    block = render_presentation_view(result, terminal_width=60)[0]
+    assert _span_style(block, "•") == ERROR_DOT_STYLE
+    assert _span_style(block, " · 失败") == PREVIEW_STYLE
+    assert "Error: missing" in block.plain_text
+
+
+def test_javascript_combined_record_filters_source_and_output_controls_separately() -> None:
+    args = {"title": "读取标题", "code": "run();\x1b]0;hidden"}
+    result = build_native_tool_result_view("cua_repl_js", args, ok=True, text="ready\x1b]0;hidden\x07\x1b[2J")
+    assert render_javascript_result_transcript_view(result).plain_text == "• 读取标题 · 已完成\nrun();\n\nready"
+    assert render_javascript_result_raw_text(result) == "ready"
 
 
 def test_cua_repl_reset_presents_the_namespaced_label() -> None:
@@ -1673,12 +1721,12 @@ def test_cua_repl_js_result_renders_explicit_json_output() -> None:
     transcript = render_javascript_result_transcript_view(result)
     raw_text = render_javascript_result_raw_text(result)
 
-    assert block.plain_text.startswith("• cua_repl.js\n")
+    assert block.plain_text.startswith("• cua_repl.js · 已完成\n")
     assert source not in block.plain_text
     assert '"output": "nested-ok"' in block.plain_text
     assert "JavaScript cell completed." not in block.plain_text
     assert transcript.plain_text.count("• cua_repl.js") == 1
-    assert source not in transcript.plain_text
+    assert transcript.plain_text.count(source) == 1
     assert '"output": "nested-ok"' in transcript.plain_text
     assert raw_text == '{\n  "output": "nested-ok"\n}'
 
@@ -1699,7 +1747,8 @@ def test_cua_repl_js_result_preview_uses_terminal_width(terminal_width: int) -> 
     )[0]
     rendered = "".join(span.text for span in block.spans)
 
-    assert rendered.startswith("• cua_repl.js\n  └ ")
+    assert rendered.startswith("• cua_repl")
+    assert " · 已完成\n  └ " in rendered
     assert "result-" in rendered
     assert all(
         get_cwidth(line) <= terminal_width
@@ -1729,7 +1778,7 @@ def test_cua_repl_js_completed_transcript_keeps_omitted_source_and_output() -> N
     assert "… +4 lines" in display.plain_text
     assert "console.log(23);" not in display.plain_text
     assert "result-11" not in display.plain_text
-    assert "console.log(23);" not in transcript.plain_text
+    assert "console.log(23);" in transcript.plain_text
     assert "result-11" in transcript.plain_text
     assert "\n└ " not in transcript.plain_text
 
@@ -1758,7 +1807,7 @@ def test_cua_repl_js_display_preserves_source_indent_after_tree_prefix() -> None
     assert "\n    });" in display
     assert "\n        command:" not in display
     assert "\n        command:" not in transcript
-    assert transcript == "• cua_repl.js\nJavaScript cell completed."
+    assert transcript == f"• cua_repl.js · 已完成\n{source}"
 
 
 def test_shell_tool_title_preserves_spacing_and_uses_spectral_theme() -> None:

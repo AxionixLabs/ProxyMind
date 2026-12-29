@@ -14,11 +14,15 @@ from agent.application.views.tool_display import (
     ToolDisplayKind,
     tool_display_spec,
 )
-from frontends.terminal.text import sanitize_terminal_text
+from frontends.terminal.text import (
+    sanitize_terminal_line,
+    sanitize_terminal_text,
+)
 from frontends.terminal.text_layout import (
     clip_display_text,
-    text_display_width
+    text_display_width,
 )
+from protocol.schema.json_value import JsonValue
 from .common import (
     MAX_PREVIEW_WIDTH,
     _adaptive_result_preview,
@@ -51,15 +55,42 @@ def coding_trace_tool(name: str) -> bool:
     return str(name or "").strip() in NATIVE_CODING_TRACE_TOOLS
 
 
+def _javascript_title(
+    title: JsonValue,
+    fallback: str,
+    status: str,
+    *,
+    terminal_width: int | None,
+    measure_width: typing.Callable[[str], int] | None,
+) -> str:
+    """将调用标题收为安全的单行，窄屏优先保留执行状态。"""
+    width_of = measure_width or text_display_width
+    line = sanitize_terminal_line(title, measure_width=width_of) if isinstance(title, str) else ""
+    label = " ".join("".join(char for char in line if char.isprintable()).split()) or fallback
+    suffix = f" · {status}"
+    if terminal_width is not None and terminal_width > 0:
+        available = terminal_width - width_of("• " + suffix)
+        if available < 1:
+            return f"• {status}"
+        label = clip_display_text(label, width=available, measure_width=width_of)
+    return f"• {label}{suffix}"
+
+
 def render_tool_start_trace(
     name: str,
     arguments: dict[str, typing.Any],
     *,
+    javascript_status: str = "运行中",
     terminal_width: int | None = None,
     measure_width: typing.Callable[[str], int] | None = None
 ) -> str:
     """生成工具开始执行时的轨迹标题。"""
     spec = tool_display_spec(name)
+    if spec.kind is ToolDisplayKind.JAVASCRIPT:
+        return _javascript_title(
+            arguments.get("title"), spec.display_name or name, javascript_status,
+            terminal_width=terminal_width, measure_width=measure_width,
+        )
     if spec.display_name:
         return f"• {spec.display_name}"
     kind = spec.kind
@@ -188,11 +219,7 @@ def render_tool_result_preview(
 
     if kind is ToolDisplayKind.JAVASCRIPT:
         source = data.get("error") if is_error else data.get("output")
-
-        lines = shell_output_lines(source)
-        if not lines:
-            lines = ["JavaScript cell failed." if is_error else "JavaScript cell completed."]
-        return _adaptive_result_preview(lines, ok=not is_error, plain_fallback=not is_error)
+        return javascript_result_preview(source if isinstance(source, str) else "", ok=not is_error)
 
     if kind is ToolDisplayKind.JAVASCRIPT_RESET:
         source = data.get("error") if is_error else None
@@ -203,6 +230,14 @@ def render_tool_result_preview(
         return _trace_preview_from_lines(lines) if is_error else _plain_trace_preview_from_lines(lines)
 
     return TracePreview()
+
+
+def javascript_result_preview(output: str, *, ok: bool) -> TracePreview:
+    """仅为实际存在的脚本输出或公开错误创建预览。"""
+    lines = shell_output_lines(output)
+    if not lines:
+        return TracePreview()
+    return _adaptive_result_preview(lines, ok=ok, plain_fallback=ok)
 
 
 def render_tool_result_entries(
@@ -245,6 +280,11 @@ def render_tool_trace(
     args = arguments if isinstance(arguments, dict) else {}
     payload = _result_payload(data)
     spec = tool_display_spec(name)
+    if spec.kind is ToolDisplayKind.JAVASCRIPT:
+        return _javascript_title(
+            args.get("title"), spec.display_name or name, "已完成" if ok else "失败",
+            terminal_width=terminal_width, measure_width=measure_width,
+        )
     if spec.display_name:
         return f"• {spec.display_name}"
     kind = spec.kind

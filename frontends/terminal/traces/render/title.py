@@ -27,6 +27,7 @@ from frontends.terminal.styles import (
     PREVIEW_PATH_STYLE,
     PREVIEW_STYLE,
     PREVIEW_TEXT_STYLE,
+    TITLE_STYLE,
 )
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
@@ -53,16 +54,25 @@ def render_tool_trace_parts(
     *,
     preview: typing.Optional[typing.Union[str, TracePreview]] = None,
     ok: bool | None = True,
+    literal_title: bool = False,
     terminal_width: int | None = None,
     measure_width: typing.Callable[[str], int] | None = None,
     syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
     shell_dialect: ShellDialect = ShellDialect.AUTO,
 ) -> list[TextSpan]:
     """把轨迹标题和预览内容转换为带样式的文本片段。"""
+    # 调用方提供的操作名可能以 Running、Waited 等词开头，不能把它解释为 Shell 状态。
     parts = title_parts(
-        title, ok=ok, part=_part,
+        title[:1] if literal_title else title, ok=ok, part=_part,
         syntax_theme=syntax_theme, shell_dialect=shell_dialect,
     )
+    if literal_title and len(title) > 1:
+        label, separator, status = title[1:].rpartition(" · ")
+        if separator:
+            parts.append(_part(label, TITLE_STYLE))
+            parts.append(_part(separator + status, PREVIEW_STYLE))
+        else:
+            parts.append(_part(title[1:], TITLE_STYLE))
     preview_text = preview.screen if isinstance(preview, TracePreview) else _preview_text(preview)
 
     shell_format = preview.shell_format if isinstance(preview, TracePreview) else None

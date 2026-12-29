@@ -339,6 +339,8 @@ def project_turn_surface(state: TurnSurfaceState) -> SurfaceProjection:
             if name == "computer":
                 return SurfaceProjection("computer", title="Using computer", tool_id=tool.tool_id, revision=revision)
             spec = tool_display_spec(name)
+            if spec.kind is ToolDisplayKind.JAVASCRIPT:
+                return SurfaceProjection("tool", title=spec.display_name or name, tool_id=tool.tool_id, revision=revision)
             if name and spec.kind is ToolDisplayKind.GENERIC and spec.two_stage:
                 return SurfaceProjection("tool", title=f"Calling {name}", tool_id=tool.tool_id, revision=revision)
             return SurfaceProjection("thinking", title="Thinking", tool_id=tool.tool_id, revision=revision)

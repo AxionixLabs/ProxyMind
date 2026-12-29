@@ -327,6 +327,7 @@ class HostCallbacks:
     runner: ClientToolCallRunner | None = None
     active_turn: tuple[str, str] | None = field(default=None, init=False)
     _names: dict[str, str] = field(default_factory=dict, init=False)
+    _javascript_results: dict[str, tuple[bool, str, str]] = field(default_factory=dict, init=False, repr=False)
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
 
@@ -341,6 +342,17 @@ class HostCallbacks:
     def display_name(self, function: str) -> str:
         """仅将当前轮次已发布的动态函数还原为宿主工具名。"""
         return self._names.get(function, function)
+
+    def take_javascript_result(self, call_id: str, *, ok: bool, text: str) -> Payload:
+        """仅在内核确认同一调用的终态和返回文本后交付公开的脚本输出。"""
+        result = self._javascript_results.get(call_id)
+        if result is None:
+            return {}
+        del self._javascript_results[call_id]
+        success, response, output = result
+        if success != ok or response != text:
+            return {}
+        return {"output" if ok else "error": output}
 
     async def file_change(
         self, thread_id: str, turn_id: str, item: FileChangeThreadItem, *, completed: bool,
@@ -618,6 +630,14 @@ class HostCallbacks:
         )
         outcome = await self.runner.execute(invocation)
         result_text = "\n".join((outcome.result.text, *outcome.additional_context))
+        if name == CUA_REPL_JS_TOOL:
+            # SDK 只回送模型文本，空输出和脚本主动打印的完成提示在其中无法区分。
+            data = outcome.result.fields.get("data")
+            if isinstance(data, dict):
+                value = data.get("output" if outcome.result.ok else "error_summary")
+                if isinstance(value, str):
+                    output = "\n".join((value, *outcome.additional_context))
+                    self._javascript_results[call] = (outcome.result.ok, result_text, output)
         content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
         attachments = outcome.result.fields.get("attachments")
         if isinstance(attachments, list):

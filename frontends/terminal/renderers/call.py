@@ -4,6 +4,10 @@
 import typing
 from dataclasses import dataclass
 
+from agent.application.views.tool_display import (
+    ToolDisplayKind,
+    tool_display_spec,
+)
 from agent.application.views.tools import (
     GenericToolResultView,
     NativeToolResultView,
@@ -54,6 +58,13 @@ class ToolCallSnapshot:
         return isinstance(self.view, ToolStartView) and self.observation_ended is None
 
     @property
+    def javascript_status(self) -> str:
+        """交接动态尾部不改变脚本执行状态，停止观察也不推断脚本失败。"""
+        if self.observation_ended == "interrupted":
+            return "已中断 · 结果未确认"
+        return "结果未确认" if self.observation_ended else "运行中"
+
+    @property
     def observation_suffix(self) -> str:
         """完整记录和原文使用相同的观察状态。"""
         if self.observation_ended is None:
@@ -72,6 +83,11 @@ def render_call_snapshot(
 ) -> StyledBlock:
     """渲染同一位置的开始、结果或观察结束摘要。"""
     view = snapshot.view
+    if isinstance(view, ToolStartView) and tool_display_spec(view.name).kind is ToolDisplayKind.JAVASCRIPT:
+        return render_tool_start_view(
+            view, terminal_width=terminal_width, measure_width=measure_width, syntax_theme=syntax_theme,
+            javascript_status=snapshot.javascript_status,
+        )
     if snapshot.observation_ended == "background" and isinstance(view, ToolStartView):
         command = sanitize_terminal_line(render_tool_start_raw_text(view), measure_width=measure_width)
         marker = trace_glyph(TraceGlyph.DETACHED, monochrome=syntax_theme is SyntaxTheme.NONE)
@@ -136,6 +152,8 @@ def render_call_snapshot(
 def call_transcript(snapshot: ToolCallSnapshot) -> str:
     """保留完整参数和结果，并标明未取得结果的观察终态。"""
     view = snapshot.view
+    if isinstance(view, ToolStartView) and tool_display_spec(view.name).kind is ToolDisplayKind.JAVASCRIPT:
+        return render_tool_start_transcript_view(view, javascript_status=snapshot.javascript_status).plain_text
     if isinstance(view, NativeToolResultView):
         command, = render_native_tool_result_transcript_view(view)
         return command.plain_text

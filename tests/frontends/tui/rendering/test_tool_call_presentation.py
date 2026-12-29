@@ -2,13 +2,16 @@ import asyncio
 from unittest.mock import patch
 
 import pytest
+from prompt_toolkit.utils import get_cwidth
 
 from agent.application.views import (
     ApprovalView,
     ToolStartView,
 )
-from agent.application.views.builders.tools import build_generic_tool_result_view
-from agent.application.views.builders.tools import build_generic_tool_result_view
+from agent.application.views.builders.tools import (
+    build_generic_tool_result_view,
+    build_native_tool_result_view,
+)
 from agent.domain.transcripts import (
     TranscriptEntry,
     TranscriptReplay,
@@ -175,6 +178,93 @@ async def test_replayed_call_matches_live_display_and_preserves_arguments():
     finally:
         await session.close()
         await runtime.activity.clear()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("animate", [True, False])
+async def test_javascript_delayed_results_replace_their_own_call_once(tmp_path, animate):
+    runtime = TuiRuntime()
+    log = tmp_path / "calls.txt"
+    session = create_tui_output_session(str(log), context=CONTEXT, runtime=runtime, animate=animate)
+    await session.open()
+    try:
+        for call_id in ("first", "second"):
+            arguments = {"title": f"查询 {call_id}", "code": f"print('{call_id}')"}
+            await session.activity.emit(ToolStarted(
+                **SCOPE, tool_id=call_id, tool_kind="builtin", name="cua_repl_js",
+            ))
+            start = ToolStartView("cua_repl_js", arguments, call_id)
+            await session.presentation.emit(start)
+            await session.presentation.emit(start)
+            assert _text(runtime.document.active_block).startswith(f"• 查询 {call_id} · 运行中")
+            assert runtime.screen.activity_block is None
+        first, = runtime.document.blocks
+        assert "查询 first · 运行中" in _text(first.display_block)
+        assert not first.transcript_stable
+        current = runtime.document.active_source
+        for call_id, ok, result in (("first", False, "TypeError: invalid"), ("second", True, "ready")):
+            arguments = {"code": "print('first')"} if call_id == "first" else {}
+            completed = build_native_tool_result_view("cua_repl_js", arguments, ok=ok, text=result, call_id=call_id)
+            await session.presentation.emit(completed)
+            await session.presentation.emit(completed)
+            await session.presentation.emit(ToolStartView("cua_repl_js", {}, call_id))
+            await session.activity.emit(ToolCompleted(
+                **SCOPE, tool_id=call_id, tool_kind="builtin", name="cua_repl_js",
+            ))
+            if call_id == "first":
+                assert runtime.document.active_source is current
+                assert "查询 second · 运行中" in _text(runtime.document.active_block)
+                assert runtime.screen.activity_block is None
+        first, second = runtime.document.blocks
+        assert first.transcript_stable and second.transcript_stable
+        assert _text(first.display_block).startswith("• 查询 first · 失败")
+        assert _text(second.display_block).startswith("• 查询 second · 已完成")
+        assert (first.raw_text, second.raw_text) == ("TypeError: invalid", "ready")
+        assert runtime.document.active_block is None
+        for block in (first, second):
+            assert block.display_renderer
+            assert all(get_cwidth(line) <= 15 for line in _text(block.display_renderer(15)).splitlines())
+            assert _text(block.display_renderer(100)) == _text(block.display_block)
+    finally:
+        await session.close()
+        await runtime.activity.clear()
+    recorded = log.read_text(encoding="utf-8")
+    assert recorded.count("print('first')") == recorded.count("print('second')") == 1
+    assert recorded.count("TypeError: invalid") == recorded.count("ready") == 1
+    assert "运行中" not in recorded
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("interrupted", [True, False])
+async def test_javascript_without_result_matches_replay_and_seals_the_call(tmp_path, interrupted):
+    runtime = TuiRuntime()
+    log = tmp_path / "pending.txt"
+    session = create_tui_output_session(str(log), context=CONTEXT, runtime=runtime)
+    await session.open()
+    arguments = {"title": "检查页面", "code": "await inspect()"}
+    entries = [TranscriptEntry(
+        "2026-11-06T00:00:00Z", "tool.started", "sid", "turn", "tool",
+        {"call_id": "js", "name": "cua_repl_js", "arguments": arguments},
+    )]
+    try:
+        await session.presentation.emit(ToolStartView("cua_repl_js", arguments, "js"))
+        if interrupted:
+            entries.append(TranscriptEntry("2026-11-06T00:00:01Z", "turn.interrupted", "sid", "turn", "system"))
+            await session.activity.emit(TurnTerminal(**SCOPE, status="interrupted"))
+            await session.presentation.emit(build_native_tool_result_view(
+                "cua_repl_js", arguments, ok=True, text="late", call_id="js",
+            ))
+    finally:
+        await session.close()
+        await runtime.activity.clear()
+    current, = runtime.document.blocks
+    expected = "已中断 · 结果未确认" if interrupted else "结果未确认"
+    assert f"• 检查页面 · {expected}" in _text(current.display_block)
+    assert "await inspect()" in _text(current.display_block)
+    replay = _render_replay_blocks(TranscriptReplay(entries).build(), terminal_width=80)[0]
+    assert _text(current.display_block) == _text(replay.display_block)
+    assert _text(current.transcript_block) == _text(replay.transcript_block)
+    assert log.read_text(encoding="utf-8").strip() == _text(current.transcript_block)
 
 
 @pytest.mark.anyio

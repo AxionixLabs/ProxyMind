@@ -624,8 +624,22 @@ def test_history_tool_result_rejects_unwrapped_payload() -> None:
         )
 
 
-def test_history_transcript_keeps_javascript_source_out_of_result_block() -> None:
+@pytest.mark.parametrize(
+    "title, data, repeat_code",
+    [
+        ("", {"output": "done"}, False),
+        ("", {}, False),
+        ("检查页面", {}, True),
+        ("读取结果", {"output": "done"}, True),
+    ],
+)
+def test_history_transcript_combines_javascript_source_and_result_in_one_block(
+    title: str, data: dict[str, str], repeat_code: bool,
+) -> None:
     source = "const value = 1;"
+    arguments = {"code": source}
+    if title:
+        arguments["title"] = title
     entries = (
         TranscriptEntry(
             timestamp="2026-08-02T00:00:00.000Z",
@@ -636,7 +650,7 @@ def test_history_transcript_keeps_javascript_source_out_of_result_block() -> Non
             payload={
                 "call_id": "call_js",
                 "name": "cua_repl_js",
-                "arguments": {"code": source},
+                "arguments": arguments,
             },
         ),
         TranscriptEntry(
@@ -647,12 +661,13 @@ def test_history_transcript_keeps_javascript_source_out_of_result_block() -> Non
             actor="tool",
             payload={
                 "call_id": "call_js",
+                **({"arguments": {"code": source}} if repeat_code else {}),
                 "ok": True,
                 "result": {
                     "ok": True,
                     "text": "done",
                     "attachments": [],
-                    "data": {"output": "done"},
+                    "data": data,
                 },
             },
         ),
@@ -664,18 +679,12 @@ def test_history_transcript_keeps_javascript_source_out_of_result_block() -> Non
         terminal_width=80,
     )
 
-    assert [block.kind for block in blocks] == ["operation", "operation"]
-    assert blocks[0].raw_text == source
-    assert blocks[1].raw_text == "done"
-    first_transcript = "".join(
-        text for _style, text in blocks[0].transcript_block.fragments
-    )
-    second_transcript = "".join(
-        text for _style, text in blocks[1].transcript_block.fragments
-    )
-    assert source in first_transcript
-    assert source not in second_transcript
-    assert "done" in second_transcript
+    block, = blocks
+    assert block.kind == "operation"
+    assert block.raw_text == "done"
+    header = f"• {title or 'cua_repl.js'} · 已完成"
+    assert fragments_text(block.display_block.fragments) == f"{header}\n  └ done"
+    assert fragments_text(block.transcript_block.fragments) == f"{header}\n{source}\n\ndone"
 
 
 def test_history_generic_tool_reads_current_result_envelope_text() -> None:

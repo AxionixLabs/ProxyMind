@@ -52,6 +52,7 @@ from agent.adapters.protocol.native_tasks import NativeTasks
 from agent.adapters.protocol.turn_setup import review_target
 from agent.application.config.settings import FeatureSettings
 from agent.application.turns.run_result import RunResult
+from agent.application.views import NativeToolResultView
 from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.domain.policies import PermissionSettings
 from agent.domain.tool_policy import filter_mode_tools
@@ -471,6 +472,48 @@ async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
         assert "AGENT_EXEC_SERVER_URL" not in config.env
         assert 'model_providers.host.wire_api="chat"' in config.config_overrides
         assert config.server_url is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("ok", "data", "expected"), [
+    (True, {"output": ""}, {"output": ""}),
+    (True, {"output": "JavaScript cell completed."}, {"output": "JavaScript cell completed."}),
+    (True, {"output": "54"}, {"output": "54"}),
+    (False, {"error": "private stderr", "error_summary": "Error: missing"}, {"error": "Error: missing"}),
+    (False, {"error": "private stderr"}, {}),
+])
+async def test_javascript_callback_preserves_model_text_and_projects_only_public_output(ok, data, expected):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    name = "cua_repl_js"
+    args = {"title": "检查费用", "code": "check()"}
+    tool = {"name": name, "inputSchema": {}, "meta": {"client_builtin": True}}
+    message = (data.get("output") or "JavaScript cell completed.") if ok else "execution failed"
+    text = f"tool={name} target=local ok={ok} {message}"
+    runner = Mock(tools=[tool])
+    runner.execute = AsyncMock(return_value=SimpleNamespace(
+        result=SimpleNamespace(ok=ok, text=text, fields={"data": data}), additional_context=(),
+    ))
+    host = HostCallbacks(Mock(), host_tools([tool]), {}, None, runner)
+    output = SimpleNamespace(presentation=AsyncMock())
+    transcript = Mock()
+    sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set(), host=host)
+    item = {"type": "dynamicToolCall", "tool": name, "arguments": args, "id": "call-js"}
+    await sink.project_item(api.ThreadItem.model_validate({**item, "status": "inProgress"}), completed=False)
+    reply = await host.answer("item/tool/call", {"tool": name, "arguments": args, "callId": item["id"]})
+    assert reply == {"success": ok, "contentItems": [{"type": "inputText", "text": text}]}
+    done = api.ThreadItem.model_validate({**item, **reply, "status": "completed" if ok else "failed"})
+    await sink.project_item(done, completed=True)
+    await sink.project_item(done, completed=True)
+    start, finish = output.presentation.emit.await_args_list
+    result = finish.args[0]
+    assert isinstance(result, NativeToolResultView)
+    assert result.call_id == start.args[0].call_id == item["id"]
+    assert result.arguments == start.args[0].arguments == args
+    assert result.data == expected and result.text == text and result.ok is ok
+    recorded = transcript.append.call_args.kwargs["payload"]
+    assert recorded["arguments"] == args
+    assert recorded["result"] == {"ok": ok, "text": text, "data": expected, "attachments": []}
+    assert host.take_javascript_result(item["id"], ok=ok, text=text) == {}
 
 
 @pytest.mark.anyio

@@ -27,10 +27,6 @@ from agent.application.views.contracts import (
     PresentationSink,
     PresentationView,
 )
-from agent.application.views.tool_display import (
-    ToolDisplayKind,
-    tool_display_spec,
-)
 from agent.ports.presentation import StyledBlock
 from frontends.terminal.capabilities import (
     DEGRADED_TERMINAL_CAPABILITIES,
@@ -45,9 +41,11 @@ from ..core.document import TuiBlockKind
 from ..core.models import FragmentBlock
 from ..core.styles import styled_fragment_block
 from ..rendering.fragments import with_transcript_hint
+from .tool_calls import uses_inline_call
 
 if typing.TYPE_CHECKING:
     from .output import TuiOutputControl
+
 
 _OPERATION_VIEWS = (
     ToolStartView,
@@ -385,10 +383,9 @@ class TuiPresentationSink(PresentationSink):
             await self.output.tool_calls.emit(view)
             return
         if (
-            isinstance(view, (ToolStartView, GenericToolResultView))
+            isinstance(view, (ToolStartView, GenericToolResultView, NativeToolResultView))
             and view.call_id
-            and tool_display_spec(view.name).kind is ToolDisplayKind.GENERIC
-            and tool_display_spec(view.name).two_stage
+            and uses_inline_call(view)
         ):
             await self._flush_all_terminal_waits()
             await self.output.tool_calls.emit(view)

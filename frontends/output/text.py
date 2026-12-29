@@ -20,7 +20,9 @@ from agent.application.views import (
     RunCompletedView,
     RunIncompleteView,
     RunStartedView,
+    ToolDisplayKind,
     ToolStartView,
+    tool_display_spec,
 )
 from agent.application.views.contracts import (
     PresentationSink,
@@ -43,10 +45,12 @@ from agent.ports import (
 from frontends.terminal.renderers.approval import render_approval_view
 from frontends.terminal.renderers.approval_review import render_approval_review_view
 from frontends.terminal.renderers.lifecycle import render_context_compaction_view
+from frontends.terminal.renderers.tool import render_javascript_result_raw_text
 from frontends.terminal.text import (
     sanitize_terminal_line,
     sanitize_terminal_text,
 )
+from frontends.terminal.traces import render_tool_trace
 from metadata import const
 from .recording import StreamRecordWriter
 
@@ -357,6 +361,13 @@ class TextPresentationSink(PresentationSink):
 
     def _native_result(self, view: NativeToolResultView) -> None:
         """输出原生 coding 工具结果。"""
+        if tool_display_spec(view.name).kind is ToolDisplayKind.JAVASCRIPT:
+            title = render_tool_trace(view.name, view.arguments, ok=view.ok)
+            output = render_javascript_result_raw_text(view)
+            self.state.process(f"{title}\n")
+            if output:
+                self.state.process(output if output.endswith("\n") else f"{output}\n")
+            return
         if view.status == "declined":
             self.state.process("Command declined.\n")
             return

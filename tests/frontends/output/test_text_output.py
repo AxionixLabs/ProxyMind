@@ -35,6 +35,7 @@ from agent.application.views import (
     ProgressView,
 )
 from agent.application.views.builders.run import build_run_started_view
+from agent.application.views.builders.tools import build_native_tool_result_view
 from agent.application.turns.foreground import (
     ApplicationTurnForegroundLifecycle,
     run_foreground_turn,
@@ -289,6 +290,30 @@ async def test_text_write_stdin_only_emits_completed_result() -> None:
         "Wrote stdin session-1 succeeded in 3ms:\n"
         "ready\n"
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("title", "ok", "data", "expected"), [
+    ("准备会话", True, {"output": ""}, "• 准备会话 · 已完成\n"),
+    ("", True, {"output": "JavaScript cell completed."}, "• cua_repl.js · 已完成\nJavaScript cell completed.\n"),
+    ("读取记录", True, {"output": "第一行\n\x1b[31m第二行\x1b[0m\n"}, "• 读取记录 · 已完成\n第一行\n第二行\n"),
+    ("读取记录", False, {"error": "读取超时"}, "• 读取记录 · 失败\n读取超时\n"),
+    ("读取记录", False, {}, "• 读取记录 · 失败\nTool call denied\n"),
+])
+async def test_text_javascript_displays_title_and_output_without_source(
+    title: str, ok: bool, data: dict[str, str], expected: str,
+) -> None:
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    record = _RecordWriter()
+    sink = TextPresentationSink(TextOutputState(record, stdout, stderr))
+    await sink.emit(build_native_tool_result_view(
+        "cua_repl_js", {"code": "read(privateKey)", "title": title}, ok=ok, data=data,
+        text="JavaScript cell completed." if ok else "Tool call denied",
+    ))
+
+    assert stderr.getvalue() == "".join(record.parts) == expected
+    assert stdout.getvalue() == ""
 
 
 @pytest.mark.anyio

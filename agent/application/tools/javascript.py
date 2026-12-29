@@ -67,7 +67,8 @@ _PROCESS_SCHEMAS = {
 NESTED_PROCESS_TOOLS = frozenset(_PROCESS_SCHEMAS)
 
 CUA_REPL_JS_DESCRIPTION = (
-    "在当前 sid 持有的持久 Node.js Kernel 中执行 JavaScript，支持顶层 await 和 fetch，"
+    "在当前 sid 持有的持久 Node.js Kernel 中执行 JavaScript，支持顶层 await 和 fetch。"
+    "请用用户的语言在 title 中简短描述本次要做的操作，避免预告执行结果。"
     "变量及对象跨 Cell、跨模型轮次保留。用 nodeRepl.write(...args) 或 console.log 显式输出，"
     "需要 JSON 时使用 nodeRepl.write(JSON.stringify(value))。"
     "先读取只读的 nodeRepl.capabilities。dynamicImport、hostTool 和 emitImage 分别表示 "
@@ -227,7 +228,8 @@ def javascript_tools(
 
 def _cua_repl_js_arguments(arguments: dict[str, typing.Any]) -> dict[str, typing.Any]:
     """校验并补齐 JavaScript 单元参数。"""
-    extra = set(arguments).difference({"code", "timeout_ms"})
+    properties = CUA_REPL_JS_INPUT_SCHEMA["properties"]
+    extra = set(arguments).difference(properties)
     if extra:
         raise ExecutionAuthorizationError(
             "canonical_contract_invalid",
@@ -241,7 +243,15 @@ def _cua_repl_js_arguments(arguments: dict[str, typing.Any]) -> dict[str, typing
             "cua_repl_js code must be a string",
         )
 
-    timeout_ms = arguments.get("timeout_ms", CUA_REPL_JS_INPUT_SCHEMA["properties"]["timeout_ms"]["default"])
+    title = arguments.get("title", "")
+    if not isinstance(title, str):
+        raise ExecutionAuthorizationError(
+            "canonical_contract_invalid",
+            "cua_repl_js title must be a string",
+        )
+    title = title.strip()
+
+    timeout_ms = arguments.get("timeout_ms", properties["timeout_ms"]["default"])
     if (
         isinstance(timeout_ms, bool)
         or not isinstance(timeout_ms, int)
@@ -251,7 +261,10 @@ def _cua_repl_js_arguments(arguments: dict[str, typing.Any]) -> dict[str, typing
             "canonical_contract_invalid",
             "cua_repl_js timeout_ms must be a non-negative integer",
         )
-    return {"code": code, "timeout_ms": timeout_ms}
+    args = {"code": code, "timeout_ms": timeout_ms}
+    if title:
+        args["title"] = title
+    return args
 
 
 def _cua_repl_js_reset_arguments(
@@ -515,19 +528,22 @@ def _javascript_failure_result(
     """把 Sidecar 失败投影为既有本地工具失败信封。"""
     detail = error.detail.strip() or type(error).__name__
     text = f"native coding failed: {reason}"
-    # 进程退出和协议故障可能包含宿主诊断或 stderr，只向模型返回单元自身的错误。
+    data = {
+        "reason": reason,
+        "error": detail,
+        "failure_context": {"error": detail},
+    }
+    # 进程退出和协议故障可能包含宿主诊断或 stderr，模型和展示层只共享单元自身的错误摘要。
     if error.kind in {JavaScriptFailureKind.RUNTIME_ERROR, JavaScriptFailureKind.EXECUTION_TIMEOUT}:
         summary = _clip_javascript_output(detail.partition("\n")[0], max_chars=1024)
-        text += " · " + "".join(char if char.isprintable() else " " for char in summary)
+        public_summary = "".join(char if char.isprintable() else " " for char in summary)
+        data["error_summary"] = public_summary
+        text += " · " + public_summary
     return {
         "ok": False,
         "text": text,
         "attachments": [],
-        "data": {
-            "reason": reason,
-            "error": detail,
-            "failure_context": {"error": detail},
-        },
+        "data": data,
         "logs": [],
     }
 

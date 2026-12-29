@@ -11,6 +11,7 @@ from infrastructure.persistence.transcripts import (
 )
 from agent.ports.transcript import TranscriptSink
 from agent.domain.transcripts import (
+    TranscriptActor,
     TranscriptEntry,
     TranscriptReplay,
 )
@@ -329,7 +330,7 @@ def test_replay_supersedes_only_named_assistant_item() -> None:
     assert [item.payload["item_id"] for item in replay] == ["item-2"]
 
 
-def test_replay_keeps_javascript_start_and_result_separate() -> None:
+def test_replay_merges_javascript_result_with_original_source() -> None:
     def entry(event: str, payload: dict) -> TranscriptEntry:
         return TranscriptEntry(
             timestamp="2026-08-02T00:00:00.000Z",
@@ -359,10 +360,46 @@ def test_replay_keeps_javascript_start_and_result_separate() -> None:
         ),
     )).build()
 
-    assert [item.event for item in replay] == [
-        "tool.started",
-        "tool.completed",
+    assert [item.event for item in replay] == ["tool.completed"]
+    assert replay[0].payload["name"] == "cua_repl_js"
+    assert replay[0].payload["arguments"] == {"code": "console.log('ready');"}
+    assert replay[0].payload["result"] == {"output": "ready"}
+
+
+def test_replay_retracted_assistant_does_not_move_javascript_result_to_the_wrong_call() -> None:
+    def event(kind: str, actor: TranscriptActor, **payload) -> TranscriptEntry:
+        return TranscriptEntry("2026-08-02T00:00:00Z", kind, "sid", "turn", actor, payload)
+
+    arguments = {"title": "读取数据", "code": "await read()"}
+    replay = TranscriptReplay((
+        event("message.created", "assistant", item_id="draft", content="草稿"),
+        event("tool.started", "tool", call_id="a", name="cua_repl_js", arguments=arguments),
+        event("message.superseded", "assistant", supersedes_item_id="draft"),
+        event("tool.started", "tool", call_id="b", name="cua_repl_js", arguments={"code": "calculate()"}),
+        event("tool.failed", "tool", call_id="b", ok=False, result={"error": "unavailable"}),
+        event("tool.completed", "tool", call_id="a", ok=True, result={"output": "ok"}),
+    )).build()
+
+    assert [(item.event, item.payload["call_id"]) for item in replay] == [
+        ("tool.completed", "a"), ("tool.failed", "b"),
     ]
+    assert replay[0].payload["arguments"] == arguments
+    assert replay[1].payload["arguments"] == {"code": "calculate()"}
+
+
+def test_replay_duplicate_javascript_facts_do_not_reopen_a_completed_call() -> None:
+    def event(turn: str, kind: str, **payload) -> TranscriptEntry:
+        return TranscriptEntry("2026-08-02T00:00:00Z", kind, "sid", turn, "tool", {"call_id": "js", **payload})
+
+    first = event("one", "tool.started", name="cua_repl_js", arguments={"title": "标题", "code": "read()"})
+    result = event("one", "tool.completed", arguments={}, ok=True, result={"output": "done"})
+    next_turn = event("two", "tool.started", name="cua_repl_js", arguments={"code": "write()"})
+    replay = TranscriptReplay((first, first, result, result, first, next_turn)).build()
+
+    assert len(replay) == 2
+    assert replay[0].event == "tool.completed"
+    assert replay[0].payload["arguments"] == first.payload["arguments"]
+    assert replay[1] == next_turn
 
 
 def test_replay_supersedes_only_the_retried_model_response() -> None:

@@ -52,6 +52,7 @@ from frontends.terminal.traces.models import (
     TracePreview,
 )
 from frontends.terminal.traces.native import (
+    javascript_result_preview,
     render_tool_result_entries,
     render_tool_start_preview,
     render_tool_start_trace,
@@ -128,6 +129,7 @@ def _browsing_summary(
 def render_tool_start_view(
     view: ToolStartView,
     *,
+    javascript_status: str = "运行中",
     terminal_width: int | None = None,
     measure_width: typing.Callable[[str], int] | None = None,
     syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
@@ -146,9 +148,8 @@ def render_tool_start_view(
         render_tool_start_trace(
             view.name,
             view.arguments,
-            terminal_width=(
-                terminal_width if spec.kind is ToolDisplayKind.SHELL else None
-            ),
+            javascript_status=javascript_status,
+            terminal_width=terminal_width,
             measure_width=measure_width,
         ),
         terminal_width=terminal_width,
@@ -161,6 +162,7 @@ def render_tool_start_view(
         title,
         preview=preview,
         ok=None,
+        literal_title=spec.kind is ToolDisplayKind.JAVASCRIPT,
         terminal_width=terminal_width,
         measure_width=measure_width,
         syntax_theme=syntax_theme,
@@ -345,15 +347,17 @@ def render_javascript_result_view(
     syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
 ) -> StyledBlock:
     """把 JavaScript 执行结果转换为完成态展示块。"""
-    entries = _native_entries(view)
-    entry = entries[0] if entries else None
-    title = entry.title if entry is not None else render_tool_start_trace(view.name, view.arguments)
-    result_preview = entry.preview if entry is not None else TracePreview()
+    title = render_tool_trace(
+        view.name, view.arguments, ok=view.ok,
+        terminal_width=terminal_width, measure_width=measure_width,
+    )
+    result_preview = javascript_result_preview(_javascript_result_text(view), ok=view.ok)
 
     spans = tuple(render_tool_trace_parts(
         _display_title(title, terminal_width=terminal_width, measure_width=measure_width),
         preview=result_preview,
         ok=view.ok,
+        literal_title=True,
         syntax_theme=syntax_theme,
         terminal_width=terminal_width,
         measure_width=measure_width,
@@ -370,11 +374,12 @@ def render_javascript_result_view(
 
 
 def render_javascript_result_transcript_view(view: NativeToolResultView) -> StyledBlock:
-    """把 JavaScript 执行结果转换为完整记录块。"""
-    entries = _native_entries(view)
-    title = entries[0].title if entries else render_tool_start_trace(view.name, view.arguments)
+    """将同一调用的完整源码和输出保留在一个记录块中。"""
+    title = render_tool_trace(view.name, view.arguments, ok=view.ok)
+    source = _javascript_source(view)
     output = _javascript_result_text(view)
-    return _transcript_block(title, output)
+    body = "\n\n".join(part for part in (source, output) if part)
+    return _transcript_block(title, body)
 
 
 def render_javascript_result_raw_text(view: NativeToolResultView) -> str:
@@ -382,7 +387,9 @@ def render_javascript_result_raw_text(view: NativeToolResultView) -> str:
     return _javascript_result_text(view)
 
 
-def render_tool_start_transcript_view(view: ToolStartView) -> StyledBlock:
+def render_tool_start_transcript_view(
+    view: ToolStartView, *, javascript_status: str = "运行中",
+) -> StyledBlock:
     """把工具启动信息转换为完整记录块。"""
     summary = _browsing_summary(view, transcript=True)
     if summary is not None:
@@ -398,12 +405,9 @@ def render_tool_start_transcript_view(view: ToolStartView) -> StyledBlock:
     if spec.kind is ToolDisplayKind.STDIN:
         return _transcript_block("", "")
     if spec.kind is ToolDisplayKind.JAVASCRIPT:
-        source_field = spec.source_field
-        source = view.arguments.get(source_field) if source_field else ""
-
         return _transcript_block(
-            render_tool_start_trace(view.name, view.arguments),
-            str(source or ""),
+            render_tool_start_trace(view.name, view.arguments, javascript_status=javascript_status),
+            _javascript_source(view),
         )
 
     return _transcript_block(
@@ -472,8 +476,7 @@ def render_tool_start_raw_text(view: ToolStartView) -> str:
     if spec.kind is ToolDisplayKind.SHELL:
         return _command_text(view.arguments.get("command"))
     if spec.kind is ToolDisplayKind.JAVASCRIPT:
-        source_field = spec.source_field
-        return str(view.arguments.get(source_field) or "") if source_field else ""
+        return _javascript_source(view)
     if spec.kind is ToolDisplayKind.STDIN:
         return ""
 
@@ -717,17 +720,20 @@ def _native_result_title(
     )
 
 
+def _javascript_source(view: ToolStartView | NativeToolResultView) -> str:
+    """读取完整脚本并过滤终端控制序列。"""
+    field = tool_display_spec(view.name).source_field
+    value = view.arguments.get(field) if field else None
+    return sanitize_terminal_text(value) if isinstance(value, str) else ""
+
+
 def _javascript_result_text(view: NativeToolResultView) -> str:
-    """返回 JavaScript 执行保留的完整输出。"""
+    """空字符串表示无输出，仅在缺少结构化结果时使用动态调用的原文。"""
     payload = _native_payload(view.data)
     value = payload.get("output") if view.ok else payload.get("error")
-
-    if value not in (None, ""):
-        if isinstance(value, str):
-            return value.strip("\n")
-        return _json_text(value)
-
-    return "JavaScript cell completed." if view.ok else "JavaScript cell failed."
+    if value is None:
+        value = view.text
+    return sanitize_terminal_text(value if isinstance(value, str) else _json_text(value))
 
 
 def _json_text(value: typing.Any) -> str:

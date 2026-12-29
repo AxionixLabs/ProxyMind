@@ -49,11 +49,6 @@ DEFAULT_TOOL_POLICY: ModeToolPolicy = {
 }
 
 
-def merges_tool_start_event(name: str) -> bool:
-    """判断工具开始事件是否应与完成事件合并。"""
-    return str(name or "").strip() != CUA_REPL_JS_TOOL
-
-
 def is_approval_only_tool(name: str) -> bool:
     """判断工具是否只通过专用审批表面反馈结果。"""
 

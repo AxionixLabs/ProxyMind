@@ -55,6 +55,7 @@ from agent.ports.process_tools import WorkspaceProcessPort
 from agent.ports.javascript import (
     JavaScriptExecution,
     JavaScriptExecutionError,
+    JavaScriptExecutionPort,
     JavaScriptExecutionRequest,
     JavaScriptFailureKind,
     JavaScriptResetDisposition,
@@ -84,17 +85,27 @@ from agent.stores.approvals.grants import InMemorySessionGrantStore
 from tests.fixtures import public_identifiers as published
 
 
-def test_javascript_failure_limits_model_diagnostics() -> None:
+@pytest.mark.parametrize("kind", [JavaScriptFailureKind.RUNTIME_ERROR, JavaScriptFailureKind.EXECUTION_TIMEOUT])
+def test_javascript_failure_limits_model_diagnostics(kind: JavaScriptFailureKind) -> None:
+    detail = "bad\x1b[2J" + "x" * 2000 + "\nprivate-stack"
+    failure = _javascript_failure_result("cua_repl_js_execution_failed", JavaScriptExecutionError(kind, detail))
+    summary = failure["data"]["error_summary"]
+    assert summary.isprintable() and "bad" in summary and "truncated" in summary
+    assert len(failure["text"]) < 1150 and "private-stack" not in summary
+    assert failure["text"] == f"native coding failed: cua_repl_js_execution_failed · {summary}"
+    assert failure["data"]["error"] == failure["data"]["failure_context"]["error"] == detail
+
+
+@pytest.mark.parametrize("kind", [
+    JavaScriptFailureKind.UNAVAILABLE, JavaScriptFailureKind.PROTOCOL_ERROR, JavaScriptFailureKind.CANCELLED,
+])
+def test_javascript_failure_keeps_host_diagnostics_private(kind: JavaScriptFailureKind) -> None:
     failure = _javascript_failure_result(
-        "cua_repl_js_execution_failed",
-        JavaScriptExecutionError(JavaScriptFailureKind.RUNTIME_ERROR, "bad\x1b[2J" + "x" * 2000 + "\nprivate-stack"),
+        "cua_repl_js_execution_failed", JavaScriptExecutionError(kind, "private-stderr"),
     )
-    assert "bad" in failure["text"] and "truncated" in failure["text"]
-    assert len(failure["text"]) < 1150
-    assert "\x1b" not in failure["text"] and "private-stack" not in failure["text"]
-    for kind in (JavaScriptFailureKind.UNAVAILABLE, JavaScriptFailureKind.PROTOCOL_ERROR):
-        internal = _javascript_failure_result("cua_repl_js_execution_failed", JavaScriptExecutionError(kind, "private-stderr"))
-        assert "private-stderr" not in internal["text"]
+    assert failure["text"] == "native coding failed: cua_repl_js_execution_failed"
+    assert "error_summary" not in failure["data"]
+    assert failure["data"]["error"] == failure["data"]["failure_context"]["error"] == "private-stderr"
 
 
 @pytest.mark.parametrize("tool", ["shell_command", "exec_command", "write_stdin"])
@@ -145,6 +156,41 @@ async def _execute(
         ),
         call_tool=call_tool,
     )
+
+
+@pytest.mark.anyio
+async def test_cua_repl_js_title_stays_in_host_arguments(tmp_path: Path) -> None:
+    executor = AsyncMock(spec=JavaScriptExecutionPort, agent_id="local")
+    executor.execute.return_value = JavaScriptExecution(output="")
+    tool, reset = javascript_tools(executor)
+    assert tool.input_schema["properties"]["title"]["type"] == "string"
+    assert tool.input_schema["required"] == ["code"]
+    assert "title" not in reset.input_schema["properties"]
+    turn = TurnContext.create(
+        agent=AgentContext.root("sid_test"), cid="cid_test", sid="sid_test", source="test",
+        pref_config={}, cwd=str(tmp_path), permissions=preset_permissions("auto"), turn_id="turn_test",
+    )
+    runtime = ToolHandlerContext(session=AsyncMock(), turn_context=turn, pref_config={})
+    code = "  const count = 1;\n"
+    result = await tool.handler({"title": "  统计条目  ", "code": code, "timeout_ms": 0}, runtime)
+
+    assert result.ok and result.args == {"title": "统计条目", "code": code, "timeout_ms": 0}
+    assert result.data["output"] == "" and "统计条目" not in result.text
+    executor.execute.assert_awaited_once()
+    assert executor.execute.await_args.kwargs["request"] == JavaScriptExecutionRequest(
+        session_id=turn.sid, code=code, cwd=turn.cwd,
+        access_mode=turn.permissions.sandbox_mode, timeout_ms=0,
+    )
+
+
+def test_cua_repl_js_optional_title_keeps_the_closed_argument_contract() -> None:
+    expected = {"code": "read()", "timeout_ms": 30_000}
+    assert _cua_repl_js_arguments({"code": "read()"}) == expected
+    assert _cua_repl_js_arguments({"code": "read()", "title": " \t\n"}) == expected
+    for invalid in ({"title": None}, {"title": False}, {"title": 123}, {"label": "查看条目"}):
+        with pytest.raises(ExecutionAuthorizationError) as failure:
+            _cua_repl_js_arguments({"code": "read()", **invalid})
+        assert failure.value.reason == "canonical_contract_invalid"
 
 
 def test_cua_repl_js_timeout_contract_and_stderr_tail_match_upstream() -> None:

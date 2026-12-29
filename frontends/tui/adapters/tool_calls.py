@@ -11,6 +11,10 @@ from functools import partial
 
 from prompt_toolkit.utils import get_cwidth
 
+from agent.application.views.tool_display import (
+    ToolDisplayKind,
+    tool_display_spec,
+)
 from agent.application.views.tools import (
     GenericToolResultView,
     NativeToolResultView,
@@ -38,6 +42,15 @@ from frontends.tui.rendering.fragments import with_transcript_hint
 
 if typing.TYPE_CHECKING:
     from .output import TuiOutputControl
+
+
+def uses_inline_call(view: ToolStartView | GenericToolResultView | NativeToolResultView) -> bool:
+    """为实时展示和历史回放选择同一种单条调用布局。"""
+    spec = tool_display_spec(view.name)
+    return spec.two_stage and (
+        (spec.kind is ToolDisplayKind.GENERIC and isinstance(view, (ToolStartView, GenericToolResultView)))
+        or (spec.kind is ToolDisplayKind.JAVASCRIPT and isinstance(view, (ToolStartView, NativeToolResultView)))
+    )
 
 
 def render_call_fragment(
@@ -150,7 +163,9 @@ class ToolCallPresentation:
                 raise ValueError("tool presentation identity was reused")
             if not entry.snapshot.pending or isinstance(view, ToolStartView):
                 return
-            if not view.arguments:
+            if tool_display_spec(view.name).kind is ToolDisplayKind.JAVASCRIPT:
+                view = replace(view, arguments={**entry.snapshot.view.arguments, **view.arguments})
+            elif not view.arguments:
                 view = replace(view, arguments=dict(entry.snapshot.view.arguments))
             entry.update(ToolCallSnapshot(view))
         else:
@@ -163,7 +178,9 @@ class ToolCallPresentation:
             )
             self._calls[view.call_id] = entry
             self._active = entry
-        self.output.record_presentation_block(entry.transcript_text)
+        # 追加式记录无法原位改写。脚本的完整记录包含源码，等结果或观察结束再写一次。
+        if not isinstance(view, ToolStartView) or tool_display_spec(view.name).kind is not ToolDisplayKind.JAVASCRIPT:
+            self.output.record_presentation_block(entry.transcript_text)
         if self._active is entry:
             self._last_frame = None
         if isinstance(view, (GenericToolResultView, NativeToolResultView)):
@@ -280,6 +297,8 @@ class ToolCallPresentation:
                             observation_ended="interrupted" if status in {"interrupted", "cancelled"} else "unconfirmed",
                             awaiting_result=False,
                         ))
+                        if tool_display_spec(entry.snapshot.view.name).kind is ToolDisplayKind.JAVASCRIPT:
+                            self.output.record_presentation_block(entry.transcript_text)
                         self._commit(entry)
         finally:
             self._active = None

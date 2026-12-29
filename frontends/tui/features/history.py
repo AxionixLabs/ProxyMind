@@ -17,12 +17,9 @@ from agent.application.views.builders.tools import (
     build_native_tool_result_view,
     build_tool_start_view
 )
-from agent.application.views.tool_display import (
-    ToolDisplayKind,
-    tool_display_spec,
-)
 from agent.application.views.tools import (
     GenericToolResultView,
+    NativeToolResultView,
     ToolStartView,
 )
 from agent.domain.transcripts import (
@@ -74,7 +71,10 @@ from frontends.tui.contracts.resume import (
 from protocol.schema.identifiers import valid_session_ids
 from ..adapters.markdown import render_tui_assistant_markdown
 from ..adapters.computer import render_computer_fragment
-from ..adapters.tool_calls import render_call_fragment
+from ..adapters.tool_calls import (
+    render_call_fragment,
+    uses_inline_call,
+)
 from ..adapters.presentation import render_presentation_fragment_block
 from ..core.document import TranscriptBlock
 from ..core.styles import (
@@ -659,8 +659,7 @@ def _tool_blocks(
             ),
         )
 
-    spec = tool_display_spec(name)
-    if spec.kind is ToolDisplayKind.GENERIC and spec.two_stage and isinstance(view, (ToolStartView, GenericToolResultView)):
+    if isinstance(view, (ToolStartView, GenericToolResultView, NativeToolResultView)) and uses_inline_call(view):
         snapshot = ToolCallSnapshot(
             view,
             ("interrupted" if interrupted else "unconfirmed") if isinstance(view, ToolStartView) else None,
