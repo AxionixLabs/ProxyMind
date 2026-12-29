@@ -18,6 +18,7 @@ from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
 )
+from frontends.terminal.text import sanitize_terminal_line
 from infrastructure.config.paths import (
     ApplicationMode,
     resolve_application_layout,
@@ -314,8 +315,7 @@ def _config_check(context: DoctorContext) -> DoctorCheck:
         issues.append(f"[model_providers.{provider}] missing {', '.join(missing)}")
     elif not model_ready:
         issues.append("primary model is disabled or incomplete")
-    if resolution.startup_warnings:
-        issues.append("project config contains ignored user-level settings")
+    issues.extend(sanitize_terminal_line(warning) for warning in resolution.startup_warnings)
     return DoctorCheck(
         "config",
         "Config",

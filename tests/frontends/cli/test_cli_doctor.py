@@ -223,6 +223,23 @@ def test_doctor_names_missing_model_settings(tmp_path, model, missing):
     assert str(context.config_path) in check.detail
 
 
+def test_doctor_identifies_retired_settings_without_blame_on_project(tmp_path) -> None:
+    context = _doctor_context(tmp_path)
+    context.config_path.parent.mkdir()
+    context.config_path.write_text(
+        'model_provider = "local"\n[model_providers.local]\nmodel = "sample"\n'
+        'base_url = "http://127.0.0.1:9"\napi_key = "credential-sentinel"\n'
+        '[agents]\ndefault_fork_turns = 5\nmax_fork_context_chars = 40000\n',
+        encoding="utf-8",
+    )
+    check = doctor._config_check(context)
+    assert check.status == "warn" and "config_warnings=2" in check.detail
+    assert "agents.default_fork_turns" in check.summary
+    assert "agents.max_fork_context_chars" in check.summary
+    assert "project config" not in check.summary
+    assert "credential-sentinel" not in check.summary + check.detail
+
+
 def test_doctor_does_not_report_hook_warning_as_project_config_issue(
     monkeypatch,
     tmp_path,
