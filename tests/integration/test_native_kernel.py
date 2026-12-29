@@ -1339,6 +1339,49 @@ def test_goal_budget_stop_is_one_notice_with_settled_usage(tmp_path, repository_
 
 @requires_desktop_cli
 @pytest.mark.pty_acceptance
+def test_chat_continues_after_parallel_commands_with_private_reasoning(tmp_path, repository_root):
+    from tests.pty import PtyKey
+
+    requests = []
+    marker = "private-replay-" + secrets.token_hex(12)
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(body["messages"])
+            if len(requests) == 1:
+                reply = {
+                    "role": "assistant", "reasoning_content": marker, "content": "Checking workspace.",
+                    "tool_calls": [{
+                        "index": i, "id": f"check_{i}", "type": "function",
+                        "function": {"name": "exec_command", "arguments": json.dumps({"cmd": f"echo probe{i}"})},
+                    } for i in range(2)],
+                }
+            else:
+                reply = {"role": "assistant", "content": "checks-finished"}
+            _send_chat_reply(self, body["model"], reply)
+
+    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", route="chat_completions") as term:
+        term.write_user_text("check workspace")
+        term.send_key(PtyKey.ENTER)
+        screen = term.wait_for_screen_text("checks-finished", timeout=30)
+    assert len(requests) == 2
+    assistant, = (message for message in requests[1] if message["role"] == "assistant")
+    assert assistant["content"] == "Checking workspace."
+    assert assistant["reasoning_content"] == marker
+    assert [call["id"] for call in assistant["tool_calls"]] == ["check_0", "check_1"]
+    assert {m["tool_call_id"] for m in requests[1] if m["role"] == "tool"} == {"check_0", "check_1"}
+    assert marker not in term.session.output_text()
+    assert "• Running " not in screen.visible_text
+    assert screen.visible_text.count("• Ran ") == 2
+    transcript, = (tmp_path / "state" / "sessions").rglob("session-*.jsonl")
+    assert marker not in transcript.read_text(encoding="utf-8")
+    for rollout in (tmp_path / "kernel").rglob("rollout-*.jsonl"):
+        assert marker not in rollout.read_text(encoding="utf-8")
+
+
+@requires_desktop_cli
+@pytest.mark.pty_acceptance
 def test_chat_effort_changes_after_interrupting_patch_approval(tmp_path, repository_root):
     from tests.pty import PtyKey
 

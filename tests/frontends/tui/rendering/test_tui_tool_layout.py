@@ -52,6 +52,7 @@ from agent.application.views import (
     PatchView,
     PlanItemView,
     PlanUpdateView,
+    ProgressView,
     RunCompletedView,
     ToolStartView,
 )
@@ -373,6 +374,51 @@ async def test_tui_shell_titles_share_one_visual_row_budget() -> None:
     assert all("│" not in title for title in titles)
     assert len(set(summaries)) == 1
     assert command in _transcript_text(runtime.document)
+
+
+@pytest.mark.anyio
+async def test_foreground_commands_replace_live_output_without_duplicate_scrollback() -> None:
+    runtime = TuiRuntime()
+    output = TuiOutputControl("", runtime=runtime, animate=False)
+    presentation = TuiPresentationSink(output)
+    first = {"command": "ls -la"}
+    await presentation.emit(build_tool_start_view("exec_command", first, call_id="ls"))
+    await presentation.emit(ProgressView("partial\nprogress-line", "tool", "exec_command", "ls"))
+    assert runtime.document.active_block is not None
+    assert "progress-line" in fragments_text(runtime.document.active_block.fragments)
+    second = {"command": "git status --short"}
+    await presentation.emit(build_tool_start_view("exec_command", second, call_id="git"))
+    await presentation.emit(ProgressView("stale", "tool", "exec_command", "ls"))
+    await presentation.emit(build_native_tool_result_view(
+        "exec_command", first, ok=True, data={"output": "first-result", "exit_code": 0}, call_id="ls",
+    ))
+    await presentation.emit(build_native_tool_result_view(
+        "exec_command", second, ok=True, data={"output": "second-result", "exit_code": 0}, call_id="git",
+    ))
+    await presentation.emit(ProgressView("late", "tool", "exec_command", "git"))
+    for text in (_document_text(runtime.document), _transcript_text(runtime.document)):
+        assert "progress-line" not in text and "stale" not in text and "late" not in text
+        assert "Running" not in text and "Awaiting result" not in text
+        assert text.count("first-result") == text.count("second-result") == 1
+        assert text.index("first-result") < text.index("second-result")
+
+
+@pytest.mark.anyio
+async def test_file_result_owns_the_diff_without_a_second_truncated_tail() -> None:
+    runtime = TuiRuntime()
+    output = TuiOutputControl("", runtime=runtime, animate=False)
+    presentation = TuiPresentationSink(output)
+    await presentation.emit(ProgressView("standalone-diff", "tool", "diff", "diff-other"))
+    await presentation.emit(build_tool_start_view("file_change", {}, call_id="patch"))
+    await presentation.emit(ProgressView("raw-progress", "tool", "file_change", "patch"))
+    await presentation.emit(build_generic_tool_result_view(
+        "file_change", "file.py\n+added-line", ok=True, call_id="patch",
+    ))
+    await presentation.emit(ProgressView("truncated-tail", "tool", "diff", "diff-turn"))
+    text = _document_text(runtime.document)
+    assert "standalone-diff" in text
+    assert text.count("added-line") == 1
+    assert "raw-progress" not in text and "truncated-tail" not in text
 
 
 @pytest.mark.anyio

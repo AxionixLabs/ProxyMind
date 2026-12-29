@@ -13,6 +13,7 @@ from prompt_toolkit.utils import get_cwidth
 
 from agent.application.views.tools import (
     GenericToolResultView,
+    NativeToolResultView,
     ToolStartView,
 )
 from agent.ports.presentation import StyledBlock
@@ -117,7 +118,27 @@ class ToolCallPresentation:
         self._last_frame: FragmentBlock | None = None
         self._terminal = False
 
-    async def emit(self, view: ToolStartView | GenericToolResultView) -> None:
+    def command_progress(self, call_id: str, text: str) -> None:
+        """只更新前台命令的临时预览，完整输出由终态统一提交。"""
+        entry = self._active
+        if self._terminal or entry is None or not entry.snapshot.pending:
+            return
+        view = entry.snapshot.view
+        if view.call_id != call_id or view.name != "exec_command":
+            return
+        lines = text.rstrip().splitlines()
+        if lines:
+            entry.update(replace(entry.snapshot, progress=lines[-1]))
+            self.render(None)
+
+    def has_file_change(self, call_id: str = "") -> bool:
+        """判断本轮是否已有承载文件差异的工具记录。"""
+        if call_id:
+            entry = self._calls.get(call_id)
+            return entry is not None and entry.snapshot.view.name == "file_change"
+        return any(entry.snapshot.view.name == "file_change" for entry in self._calls.values())
+
+    async def emit(self, view: ToolStartView | GenericToolResultView | NativeToolResultView) -> None:
         """配对正式调用身份；重复事件不重开已经完成的记录。"""
         if not view.call_id:
             raise ValueError("inline tool presentation requires call_id")
@@ -145,7 +166,7 @@ class ToolCallPresentation:
         self.output.record_presentation_block(entry.transcript_text)
         if self._active is entry:
             self._last_frame = None
-        if isinstance(view, GenericToolResultView):
+        if isinstance(view, (GenericToolResultView, NativeToolResultView)):
             self._commit(entry)
             self.output.note_work_activity()
         else:

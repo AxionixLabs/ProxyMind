@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from agent.application.views.tools import (
     GenericToolResultView,
+    NativeToolResultView,
     ToolStartView,
 )
 from agent.ports.presentation import (
@@ -29,6 +30,9 @@ from .tool import (
     render_generic_tool_result_raw_text,
     render_generic_tool_result_transcript_view,
     render_generic_tool_result_view,
+    render_native_tool_result_raw_text,
+    render_native_tool_result_transcript_view,
+    render_native_tool_result_view,
     render_tool_start_raw_text,
     render_tool_start_transcript_view,
     render_tool_start_view,
@@ -39,9 +43,10 @@ from .tool import (
 class ToolCallSnapshot:
     """保存单笔调用的展示快照；观察结束不代表工具已停止或执行失败。"""
 
-    view: ToolStartView | GenericToolResultView
+    view: ToolStartView | GenericToolResultView | NativeToolResultView
     observation_ended: typing.Literal["interrupted", "unconfirmed"] | None = None
     awaiting_result: bool = False
+    progress: str = ""
 
     @property
     def pending(self) -> bool:
@@ -89,9 +94,22 @@ def render_call_snapshot(
                 ),
                 preserve_spans=True,
             )
-        return render_tool_start_view(
+        start = render_tool_start_view(
             view, terminal_width=terminal_width, measure_width=measure_width, syntax_theme=syntax_theme,
         )
+        if not snapshot.progress:
+            return start
+        line = sanitize_terminal_line(snapshot.progress, measure_width=measure_width)
+        detail = clip_display_text(f"  └ {line}", width=terminal_width, measure_width=measure_width)
+        return StyledBlock(
+            plain_text=f"{start.plain_text}\n{detail}",
+            spans=(*start.spans, TextSpan(f"\n{detail}", PREVIEW_STYLE)),
+        )
+    if isinstance(view, NativeToolResultView):
+        block, = render_native_tool_result_view(
+            view, terminal_width=terminal_width, measure_width=measure_width, syntax_theme=syntax_theme,
+        )
+        return block
     return render_generic_tool_result_view(
         view, terminal_width=terminal_width, measure_width=measure_width, syntax_theme=syntax_theme,
     )
@@ -100,6 +118,9 @@ def render_call_snapshot(
 def call_transcript(snapshot: ToolCallSnapshot) -> str:
     """保留完整参数和结果，并标明未取得结果的观察终态。"""
     view = snapshot.view
+    if isinstance(view, NativeToolResultView):
+        command, = render_native_tool_result_transcript_view(view)
+        return command.plain_text
     block = (
         render_tool_start_transcript_view(view)
         if isinstance(view, ToolStartView)
@@ -112,6 +133,9 @@ def call_transcript(snapshot: ToolCallSnapshot) -> str:
 def call_raw_text(snapshot: ToolCallSnapshot) -> str:
     """返回同一调用可复制的完整内容。"""
     view = snapshot.view
+    if isinstance(view, NativeToolResultView):
+        raw, = render_native_tool_result_raw_text(view)
+        return raw
     raw = render_tool_start_raw_text(view) if isinstance(view, ToolStartView) else render_generic_tool_result_raw_text(view)
     suffix = "" if snapshot.observation_ended is None else f"\n{snapshot.observation_ended}: result unconfirmed"
     return raw + suffix

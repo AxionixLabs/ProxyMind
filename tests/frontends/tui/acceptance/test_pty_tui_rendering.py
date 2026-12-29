@@ -675,12 +675,14 @@ def test_tool_approval_effect_and_shell_states_converge_in_place(
         assert "Waiting for background terminal" not in final_snapshot.visible_text
         assert archive.count("PTY SHELL DONE") == 1
         assert archive.count("PTY EFFECT COMMITTED") == 1
+        assert "Running echo PTY SHELL" not in final_snapshot.visible_text
+        assert archive.count("Ran echo PTY SHELL") == 1
         assert _detail(facts, "shell_result_count") == 1
         assert _detail(facts, "effect_result_count") == 1
         block_kinds = _detail(facts, "block_kinds")
         assert isinstance(block_kinds, list)
         assert "approval" in block_kinds
-        assert block_kinds.count("operation") >= 3
+        assert block_kinds.count("operation") == 2
         _acknowledge(facts_path, "operations_final")
         assert terminal.wait_for_exit(timeout=10.0) == 0
 def test_resize_storm_reflows_stream_at_final_geometry(tmp_path: Path) -> None:

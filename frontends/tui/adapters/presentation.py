@@ -365,6 +365,24 @@ class TuiPresentationSink(PresentationSink):
 
     async def _emit(self, view: PresentationView) -> None:
         """按记录身份派发事件，只有新记录才准备动态尾部。"""
+        if isinstance(view, ProgressView) and view.source == "tool" and view.item_id:
+            if view.tool_name == "exec_command":
+                self.output.tool_calls.command_progress(view.item_id, view.text)
+                return
+            if view.tool_name == "file_change" and self.output.tool_calls.has_file_change(view.item_id):
+                return
+            if view.tool_name == "diff" and self.output.tool_calls.has_file_change():
+                return
+        if (
+            isinstance(view, (ToolStartView, NativeToolResultView))
+            and view.name == "exec_command"
+            and view.call_id
+            and not view.arguments.get("session_id")
+            and (isinstance(view, ToolStartView) or not self._terminal_session_id(view))
+        ):
+            await self._flush_all_terminal_waits()
+            await self.output.tool_calls.emit(view)
+            return
         if (
             isinstance(view, (ToolStartView, GenericToolResultView))
             and view.call_id
