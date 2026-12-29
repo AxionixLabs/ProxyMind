@@ -16,7 +16,7 @@
 
 ## 安装执行内核
 
-客户端使用 Eidos `6f0e22f27870afccb802c456fd4802f75b65a217`，协议版本 1，SDK 版本 0.1.0。
+客户端使用 Eidos `1437cfb1ae9a74c8f18d9b67f3722cfb151b4dda`，协议版本 1，SDK 版本 0.1.0。
 先激活仓库虚拟环境并安装 `requirements.txt`。从可信构建取得解压后的宿主包和独立核对的清单摘要。
 
 ```shell
@@ -165,7 +165,7 @@ Server contract + protocol/schema + protocol/client
 - 不要在文档里承诺未实现的 REPL 指令
 - 不要在 CLI、TUI、请求协议或会话状态中重新引入 `chat / fast / xtra`
 
-外接 MCP OAuth 按 [OAuth 验收指南](mcp-oauth-acceptance.md) 验证选定运行入口及系统凭据库，
+外接 MCP OAuth 按 [OAuth 验收指南](mcp-oauth-acceptance.md) 验证浏览器回环、隐藏粘贴、按服务注销及系统凭据库，
 再在对应平台执行真实服务验收；源码运行与安装产物的结果分别记录，Windows 检查不能
 替代其他平台的浏览器与凭据库结果。
 

@@ -96,7 +96,7 @@ python -m pytest tests/test_package_architecture.py tests/architecture -q
 `-m runtime_frame`，固定 seed 的状态长序列使用 `-m runtime_stateful`。平台测试必须在对应平台
 执行，缺少平台不能视为该门禁通过。
 
-浏览器授权与真实服务验收见 [OAuth 验收指南](../docs/mcp-oauth-acceptance.md)。
+设置 `EIDOS_SERVER_BIN` 后，`tests/integration/test_native_extensions.py` 使用本地模型协议夹具和真实内核，覆盖三种模型路由、MCP 审批、Hook、OAuth 手动授权与注销。隐藏输入和终端恢复由 `tests/frontends/terminal/test_oauth_input.py` 验证。浏览器授权与真实服务验收见 [OAuth 验收指南](../docs/mcp-oauth-acceptance.md)。
 
 Sandbox 父终端隔离验收使用以下命令；`importlib` 模式避免 `tests/pty` 遮蔽 POSIX 标准库
 `pty`。测试包含恢复终端继承的对照场景，必须能访问当前平台的控制终端，不能在禁止访问

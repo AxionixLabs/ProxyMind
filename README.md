@@ -180,9 +180,9 @@ mind help mcp add
 mind mcp list
 ```
 
-模型调用外接工具需要支持命名空间的 `responses` 路由。当前内核的 `chat_completions` 和 `messages` 路由无法把这些工具提供给模型。
+`responses`、`chat_completions` 和 `messages` 均可调用直接可见的外接 MCP 工具。内核负责模型协议转换，配置和审批仍使用原始服务名与工具名。
 
-远端登录使用 `mind mcp login <name>`，凭据由 Eidos 管理。当前不支持手动回填回调或通过 CLI 登出。
+远端登录使用 `mind mcp login <name>`。在无浏览器的终端加 `--manual`，按提示隐藏粘贴回调地址。`mind mcp logout <name>` 清除内核保存的本地凭据。
 参阅 [CLI OAuth 登录](docs/cli-usage.md#oauth-浏览器登录) 和 [OAuth 验收指南](docs/mcp-oauth-acceptance.md)。
 
 需要把客户端自身提供给 Codex 等 MCP host 时使用：

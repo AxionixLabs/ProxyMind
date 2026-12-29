@@ -867,8 +867,8 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         if sys.platform == "darwin":
             assert "macos" in outputs[0]
     if external:
-        assert not any(name.startswith(("mcp__", "ext__")) for name in catalogs[0] if name)
-        assert b"chat_completions" in result.stderr + result.stdout
+        assert "mcp__sample__ping" in catalogs[0]
+        assert "无法向模型提供 MCP".encode() not in result.stderr + result.stdout
         assert not any(fact.event == "tool.started" for fact in read_facts(fixture.facts_path))
     if not collaboration:
         assert len(observed) == (2 if javascript else 1)

@@ -11,6 +11,7 @@ from http.server import (
 )
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import (
     AsyncMock,
     Mock,
@@ -96,7 +97,8 @@ def test_server_environment_is_explicit_and_missing_credentials_do_not_fall_back
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("policy", ["approve", "accept", "cancel", "hook", "http"])
-async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, policy):
+@pytest.mark.parametrize("route", ["responses", "chat_completions", "messages"])
+async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, policy, route):
     sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime.discover(repository_root, tmp_path)
     if not runtime.binary.is_file():
@@ -107,10 +109,32 @@ async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, p
         transport_config = {"url": remote.url} if remote else {
             "command": sys.executable, "args": list(fixture.arguments()), "cwd": str(repository_root),
         }
-        await _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy)
+        await _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy, route)
 
 
-async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy):
+def _compatible_events(route, call):
+    name = "mcp__sample__ping"
+    arguments = json.dumps({"value": "proof-82"})
+    if route == "chat_completions":
+        delta = {"tool_calls": [{
+            "index": 0, "id": "call1", "type": "function", "function": {"name": name, "arguments": arguments},
+        }]} if call else {"role": "assistant", "content": "done"}
+        yield {"id": "local", "choices": [{"index": 0, "delta": delta}]}
+        yield {"id": "local", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls" if call else "stop"}]}
+        return
+    yield {"type": "message_start", "message": {"id": "local", "role": "assistant"}}
+    yield {"type": "content_block_start", "index": 0, "content_block": (
+        {"type": "tool_use", "name": name, "id": "call1", "input": {}} if call else {"type": "text", "text": ""}
+    )}
+    yield {"type": "content_block_delta", "index": 0, "delta": (
+        {"type": "input_json_delta", "partial_json": arguments} if call else {"type": "text_delta", "text": "done"}
+    )}
+    yield {"type": "content_block_stop", "index": 0}
+    yield {"type": "message_delta", "delta": {"stop_reason": "tool_use" if call else "end_turn"}}
+    yield {"type": "message_stop"}
+
+
+async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy, route):
     servers = {"sample": {
         **transport_config,
         "required": True, "enabled_tools": ["ping"], "default_tools_approval_mode": "prompt" if policy in {"accept", "cancel"} else "approve",
@@ -135,6 +159,14 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
+            if route != "responses":
+                for event in _compatible_events(route, len(observed) == 1 and policy != "hook"):
+                    if route == "messages":
+                        self.wfile.write(f"event: {event['type']}\n".encode())
+                    self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                if route == "chat_completions":
+                    self.wfile.write(b"data: [DONE]\n\n")
+                return
             item = {
                 "type": "function_call", "call_id": "call1", "name": "ping",
                 "namespace": "mcp__sample", "arguments": json.dumps({"value": "proof-82"}),
@@ -157,7 +189,7 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
             cwd = str(tmp_path)
             config = runtime.configure(cwd, {"primary": {
                 "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
-                "model": "test", "route": "responses",
+                "model": "test", "route": route,
             }}, store)
             extensions = runtime.extensions(cwd)
             assert "calls.txt" not in str(config.config_overrides)
@@ -182,14 +214,21 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
             worker.join()
     assert (tmp_path / "calls.txt").read_text().splitlines() == ["accepted"]
     assert menu.snapshot.services[0].tools == ("ping",)
-    namespaces = [tool for tool in observed[0]["tools"] if tool.get("name") == "mcp__sample"]
-    assert len(namespaces) == 1, str([t.get("name") for t in observed[0]["tools"]])
-    assert [tool["name"] for tool in namespaces[0]["tools"]] == ["ping"]
+    if route == "responses":
+        namespaces = [tool for tool in observed[0]["tools"] if tool.get("name") == "mcp__sample"]
+        assert len(namespaces) == 1, str([t.get("name") for t in observed[0]["tools"]])
+        assert [tool["name"] for tool in namespaces[0]["tools"]] == ["ping"]
+    else:
+        names = [tool.get("function", tool)["name"] for tool in observed[0]["tools"]]
+        assert [name for name in names if name.startswith("mcp__")] == ["mcp__sample__ping"]
+        if policy != "hook":
+            replay = str(observed[1]["messages"])
+            assert "mcp__sample__ping" in replay and replay.count("call1") == 2
     assert len(observed) == (1 if policy == "hook" else 2)
     calls = sum(fact.event == "tool.started" for fact in read_facts(fixture.facts_path))
     assert calls == int(policy != "cancel")
     if policy in {"approve", "accept", "http"}:
-        assert "proof-82" in str(observed[1]["input"])
+        assert "proof-82" in str(observed[1].get("input") or observed[1]["messages"])
     if policy in {"approve", "hook", "http"}:
         callback.assert_not_called()
     else:
@@ -229,3 +268,93 @@ async def test_oauth_login_correlates_completion_and_keeps_headers_out_of_argume
         assert client.request.await_args.args[0] == "mcpServer/oauth/login"
         assert client.next_notification.await_count == 2
         presenter.browser_unavailable.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_manual_login_and_logout_use_native_credential_store(tmp_path, repository_root):
+    pytest.importorskip("agent_runtime")
+    binary = NativeRuntime.discover(repository_root, tmp_path).binary
+    if not binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    home = tmp_path / "kernel"
+    home.mkdir()
+    (home / "config.toml").write_text('mcp_oauth_credentials_store = "file"\n', encoding="utf-8")
+    exchanges = []
+
+    class Provider(BaseHTTPRequestHandler):
+        def reply(self, data):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(data).encode())
+
+        def do_GET(self):
+            if self.path == "/.well-known/oauth-authorization-server/mcp":
+                self.reply({
+                    "issuer": base + "/mcp", "authorization_endpoint": base + "/authorize",
+                    "token_endpoint": base + "/token", "registration_endpoint": base + "/register",
+                    "token_endpoint_auth_methods_supported": ["none"], "response_types_supported": ["code"],
+                    "code_challenge_methods_supported": ["S256"],
+                })
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if self.path == "/register":
+                self.reply({**json.loads(body), "client_id": "local-client"})
+            elif self.path == "/token":
+                exchanges.append(parse_qs(body.decode())["code"])
+                self.reply({"access_token": "local-token", "token_type": "Bearer", "expires_in": 3600})
+            else:
+                self.send_error(404)
+
+    presenter = Mock()
+
+    async def paste():
+        params = parse_qs(urlsplit(presenter.authorization_url.call_args.args[0]).query)
+        return params["redirect_uri"][0] + "?" + urlencode({"state": params["state"][0], "code": "test-only"})
+
+    presenter.read_callback = AsyncMock(side_effect=paste)
+    browser = AsyncMock()
+    login = NativeMcpLogin(NativeRuntime(binary, home), tmp_path, browser)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as provider:
+        base = f"http://127.0.0.1:{provider.server_port}"
+        target = McpOAuthTarget("docs", base + "/mcp")
+        worker = threading.Thread(target=provider.serve_forever, daemon=True)
+        worker.start()
+        try:
+            await login.login(McpOAuthLoginRequest(target, scopes=(), timeout_sec=25), presenter, manual=True)
+            assert exchanges == [["test-only"]]
+            browser.assert_not_called()
+            assert await login.logout(target)
+            assert not await login.logout(target)
+        finally:
+            provider.shutdown()
+            worker.join()
+
+
+@pytest.mark.anyio
+async def test_manual_login_stops_reader_when_browser_wins(tmp_path):
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    reader_started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def read_callback():
+        reader_started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            stopped.set()
+
+    async def next_notification():
+        await reader_started.wait()
+        return SimpleNamespace(payload=api.McpServerOauthLoginCompletedNotification(
+            name="docs", success=True, login_id="current",
+        ))
+
+    client = SimpleNamespace(next_notification=next_notification, request=AsyncMock())
+    login = NativeMcpLogin(NativeRuntime(Path(sys.executable), tmp_path), tmp_path, AsyncMock())
+    await asyncio.wait_for(login._manual(client, "docs", "current", SimpleNamespace(read_callback=read_callback)), 3)
+    assert stopped.is_set()
+    client.request.assert_not_called()

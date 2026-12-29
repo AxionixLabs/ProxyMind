@@ -499,14 +499,6 @@ async def _run_application(
         )
 
         config = config_resolution.config
-        route = config.get("model", {}).get("primary", {}).get("route")
-        extension_warnings = ()
-        if route in ("chat_completions", "messages") and any(
-            server.get("enabled", True) for server in config.get("mcp_servers", {}).values()
-        ):
-            extension_warnings = (
-                f"当前内核在 {route} 路由下无法向模型提供 MCP 命名空间工具。请使用支持命名空间的 responses 路由。",
-            )
         agent_settings = AgentSettings.from_config(config)
         feature_settings = FeatureSettings.from_config(config_resolution.config)
 
@@ -553,7 +545,6 @@ async def _run_application(
             application_host_factory=application_host_factory,
             startup_warnings=(
                 *config_resolution.startup_warnings,
-                *extension_warnings,
                 *(
                     config_resolution.project_trust_warnings
                     if isinstance(command, ExecCommand)

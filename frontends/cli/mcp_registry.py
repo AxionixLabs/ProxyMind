@@ -37,6 +37,7 @@ from frontends.terminal.mcp_authorization import (
     authorization_fields,
     authorization_recovery,
 )
+from frontends.terminal.oauth_input import HiddenOAuthCallbackInput
 
 SENSITIVE_PATH_COMPONENT = re.compile(r"^[A-Za-z0-9_-]{24,}$")
 
@@ -47,6 +48,10 @@ class _OAuthPresenter:
     def __init__(self, stream: typing.TextIO) -> None:
         """绑定短期命令的输出流。"""
         self._stream = stream
+
+    async def read_callback(self) -> str:
+        """在可取消的隐藏输入中读取一次回调地址。"""
+        return await HiddenOAuthCallbackInput(sys.stdin, self._stream).read_callback(max_bytes=64 * 1024)
 
     def authorization_url(self, url: str) -> None:
         """在打开浏览器之前输出可手动使用的授权地址。"""
@@ -293,12 +298,12 @@ async def run_mcp_registry_command(
             service = oauth_factory(config_path.parent)
             if isinstance(command, McpLoginCommand):
                 request = settings.login_request(command.name, scopes=command.scopes, timeout_sec=command.timeout_sec)
-                if command.manual:
-                    raise AppError("内核仅支持浏览器回调，未启动手动登录")
-                await service.login(request, _OAuthPresenter(stream))
+                await service.login(request, _OAuthPresenter(stream), manual=command.manual)
                 stream.write(f"Successfully logged in to MCP server '{command.name}'.\n")
             else:
-                raise AppError("当前内核未提供 MCP 注销接口，请在服务端撤销授权。未修改凭据。")
+                removed = await service.logout(settings.target(command.name))
+                message = "Removed local OAuth credentials" if removed else "No local OAuth credentials found"
+                stream.write(f"{message} for MCP server '{command.name}'.\n")
             return 0
 
         if isinstance(command, McpAddCommand):

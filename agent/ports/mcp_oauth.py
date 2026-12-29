@@ -7,6 +7,10 @@ import typing
 class McpOAuthPresenter(typing.Protocol):
     """由 CLI 实现短期授权提示；URL 只输出给用户，不写入模型或观测事件。"""
 
+    async def read_callback(self) -> str:
+        """从交互终端隐藏读取一次完整回调地址。"""
+        ...
+
     def authorization_url(self, url: str) -> None:
         """在启动浏览器之前显示并刷新完整授权地址。"""
         ...

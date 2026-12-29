@@ -505,9 +505,9 @@ model intent
 - `hooks/` 只发现和解析声明。`sidecars/`、`update/` 管理各自的外部资源。
 
 外接服务支持 stdio 和 Streamable HTTP。显式认证变量只按已启用的声明传给内核。
-`NativeMcpLogin` 为指定服务调用 `mcpServer/oauth/login`，浏览器由宿主打开，只有服务名与登录标识均匹配的完成通知才可终结请求。凭据保管、刷新和连接认证归 Eidos。CLI 查询配置时不推测登录结果。
+`NativeMcpLogin` 为指定服务调用 `mcpServer/oauth/login`。宿主打开浏览器，或隐藏读取跳转地址并在原连接提交 `mcpServer/oauth/callback`。只有服务名与登录标识均匹配的完成通知才可终结请求。回环先完成、超时和取消都会释放终端。`mcpServer/oauth/logout` 只清除对应服务的本地凭据。回调验证、凭据保管、刷新和连接认证归 Eidos。CLI 查询配置时不推测登录结果。
 
-当前非 Responses 路由只接收普通函数，模型不能直接使用命名空间 MCP 工具。客户端启动时提示限制，禁止通过管理 RPC 代替模型调用。对外的 `agent_execute` 和本地产品工具会话继续由宿主提供。
+Responses 使用原始命名空间。Chat Completions 和 Messages 由内核把当前授权的直接可见 MCP 函数映射到模型接口，返回时还原服务和工具身份。回放历史调用不会扩大授权。客户端不解析模型侧别名，也不通过管理 RPC 代替模型调用。对外的 `agent_execute` 和本地产品工具会话继续由宿主提供。
 
 本地进程输出以字节进入 `infrastructure.platform` 的统一解码生命周期；stdout 与 stderr
 分别持有增量状态，系统读取块不构成字符边界。只有完整字符或 EOF 收束后的文本才能进入
