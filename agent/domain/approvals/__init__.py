@@ -42,14 +42,6 @@ from .rules import (
     validate_decision_kind,
     validate_decision,
 )
-from .reviews import (
-    ApprovalReviewConflict,
-    ApprovalReviewIdentity,
-    ApprovalReviewRecord,
-    ApprovalReviewRiskLevel,
-    ApprovalReviewStatus,
-    ApprovalReviewUserAuthorization,
-)
 
 __all__ = (
     "ActionFingerprint",
@@ -67,12 +59,6 @@ __all__ = (
     "ApprovalIdentity",
     "ApprovalOutcome",
     "ApprovalResolutionReason",
-    "ApprovalReviewConflict",
-    "ApprovalReviewIdentity",
-    "ApprovalReviewRecord",
-    "ApprovalReviewRiskLevel",
-    "ApprovalReviewStatus",
-    "ApprovalReviewUserAuthorization",
     "CommandApprovalAction",
     "DesktopApprovalAction",
     "ExecutionIdentity",

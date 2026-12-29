@@ -1,26 +1,20 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
-from dataclasses import dataclass
 
 import pytest
 
 from agent.application.approvals.core import (
     ApprovalCore,
-    ApprovalPolicyEvaluator,
     PresentationArbiter,
-    ReviewerBinding,
-    ReviewerChain,
     RunApprovalRegistry,
 )
 from agent.domain.approvals import (
     ActionFingerprint,
-    ApprovalActionKind,
     ApprovalDecision,
     ApprovalDecisionKind,
     ApprovalDecisionSource,
     ApprovalFact,
-    ApprovalFactState,
     ApprovalIdentity,
     CommandApprovalAction,
     ExecutionIdentity,
@@ -31,7 +25,6 @@ from agent.domain.approvals import (
     McpToolDescriptor,
     ApprovalResolutionReason,
 )
-from agent.ports.persistence import EffectJournalDecision
 from agent.stores.approvals.facts import (
     InMemoryApprovalFactStore,
     SQLiteApprovalFactStore,
@@ -69,80 +62,6 @@ class _Presentation:
             kind=self.decision,
             action_fingerprint=action.fingerprint,
         )
-
-
-class _Reviewer:
-    def __init__(self, decision: ApprovalDecision | None) -> None:
-        self.decision = decision
-
-    async def review(self, action: CommandApprovalAction) -> ApprovalDecision | None:
-        if self.decision is None:
-            return None
-        return ApprovalDecision(
-            kind=self.decision.kind,
-            action_fingerprint=action.fingerprint,
-            amendment=self.decision.amendment,
-        )
-
-
-@pytest.mark.anyio
-async def test_core_policy_decision_is_persisted_without_presentation() -> None:
-    action = _action()
-    presentation = _Presentation(ApprovalDecisionKind.DECLINE)
-    core = ApprovalCore(
-        InMemoryApprovalFactStore(),
-        InMemorySessionGrantStore(),
-        policy=ApprovalPolicyEvaluator({
-            ApprovalActionKind.COMMAND: ApprovalDecisionKind.ALLOW_ONCE,
-        }),
-        presentation=PresentationArbiter(presentation),
-        clock=lambda: 10.0,
-    )
-
-    fact = await core.request(action)
-
-    assert fact.state is ApprovalFactState.RESOLVED
-    assert fact.outcome is not None
-    assert fact.outcome.decision.kind is ApprovalDecisionKind.ALLOW_ONCE
-    assert fact.outcome.source is ApprovalDecisionSource.POLICY
-    assert presentation.calls == 0
-
-
-@pytest.mark.anyio
-async def test_reviewer_chain_fails_closed_and_skips_inapplicable_reviewers() -> None:
-    action = _action()
-    unavailable = ReviewerChain((
-        ReviewerBinding(
-            source=ApprovalDecisionSource.HOOK,
-            reviewer=_Reviewer(None),
-        ),
-        ReviewerBinding(
-            source=ApprovalDecisionSource.AUTO_REVIEW,
-            reviewer=_Reviewer(
-                ApprovalDecision(
-                    kind=ApprovalDecisionKind.ALLOW_ONCE,
-                    action_fingerprint=action.fingerprint,
-                )
-            ),
-        ),
-    ))
-    result = await unavailable.review(action)
-    assert result is not None
-    assert result.source is ApprovalDecisionSource.AUTO_REVIEW
-
-    class FailingReviewer:
-        async def review(self, action: CommandApprovalAction) -> ApprovalDecision:
-            raise RuntimeError("reviewer unavailable")
-
-    failed = await ReviewerChain((
-        ReviewerBinding(
-            source=ApprovalDecisionSource.HOOK,
-            reviewer=FailingReviewer(),
-        ),
-    )).review(action)
-    assert failed is not None
-    assert failed.decision.kind is ApprovalDecisionKind.UNAVAILABLE
-    assert failed.reason is ApprovalResolutionReason.UNAVAILABLE
 
 
 @pytest.mark.anyio
@@ -360,57 +279,6 @@ async def test_mcp_session_grant_ignores_arguments_but_keeps_scope_isolated() ->
     assert other_connector.outcome is not None
     assert other_session.outcome is not None
     assert presentation.calls == 4
-
-
-@dataclass
-class _Journal:
-    decision: EffectJournalDecision
-    committed: list[dict[str, object]]
-    unknown: list[str]
-
-    async def begin(self, effect):
-        return self.decision
-
-    async def commit(self, effect, result_payload):
-        self.committed.append(result_payload)
-
-    async def mark_unknown(self, effect, error, *, result_payload=None):
-        self.unknown.append(type(error).__name__)
-
-
-@pytest.mark.anyio
-async def test_effect_is_committed_only_after_approval_and_execution() -> None:
-    action = _action("effect")
-    core = ApprovalCore(
-        InMemoryApprovalFactStore(),
-        InMemorySessionGrantStore(),
-        policy=ApprovalPolicyEvaluator({
-            ApprovalActionKind.COMMAND: ApprovalDecisionKind.ALLOW_ONCE,
-        }),
-    )
-    journal = _Journal(EffectJournalDecision("execute"), [], [])
-    calls: list[str] = []
-
-    result = await core.execute_effect(
-        action,
-        effect=type("Effect", (), {
-            "effect_id": "effect-1",
-            "fingerprint": "a" * 64,
-            "replay": "safe",
-        })(),
-        execute=lambda: _effect_payload(calls),
-        journal=journal,
-    )
-
-    assert result.result_payload == {"ok": True}
-    assert calls == ["execute"]
-    assert journal.committed == [{"ok": True}]
-    assert journal.unknown == []
-
-
-async def _effect_payload(calls: list[str]) -> dict[str, object]:
-    calls.append("execute")
-    return {"ok": True}
 
 
 @pytest.mark.anyio

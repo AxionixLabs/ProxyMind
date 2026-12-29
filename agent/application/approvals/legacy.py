@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import asyncio
 import hashlib
 import json
 import typing
@@ -21,10 +20,7 @@ from agent.application.approvals.factory import build_approval_request
 from agent.application.approvals.core import (
     ApprovalCore,
     PresentationArbiter,
-    ReviewerBinding,
-    ReviewerChain,
 )
-from agent.application.approvals.reviews import ApprovalReviewInbox
 from agent.domain.approvals import (
     ActionFingerprint,
     AmendmentOperation,
@@ -37,7 +33,6 @@ from agent.domain.approvals import (
     ApprovalFact,
     ApprovalIdentity,
     ApprovalResolutionReason,
-    ApprovalReviewRecord,
     CommandApprovalAction,
     DesktopApprovalAction,
     ExecutionIdentity,
@@ -107,7 +102,7 @@ class _LegacyPresentation(ApprovalPresentationPort):
 
 
 class DomainApprovalCoordinator:
-    """将旧审批端口接入通用事实、grant 和 reviewer 核心。"""
+    """将前端审批端口接入审批事实及宿主会话授权。"""
 
     def __init__(
         self,
@@ -118,28 +113,17 @@ class DomainApprovalCoordinator:
     ) -> None:
         """绑定旧展示队列和新核心状态存储。"""
         self._legacy = legacy
-        self._reviews = ApprovalReviewInbox()
         self._presentation = _LegacyPresentation(legacy)
         self._core = ApprovalCore(
             fact_store,
             grant_store,
-            reviewer_chain=ReviewerChain((ReviewerBinding(
-                source=ApprovalDecisionSource.AUTO_REVIEW,
-                reviewer=self._reviews,
-            ),)),
             presentation=PresentationArbiter(self._presentation),
         )
-        self._restored_tasks: set[asyncio.Task[ApprovalFact]] = set()
 
     @property
     def snapshot(self):
         """返回旧展示队列快照，供现有前端观察。"""
         return self._legacy.snapshot
-
-    async def request(self, approval: Mapping[str, typing.Any]) -> str:
-        """提交旧载荷并返回旧协议决定。"""
-        outcome = await self.request_outcome(approval)
-        return outcome.decision
 
     async def request_outcome(
         self,
@@ -153,15 +137,6 @@ class DomainApprovalCoordinator:
         )
         action = domain_action_from_request(request)
         payload = request.payload.as_dict()
-        return await self.request_action_outcome(action, payload)
-
-    async def request_action_outcome(
-        self,
-        action: ApprovalAction,
-        presentation: Mapping[str, typing.Any],
-    ) -> LegacyOutcome:
-        """把类型化动作直接交给审批核心并沿用当前展示队列。"""
-        payload = dict(presentation)
         self._presentation.register(action, payload)
         try:
             fact = await self._core.request(action, kernel_approval=payload.get("kernel_approval") is True)
@@ -182,59 +157,9 @@ class DomainApprovalCoordinator:
         """把外部旧决定转发给展示队列，交由核心记录事实。"""
         return await self._legacy.resolve(request, decision, source=source)
 
-    async def record_review(self, update: ApprovalReviewRecord) -> None:
-        """登记协议适配器提交的自动评审事实。"""
-        await self._reviews.record(update)
-
-    async def completed_approval_review(
-        self,
-        identity: ApprovalIdentity,
-    ) -> ApprovalReviewRecord | None:
-        """读取审批核心已经匹配到当前动作的评审终态。"""
-        return await self._reviews.completed_for(identity)
-
-    async def clear_approval_reviews(
-        self,
-        session_id: str,
-        run_id: str,
-    ) -> None:
-        """清理指定 Run 的自动评审镜像。"""
-        await self._reviews.clear_run(session_id, run_id)
-
-    async def restore_pending(
-        self,
-        approval: Mapping[str, typing.Any] | ApprovalRequest,
-    ) -> bool:
-        """恢复旧审批并启动无调用方的核心等待任务。"""
-        request = (
-            approval
-            if isinstance(approval, ApprovalRequest)
-            else build_approval_request(approval)
-        )
-        action = domain_action_from_request(request)
-        self._presentation.register(action, request.payload.as_dict())
-        restored = await self._legacy.restore_pending(request)
-        if not restored:
-            self._presentation.unregister(action.identity)
-            return False
-        task = asyncio.create_task(
-            self._core.request(action),
-            name=f"restored approval {action.identity.approval_id}",
-        )
-        self._restored_tasks.add(task)
-
-        def _finish(completed: asyncio.Task[ApprovalFact]) -> None:
-            self._restored_tasks.discard(completed)
-            if not completed.cancelled():
-                completed.exception()
-
-        task.add_done_callback(_finish)
-        return True
-
     async def close(self) -> None:
         """按先核心后展示顺序关闭审批资源。"""
         await self._core.close()
-        await self._reviews.close()
         await self._legacy.close()
         self._presentation.clear()
 
