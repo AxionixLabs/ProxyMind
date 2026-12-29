@@ -1528,7 +1528,7 @@ def test_non_command_tools_do_not_render_command_status_summary() -> None:
         ok=True,
     )
     javascript = build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": "1 + 1"},
         ok=True,
         data={"output": "2"},
@@ -1610,19 +1610,19 @@ def test_shell_title_filters_controls_before_shortening() -> None:
     assert "payload" not in rendered_text
 
 
-def test_js_repl_renders_source_then_result_as_two_card_states() -> None:
+def test_cua_repl_js_renders_source_then_result_as_two_card_states() -> None:
     source = (
         "await host.tool(\"shell_command\", {\n"
         "  command: 'Start-Process \"https://example.com\"'\n"
         "});"
     )
     start = build_tool_start_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": source, "timeout_ms": 30000},
         call_id="call-js",
     )
     result = build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": source, "timeout_ms": 30000},
         ok=True,
         data={"output": ""},
@@ -1637,25 +1637,33 @@ def test_js_repl_renders_source_then_result_as_two_card_states() -> None:
     rendered_start = "".join(span.text for span in start_block.spans)
     assert "Start-Process" in rendered_start
     assert "Running" not in rendered_start
-    assert transcript.plain_text == f"• JavaScript\n{source}"
-    assert result_block.plain_text.startswith("• JavaScript\n")
+    assert transcript.plain_text == f"• cua_repl.js\n{source}"
+    assert result_block.plain_text.startswith("• cua_repl.js\n")
     assert "Ran" not in result_block.plain_text
     assert "Start-Process" not in result_block.plain_text
     assert "JavaScript cell completed." in result_block.plain_text
-    assert completed.plain_text.count("• JavaScript") == 1
+    assert completed.plain_text.count("• cua_repl.js") == 1
     assert "\n  └ JavaScript cell completed." in completed.plain_text
     assert completed_transcript.plain_text == (
-        "• JavaScript\nJavaScript cell completed."
+        "• cua_repl.js\nJavaScript cell completed."
     )
     assert "await host.tool" not in completed_transcript.plain_text
     assert "Start-Process" not in completed_transcript.plain_text
     assert "JavaScript cell completed." in completed_transcript.plain_text
 
 
-def test_js_repl_result_renders_explicit_json_output() -> None:
+def test_cua_repl_reset_presents_the_namespaced_label() -> None:
+    start = build_tool_start_view("cua_repl_js_reset", {}, call_id="reset")
+    result = build_native_tool_result_view("cua_repl_js_reset", {}, ok=True, data={"reset": True})
+    assert start.name == result.name == "cua_repl_js_reset"
+    assert render_tool_start_view(start).plain_text.startswith("• cua_repl.js_reset")
+    assert render_native_tool_result_view(result)[0].plain_text.startswith("• cua_repl.js_reset")
+
+
+def test_cua_repl_js_result_renders_explicit_json_output() -> None:
     source = "await host.tool('probe', {});"
     result = build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": source},
         ok=True,
         data={"output": '{\n  "output": "nested-ok"\n}'},
@@ -1665,20 +1673,20 @@ def test_js_repl_result_renders_explicit_json_output() -> None:
     transcript = render_javascript_result_transcript_view(result)
     raw_text = render_javascript_result_raw_text(result)
 
-    assert block.plain_text.startswith("• JavaScript\n")
+    assert block.plain_text.startswith("• cua_repl.js\n")
     assert source not in block.plain_text
     assert '"output": "nested-ok"' in block.plain_text
     assert "JavaScript cell completed." not in block.plain_text
-    assert transcript.plain_text.count("• JavaScript") == 1
+    assert transcript.plain_text.count("• cua_repl.js") == 1
     assert source not in transcript.plain_text
     assert '"output": "nested-ok"' in transcript.plain_text
     assert raw_text == '{\n  "output": "nested-ok"\n}'
 
 
 @pytest.mark.parametrize("terminal_width", (20, 32, 48))
-def test_js_repl_result_preview_uses_terminal_width(terminal_width: int) -> None:
+def test_cua_repl_js_result_preview_uses_terminal_width(terminal_width: int) -> None:
     view = build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": "console.log('ready');"},
         ok=True,
         data={"output": "result-" + ("x" * 120)},
@@ -1691,7 +1699,7 @@ def test_js_repl_result_preview_uses_terminal_width(terminal_width: int) -> None
     )[0]
     rendered = "".join(span.text for span in block.spans)
 
-    assert rendered.startswith("• JavaScript\n  └ ")
+    assert rendered.startswith("• cua_repl.js\n  └ ")
     assert "result-" in rendered
     assert all(
         get_cwidth(line) <= terminal_width
@@ -1700,18 +1708,18 @@ def test_js_repl_result_preview_uses_terminal_width(terminal_width: int) -> None
     assert "x" * 120 not in rendered
 
 
-def test_js_repl_completed_transcript_keeps_omitted_source_and_output() -> None:
+def test_cua_repl_js_completed_transcript_keeps_omitted_source_and_output() -> None:
     source = "\n".join(f"console.log({index});" for index in range(24))
     output = "\n".join(f"result-{index}" for index in range(12))
     result = build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": source},
         ok=True,
         data={"output": output},
     )
 
     start = render_tool_start_view(build_tool_start_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": source},
     ))
     display = render_javascript_result_view(result)
@@ -1726,21 +1734,21 @@ def test_js_repl_completed_transcript_keeps_omitted_source_and_output() -> None:
     assert "\n└ " not in transcript.plain_text
 
 
-def test_js_repl_display_preserves_source_indent_after_tree_prefix() -> None:
+def test_cua_repl_js_display_preserves_source_indent_after_tree_prefix() -> None:
     source = (
         'await host.tool("shell_command", {\n'
         '      command: \'Start-Process "https://example.com"\'\n'
         '    });'
     )
     result = build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": source},
         ok=True,
         data={"output": ""},
     )
 
     start = render_tool_start_view(build_tool_start_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": source},
     ))
     display = "".join(span.text for span in start.spans)
@@ -1750,7 +1758,7 @@ def test_js_repl_display_preserves_source_indent_after_tree_prefix() -> None:
     assert "\n    });" in display
     assert "\n        command:" not in display
     assert "\n        command:" not in transcript
-    assert transcript == "• JavaScript\nJavaScript cell completed."
+    assert transcript == "• cua_repl.js\nJavaScript cell completed."
 
 
 def test_shell_tool_title_preserves_spacing_and_uses_spectral_theme() -> None:
@@ -1889,7 +1897,7 @@ def test_adaptive_result_reuses_json_styles_and_preserves_output(surface) -> Non
         view = build_generic_tool_result_view("remote_tool", output, ok=True)
     else:
         view = build_native_tool_result_view(
-            "js_repl", {"code": "console.log(value)"}, ok=True,
+            "cua_repl_js", {"code": "console.log(value)"}, ok=True,
             data={"output": output},
         )
     block = render_presentation_view(view, terminal_width=100)[0]
@@ -1951,7 +1959,7 @@ def test_adaptive_failed_result_retains_last_error_instead_of_only_first_rows() 
 @pytest.mark.parametrize("width", (1, 3, 8, 20, 80))
 def test_adaptive_javascript_preview_keeps_display_width_and_text_consistent(width) -> None:
     view = build_native_tool_result_view(
-        "js_repl", {"code": "console.log(value)"}, ok=True,
+        "cua_repl_js", {"code": "console.log(value)"}, ok=True,
         data={"output": '{"name": "界界界", "n": 1}'},
     )
     block = render_presentation_view(view, terminal_width=width)[0]
@@ -1968,7 +1976,7 @@ def test_large_json_composition_uses_member_budget_not_original_line_count(surfa
     if surface == "generic":
         view = build_generic_tool_result_view("remote_tool", output, ok=True)
     else:
-        view = build_native_tool_result_view("js_repl", {"code": "read()"}, ok=True, data={"output": output})
+        view = build_native_tool_result_view("cua_repl_js", {"code": "read()"}, ok=True, data={"output": output})
     text = _rendered_text(render_presentation_view(view, terminal_width=100)[0])
     assert "JSON object · 7 fields" in text
     assert '"first": "two  spaces"' in text
@@ -2025,7 +2033,7 @@ def test_composed_summary_keeps_field_count_at_narrow_width(width, surface) -> N
         view = build_generic_tool_result_view("remote_tool", output, ok=True)
     else:
         view = build_native_tool_result_view(
-            "js_repl", {"code": "read()"}, ok=True, data={"output": output},
+            "cua_repl_js", {"code": "read()"}, ok=True, data={"output": output},
         )
     block = render_presentation_view(view, terminal_width=width)[0]
     display = _rendered_text(block)
@@ -2074,7 +2082,7 @@ def test_monochrome_shell_glyph_uses_receipt_authority(data, ok, glyph):
 
 def test_monochrome_javascript_success_uses_distinct_glyph():
     capabilities = _terminal_capabilities(TerminalColorLevel.NONE, background=(255, 255, 255))
-    view = build_native_tool_result_view("js_repl", {"code": "read()"}, ok=True, data={"output": "ready"})
+    view = build_native_tool_result_view("cua_repl_js", {"code": "read()"}, ok=True, data={"output": "ready"})
     block = render_presentation_view(view, terminal_width=80, terminal_capabilities=capabilities)[0]
     assert _rendered_text(block).startswith("✓")
 

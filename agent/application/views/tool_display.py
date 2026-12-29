@@ -4,6 +4,11 @@
 import enum
 from dataclasses import dataclass
 
+from agent.domain.tool_policy import (
+    CUA_REPL_JS_RESET_TOOL,
+    CUA_REPL_JS_TOOL,
+)
+
 
 class ToolDisplayKind(enum.Enum):
     """描述工具结果在共享展示层中的内容类型。"""
@@ -24,6 +29,7 @@ class ToolDisplaySpec:
     kind: ToolDisplayKind
     two_stage: bool = False
     source_field: str | None = None
+    display_name: str | None = None
 
 
 _GENERIC_SPEC = ToolDisplaySpec(
@@ -43,12 +49,16 @@ _TOOL_DISPLAY_SPECS = {
         ToolDisplayKind.PATCH,
         two_stage=True,
     ),
-    "js_repl": ToolDisplaySpec(
+    CUA_REPL_JS_TOOL: ToolDisplaySpec(
         ToolDisplayKind.JAVASCRIPT,
         two_stage=True,
         source_field="code",
+        display_name="cua_repl.js",
     ),
-    "js_repl_reset": ToolDisplaySpec(ToolDisplayKind.JAVASCRIPT_RESET),
+    CUA_REPL_JS_RESET_TOOL: ToolDisplaySpec(
+        ToolDisplayKind.JAVASCRIPT_RESET,
+        display_name="cua_repl.js_reset",
+    ),
     "view_image": ToolDisplaySpec(ToolDisplayKind.GENERIC),
 }
 

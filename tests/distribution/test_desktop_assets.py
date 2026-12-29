@@ -3,10 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from infrastructure.sidecars.assets import (
-    desktop_runtime_files,
-    runtime_asset_files,
-)
+from infrastructure.sidecars.assets import desktop_runtime_files
 
 
 @pytest.fixture
@@ -20,9 +17,6 @@ def assets(tmp_path: Path) -> Path:
     (publish / "desktop-sidecar.runtimeconfig.json").write_text(json.dumps({"runtimeOptions": {"includedFrameworks": [
         {"name": "Microsoft.NETCore.App"}, {"name": "Microsoft.WindowsDesktop.App"},
     ]}}), encoding="utf-8")
-    (root / "js_repl" / "vendor").mkdir(parents=True)
-    (root / "js_repl" / "kernel.js").write_text("fixture", encoding="utf-8")
-    (root / "js_repl" / "vendor" / "meriyah.umd.min.js").write_text("fixture", encoding="utf-8")
     return root
 
 
@@ -31,9 +25,8 @@ def test_release_inventory_excludes_sources_caches_and_symbols(assets: Path) -> 
     (assets / "cua_windows" / "publish" / "desktop-sidecar.pdb").write_bytes(b"symbols")
     (assets / "cua_windows" / "obj").mkdir()
     (assets / "cua_windows" / "obj" / "cache.dll").write_bytes(b"cache")
-    files = runtime_asset_files(assets)
-    assert len(files) == 2
-    assert len(desktop_runtime_files(assets / "cua_windows/publish")) == 9
+    files = desktop_runtime_files(assets / "cua_windows/publish")
+    assert len(files) == 9
     assert not any(path.suffix in {".pdb", ".cs"} or "obj" in path.parts for path in files)
 
 
@@ -48,9 +41,8 @@ def test_release_fails_when_runtime_is_missing_or_framework_dependent(assets: Pa
         desktop_runtime_files(publish)
 
 
-def test_main_distribution_does_not_require_native_build(tmp_path: Path) -> None:
-    javascript = tmp_path / "js_repl"
-    (javascript / "vendor").mkdir(parents=True)
-    (javascript / "kernel.js").write_text("fixture")
-    (javascript / "vendor/meriyah.umd.min.js").write_text("fixture")
-    assert len(runtime_asset_files(tmp_path)) == 2
+def test_main_distribution_does_not_bundle_private_runtime_sources(repository_root: Path) -> None:
+    for name in ("setup.py", "build.py", "MANIFEST.in"):
+        source = (repository_root / name).read_text(encoding="utf-8")
+        assert "sidecars/js_repl" not in source
+        assert "runtime_asset_files" not in source

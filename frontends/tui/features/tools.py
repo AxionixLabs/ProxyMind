@@ -7,6 +7,7 @@ from collections import defaultdict
 
 from prompt_toolkit.utils import get_cwidth
 
+from agent.application.views.tool_display import tool_display_spec
 from agent.ports import McpSessionPort
 from agent.domain.mcp_authorization import McpAuthorizationStatus
 from agent.ports.mcp_runtime import (
@@ -114,6 +115,7 @@ def summarize_tool_groups(
             key = ("external", label, transport)
 
         elif bool(meta.get("client_builtin")):
+            name = tool_display_spec(name).display_name or name
             key = ("builtin", BUILTIN_TOOL_LABEL, "in-process")
             auth_by_group[key] = "N/A"
 

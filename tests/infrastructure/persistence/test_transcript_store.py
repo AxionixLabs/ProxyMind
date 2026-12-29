@@ -345,7 +345,7 @@ def test_replay_keeps_javascript_start_and_result_separate() -> None:
             "tool.started",
             {
                 "call_id": "call_js",
-                "name": "js_repl",
+                "name": "cua_repl_js",
                 "arguments": {"code": "console.log('ready');"},
             },
         ),

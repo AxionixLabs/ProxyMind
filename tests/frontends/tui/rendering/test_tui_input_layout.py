@@ -1941,7 +1941,7 @@ async def test_multiline_clear_restores_natural_layout_after_oversized_stream(
                 await _wait_for_scrollback_advance(runtime)
                 runtime.screen.set_activity_renderable(_block("Thinking"))
                 await presentation.emit(build_native_tool_result_view(
-                    "js_repl",
+                    "cua_repl_js",
                     {"code": "const value = 1;"},
                     ok=True,
                     data={

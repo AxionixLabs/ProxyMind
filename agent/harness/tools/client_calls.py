@@ -28,6 +28,7 @@ from agent.application.turns.context import (
     TurnContext
 )
 from agent.application.views.contracts import PresentationSink
+from agent.domain.tool_policy import CUA_REPL_JS_TOOL
 from agent.ports import (
     EffectJournal,
     LocalEffectReconciliationRequired,
@@ -254,7 +255,7 @@ class ClientToolCallRunner:
 
         nested_output: NestedToolOutput | None = None
 
-        if name == "js_repl":
+        if name == CUA_REPL_JS_TOOL:
 
             async def dispatch_nested_tool(
                 tool_name: str,

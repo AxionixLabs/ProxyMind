@@ -255,7 +255,7 @@ async def test_computer_other_tool_boundary_and_resize_preserve_details():
         await _start(session, "one")
         assert _text(runtime).startswith("• ")
         await _complete(session, "one")
-        await session.presentation.emit(ToolStartView("js_repl", {"code": "console.log('next')"}, "other"))
+        await session.presentation.emit(ToolStartView("cua_repl_js", {"code": "console.log('next')"}, "other"))
         await _start(session, "two", "click")
         await _complete(session, "two", "click")
         await session.close()

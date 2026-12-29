@@ -21,7 +21,7 @@ from agent.application.mcp.elicitation import (
 )
 from agent.application.tools.catalog import meta_for_tool
 from agent.application.tools.javascript import (
-    JS_REPL_TOOL_NAMES,
+    CUA_REPL_JS_TOOL_NAMES,
     NESTED_PROCESS_TOOLS,
 )
 from agent.application.tools.media import VIEW_IMAGE_TOOL
@@ -35,6 +35,7 @@ from agent.domain.mcp_elicitation import (
     ElicitationRequest,
     McpInvocation,
 )
+from agent.domain.tool_policy import CUA_REPL_JS_TOOL
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.protocol.json_value import ThawedJsonValue
@@ -43,7 +44,7 @@ if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
-_HOST_ENTRY_TOOLS = JS_REPL_TOOL_NAMES | {"computer"}
+_HOST_ENTRY_TOOLS = CUA_REPL_JS_TOOL_NAMES | {"computer"}
 _NESTED_ONLY_TOOLS = NESTED_PROCESS_TOOLS | {VIEW_IMAGE_TOOL}
 
 
@@ -90,7 +91,7 @@ def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
 def host_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Payload]:
     """保留扩展的审批元数据，脚本启用时额外开放受限嵌套工具。"""
     allowed: list[Payload] = []
-    nested = "js_repl" in exported
+    nested = CUA_REPL_JS_TOOL in exported
     for tool in tools:
         name, meta = tool.get("name"), tool.get("meta")
         if not isinstance(name, str) or (name in _HOST_ENTRY_TOOLS and not _local_tool(meta)):

@@ -55,11 +55,10 @@ def render_tool_start_trace(
     measure_width: typing.Callable[[str], int] | None = None
 ) -> str:
     """生成工具开始执行时的轨迹标题。"""
-    kind = tool_display_spec(name).kind
-    if kind is ToolDisplayKind.JAVASCRIPT:
-        return "• JavaScript"
-    if kind is ToolDisplayKind.JAVASCRIPT_RESET:
-        return "• Resetting JavaScript"
+    spec = tool_display_spec(name)
+    if spec.display_name:
+        return f"• {spec.display_name}"
+    kind = spec.kind
     if kind is ToolDisplayKind.SHELL:
         command_value = arguments.get("command")
         command = _shell_command_title(
@@ -241,7 +240,10 @@ def render_tool_trace(
 
     args = arguments if isinstance(arguments, dict) else {}
     payload = _result_payload(data)
-    kind = tool_display_spec(name).kind
+    spec = tool_display_spec(name)
+    if spec.display_name:
+        return f"• {spec.display_name}"
+    kind = spec.kind
 
     if kind in {ToolDisplayKind.SHELL, ToolDisplayKind.STDIN}:
         if kind is ToolDisplayKind.STDIN:
@@ -277,12 +279,6 @@ def render_tool_trace(
             measure_width=measure_width,
         )
         return f"{display_prefix}{command}".rstrip()
-
-    if kind is ToolDisplayKind.JAVASCRIPT:
-        return "• JavaScript"
-
-    if kind is ToolDisplayKind.JAVASCRIPT_RESET:
-        return "• Reset JavaScript"
 
     summary = _short_text(args, 100)
     detail = f" {summary}" if summary else ""

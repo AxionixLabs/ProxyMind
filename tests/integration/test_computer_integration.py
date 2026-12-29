@@ -172,7 +172,7 @@ async def test_approval_wait_does_not_consume_js_budget_and_cancel_retires_card(
             return "accept"
 
         harness.interaction.present_approval.side_effect = decide
-        call = ToolInvocation(turn=harness.turn, name="js_repl", call_id="call_wait_approval",
+        call = ToolInvocation(turn=harness.turn, name="cua_repl_js", call_id="call_wait_approval",
             arguments={"code": "await host.tool('computer', {action:'list_windows'});", "timeout_ms": 400})
         pending = asyncio.create_task(harness.runner.execute(call))
         await asyncio.wait_for(entered.wait(), 5)

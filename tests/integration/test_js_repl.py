@@ -2,7 +2,8 @@
 
 """验证 JavaScript REPL sidecar 的端到端协议与生命周期。
 
-这些场景共享真实子进程协议，维持整体可统一启动、超时和清理基线。
+真实子进程测试需要通过 ZYRA_BIN 指定可信 Zyra，并预装支持 Node REPL 的 Sky。
+运行条件见 docs/maintainer-guide.md 的执行边界。
 """
 
 import asyncio
@@ -10,8 +11,6 @@ import base64
 import json
 import os
 import re
-import shutil
-import subprocess
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,11 +26,11 @@ from agent.application.tools.processes import process_tools
 from agent.application.tools.javascript import (
     _authorize_nested_tool,
     _javascript_failure_result,
-    _js_repl_arguments,
+    _cua_repl_js_arguments,
     _nested_canonical_arguments,
     javascript_tools,
 )
-from agent.application.tools.coding_schemas import JS_REPL_INPUT_SCHEMA
+from agent.application.tools.coding_schemas import CUA_REPL_JS_INPUT_SCHEMA
 from agent.application.tools.context import (
     NESTED_TOOL_DISPATCH_META_KEY,
     ToolHandlerContext,
@@ -84,14 +83,14 @@ from tests.fixtures import public_identifiers as published
 
 def test_javascript_failure_limits_model_diagnostics() -> None:
     failure = _javascript_failure_result(
-        "js_repl_execution_failed",
+        "cua_repl_js_execution_failed",
         JavaScriptExecutionError(JavaScriptFailureKind.RUNTIME_ERROR, "bad\x1b[2J" + "x" * 2000 + "\nprivate-stack"),
     )
     assert "bad" in failure["text"] and "truncated" in failure["text"]
     assert len(failure["text"]) < 1150
     assert "\x1b" not in failure["text"] and "private-stack" not in failure["text"]
     for kind in (JavaScriptFailureKind.UNAVAILABLE, JavaScriptFailureKind.PROTOCOL_ERROR):
-        internal = _javascript_failure_result("js_repl_execution_failed", JavaScriptExecutionError(kind, "private-stderr"))
+        internal = _javascript_failure_result("cua_repl_js_execution_failed", JavaScriptExecutionError(kind, "private-stderr"))
         assert "private-stderr" not in internal["text"]
 
 
@@ -132,30 +131,13 @@ async def _execute(
     )
 
 
-def _require_node() -> None:
-    node_path = shutil.which(os.environ.get("JS_REPL_NODE_PATH") or "node")
-    if not node_path:
-        pytest.fail("Node is required for js_repl tests")
-    output = subprocess.run(
-        [node_path, "--version"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", output)
-    if match is None:
-        pytest.fail(f"Unable to parse Node version: {output!r}")
-    if tuple(map(int, match.groups())) < (22, 22, 0):
-        pytest.fail("Node 22.22.0 or newer is required for js_repl tests")
-
-
-def test_js_repl_timeout_contract_and_stderr_tail_match_upstream() -> None:
-    assert _js_repl_arguments({"code": "", "timeout_ms": 0})["timeout_ms"] == 0
-    assert _js_repl_arguments({"code": "", "timeout_ms": 180_000})[
+def test_cua_repl_js_timeout_contract_and_stderr_tail_match_upstream() -> None:
+    assert _cua_repl_js_arguments({"code": "", "timeout_ms": 0})["timeout_ms"] == 0
+    assert _cua_repl_js_arguments({"code": "", "timeout_ms": 180_000})[
         "timeout_ms"
     ] == 180_000
-    assert JS_REPL_INPUT_SCHEMA["properties"]["timeout_ms"]["minimum"] == 0
-    assert "maximum" not in JS_REPL_INPUT_SCHEMA["properties"]["timeout_ms"]
+    assert CUA_REPL_JS_INPUT_SCHEMA["properties"]["timeout_ms"]["minimum"] == 0
+    assert "maximum" not in CUA_REPL_JS_INPUT_SCHEMA["properties"]["timeout_ms"]
 
     lines = deque()
     append_stderr_tail(lines, "甲" * 400)
@@ -168,10 +150,31 @@ def test_js_repl_timeout_contract_and_stderr_tail_match_upstream() -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_persists_bindings_and_bridges_tools_and_images(
+async def test_cua_repl_js_reports_interfaces_without_requesting_authority(tmp_path: Path) -> None:
+    call_tool = AsyncMock(side_effect=AssertionError("Reading capabilities must not invoke a tool"))
+    provider = JavaScriptSidecarProvider(tmp_path)
+    try:
+        result = await _execute(
+            provider, "session:capabilities",
+            "const caps = nodeRepl.capabilities; "
+            "nodeRepl.write(JSON.stringify([Object.isFrozen(caps), caps.dynamicImport, "
+            "caps.hostTool, caps.emitImage]));",
+            cwd=tmp_path,
+            timeout_ms=5000,
+            call_tool=call_tool,
+            access_mode="read-only",
+        )
+        assert result.output == "[true,true,true,true]"
+        assert not result.attachments
+        call_tool.assert_not_awaited()
+    finally:
+        await provider.close()
+
+
+@pytest.mark.anyio
+async def test_cua_repl_js_persists_bindings_and_bridges_tools_and_images(
     tmp_path: Path,
 ) -> None:
-    _require_node()
     calls = []
 
     async def call_tool(name, arguments, call_id):
@@ -248,10 +251,9 @@ async def test_js_repl_persists_bindings_and_bridges_tools_and_images(
 
 
 @pytest.mark.anyio
-async def test_js_repl_preserves_initialized_bindings_after_cell_error(
+async def test_cua_repl_js_preserves_initialized_bindings_after_cell_error(
     tmp_path: Path,
 ) -> None:
-    _require_node()
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -288,10 +290,9 @@ async def test_js_repl_preserves_initialized_bindings_after_cell_error(
 
 
 @pytest.mark.anyio
-async def test_js_repl_persists_complex_bindings_and_failed_cell_writes(
+async def test_cua_repl_js_persists_complex_bindings_and_failed_cell_writes(
     tmp_path: Path,
 ) -> None:
-    _require_node()
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -363,8 +364,7 @@ async def test_js_repl_persists_complex_bindings_and_failed_cell_writes(
 
 
 @pytest.mark.anyio
-async def test_js_repl_sessions_are_isolated_and_reset_lazily(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_sessions_are_isolated_and_reset_lazily(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -417,10 +417,9 @@ async def test_js_repl_sessions_are_isolated_and_reset_lazily(tmp_path: Path) ->
 
 
 @pytest.mark.anyio
-async def test_js_repl_serializes_same_session_without_blocking_other_sessions(
+async def test_cua_repl_js_serializes_same_session_without_blocking_other_sessions(
     tmp_path: Path,
 ) -> None:
-    _require_node()
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -490,8 +489,7 @@ async def test_js_repl_serializes_same_session_without_blocking_other_sessions(
 
 
 @pytest.mark.anyio
-async def test_js_repl_close_session_only_closes_target(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_close_session_only_closes_target(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -536,8 +534,7 @@ async def test_js_repl_close_session_only_closes_target(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_waits_for_unawaited_tool_calls(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_waits_for_unawaited_tool_calls(tmp_path: Path) -> None:
     completed = asyncio.Event()
 
     async def call_tool(name, arguments, call_id):
@@ -566,8 +563,7 @@ async def test_js_repl_waits_for_unawaited_tool_calls(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_timeout_resets_kernel(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_timeout_resets_kernel(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -596,8 +592,7 @@ async def test_js_repl_timeout_resets_kernel(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_zero_timeout_resets_kernel(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_zero_timeout_resets_kernel(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -633,10 +628,9 @@ async def test_js_repl_zero_timeout_resets_kernel(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_reads_output_frames_larger_than_default_stream_limit(
+async def test_cua_repl_js_reads_output_frames_larger_than_default_stream_limit(
     tmp_path: Path,
 ) -> None:
-    _require_node()
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -666,15 +660,9 @@ async def test_js_repl_reads_output_frames_larger_than_default_stream_limit(
 
 
 @pytest.mark.anyio
-async def test_js_repl_matches_module_and_local_import_rules(
+async def test_cua_repl_js_matches_module_and_local_import_rules(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _require_node()
-    monkeypatch.setenv(
-        "JS_REPL_NODE_PATH",
-        str(tmp_path / "missing-node-executable"),
-    )
     module_path = tmp_path / "local-value.mjs"
     module_path.write_text("export const value = 1;\n", encoding="utf-8")
 
@@ -702,7 +690,7 @@ async def test_js_repl_matches_module_and_local_import_rules(
             with pytest.raises(
                 JavaScriptExecutionError,
                 match=re.escape(
-                    f'Importing module "{specifier}" is not allowed in js_repl'
+                    f'Importing module "{specifier}" is not allowed in cua_repl.js'
                 ),
             ):
                 await _execute(pool,
@@ -729,10 +717,9 @@ async def test_js_repl_matches_module_and_local_import_rules(
 
 
 @pytest.mark.anyio
-async def test_js_repl_resolves_nested_files_packages_and_module_boundaries(
+async def test_cua_repl_js_resolves_nested_files_packages_and_module_boundaries(
     tmp_path: Path,
 ) -> None:
-    _require_node()
     nested_path = tmp_path / "nested.mjs"
     nested_path.write_text("export const nested = 4;\n", encoding="utf-8")
     (tmp_path / "entry.mjs").write_text(
@@ -816,8 +803,7 @@ async def test_js_repl_resolves_nested_files_packages_and_module_boundaries(
 
 
 @pytest.mark.anyio
-async def test_js_repl_enforces_filesystem_access_mode(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_enforces_filesystem_access_mode(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -860,8 +846,7 @@ async def test_js_repl_enforces_filesystem_access_mode(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_persisted_helpers_require_an_active_cell(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_persisted_helpers_require_an_active_cell(tmp_path: Path) -> None:
     calls = []
 
     async def call_tool(name, arguments, call_id):
@@ -896,15 +881,14 @@ async def test_js_repl_persisted_helpers_require_an_active_cell(tmp_path: Path) 
     finally:
         await pool.close()
 
-    assert result.output == "active:2\njs_repl exec context not found"
+    assert result.output == "active:2\ncua_repl.js exec context not found"
     assert [(name, arguments) for name, arguments, _ in calls] == [
         ("active", {"value": 2}),
     ]
 
 
 @pytest.mark.anyio
-async def test_js_repl_uncaught_async_error_restarts_kernel(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_uncaught_async_error_restarts_kernel(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -936,8 +920,7 @@ async def test_js_repl_uncaught_async_error_restarts_kernel(tmp_path: Path) -> N
 
 
 @pytest.mark.anyio
-async def test_js_repl_cancellation_resets_kernel(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_cancellation_resets_kernel(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -970,8 +953,7 @@ async def test_js_repl_cancellation_resets_kernel(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_recovers_after_kernel_exit(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_recovers_after_kernel_exit(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -1005,8 +987,7 @@ async def test_js_repl_recovers_after_kernel_exit(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_kernel_exit_waits_for_started_tool_calls(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_kernel_exit_waits_for_started_tool_calls(tmp_path: Path) -> None:
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -1065,10 +1046,9 @@ def _nested_dispatch_meta(session, turn, *names):
 
 
 @pytest.mark.anyio
-async def test_js_repl_client_tool_executes_without_shell_metadata(
+async def test_cua_repl_js_client_tool_executes_without_shell_metadata(
     tmp_path: Path,
 ) -> None:
-    _require_node()
     coding = create_workspace_coding(root=tmp_path, application_layout=None)
     javascript = create_javascript_provider(
         workspace_root=tmp_path,
@@ -1103,24 +1083,24 @@ async def test_js_repl_client_tool_executes_without_shell_metadata(
     arguments = {"code": code, "timeout_ms": 5000}
     try:
         result = await session.call_tool(
-            "js_repl",
+            "cua_repl_js",
             arguments,
-            call_id="call_js_repl",
+            call_id="call_cua_repl_js",
             meta=_nested_dispatch_meta(session, turn, "view_image"),
             turn_context=turn,
             pref_config={},
         )
         reset = await session.call_tool(
-            "js_repl_reset",
+            "cua_repl_js_reset",
             {},
-            call_id="call_js_repl_reset",
+            call_id="call_cua_repl_js_reset",
             turn_context=turn,
             pref_config={},
         )
         after_reset = await session.call_tool(
-            "js_repl",
+            "cua_repl_js",
             {"code": "console.log(typeof out);", "timeout_ms": 5000},
-            call_id="call_js_repl_after_reset",
+            call_id="call_cua_repl_js_after_reset",
             turn_context=turn,
             pref_config={},
         )
@@ -1142,13 +1122,12 @@ async def test_js_repl_client_tool_executes_without_shell_metadata(
     ("sandbox_permissions", "justification"),
     [(None, "需要运行诊断命令"), ("use_default", ""), ("use_default", "需要运行诊断命令")],
 )
-async def test_js_repl_full_access_nested_command_accepts_justification(
+async def test_cua_repl_js_full_access_nested_command_accepts_justification(
     tmp_path: Path,
     tool_name: str,
     sandbox_permissions: str | None,
     justification: str,
 ) -> None:
-    _require_node()
     coding = create_workspace_coding(root=tmp_path, application_layout=None)
     javascript = create_javascript_provider(
         workspace_root=tmp_path,
@@ -1187,7 +1166,7 @@ async def test_js_repl_full_access_nested_command_accepts_justification(
     )
     try:
         result = await session.call_tool(
-            "js_repl",
+            "cua_repl_js",
             {"code": code, "timeout_ms": 30_000},
             call_id="call_justification",
             meta=_nested_dispatch_meta(session, turn, tool_name),
@@ -1208,8 +1187,7 @@ async def test_js_repl_full_access_nested_command_accepts_justification(
 
 
 @pytest.mark.anyio
-async def test_js_repl_nested_shell_uses_local_approval(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_nested_shell_uses_local_approval(tmp_path: Path) -> None:
     events = []
 
     class Coordinator:
@@ -1282,7 +1260,7 @@ async def test_js_repl_nested_shell_uses_local_approval(tmp_path: Path) -> None:
 
     try:
         result = await session.call_tool(
-            "js_repl",
+            "cua_repl_js",
             arguments,
             call_id="call_nested",
             turn_context=turn,
@@ -1438,10 +1416,9 @@ async def test_nested_approval_cancel_interrupts_turn(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval(
+async def test_cua_repl_js_nested_shell_stays_inside_javascript_trace_after_approval(
     tmp_path: Path,
 ) -> None:
-    _require_node()
     events = []
 
     class Approval:
@@ -1497,7 +1474,7 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
         session=session,
         presentation=Presentation(),
         tools=[
-            {"name": "js_repl", "meta": {"client_builtin": True}},
+            {"name": "cua_repl_js", "meta": {"client_builtin": True}},
             {"name": "shell_command", "meta": {"client_builtin": True}},
         ],
         pref_config={},
@@ -1514,7 +1491,7 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
             ToolInvocation(
                 turn=turn,
                 call_id="call-js",
-                name="js_repl",
+                name="cua_repl_js",
                 arguments={
                     "code": (
                         'await host.tool("shell_command", {'
@@ -1535,7 +1512,7 @@ async def test_js_repl_nested_shell_stays_inside_javascript_trace_after_approval
     assert outcome.result.fields["data"]["output"] == ""
 
 
-def test_js_repl_function_bridge_preserves_mixed_image_content() -> None:
+def test_cua_repl_js_function_bridge_preserves_mixed_image_content() -> None:
     result = mcp_types.CallToolResult(
         content=[
             mcp_types.TextContent(type="text", text="image note"),
@@ -1567,10 +1544,9 @@ def test_js_repl_function_bridge_preserves_mixed_image_content() -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
+async def test_cua_repl_js_mcp_bridge_preserves_type_and_image_rules(
     tmp_path: Path,
 ) -> None:
-    _require_node()
 
     class ServiceSession:
         async def call_tool(self, name, arguments, **kwargs):
@@ -1615,7 +1591,7 @@ async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
     meta = _nested_dispatch_meta(session, turn, "mixed_mcp", "image_mcp")
     try:
         with_no_dispatch = await session.call_tool(
-            "js_repl",
+            "cua_repl_js",
             {"code": "await host.tool('mixed_mcp', {});", "timeout_ms": 5000},
             call_id="call_without_dispatch",
             turn_context=turn,
@@ -1624,7 +1600,7 @@ async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
         assert with_no_dispatch.isError
         assert "nested tool dispatch is unavailable" in str(with_no_dispatch.structuredContent)
         mixed = await session.call_tool(
-            "js_repl",
+            "cua_repl_js",
             {
                 "code": (
                     "const mixed = await host.tool('mixed_mcp', {}); "
@@ -1640,7 +1616,7 @@ async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
             pref_config={},
         )
         image = await session.call_tool(
-            "js_repl",
+            "cua_repl_js",
             {
                 "code": "await host.emitImage(await host.tool('image_mcp', {}));",
                 "timeout_ms": 5000,
@@ -1668,8 +1644,7 @@ async def test_js_repl_mcp_bridge_preserves_type_and_image_rules(
 
 
 @pytest.mark.anyio
-async def test_js_repl_emits_byte_and_multiple_images(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_emits_byte_and_multiple_images(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -1724,10 +1699,9 @@ async def test_js_repl_emits_byte_and_multiple_images(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_waits_for_unawaited_image_and_tracks_errors(
+async def test_cua_repl_js_waits_for_unawaited_image_and_tracks_errors(
     tmp_path: Path,
 ) -> None:
-    _require_node()
 
     async def call_tool(name, arguments, call_id):
         raise AssertionError((name, arguments, call_id))
@@ -1777,8 +1751,7 @@ async def test_js_repl_waits_for_unawaited_image_and_tracks_errors(
 
 
 @pytest.mark.anyio
-async def test_js_repl_only_attaches_explicit_valid_images(tmp_path: Path) -> None:
-    _require_node()
+async def test_cua_repl_js_only_attaches_explicit_valid_images(tmp_path: Path) -> None:
 
     async def call_tool(name, arguments, call_id):
         return {

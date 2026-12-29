@@ -48,7 +48,7 @@ class ComputerHarness:
     async def execute(self, code: str, call_id: str) -> ClientToolCallOutcome:
         """通过生产工具执行器进入真实 JS 内核及嵌套工具链。"""
         return await self.runner.execute(ToolInvocation(
-            turn=self.turn, name="js_repl", call_id=call_id,
+            turn=self.turn, name="cua_repl_js", call_id=call_id,
             arguments={"code": code, "timeout_ms": 10000},
         ))
 
@@ -74,7 +74,7 @@ async def computer_harness(
         source="test", pref_config={}, cwd=str(directory), permissions=preset_permissions("auto"), turn_id="turn_computer")
     runner = ClientToolCallRunner(session=session, presentation=Mock(emit=AsyncMock()),
         tools=[{"name": name, "meta": {"client_builtin": True}} for name in
-               ("js_repl", "computer") if name != "computer" or enabled],
+               ("cua_repl_js", "computer") if name != "computer" or enabled],
         pref_config={}, tool_execution=McpToolExecutionAdapter(),
         activity=Mock(tool_started=AsyncMock(), tool_completed=AsyncMock()),
         effect_journal=open_effect_journal(directory / "effects.db", cid=turn.cid, sid=turn.sid))

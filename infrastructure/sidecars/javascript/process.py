@@ -4,8 +4,6 @@
 import asyncio
 import contextlib
 import os
-import re
-import shutil
 import tempfile
 from collections import deque
 from pathlib import Path
@@ -15,7 +13,7 @@ from agent.ports.javascript import (
     JavaScriptExecutionError,
     JavaScriptFailureKind,
 )
-from infrastructure.sidecars.javascript.bundle import JavaScriptBundle
+from infrastructure.sidecars.javascript.bundle import resolve_bundle
 from infrastructure.sidecars.javascript.protocol import (
     FRAME_MAX_BYTES,
     KernelMessage,
@@ -23,7 +21,6 @@ from infrastructure.sidecars.javascript.protocol import (
 )
 from metadata import const
 
-MIN_NODE_VERSION = (22, 22, 0)
 STDERR_TAIL_LINE_LIMIT = 20
 STDERR_TAIL_LINE_BYTES = 512
 STDERR_TAIL_MAX_BYTES = 4_096
@@ -40,22 +37,19 @@ class JavaScriptSidecarProcess:
         cwd: Path,
         session_id: str,
         access_mode: SandboxMode,
-        bundle: JavaScriptBundle,
-        configured_node_path: str | None = None,
+        installer: Path,
     ) -> None:
         """固定进程级工作目录、权限和运行时资产。"""
         self.cwd = cwd.resolve()
         self.session_id = session_id
         self.access_mode = access_mode
-        self.bundle = bundle
-        self.configured_node_path = configured_node_path
-        self._temp_dir = tempfile.TemporaryDirectory(prefix="js-repl-")
+        self.installer = installer
+        self._temp_dir = tempfile.TemporaryDirectory(prefix="node-repl-")
         self._process: asyncio.subprocess.Process | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._stdin_lock = asyncio.Lock()
         self._frame_buffer = bytearray()
         self._stderr_tail: deque[str] = deque()
-        self._resolved_node_path: str | None = None
         self._closed = False
 
     @property
@@ -89,21 +83,30 @@ class JavaScriptSidecarProcess:
         if self.running:
             return
 
-        self.bundle.verify()
-        node_path = await self._node_path()
-        environment = dict(os.environ)
-        environment["JS_REPL_SESSION_ID"] = self.session_id
-        environment["JS_REPL_TMP_DIR"] = self._temp_dir.name
-        if not str(environment.get("HOME") or "").strip():
-            environment["HOME"] = str(Path.home())
+        bundle = await resolve_bundle(self.installer, install=True)
+        # 只转交脚本所需的环境，避免继承凭据、Node 预加载参数和设备授权。
+        environment = {
+            key: os.environ[key]
+            for key in ("SystemRoot", "LANG", "LC_ALL", "TZ", "NODE_REPL_NODE_MODULE_DIRS")
+            if key in os.environ
+        }
+        environment.update({
+            "HOME": str(Path.home()),
+            "NODE_REPL_SESSION_ID": self.session_id,
+            "NODE_REPL_TMP_DIR": self._temp_dir.name,
+            "TMPDIR": self._temp_dir.name,
+            "TMP": self._temp_dir.name,
+            "TEMP": self._temp_dir.name,
+        })
 
         self._stderr_tail.clear()
         self._frame_buffer.clear()
         try:
             process = await asyncio.create_subprocess_exec(
-                node_path,
+                str(bundle.node),
                 *self.node_arguments(),
-                str(self.bundle.kernel_path),
+                str(bundle.worker),
+                "--node-repl",
                 cwd=str(self.cwd),
                 env=environment,
                 stdin=asyncio.subprocess.PIPE,
@@ -227,14 +230,6 @@ class JavaScriptSidecarProcess:
         await self.terminate()
         self._temp_dir.cleanup()
 
-    async def _node_path(self) -> str:
-        """解析并缓存满足最低版本的 Node 可执行文件。"""
-        if self._resolved_node_path is not None:
-            return self._resolved_node_path
-        node_path = await resolve_node_path(self.configured_node_path)
-        self._resolved_node_path = node_path
-        return node_path
-
     async def _read_stderr(self, process: asyncio.subprocess.Process) -> None:
         """持续收集当前进程的有界标准错误尾部。"""
         stream = process.stderr
@@ -247,70 +242,6 @@ class JavaScriptSidecarProcess:
             text = line.decode(errors="replace").strip()
             if text:
                 append_stderr_tail(self._stderr_tail, text)
-
-
-async def resolve_node_path(configured_node_path: str | None) -> str:
-    """解析并验证显式配置或 PATH 中的 Node。"""
-    configured = str(configured_node_path or "").strip()
-    if configured:
-        candidate = Path(configured).expanduser()
-        if not candidate.is_file():
-            raise JavaScriptExecutionError(
-                JavaScriptFailureKind.UNAVAILABLE,
-                f"Configured Node runtime does not exist: {candidate}",
-            )
-        node_path = str(candidate.resolve())
-    else:
-        discovered = shutil.which("node")
-        if not discovered:
-            raise JavaScriptExecutionError(
-                JavaScriptFailureKind.UNAVAILABLE,
-                "Node runtime not found; install Node or configure JS_REPL_NODE_PATH",
-            )
-        node_path = discovered
-
-    try:
-        process = await asyncio.create_subprocess_exec(
-            node_path,
-            "--version",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await process.communicate()
-    except OSError as error:
-        raise JavaScriptExecutionError(
-            JavaScriptFailureKind.UNAVAILABLE,
-            f"Failed to inspect Node runtime: {error}",
-        ) from error
-    if process.returncode != 0:
-        detail = stderr.decode(errors="replace").strip()
-        raise JavaScriptExecutionError(
-            JavaScriptFailureKind.UNAVAILABLE,
-            f"Failed to read Node version: {detail}",
-        )
-
-    version_text = stdout.decode(errors="replace").strip()
-    found = parse_node_version(version_text)
-    if found < MIN_NODE_VERSION:
-        required = ".".join(str(part) for part in MIN_NODE_VERSION)
-        raise JavaScriptExecutionError(
-            JavaScriptFailureKind.UNAVAILABLE,
-            "Node runtime too old for js_repl: "
-            f"found {version_text}, requires >= v{required}",
-        )
-    return node_path
-
-
-def parse_node_version(value: str) -> tuple[int, int, int]:
-    """解析 Node 版本文本。"""
-    match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", str(value or "").strip())
-    if match is None:
-        raise JavaScriptExecutionError(
-            JavaScriptFailureKind.UNAVAILABLE,
-            f"Unable to parse Node version: {value!r}",
-        )
-    major, minor, patch = match.groups()
-    return int(major), int(minor), int(patch)
 
 
 def append_stderr_tail(lines: deque[str], value: str) -> None:

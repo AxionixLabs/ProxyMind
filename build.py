@@ -360,6 +360,7 @@ def macos_bundle_executables(
     return (
         target / const.APP_NAME,
         target / launcher.name,
+        *((target / "zyra",) if (target / "zyra").is_file() else ()),
         *shell_tools,
         supports / "ast-grep" / "sg",
         target / const.SCHEMATIC / const.KERNEL / "macos" / "eidos-server",
@@ -656,7 +657,6 @@ async def packaging() -> tuple[
         "--include-package=agent_runtime",
         "--include-distribution-metadata=agent-runtime-sdk",
         f"--include-data-dir=infrastructure/services/configuration_host/assets=web",
-        f"--include-data-dir=sidecars/js_repl=sidecars/js_repl",
         f"--output-folder-name={const.APP_NAME}",
         f"--output-filename={const.APP_NAME}",
         f"--output-dir={app}", SOURCE_ENTRY_NAME,
@@ -676,6 +676,16 @@ async def packaging() -> tuple[
         compile_log(f"writer={writer}")
 
     return ops, app, site_packages, target, rename, compile_cmd, launch, arch_info, support
+
+
+def installer_dependency(ops: str, target: Path, configured: str | None) -> list[tuple[Path, Path]]:
+    """仅分发构建环境显式指定的安装器，不在工作区搜索可执行文件。"""
+    if not configured:
+        return []
+    source = Path(configured)
+    if not source.is_absolute() or source.is_symlink() or not source.is_file() or not source.stat().st_size:
+        raise AppError("Expected an absolute ZYRA_BIN pointing to the trusted installer")
+    return [(source, target / ("zyra.exe" if ops == "win32" else "zyra"))]
 
 
 def copy_supports(source: Path, destination: Path) -> None:
@@ -812,6 +822,7 @@ async def post_build() -> None:
         (skills, target / schematic.name / skills.name)
     ], [
         launch,
+        *installer_dependency(ops, target, os.environ.get("ZYRA_BIN")),
         *((kernel / name, target / schematic.name / const.KERNEL / support / name)
           for name in kernel_assets(ops).values()),
     ]

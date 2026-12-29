@@ -31,7 +31,7 @@ def build_client_tool_registry(
     """注册宿主扩展，仅在脚本环境启用时提供嵌套进程与图片工具。"""
     settings = features or FeatureSettings()
     tools: list[ClientTool] = []
-    if settings.js_repl:
+    if settings.js_repl and javascript.can_start:
         tools.extend(javascript_tools(
             javascript,
             approval_coordinator=approval_coordinator,

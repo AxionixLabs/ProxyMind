@@ -291,7 +291,7 @@ def render_javascript_result_view(
     """把 JavaScript 执行结果转换为完成态展示块。"""
     entries = _native_entries(view)
     entry = entries[0] if entries else None
-    title = entry.title if entry is not None else "• JavaScript"
+    title = entry.title if entry is not None else render_tool_start_trace(view.name, view.arguments)
     result_preview = entry.preview if entry is not None else TracePreview()
 
     spans = tuple(render_tool_trace_parts(
@@ -316,7 +316,7 @@ def render_javascript_result_view(
 def render_javascript_result_transcript_view(view: NativeToolResultView) -> StyledBlock:
     """把 JavaScript 执行结果转换为完整记录块。"""
     entries = _native_entries(view)
-    title = entries[0].title if entries else "• JavaScript"
+    title = entries[0].title if entries else render_tool_start_trace(view.name, view.arguments)
     output = _javascript_result_text(view)
     return _transcript_block(title, output)
 

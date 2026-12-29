@@ -261,6 +261,17 @@ async def test_macos_bundle_assets_skip_other_platforms(
     )
 
 
+@pytest.mark.parametrize(("ops", "name"), (("win32", "zyra.exe"), ("darwin", "zyra")))
+def test_packaging_uses_only_explicit_installer(tmp_path, ops, name) -> None:
+    source, target = tmp_path / "release", tmp_path / "app"
+    assert not build.installer_dependency(ops, target, None)
+    for path in ("zyra", str(source)):
+        with pytest.raises(build.AppError, match="ZYRA_BIN"):
+            build.installer_dependency(ops, target, path)
+    source.write_bytes(b"test installer")
+    assert build.installer_dependency(ops, target, str(source)) == [(source, target / name)]
+
+
 def test_macos_bundle_executables_include_all_routed_tools(tmp_path) -> None:
     target = tmp_path / "Sample.app" / "Contents" / "MacOS"
     launcher = tmp_path / f"{published.COMMAND}.sh"

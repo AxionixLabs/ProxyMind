@@ -10,8 +10,8 @@ from agent.application.tools.authorization import (
     reject_model_execution,
 )
 from agent.application.tools.coding_schemas import (
-    JS_REPL_INPUT_SCHEMA,
-    JS_REPL_RESET_INPUT_SCHEMA,
+    CUA_REPL_JS_INPUT_SCHEMA,
+    CUA_REPL_JS_RESET_INPUT_SCHEMA,
 )
 from agent.application.tools.context import ToolHandlerContext
 from agent.application.tools.definitions import ClientTool
@@ -23,6 +23,10 @@ from agent.application.tools.results import LocalToolResult
 from agent.domain.execution_policy import validate_sandbox_permission_arguments
 from agent.domain.identifiers import derive_stable_id
 from agent.domain.permission_profiles import normalize_permission_profile
+from agent.domain.tool_policy import (
+    CUA_REPL_JS_RESET_TOOL,
+    CUA_REPL_JS_TOOL,
+)
 from agent.ports.approvals import ApprovalCoordinatorPort
 from agent.ports.javascript import (
     JavaScriptExecution,
@@ -38,46 +42,41 @@ from agent.ports.process_tools import WRITE_STDIN_DEFAULT_WAIT_MS
 from agent.ports.workspace import ExecutionPolicy
 
 __all__ = (
-    "JS_REPL_RESET_TOOL",
-    "JS_REPL_TOOL",
-    "JS_REPL_TOOL_NAMES",
+    "CUA_REPL_JS_TOOL_NAMES",
     "NESTED_PROCESS_TOOLS",
     "javascript_tools",
 )
 
 
-JS_REPL_TOOL = "js_repl"
-JS_REPL_RESET_TOOL = "js_repl_reset"
-JS_REPL_TOOL_NAMES = frozenset({JS_REPL_TOOL, JS_REPL_RESET_TOOL})
+CUA_REPL_JS_TOOL_NAMES = frozenset({CUA_REPL_JS_TOOL, CUA_REPL_JS_RESET_TOOL})
 NESTED_PROCESS_TOOLS = frozenset({
     "shell_command",
     "exec_command",
     "write_stdin",
 })
 
-JS_REPL_DESCRIPTION = (
-    "在当前 sid 持有的持久 Node.js Kernel 中执行 JavaScript；顶层 await、fetch 和动态 "
-    "await import(...) 可用，变量及对象跨 Cell、跨模型轮次保留。host.cwd、host.homeDir "
-    "和 host.tmpDir 分别提供工作目录、主目录和会话临时目录。使用 console.log 输出结果。"
+CUA_REPL_JS_DESCRIPTION = (
+    "在当前 sid 持有的持久 Node.js Kernel 中执行 JavaScript，支持顶层 await 和 fetch，"
+    "变量及对象跨 Cell、跨模型轮次保留。用 nodeRepl.write(...args) 或 console.log 显式输出，"
+    "需要 JSON 时使用 nodeRepl.write(JSON.stringify(value))。"
+    "先读取只读的 nodeRepl.capabilities。dynamicImport、hostTool 和 emitImage 分别表示 "
+    "await import(...)、host.tool 和 host.emitImage 接口可用。接口可用不代表已获授权，"
+    "执行 JS 不会自动获得桌面控制权。host.cwd、host.homeDir 和 host.tmpDir 分别提供"
+    "工作目录、主目录和会话临时目录。"
     "顶层静态 import 不受支持；包和本地 .js/.mjs 文件应使用动态 import，本地模块会在每次"
     "执行时重新加载，顶层 binding 则保留到 reset。若名称已声明，应复用、重新赋值或换名，"
     "交互脚本优先用 var 避免重复 const/let 声明；辅助依赖先定义，旧函数不能访问后续 Cell 新增的词法变量。"
     "不要为持久代码包裹整段块作用域。Kernel 禁止 process、node:process、child_process、"
-    "node:child_process、worker_threads 和 node:worker_threads。需要执行系统命令、启动程序"
-    "或打开浏览器时，不要退出 js_repl 改调外层 shell，而应在 JavaScript 内调用 await "
-    "host.tool(\"shell_command\", {command: \"...\", sandbox_permissions: "
-    "\"require_escalated\", justification: \"...\"})；Windows 打开网页示例为 await "
-    "host.tool(\"shell_command\", {command: 'Start-Process \"https://example.com\"', "
-    "sandbox_permissions: \"require_escalated\", justification: \"打开默认浏览器\"})。"
-    "host.tool(name, args) 可调用当前会话的其他工具，并向 JavaScript 返回包含"
-    "结构化真实结果的 function_call_output；嵌套调用沿用对应工具的审批和展示流程。"
+    "node:child_process、worker_threads 和 node:worker_threads。"
+    "await host.tool(name, args) 只可调用本轮宿主允许的嵌套工具，沿用对应工具的参数校验、"
+    "权限和审批流程。执行命令时按需使用 await host.tool(\"shell_command\", {command: \"...\"})。"
+    "调用成功返回 function_call_output。"
     "本地工具的结构化元数据始终读取 result.data（包括有图和无图）；result.output 是展示内容。"
     "成功返回的 function_call_output 没有顶层 ok；工具失败时 await host.tool 会抛异常，不要检查 result.ok。"
-    "Cell 自身只展示 console.log 等显式输出。"
-    "host.emitImage(value) 才会把图片附加到外层结果；它接受图片 data URL、单个 input_image、"
+    "使用 await host.emitImage(value) 将图片附加到外层结果；它接受图片 data URL、单个 input_image、"
     "{bytes, mimeType, detail} 或仅含一张图片且不含文本的工具结果，并可在一个 Cell 中调用多次。"
     "host.tool 和 host.emitImage 的引用可跨 Cell 保存，但 Cell 结束后触发的异步回调没有有效"
-    "执行上下文。文件写入遵守当前 read-only、workspace-write 或 full-access 权限；只读模式"
+    "执行上下文。文件写入遵守当前 read-only、workspace-write 或 danger-full-access 权限；只读模式"
     "仍允许写入 host.tmpDir。不要直接写 stdin/stdout/stderr。执行超时、活动执行被中断或 "
     "Kernel 异常退出会清空上下文；普通 Cell 或模型轮次结束不会。"
 )
@@ -91,18 +90,18 @@ def javascript_tools(
 ) -> list[ClientTool]:
     """构造持久 JavaScript 内核工具及其嵌套调用编排。"""
 
-    async def js_repl_handler(
+    async def cua_repl_js_handler(
         arguments: dict[str, typing.Any],
         runtime: ToolHandlerContext,
     ) -> LocalToolResult:
         """执行一个持久 JavaScript 单元。"""
         try:
             reject_model_execution(arguments)
-            args = _js_repl_arguments(arguments)
+            args = _cua_repl_js_arguments(arguments)
         except ExecutionAuthorizationError as error:
             return _authorization_failure(
                 executor,
-                tool=JS_REPL_TOOL,
+                tool=CUA_REPL_JS_TOOL,
                 arguments=arguments,
                 error=error,
             )
@@ -143,30 +142,30 @@ def javascript_tools(
             )
         except JavaScriptExecutionError as error:
             result = _javascript_failure_result(
-                "js_repl_execution_failed",
+                "cua_repl_js_execution_failed",
                 error,
             )
         else:
             result = _javascript_execution_result(execution)
         return client_execution_result(
-            tool=JS_REPL_TOOL,
+            tool=CUA_REPL_JS_TOOL,
             arguments=args,
             result=result,
             target=executor.agent_id,
         )
 
-    async def js_repl_reset_handler(
+    async def cua_repl_js_reset_handler(
         arguments: dict[str, typing.Any],
         runtime: ToolHandlerContext,
     ) -> LocalToolResult:
         """重置当前会话的 JavaScript 内核。"""
         try:
             reject_model_execution(arguments)
-            args = _js_repl_reset_arguments(arguments)
+            args = _cua_repl_js_reset_arguments(arguments)
         except ExecutionAuthorizationError as error:
             return _authorization_failure(
                 executor,
-                tool=JS_REPL_RESET_TOOL,
+                tool=CUA_REPL_JS_RESET_TOOL,
                 arguments=arguments,
                 error=error,
             )
@@ -175,7 +174,7 @@ def javascript_tools(
             disposition = await executor.reset_session(runtime.turn_context.sid)
         except JavaScriptExecutionError as error:
             result = _javascript_failure_result(
-                "js_repl_reset_failed",
+                "cua_repl_js_reset_failed",
                 error,
             )
         else:
@@ -188,7 +187,7 @@ def javascript_tools(
                 "logs": [],
             }
         return client_execution_result(
-            tool=JS_REPL_RESET_TOOL,
+            tool=CUA_REPL_JS_RESET_TOOL,
             arguments=args,
             result=result,
             target=executor.agent_id,
@@ -196,39 +195,39 @@ def javascript_tools(
 
     return [
         ClientTool(
-            name=JS_REPL_TOOL,
-            description=JS_REPL_DESCRIPTION,
-            input_schema=JS_REPL_INPUT_SCHEMA,
+            name=CUA_REPL_JS_TOOL,
+            description=CUA_REPL_JS_DESCRIPTION,
+            input_schema=CUA_REPL_JS_INPUT_SCHEMA,
             meta={"hidden": False, "domain": "coding", "class": "shell"},
-            handler=js_repl_handler,
+            handler=cua_repl_js_handler,
         ),
         ClientTool(
-            name=JS_REPL_RESET_TOOL,
+            name=CUA_REPL_JS_RESET_TOOL,
             description=(
-                "重置当前对话会话的持久 JavaScript 内核。下次调用 js_repl 时会按需启动"
+                "重置当前对话会话的持久 JavaScript 内核。下次调用 cua_repl_js 时会按需启动"
                 "新的 Node.js 进程，之前定义的变量和对象将不可用。"
             ),
-            input_schema=JS_REPL_RESET_INPUT_SCHEMA,
+            input_schema=CUA_REPL_JS_RESET_INPUT_SCHEMA,
             meta={"hidden": False, "domain": "coding", "class": "shell"},
-            handler=js_repl_reset_handler,
+            handler=cua_repl_js_reset_handler,
         ),
     ]
 
 
-def _js_repl_arguments(arguments: dict[str, typing.Any]) -> dict[str, typing.Any]:
+def _cua_repl_js_arguments(arguments: dict[str, typing.Any]) -> dict[str, typing.Any]:
     """校验并补齐 JavaScript 单元参数。"""
     extra = set(arguments).difference({"code", "timeout_ms"})
     if extra:
         raise ExecutionAuthorizationError(
             "canonical_contract_invalid",
-            f"js_repl arguments contain unsupported fields: {sorted(extra)}",
+            f"cua_repl_js arguments contain unsupported fields: {sorted(extra)}",
         )
 
     code = arguments.get("code")
     if not isinstance(code, str):
         raise ExecutionAuthorizationError(
             "canonical_contract_invalid",
-            "js_repl code must be a string",
+            "cua_repl_js code must be a string",
         )
 
     timeout_ms = arguments.get("timeout_ms", 30000)
@@ -239,19 +238,19 @@ def _js_repl_arguments(arguments: dict[str, typing.Any]) -> dict[str, typing.Any
     ):
         raise ExecutionAuthorizationError(
             "canonical_contract_invalid",
-            "js_repl timeout_ms must be a non-negative integer",
+            "cua_repl_js timeout_ms must be a non-negative integer",
         )
     return {"code": code, "timeout_ms": timeout_ms}
 
 
-def _js_repl_reset_arguments(
+def _cua_repl_js_reset_arguments(
     arguments: dict[str, typing.Any],
 ) -> dict[str, typing.Any]:
     """校验 JavaScript 内核重置参数。"""
     if arguments:
         raise ExecutionAuthorizationError(
             "canonical_contract_invalid",
-            "js_repl_reset arguments contain unsupported fields: "
+            "cua_repl_js_reset arguments contain unsupported fields: "
             f"{sorted(arguments)}",
         )
     return {}

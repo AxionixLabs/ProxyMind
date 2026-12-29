@@ -87,6 +87,11 @@ class JavaScriptExecutionPort(typing.Protocol):
 
     agent_id: str
 
+    @property
+    def can_start(self) -> bool:
+        """构建工具目录时检查本机启动条件，禁止联网、启动进程或创建会话。"""
+        ...
+
     async def execute(
         self,
         *,

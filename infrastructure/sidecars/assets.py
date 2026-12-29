@@ -121,17 +121,5 @@ def desktop_runtime_files(
     return files
 
 
-def runtime_asset_files(asset_root: Path) -> tuple[Path, ...]:
-    """收集随主包分发的共用 JS，原生运行库由独立清单按需下载。"""
-    javascript = (
-        asset_root / "js_repl" / "kernel.js",
-        asset_root / "js_repl" / "vendor" / "meriyah.umd.min.js",
-    )
-    for path in javascript:
-        if not path.is_file():
-            raise ValueError(f"Missing JavaScript runtime asset: {path}")
-    return javascript
-
-
 if __name__ == '__main__':
     pass

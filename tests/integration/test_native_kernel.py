@@ -283,8 +283,8 @@ def test_native_thread_binding_never_replaces_or_crosses_workspaces(tmp_path):
 async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     tools = host_tools([
         {"name": "exec_command", "inputSchema": {}},
-        {"name": "js_repl", "inputSchema": {}, "meta": {"external": True}},
-        {"name": "js_repl_reset", "inputSchema": {}, "meta": {"service": True}},
+        {"name": "cua_repl_js", "inputSchema": {}, "meta": {"external": True}},
+        {"name": "cua_repl_js_reset", "inputSchema": {}, "meta": {"service": True}},
         {"name": "computer", "inputSchema": {}, "meta": {"client_builtin": True}},
         {"name": "lookup", "inputSchema": {}, "meta": {"service": True}},
     ])
@@ -820,20 +820,22 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("features", [
-    FeatureSettings(),
-    FeatureSettings(subagents=True, exec_permission_approvals=True, request_permissions_tool=True),
-    FeatureSettings(js_repl=False, computer=False),
+@pytest.mark.parametrize(("features", "can_start"), [
+    (FeatureSettings(), True),
+    (FeatureSettings(), False),
+    (FeatureSettings(computer=False), False),
+    (FeatureSettings(subagents=True, exec_permission_approvals=True, request_permissions_tool=True), True),
+    (FeatureSettings(js_repl=False, computer=False), True),
 ])
-async def test_local_registry_only_contains_host_extensions_and_script_dependencies(features):
+async def test_local_registry_only_contains_host_extensions_and_script_dependencies(features, can_start):
     registry = build_client_tool_registry(
-        Mock(), javascript=Mock(), image_reader=Mock(), desktop=Mock(), features=features,
+        Mock(), javascript=Mock(can_start=can_start), image_reader=Mock(), desktop=Mock(), features=features,
     )
     tools = (await build_tool_context(client_registry=registry)).tools
     expected = {"computer"} if features.computer else set()
     nested = set()
-    if features.js_repl:
-        expected.update(("js_repl", "js_repl_reset"))
+    if features.js_repl and can_start:
+        expected.update(("cua_repl_js", "cua_repl_js_reset"))
         nested.update(("exec_command", "write_stdin", "shell_command", "view_image"))
     assert {tool["name"] for tool in tools} == expected | nested
     for mode in (None, "app", "api"):
@@ -846,22 +848,22 @@ async def test_local_registry_only_contains_host_extensions_and_script_dependenc
 def test_service_tools_cannot_replace_disabled_local_capabilities():
     tools = [
         {"name": name, "inputSchema": {}, "meta": {"service": True}}
-        for name in ("computer", "js_repl", "js_repl_reset", "exec_command", "shell_command",
+        for name in ("computer", "cua_repl_js", "cua_repl_js_reset", "exec_command", "shell_command",
                      "write_stdin", "view_image", " lookup ")
     ]
     assert host_tools(tools) == {}
-    assert host_catalog(tools, {"js_repl": {}}) == []
+    assert host_catalog(tools, {"cua_repl_js": {}}) == []
 
 
 def test_javascript_nested_tools_respect_turn_catalog():
     catalog = [
         {"name": name, "meta": {"client_builtin": True}, "inputSchema": {}}
-        for name in ("js_repl", "js_repl_reset", "apply_patch", "shell_command", "request_permissions", "computer")
+        for name in ("cua_repl_js", "cua_repl_js_reset", "apply_patch", "shell_command", "request_permissions", "computer")
     ]
     exported = host_tools(catalog)
-    assert set(exported) == {"js_repl", "js_repl_reset", "computer"}
+    assert set(exported) == {"cua_repl_js", "cua_repl_js_reset", "computer"}
     assert {tool["name"] for tool in host_catalog(catalog, exported)} == {
-        "js_repl", "js_repl_reset", "computer", "shell_command",
+        "cua_repl_js", "cua_repl_js_reset", "computer", "shell_command",
     }
     assert [tool["name"] for tool in host_catalog(catalog, {"computer": {}})] == ["computer"]
 
@@ -954,7 +956,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
                     "index": 0, "id": "call_ping", "type": "function",
                     "function": {"name": "mcp__sample__ping", "arguments": json.dumps({"value": "mcp-roundtrip"})},
                 }]}
-            elif javascript and len(observed) == 1 and "js_repl" in names:
+            elif javascript and len(observed) == 1 and "cua_repl_js" in names:
                 code = (
                     'const nested = await host.tool("shell_command", {command: "echo nested-ok"});'
                     'console.log(123 * 456, nested.data.stdout, nested.data.execution_backend);'
@@ -965,7 +967,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
                     code = 'throw new Error("cell-expected-error")'
                 response = {"role": "assistant", "tool_calls": [{
                     "index": 0, "id": "call_js", "type": "function",
-                    "function": {"name": "js_repl", "arguments": json.dumps({"code": code})},
+                    "function": {"name": "cua_repl_js", "arguments": json.dumps({"code": code})},
                 }]}
             _send_chat_reply(self, body["model"], response)
 
@@ -986,7 +988,9 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         )
         env = {k: v for k, v in os.environ.items() if k.upper() in {
             "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
+            "ZYRA_BIN", "ZYRA_INSTALL_ROOT",
         }}
+        env.setdefault("ZYRA_INSTALL_ROOT", str(tmp_path / "Zyra" / "Mind"))
         env.update({
             "HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
             f"{const.APP_NAME.upper()}_HOME": str(tmp_path), STATE_HOME_ENV: str(tmp_path),
@@ -1022,7 +1026,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             assert ("spawn_agent" in names) == javascript, ", ".join(sorted(names))
         assert {"apply_patch", "update_plan"} <= names
         assert "request_permissions" not in names
-        assert names.intersection({"js_repl", "js_repl_reset"}) == ({"js_repl", "js_repl_reset"} if javascript else set())
+        assert names.intersection({"cua_repl_js", "cua_repl_js_reset"}) == ({"cua_repl_js", "cua_repl_js_reset"} if javascript else set())
     if scenario == "javascript-error":
         assert len(outputs) == 1 and "cell-expected-error" in outputs[0], outputs
         assert b"cell-expected-error" in result.stdout

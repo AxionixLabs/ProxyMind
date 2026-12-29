@@ -42,7 +42,7 @@ PERMISSION_PROFILE_SCHEMA: dict[str, typing.Any] = {
     "description": "要申请的文件系统或网络权限。",
 }
 
-JS_REPL_INPUT_SCHEMA: dict[str, typing.Any] = {
+CUA_REPL_JS_INPUT_SCHEMA: dict[str, typing.Any] = {
     "type": "object",
     "properties": {
         "code": {
@@ -60,7 +60,7 @@ JS_REPL_INPUT_SCHEMA: dict[str, typing.Any] = {
     "additionalProperties": False,
 }
 
-JS_REPL_RESET_INPUT_SCHEMA: dict[str, typing.Any] = {
+CUA_REPL_JS_RESET_INPUT_SCHEMA: dict[str, typing.Any] = {
     "type": "object",
     "properties": {},
     "additionalProperties": False,

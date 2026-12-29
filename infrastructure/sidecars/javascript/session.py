@@ -18,7 +18,6 @@ from agent.ports.javascript import (
     NestedToolDispatch,
 )
 from agent.protocol.json_value import ThawedJsonValue
-from infrastructure.sidecars.javascript.bundle import JavaScriptBundle
 from infrastructure.sidecars.javascript.process import JavaScriptSidecarProcess
 from infrastructure.sidecars.javascript.protocol import (
     EmitImageMessage,
@@ -67,8 +66,7 @@ class JavaScriptSidecarSession:
         cwd: Path,
         session_id: str,
         access_mode: SandboxMode,
-        bundle: JavaScriptBundle,
-        configured_node_path: str | None = None,
+        installer: Path,
     ) -> None:
         """创建尚未启动进程的惰性 Session。"""
         self.cwd = cwd.resolve()
@@ -78,8 +76,7 @@ class JavaScriptSidecarSession:
             cwd=self.cwd,
             session_id=session_id,
             access_mode=access_mode,
-            bundle=bundle,
-            configured_node_path=configured_node_path,
+            installer=installer,
         )
         self._execution_lock = asyncio.Lock()
         self._reader_task: asyncio.Task[None] | None = None
@@ -102,7 +99,7 @@ class JavaScriptSidecarSession:
         if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms < 0:
             raise JavaScriptExecutionError(
                 JavaScriptFailureKind.RUNTIME_ERROR,
-                "js_repl timeout_ms must be a non-negative integer",
+                "cua_repl.js timeout_ms must be a non-negative integer",
             )
 
         async with self._execution_lock:
@@ -137,7 +134,7 @@ class JavaScriptSidecarSession:
                     await self._reset_kernel()
                     raise JavaScriptExecutionError(
                         JavaScriptFailureKind.EXECUTION_TIMEOUT,
-                        "js_repl execution timed out; kernel reset, rerun your request",
+                        "cua_repl.js execution timed out; kernel reset, rerun your request",
                     ) from error
                 except JavaScriptExecutionError:
                     request.future.cancel()
@@ -155,7 +152,7 @@ class JavaScriptSidecarSession:
             if not message.ok:
                 raise JavaScriptExecutionError(
                     JavaScriptFailureKind.RUNTIME_ERROR,
-                    message.error or "js_repl execution failed",
+                    message.error or "cua_repl.js execution failed",
                 )
             return JavaScriptExecution(
                 output=message.output,
@@ -256,7 +253,7 @@ class JavaScriptSidecarSession:
                 await self._process.terminate()
 
                 if failure is None:
-                    detail = f"js_repl kernel exited unexpectedly (exit_code={exit_code})"
+                    detail = f"cua_repl.js kernel exited unexpectedly (exit_code={exit_code})"
                     if exit_detail:
                         detail = f"{detail}: {exit_detail}"
                     failure = JavaScriptExecutionError(
@@ -311,10 +308,10 @@ class JavaScriptSidecarSession:
     ) -> None:
         """执行 Kernel 请求的嵌套工具并返回现有 wire 结果。"""
         try:
-            if message.tool_name in {"js_repl", "js_repl_reset"}:
+            if message.tool_name in {"cua_repl_js", "cua_repl_js_reset"}:
                 raise JavaScriptExecutionError(
                     JavaScriptFailureKind.RUNTIME_ERROR,
-                    "js_repl cannot invoke itself",
+                    "cua_repl.js cannot invoke itself",
                 )
             arguments = parse_arguments(message.arguments_json)
             response = await context.call_tool(
@@ -375,13 +372,13 @@ class JavaScriptSidecarSession:
                 request_id=message.request_id,
                 ok=False,
                 response=None,
-                error="js_repl exec context not found",
+                error="cua_repl.js exec context not found",
             )
         else:
             payload = encode_image_result(
                 request_id=message.request_id,
                 ok=False,
-                error="js_repl exec context not found",
+                error="cua_repl.js exec context not found",
             )
         with contextlib.suppress(JavaScriptExecutionError):
             await self._process.write(payload)
@@ -393,7 +390,7 @@ class JavaScriptSidecarSession:
             await self._cancel_request_tasks(request.context)
             self._fail_pending(JavaScriptExecutionError(
                 JavaScriptFailureKind.CANCELLED,
-                "js_repl kernel reset",
+                "cua_repl.js kernel reset",
             ))
 
         reader_task = self._reader_task

@@ -1,10 +1,7 @@
 import pytest
 from unittest.mock import Mock
 
-from main import (
-    create_javascript_provider,
-    create_workspace_coding,
-)
+from main import create_workspace_coding
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.config.schema import (
     ConfigValidationError,
@@ -16,6 +13,7 @@ from infrastructure.config.store import ConfigStore
 from infrastructure.platform.images import FileImageReader
 from agent.application.config.settings import FeatureSettings
 from agent.ports.desktop import DesktopExecutionPort
+from agent.ports.javascript import JavaScriptExecutionPort
 
 
 def test_feature_settings_use_normalized_defaults() -> None:
@@ -38,12 +36,17 @@ def test_registry_exposes_only_host_extensions_and_javascript_dependencies(tmp_p
     desktop = Mock(spec=DesktopExecutionPort)
     tools = build_client_tool_registry(
         create_workspace_coding(root=tmp_path, application_layout=None),
-        javascript=create_javascript_provider(workspace_root=tmp_path, application_layout=None),
+        javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
         desktop=desktop, image_reader=FileImageReader(tmp_path), features=settings,
     ).list_tools().tools
     assert {tool.name for tool in tools} == {
-        "computer", "js_repl", "js_repl_reset", "exec_command", "shell_command", "write_stdin", "view_image",
+        "computer", "cua_repl_js", "cua_repl_js_reset", "exec_command", "shell_command", "write_stdin", "view_image",
     }
+    description = next(tool.description for tool in tools if tool.name == "cua_repl_js")
+    assert description
+    for symbol in ("nodeRepl.write", "nodeRepl.capabilities", "dynamicImport", "hostTool", "emitImage"):
+        assert symbol in description
+    assert "接口可用不代表已获授权" in description
     desktop.execute.assert_not_called()
 
 
@@ -98,27 +101,21 @@ def test_invalid_feature_settings_are_rejected(features, message) -> None:
 def test_js_repl_feature_removes_both_repl_tools(tmp_path) -> None:
     tools = build_client_tool_registry(
         create_workspace_coding(root=tmp_path, application_layout=None),
-        javascript=create_javascript_provider(
-            workspace_root=tmp_path,
-            application_layout=None,
-        ),
+        javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
         image_reader=FileImageReader(tmp_path),
         features=FeatureSettings(js_repl=False, computer=False),
     ).list_tools().tools
     names = {tool.name for tool in tools}
 
-    assert "js_repl" not in names
-    assert "js_repl_reset" not in names
+    assert "cua_repl_js" not in names
+    assert "cua_repl_js_reset" not in names
     assert not names
 
 
 def test_permission_features_control_tool_surface(tmp_path) -> None:
     tools = build_client_tool_registry(
         create_workspace_coding(root=tmp_path, application_layout=None),
-        javascript=create_javascript_provider(
-            workspace_root=tmp_path,
-            application_layout=None,
-        ),
+        javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
         image_reader=FileImageReader(tmp_path),
         features=FeatureSettings(
             computer=False,
@@ -142,10 +139,7 @@ def test_permission_features_are_disabled_by_default(tmp_path) -> None:
         tool.name
         for tool in build_client_tool_registry(
             create_workspace_coding(root=tmp_path, application_layout=None),
-            javascript=create_javascript_provider(
-                workspace_root=tmp_path,
-                application_layout=None,
-            ),
+            javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
             image_reader=FileImageReader(tmp_path),
             features=FeatureSettings(computer=False),
         ).list_tools().tools
@@ -156,10 +150,7 @@ def test_permission_features_are_disabled_by_default(tmp_path) -> None:
 def test_permission_features_can_be_enabled_explicitly(tmp_path) -> None:
     tools = build_client_tool_registry(
         create_workspace_coding(root=tmp_path, application_layout=None),
-        javascript=create_javascript_provider(
-            workspace_root=tmp_path,
-            application_layout=None,
-        ),
+        javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
         image_reader=FileImageReader(tmp_path),
         features=FeatureSettings(
             computer=False,

@@ -635,7 +635,7 @@ def test_history_transcript_keeps_javascript_source_out_of_result_block() -> Non
             actor="tool",
             payload={
                 "call_id": "call_js",
-                "name": "js_repl",
+                "name": "cua_repl_js",
                 "arguments": {"code": source},
             },
         ),

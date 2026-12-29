@@ -12,15 +12,11 @@ from setuptools import (
 # PEP 517 隔离执行 setup.py 时不保证源码根目录位于导入路径。
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from infrastructure.sidecars.assets import runtime_asset_files
 from metadata import const
 
 with open('requirements.txt', encoding='utf-8') as f:
     requirements = f.read().splitlines()
 
-
-asset_root = Path("sidecars")
-assets = runtime_asset_files(asset_root)
 
 setup(
     name=const.APP_NAME,
@@ -32,10 +28,9 @@ setup(
     description=const.APP_DESC,
     packages=find_packages(include=("agent", "agent.*", "protocol", "protocol.*", "frontends", "frontends.*",
                                    "infrastructure", "infrastructure.*", "observability", "observability.*",
-                                   "metadata", "metadata.*", "sidecars")),
+                                   "metadata", "metadata.*")),
     include_package_data=False,
     py_modules=["main", "composition"],
-    package_data={"sidecars": [path.relative_to(asset_root).as_posix() for path in assets]},
     long_description=Path('README.md').read_text(encoding='utf-8'),
     long_description_content_type='text/markdown',
     install_requires=requirements,

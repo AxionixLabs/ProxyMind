@@ -119,7 +119,11 @@ def test_tools_summary_uses_supplied_catalog_without_implicit_filtering() -> Non
     )
     tools = [
         {
-            "name": "js_repl",
+            "name": "cua_repl_js",
+            "meta": {"client_builtin": True, "domain": "coding"},
+        },
+        {
+            "name": "cua_repl_js_reset",
             "meta": {"client_builtin": True, "domain": "coding"},
         },
         {
@@ -151,7 +155,8 @@ def test_tools_summary_uses_supplied_catalog_without_implicit_filtering() -> Non
 
     assert "🔌  Host and MCP tools" in text
     assert f"  • {const.APP_DESC} Native" in text
-    assert "js_repl" in text
+    assert "cua_repl.js, cua_repl.js_reset" in text
+    assert "cua_repl_js" not in text
     assert "view_image" in text
     assert "computer" in text
 

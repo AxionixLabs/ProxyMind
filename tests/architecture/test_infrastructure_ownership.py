@@ -1083,10 +1083,8 @@ def test_hook_output_spill_is_not_host_owned() -> None:
 
 def test_javascript_sidecar_has_explicit_adapter_ownership() -> None:
     """确保不可变 Bundle、Python Adapter 和 Harness 生命周期边界分离。"""
-    assert (PROJECT_ROOT / "sidecars" / "js_repl" / "kernel.js").is_file()
-    assert (
-        PROJECT_ROOT / "sidecars" / "js_repl" / "vendor" / "meriyah.umd.min.js"
-    ).is_file()
+    assert not (PROJECT_ROOT / "sidecars" / "js_repl").exists()
+    assert (PROJECT_ROOT / "infrastructure" / "sidecars" / "javascript" / "bundle.py").is_file()
     assert not (PROJECT_ROOT / "js_repl").exists()
     assert not (
         PROJECT_ROOT / "infrastructure" / "platform" / "javascript_repl.py"

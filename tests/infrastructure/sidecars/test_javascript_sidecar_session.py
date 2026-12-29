@@ -2,8 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from infrastructure.sidecars.javascript.bundle import JavaScriptBundle
+from infrastructure.sidecars.javascript.bundle import installer_path
 from infrastructure.sidecars.javascript.session import JavaScriptSidecarSession
+
+
 @pytest.mark.anyio
 async def test_session_starts_lazily_and_preserves_cell_state(
     tmp_path: Path,
@@ -14,7 +16,7 @@ async def test_session_starts_lazily_and_preserves_cell_state(
         cwd=tmp_path,
         session_id="session-test",
         access_mode="workspace-write",
-        bundle=JavaScriptBundle.at(repository_root / "sidecars" / "js_repl"),
+        installer=installer_path(repository_root),
     )
 
     async def reject_tool(

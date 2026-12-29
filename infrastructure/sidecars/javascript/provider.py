@@ -13,8 +13,11 @@ from agent.ports.javascript import (
     NestedToolDispatch,
     JavaScriptResetDisposition,
 )
-from infrastructure.sidecars.javascript.bundle import JavaScriptBundle
-from infrastructure.sidecars.javascript.process import resolve_node_path
+from infrastructure.sidecars.javascript.bundle import (
+    installer_available,
+    installer_path,
+    resolve_bundle,
+)
 from infrastructure.sidecars.javascript.session import JavaScriptSidecarSession
 
 
@@ -27,24 +30,23 @@ class JavaScriptSidecarProvider:
         self,
         root: str | Path,
         *,
-        asset_root: str | Path | None = None,
-        configured_node_path: str | None = None,
+        application_root: Path | None = None,
     ) -> None:
-        """固定默认工作区、不可变 bundle 和 Node 配置候选。"""
+        """固定默认工作区和宿主安装器，运行时在首次执行时获取。"""
         self.root = Path(root).resolve()
-        default_asset_root = (
-            Path(__file__).resolve().parents[3] / "sidecars" / "js_repl"
-        )
-        self.bundle = JavaScriptBundle.at(asset_root or default_asset_root)
-        self.configured_node_path = configured_node_path
+        self.installer = installer_path(application_root or Path(__file__).resolve().parents[3])
         self._sessions: dict[str, JavaScriptSidecarSession] = {}
         self._lock = asyncio.Lock()
         self._closed = False
 
+    @property
+    def can_start(self) -> bool:
+        """仅核对本地安装器和生命周期状态，首次执行时再验证 Sky。"""
+        return not self._closed and installer_available(self.installer)
+
     async def ensure_available(self) -> None:
         """不创建 Session 地验证 bundle 和 Node 运行时。"""
-        self.bundle.verify()
-        await resolve_node_path(self.configured_node_path)
+        await resolve_bundle(self.installer, install=False)
 
     async def execute(
         self,
@@ -64,7 +66,7 @@ class JavaScriptSidecarProvider:
         if not key:
             raise JavaScriptExecutionError(
                 JavaScriptFailureKind.RUNTIME_ERROR,
-                "js_repl session id is required",
+                "cua_repl.js session id is required",
             )
         sandbox_mode = _sandbox_mode(request.access_mode)
         target_cwd = Path(request.cwd or self.root).resolve()
@@ -83,8 +85,7 @@ class JavaScriptSidecarProvider:
                     cwd=target_cwd,
                     session_id=key,
                     access_mode=sandbox_mode,
-                    bundle=self.bundle,
-                    configured_node_path=self.configured_node_path,
+                    installer=self.installer,
                 )
                 self._sessions[key] = session
 
@@ -103,7 +104,7 @@ class JavaScriptSidecarProvider:
         if not key:
             raise JavaScriptExecutionError(
                 JavaScriptFailureKind.RUNTIME_ERROR,
-                "js_repl session id is required",
+                "cua_repl.js session id is required",
             )
         async with self._lock:
             session = self._sessions.get(key)
@@ -148,7 +149,7 @@ def _sandbox_mode(value: SandboxMode) -> SandboxMode:
         return "danger-full-access"
     raise JavaScriptExecutionError(
         JavaScriptFailureKind.RUNTIME_ERROR,
-        f"unsupported js_repl access mode: {value}",
+        f"unsupported cua_repl.js access mode: {value}",
     )
 
 

@@ -325,8 +325,7 @@ def create_javascript_provider(
     )
     return JavaScriptSidecarProvider(
         workspace_root or Path.cwd(),
-        asset_root=application_root / "sidecars" / "js_repl",
-        configured_node_path=os.environ.get("JS_REPL_NODE_PATH"),
+        application_root=application_root,
     )
 
 

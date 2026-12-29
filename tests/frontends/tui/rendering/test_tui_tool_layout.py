@@ -1156,13 +1156,13 @@ async def test_tui_bounds_every_tool_block_family_and_keeps_transcript() -> None
             call_id="patch-bounds",
         ), "patch-final-token"),
         (build_tool_start_view(
-            "js_repl",
+            "cua_repl_js",
             {"code": "\n".join(
                 f"const value{index} = {index};" for index in range(30)
             )},
         ), "const value29 = 29;"),
         (build_native_tool_result_view(
-            "js_repl",
+            "cua_repl_js",
             {"code": "const value = 1;"},
             ok=True,
             data={
@@ -1229,7 +1229,7 @@ async def test_tui_bounds_every_tool_block_family_and_keeps_transcript() -> None
         ),
         (
             build_tool_start_view(
-                "js_repl",
+                "cua_repl_js",
                 {"code": "\n".join(
                     f"const value{index} = {index};" for index in range(30)
                 )},
@@ -1240,7 +1240,7 @@ async def test_tui_bounds_every_tool_block_family_and_keeps_transcript() -> None
         ),
         (
             build_native_tool_result_view(
-                "js_repl",
+                "cua_repl_js",
                 {"code": "const value = 1;"},
                 ok=True,
                 data={
@@ -1687,7 +1687,7 @@ async def test_native_tool_results_start_separate_tool_groups() -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_start_and_result_are_two_separated_blocks() -> None:
+async def test_cua_repl_js_start_and_result_are_two_separated_blocks() -> None:
     runtime = TuiRuntime()
     output = TuiOutputControl("", runtime=runtime, animate=False)
     presentation = TuiPresentationSink(output)
@@ -1697,7 +1697,7 @@ async def test_js_repl_start_and_result_are_two_separated_blocks() -> None:
     }
 
     await presentation.emit(build_tool_start_view(
-        "js_repl",
+        "cua_repl_js",
         arguments,
         call_id="call-js",
     ))
@@ -1706,7 +1706,7 @@ async def test_js_repl_start_and_result_are_two_separated_blocks() -> None:
     assert "host.tool('shell_command'" in _document_text(runtime.document)
 
     await presentation.emit(build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         arguments,
         ok=True,
         data={"output": "ready"},
@@ -1721,14 +1721,14 @@ async def test_js_repl_start_and_result_are_two_separated_blocks() -> None:
     assert "ready" in runtime.document.blocks[1].raw_text
     document_text = _document_text(runtime.document)
     transcript_text = _transcript_text(runtime.document)
-    assert document_text.count("• JavaScript") == 2
+    assert document_text.count("• cua_repl.js") == 2
     assert "host.tool('shell_command'" in document_text
     assert "\n  └ ready" in document_text
-    assert transcript_text.count("• JavaScript") == 2
+    assert transcript_text.count("• cua_repl.js") == 2
     assert "host.tool('shell_command'" in transcript_text
     assert "\nready" in transcript_text
     assert "\n└ ready" not in transcript_text
-    assert "\n\n• JavaScript\n  └ ready" in document_text
+    assert "\n\n• cua_repl.js\n  └ ready" in document_text
     assert [item.gap_before for item in runtime.document.blocks] == [
         False,
         True,
@@ -1737,12 +1737,12 @@ async def test_js_repl_start_and_result_are_two_separated_blocks() -> None:
     assert isinstance(runtime.document.blocks[1].source, NativeToolResultView)
 
     await presentation.emit(build_tool_start_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": "console.log('next');", "timeout_ms": 30000},
         call_id="call-js-next",
     ))
     await presentation.emit(build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         {"code": "console.log('next');", "timeout_ms": 30000},
         ok=True,
         data={"output": "next"},
@@ -1750,7 +1750,7 @@ async def test_js_repl_start_and_result_are_two_separated_blocks() -> None:
     ))
 
     document_text = _document_text(runtime.document)
-    assert "ready\n\n• JavaScript" in document_text
+    assert "ready\n\n• cua_repl.js" in document_text
     assert [item.gap_before for item in runtime.document.blocks] == [
         False,
         True,
@@ -1760,7 +1760,7 @@ async def test_js_repl_start_and_result_are_two_separated_blocks() -> None:
 
 
 @pytest.mark.anyio
-async def test_js_repl_query_padding_and_two_stage_display() -> None:
+async def test_cua_repl_js_query_padding_and_two_stage_display() -> None:
     runtime = TuiRuntime()
     output = TuiOutputControl("", runtime=runtime, animate=False)
     presentation = TuiPresentationSink(output)
@@ -1777,25 +1777,25 @@ async def test_js_repl_query_padding_and_two_stage_display() -> None:
     )
 
     await presentation.emit(build_tool_start_view(
-        "js_repl",
+        "cua_repl_js",
         javascript_arguments,
         call_id="outer-js",
     ))
 
     running_text = _document_text(runtime.document)
     assert len(runtime.document.blocks) == 2
-    assert running_text.count("• JavaScript") == 1
+    assert running_text.count("• cua_repl.js") == 1
     assert "Running" not in running_text
     assert "Ran" not in running_text
     lines = [
         fragments_text(line)
         for line in split_formatted_lines(runtime.document.fragments(width=80))
     ]
-    javascript_line = lines.index("• JavaScript")
+    javascript_line = lines.index("• cua_repl.js")
     assert lines[javascript_line - 2:javascript_line] == [" ", ""]
     assert lines[javascript_line - 3] != " "
     await presentation.emit(build_native_tool_result_view(
-        "js_repl",
+        "cua_repl_js",
         javascript_arguments,
         ok=True,
         data={"output": ""},
@@ -1804,7 +1804,7 @@ async def test_js_repl_query_padding_and_two_stage_display() -> None:
 
     completed_text = _document_text(runtime.document)
     assert len(runtime.document.blocks) == 3
-    assert completed_text.count("• JavaScript") == 2
+    assert completed_text.count("• cua_repl.js") == 2
     assert "Running" not in completed_text
     assert "Ran" not in completed_text
     assert "JavaScript cell completed." in completed_text
@@ -1865,7 +1865,7 @@ async def test_oversized_javascript_preview_pushes_title_to_native_scrollback(
 
                     runtime.set_execution_active(True)
                     await presentation.emit(build_tool_start_view(
-                        "js_repl",
+                        "cua_repl_js",
                         arguments,
                         call_id="call-javascript",
                     ))
@@ -1875,7 +1875,7 @@ async def test_oversized_javascript_preview_pushes_title_to_native_scrollback(
                         after=before_tool,
                     )
                     await presentation.emit(build_native_tool_result_view(
-                        "js_repl",
+                        "cua_repl_js",
                         arguments,
                         ok=True,
                         data={
@@ -1898,7 +1898,7 @@ async def test_oversized_javascript_preview_pushes_title_to_native_scrollback(
 
                 assert f">_ {const.APP_DESC}" in printed
                 assert "run javascript" in printed
-                assert visible.count("• JavaScript") >= 2
+                assert visible.count("• cua_repl.js") >= 2
                 assert "const value0 = 0;" in visible
                 assert "const value29 = 29;" not in visible
                 assert "result 0" in visible

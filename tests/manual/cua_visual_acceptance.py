@@ -95,10 +95,10 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
         prompt = (
             f"进行非破坏性 computer 真实视觉验收。只操作标题 Desktop sidecar verification fixture、PID {process.pid} 的专用窗口。"
             "禁止使用 shell、exec、其他应用或发送消息。先 list_windows、activate、observe(screenshot=true)，展示截图确认界面。"
-            "然后通过 js_repl 的 host.tool('computer', ...) 在窗口客户区空白处做 12 次来回鼠标移动，每次 duration_ms=1200。"
+            "然后通过 cua_repl_js 的 host.tool('computer', ...) 在窗口客户区空白处做 12 次来回鼠标移动，每次 duration_ms=1200。"
             "每次输入前重新 observe(screenshot=true)，坐标从实际截图确定，不要碰窗口边框。结果元数据读取 result.data；"
             "不要打印图片 Base64。之后单击 Increment counter 一次，观察确认 Count: 1。再点击 Text input，Ctrl+A，"
-            f"输入完整文本『{text}』，观察并展示最终截图确认。只能使用 computer 或 js_repl 嵌套 computer。"
+            f"输入完整文本『{text}』，观察并展示最终截图确认。只能使用 computer 或 cua_repl_js 嵌套 computer。"
             "如果用户按 Esc 退出则停止，禁止自动 reset 或重试失败输入。最后报告实际完成的移动次数、计数和文字。"
         )
         argv = [sys.executable, str(repository / "main.py"), "-a", "never", "-s", "danger-full-access",
