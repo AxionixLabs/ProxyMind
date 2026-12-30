@@ -9,7 +9,6 @@ from sidecars.helix.mcp_tools.automator.schemas.schema_ui import (
     EdgeArg,
     IgnoreCaseArg,
     InputTextArg,
-    LocatorArg,
     LocatorByArg,
     LocatorValueArg,
     MatchModeArg,
@@ -223,28 +222,6 @@ def bind(mcp: FastMCP, manage: DeviceManage, idle: Idle, _: AppContext) -> None:
         raw = await device.current_widgets(**args)
 
         return build_tool_result(tool="current_widgets", args=args, raw=raw, target=device.serial)
-
-    @mcp.tool(
-        description=(
-            "对给定 locator 执行一次定位诊断，并返回排障所需的诊断结果。"
-            " 结果可能包含截图、页面层级、候选节点和命中情况。"
-        ),
-        meta={"hidden": False, "domain": "device", "class": "ui"}
-    )
-    @task_middleware("heal_element")
-    async def heal_element(
-        locator: LocatorArg,
-        serial: SerialArg = None
-    ) -> CallToolResult:
-
-        args = {
-            "locator": locator
-        }
-
-        device = await manage.resolve_fresh(serial)
-        raw = await device.heal_element(**args)
-
-        return build_tool_result(tool="heal_element", args=args, raw=raw, target=device.serial)
 
 
 if __name__ == '__main__':

@@ -2,9 +2,7 @@
 # Notes: Licensed runtime only — keep it private.
 
 import asyncio
-import base64
 import contextlib
-import os
 import re
 import secrets
 import tempfile
@@ -1107,38 +1105,6 @@ class Device(object):
             ok=True,
             text=out if out else "No usable widgets found.",
             data={"count": len(lines)}
-        ).to_dict()
-
-    async def heal_element(self, locator: str, *_, **__) -> dict[str, typing.Any]:
-        """执行元素自愈流程。"""
-        page_id, page_dump, wm = await asyncio.gather(
-            self.current_focus(), self.phone.ui_xml(), self.phone.wm_size()
-        )
-
-        w, h = wm if wm else (0, 0)
-
-        payload = {
-            "serial": self.serial,
-            "page_id": page_id.get("data", {}).get("package") or "",
-            "station": "android",
-            "locator": locator,
-            "page_dump": page_dump or "",
-            "wm_size": {"w": w, "h": h}
-        }
-
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
-            new_local = await self._save_screenshot(tmp.name)
-            with open(new_local, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode()
-            payload["screenshot_base64"] = b64
-            payload["screenshot_data_url"] = f"data:image/png;base64,{b64}"
-
-        os.remove(new_local)
-
-        return SemanticResult(
-            ok=True,
-            text="Element locator diagnostics.",
-            data=payload
         ).to_dict()
 
     async def scroll_to_edge(self, edge: typing.Literal["top", "bottom"]) -> dict[str, typing.Any]:

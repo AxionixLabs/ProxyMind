@@ -45,7 +45,7 @@ async def test_service_starts_without_external_utilities_and_checks_adb_only_on_
         assert os.environ.get("PATH") == original
         names = {tool.name for tool in await server.list_tools()}
         assert "sleep" in names
-        assert not names.intersection({"adb", "ffmpeg", "ffprobe", "k6", "runtime_capabilities"})
+        assert not names.intersection({"adb", "ffmpeg", "ffprobe", "k6", "runtime_capabilities", "heal_element"})
         assert set(exec_env()["tools"]) == {"framix", "memrix"}
         assert all(call.args[0] != "adb" for call in which.call_args_list)
         with pytest.raises(RuntimeError, match="Android SDK Platform-Tools"):

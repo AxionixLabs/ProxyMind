@@ -61,10 +61,6 @@ WidgetViewArg = typing.Annotated[
     typing.Literal["interactive", "credible", "all"],
     Field(description="Widget 返回范围，可选可交互、可信标识或全部控件。")
 ]
-LocatorArg = typing.Annotated[
-    str,
-    Field(description="一条完整 locator 表达式，用于愈合诊断。")
-]
 
 if __name__ == '__main__':
     pass

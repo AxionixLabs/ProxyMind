@@ -42,7 +42,6 @@ from .schema_ui import (
     EdgeArg,
     IgnoreCaseArg,
     InputTextArg,
-    LocatorArg,
     LocatorByArg,
     LocatorValueArg,
     MatchModeArg,
