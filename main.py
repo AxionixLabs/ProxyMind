@@ -25,7 +25,6 @@ from agent.domain.policies import (
     PermissionSettings,
 )
 from agent.harness.execution.compaction import compact_conversation
-from agent.harness.sessions.desktop import DesktopRuntime
 from agent.harness.execution.root_runner import run_root_turn
 from agent.harness.hooks.registry import HookRegistry
 from agent.harness.process_lifecycle import ProcessLifecycle
@@ -52,7 +51,6 @@ from frontends.interaction.attachments import Attach
 from frontends.mcp.server import run_mcp_server
 from frontends.runtime import (
     FrontendActivity,
-    RuntimeDownloadProgress,
 )
 from frontends.terminal.worked import emit_worked_footer
 from frontends.tui.features.conversation import ConversationCompactor
@@ -62,11 +60,9 @@ from infrastructure.config.paths import resolve_application_layout
 from infrastructure.config.preferences import Preferences
 from infrastructure.config.runtime_paths import (
     effect_journal_db_path,
-    runtimes_dir,
     state_home,
 )
 from infrastructure.config.session import ConfigSession
-from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
 from infrastructure.mcp.tool_runtime import CompositeToolRuntime
 from infrastructure.platform.animation import AsyncAnimManager
@@ -83,8 +79,6 @@ from infrastructure.services.turn_environment import (
     capture_turn_environment,
 )
 from infrastructure.services.configuration_host import ConfigServiceRuntime
-from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
-from infrastructure.sidecars.desktop.factory import DesktopSidecarFactory
 from infrastructure.update.kernel import kernel_resolver
 from infrastructure.workspace.runtime import WorkspaceCoding
 from observability.reporting import RunReport
@@ -202,15 +196,6 @@ def create_application_host(
         fallback_animation,
         enabled=animation_enabled,
     )
-    javascript = create_javascript_provider(
-        workspace_root=workspace_root,
-        application_layout=application_layout,
-    )
-    desktop = DesktopRuntime(DesktopSidecarFactory(
-        runtimes_dir() / "cua",
-        application_root=application_layout.root if application_layout is not None else None,
-        progress=RuntimeDownloadProgress(frontend.runtime),
-    ))
     return ApplicationHost(
         workspace_root=(
             os.fspath(workspace_root)
@@ -219,10 +204,6 @@ def create_application_host(
         ),
         application_layout=application_layout,
         runtime_services=runtime_services,
-        javascript_execution=javascript,
-        javascript_lifecycle=javascript,
-        desktop_execution=desktop,
-        desktop_lifecycle=desktop,
         config_session=config_session,
         configuration_service=configuration_service,
         preferences=preferences,
@@ -309,28 +290,6 @@ def create_workspace_coding(
     )
 
 
-def create_javascript_provider(
-    *,
-    workspace_root: str | os.PathLike[str] | None,
-    application_layout: ApplicationLayout | None,
-) -> JavaScriptSidecarProvider:
-    """在唯一进程组合根创建 JavaScript Sidecar Provider。"""
-    if (
-        application_layout is not None
-        and not isinstance(application_layout, ApplicationLayout)
-    ):
-        raise TypeError("application_layout must be ApplicationLayout")
-    application_root = (
-        application_layout.root
-        if application_layout is not None
-        else Path(__file__).resolve().parent
-    )
-    return JavaScriptSidecarProvider(
-        workspace_root or Path.cwd(),
-        application_root=application_root,
-    )
-
-
 def create_workspace_runtime(
     workspace_root: str | os.PathLike[str],
     *,
@@ -368,7 +327,6 @@ if __name__ == "__main__":
     process_runtime_services = create_runtime_services(
         effect_journal_path=effect_journal_db_path(),
         create_hook_registry=create_hook_registry,
-        create_client_tool_registry=build_client_tool_registry,
         create_tool_runtime=create_tool_runtime,
         tool_execution=McpToolExecutionAdapter(),
         create_workspace_runtime=create_workspace_runtime,

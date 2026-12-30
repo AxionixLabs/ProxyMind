@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 import asyncio
-import contextlib
 import typing
 from dataclasses import replace
 from collections.abc import (
@@ -68,7 +67,6 @@ FreshPreferenceProvider: typing.TypeAlias = Callable[
     Awaitable[dict[str, typing.Any]],
 ]
 TranscriptPathProvider: typing.TypeAlias = Callable[[str], str]
-SessionCleanup: typing.TypeAlias = Callable[[str], Awaitable[None]]
 SessionRuntimeClose: typing.TypeAlias = Callable[[str, str], Awaitable[None]]
 EventSessionClose: typing.TypeAlias = Callable[[str, str], Awaitable[None]]
 CleanupValue = typing.TypeVar("CleanupValue")
@@ -142,8 +140,6 @@ class RootConversationSession:
         output_record_path: str,
         transcript_factory: TranscriptFactory,
         transcript_path_for: TranscriptPathProvider,
-        javascript_session_cleanup: SessionCleanup,
-        desktop_session_cleanup: SessionCleanup,
         event_session_close: EventSessionClose | None,
         await_cleanup: CleanupWaiter,
         session_deletion_store: SessionDeletionStore | None = None,
@@ -159,8 +155,6 @@ class RootConversationSession:
         self._output_record_path = str(output_record_path or "")
         self._transcript_factory = transcript_factory
         self._transcript_path_for = transcript_path_for
-        self._javascript_session_cleanup = javascript_session_cleanup
-        self._desktop_session_cleanup = desktop_session_cleanup
         self._event_session_close = event_session_close
         self._await_cleanup = await_cleanup
         self._session_deletion_store = session_deletion_store
@@ -478,7 +472,6 @@ class RootConversationSession:
         sid: str,
         transcript_path: str,
         transcript: TranscriptSessionPort,
-        child_sessions: tuple[str, ...] = (),
     ) -> None:
         """在已收束子任务后写入终态 并释放会话资源。"""
 
@@ -493,16 +486,6 @@ class RootConversationSession:
                 )
             finally:
                 transcript.close()
-
-        for cleanup_sid in (*child_sessions, sid):
-            try:
-                await self._desktop_session_cleanup(cleanup_sid)
-            finally:
-                if reason == "deleted":
-                    await self._javascript_session_cleanup(cleanup_sid)
-                else:
-                    with contextlib.suppress(Exception):
-                        await self._javascript_session_cleanup(cleanup_sid)
 
         if self._ended_lifecycle_id != self._lifecycle_id:
             record_session_end()
@@ -906,14 +889,9 @@ class RootConversationSession:
                 await self._finish_end(
                     reason="deleted", cid=cid, sid=sid, transcript_path=path,
                     transcript=self._transcript_factory(path, session_id=sid),
-                    child_sessions=tuple(target.sid for target in plan.targets if target != plan.root),
                 )
             else:
                 for target in plan.targets:
-                    try:
-                        await self._desktop_session_cleanup(target.sid)
-                    finally:
-                        await self._javascript_session_cleanup(target.sid)
                     if self._event_session_close is not None:
                         await self._event_session_close(target.cid, target.sid)
             await self._await_cleanup(asyncio.to_thread(store.delete, plan))

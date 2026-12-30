@@ -14,7 +14,6 @@ from agent.ports import (
     BeforeToolSession,
     McpConfigReader,
     McpSessionPort,
-    ToolRegistryPort,
     ToolRuntimeBuilder,
     ToolRuntimePort,
     ToolRuntimeSources,
@@ -26,7 +25,6 @@ __all__ = ("ExecutionResources",)
 
 SessionResult = typing.TypeVar("SessionResult")
 CleanupResult = typing.TypeVar("CleanupResult")
-RegistryFactory: typing.TypeAlias = Callable[[], ToolRegistryPort]
 CleanupWaiter: typing.TypeAlias = Callable[
     [Awaitable[CleanupResult]],
     Awaitable[CleanupResult],
@@ -54,21 +52,16 @@ class ExecutionResources:
         self,
         *,
         tool_runtime_builder: ToolRuntimeBuilder,
-        client_registry_factory: RegistryFactory,
         mcp_config: McpConfigReader | None = None,
         await_cleanup: CleanupWaiter,
     ) -> None:
-        """绑定资源工厂，但延迟创建依赖完整应用图的本地工具注册表。"""
+        """绑定工具运行时和资源清理工厂。"""
         if not callable(tool_runtime_builder):
             raise TypeError("tool runtime factory is required")
-        if not callable(client_registry_factory):
-            raise TypeError("client tool registry factory is required")
         if not callable(await_cleanup):
             raise TypeError("cleanup waiter is required")
 
         self.external_mcp = McpRuntimeOwner(mcp_config)
-        self._client_registry_factory = client_registry_factory
-        self._client_registry: ToolRegistryPort | None = None
         self._service_linked = False
         self._service_tool_profile: ToolFilterMode | None = None
         self._service_exec_env: dict[str, typing.Any] | None = None
@@ -76,32 +69,9 @@ class ExecutionResources:
 
         self._tool_runtime: ToolRuntimePort = tool_runtime_builder(
             ToolRuntimeSources(
-                client_registry=self.client_registry,
                 service_linked=self.is_service_linked,
             )
         )
-
-    def client_registry(self) -> ToolRegistryPort:
-        """返回当前客户端工具注册表，并在首次读取时完成构建。"""
-        registry = self._client_registry
-        if registry is None:
-            registry = self._client_registry_factory()
-            self._client_registry = registry
-        return registry
-
-    def rebuild_client_registry(self) -> None:
-        """为后续 Turn 重建绑定当前工作区的客户端工具注册表。"""
-        self._client_registry = self._client_registry_factory()
-
-    def activate_client_registry(
-        self, client: ToolRegistryPort,
-    ) -> None:
-        """采用准备阶段已构建的注册表，保持已有 Turn 的工具快照。"""
-        self._client_registry = client
-
-    def client_tool_count(self) -> int:
-        """返回当前客户端工具目录的工具数量。"""
-        return len(self.client_registry().list_tools().tools)
 
     def link_service(
         self,

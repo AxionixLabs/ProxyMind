@@ -6,10 +6,6 @@ import typing
 from mcp.types import CallToolResult
 
 from agent.application.tools.catalog import has_tool
-from agent.application.tools.context import (
-    NESTED_TOOL_DISPATCH_META_KEY,
-    TURN_INTERRUPT_META_KEY,
-)
 from agent.application.turns.context import ToolInvocation
 from agent.domain.tool_policy import supports_progress_notifications
 from agent.ports import McpSessionPort
@@ -82,23 +78,10 @@ async def execute_tool(
                 stream_callback=stream_callback,
             )
 
-    runtime_meta = (
-        invocation.meta
-        if any(
-            key in (invocation.meta or {})
-            for key in (
-                NESTED_TOOL_DISPATCH_META_KEY,
-                TURN_INTERRUPT_META_KEY,
-            )
-        )
-        else None
-    )
-
     return await session.call_tool(
         invocation.name,
         invocation.arguments,
         progress_callback=progress_callback,
-        meta=runtime_meta,
         call_id=invocation.call_id,
         turn_context=invocation.turn,
         pref_config=pref_config,

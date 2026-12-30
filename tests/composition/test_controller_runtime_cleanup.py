@@ -54,8 +54,6 @@ def _root_session(
         archive_session=Mock(return_value={"status": "archived"}),
         unarchive_session=Mock(return_value={"status": "active"}),
     )
-    javascript_cleanup = AsyncMock()
-    desktop_cleanup = AsyncMock()
     event_close = AsyncMock()
 
     async def fresh_preferences(_ttl_sec):
@@ -80,8 +78,6 @@ def _root_session(
         output_record_path="D:/logs/output.log",
         transcript_factory=Mock(return_value=transcript),
         transcript_path_for=lambda _sid: "D:/sessions/session.jsonl",
-        javascript_session_cleanup=javascript_cleanup,
-        desktop_session_cleanup=desktop_cleanup,
         event_session_close=event_close,
         await_cleanup=await_cleanup,
     )
@@ -90,8 +86,6 @@ def _root_session(
     return session, SimpleNamespace(
         transcript=transcript,
         store=store,
-        javascript_cleanup=javascript_cleanup,
-        desktop_cleanup=desktop_cleanup,
         event_close=event_close,
     )
 
@@ -159,7 +153,7 @@ def test_controller_rebuilds_workspace_tools_after_runtime_replacement(
     controller.history_workspace = str(tmp_path / "previous")
     controller.workspace_runtime = SimpleNamespace(replace=Mock())
     controller.execution = SimpleNamespace(
-        rebuild_client_registry=Mock(), external_mcp=SimpleNamespace(reset=Mock()),
+        external_mcp=SimpleNamespace(reset=Mock()),
     )
 
     workspace = ApplicationHost.set_history_workspace(
@@ -171,7 +165,6 @@ def test_controller_rebuilds_workspace_tools_after_runtime_replacement(
     assert workspace == normalized
     assert controller.history_workspace == normalized
     controller.execution.external_mcp.reset.assert_called_once_with()
-    controller.execution.rebuild_client_registry.assert_called_once_with()
 
 
 def test_application_host_exposes_turn_session_context_port() -> None:
@@ -245,18 +238,14 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     host.file_search = Mock()
     host.history_workspace = normalize_workspace(launch)
     host.settings = SettingsSession(config, Preferences(config), preset_permissions("auto"))
-    host.javascript_execution = SimpleNamespace()
-    host.desktop_execution = SimpleNamespace()
-    host.approval_coordinator = SimpleNamespace()
-    host.runtime_services = SimpleNamespace(
-        create_client_tool_registry=Mock(side_effect=ValueError("bad registry") if fail_preparation else None),
-    )
     host.execution = SimpleNamespace(
-        activate_client_registry=Mock(), external_mcp=McpRuntimeOwner(None),
+        external_mcp=McpRuntimeOwner(None),
     )
     codings = []
 
     def create_coding(**kwargs):
+        if fail_preparation and codings:
+            raise ValueError("bad workspace")
         coding = SimpleNamespace(
             root=kwargs["root"], user_shell=SimpleNamespace(), close=AsyncMock(),
             running_exec_sessions=AsyncMock(return_value={"items": []}),
@@ -285,7 +274,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     record = {"cid": "cid_next_12345678", "sid": "sid_next_1_abcdef", "workspace": str(target)}
     try:
         if fail_preparation:
-            with pytest.raises(ValueError, match="bad registry"):
+            with pytest.raises(ValueError, match="bad workspace"):
                 await resume_history_session(host, record)
             assert host.history_workspace == normalize_workspace(launch)
             catalog.assert_not_awaited()
@@ -293,7 +282,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
             assert conversation.sid == "sid_test_1_abcdef"
             root_resources.event_close.assert_not_awaited()
             runtime.replace_transcript.assert_not_called()
-            codings[1].close.assert_awaited_once()
+            assert len(codings) == 1
             codings[0].close.assert_not_awaited()
         else:
             assert await resume_history_session(host, record)
@@ -305,7 +294,6 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
             assert host.features.subagents
             assert host.workspace_runtime.coding is codings[1]
             assert host.agent_settings.max_depth == 3
-            host.execution.activate_client_registry.assert_called_once()
             root_resources.event_close.assert_awaited_once()
             assert root_resources.store.touch_session.call_args.kwargs["workspace"] == normalize_workspace(target)
             runtime.replace_transcript.assert_called_once()
@@ -355,13 +343,12 @@ def test_controller_keeps_workspace_when_runtime_replacement_fails(
     controller.workspace_runtime = SimpleNamespace(
         replace=Mock(side_effect=RuntimeError("replace failed")),
     )
-    controller.execution = SimpleNamespace(rebuild_client_registry=Mock())
+    controller.execution = SimpleNamespace()
 
     with pytest.raises(RuntimeError, match="replace failed"):
         ApplicationHost.set_history_workspace(controller, tmp_path / "current")
 
     assert controller.history_workspace == previous
-    controller.execution.rebuild_client_registry.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -374,8 +361,6 @@ async def test_controller_closes_shared_resources_in_order() -> None:
         close_subscription=lambda: step("subscription"),
         cancel_service_startup=lambda: step("service_startup"),
         close_approvals=lambda: step("approvals"),
-        close_javascript=lambda: step("javascript"),
-        close_desktop=lambda: step("desktop"),
         close_workspace=lambda: step("workspace_runtime"),
         close_execution=lambda: step("execution"),
         close_service=lambda: step("service_runtime"),
@@ -388,8 +373,6 @@ async def test_controller_closes_shared_resources_in_order() -> None:
         "subscription",
         "service_startup",
         "approvals",
-        "javascript",
-        "desktop",
         "workspace_runtime",
         "execution",
         "service_runtime",
@@ -401,21 +384,19 @@ async def test_process_resources_finish_cleanup_then_retry_only_failed_steps() -
     timeline = []
     observe_failure = Mock()
     startup_error = RuntimeError("startup cleanup failed")
-    desktop_error = OSError("desktop cleanup failed")
+    workspace_error = OSError("workspace cleanup failed")
 
     async def step(name):
         timeline.append(name)
         if name == "service_startup" and timeline.count(name) == 1:
             raise startup_error
-        if name == "desktop" and timeline.count(name) <= 2:
-            raise desktop_error
+        if name == "workspace_runtime" and timeline.count(name) <= 2:
+            raise workspace_error
 
     resources = ProcessResourceOwner(
         close_subscription=lambda: step("subscription"),
         cancel_service_startup=lambda: step("service_startup"),
         close_approvals=lambda: step("approvals"),
-        close_javascript=lambda: step("javascript"),
-        close_desktop=lambda: step("desktop"),
         close_workspace=lambda: step("workspace_runtime"),
         close_execution=lambda: step("execution"),
         close_service=lambda: step("service_runtime"),
@@ -424,48 +405,44 @@ async def test_process_resources_finish_cleanup_then_retry_only_failed_steps() -
 
     with pytest.raises(ExceptionGroup) as caught:
         await resources.close()
-    assert caught.value.exceptions == (startup_error, desktop_error)
+    assert caught.value.exceptions == (startup_error, workspace_error)
     assert observe_failure.call_args_list == [
         call("service_startup", startup_error),
-        call("desktop", desktop_error),
+        call("workspace", workspace_error),
     ]
     assert timeline == [
         "subscription",
         "service_startup",
         "approvals",
-        "javascript",
-        "desktop",
         "workspace_runtime",
         "execution",
         "service_runtime",
     ]
 
     timeline_before_retry = timeline.copy()
-    with pytest.raises(OSError, match="desktop cleanup failed"):
+    with pytest.raises(OSError, match="workspace cleanup failed"):
         await resources.close()
     await resources.close()
     await resources.close()
-    assert timeline == [*timeline_before_retry, "service_startup", "desktop", "desktop"]
+    assert timeline == [*timeline_before_retry, "service_startup", "workspace_runtime", "workspace_runtime"]
 
 
 @pytest.mark.anyio
 async def test_cancelled_resource_close_finishes_later_steps_before_propagating() -> None:
     started = asyncio.Event()
 
-    async def stop_desktop():
+    async def stop_workspace_close():
         started.set()
         await asyncio.Future()
 
-    desktop = AsyncMock(side_effect=stop_desktop)
+    workspace_close = AsyncMock(side_effect=stop_workspace_close)
     execution = AsyncMock()
     service = AsyncMock()
     resources = ProcessResourceOwner(
         close_subscription=AsyncMock(),
         cancel_service_startup=AsyncMock(),
         close_approvals=AsyncMock(),
-        close_javascript=AsyncMock(),
-        close_desktop=desktop,
-        close_workspace=AsyncMock(),
+        close_workspace=workspace_close,
         close_execution=execution,
         close_service=service,
         observe_failure=Mock(),
@@ -477,9 +454,9 @@ async def test_cancelled_resource_close_finishes_later_steps_before_propagating(
         await closing
     execution.assert_awaited_once()
     service.assert_awaited_once()
-    desktop.side_effect = None
+    workspace_close.side_effect = None
     await asyncio.gather(resources.close(), resources.close())
-    assert desktop.await_count == 2
+    assert workspace_close.await_count == 2
     execution.assert_awaited_once()
     service.assert_awaited_once()
 
@@ -503,15 +480,6 @@ async def test_root_session_end_uses_current_snapshot(
     snapshot = session.assistant_reply_snapshot()
     assert snapshot is not None
     assert snapshot.source == "  final answer\r\n"
-    assert [
-        item.args[0]
-        for item in resources.javascript_cleanup.await_args_list
-    ] == ["sid_test_1_abcdef"]
-    assert [
-        item.args[0]
-        for item in resources.desktop_cleanup.await_args_list
-    ] == ["sid_test_1_abcdef"]
-
     resources.transcript.open.assert_called_once_with()
     resources.transcript.append.assert_called_once_with(
         "session.ended",

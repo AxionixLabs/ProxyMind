@@ -7,22 +7,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent.ports import (
-    ApprovalCoordinatorPort,
     EffectJournalFactory,
     EnvironmentSnapshotCapability,
     ToolServiceCapability,
     HookRegistryFactory,
     InteractiveProcessCapability,
-    JavaScriptExecutionPort,
     ProcessCapability,
     SubscriptionHost,
     SubscriptionRuntime,
-    ToolRegistryPort,
     ToolRuntimeBuilder,
 )
-from agent.ports.desktop import DesktopExecutionPort
 from agent.ports.workspace import WorkspaceRuntimeFactory
-from .config.settings import FeatureSettings
 from .tools.execution import ToolExecutionAdapter
 from .turns.commands import TurnApplication
 
@@ -48,21 +43,6 @@ class SubscriptionRuntimeBuilder(typing.Protocol):
         ...
 
 
-class ClientToolRegistryBuilder(typing.Protocol):
-    """定义组合根创建工作区客户端工具注册表的工厂。"""
-
-    def __call__(
-        self,
-        *,
-        javascript: JavaScriptExecutionPort,
-        desktop: DesktopExecutionPort,
-        approval_coordinator: ApprovalCoordinatorPort | None,
-        features: FeatureSettings | None,
-    ) -> ToolRegistryPort:
-        """使用已组合能力创建一个新的客户端工具注册表。"""
-        ...
-
-
 @dataclass(frozen=True, slots=True)
 class RuntimeServices:
     """声明进程级运行能力及其短生命周期应用对象工厂。
@@ -76,7 +56,6 @@ class RuntimeServices:
     create_effect_journal: EffectJournalFactory
     tool_execution: ToolExecutionAdapter
     create_hook_registry: HookRegistryFactory
-    create_client_tool_registry: ClientToolRegistryBuilder
     create_tool_runtime: ToolRuntimeBuilder
     create_subscription_runtime: SubscriptionRuntimeBuilder | None = None
     create_workspace_runtime: WorkspaceRuntimeFactory | None = None
@@ -102,8 +81,6 @@ class RuntimeServices:
             raise TypeError("tool execution adapter is invalid")
         if not callable(self.create_hook_registry):
             raise TypeError("hook registry factory must be callable")
-        if not callable(self.create_client_tool_registry):
-            raise TypeError("client tool registry factory must be callable")
         if not callable(self.create_tool_runtime):
             raise TypeError("tool runtime factory must be callable")
         if (

@@ -99,7 +99,6 @@ from agent.protocol.items import (
     select_reply,
 )
 from agent.protocol.json_value import ThawedJsonValue
-from observability import observe
 from protocol.schema.stream_events import ContextCompactionEvent
 
 if typing.TYPE_CHECKING:
@@ -135,6 +134,7 @@ class NativeOutput:
     terminal_wait: tuple[str, str, str] | None = None
     terminal_wait_seq: int = 0
     host: HostCallbacks | None = None
+    sky_used: bool = False
     last_plan: PlanUpdateView | None = None
     proposed_plans: set[str] = field(default_factory=set)
     review_summary: tuple[str, str] | None = None
@@ -588,7 +588,7 @@ class NativeKernel:
                     if session is None or self.tool_execution is None or self.effect_journal is None:
                         raise RuntimeError("缺少本轮宿主工具执行端口")
                     callbacks.runner = ClientToolCallRunner(
-                        session=session, presentation=output.presentation, transcript=transcript,
+                        session=session, presentation=output.presentation,
                         tools=host_catalog(tools, exported), pref_config=preferences,
                         tool_execution=self.tool_execution,
                         activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),
@@ -599,11 +599,6 @@ class NativeKernel:
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result = RunResult(status="failed", error=str(exc))
             finally:
-                try:
-                    await ctx.desktop_activity.close()
-                except (OSError, RuntimeError) as exc:
-                    # Harness 已封闭旧活动并回收异常进程，清理故障不能覆盖本轮结果或取消信号。
-                    observe("desktop.activity.close_failed", level="WARNING", error_type=type(exc).__name__)
                 await sink.close_previews()
                 # 本地取消不代表内核已确认中断，预算停止则有已结算的物理轮次。
                 if ctx.session_state is not None and sink.usage:
@@ -649,13 +644,16 @@ class NativeKernel:
 
         ctx = execution.context
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        extensions = (
+            self.runtime.extensions(ctx.cwd, include_mcp=False) if self.review or self.user_shell
+            else await self.runtime.turn_extensions(ctx.cwd)
+        )
         config = await self.runtime.configure(
             ctx.cwd, host.preferences, None,
             operation="shell" if self.user_shell else "turn",
             user_input=not self.review and not self.user_shell and host.elicitation is not None,
             features=FeatureSettings() if self.review else self.features, agents=self.agents,
         )
-        extensions = self.runtime.extensions(ctx.cwd, include_mcp=not self.review and not self.user_shell)
         config = with_mcp_environment(config, extensions)
         params: Payload = {
             "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
@@ -676,7 +674,8 @@ class NativeKernel:
                 result = await self._submit(client, tid, execution, sink)
                 if result.reason == "input_rejected" and connection.initial_binding is not None:
                     connection.initial_binding.discard(tid)
-                connection.reusable = result.status == "completed"
+                # 普通 stdio 服务没有插件的轮次结束通知，释放使用过的会话以终止桌面活动。
+                connection.reusable = result.status == "completed" and not sink.sky_used
                 if connection.reusable and "mcp_servers" in extensions:
                     connection.refresh_servers(self.runtime, tid)
                 return result

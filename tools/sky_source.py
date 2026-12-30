@@ -11,7 +11,7 @@ from infrastructure.errors import AppError
 from tools.runtime_export import run
 
 SKY_REPOSITORY = "https://github.com/PlaxtonFlarion/Sky.git"
-SKY_REVISION = "e28126c1067e8b69989be83e26bba5feda495d51"
+SKY_REVISION = "8d5470a65dd7fb54f7e654574ac054e277779bce"
 
 
 def checkout(stage: Path) -> Path:
@@ -36,7 +36,7 @@ def prepare_driver(stage: Path, resources: Path) -> Path:
     resources.mkdir(parents=True)
     source = f"{SKY_REPOSITORY}\n{SKY_REVISION}"
     (resources / "SOURCE.txt").write_text(source + "\n", encoding="utf-8", newline="\n")
-    run(package, sys.executable, "-I", "contract.py", "python", str(Path(__file__).resolve().parents[1]),
+    run(package, sys.executable, "-I", "contract.py", "swift", str(package.resolve()),
         "--archive", str((resources / "SkyComputer-source.zip").resolve()), "--revision", SKY_REVISION)
     shutil.copy2(package / "LICENSE.md", resources)
     return package

@@ -203,6 +203,9 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
         text = "\n".join(f"{change.path}\n{change.diff}" for change in item.changes)
     elif isinstance(item, (DynamicToolCallThreadItem, McpToolCallThreadItem)):
         name = f"mcp__{item.server}__{item.tool}" if isinstance(item, McpToolCallThreadItem) else item.tool
+        if isinstance(item, McpToolCallThreadItem) and item.server == "cua_repl" and item.tool in {"js", "js_reset"}:
+            name = f"cua_repl_{item.tool}"
+            sink.sky_used = True
         duration = item.duration_ms
         if isinstance(item.arguments, dict):
             arguments = thaw_object(freeze_json(item.arguments, field_name="arguments"), field_name="arguments")
@@ -210,9 +213,6 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
             if sink.host is not None:
                 name = sink.host.display_name(name)
             parts = item.content_items or ()
-            if name == "computer":
-                # 桌面工具只在首项放置展示摘要，窗口和控件内容不复制到本地转录。
-                parts = parts[:1]
             text = "\n".join(
                 part.root.text for part in parts
                 if isinstance(part.root, InputTextDynamicToolCallOutputContentItem)
@@ -247,9 +247,9 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
         ok = False
     if isinstance(item, CommandExecutionThreadItem) and item.exit_code not in (None, 0):
         ok = False
-    javascript = isinstance(item, DynamicToolCallThreadItem) and name == CUA_REPL_JS_TOOL
-    if javascript and sink.host is not None:
-        data = sink.host.take_javascript_result(item.id, ok=ok, text=text)
+    javascript = isinstance(item, McpToolCallThreadItem) and name == CUA_REPL_JS_TOOL
+    if javascript:
+        data = {"output" if ok else "error": text}
     payload.update({
         "ok": ok, "status": status, "duration_ms": duration,
         "result": {"ok": ok, "text": text, "data": data, "attachments": []},

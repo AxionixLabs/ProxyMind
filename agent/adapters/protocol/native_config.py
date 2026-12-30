@@ -60,6 +60,7 @@ class NativeRuntime:
     on_warning: typing.Callable[[str, str], None] | None = None
     on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None
     desktop_available: typing.Callable[[], bool] | None = None
+    sky_server: typing.Callable[[], typing.Awaitable[dict[str, ThawedJsonValue] | None]] | None = None
 
     def skill_roots(self) -> tuple[Path, ...]:
         """按当前工作区的能力选择随附技能目录，技能发现和正文加载交给内核。"""
@@ -86,6 +87,24 @@ class NativeRuntime:
             **mcp_config(servers if include_mcp else None, menu.selections(servers) if menu else {}),
         }
 
+    async def turn_extensions(self, cwd: str) -> dict[str, ThawedJsonValue]:
+        """合并本轮可用的独立 Sky 连接，保留用户配置和内核的工具发现。"""
+        extensions = self.extensions(cwd)
+        if self.sky_server is None:
+            return extensions
+        try:
+            server = await self.sky_server()
+        except (OSError, RuntimeError, ValueError):
+            if self.on_warning:
+                self.on_warning(cwd, "Sky 组件校验或安装失败，本轮停用脚本及桌面操作")
+            return extensions
+        if server is not None:
+            servers = extensions.setdefault("mcp_servers", {})
+            if not isinstance(servers, dict) or "cua_repl" in servers:
+                raise ValueError("MCP 服务名 cua_repl 与内置 Sky 连接冲突")
+            servers["cua_repl"] = server
+        return extensions
+
     @classmethod
     def discover(
         cls, root: Path, state: Path, *,
@@ -97,6 +116,7 @@ class NativeRuntime:
         on_warning: typing.Callable[[str, str], None] | None = None,
         on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None,
         desktop_available: typing.Callable[[], bool] | None = None,
+        sky_server: typing.Callable[[], typing.Awaitable[dict[str, ThawedJsonValue] | None]] | None = None,
     ) -> NativeRuntime:
         """组合根提供安装器时只使用其验证的程序，源码开发可指定绝对路径。"""
         configured = os.environ.get("EIDOS_SERVER_BIN") if resolver is None else None
@@ -106,7 +126,7 @@ class NativeRuntime:
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
         return cls(
             binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
-            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available,
+            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available, sky_server,
         )
 
     async def resolve_binary(self, sdk_version: str) -> Path:

@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""构建正式 Windows x64 桌面组件，在打包前用宿主协议复验。"""
+"""构建正式 Windows x64 桌面组件，在打包前用 Sky 协议复验。"""
 
-import asyncio
 import shutil
 import sys
 import tempfile
@@ -14,23 +13,8 @@ from infrastructure.sidecars.assets import (
     WINDOWS_DESKTOP_EXECUTABLE,
     desktop_runtime_files,
 )
-from infrastructure.sidecars.desktop.session import create_desktop_session
 from tools import sky_source
 from tools.runtime_export import run
-
-
-async def verify(executable: Path) -> None:
-    """通过宿主的私有协议核对启动、能力与活动关闭，不枚举窗口或发送输入。"""
-    session = await create_desktop_session(executable, platform="win32")
-    try:
-        capabilities = session.capabilities
-        if (capabilities.coordinate_space != "physical_screen_pixels" or not capabilities.capture_supported
-                or not capabilities.input_supported):
-            raise AppError("Incomplete Windows desktop capabilities")
-        if await session.end_activity():
-            raise AppError("Unexpected interruption before the first desktop activity")
-    finally:
-        await session.close()
 
 
 def build(runtime: Path) -> None:
@@ -48,7 +32,6 @@ def build(runtime: Path) -> None:
                     shutil.copyfileobj(source, output)
         desktop_runtime_files(runtime, platform="win32")
         sky_source.verify_driver(package, runtime / WINDOWS_DESKTOP_EXECUTABLE)
-        asyncio.run(verify(runtime / WINDOWS_DESKTOP_EXECUTABLE))
 
 
 if __name__ == '__main__':

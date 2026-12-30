@@ -15,7 +15,6 @@ class ApprovalActionKind(enum.StrEnum):
     PERMISSION = "permission"
     MCP = "mcp"
     NETWORK = "network"
-    DESKTOP = "desktop"
 
 
 class ApprovalDecisionKind(enum.StrEnum):
@@ -483,31 +482,12 @@ class NetworkApprovalAction:
         _require_text("reason", self.reason)
 
 
-@dataclass(frozen=True, slots=True)
-class DesktopApprovalAction:
-    """描述本地桌面观察与操作的单次审批。"""
-
-    identity: ApprovalIdentity
-    execution: ExecutionIdentity
-    fingerprint: ActionFingerprint
-    operation: str
-    kind: typing.ClassVar[ApprovalActionKind] = ApprovalActionKind.DESKTOP
-
-    def __post_init__(self) -> None:
-        """限定当前桌面审批只接受已实现的动作。"""
-        _require_action_components(self.identity, self.execution, self.fingerprint)
-        if self.operation not in {"list_windows", "observe", "validate_observation", "activate", "click", "move",
-                                  "drag", "scroll", "press_key", "type_text", "invoke", "set_value"}:
-            raise ValueError("Unsupported desktop approval operation")
-
-
 ApprovalAction: typing.TypeAlias = (
     CommandApprovalAction
     | PatchApprovalAction
     | PermissionApprovalAction
     | McpApprovalAction
     | NetworkApprovalAction
-    | DesktopApprovalAction
 )
 
 

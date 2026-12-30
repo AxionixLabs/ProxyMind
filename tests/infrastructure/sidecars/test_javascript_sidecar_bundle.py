@@ -11,11 +11,7 @@ from unittest.mock import (
 
 import pytest
 
-from agent.ports.javascript import (
-    JavaScriptExecutionError,
-    JavaScriptFailureKind,
-)
-from infrastructure.sidecars.javascript import bundle
+from infrastructure.sidecars import sky as bundle
 from infrastructure.update import (
     sky_manifest,
     zyra,
@@ -24,8 +20,8 @@ from tests.fixtures import public_identifiers as published
 from tests.fixtures.sky import sky_receipt
 
 
-def _parse_bundle(data: bytes) -> bundle.JavaScriptBundle:
-    return bundle.JavaScriptBundle.from_verified(zyra.Receipt.parse(data, "sky", zyra.native_target()))
+def _parse_bundle(data: bytes) -> bundle.SkyBundle:
+    return bundle.SkyBundle.from_verified(zyra.Receipt.parse(data, "sky", zyra.native_target()))
 
 
 @pytest.mark.anyio
@@ -39,16 +35,15 @@ async def test_only_first_use_can_install_and_bad_receipts_do_not_trigger_instal
         patch.object(zyra.RuntimeSource, "invoke", side_effect=[None, None, payload, payload, b"{}"]) as invoke,
         patch.object(zyra.RuntimeSource, "schedule") as schedule,
     ):
-        with pytest.raises(JavaScriptExecutionError) as unavailable:
+        with pytest.raises(RuntimeError):
             await bundle.resolve_bundle(installer, install=False)
-        assert unavailable.value.kind == JavaScriptFailureKind.UNAVAILABLE
         result = await bundle.resolve_bundle(installer, install=True)
         assert result.node == Path(receipt["node"])
-        assert result.worker == Path(receipt["root"]) / bundle.WORKER
+        assert result.entry == Path(receipt["root"]) / bundle.ENTRY
         schedule.assert_not_called()
         assert await bundle.resolve_bundle(installer, install=True) == result
         schedule.assert_called_once()
-        with pytest.raises(JavaScriptExecutionError):
+        with pytest.raises(RuntimeError):
             await bundle.resolve_bundle(installer, install=True)
         assert invoke.await_args_list == [
             call("verify"), call("verify"), call("ensure", candidate=None, progress=None),
@@ -80,7 +75,7 @@ async def test_never_execute_from_path_or_current_directory(tmp_path: Path) -> N
     with patch.object(zyra.RuntimeSource, "invoke") as invoke:
         for path in invalid:
             assert not zyra.installer_available(path)
-            with pytest.raises(JavaScriptExecutionError, match="ZYRA_BIN"):
+            with pytest.raises(RuntimeError, match="ZYRA_BIN"):
                 await bundle.resolve_bundle(path, install=True)
         invoke.assert_not_called()
 
@@ -97,7 +92,8 @@ def test_mixed_install_root_separators_keep_fixed_entrypoints(tmp_path: Path) ->
             _parse_bundle(json.dumps(invalid).encode())
 
 
-def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path) -> None:
+@pytest.mark.parametrize("member", [sky_manifest.ENTRY, sky_manifest.WORKER])
+def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path, member: str) -> None:
     receipt = sky_receipt(tmp_path)
     for key, value in [
         ("component", "kernel"), ("target", "other"), ("version", "2.0.0"),
@@ -108,7 +104,7 @@ def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path) 
         with pytest.raises(ValueError):
             _parse_bundle(json.dumps({**receipt, key: value}).encode())
     root = Path(receipt["root"])
-    (root / bundle.WORKER).write_bytes(b"changed")
+    (root / member).write_bytes(b"changed")
     with pytest.raises(ValueError, match="digest"):
         _parse_bundle(json.dumps(receipt).encode())
     (root / "manifest.json").write_text("{}", encoding="utf-8")
@@ -129,7 +125,7 @@ def test_sky_rejects_incompatible_manifest_even_when_digest_matches(tmp_path, in
 def test_sky_rejects_ambiguous_protocol_and_oversized_worker(tmp_path: Path) -> None:
     receipt = sky_receipt(tmp_path)
     root = Path(receipt["root"])
-    size = (root / bundle.WORKER).stat().st_size
+    size = (root / sky_manifest.WORKER).stat().st_size
     with patch.object(sky_manifest, "MAX_WORKER_BYTES", size):
         assert sky_manifest.verify_sky_manifest(root, receipt["target"]).sha256 == receipt["manifestSha256"]
     with patch.object(sky_manifest, "MAX_WORKER_BYTES", size - 1), pytest.raises(ValueError, match="Oversized"):

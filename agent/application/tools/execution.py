@@ -10,7 +10,6 @@ from dataclasses import dataclass
 
 from agent.application.turns.context import ToolInvocation
 from agent.application.views.contracts import PresentationSink
-from agent.ports.javascript import NestedToolOutput
 from agent.ports.mcp_session import McpSessionPort
 
 __all__ = (
@@ -58,7 +57,6 @@ class ToolExecutionResult:
     data: typing.Any
     cost_ms: int
     status: ToolLifecycleStatus
-    nested_output: NestedToolOutput | None = None
 
 
 @typing.runtime_checkable

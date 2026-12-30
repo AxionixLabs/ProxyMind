@@ -4,8 +4,6 @@ import sys
 import zipfile
 from pathlib import Path
 from unittest.mock import (
-    AsyncMock,
-    Mock,
     patch,
 )
 
@@ -34,8 +32,8 @@ def driver_tools():
             assert Path(args[0]).is_file()
             return
         assert script == "contract.py"
-        assert args[0] == "python" and args[2] == "--archive" and args[4:] == ("--revision", sky_source.SKY_REVISION)
-        assert (Path(args[1]) / "agent/ports/desktop_contract.py").is_file()
+        assert args[0] == "swift" and args[2] == "--archive" and args[4:] == ("--revision", sky_source.SKY_REVISION)
+        assert Path(args[1]) == package.resolve()
         with zipfile.ZipFile(args[3], "x") as output:
             output.comment = f"{sky_source.SKY_REPOSITORY}\n{args[-1]}".encode("ascii")
             output.write(package / "Package.swift", "drivers/computer/Package.swift")
@@ -117,17 +115,13 @@ def test_production_build_invokes_macos_packager_directly(tmp_path):
     assert run.call_args.kwargs["cwd"] == runtime_release.ROOT
 
 
-@pytest.mark.parametrize("failure", [None, "license", "missing_runtime", "partial", "stopped", "handshake"])
+@pytest.mark.parametrize("failure", [None, "license", "missing_runtime", "handshake"])
 def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, failure, driver_tools):
     checkout = tmp_path / "Sky"
     package = checkout / "drivers/computer"
     package.mkdir(parents=True)
     (package / "LICENSE.md").write_bytes(b"license")
     (package / "Package.swift").write_bytes(b"package")
-    session = Mock(end_activity=AsyncMock(return_value=failure == "stopped"), close=AsyncMock())
-    session.capabilities = Mock(coordinate_space="physical_screen_pixels", input_supported=failure != "partial",
-                                capture_supported=True)
-
     def run(directory, python, isolated, script, option, output):
         assert directory == package
         assert (python, isolated, script, option) == (sys.executable, "-I", "build_windows.py", "--output")
@@ -144,19 +138,21 @@ def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, fail
         patch.object(runtime_release, "OUTPUT", tmp_path / "runtimes"),
         patch.object(sky_source, "checkout", return_value=checkout),
         patch.object(windows, "run", side_effect=run),
-        patch.object(windows, "create_desktop_session", return_value=session) as start,
     ):
         target = runtime_release.Target("cua", "win32", runtime_release.CUA_VERSION)
         if failure:
             if failure == "handshake":
-                start.side_effect = AppError("protocol mismatch")
+                archive = driver_tools.side_effect
+
+                def refuse_probe(*args):
+                    if args[3] == "verify_protocol.py":
+                        raise AppError("protocol mismatch")
+                    return archive(*args)
+
+                driver_tools.side_effect = refuse_probe
             with pytest.raises((AppError, ValueError)):
                 runtime_release.build(target, "-", None)
             assert not target.folder.exists()
-            if failure in {"partial", "stopped"}:
-                session.close.assert_awaited_once()
-            if failure in {"license", "missing_runtime"}:
-                start.assert_not_called()
             return
         result = runtime_release.build(target, "-", None)
         assert result == runtime_release.validate(target, target.folder)
@@ -167,7 +163,3 @@ def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, fail
             assert archive.read("drivers/computer/Package.swift") == b"package"
         assert set(result.files) == {path.name for path in desktop_runtime_files(runtime)}
     assert driver_tools.call_args.args[3] == "verify_protocol.py"
-    start.assert_awaited_once()
-    assert start.await_args.kwargs == {"platform": "win32"}
-    session.end_activity.assert_awaited_once()
-    session.close.assert_awaited_once()

@@ -628,9 +628,6 @@ def test_external_mcp_infrastructure_has_responsibility_modules() -> None:
         "composite_session.py",
         "errors.py",
         "local_session.py",
-        "local_tool_factory.py",
-        "local_tool_registry.py",
-        "nested_tool_results.py",
         "registry.py",
         "settings.py",
         "tool_catalog.py",
@@ -769,19 +766,8 @@ def test_local_tool_contracts_have_single_ownership_boundary() -> None:
         (PROJECT_ROOT / LEGACY_APP / "client_tools").glob("**/*.py")
     )
 
-    factory_path = (
-        PROJECT_ROOT / "infrastructure" / "mcp" / "local_tool_factory.py"
-    )
-    factory_tree = ast.parse(
-        factory_path.read_text(encoding="utf-8-sig"),
-        filename=str(factory_path),
-    )
-    factory_classes = {
-        node.name
-        for node in factory_tree.body
-        if isinstance(node, ast.ClassDef)
-    }
-    assert not factory_classes, "client tool factory must not own registry state"
+    for name in ("local_tool_registry", "local_tool_factory", "nested_tool_results"):
+        assert not (PROJECT_ROOT / "infrastructure" / "mcp" / f"{name}.py").exists()
 
 
 def test_tool_runtime_is_composed_at_process_root() -> None:
@@ -805,7 +791,9 @@ def test_tool_runtime_is_composed_at_process_root() -> None:
 
     assert "def create_tool_runtime(" in composition
     assert "create_tool_runtime=create_tool_runtime" in composition
-    assert "create_client_tool_registry=build_client_tool_registry" in composition
+    assert "create_client_tool_registry" not in composition
+    assert "client_registry" not in resources
+    assert "sky_server=" in host
     assert "create_builtin_tool_registry" not in composition
     assert "ToolRuntimeSources(" in resources
     assert "ToolRuntimeSources(" not in host
@@ -1083,31 +1071,13 @@ def test_hook_output_spill_is_not_host_owned() -> None:
     assert not (PROJECT_ROOT / "infrastructure/platform/hook_output_spill.py").exists()
 
 
-def test_javascript_sidecar_has_explicit_adapter_ownership() -> None:
-    """确保不可变 Bundle、Python Adapter 和 Harness 生命周期边界分离。"""
-    assert not (PROJECT_ROOT / "sidecars" / "js_repl").exists()
-    assert (PROJECT_ROOT / "infrastructure" / "sidecars" / "javascript" / "bundle.py").is_file()
-    assert not (PROJECT_ROOT / "js_repl").exists()
-    assert not (
-        PROJECT_ROOT / "infrastructure" / "platform" / "javascript_repl.py"
-    ).exists()
-
-    workspace = (
-        PROJECT_ROOT / "infrastructure" / "workspace" / "runtime.py"
-    ).read_text(encoding="utf-8-sig")
-    workspace_port = (
-        PROJECT_ROOT / "agent" / "ports" / "workspace.py"
-    ).read_text(encoding="utf-8-sig")
-    composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
-    host = (PROJECT_ROOT / "composition.py").read_text(encoding="utf-8-sig")
-
-    assert "JavaScriptSidecarProvider" not in workspace
-    assert "close_js_repl_session" not in workspace
-    assert "WorkspaceJavaScriptPort" not in workspace_port
-    assert "def create_javascript_provider(" in composition
-    assert "javascript_execution=javascript" in composition
-    assert "javascript_lifecycle=javascript" in composition
-    assert "close_javascript=self.javascript_lifecycle.close" in host
+def test_sky_mcp_has_no_python_execution_bridge() -> None:
+    sidecars = PROJECT_ROOT / "infrastructure" / "sidecars"
+    assert not list((sidecars / "javascript").glob("*.py"))
+    assert {p.name for p in (sidecars / "desktop").glob("*.py")} == {"__init__.py", "install.py"}
+    sky = (sidecars / "sky.py").read_text(encoding="utf-8")
+    assert '"--stdio"' in sky and "subprocess" not in sky and "call_tool" not in sky
+    assert not (PROJECT_ROOT / "agent" / "harness" / "sessions" / "desktop.py").exists()
 
 
 def test_runtime_environment_helpers_have_platform_ownership() -> None:

@@ -1,7 +1,5 @@
 import pytest
-from unittest.mock import Mock
 
-from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.config.schema import (
     ConfigValidationError,
     normalize_config,
@@ -10,8 +8,6 @@ from infrastructure.config.schema import (
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
 from agent.application.config.settings import FeatureSettings
-from agent.ports.desktop import DesktopExecutionPort
-from agent.ports.javascript import JavaScriptExecutionPort
 
 
 def test_feature_settings_use_normalized_defaults() -> None:
@@ -25,26 +21,6 @@ def test_feature_settings_use_normalized_defaults() -> None:
         "request_permissions_tool": False,
     }
     assert FeatureSettings.from_config(config) == FeatureSettings()
-
-
-@pytest.mark.parametrize("settings", [FeatureSettings(), FeatureSettings(
-    subagents=True, request_permissions_tool=True, exec_permission_approvals=True,
-)])
-def test_registry_exposes_only_host_extensions_and_javascript_dependencies(tmp_path, settings) -> None:
-    desktop = Mock(spec=DesktopExecutionPort)
-    tools = build_client_tool_registry(
-        javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
-        desktop=desktop, features=settings,
-    ).list_tools().tools
-    assert {tool.name for tool in tools} == {
-        "cua_repl_js", "cua_repl_js_reset",
-    }
-    description = next(tool.description for tool in tools if tool.name == "cua_repl_js")
-    assert description
-    for symbol in ("nodeRepl.write", "nodeRepl.capabilities", "dynamicImport", "hostTool", "emitImage"):
-        assert symbol in description
-    assert "接口可用不代表已获授权" in description
-    desktop.execute.assert_not_called()
 
 
 def test_feature_settings_read_explicit_config() -> None:
@@ -93,30 +69,6 @@ def test_optional_tool_features_can_be_enabled_explicitly() -> None:
 def test_invalid_feature_settings_are_rejected(features, message) -> None:
     with pytest.raises(ConfigValidationError, match=message):
         normalize_config({"features": features})
-
-
-@pytest.mark.parametrize("computer", [True, False])
-def test_js_repl_feature_removes_both_repl_tools_and_desktop(tmp_path, computer) -> None:
-    tools = build_client_tool_registry(
-        javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
-        features=FeatureSettings(js_repl=False, computer=computer),
-    ).list_tools().tools
-    names = {tool.name for tool in tools}
-
-    assert "cua_repl_js" not in names
-    assert "cua_repl_js_reset" not in names
-    assert not names
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_permission_flags_never_register_kernel_tools_in_host(enabled: bool) -> None:
-    tools = build_client_tool_registry(
-        javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
-        features=FeatureSettings(
-            computer=False, request_permissions_tool=enabled, exec_permission_approvals=enabled,
-        ),
-    ).list_tools().tools
-    assert {tool.name for tool in tools} == {"cua_repl_js", "cua_repl_js_reset"}
 
 
 @pytest.mark.parametrize(("feature", "enabled"), [("js_repl", False), ("computer", False)])

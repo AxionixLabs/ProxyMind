@@ -12,15 +12,7 @@ from agent.harness.execution.resources import ExecutionResources
 
 
 def _resources(
-    *,
-    client_registry_factory: Mock | None = None,
 ) -> tuple[ExecutionResources, SimpleNamespace]:
-    client_registry = SimpleNamespace(
-        list_tools=lambda: SimpleNamespace(tools=("one", "two")),
-    )
-    client_factory = client_registry_factory or Mock(
-        return_value=client_registry,
-    )
     runtime = SimpleNamespace(with_session=AsyncMock())
     runtime_builder = Mock(return_value=runtime)
 
@@ -29,34 +21,13 @@ def _resources(
 
     resources = ExecutionResources(
         tool_runtime_builder=runtime_builder,
-        client_registry_factory=client_factory,
         mcp_config=None,
         await_cleanup=await_cleanup,
     )
     return resources, SimpleNamespace(
-        client_factory=client_factory,
-        client_registry=client_registry,
         runtime=runtime,
         sources=runtime_builder.call_args.args[0],
     )
-
-
-def test_execution_resources_own_dynamic_tool_registry_snapshot() -> None:
-    resources, owned = _resources()
-
-    assert owned.client_factory.call_count == 0
-    assert resources.client_tool_count() == 2
-    assert owned.sources.client_registry() is owned.client_registry
-    assert owned.client_factory.call_count == 1
-
-    replacement = SimpleNamespace(
-        list_tools=lambda: SimpleNamespace(tools=("replacement",)),
-    )
-    owned.client_factory.return_value = replacement
-    resources.rebuild_client_registry()
-
-    assert owned.sources.client_registry() is replacement
-    assert owned.client_factory.call_count == 2
 
 
 def test_execution_resources_own_service_profile_and_environment_snapshot() -> None:

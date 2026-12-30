@@ -59,7 +59,6 @@ class CompositeToolRuntime(ToolRuntimePort):
         """冻结当前工具来源，构建组合会话并执行调用方用例。"""
         tool_context = await build_tool_context(
             service_session=service_session,
-            client_registry=self._sources.client_registry(),
         )
 
         await self.run_before_user_flow(before_user_flow)

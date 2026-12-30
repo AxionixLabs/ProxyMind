@@ -7,7 +7,6 @@ import time
 import typing
 from collections.abc import Mapping
 
-from mcp import types as mcp_types
 
 from agent.application.tools.execution import (
     ToolExecutionAdapter,
@@ -19,7 +18,6 @@ from agent.application.views.tool_execution import (
     show_tool_progress,
 )
 from agent.ports import McpSessionPort
-from infrastructure.mcp.nested_tool_results import nested_tool_output
 from infrastructure.mcp.tool_invocation import execute_tool
 from infrastructure.mcp.tool_results import (
     normalize_call_tool_result,
@@ -36,25 +34,6 @@ def _tool_result_data(fields: typing.Union[str, dict[str, typing.Any], typing.An
     if isinstance(fields, dict):
         return fields.get("data")
     return None
-
-
-def _optional_nested_output(
-    session: McpSessionPort,
-    *,
-    tool_name: str,
-    result: mcp_types.CallToolResult,
-    call_id: str,
-) -> dict[str, typing.Any] | None:
-    """为可成功回灌的结果生成嵌套输出，本地失败保留空值。"""
-    try:
-        return nested_tool_output(
-            session,
-            tool_name=tool_name,
-            result=result,
-            call_id=call_id,
-        )
-    except RuntimeError:
-        return None
 
 
 async def run_tool_step(
@@ -146,12 +125,6 @@ async def run_tool_step(
         data=_tool_result_data(fields),
         cost_ms=cost_ms,
         status="completed" if ok else "failed",
-        nested_output=_optional_nested_output(
-            session,
-            tool_name=name,
-            result=result,
-            call_id=invocation.call_id,
-        ),
     )
 
 

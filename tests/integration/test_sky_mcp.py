@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+# Notes: ==== Runtime ====
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+from mcp import ClientSession, StdioServerParameters, types
+from mcp.client.stdio import stdio_client
+
+from agent.adapters.protocol.native_callbacks import HostCallbacks
+from agent.adapters.protocol.native_config import NativeRuntime
+from agent.domain.mcp_elicitation import ElicitationResponse
+from infrastructure.sidecars import sky
+from infrastructure.update.sky_manifest import ENTRY, NODE, verify_sky_manifest
+from infrastructure.update.zyra import native_target
+
+
+@pytest.mark.anyio
+async def test_sky_connection_requires_verified_runtime_and_explicit_surfaces(tmp_path):
+    runtime = sky.SkyRuntime(tmp_path)
+    bundle = sky.SkyBundle(tmp_path / NODE, tmp_path / ENTRY)
+    driver = tmp_path / "driver"
+    with (
+        patch.object(sky, "installer_available", return_value=False) as available,
+        patch.object(sky, "resolve_bundle", new=AsyncMock(return_value=bundle)) as resolve,
+        patch.object(sky, "DesktopRuntimeInstaller") as installer,
+    ):
+        assert await runtime.server(enabled=True, computer=True) is None
+        available.return_value = True
+        assert await runtime.server(enabled=False, computer=True) is None
+        resolve.assert_not_called()
+        plain = await runtime.server(enabled=True, computer=False)
+        assert plain["command"] == str(bundle.node)
+        assert plain["args"] == [str(bundle.entry), "--stdio"]
+        assert plain["env"] == {} and plain["enabled_tools"] == ["js", "js_reset"]
+        installer.assert_not_called()
+        installer.return_value.ensure = AsyncMock(return_value=driver)
+        with patch.object(sky, "sys", SimpleNamespace(platform="darwin")):
+            desktop = await runtime.server(enabled=True, computer=True)
+        assert desktop["env"] == {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(driver)}
+        assert runtime.desktop_ready
+        assert await runtime.server(enabled=True, computer=False) == plain
+        assert not runtime.desktop_ready
+        resolve.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_merge_keeps_external_servers_and_fails_closed_on_conflict(tmp_path):
+    servers = {"docs": {"command": "docs"}}
+    warning = Mock()
+    resolver = AsyncMock(return_value={"command": "verified"})
+    runtime = NativeRuntime.discover(
+        tmp_path, tmp_path, extension_settings=lambda _: ((), servers), sky_server=resolver, on_warning=warning,
+    )
+    extensions = await runtime.turn_extensions("project")
+    assert extensions["mcp_servers"] == {**servers, "cua_repl": {"command": "verified"}}
+    assert "cua_repl" not in servers
+    resolver.side_effect = RuntimeError("private diagnostics")
+    assert (await runtime.turn_extensions("project"))["mcp_servers"] == servers
+    assert "private" not in warning.call_args.args[1]
+    resolver.side_effect = None
+    servers["cua_repl"] = {"command": "conflict"}
+    with pytest.raises(ValueError, match="cua_repl"):
+        await runtime.turn_extensions("project")
+
+
+@pytest.mark.anyio
+async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
+    if not os.environ.get("SKY_TEST_ROOT"):
+        pytest.skip("Set SKY_TEST_ROOT to the staged Sky cua_node directory")
+    root = Path(os.environ["SKY_TEST_ROOT"]).resolve()
+    verify_sky_manifest(root, native_target())
+    sky_runtime = sky.SkyRuntime(tmp_path)
+    sky_runtime.bundle = sky.SkyBundle(root / NODE, root / ENTRY)
+    with patch.object(sky, "installer_available", return_value=True):
+        config = await sky_runtime.server(enabled=True, computer=False)
+    dialog = AsyncMock()
+    dialog.request_elicitation.return_value = ElicitationResponse("accept", (("allow", True),))
+    host = HostCallbacks(SimpleNamespace(sid="local", turn_id="turn", agent=SimpleNamespace(agent_id="root")), {}, {}, dialog)
+    host.active_turn = ("thread", "turn")
+
+    async def elicit(context, params):
+        form = params.model_dump(mode="json", by_alias=True, exclude_none=True)
+        answer = await host.answer("mcpServer/elicitation/request", {
+            **form, "serverName": "cua_repl", "threadId": "thread", "turnId": "turn",
+        })
+        return types.ElicitResult.model_validate(answer)
+
+    params = StdioServerParameters(command=config["command"], args=config["args"], env=config["env"])
+    async with stdio_client(params) as streams, ClientSession(*streams, elicitation_callback=elicit) as client:
+        await client.initialize()
+        tools = {tool.name for tool in (await client.list_tools()).tools}
+        assert set(config["enabled_tools"]) <= tools and "computer" not in tools
+        meta = {"x-agent-runtime-turn-metadata": {"thread_id": "thread", "turn_id": "turn"}}
+        for index, code in enumerate(("const value = 21", "value * 2")):
+            reply = await client.call_tool("js", {"code": code}, meta={**meta, "callId": str(index)})
+            assert not reply.isError, reply.content
+        assert reply.content[0].text == "42"
+        assert dialog.request_elicitation.await_count == 2
+        host.active_turn = None
+        denied = await client.call_tool("js", {"code": "100"}, meta={**meta, "callId": "late"})
+        assert denied.isError and "declined" in denied.content[0].text
+        assert dialog.request_elicitation.await_count == 2
+
+
+if __name__ == '__main__':
+    pass

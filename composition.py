@@ -39,17 +39,11 @@ from agent.ports import (
     FrontendActivityPort,
     FrontendPort,
     HookRegistryPort,
-    JavaScriptExecutionPort,
-    JavaScriptSessionLifecyclePort,
     ProcessLifecyclePort,
     ProcessResourcePort,
     SubscriptionHost,
     SubscriptionRuntime,
     TurnCompletionPresenterPort,
-)
-from agent.ports.desktop import (
-    DesktopExecutionPort,
-    DesktopSessionLifecyclePort,
 )
 from agent.ports.presentation import ApplicationView
 from agent.stores.agents.graph import HistoricalAgentIndex
@@ -83,6 +77,7 @@ from infrastructure.platform.network import StaticNetworkPolicy
 from infrastructure.services.runtime_owner import ServiceRuntimeOwner
 from infrastructure.services.configuration_host import ConfigServiceRuntime
 from infrastructure.services.turn_environment import capture_turn_environment
+from infrastructure.sidecars.sky import SkyRuntime
 from infrastructure.update.kernel import kernel_resolver
 from observability import (
     observe,
@@ -155,10 +150,6 @@ class ApplicationHost:
         workspace_root: str | Path | None,
         application_layout: ApplicationLayout | None,
         runtime_services: RuntimeServices,
-        javascript_execution: JavaScriptExecutionPort,
-        javascript_lifecycle: JavaScriptSessionLifecyclePort,
-        desktop_execution: DesktopExecutionPort,
-        desktop_lifecycle: DesktopSessionLifecyclePort,
         config_session: ConfigSession,
         configuration_service: ConfigServiceRuntime | None,
         preferences: Preferences,
@@ -192,10 +183,6 @@ class ApplicationHost:
         self.history_workspace = normalize_workspace(workspace_root or Path.cwd())
         self.application_layout = application_layout
         self.runtime_services = runtime_services
-        self.javascript_execution = javascript_execution
-        self.javascript_lifecycle = javascript_lifecycle
-        self.desktop_execution = desktop_execution
-        self.desktop_lifecycle = desktop_lifecycle
         self.frontend = frontend
         self.lifecycle = lifecycle
         self.activity = activity
@@ -288,14 +275,6 @@ class ApplicationHost:
 
         self.execution = ExecutionResources(
             tool_runtime_builder=runtime_services.create_tool_runtime,
-            client_registry_factory=(
-                lambda: runtime_services.create_client_tool_registry(
-                    javascript=self.javascript_execution,
-                    desktop=self.desktop_execution,
-                    approval_coordinator=self.approval_coordinator,
-                    features=self.features,
-                )
-            ),
             mcp_config=self.settings.config,
             await_cleanup=self.lifecycle.await_cleanup,
         )
@@ -318,6 +297,7 @@ class ApplicationHost:
             transcripts=transcripts,
         )
         root = application_layout.root if application_layout else Path(__file__).resolve().parent
+        sky = SkyRuntime(root)
         receiver = self.frontend.runtime
         self.local_sessions = NativeSessions(
             NativeRuntime.discover(
@@ -326,9 +306,8 @@ class ApplicationHost:
                 extension_settings=self._extension_settings,
                 mcp_menu=lambda: self.execution.external_mcp,
                 skill_settings=lambda: self.settings.config.load().get("skills"),
-                desktop_available=lambda: (
-                    self.features.js_repl and self.features.computer and self.javascript_execution.can_start
-                ),
+                desktop_available=lambda: sky.desktop_ready and self.features.js_repl and self.features.computer,
+                sky_server=lambda: sky.server(enabled=self.features.js_repl, computer=self.features.computer),
                 on_warning=self._kernel_warning,
                 on_skills=receiver.refresh_skills if isinstance(receiver, SkillCatalogReceiver) else None,
             ),
@@ -355,8 +334,6 @@ class ApplicationHost:
             output_record_path=str(self.report.output_record_path or ""),
             transcript_factory=transcripts.writer,
             transcript_path_for=transcripts.path_for_session,
-            javascript_session_cleanup=self.javascript_lifecycle.close_session,
-            desktop_session_cleanup=self.desktop_lifecycle.close_session,
             event_session_close=close_session,
             await_cleanup=self.lifecycle.await_cleanup,
             session_deletion_store=deletion_store,
@@ -379,8 +356,6 @@ class ApplicationHost:
             close_subscription=self.subscription.close,
             cancel_service_startup=self.service_runtime.cancel_startup,
             close_approvals=self.approval_coordinator.close,
-            close_javascript=self.javascript_lifecycle.close,
-            close_desktop=self.desktop_lifecycle.close,
             close_workspace=self.workspace_runtime.close,
             close_execution=self._close_execution,
             close_service=self._close_services,
@@ -392,7 +367,6 @@ class ApplicationHost:
             run_id=self.report.run_id,
             workspace=self.history_workspace,
             animate=self.activity.enabled,
-            client_tools=self.execution.client_tool_count(),
         )
 
     async def _close_execution(self) -> None:
@@ -448,13 +422,12 @@ class ApplicationHost:
         return self.hooks.approved(workspace, resolution), resolution.config.get("mcp_servers")
 
     def set_history_workspace(self, workspace: str | Path) -> str:
-        """原子替换后续 Turn 使用的工作区能力和工具注册表。"""
+        """原子替换后续 Turn 使用的工作区能力。"""
         normalized = normalize_workspace(workspace)
         if normalized and normalized != self.history_workspace:
             self.workspace_runtime.replace(normalized)
             self.history_workspace = normalized
             self.execution.external_mcp.reset()
-            self.execution.rebuild_client_registry()
             observe("workspace.changed", workspace=self.history_workspace)
         return self.history_workspace
 
@@ -488,17 +461,6 @@ class ApplicationHost:
         resources = self.workspace_runtime.prepare(
             normalized, network_access=settings.permissions.network_access,
         )
-        try:
-            client = self.runtime_services.create_client_tool_registry(
-                javascript=self.javascript_execution,
-                desktop=self.desktop_execution,
-                approval_coordinator=self.approval_coordinator,
-                features=features,
-            )
-        except BaseException:
-            await self.lifecycle.await_cleanup(resources.coding.close())
-            raise
-
         def publish() -> None:
             """同步发布组合阶段已验证的工作区绑定。"""
             settings.commit()
@@ -506,7 +468,6 @@ class ApplicationHost:
             self.features = features
             self.agent_settings = agents
             self.hook_startup_warnings = resolution.hook_warnings
-            self.execution.activate_client_registry(client)
 
         return WorkspaceChange(
             self.workspace_runtime,

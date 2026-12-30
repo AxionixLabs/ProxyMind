@@ -13,6 +13,8 @@ KERNEL_ONLY_TOOLS = frozenset({
     "apply_patch", "request_permissions", "update_plan", "thread/shellCommand", "command/exec",
 })
 
+RESERVED_HOST_TOOLS = KERNEL_ONLY_TOOLS | {"computer", CUA_REPL_JS_TOOL, CUA_REPL_JS_RESET_TOOL}
+
 ToolFilterMode = typing.Literal["app", "api"]
 ModeToolPolicy = dict[str, tuple[Rule, ...] | None]
 

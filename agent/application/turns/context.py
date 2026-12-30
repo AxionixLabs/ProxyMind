@@ -4,7 +4,6 @@
 import typing
 from dataclasses import (
     dataclass,
-    field,
     replace,
 )
 
@@ -16,7 +15,6 @@ from agent.ports import (
     TurnCleanupPort,
     TranscriptFactory,
 )
-from agent.ports.desktop import DesktopActivity
 from protocol.schema.identifiers import (
     normalize_turn_id,
     short_uid,
@@ -177,7 +175,6 @@ class TurnContext:
     session_started: bool = False
     session_mode: typing.Literal["create", "existing"] = "existing"
     session_start_reason: str = ""
-    desktop_activity: DesktopActivity = field(default_factory=DesktopActivity, init=False, repr=False, compare=False)
 
     @classmethod
     def create(

@@ -21,7 +21,7 @@ def sky_receipt(tmp_path: Path, *, protocol: int = 1, worker_protocol: int = 1,
     manifest = json.dumps({
         "protocol": protocol, "version": "0.1.0", "platform": platform, "arch": arch,
         "node_modules": "bin/node_modules", "node_path": node, "mcp_entry": entry,
-        "node_repl": api,
+        "node_repl": api, "standalone_mcp": {"protocol": 1, "driver": 1},
         "files": {path: hashlib.sha256(data).hexdigest() for path, data in files.items()},
     }).encode()
     digest = hashlib.sha256(manifest).hexdigest()

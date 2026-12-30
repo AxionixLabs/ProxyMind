@@ -13,7 +13,6 @@ from dataclasses import (
     dataclass,
     field,
 )
-from enum import Flag
 from pathlib import Path
 
 from agent.adapters.protocol.native_config import HOST_CALLBACK_TIMEOUT_SEC
@@ -22,7 +21,6 @@ from agent.application.mcp.elicitation import (
     elicitation_text,
 )
 from agent.application.tools.catalog import meta_for_tool
-from agent.application.tools.javascript import CUA_REPL_JS_TOOL_NAMES
 from agent.application.turns.context import (
     ToolInvocation,
     TurnContext,
@@ -35,8 +33,7 @@ from agent.domain.mcp_elicitation import (
     McpInvocation,
 )
 from agent.domain.tool_policy import (
-    CUA_REPL_JS_TOOL,
-    KERNEL_ONLY_TOOLS,
+    RESERVED_HOST_TOOLS,
 )
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports.mcp_elicitation import McpElicitationHandler
@@ -48,39 +45,18 @@ if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
-_RESERVED_TOOLS = KERNEL_ONLY_TOOLS | {"computer"}
 
 
-class _Exposure(Flag):
-    """区分模型可见与脚本可调用，工具来源由宿主核验。"""
-
-    HIDDEN = 0
-    DIRECT = 1
-    NESTED = 2
-
-
-def _local_tool(meta: ThawedJsonValue) -> bool:
-    """只允许本地注册表提供脚本入口。"""
-    return (
-        isinstance(meta, dict) and meta.get("client_builtin") is True
-        and not meta.get("external") and not meta.get("service")
-    )
-
-
-def _exposure(name: str, tool: Payload) -> _Exposure:
+def _exposure(name: str, tool: Payload) -> bool:
     """在本轮过滤后的目录上确定调用入口，服务不能覆盖本地保留名。"""
     meta = tool.get("meta")
     if (
-        not name or name in _RESERVED_TOOLS or name != name.strip() or name.startswith("mcp__")
+        not name or name in RESERVED_HOST_TOOLS or name != name.strip() or name.startswith("mcp__")
         or not isinstance(tool.get("inputSchema"), dict) or not isinstance(meta, dict)
         or meta.get("hidden") or meta.get("external")
     ):
-        return _Exposure.HIDDEN
-    if name in CUA_REPL_JS_TOOL_NAMES:
-        return _Exposure.DIRECT if _local_tool(meta) else _Exposure.HIDDEN
-    if meta.get("service") is True and not meta.get("client_builtin"):
-        return _Exposure.DIRECT | _Exposure.NESTED
-    return _Exposure.HIDDEN
+        return False
+    return meta.get("service") is True and not meta.get("client_builtin")
 
 
 def _function_name(name: str) -> str:
@@ -93,14 +69,13 @@ def _function_name(name: str) -> str:
 
 
 def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
-    """仅导出可直调的动态工具，桌面能力通过本轮脚本说明提供。"""
+    """只导出业务服务的动态工具。"""
     result: dict[str, Payload] = {}
     for tool in tools:
         name = tool.get("name")
         if not isinstance(name, str):
             continue
-        exposure = _exposure(name, tool)
-        if _Exposure.DIRECT not in exposure:
+        if not _exposure(name, tool):
             continue
         if name in result:
             raise ValueError(f"重复的宿主工具 {name}")
@@ -112,16 +87,14 @@ def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
 
 
 def host_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Payload]:
-    """只保留核验过的宿主工具，业务工具通过本轮元数据声明脚本可见性。"""
+    """只保留核验过的宿主工具。"""
     allowed: list[Payload] = []
     for tool in tools:
         name = tool.get("name")
         if not isinstance(name, str) or name not in exported:
             continue
-        exposure = _exposure(name, tool)
-        meta = tool.get("meta")
-        if _Exposure.DIRECT in exposure and isinstance(meta, dict):
-            allowed.append({**tool, "meta": {**meta, "script_visible": _Exposure.NESTED in exposure}})
+        if _exposure(name, tool):
+            allowed.append(tool)
     return allowed
 
 
@@ -347,7 +320,6 @@ class HostCallbacks:
     runner: ClientToolCallRunner | None = None
     active_turn: tuple[str, str] | None = field(default=None, init=False)
     _names: dict[str, str] = field(default_factory=dict, init=False)
-    _javascript_results: dict[str, tuple[bool, str, str]] = field(default_factory=dict, init=False, repr=False)
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
 
@@ -356,24 +328,13 @@ class HostCallbacks:
         for name, spec in self.tools.items():
             function = spec.get("name")
             if (not isinstance(function, str) or not function or function in self._names
-                    or name in _RESERVED_TOOLS or function in _RESERVED_TOOLS):
+                    or name in RESERVED_HOST_TOOLS or function in RESERVED_HOST_TOOLS):
                 raise ValueError(f"宿主工具函数名无效或冲突 {name}")
             self._names[function] = name
 
     def display_name(self, function: str) -> str:
         """仅将当前轮次已发布的动态函数还原为宿主工具名。"""
         return self._names.get(function, function)
-
-    def take_javascript_result(self, call_id: str, *, ok: bool, text: str) -> Payload:
-        """仅在内核确认同一调用的终态和返回文本后交付公开的脚本输出。"""
-        result = self._javascript_results.get(call_id)
-        if result is None:
-            return {}
-        del self._javascript_results[call_id]
-        success, response, output = result
-        if success != ok or response != text:
-            return {}
-        return {"output" if ok else "error": output}
 
     async def file_change(
         self, thread_id: str, turn_id: str, item: FileChangeThreadItem, *, completed: bool,
@@ -651,14 +612,6 @@ class HostCallbacks:
         )
         outcome = await self.runner.execute(invocation)
         result_text = "\n".join((outcome.result.text, *outcome.additional_context))
-        if name == CUA_REPL_JS_TOOL:
-            # SDK 只回送模型文本，空输出和脚本主动打印的完成提示在其中无法区分。
-            data = outcome.result.fields.get("data")
-            if isinstance(data, dict):
-                value = data.get("output" if outcome.result.ok else "error_summary")
-                if isinstance(value, str):
-                    output = "\n".join((value, *outcome.additional_context))
-                    self._javascript_results[call] = (outcome.result.ok, result_text, output)
         content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
         attachments = outcome.result.fields.get("attachments")
         if isinstance(attachments, list):

@@ -6,30 +6,12 @@ from unittest.mock import AsyncMock
 import pytest
 from mcp import types as mcp_types
 
-from agent.application.tools.definitions import ClientTool
-from agent.application.tools.results import (
-    LocalToolResult,
-    LocalToolSource,
-)
-from infrastructure.mcp.local_tool_registry import ToolRegistry
 from infrastructure.mcp.composite_session import CompositeToolSession
 from agent.application.turns.context import (
     AgentContext,
     TurnContext,
 )
 from agent.domain.policies import preset_permissions
-
-
-def _local_result(
-    tool: str,
-    source: LocalToolSource = LocalToolSource.CLIENT,
-) -> LocalToolResult:
-    return LocalToolResult(
-        tool=tool,
-        source=source,
-        ok=True,
-        text="done",
-    )
 
 
 def _mcp_result() -> mcp_types.CallToolResult:
@@ -54,146 +36,6 @@ def _child_turn() -> TurnContext:
         permissions=preset_permissions("auto"),
         turn_id="turn_child",
     )
-
-
-def _client_tool(name: str = "inspect_context") -> ClientTool:
-    async def handler(arguments, runtime):
-        return _local_result(name)
-
-    return ClientTool(
-        name=name,
-        description="test",
-        input_schema={"type": "object"},
-        handler=handler,
-    )
-
-
-def test_local_tool_registry_rejects_duplicate_names() -> None:
-    with pytest.raises(ValueError, match="duplicate client tool"):
-        ToolRegistry([_client_tool(), _client_tool()])
-
-
-def test_local_tool_registry_owns_source_metadata() -> None:
-    tool = ClientTool(
-        name="inspect_context",
-        description="test",
-        input_schema={"type": "object"},
-        handler=_client_tool().handler,
-        meta={"client_builtin": False, "title": "Inspect context"},
-    )
-
-    listed = ToolRegistry([tool]).list_tools().tools
-
-    assert listed[0].meta == {
-        "client_builtin": True,
-        "title": "Inspect context",
-    }
-
-
-def test_local_tool_result_freezes_structured_fields() -> None:
-    data = {"items": [{"value": 1}]}
-    result = LocalToolResult(
-        tool="inspect_context",
-        source=LocalToolSource.CLIENT,
-        ok=True,
-        text="done",
-        data=data,
-    )
-
-    data["items"][0]["value"] = 2
-
-    assert result.data["items"][0]["value"] == 1
-
-
-def test_local_tool_result_rejects_non_json_data() -> None:
-    with pytest.raises(TypeError, match="non-serializable"):
-        LocalToolResult(
-            tool="inspect_context",
-            source=LocalToolSource.CLIENT,
-            ok=True,
-            text="done",
-            data={"value": object()},
-        )
-
-
-@pytest.mark.anyio
-async def test_local_tool_registry_rejects_result_identity_mismatch() -> None:
-    async def handler(arguments, runtime):
-        return _local_result("other_tool")
-
-    registry = ToolRegistry([ClientTool(
-        name="inspect_context",
-        description="test",
-        input_schema={"type": "object"},
-        handler=handler,
-    )])
-
-    with pytest.raises(ValueError, match="identity does not match"):
-        await registry.call_tool(
-            SimpleNamespace(),
-            "inspect_context",
-            turn_context=_child_turn(),
-            pref_config={},
-        )
-
-
-@pytest.mark.anyio
-async def test_client_tool_receives_complete_turn_context() -> None:
-    received = []
-
-    async def handler(arguments, runtime):
-        received.append((arguments, runtime))
-        return _local_result("inspect_context")
-
-    registry = ToolRegistry([ClientTool(
-        name="inspect_context",
-        description="test",
-        input_schema={"type": "object"},
-        handler=handler,
-    )])
-    session = CompositeToolSession(client_registry=registry)
-    turn = _child_turn()
-    pref_config = {"primary": {"model": "test-model"}}
-
-    result = await session.call_tool(
-        "inspect_context",
-        {"value": 1},
-        call_id="call_child",
-        turn_context=turn,
-        pref_config=pref_config,
-    )
-
-    assert result.isError is False
-    arguments, runtime = received[0]
-    assert arguments == {"value": 1}
-    assert runtime.turn_context is turn
-    assert runtime.turn_context.agent.agent_id == "agent_child"
-    assert runtime.turn_context.agent.root_session_id == "sid_root"
-    assert runtime.turn_context.agent.depth == 1
-    assert runtime.pref_config == pref_config
-    assert runtime.pref_config is not pref_config
-    assert runtime.call_id == "call_child"
-
-
-@pytest.mark.anyio
-async def test_client_tool_rejects_missing_turn_context() -> None:
-    handler = AsyncMock(return_value=_local_result("inspect_context"))
-    registry = ToolRegistry([ClientTool(
-        name="inspect_context",
-        description="test",
-        input_schema={"type": "object"},
-        handler=handler,
-    )])
-    session = CompositeToolSession(client_registry=registry)
-
-    with pytest.raises(TypeError, match="turn context is required"):
-        await session.call_tool(
-            "inspect_context",
-            {},
-            pref_config={},
-        )
-
-    handler.assert_not_awaited()
 
 
 @pytest.mark.anyio

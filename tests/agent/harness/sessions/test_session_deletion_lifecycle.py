@@ -314,16 +314,16 @@ async def test_recovery_preserves_original_root_and_unrelated_current_session() 
 
 
 @pytest.mark.anyio
-async def test_javascript_close_failure_keeps_intent_for_retry() -> None:
+async def test_event_close_failure_keeps_intent_for_retry() -> None:
     session, resources = _bound_session()
     store, remote = _Store(), _Remote()
     session._thread_deletion, session._session_deletion_store = remote, store
-    resources.javascript_cleanup.side_effect = OSError("sidecar is still closing")
-    result = await session.delete_current("delete_sidecar_close")
+    resources.event_close.side_effect = OSError("events are still closing")
+    result = await session.delete_current("delete_event_close")
     assert result.status == "local_failed" and result.threads_deleted
     assert store.deleted == [] and store.pending()
-    resources.transcript.append.assert_not_called()
-    resources.javascript_cleanup.side_effect = None
+    resources.transcript.append.assert_called_once_with("session.ended", actor="system", payload={"reason": "deleted"})
+    resources.event_close.side_effect = None
     assert (await session.recover_delete(result.request_id)).complete
     assert len(remote.requests) == len(remote.recovery_requests) == 1
 

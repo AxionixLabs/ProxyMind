@@ -6,7 +6,6 @@ import typing
 from pathlib import Path
 
 from agent.application.services import (
-    ClientToolRegistryBuilder,
     RuntimeServices,
     SubscriptionRuntimeBuilder,
 )
@@ -64,7 +63,6 @@ def create_runtime_services(
     *,
     effect_journal_path: str | Path,
     create_hook_registry: HookRegistryFactory,
-    create_client_tool_registry: ClientToolRegistryBuilder,
     create_tool_runtime: ToolRuntimeBuilder,
     tool_execution: ToolExecutionAdapter,
     create_subscription_runtime: SubscriptionRuntimeBuilder | None = None,
@@ -81,7 +79,6 @@ def create_runtime_services(
         ),
         tool_execution=tool_execution,
         create_hook_registry=create_hook_registry,
-        create_client_tool_registry=create_client_tool_registry,
         create_tool_runtime=create_tool_runtime,
         create_subscription_runtime=create_subscription_runtime,
         create_workspace_runtime=create_workspace_runtime,

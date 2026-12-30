@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""制包与宿主启动共用的 Sky 工作进程契约，完整发行验签由 Zyra 负责。"""
+"""制包与宿主启动共用的 Sky MCP 契约，完整发行验签由 Zyra 负责。"""
 
 import hashlib
 import re
@@ -31,7 +31,7 @@ class SkyManifest:
 
 
 def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
-    """只接受固定的本机入口和协议，按清单核对实际执行的 worker。"""
+    """只接受固定的本机入口和协议，按清单核对服务和工作进程。"""
     path = root / "manifest.json"
     if not path.is_file() or is_link_or_reparse_point(path):
         raise ValueError("Invalid Sky manifest path")
@@ -39,11 +39,14 @@ def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
         raw = stream.read(MAX_METADATA + 1)
     manifest = parse_metadata(raw)
     api = manifest.get("node_repl")
+    mcp = manifest.get("standalone_mcp")
     files = manifest.get("files")
     version = manifest.get("version")
     if (
         type(manifest.get("protocol")) is not int or manifest["protocol"] != 1
         or not isinstance(api, dict) or type(api.get("protocol")) is not int
+        or not isinstance(mcp, dict) or any(type(n) is not int for n in mcp.values())
+        or mcp != {"protocol": 1, "driver": 1}
         or api != {"protocol": 1, "worker": WORKER}
         or not isinstance(version, str) or not version
         or f"{manifest.get('platform')}-{manifest.get('arch')}" != target
@@ -61,9 +64,10 @@ def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
             raise ValueError("Invalid Sky runtime member")
     if (root / WORKER).stat().st_size > MAX_WORKER_BYTES:
         raise ValueError("Oversized Sky worker")
-    with (root / WORKER).open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != files[WORKER]:
-            raise ValueError("Sky worker integrity check failed: invalid digest")
+    for member in (ENTRY, WORKER):
+        with (root / member).open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != files[member]:
+                raise ValueError("Sky worker or MCP entry integrity check failed: invalid digest")
     return SkyManifest(version, hashlib.sha256(raw).hexdigest())
 
 

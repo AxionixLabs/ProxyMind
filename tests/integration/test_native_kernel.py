@@ -50,12 +50,10 @@ from agent.adapters.protocol.native_sessions import (
 )
 from agent.adapters.protocol.native_tasks import NativeTasks
 from agent.adapters.protocol.turn_setup import review_target
-from agent.application.config.settings import FeatureSettings
 from agent.application.turns.run_result import RunResult
 from agent.application.views import NativeToolResultView
 from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.domain.policies import PermissionSettings
-from agent.domain.tool_policy import filter_mode_tools
 from agent.domain.transcripts import TranscriptEntry
 from agent.ports.process_tools import KernelTerminal
 from agent.ports.session_deletion import (
@@ -70,8 +68,6 @@ from agent.protocol.commands import (
     SubmitTurnCommand,
 )
 from infrastructure.config.paths import STATE_HOME_ENV
-from infrastructure.mcp.local_tool_factory import build_client_tool_registry
-from infrastructure.mcp.tool_catalog import build_tool_context
 from metadata import const
 
 
@@ -478,32 +474,19 @@ async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("ok", "data", "expected"), [
-    (True, {"output": ""}, {"output": ""}),
-    (True, {"output": "JavaScript cell completed."}, {"output": "JavaScript cell completed."}),
-    (True, {"output": "54"}, {"output": "54"}),
-    (False, {"error": "private stderr", "error_summary": "Error: missing"}, {"error": "Error: missing"}),
-    (False, {"error": "private stderr"}, {}),
-])
-async def test_javascript_callback_preserves_model_text_and_projects_only_public_output(ok, data, expected):
+@pytest.mark.parametrize("ok", [True, False])
+async def test_sky_native_mcp_events_render_title_without_forwarding_images(ok):
     api = pytest.importorskip("agent_runtime.generated.v2_all")
-    name = "cua_repl_js"
     args = {"title": "检查费用", "code": "check()"}
-    tool = {"name": name, "inputSchema": {}, "meta": {"client_builtin": True}}
-    message = (data.get("output") or "JavaScript cell completed.") if ok else "execution failed"
-    text = f"tool={name} target=local ok={ok} {message}"
-    runner = Mock(tools=[tool])
-    runner.execute = AsyncMock(return_value=SimpleNamespace(
-        result=SimpleNamespace(ok=ok, text=text, fields={"data": data}), additional_context=(),
-    ))
-    host = HostCallbacks(Mock(), host_tools([tool]), {}, None, runner)
+    text = "54" if ok else "execution failed"
+    expected = {"output" if ok else "error": text}
     output = SimpleNamespace(presentation=AsyncMock())
     transcript = Mock()
-    sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set(), host=host)
-    item = {"type": "dynamicToolCall", "tool": name, "arguments": args, "id": "call-js"}
+    sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set())
+    item = {"type": "mcpToolCall", "server": "cua_repl", "tool": "js", "arguments": args, "id": "call-js"}
     await sink.project_item(api.ThreadItem.model_validate({**item, "status": "inProgress"}), completed=False)
-    reply = await host.answer("item/tool/call", {"tool": name, "arguments": args, "callId": item["id"]})
-    assert reply == {"success": ok, "contentItems": [{"type": "inputText", "text": text}]}
+    assert sink.sky_used
+    reply = {"result": {"content": [{"type": "text", "text": text}, {"type": "image", "data": "secret"}]}} if ok else {"error": {"message": text}}
     done = api.ThreadItem.model_validate({**item, **reply, "status": "completed" if ok else "failed"})
     await sink.project_item(done, completed=True)
     await sink.project_item(done, completed=True)
@@ -516,7 +499,6 @@ async def test_javascript_callback_preserves_model_text_and_projects_only_public
     recorded = transcript.append.call_args.kwargs["payload"]
     assert recorded["arguments"] == args
     assert recorded["result"] == {"ok": ok, "text": text, "data": expected, "attachments": []}
-    assert host.take_javascript_result(item["id"], ok=ok, text=text) == {}
 
 
 @pytest.mark.anyio
@@ -1059,38 +1041,6 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("features", "can_start"), [
-    (FeatureSettings(), True),
-    (FeatureSettings(), False),
-    (FeatureSettings(js_repl=False), True),
-    (FeatureSettings(computer=False), True),
-    (FeatureSettings(computer=False), False),
-    (FeatureSettings(subagents=True, exec_permission_approvals=True, request_permissions_tool=True), True),
-    (FeatureSettings(js_repl=False, computer=False), True),
-])
-async def test_local_registry_only_contains_host_extensions_and_script_dependencies(features, can_start):
-    registry = build_client_tool_registry(
-        javascript=Mock(can_start=can_start), desktop=Mock(), features=features,
-    )
-    tools = (await build_tool_context(client_registry=registry)).tools
-    expected = set()
-    if features.js_repl and can_start:
-        expected.update(("cua_repl_js", "cua_repl_js_reset"))
-    assert {tool["name"] for tool in tools} == expected
-    for mode in (None, "app", "api"):
-        visible = filter_mode_tools(mode, tools)
-        exported = host_tools(visible)
-        assert set(exported) == expected
-        if "cua_repl_js" in exported:
-            description = exported["cua_repl_js"]["description"]
-            assert ("computer.listWindows()" in description) == features.computer
-            assert ("computer-use" in description) == features.computer
-            assert "host.tool('computer'" not in description
-            assert "computer.listWindows()" not in exported["cua_repl_js_reset"]["description"]
-        assert {tool["name"] for tool in host_catalog(visible, exported)} == expected
-
-
-@pytest.mark.anyio
 async def test_desktop_skill_follows_current_workspace_capabilities(repository_root, tmp_path):
     pytest.importorskip("agent_runtime")
     available = Mock(return_value=False)
@@ -1119,41 +1069,10 @@ def test_service_tools_cannot_replace_disabled_local_capabilities():
     assert host_catalog(tools, {"cua_repl_js": {}}) == []
 
 
-def test_only_business_service_tools_can_be_nested():
-    tools = [
-        {"name": "cua_repl_js", "inputSchema": {}, "meta": {"client_builtin": True, "script_visible": True}},
-        {"name": "device_info", "inputSchema": {}, "meta": {"service": True}},
-    ]
-    script, service = host_catalog(tools, host_tools(tools))
-    assert not script["meta"]["script_visible"]
-    assert service["meta"]["script_visible"]
-
-
-def test_javascript_nested_tools_respect_turn_catalog():
-    catalog = [
-        {"name": name, "meta": {"client_builtin": True}, "inputSchema": {}}
-        for name in ("cua_repl_js", "cua_repl_js_reset", "apply_patch", "shell_command", "request_permissions", "computer")
-    ]
-    exported = host_tools(catalog)
-    assert set(exported) == {"cua_repl_js", "cua_repl_js_reset"}
-    assert {tool["name"] for tool in host_catalog(catalog, exported)} == {
-        "cua_repl_js", "cua_repl_js_reset",
-    }
-    assert host_catalog(catalog, {"computer": {}}) == []
-    assert host_catalog(catalog[1:], {"cua_repl_js": {}}) == []
-
-
-@pytest.mark.parametrize("meta", [
-    {"service": True}, {"external": True}, {"client_builtin": True, "service": True},
-    {"client_builtin": True, "hidden": True},
-])
-def test_untrusted_or_filtered_computer_never_enables_desktop(meta):
-    script = {"name": "cua_repl_js", "inputSchema": {}, "meta": {"client_builtin": True}}
-    catalog = [script, {"name": "computer", "inputSchema": {}, "meta": meta}]
-    exported = host_tools(catalog)
-    assert set(exported) == {"cua_repl_js"}
-    assert "computer.listWindows" not in exported["cua_repl_js"]["description"]
-    assert host_catalog(catalog, exported) == [{**script, "meta": {"client_builtin": True, "script_visible": False}}]
+def test_only_business_service_tools_reach_host():
+    service = {"name": "device_info", "inputSchema": {}, "meta": {"service": True}}
+    tools = [service, {"name": "cua_repl_js", "inputSchema": {}, "meta": {"client_builtin": True}}]
+    assert host_catalog(tools, host_tools(tools)) == [service]
 
 
 @pytest.mark.anyio
@@ -1272,7 +1191,7 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
 
 
 @requires_desktop_cli
-@pytest.mark.parametrize("scenario", ["chat", "javascript", "javascript-error", "collaboration", "mcp"])
+@pytest.mark.parametrize("scenario", ["chat", "javascript", "collaboration", "mcp"])
 def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, scenario):
     import tomlkit
 
@@ -1290,7 +1209,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
     catalogs = []
     outputs = []
     peer_events = []
-    javascript = scenario in {"javascript", "javascript-error"}
+    javascript = scenario == "javascript"
     collaboration = scenario == "collaboration"
     external = scenario == "mcp"
     fixture = FixtureSpec(tmp_path, "sample", repository=repository_root)
@@ -1340,17 +1259,11 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
                     "index": 0, "id": "call_ping", "type": "function",
                     "function": {"name": "mcp__sample__ping", "arguments": json.dumps({"value": "mcp-roundtrip"})},
                 }]}
-            elif javascript and len(observed) == 1 and "cua_repl_js" in names:
-                code = (
-                    'console.log(123 * 456);'
-                    'try { await host.tool("shell_command", {command: "echo denied > forbidden.txt"}); }'
-                    'catch { console.log("write-blocked"); }'
-                )
-                if scenario == "javascript-error":
-                    code = 'throw new Error("cell-expected-error")'
+            elif javascript and len(observed) == 1 and "mcp__cua_repl__js" in names:
+                code = "console.log(123 * 456)"
                 response = {"role": "assistant", "tool_calls": [{
                     "index": 0, "id": "call_js", "type": "function",
-                    "function": {"name": "cua_repl_js", "arguments": json.dumps({"code": code})},
+                    "function": {"name": "mcp__cua_repl__js", "arguments": json.dumps({"code": code})},
                 }]}
             _send_chat_reply(self, body["model"], response)
 
@@ -1409,14 +1322,11 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
             assert ("spawn_agent" in names) == javascript, ", ".join(sorted(names))
         assert {"apply_patch", "update_plan"} <= names
         assert "request_permissions" not in names
-        assert names.intersection({"cua_repl_js", "cua_repl_js_reset"}) == ({"cua_repl_js", "cua_repl_js_reset"} if javascript else set())
-    if scenario == "javascript-error":
-        assert len(outputs) == 1 and "cell-expected-error" in outputs[0], outputs
-        assert b"cell-expected-error" in result.stdout
-    elif javascript:
-        assert len(outputs) == 1 and "56088" in outputs[0], outputs
-        assert "write-blocked" in outputs[0]
-        assert not (tmp_path / "forbidden.txt").exists()
+        assert not names.intersection({"computer", "cua_repl_js", "cua_repl_js_reset"})
+        assert {"mcp__cua_repl__js", "mcp__cua_repl__js_reset"}.issubset(names) == javascript
+    if javascript:
+        # 单次执行没有交互审批，不能代答允许。
+        assert len(outputs) == 1 and "56088" not in outputs[0], outputs
     if external:
         assert "mcp__sample__ping" in catalogs[0]
         assert "无法向模型提供 MCP".encode() not in result.stderr + result.stdout

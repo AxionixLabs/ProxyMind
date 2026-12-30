@@ -16,13 +16,19 @@ from pydantic import (
 )
 from tests.fixtures import public_identifiers as published
 
-from metadata import const
-from tests.infrastructure.sidecars.desktop.test_native_reliability import ControlledWindow
-from tests.pty import (
-    PtyKey,
-    TerminalSize,
-    spawn_terminal,
-)
+class ControlledWindow:
+    """与验收夹具交换窗口状态。"""
+
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
+        """绑定测试进程。"""
+        self.process = process
+
+    async def exchange(self, command: str) -> bytes:
+        """读取测试窗口的实际结果。"""
+        assert self.process.stdin and self.process.stdout
+        self.process.stdin.write(command.encode() + b"\n")
+        await self.process.stdin.drain()
+        return await asyncio.wait_for(self.process.stdout.readline(), 5)
 
 
 def run_states(state_directory: Path) -> dict[str, str]:
@@ -52,7 +58,7 @@ def completed_run(state_directory: Path, previous: set[str]) -> tuple[str, str] 
 
 
 def tool_outcomes(state_directory: Path, previous: set[Path]) -> tuple[int, int]:
-    """从真实工具事件核对移动和失败次数，不接受模型自报结果。"""
+    """从真实 MCP 事件核对单元成功和失败次数，不接受模型自报结果。"""
     payload = TypeAdapter(dict[str, JsonValue])
     count = 0
     failures = 0
@@ -68,9 +74,7 @@ def tool_outcomes(state_directory: Path, previous: set[Path]) -> tuple[int, int]
                 failures += 1
             if entry.get("event") != "tool.completed":
                 continue
-            arguments = result.get("arguments")
-            if (result.get("name") == "computer" and result.get("ok") is True
-                    and isinstance(arguments, dict) and arguments.get("action") == "move"):
+            if result.get("name") == "cua_repl_js" and result.get("ok") is True:
                 count += 1
     return count, failures
 
@@ -90,28 +94,24 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
     try:
         assert process.stdout is not None
         assert (await asyncio.wait_for(process.stdout.readline(), 10)).strip() == b"ready"
-        await fixture.command("activate")
+        assert (await fixture.exchange("activate")).strip() == b"ok"
         text = "CUA 视觉验收：平滑移动与输入正常"
         prompt = (
             f"进行非破坏性 computer 真实视觉验收。只操作标题 Desktop sidecar verification fixture、PID {process.pid} 的专用窗口。"
-            "禁止使用 shell、exec、其他应用或发送消息。先 list_windows、activate、observe(screenshot=true)，展示截图确认界面。"
-            "然后通过 cua_repl_js 的 host.tool('computer', ...) 在窗口客户区空白处做 12 次来回鼠标移动，每次 duration_ms=1200。"
-            "每次输入前重新 observe(screenshot=true)，坐标从实际截图确定，不要碰窗口边框。结果元数据读取 result.data；"
+            "禁止使用 shell、exec、其他应用或发送消息。先按 computer-use 技能列窗、激活、观察，展示截图确认界面。"
+            "然后通过 cua_repl.js 的 view.move(x, y, 1200) 在窗口客户区空白处做 12 次来回鼠标移动，每次 duration_ms=1200。"
+            "每次输入前重新观察，坐标从实际截图确定，不要碰窗口边框。"
             "不要打印图片 Base64。之后单击 Increment counter 一次，观察确认 Count: 1。再点击 Text input，Ctrl+A，"
-            f"输入完整文本『{text}』，观察并展示最终截图确认。所有桌面操作只能通过 cua_repl_js 嵌套调用 computer。"
+            f"输入完整文本『{text}』，观察并展示最终截图确认。所有桌面操作只能通过 cua_repl.js 的 computer SDK。"
             "如果用户按 Esc 退出则停止，禁止自动 reset 或重试失败输入。最后报告实际完成的移动次数、计数和文字。"
         )
-        argv = [sys.executable, str(repository / "main.py"), "-a", "never", "-s", "danger-full-access",
-                "-c", "features.computer=true", "-c", "features.js_repl=true"]
-        with spawn_terminal(
-            argv, cwd=repository,
+        argv = [sys.executable, str(repository / "main.py"), "-c", "features.computer=true",
+                "-c", "features.js_repl=true", prompt]
+        terminal = await asyncio.create_subprocess_exec(
+            *argv, cwd=repository,
             env={**os.environ, "PYTHONUTF8": "1", published.STATE_HOME_ENV: str(state_directory)},
-            size=TerminalSize(rows=38, columns=140), failure_artifact_directory=directory / "terminal",
-        ) as terminal:
-            await asyncio.to_thread(terminal.wait_for_screen_text, const.APP_DESC, 30)
-            terminal.write_user_text(prompt)
-            terminal.send_key(PtyKey.ENTER)
-            print(json.dumps({"stage": "submitted", "fixture_pid": process.pid, "client_pid": terminal.session.pid}), flush=True)
+        )
+        try:
             started = time.monotonic()
             next_report = started
             result = None
@@ -148,37 +148,36 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
                     sample_count += 1
                     if time.monotonic() >= next_report:
                         result = completed_run(state_directory, previous_runs)
-                        terminal.save_failure_artifacts(directory / "terminal")
-                        print(json.dumps({"stage": "running", "elapsed": round(time.monotonic() - started),
-                                          "samples": sample_count, "run": result}), flush=True)
                         next_report = time.monotonic() + 5
                         if result is not None:
                             break
                     await asyncio.sleep(0.03)
             final_state = await fixture.exchange("state")
             (directory / "fixture-final.json").write_bytes(final_state)
-            terminal.save_failure_artifacts(directory / "terminal")
-            terminal.write_user_text("/exit")
-            terminal.send_key(PtyKey.ENTER)
-            exit_code = await asyncio.to_thread(terminal.wait_for_exit, 30)
+            print("请使用 /exit 退出验收会话。", flush=True)
+            exit_code = await asyncio.wait_for(terminal.wait(), 120)
             overlay_final = await fixture.exchange("overlays 0")
             (directory / "overlay-final.json").write_bytes(overlay_final)
             remaining = payload.validate_json(overlay_final)
             expected = payload.validate_json(final_state)
-            moves, failures = tool_outcomes(state_directory, previous_sessions)
+            cells, failures = tool_outcomes(state_directory, previous_sessions)
             passed = (result is not None and result[1] == "completed" and exit_code == 0
-                      and moves == 12 and failures == 0 and bool(visible_handles) and not interrupted
+                      and cells > 0 and failures == 0 and bool(visible_handles) and not interrupted
                       and all_hidden
                       and remaining["allocated"] == [] and remaining["overlays"] == []
                       and expected["count"] == 1 and expected["text"] == text and not expected["held"])
             summary = {"entry": argv, "state_home": str(state_directory), "run": result, "exit_code": exit_code, "samples": sample_count,
-                       "completed_moves": moves, "tool_failures": failures,
+                       "completed_cells": cells, "tool_failures": failures,
                        "maximum_visible_overlays": maximum_visible, "interrupted_overlay": interrupted,
                        "hidden_before_exit": all_hidden, "passed": passed,
                        "scope": "Real model + TUI; overlay sampling does not measure presented frame rate"}
             (directory / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
             print(json.dumps(summary, ensure_ascii=True), flush=True)
             assert passed, summary
+        finally:
+            if terminal.returncode is None:
+                terminal.kill()
+                await terminal.wait()
     finally:
         if process.stdin is not None:
             process.stdin.close()

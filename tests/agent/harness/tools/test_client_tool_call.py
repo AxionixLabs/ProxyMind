@@ -196,15 +196,10 @@ async def test_client_tool_call_projects_mcp_result_metadata() -> None:
         },
     }
     assert outcome.result.ok is True
-    assert outcome.result.nested_output is not None
-    assert (
-        outcome.result.nested_output["output"]["structuredContent"]["target"]
-        == "67080DLKY000BC"
-    )
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("name", ["computer", "view_image", "exec_command", "shell_command", "write_stdin"])
+@pytest.mark.parametrize("name", ["computer", "cua_repl_js", "cua_repl_js_reset", "view_image", "exec_command", "shell_command", "write_stdin"])
 async def test_private_and_native_calls_never_reach_host_tool_executor(name: str) -> None:
     runner, _ports = _runner()
     runner.tool_execution.execute = AsyncMock()
@@ -416,4 +411,5 @@ def test_client_tool_result_has_no_hook_feedback_fields() -> None:
         },
     )
 
-    assert "additional_context" not in client_call.ClientToolCallResult.__slots__
+    assert "additional_context" not in result.__slots__
+    assert "nested_output" not in result.__slots__

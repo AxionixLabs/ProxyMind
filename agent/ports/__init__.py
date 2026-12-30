@@ -65,17 +65,6 @@ from .interactive_process import (
     InteractiveProcessSpec,
     TerminalSize,
 )
-from .javascript import (
-    JavaScriptExecution,
-    JavaScriptExecutionError,
-    JavaScriptExecutionPort,
-    JavaScriptExecutionRequest,
-    JavaScriptFailureKind,
-    JavaScriptResetDisposition,
-    JavaScriptSessionLifecyclePort,
-    NestedToolDispatch,
-    NestedToolOutput,
-)
 from .mcp_runtime import (
     McpConfigReader,
     McpRuntime,
@@ -170,7 +159,6 @@ from .subscription import (
 )
 from .tool_runtime import (
     BeforeToolSession,
-    ToolRegistryPort,
     ToolRuntimeBuilder,
     ToolRuntimePort,
     ToolRuntimeSources,
@@ -247,18 +235,8 @@ __all__ = (
     "InteractiveProcessSpec",
     "ProcessLifecyclePort",
     "ProcessResourcePort",
-    "NestedToolDispatch",
-    "NestedToolOutput",
-    "JavaScriptExecution",
-    "JavaScriptExecutionError",
-    "JavaScriptExecutionPort",
-    "JavaScriptExecutionRequest",
-    "JavaScriptFailureKind",
-    "JavaScriptResetDisposition",
-    "JavaScriptSessionLifecyclePort",
     "WorkspaceProcessPort",
     "BeforeToolSession",
-    "ToolRegistryPort",
     "ToolRuntimeBuilder",
     "ToolRuntimePort",
     "ToolRuntimeSources",
