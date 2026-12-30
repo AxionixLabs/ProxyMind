@@ -46,8 +46,9 @@ def build(runtime: Path) -> None:
             with (runtime / name).open("xb") as output:
                 with (notices / name).open("rb") as source:
                     shutil.copyfileobj(source, output)
-    desktop_runtime_files(runtime, platform="win32")
-    asyncio.run(verify(runtime / WINDOWS_DESKTOP_EXECUTABLE))
+        desktop_runtime_files(runtime, platform="win32")
+        sky_source.verify_driver(package, runtime / WINDOWS_DESKTOP_EXECUTABLE)
+        asyncio.run(verify(runtime / WINDOWS_DESKTOP_EXECUTABLE))
 
 
 if __name__ == '__main__':

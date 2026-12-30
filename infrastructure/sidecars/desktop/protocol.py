@@ -6,11 +6,13 @@ import binascii
 import io
 import json
 import math
+import typing
 from collections.abc import Mapping
 
 from PIL import Image
 from PIL import UnidentifiedImageError
 
+from agent.ports import desktop_contract as wire
 from agent.ports.desktop import (
     DesktopBounds,
     DesktopCapabilities,
@@ -28,8 +30,8 @@ from agent.ports.desktop import (
 )
 from agent.protocol.json_value import ThawedJsonValue
 
-REQUEST_LIMIT = 64 * 1024
-RESPONSE_LIMIT = 32 * 1024 * 1024
+REQUEST_LIMIT = wire.REQUEST_BYTES
+RESPONSE_LIMIT = wire.RESPONSE_BYTES
 
 
 def encode_request(request_id: str, action: str, parameters: Mapping[str, ThawedJsonValue]) -> bytes:
@@ -48,7 +50,8 @@ def decode_response(frame: bytes, request_id: str) -> dict[str, ThawedJsonValue]
     if len(frame) > RESPONSE_LIMIT or not frame.endswith(b"\n"):
         raise DesktopError("protocol_error", "Oversized or incomplete desktop frame")
     try:
-        value: ThawedJsonValue = json.loads(frame.decode("utf-8"), object_pairs_hook=_unique_fields)
+        value: ThawedJsonValue = json.loads(frame.decode("utf-8"), object_pairs_hook=_unique_fields,
+                                            parse_constant=_invalid_number)
     except (ValueError, UnicodeError, RecursionError) as error:
         raise DesktopError("protocol_error", "Invalid desktop JSON frame") from error
     response = _mapping(value)
@@ -88,17 +91,19 @@ def decode_capabilities(value: dict[str, ThawedJsonValue]) -> DesktopCapabilitie
     if platform not in {"windows", "macos"}:
         raise DesktopError("protocol_error", "Unknown desktop platform")
     actions = tuple(_string(item, 32) for item in _array(value["actions"], 32))
-    required = {"list_windows", "observe", "validate_observation", "end_activity"}
+    required = set(wire.READ_ACTIONS)
     if len(set(actions)) != len(actions) or not required.issubset(actions):
         raise DesktopError("protocol_error", "Desktop runtime lacks activity control or has invalid capabilities")
     input_supported = _boolean(value["inputSupported"])
     control_actions = _control_actions(value["controlActions"])
-    if control_actions != (("invoke", "set_value") if input_supported else ()):
+    if control_actions != (wire.CONTROLS if input_supported else ()):
         raise DesktopError("protocol_error", "Desktop control capabilities are inconsistent")
-    input_actions = set(actions) & {"activate", "input"}
-    if input_actions != ({"activate", "input"} if input_supported else set()):
+    if set(actions) != required.union(wire.WRITE_ACTIONS if input_supported else ()):
         raise DesktopError("protocol_error", "Desktop input capabilities are inconsistent")
-    return DesktopCapabilities(platform, actions, _coordinate_space(value["coordinateSpace"]),
+    space = _coordinate_space(value["coordinateSpace"])
+    if space != (wire.WINDOWS_UNITS if platform == "windows" else wire.MACOS_UNITS):
+        raise DesktopError("protocol_error", "Desktop platform and coordinate space disagree")
+    return DesktopCapabilities(platform, actions, space,
                                _boolean(value["captureSupported"]), input_supported, control_actions)
 
 
@@ -117,6 +122,8 @@ def decode_input_result(value: dict[str, ThawedJsonValue], operation: DesktopOpe
     if isinstance(operation, (DesktopInvoke, DesktopSetValue)) and count != 1:
         raise DesktopError("protocol_error", "Expected one desktop control submission")
     effect = value["effect"]
+    if not isinstance(effect, str) or effect not in wire.EFFECTS:
+        raise DesktopError("protocol_error", "Unknown native input effect")
     if effect == "unverifiable":
         return DesktopInputResult(count, True, effect)
     if isinstance(operation, DesktopSetValue) and (effect == "confirmed" or effect == "mismatch"):
@@ -156,7 +163,7 @@ def decode_observation(value: dict[str, ThawedJsonValue], expected_window: str) 
     tree = _mapping(value["tree"])
     _fields(tree, "nodes", "truncated", "error")
     controls: list[DesktopControl] = []
-    for raw in _array(tree["nodes"], 256):
+    for raw in _array(tree["nodes"], wire.NODES):
         node = _mapping(raw)
         _fields(node, "index", "parent", "name", "role", "automationId", "enabled", "offscreen", "password",
                 "bounds", "focused", "actions")
@@ -189,13 +196,13 @@ def _image(value: ThawedJsonValue) -> DesktopImage:
     width = _integer(image["width"], minimum=1)
     height = _integer(image["height"], minimum=1)
     mime = image["mimeType"]
-    if mime not in ("image/png", "image/jpeg") or width * height > 16000000:
+    if mime not in ("image/png", "image/jpeg") or width * height > wire.IMAGE_PIXELS:
         raise DesktopError("protocol_error", "Unsupported desktop image")
     try:
         content = base64.b64decode(_string(image["data"], 12 * 1024 * 1024), validate=True)
     except (ValueError, binascii.Error) as error:
         raise DesktopError("protocol_error", "Invalid desktop image encoding") from error
-    if len(content) > 8 * 1024 * 1024:
+    if len(content) > wire.IMAGE_BYTES:
         raise DesktopError("protocol_error", "Desktop image exceeds size limit")
     try:
         with Image.open(io.BytesIO(content)) as decoded:
@@ -209,6 +216,11 @@ def _image(value: ThawedJsonValue) -> DesktopImage:
     except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError) as error:
         raise DesktopError("protocol_error", "Invalid desktop image") from error
     return DesktopImage(width, height, content, "image/png" if mime == "image/png" else "image/jpeg")
+
+
+def _invalid_number(token: str) -> typing.Never:
+    """拒绝标准 JSON 不允许的非有限数。"""
+    raise ValueError(f"Invalid numeric token: {token}")
 
 
 def _unique_fields(pairs: list[tuple[str, ThawedJsonValue]]) -> dict[str, ThawedJsonValue]:
@@ -296,7 +308,7 @@ def _bounds(value: ThawedJsonValue) -> DesktopBounds:
 def _coordinate_space(value: ThawedJsonValue) -> str:
     """区分 Windows 物理像素与 macOS 屏幕逻辑点。"""
     name = _string(value, 32)
-    if name not in {"physical_screen_pixels", "logical_screen_points"}:
+    if name not in {wire.WINDOWS_UNITS, wire.MACOS_UNITS}:
         raise DesktopError("protocol_error", "Unknown desktop coordinate space")
     return name
 

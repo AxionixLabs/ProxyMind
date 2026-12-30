@@ -271,6 +271,8 @@ python -m tests.manual.cua_visual_acceptance --directory .cache/cua-visual-accep
 
 ## 私有 IPC v1
 
+动作字段、参数上限、坐标单位和异常帧样本由固定版本驱动的 `drivers/computer/contract.py` 生成。更新驱动时在仓库根目录运行 `python <驱动源码目录>/contract.py python . --write`。打包时强制核对生成内容，运行三种会话的隔离探针。宿主仍须逐次核验授权和观察引用。
+
 每个进程对应一个桌面会话，使用 UTF-8 JSONL。Windows 和 macOS 均使用
 `--window-pointer --parent-pid <pid>`。旧驱动不支持此选项时须更新 CUA，禁止回退到全局点击。
 仅原生测试中需要真实鼠标的用例会单独启动允许物理投递的会话。

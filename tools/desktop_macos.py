@@ -65,6 +65,7 @@ def build_driver(contents: Path) -> None:
         executable.parent.mkdir(parents=True)
         shutil.copy2(binary, executable)
         executable.chmod(0o755)
+        sky_source.verify_driver(package, executable)
 
 
 def main() -> None:

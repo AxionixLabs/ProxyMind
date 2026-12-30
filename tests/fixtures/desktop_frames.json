@@ -1,0 +1,17 @@
+{
+  "valid": "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":{\"n\":1}}\n",
+  "invalid": [
+    "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":{\"n\":1}}",
+    "{\"v\":1,\"id\":\"other\",\"ok\":true,\"result\":{\"n\":1}}\n",
+    "{\"v\":true,\"id\":\"test\",\"ok\":true,\"result\":{\"n\":1}}\n",
+    "{\"v\":1,\"id\":\"test\",\"ok\":false,\"ok\":true,\"result\":{\"n\":1}}\n",
+    "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":{\"n\":0,\"n\":1}}\n",
+    "{\"v\":1,\"id\":\"test\",\"OK\":true,\"result\":{\"n\":1}}\n",
+    "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":{\"n\":NaN}}\n",
+    "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":{\"\\u006e\":0,\"n\":1}}\n",
+    "{\"v\":1,\"id\":\"test\",\"error\":{},\"ok\":true,\"result\":{\"n\":1}}\n",
+    "{\"v\":1,\"id\":\"test\",\"ok\":true,\"extra\":{\"n\":1}}\n",
+    "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":null}\n",
+    "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":[]}\n"
+  ]
+}

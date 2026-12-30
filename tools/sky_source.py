@@ -4,14 +4,14 @@
 """为脚本运行库和原生桌面驱动准备同一固定提交的独立工作区。"""
 
 import shutil
-import zipfile
+import sys
 from pathlib import Path
 
 from infrastructure.errors import AppError
 from tools.runtime_export import run
 
 SKY_REPOSITORY = "https://github.com/PlaxtonFlarion/Sky.git"
-SKY_REVISION = "88d1f18f90613b33415a0c187b4300b99a27bf66"
+SKY_REVISION = "81229eac8c847da61ce40607cb93a68c366c1c69"
 
 
 def checkout(stage: Path) -> Path:
@@ -36,15 +36,15 @@ def prepare_driver(stage: Path, resources: Path) -> Path:
     resources.mkdir(parents=True)
     source = f"{SKY_REPOSITORY}\n{SKY_REVISION}"
     (resources / "SOURCE.txt").write_text(source + "\n", encoding="utf-8", newline="\n")
-    with zipfile.ZipFile(resources / "SkyComputer-source.zip", "x", zipfile.ZIP_DEFLATED) as archive:
-        archive.comment = source.encode("ascii")
-        for path in sorted(package.rglob("*")):
-            if path.is_symlink():
-                raise ValueError(f"Sky driver source contains a symlink: {path}")
-            if path.is_file():
-                archive.write(path, path.relative_to(checkout_root))
+    run(package, sys.executable, "-I", "contract.py", "python", str(Path(__file__).resolve().parents[1]),
+        "--archive", str((resources / "SkyComputer-source.zip").resolve()), "--revision", SKY_REVISION)
     shutil.copy2(package / "LICENSE.md", resources)
     return package
+
+
+def verify_driver(package: Path, executable: Path) -> None:
+    """使用同一固定提交的探针核对驱动进程的三种会话边界。"""
+    run(package, sys.executable, "-I", "verify_protocol.py", str(executable.resolve()))
 
 
 if __name__ == '__main__':

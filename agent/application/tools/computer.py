@@ -10,6 +10,7 @@ from agent.application.tools.results import (
     LocalToolResult,
     client_tool_result,
 )
+from agent.ports import desktop_contract as wire
 from agent.ports.approvals import ApprovalCoordinatorPort
 from agent.ports.desktop import (
     ActivateDesktopWindow,
@@ -43,24 +44,15 @@ from agent.protocol.json_value import ThawedJsonValue
 _FIELDS = {
     "list_windows": (), "reset": (), "activate": ("window",),
     "observe": ("window", "screenshot"), "validate_observation": ("window", "observation"),
-    "click": ("window", "observation", "target", "button", "count"),
-    "invoke": ("window", "observation", "target"),
-    "set_value": ("window", "observation", "target", "text"),
-    "move": ("window", "observation", "target", "duration_ms"),
-    "drag": ("window", "observation", "start", "end", "duration_ms"),
-    "scroll": ("window", "observation", "target", "delta_x", "delta_y"),
-    "press_key": ("window", "observation", "keys"), "type_text": ("window", "observation", "text"),
+    **{name: ("window", "observation", *fields) for name, fields in wire.OPERATION_FIELDS.items()},
 }
-_KEYS = frozenset((*"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", *(f"F{n}" for n in range(1, 25)),
-                   "CTRL", "ALT", "SHIFT", "WIN", "ENTER", "TAB", "ESC", "SPACE", "BACKSPACE", "DELETE",
-                   "HOME", "END", "LEFT", "UP", "RIGHT", "DOWN", "PAGEUP", "PAGEDOWN"))
 _POINT_SCHEMA: dict[str, ThawedJsonValue] = {
-    "type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": 16000000},
-                                     "y": {"type": "integer", "minimum": 0, "maximum": 16000000}},
+    "type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": wire.IMAGE_PIXELS},
+                                     "y": {"type": "integer", "minimum": 0, "maximum": wire.IMAGE_PIXELS}},
     "required": ["x", "y"], "additionalProperties": False,
 }
 _ELEMENT_SCHEMA: dict[str, ThawedJsonValue] = {
-    "type": "object", "properties": {"element": {"type": "integer", "minimum": 0, "maximum": 255}},
+    "type": "object", "properties": {"element": {"type": "integer", "minimum": 0, "maximum": wire.NODES - 1}},
     "required": ["element"], "additionalProperties": False,
 }
 
@@ -75,7 +67,7 @@ def _action_schema(action: str, fields: tuple[str, ...]) -> dict[str, ThawedJson
     if action == "type_text":
         properties["text"] = {"minLength": 1}
     if action == "drag":
-        properties["duration_ms"] = {"minimum": 50}
+        properties["duration_ms"] = {"minimum": wire.DRAG_MIN_MS}
     return {"properties": properties, "required": ["action", *fields], "maxProperties": len(fields) + 1}
 
 
@@ -90,12 +82,12 @@ COMPUTER_INPUT_SCHEMA: dict[str, ThawedJsonValue] = {
         "start": _POINT_SCHEMA, "end": _POINT_SCHEMA,
         "button": {"type": "string", "enum": ["left", "right", "middle"]},
         "count": {"type": "integer", "minimum": 1, "maximum": 2},
-        "duration_ms": {"type": "integer", "minimum": 0, "maximum": 1200},
-        "delta_x": {"type": "integer", "minimum": -20, "maximum": 20},
-        "delta_y": {"type": "integer", "minimum": -20, "maximum": 20},
-        "keys": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": True,
-                 "items": {"type": "string", "enum": sorted(_KEYS)}},
-        "text": {"type": "string", "maxLength": 2048},
+        "duration_ms": {"type": "integer", "minimum": 0, "maximum": wire.DURATION_MS},
+        "delta_x": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
+        "delta_y": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
+        "keys": {"type": "array", "minItems": 1, "maxItems": wire.KEY_COUNT, "uniqueItems": True,
+                 "items": {"type": "string", "enum": sorted(wire.KEYS)}},
+        "text": {"type": "string", "maxLength": wire.TEXT_UNITS},
     },
     "required": ["action"],
     "additionalProperties": False,
@@ -141,7 +133,7 @@ def _point(value: ThawedJsonValue) -> DesktopPoint:
     """只接受当前观察截图中的有界像素坐标。"""
     if not isinstance(value, dict) or set(value) != {"x", "y"}:
         raise ValueError("Expected screenshot coordinates {x, y}")
-    return DesktopPoint(_integer(value["x"], 0, 16000000), _integer(value["y"], 0, 16000000))
+    return DesktopPoint(_integer(value["x"], 0, wire.IMAGE_PIXELS), _integer(value["y"], 0, wire.IMAGE_PIXELS))
 
 
 def _operation(action: str, arguments: dict[str, ThawedJsonValue]) -> DesktopOperation:
@@ -150,31 +142,31 @@ def _operation(action: str, arguments: dict[str, ThawedJsonValue]) -> DesktopOpe
         raw = arguments["target"]
         if not isinstance(raw, dict) or set(raw) != {"element"}:
             raise ValueError("Expected a control target {element}")
-        index = _integer(raw["element"], 0, 255)
+        index = _integer(raw["element"], 0, wire.NODES - 1)
         return DesktopInvoke(index) if action == "invoke" else DesktopSetValue(index, _text(arguments["text"], allow_empty=True))
     if action == "click":
         raw = arguments["target"]
-        target = _integer(raw["element"], 0, 255) if isinstance(raw, dict) and set(raw) == {"element"} else _point(raw)
+        target = _integer(raw["element"], 0, wire.NODES - 1) if isinstance(raw, dict) and set(raw) == {"element"} else _point(raw)
         button = arguments["button"]
         if button == "left" or button == "right" or button == "middle":
             return DesktopClick(target, button, _integer(arguments["count"], 1, 2))
         raise ValueError("Invalid mouse button")
     if action == "move":
-        return DesktopMove(_point(arguments["target"]), _integer(arguments["duration_ms"], 0, 1200))
+        return DesktopMove(_point(arguments["target"]), _integer(arguments["duration_ms"], 0, wire.DURATION_MS))
     if action == "drag":
-        return DesktopDrag(_point(arguments["start"]), _point(arguments["end"]), _integer(arguments["duration_ms"], 50, 1200))
+        return DesktopDrag(_point(arguments["start"]), _point(arguments["end"]), _integer(arguments["duration_ms"], wire.DRAG_MIN_MS, wire.DURATION_MS))
     if action == "scroll":
-        x, y = _integer(arguments["delta_x"], -20, 20), _integer(arguments["delta_y"], -20, 20)
+        x, y = _integer(arguments["delta_x"], -wire.SCROLL_DELTA, wire.SCROLL_DELTA), _integer(arguments["delta_y"], -wire.SCROLL_DELTA, wire.SCROLL_DELTA)
         if x == y == 0:
             raise ValueError("Scroll requires a nonzero delta")
         return DesktopScroll(_point(arguments["target"]), x, y)
     if action == "press_key":
         values = arguments["keys"]
-        if not isinstance(values, list) or not 1 <= len(values) <= 4:
+        if not isinstance(values, list) or not 1 <= len(values) <= wire.KEY_COUNT:
             raise ValueError("Expected one to four named keys")
         keys: list[str] = []
         for value in values:
-            if not isinstance(value, str) or value not in _KEYS or value in keys:
+            if not isinstance(value, str) or value not in wire.KEYS or value in keys:
                 raise ValueError("Unsupported or duplicate key")
             keys.append(value)
         return DesktopKey(tuple(keys))
@@ -185,9 +177,9 @@ def _operation(action: str, arguments: dict[str, ThawedJsonValue]) -> DesktopOpe
 
 def _text(value: ThawedJsonValue, *, allow_empty: bool) -> str:
     """按原生文本单位限制长度，禁止空字符及不完整的代理对。"""
-    if (not isinstance(value, str) or (not allow_empty and not value) or "\0" in value or len(value) > 2048
-            or len(value.encode("utf-16-le")) > 4096):
-        raise ValueError(f"Expected {0 if allow_empty else 1}..2048 UTF-16 units without NUL")
+    if (not isinstance(value, str) or (not allow_empty and not value) or "\0" in value or len(value) > wire.TEXT_UNITS
+            or len(value.encode("utf-16-le")) > 2 * wire.TEXT_UNITS):
+        raise ValueError(f"Expected {0 if allow_empty else 1}..{wire.TEXT_UNITS} UTF-16 units without NUL")
     return value
 
 
@@ -318,7 +310,7 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
             "观察本机桌面窗口。list_windows 枚举；observe 必须传 window 和 screenshot 布尔值；"
             "validate_observation 校验 window 与 observation；reset 关闭本会话桌面进程并作废引用。"
             "每次输入必须传 window 和最新 observation。优先用节点 actions 明确列出的 invoke 调用按钮或 set_value 整体替换文本框的值，"
-            "两者只接受 target:{element:控件index}，可以在后台执行，无需 activate。set_value 必填 text，空串清空，最多 2048 个 UTF-16 单元。"
+            f"两者只接受 target:{{element:控件index}}，可以在后台执行，无需 activate。set_value 必填 text，空串清空，最多 {wire.TEXT_UNITS} 个 UTF-16 单元。"
             "activate 显式激活 window。click/move/drag/scroll 要求目标窗口 foreground，press_key/type_text 还须确认焦点。"
             "macOS 的坐标操作使用独立窗口指针，不移动用户鼠标。失败或结果未知时禁止改用系统鼠标重试。"
             "输入或激活返回成功后必须重新 observe 验证应用结果。eventsSubmitted 仅表示提交次数，effect 为 confirmed 时 verified=true，仅表示文本读回一致，"
@@ -328,10 +320,10 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
             "选择控件必须检查 enabled=true、offscreen=false、password=false；不可点击禁用子控件，应观察并选择实际可交互的父控件。"
             "激活失败后不得继续按键，按 nextAction 处理。"
             "click 必填 button(left/right/middle)、count(1/2)；move 使用 target:{x,y} 从当前位置移动，不接受 start/end。"
-            "move/drag 必填 duration_ms(0..1200，drag至少50)；仅 drag 使用 start:{x,y}、end:{x,y}。"
-            "scroll 必填 delta_x/delta_y(-20..20，正数向右/上)；press_key 使用大写 keys 数组，如 ['CTRL','A']；type_text 使用 text。"
+            f"move/drag 必填 duration_ms(0..{wire.DURATION_MS}，drag至少{wire.DRAG_MIN_MS})；仅 drag 使用 start:{{x,y}}、end:{{x,y}}。"
+            f"scroll 必填 delta_x/delta_y(-{wire.SCROLL_DELTA}..{wire.SCROLL_DELTA}，正数向右/上)；press_key 使用大写 keys 数组，如 ['CTRL','A']；type_text 使用 text。"
             "用户指定 computer/UI 操作时使用本工具完成，不改用 shell 操作文件。"
-            "引用不能跨会话使用，观察完成后有效期 120 秒；窗口或目标控件变化后须重新观察。失败输入不得自动重放。"
+            f"引用不能跨会话使用，观察完成后有效期 {wire.OBSERVATION_SECONDS} 秒；窗口或目标控件变化后须重新观察。失败输入不得自动重放。"
             "桌面会话在同一 sid 内跨调用保持，观察不能跨轮使用。有输入权限时，首次获准使用后各屏持续泛光，"
             "包括截图和思考间隙。燕子标记操作位置，靠近系统光标时自动避让。"
             "desktop_busy 表示桌面控制或预览正在使用中，不要抢占或重复提交。"

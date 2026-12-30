@@ -26,7 +26,25 @@ from tools import (
 )
 
 
-def test_macos_build_runs_sky_tests_then_signs_original_bundle(tmp_path):
+@pytest.fixture
+def driver_tools():
+    def invoke(package, python, isolated, script, *args):
+        assert (python, isolated) == (sys.executable, "-I")
+        if script == "verify_protocol.py":
+            assert Path(args[0]).is_file()
+            return
+        assert script == "contract.py"
+        assert args[0] == "python" and args[2] == "--archive" and args[4:] == ("--revision", sky_source.SKY_REVISION)
+        assert (Path(args[1]) / "agent/ports/desktop_contract.py").is_file()
+        with zipfile.ZipFile(args[3], "x") as output:
+            output.comment = f"{sky_source.SKY_REPOSITORY}\n{args[-1]}".encode("ascii")
+            output.write(package / "Package.swift", "drivers/computer/Package.swift")
+
+    with patch.object(sky_source, "run", side_effect=invoke) as tools:
+        yield tools
+
+
+def test_macos_build_runs_sky_tests_then_signs_original_bundle(tmp_path, driver_tools):
     destination = tmp_path / "release"
     source = f"{sky_source.SKY_REPOSITORY}\n{sky_source.SKY_REVISION}"
     identity = "Developer ID Application: Pika (TEAMID)"
@@ -67,6 +85,7 @@ def test_macos_build_runs_sky_tests_then_signs_original_bundle(tmp_path):
                                    "--identity", identity, "--notary-profile", "profile"]),
     ):
         macos.main()
+    assert driver_tools.call_args.args[3] == "verify_protocol.py"
     assert commands[0][:2] == ("swift", "test")
     assert commands[1][-2:] == ("--product", "desktop-sidecar")
     target = commands[1].index("-target")
@@ -99,7 +118,7 @@ def test_production_build_invokes_macos_packager_directly(tmp_path):
 
 
 @pytest.mark.parametrize("failure", [None, "license", "missing_runtime", "partial", "stopped", "handshake"])
-def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, failure):
+def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, failure, driver_tools):
     checkout = tmp_path / "Sky"
     package = checkout / "drivers/computer"
     package.mkdir(parents=True)
@@ -147,6 +166,7 @@ def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, fail
         with zipfile.ZipFile(runtime / "SkyComputer-source.zip") as archive:
             assert archive.read("drivers/computer/Package.swift") == b"package"
         assert set(result.files) == {path.name for path in desktop_runtime_files(runtime)}
+    assert driver_tools.call_args.args[3] == "verify_protocol.py"
     start.assert_awaited_once()
     assert start.await_args.kwargs == {"platform": "win32"}
     session.end_activity.assert_awaited_once()

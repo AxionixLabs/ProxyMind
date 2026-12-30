@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -34,6 +35,14 @@ def test_rejects_malformed_or_ambiguous_frames(frame: bytes) -> None:
     assert failure.value.code == "protocol_error"
 
 
+def test_sky_response_contract(fixtures_root: Path) -> None:
+    cases = json.loads((fixtures_root / "desktop_frames.json").read_text(encoding="utf-8"))
+    assert decode_response(cases["valid"].encode(), "test") == {"n": 1}
+    for frame in cases["invalid"]:
+        with pytest.raises(DesktopError):
+            decode_response(frame.encode(), "test")
+
+
 def test_request_preserves_unicode_and_is_bounded() -> None:
     assert json.loads(encode_request("a", "observe", {"window": "中文"}))["parameters"] == {"window": "中文"}
     with pytest.raises(DesktopError) as failure:
@@ -60,6 +69,12 @@ def test_handshake_requires_observation_validation() -> None:
         decode_capabilities(capabilities)
     capabilities["actions"] = ["list_windows", "observe", "validate_observation", "end_activity"]
     assert "validate_observation" in decode_capabilities(capabilities).actions
+    for platform, invalid in (("windows", "logical_screen_points"), ("macos", "physical_screen_pixels")):
+        with pytest.raises(DesktopError):
+            decode_capabilities({**capabilities, "platform": platform, "coordinateSpace": invalid})
+    with pytest.raises(DesktopError):
+        decode_capabilities({**capabilities, "actions": ["list_windows", "observe", "validate_observation",
+                                                        "end_activity", "unknown"]})
     capabilities["activityScope"] = "session"
     with pytest.raises(DesktopError):
         decode_capabilities(capabilities)
