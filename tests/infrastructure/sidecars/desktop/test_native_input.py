@@ -20,12 +20,20 @@ from agent.ports.desktop import (
     DesktopSetValue,
     DesktopText,
 )
+from infrastructure.sidecars.desktop.session import DesktopSidecarSession
 from infrastructure.sidecars.desktop.session import create_desktop_session
 from tests.infrastructure.sidecars.desktop.test_native_reliability import (
     ControlledWindow,
     controlled_window,
     find_fixture,
 )
+
+
+async def _system_pointer_fixture(executable: Path) -> DesktopSidecarSession:
+    """仅在验证系统输入、物理拖动和中断释放时显式启动独立的测试会话。"""
+    return await DesktopSidecarSession.start(
+        (str(executable.resolve()), "--allow-system-pointer"), expected_platform="windows",
+    )
 
 
 class _CursorPoint(ctypes.Structure):
@@ -197,7 +205,7 @@ async def test_keyboard_follows_observed_focus_and_allows_tab_to_change_it(
 
 @pytest.mark.anyio
 async def test_real_click_unicode_keys_and_stale_observation(native_executable: Path, controlled_window: ControlledWindow) -> None:
-    session = await create_desktop_session(native_executable)
+    session = await _system_pointer_fixture(native_executable)
     try:
         window = await find_fixture(session, controlled_window)
         await controlled_window.command("activate")
@@ -206,7 +214,7 @@ async def test_real_click_unicode_keys_and_stale_observation(native_executable: 
         button = next(control for control in observation.controls if control.automation_id == "increment")
         command = DesktopInput(window.reference, observation.reference, DesktopClick(button.index, "left", 1))
         result = await session.input(command)
-        assert result.events_submitted > 2 and result.requires_observation
+        assert result.events_submitted == 1 and result.requires_observation
         state = json.loads(await controlled_window.exchange("state"))
         assert state["count"] == 1 and state["foreground"] and not state["held"]
         with pytest.raises(DesktopError, match="expired|replaced"):
@@ -256,8 +264,27 @@ async def test_real_click_unicode_keys_and_stale_observation(native_executable: 
 
 
 @pytest.mark.anyio
-async def test_cross_process_exclusion_and_crash_release(native_executable: Path, controlled_window: ControlledWindow) -> None:
+async def test_window_pointer_refuses_custom_surface_without_system_input(
+    native_executable: Path, controlled_window: ControlledWindow,
+) -> None:
     session = await create_desktop_session(native_executable)
+    try:
+        window = await find_fixture(session, controlled_window)
+        await controlled_window.command("activate")
+        await session.activate(window.reference)
+        before = json.loads(await controlled_window.exchange("state"))
+        sample = await session.observe(window.reference, screenshot=True)
+        with pytest.raises(DesktopError) as rejected:
+            await session.input(DesktopInput(window.reference, sample.reference, DesktopMove(DesktopPoint(300, 300), 0)))
+        assert rejected.value.code == "input_rejected"
+        assert json.loads(await controlled_window.exchange("state")) == before
+    finally:
+        await session.close()
+
+
+@pytest.mark.anyio
+async def test_cross_process_exclusion_and_crash_release(native_executable: Path, controlled_window: ControlledWindow) -> None:
+    session = await _system_pointer_fixture(native_executable)
     other = await create_desktop_session(native_executable)
     try:
         other_window = await find_fixture(other, controlled_window)
@@ -346,7 +373,7 @@ async def test_idle_process_death_preserves_cursor(
 async def test_continuous_activity_external_movement_and_idle_escape(
     native_executable: Path, controlled_window: ControlledWindow,
 ) -> None:
-    session = await create_desktop_session(native_executable)
+    session = await _system_pointer_fixture(native_executable)
     try:
         query = f"overlays {session._process.pid}"
         assert not json.loads(await controlled_window.exchange(query))["allocated"]
@@ -443,7 +470,7 @@ async def test_continuous_activity_external_movement_and_idle_escape(
 
 @pytest.mark.anyio
 async def test_overlay_capture_exclusion_and_external_stop(native_executable: Path, controlled_window: ControlledWindow) -> None:
-    session = await create_desktop_session(native_executable)
+    session = await _system_pointer_fixture(native_executable)
     try:
         window = await find_fixture(session, controlled_window)
         cursor_before = _cursor_shown_by_thread()
@@ -485,7 +512,7 @@ async def test_window_change_stops_input_but_keeps_screen_glow(
     native_executable: Path, controlled_window: ControlledWindow,
 ) -> None:
     """窗口移动时拒绝旧观察，屏幕柔光与目标窗口的位置无关。"""
-    session = await create_desktop_session(native_executable)
+    session = await _system_pointer_fixture(native_executable)
     try:
         window = await find_fixture(session, controlled_window)
         await controlled_window.command("activate")
@@ -516,7 +543,7 @@ async def test_window_change_stops_input_but_keeps_screen_glow(
 
 @pytest.mark.anyio
 async def test_real_coordinate_click_drag_scroll_and_cancel(native_executable: Path, controlled_window: ControlledWindow) -> None:
-    session = await create_desktop_session(native_executable)
+    session = await _system_pointer_fixture(native_executable)
     try:
         window = await find_fixture(session, controlled_window)
         await controlled_window.command("activate")
@@ -564,7 +591,7 @@ async def test_real_coordinate_click_drag_scroll_and_cancel(native_executable: P
 async def test_pointer_persists_at_action_target_between_calls(
     native_executable: Path, controlled_window: ControlledWindow,
 ) -> None:
-    session = await create_desktop_session(native_executable)
+    session = await _system_pointer_fixture(native_executable)
     try:
         window = await find_fixture(session, controlled_window)
         await controlled_window.command("activate")

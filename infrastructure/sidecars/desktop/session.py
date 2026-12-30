@@ -91,9 +91,9 @@ class DesktopSidecarSession:
             accepted = True
             return session
         except DesktopError as error:
-            if (expected_platform == "macos" and command[-1] == "--window-pointer"
-                    and process.returncode == 2 and "invalid_arguments" in session.stderr_tail):
-                raise DesktopError("unavailable", "Update CUA to a version supporting the macOS window pointer.") from error
+            if (command[-1] == "--window-pointer" and process.returncode == 2
+                    and ("invalid_arguments" in session.stderr_tail or expected_platform == "windows" and not session.stderr_tail)):
+                raise DesktopError("unavailable", "Update CUA to a version supporting the independent window pointer.") from error
             raise
         finally:
             if not accepted:
@@ -289,10 +289,8 @@ async def create_desktop_session(executable: Path, *, platform: str | None = Non
         raise DesktopError("unsupported_platform", f"Desktop automation is unavailable on {selected}")
     if not executable.is_file():
         raise DesktopError("unavailable", f"Desktop sidecar executable is missing: {executable}")
-    command = (str(executable.resolve()),)
-    if expected == "macos":
-        # Require window-addressed delivery. Never retry an unsupported launch with global input.
-        command += ("--window-pointer",)
+    # 旧版驱动必须拒绝启动，不能在用户升级前静默使用系统鼠标。
+    command = (str(executable.resolve()), "--window-pointer")
     return await DesktopSidecarSession.start(command, expected_platform=expected)
 
 

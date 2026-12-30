@@ -2,6 +2,7 @@ import asyncio
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -124,11 +125,23 @@ async def test_cancellation_closes_active_process(repository_root: Path) -> None
 
 
 @pytest.mark.anyio
-async def test_macos_old_driver_cannot_fall_back_to_system_input() -> None:
-    reject = "import sys; print('invalid_arguments', file=sys.stderr); sys.exit(2)"
+@pytest.mark.parametrize(("platform", "expected"), [("darwin", "macos"), ("win32", "windows")])
+async def test_require_independent_pointer_on_both_platforms(tmp_path: Path, platform: str, expected: str) -> None:
+    executable = tmp_path / "desktop-sidecar"
+    executable.touch()
+    with patch.object(DesktopSidecarSession, "start", side_effect=DesktopError("unavailable", "unsupported")) as start:
+        with pytest.raises(DesktopError, match="unsupported"):
+            await create_desktop_session(executable, platform=platform)
+        start.assert_awaited_once_with((str(executable.resolve()), "--window-pointer"), expected_platform=expected)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("expected", ["macos", "windows"])
+async def test_old_driver_cannot_fall_back_to_system_input(expected: str) -> None:
+    reject = "import sys; print('invalid_arguments', file=sys.stderr); sys.exit(2)" if expected == "macos" else "raise SystemExit(2)"
     with pytest.raises(DesktopError, match="Update CUA") as caught:
         await DesktopSidecarSession.start(
-            (sys.executable, "-c", reject, "--window-pointer"), expected_platform="macos",
+            (sys.executable, "-c", reject, "--window-pointer"), expected_platform=expected,
         )
     assert caught.value.code == "unavailable"
 
