@@ -15,7 +15,7 @@ from infrastructure.sidecars.desktop.session import create_desktop_session
 
 
 def check_primary_light(image: Image.Image, scale: float, top_inset: float = 0) -> None:
-    """在主屏的泛光层内检查星点、双弧和两侧留白，坐标以逻辑点计。"""
+    """在主屏的泛光层内检查亮点、掠翼和两侧留白，坐标以逻辑点计。"""
     cx, cy = image.width / 2, (top_inset + 24) * scale
 
     def patch(left: int, top: int, right: int, bottom: int) -> Image.Image:
@@ -32,8 +32,8 @@ def check_primary_light(image: Image.Image, scale: float, top_inset: float = 0) 
     assert 6.5 <= (bounds[3] - bounds[1]) / scale <= 9.5
     assert 36 <= sum(bright) / (scale * scale) <= 62
     for side in (-1, 1):
-        # 同时检查靠近亮点的曲线和超过旧版 48 点半宽的远端弧光。
-        for distance, top, bottom in ((22, -6, 6), (56, -11, 0)):
+        # 分别检查主弧近端、上扬的翼尖和主弧下方的短弧。
+        for distance, top, bottom in ((26, -4, 3), (56, -16, -9), (20, 5, 9)):
             arc = patch(distance * side - 6, top, distance * side + 6, bottom)
             lit = sum(blue > 200 and alpha > 120 for _, _, blue, alpha in arc.get_flattened_data())
             assert lit >= 6 * scale * scale
@@ -50,8 +50,9 @@ def test_primary_light_requires_both_arcs_and_star_without_backplate(scale: floa
     cx, cy = round(image.width / 2), round((inset + 24) * scale)
     draw = ImageDraw.Draw(image)
     for side in (-1, 1):
-        draw.line([(cx + round(side * x * scale), cy + round(y * scale)) for x, y in ((10, 4), (38, -8), (70, -3))],
-                  fill=(151, 218, 242), width=round(2 * scale))
+        for path in (((10, 5), (25, 0), (56, -13), (73, -11)), ((12, 8), (24, 5), (38, 0))):
+            draw.line([(cx + round(side * x * scale), cy + round(y * scale)) for x, y in path],
+                      fill=(151, 218, 242), width=round(2 * scale))
     radius = round(2 * scale)
     draw.ellipse((cx - radius, cy - radius, cx + radius - 1, cy + radius - 1), fill=(245, 252, 255))
     with pytest.raises(AssertionError):
@@ -60,11 +61,13 @@ def test_primary_light_requires_both_arcs_and_star_without_backplate(scale: floa
     draw.ellipse((cx - radius, cy - radius, cx + radius - 1, cy + radius - 1), fill=(245, 252, 255))
     check_primary_light(image, scale, inset)
     for side in (-1, 1):
-        bad = image.copy()
-        x = cx + round(side * 60 * scale)
-        bad.paste(background, (x - round(12 * scale), 0, x + round(12 * scale), image.height))
-        with pytest.raises(AssertionError):
-            check_primary_light(bad, scale, inset)
+        for distance, top, bottom in ((60, -20, 0), (20, 5, 9)):
+            bad = image.copy()
+            x = cx + side * distance * scale
+            bad.paste(background, (round(x - 12 * scale), round(cy + top * scale),
+                                   round(x + 12 * scale), round(cy + bottom * scale)))
+            with pytest.raises(AssertionError):
+                check_primary_light(bad, scale, inset)
     for x, y in ((-52, 12), (85, 3), (-110, 3)):
         bad = image.copy()
         bad.putpixel((round(cx + x * scale), round(cy + y * scale)), (18, 33, 56))
