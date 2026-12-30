@@ -964,10 +964,12 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
     kernel = NativeKernel(runtime, history, sessions=sessions)
     binding = ThreadBinding(runtime.home, cwd, "cid", "sid")
     requests = []
+    instructions = []
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            instructions.append("\n".join(m["content"] for m in body["messages"] if m["role"] == "system"))
             requests.append([m["content"] for m in body["messages"] if m["role"] == "user"])
             _send_chat_reply(self, body["model"], {"role": "assistant", "content": "confirmed"})
 
@@ -984,7 +986,8 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
             session_context=Mock(spec=TurnSessionContextPort, animate=False),
             transcript_path=str(path), transcript_factory=TranscriptWriter,
         )
-        return await kernel.run(TurnExecution(context, text), profile, None, [], {}, output)
+        execution = TurnExecution(context, text, system_message="session-note", additional_context=("hook-note",))
+        return await kernel.run(execution, profile, None, [], {}, output)
 
     start = sdk.AgentRuntimeClient.turn_start
     completed = []
@@ -1024,6 +1027,9 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
                 assert binding.resolve() == tid
                 assert (await run("fourth", "continue")).ok
                 assert binding.resolve() == tid and len(requests) == 2
+                for prompt in instructions:
+                    assert prompt.count(runtime.conversation_instructions()) == 1
+                    assert prompt.count("session-note\nhook-note") == 1
         finally:
             await sessions.close()
             server.shutdown()

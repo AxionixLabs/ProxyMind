@@ -8,6 +8,19 @@ from agent.adapters.protocol.native_config import (
     NativeRuntime,
 )
 from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_TIMEOUT_SEC
+from metadata import const
+
+
+def test_conversation_defaults_preserve_local_instructions(tmp_path):
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    defaults = runtime.conversation_instructions()
+    assert const.APP_DESC in defaults
+    assert "先说结论" in defaults
+    path = tmp_path / "config.toml"
+    path.write_text('developer_instructions = "  "', encoding="utf-8")
+    assert runtime.conversation_instructions() == defaults
+    path.write_text('developer_instructions = "保留术语原文。"', encoding="utf-8")
+    assert runtime.conversation_instructions() == defaults + "\n保留术语原文。"
 
 
 @pytest.mark.anyio

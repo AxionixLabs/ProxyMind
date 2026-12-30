@@ -386,6 +386,12 @@ async def connect_thread(
             overrides: Payload = {**extensions, **connection.skill_rules}
             if permissions.sandbox_mode == "workspace-write":
                 overrides["sandbox_workspace_write.network_access"] = network
+            if not review:
+                instructions = runtime.conversation_instructions()
+                extra = params.get("developerInstructions")
+                if isinstance(extra, str) and extra:
+                    instructions += "\n" + extra
+                params = {**params, "developerInstructions": instructions}
             creating = tid is None
             if tid:
                 thread = await resume_thread(client, tid, config, params, overrides)

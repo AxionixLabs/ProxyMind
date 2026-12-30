@@ -195,6 +195,19 @@ class NativeRuntime:
         ]
         return {"skills.config": rules} if rules else {}
 
+    def conversation_instructions(self) -> str:
+        """合并产品默认表达和本地指令，避免线程参数覆盖内核配置。"""
+        defaults = (
+            f"你是 {const.APP_DESC}，用户的 AI 助手。\n"
+            "默认先说结论，简洁直接，省去寒暄和重复。按用户要求调整详略。"
+        )
+        path = self.home / "config.toml"
+        if not path.is_file():
+            return defaults
+        with path.open("rb") as stream:
+            custom = tomllib.load(stream).get("developer_instructions")
+        return f"{defaults}\n{custom}" if isinstance(custom, str) and custom.strip() else defaults
+
     def _windows_sandbox_configured(self) -> bool:
         """保留内核状态目录里显式配置的 Windows 沙箱后端。"""
         path = self.home / "config.toml"
