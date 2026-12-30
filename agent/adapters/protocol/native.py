@@ -584,7 +584,7 @@ class NativeKernel:
                     if session is None or self.tool_execution is None or self.effect_journal is None:
                         raise RuntimeError("缺少本轮宿主工具执行端口")
                     callbacks.runner = ClientToolCallRunner(
-                        session=session, presentation=output.presentation,
+                        session=session, presentation=output.presentation, transcript=transcript,
                         tools=host_catalog(tools, exported), pref_config=preferences,
                         tool_execution=self.tool_execution,
                         activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),

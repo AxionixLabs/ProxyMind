@@ -13,6 +13,7 @@ from dataclasses import (
     dataclass,
     field,
 )
+from enum import Flag
 from pathlib import Path
 
 from agent.adapters.protocol.native_config import HOST_CALLBACK_TIMEOUT_SEC
@@ -21,6 +22,7 @@ from agent.application.mcp.elicitation import (
     elicitation_text,
 )
 from agent.application.tools.catalog import meta_for_tool
+from agent.application.tools.computer import COMPUTER_JS_GUIDANCE
 from agent.application.tools.javascript import (
     CUA_REPL_JS_TOOL_NAMES,
     NESTED_PROCESS_TOOLS,
@@ -48,8 +50,15 @@ if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
-_HOST_ENTRY_TOOLS = CUA_REPL_JS_TOOL_NAMES | {"computer"}
-_NESTED_ONLY_TOOLS = NESTED_PROCESS_TOOLS | {VIEW_IMAGE_TOOL}
+_NESTED_ONLY_TOOLS = NESTED_PROCESS_TOOLS | {VIEW_IMAGE_TOOL, "computer"}
+
+
+class _Exposure(Flag):
+    """区分模型可见与脚本可调用，工具来源由宿主核验。"""
+
+    HIDDEN = 0
+    DIRECT = 1
+    NESTED = 2
 
 
 def _local_tool(meta: ThawedJsonValue) -> bool:
@@ -58,6 +67,24 @@ def _local_tool(meta: ThawedJsonValue) -> bool:
         isinstance(meta, dict) and meta.get("client_builtin") is True
         and not meta.get("external") and not meta.get("service")
     )
+
+
+def _exposure(name: str, tool: Payload) -> _Exposure:
+    """在本轮过滤后的目录上确定调用入口，服务不能覆盖本地保留名。"""
+    meta = tool.get("meta")
+    if (
+        not name or name != name.strip() or name.startswith("mcp__")
+        or not isinstance(tool.get("inputSchema"), dict) or not isinstance(meta, dict)
+        or meta.get("hidden") or meta.get("external")
+    ):
+        return _Exposure.HIDDEN
+    if name in _NESTED_ONLY_TOOLS:
+        return _Exposure.NESTED if _local_tool(meta) else _Exposure.HIDDEN
+    if name in CUA_REPL_JS_TOOL_NAMES:
+        return _Exposure.DIRECT if _local_tool(meta) else _Exposure.HIDDEN
+    if meta.get("service") is True and not meta.get("client_builtin"):
+        return _Exposure.DIRECT | _Exposure.NESTED
+    return _Exposure.HIDDEN
 
 
 def _function_name(name: str) -> str:
@@ -70,37 +97,45 @@ def _function_name(name: str) -> str:
 
 
 def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
-    """导出桌面、脚本和业务工具，顶层命令与文件操作由内核执行。"""
+    """仅导出可直调的动态工具，桌面能力通过本轮脚本说明提供。"""
     result: dict[str, Payload] = {}
+    desktop = False
     for tool in tools:
-        name, schema, meta = tool.get("name"), tool.get("inputSchema"), tool.get("meta")
-        if not isinstance(name, str) or not name or name != name.strip() or not isinstance(schema, dict):
+        name = tool.get("name")
+        if not isinstance(name, str):
             continue
-        if name.startswith("mcp__") or name in _NESTED_ONLY_TOOLS:
-            continue
-        if name in _HOST_ENTRY_TOOLS:
-            if not _local_tool(meta):
-                continue
-        elif not isinstance(meta, dict) or meta.get("external") or meta.get("service") is not True:
+        exposure = _exposure(name, tool)
+        if name == "computer" and _Exposure.NESTED in exposure:
+            desktop = True
+        if _Exposure.DIRECT not in exposure:
             continue
         if name in result:
             raise ValueError(f"重复的宿主工具 {name}")
         result[name] = {
             "type": "function", "name": _function_name(name),
-            "description": str(tool.get("description") or name), "inputSchema": schema,
+            "description": str(tool.get("description") or name), "inputSchema": tool["inputSchema"],
         }
+    if desktop and CUA_REPL_JS_TOOL in result:
+        script = result[CUA_REPL_JS_TOOL]
+        script["description"] = f"{script['description']}\n{COMPUTER_JS_GUIDANCE}"
     return result
 
 
 def host_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Payload]:
     """保留扩展的审批元数据，脚本启用时额外开放受限嵌套工具。"""
     allowed: list[Payload] = []
-    nested = CUA_REPL_JS_TOOL in exported
+    nested = CUA_REPL_JS_TOOL in exported and any(
+        tool.get("name") == CUA_REPL_JS_TOOL and _Exposure.DIRECT in _exposure(CUA_REPL_JS_TOOL, tool)
+        for tool in tools
+    )
     for tool in tools:
-        name, meta = tool.get("name"), tool.get("meta")
-        if not isinstance(name, str) or (name in _HOST_ENTRY_TOOLS and not _local_tool(meta)):
+        name = tool.get("name")
+        if not isinstance(name, str):
             continue
-        if name in exported or (nested and name in _NESTED_ONLY_TOOLS and _local_tool(meta)):
+        exposure = _exposure(name, tool)
+        if _Exposure.DIRECT in exposure and name in exported:
+            allowed.append(tool)
+        elif nested and exposure == _Exposure.NESTED:
             allowed.append(tool)
     return allowed
 
@@ -335,7 +370,8 @@ class HostCallbacks:
         """冻结本轮唯一映射，拒绝别名冲突和未实际登记的名称。"""
         for name, spec in self.tools.items():
             function = spec.get("name")
-            if not isinstance(function, str) or not function or function in self._names:
+            if (not isinstance(function, str) or not function or function in self._names
+                    or name in _NESTED_ONLY_TOOLS or function in _NESTED_ONLY_TOOLS):
                 raise ValueError(f"宿主工具函数名无效或冲突 {name}")
             self._names[function] = name
 
@@ -639,14 +675,6 @@ class HostCallbacks:
                     output = "\n".join((value, *outcome.additional_context))
                     self._javascript_results[call] = (outcome.result.ok, result_text, output)
         content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
-        if name == "computer":
-            # 窗口和观察引用、控件树及动作恢复提示只存在于结构化结果中。
-            data = outcome.result.fields.get("data")
-            if isinstance(data, dict) and data:
-                content.append({
-                    "type": "inputText",
-                    "text": json.dumps({"data": data}, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
-                })
         attachments = outcome.result.fields.get("attachments")
         if isinstance(attachments, list):
             for attachment in attachments:

@@ -11,10 +11,7 @@ from unittest.mock import (
 
 import pytest
 
-from agent.adapters.protocol.native import (
-    NativeKernel,
-    NativeOutput,
-)
+from agent.adapters.protocol.native import NativeKernel
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
     host_tools,
@@ -98,41 +95,52 @@ async def test_native_turn_releases_desktop_before_next_turn(tmp_path: Path, sta
 
 
 @pytest.mark.anyio
-async def test_direct_computer_returns_references_image_and_recovery_to_model(tmp_path: Path) -> None:
+async def test_only_repl_can_reach_computer_and_return_an_image_to_model(tmp_path: Path) -> None:
     native = native_session()
-    async with computer_harness(tmp_path, AsyncMock(return_value=native)) as harness:
-        tool = {"name": "computer", "inputSchema": {}, "meta": {"client_builtin": True}}
-        host = HostCallbacks(harness.turn, host_tools([tool]), {}, None, harness.runner)
-        listing = await host.answer("item/tool/call", {
+    factory = AsyncMock(return_value=native)
+    async with computer_harness(tmp_path, factory) as harness:
+        exported = host_tools(harness.runner.tools)
+        assert set(exported) == {"cua_repl_js", "cua_repl_js_reset"}
+        transcript = Mock()
+        harness.runner.transcript = transcript
+        host = HostCallbacks(harness.turn, exported, {}, None, harness.runner)
+        denied = await host.answer("item/tool/call", {
             "tool": "computer", "arguments": {"action": "list_windows"}, "callId": "list",
         })
-        window = json.loads(listing["contentItems"][1]["text"])["data"]["windows"][0]["window"]
-        assert window == "window"
-        args = {"action": "observe", "window": window, "screenshot": True}
-        reply = await host.answer("item/tool/call", {"tool": "computer", "arguments": args, "callId": "shot"})
-        summary, metadata, image = reply["contentItems"]
-        assert reply["success"] and metadata["type"] == "inputText"
-        data = json.loads(metadata["text"])["data"]
-        assert data["observation"] == "observation" and data["tree"]["nodes"] == []
-        assert data["image"] == {"width": 1, "height": 1}
-        assert image["type"] == "inputImage" and image["imageUrl"].startswith("data:image/png;base64,")
-        native.observe.side_effect = DesktopError("user_interrupted", "Esc")
-        failed = await host.answer("item/tool/call", {"tool": "computer", "arguments": args, "callId": "stop"})
-        assert not failed["success"] and json.loads(failed["contentItems"][1]["text"])["data"] == {
-            "error": "user_interrupted", "nextAction": "stop",
-        }
-        await harness.turn.desktop_activity.close()
-        api = pytest.importorskip("agent_runtime.generated.v2_all")
-        output = Mock(presentation=AsyncMock())
-        transcript = Mock()
-        sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set(), host=host)
-        done = api.ThreadItem.model_validate({
-            "type": "dynamicToolCall", "tool": "computer", "arguments": args, "id": "shot",
-            **reply, "status": "completed",
+        assert not denied["success"]
+        factory.assert_not_awaited()
+        harness.interaction.present_approval.assert_not_awaited()
+        code = """
+            var rows = await computer.listWindows();
+            var target = computer.window(rows[0].ref);
+            var view = await target.observe({screenshot:true});
+            await host.emitImage(view.result);
+            console.log("observed");
+        """
+        reply = await host.answer("item/tool/call", {
+            "tool": "cua_repl_js", "arguments": {"code": code}, "callId": "shot",
         })
-        await sink.project_item(done, completed=True)
-        recorded = transcript.append.call_args.kwargs["payload"]["result"]
-        assert recorded == {"ok": True, "text": summary["text"], "data": {}, "attachments": []}
+        assert reply["success"], reply
+        summary, image = reply["contentItems"]
+        assert "observed" in summary["text"] and "observation" not in summary["text"]
+        assert image["type"] == "inputImage" and image["imageUrl"].startswith("data:image/png;base64,")
+        calls = transcript.append.call_args_list
+        assert [call.args[0] for call in calls] == ["tool.started", "tool.completed"] * 2
+        listed, observed = [call.kwargs["payload"] for call in calls[1::2]]
+        assert listed["arguments"] == {"action": "list_windows"}
+        assert observed["arguments"] == {"action": "observe"}
+        assert observed["result"] == {"ok": True, "text": "", "data": {"image": {}}, "attachments": []}
+        assert "fixture" not in json.dumps(listed)
+        assert listed["call_id"] != observed["call_id"]
+        assert harness.interaction.present_approval.await_count == 2
+        native.observe.side_effect = DesktopError("user_interrupted", "Esc")
+        failed = await host.answer("item/tool/call", {
+            "tool": "cua_repl_js", "arguments": {"code": "await target.observe()"}, "callId": "stop",
+        })
+        assert not failed["success"] and harness.turn.desktop_activity.stopped
+        assert transcript.append.call_args.args[0] == "tool.failed"
+        assert transcript.append.call_args.kwargs["payload"]["result"]["data"] == {"error": "user_interrupted"}
+        await harness.turn.desktop_activity.close()
 
 
 @pytest.mark.anyio
@@ -237,6 +245,41 @@ async def test_window_sdk_turn_rotation_and_disabled_surface(tmp_path: Path) -> 
 
 
 @pytest.mark.anyio
+async def test_turn_filter_removes_desktop_sdk_and_blocks_raw_calls(tmp_path: Path) -> None:
+    factory = AsyncMock()
+    async with computer_harness(tmp_path, factory) as harness:
+        harness.runner.tools = [tool for tool in harness.runner.tools if tool["name"] != "computer"]
+        hidden = await harness.execute("console.log(typeof computer)", "hidden")
+        assert hidden.result.ok and hidden.result.fields["data"]["output"] == "undefined"
+        denied = await harness.execute("await host.tool('computer',{action:'list_windows'})", "raw")
+        assert not denied.result.ok
+        harness.interaction.present_approval.assert_not_awaited()
+        factory.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_nested_move_records_only_action_and_status(tmp_path: Path) -> None:
+    session = native_session()
+    session.input.return_value = DesktopInputResult(1, True, "unverifiable")
+    async with computer_harness(tmp_path, AsyncMock(return_value=session)) as harness:
+        transcript = Mock()
+        harness.runner.transcript = transcript
+        result = await harness.execute("""
+            var shot = await host.tool('computer', {action:'observe',window:'window',screenshot:true});
+            await host.tool('computer', {action:'move',window:'window',observation:shot.data.observation,
+                target:{x:0,y:0},duration_ms:1200});
+        """, "move")
+        assert result.result.ok, result.result.text
+        session.input.assert_awaited_once()
+        completed = transcript.append.call_args
+        assert completed.args == ("tool.completed",)
+        record = completed.kwargs["payload"]
+        assert record["name"] == "computer" and record["ok"] is True
+        assert record["arguments"] == {"action": "move"}
+        assert record["result"]["data"] == {"effect": "unverifiable"}
+
+
+@pytest.mark.anyio
 async def test_window_sdk_declined_approval_never_reaches_driver(tmp_path: Path) -> None:
     factory = AsyncMock()
     async with computer_harness(tmp_path, factory, decision="decline") as harness:
@@ -247,16 +290,14 @@ async def test_window_sdk_declined_approval_never_reaches_driver(tmp_path: Path)
 
 
 @pytest.mark.anyio
-async def test_direct_and_nested_calls_share_escape_and_turn_cleanup(tmp_path: Path) -> None:
+async def test_sdk_and_nested_calls_share_escape_and_turn_cleanup(tmp_path: Path) -> None:
     session = native_session()
     async with computer_harness(tmp_path, AsyncMock(return_value=session)) as harness:
-        direct = ToolInvocation(turn=harness.turn, name="computer", call_id="call_direct",
-                                arguments={"action": "list_windows"})
-        assert (await harness.runner.execute(direct)).result.ok
+        assert (await harness.execute("await computer.listWindows()", "call_sdk")).result.ok
         session.list_windows.side_effect = DesktopError("input_stopped", "Esc")
         failed = await harness.execute("await host.tool('computer', {action:'list_windows'});", "call_escaped")
         assert not failed.result.ok
-        assert not (await harness.runner.execute(replace(direct, call_id="call_blocked"))).result.ok
+        assert not (await harness.execute("await computer.listWindows()", "call_blocked")).result.ok
         assert harness.interaction.present_approval.await_count == 2
         assert session.list_windows.await_count == 2
         session.end_activity.assert_not_called()

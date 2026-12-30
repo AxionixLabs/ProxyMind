@@ -7,6 +7,10 @@ from unittest.mock import (
     Mock,
 )
 
+from agent.adapters.protocol.native_callbacks import (
+    host_catalog,
+    host_tools,
+)
 from agent.application.approvals.coordinator import ApprovalCoordinator
 from agent.application.approvals.legacy import DomainApprovalCoordinator
 from agent.application.config.settings import FeatureSettings
@@ -25,8 +29,8 @@ from agent.harness.tools.client_calls import (
 from agent.ports.desktop import DesktopSessionFactory
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
 from agent.stores.approvals.grants import InMemorySessionGrantStore
-from infrastructure.mcp.composite_session import CompositeToolSession
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
+from infrastructure.mcp.tool_catalog import build_tool_context
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
 from infrastructure.platform.images import FileImageReader
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
@@ -69,12 +73,11 @@ async def computer_harness(
     registry = build_client_tool_registry(coding, javascript=javascript, desktop=desktop,
         image_reader=FileImageReader(directory), approval_coordinator=approvals,
         features=FeatureSettings(js_repl=True, computer=enabled))
-    session = CompositeToolSession(client_registry=registry)
+    context = await build_tool_context(client_registry=registry)
     turn = TurnContext.create(agent=AgentContext.root("sid_computer"), cid="cid_computer", sid="sid_computer",
         source="test", pref_config={}, cwd=str(directory), permissions=preset_permissions("auto"), turn_id="turn_computer")
-    runner = ClientToolCallRunner(session=session, presentation=Mock(emit=AsyncMock()),
-        tools=[{"name": name, "meta": {"client_builtin": True}} for name in
-               ("cua_repl_js", "computer") if name != "computer" or enabled],
+    runner = ClientToolCallRunner(session=context.session, presentation=Mock(emit=AsyncMock()),
+        tools=host_catalog(context.tools, host_tools(context.tools)),
         pref_config={}, tool_execution=McpToolExecutionAdapter(),
         activity=Mock(tool_started=AsyncMock(), tool_completed=AsyncMock()),
         effect_journal=open_effect_journal(directory / "effects.db", cid=turn.cid, sid=turn.sid))

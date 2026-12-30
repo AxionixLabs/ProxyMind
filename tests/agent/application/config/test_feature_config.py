@@ -98,12 +98,13 @@ def test_invalid_feature_settings_are_rejected(features, message) -> None:
         normalize_config({"features": features})
 
 
-def test_js_repl_feature_removes_both_repl_tools(tmp_path) -> None:
+@pytest.mark.parametrize("computer", [True, False])
+def test_js_repl_feature_removes_both_repl_tools_and_desktop(tmp_path, computer) -> None:
     tools = build_client_tool_registry(
         create_workspace_coding(root=tmp_path, application_layout=None),
         javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
         image_reader=FileImageReader(tmp_path),
-        features=FeatureSettings(js_repl=False, computer=False),
+        features=FeatureSettings(js_repl=False, computer=computer),
     ).list_tools().tools
     names = {tool.name for tool in tools}
 

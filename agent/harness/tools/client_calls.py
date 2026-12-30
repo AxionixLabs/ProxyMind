@@ -11,10 +11,12 @@ from dataclasses import (
 
 from agent.application.tools.catalog import (
     find_tool,
+    has_tool,
     item_meta,
 )
 from agent.application.tools.authorization import ToolTurnInterrupted
 from agent.application.tools.context import (
+    NESTED_COMPUTER_META_KEY,
     NESTED_TOOL_DISPATCH_META_KEY,
     TURN_INTERRUPT_META_KEY,
 )
@@ -27,6 +29,10 @@ from agent.application.turns.context import (
     ToolInvocation,
     TurnContext
 )
+from agent.application.views.builders.tools import (
+    build_native_tool_result_view,
+    build_tool_start_view,
+)
 from agent.application.views.contracts import PresentationSink
 from agent.domain.tool_policy import CUA_REPL_JS_TOOL
 from agent.ports import (
@@ -38,7 +44,10 @@ from agent.ports import (
     McpSessionPort,
     NestedToolOutput,
     ProtocolCommandError,
+    desktop_contract,
 )
+from agent.ports.transcript import TranscriptSink
+from agent.protocol.json_value import ThawedJsonValue
 
 
 @dataclass(slots=True)
@@ -158,6 +167,7 @@ class ClientToolCallRunner:
         tool_execution: ToolExecutionAdapter,
         activity: ToolInteractionActivityPort,
         effect_journal: EffectJournal,
+        transcript: TranscriptSink | None = None,
         interrupt_turn: typing.Callable[[str], typing.Awaitable[bool]] | None = None,
     ) -> None:
         """绑定工具生命周期端口和持久效果依赖。"""
@@ -168,6 +178,7 @@ class ClientToolCallRunner:
         self.tool_execution = tool_execution
         self.activity = activity
         self.effect_journal = effect_journal
+        self.transcript = transcript
         self.interrupt_turn = interrupt_turn
 
     @staticmethod
@@ -272,6 +283,7 @@ class ClientToolCallRunner:
 
             runtime_meta = {
                 **(invocation.meta or {}),
+                NESTED_COMPUTER_META_KEY: has_tool(self.tools, "computer"),
                 NESTED_TOOL_DISPATCH_META_KEY: dispatch_nested_tool,
             }
             if self.interrupt_turn is not None:
@@ -348,6 +360,37 @@ class ClientToolCallRunner:
             nested_output=nested_output,
         )
 
+    async def _desktop_event(
+        self, call_id: str, action: str, result: ClientToolCallResult | None = None,
+    ) -> None:
+        """内核只报告外层脚本。桌面动作仅记录类型和状态，不复制输入、观察内容或附件。"""
+        args: dict[str, ThawedJsonValue] = {"action": action}
+        payload: dict[str, ThawedJsonValue] = {"name": "computer", "arguments": args, "call_id": call_id}
+        if result is None:
+            if self.transcript is not None:
+                self.transcript.append("tool.started", actor="tool", payload=payload)
+            await self.presentation.emit(build_tool_start_view("computer", args, call_id=call_id))
+            return
+        data: dict[str, ThawedJsonValue] = {}
+        raw = result.fields.get("data")
+        if isinstance(raw, dict):
+            if isinstance(raw.get("image"), dict):
+                data["image"] = {}
+            if raw.get("effect") in desktop_contract.EFFECTS:
+                data["effect"] = raw["effect"]
+            error = raw.get("error")
+            if not result.ok and isinstance(error, str) and error.isidentifier() and error.isascii():
+                data["error"] = error
+        if self.transcript is not None:
+            payload.update({
+                "ok": result.ok, "status": "completed" if result.ok else "failed", "duration_ms": result.cost_ms,
+                "result": {"ok": result.ok, "text": "", "data": data, "attachments": []},
+            })
+            self.transcript.append("tool.completed" if result.ok else "tool.failed", actor="tool", payload=payload)
+        await self.presentation.emit(build_native_tool_result_view(
+            "computer", args, ok=result.ok, data=data, cost_ms=result.cost_ms, call_id=call_id,
+        ))
+
     async def _execute_nested_tool(
         self,
         turn: TurnContext,
@@ -360,12 +403,18 @@ class ClientToolCallRunner:
         tool = find_tool(self.tools, tool_name)
         if tool is None or tool.get("name") != tool_name or not call_id.strip():
             raise RuntimeError(f"tool is unavailable in this turn: {tool_name}")
+        action = arguments.get("action")
+        desktop_action = action if (
+            tool_name == "computer" and isinstance(action, str) and action in desktop_contract.TOOL_FIELDS
+        ) else None
         await self.activity.tool_started(
             call_id,
             "nested",
             name=tool_name,
         )
         try:
+            if desktop_action:
+                await self._desktop_event(call_id, desktop_action)
             outcome = await self.execute(
                 ToolInvocation(
                     turn=turn,
@@ -375,6 +424,8 @@ class ClientToolCallRunner:
                     meta=item_meta(tool),
                 ),
             )
+            if desktop_action:
+                await self._desktop_event(call_id, desktop_action, outcome.result)
         finally:
             await self.activity.tool_completed(
                 call_id,

@@ -32,6 +32,27 @@ from agent.ports.desktop import (
 from agent.protocol.json_value import ThawedJsonValue
 
 
+COMPUTER_JS_GUIDANCE = (
+    "桌面操作只通过此 JS 工具中的 computer SDK 执行，每步由宿主独立授权。"
+    "用户要求操作界面时不得改用 Shell 操作文件。先用 var rows=await computer.listWindows(); nodeRepl.write(rows) "
+    "列窗，确认目标索引 i 后用 var target=computer.window(rows[i].ref) 绑定。"
+    "var view=await target.observe({screenshot:true}); await host.emitImage(view.result); "
+    "用 view.nodes 或 view.subtree(0,0,6) 读取控件。"
+    "var b=await view.getByRole('button',{name:'确定'}); 唯一匹配且可用时才用 await b.click()。"
+    "只操作启用、可见、非密码的控件，按 actions 选择方法，文本框可用时调用 fill(text)。"
+    "坐标输入要求目标窗口在前台，按截图像素调用 await view.click(x,y)，不要加屏幕偏移。"
+    f"观察最多有效 {wire.OBSERVATION_SECONDS} 秒，每次输入后、窗口变化或跨轮都须重新观察。"
+    "delivery 仅表示投递，核对 effect 并重新观察；可用 await target.verify({text:'完成'}) 或 "
+    "await target.waitFor({text:'完成'},3) 核验。不得重放失败或结果未知的输入。"
+    "底层动作通过 await host.tool('computer',args) 调用，会使已有 SDK 观察失效。"
+    "先传 {action:'observe',window:ref,screenshot:true}，输入必须带 window 和最新 result.data.observation。"
+    "move/click/scroll 使用 target:{x,y}，click 还需 button 和 count，scroll 还需 delta_x/delta_y。"
+    f"drag 用 start/end 代替 target，move/drag 需 duration_ms，最大 {wire.DURATION_MS}。"
+    "按键和打字先确认焦点，press_key 传大写 keys 数组，type_text 传 text。失败时按 nextAction 处理。"
+    "遇到 user_interrupted、input_interrupted 或 input_stopped 立即停止本轮桌面操作，不得重试、重置或换通道。"
+)
+
+
 def _reference(arguments: dict[str, ThawedJsonValue], name: str) -> str:
     """收窄有界的不透明引用，不接受空值或隐式类型转换。"""
     value = arguments.get(name)
@@ -185,39 +206,7 @@ def computer_tools(
 
     return [ClientTool(
         name="computer", input_schema=desktop_codec.input_schema(allowed_keys), handler=handle,
-        description=(
-            "观察本机桌面窗口。list_windows 枚举；observe 必须传 window 和 screenshot 布尔值；"
-            "validate_observation 校验 window 与 observation；reset 关闭本会话桌面进程并作废引用。"
-            "每次输入必须传 window 和最新 observation。优先用节点 actions 明确列出的 invoke 调用按钮或 set_value 整体替换文本框的值，"
-            f"两者只接受 target:{{element:控件index}}，可以在后台执行，无需 activate。set_value 必填 text，空串清空，最多 {wire.TEXT_UNITS} 个 UTF-16 单元。"
-            "activate 显式激活 window。click/move/drag/scroll 要求目标窗口 foreground，press_key/type_text 还须确认焦点。"
-            "macOS 的坐标操作使用独立窗口指针，不移动用户鼠标。失败或结果未知时禁止改用系统鼠标重试。"
-            "输入或激活返回成功后必须重新 observe 验证应用结果。eventsSubmitted 仅表示提交次数，effect 为 confirmed 时 verified=true，仅表示文本读回一致，"
-            "mismatch 表示读回不同，unverifiable 表示无法确认。失败时参考 nextAction 重新观察、枚举或停止。不得自动改用其他输入方式或重复提交。"
-            "click 的 target 为 {element:控件index} 或 {x,y}；其他指针动作使用截图像素坐标，必须来自 screenshot=true 的观察。"
-            "坐标原点是截图左上角，x<image.width、y<image.height；bounds.x/y 是屏幕位置，不要加到截图坐标上。"
-            "选择控件必须检查 enabled=true、offscreen=false、password=false；不可点击禁用子控件，应观察并选择实际可交互的父控件。"
-            "激活失败后不得继续按键，按 nextAction 处理。"
-            "click 必填 button(left/right/middle)、count(1/2)；move 使用 target:{x,y} 从当前位置移动，不接受 start/end。"
-            f"move/drag 必填 duration_ms(0..{wire.DURATION_MS}，drag至少{wire.DRAG_MIN_MS})；仅 drag 使用 start:{{x,y}}、end:{{x,y}}。"
-            f"scroll 必填 delta_x/delta_y(-{wire.SCROLL_DELTA}..{wire.SCROLL_DELTA}，正数向右/上)；press_key 使用大写 keys 数组，如 ['CTRL','A']；type_text 使用 text。"
-            "用户指定 computer/UI 操作时使用本工具完成，不改用 shell 操作文件。"
-            f"引用不能跨会话使用，观察完成后有效期 {wire.OBSERVATION_SECONDS} 秒；窗口或目标控件变化后须重新观察。失败输入不得自动重放。"
-            "桌面会话在同一 sid 内跨调用保持，观察不能跨轮使用。有输入权限时，首次获准使用后各屏持续泛光，"
-            "包括截图和思考间隙。燕子标记操作位置，靠近系统光标时自动避让。"
-            "desktop_busy 表示桌面控制或预览正在使用中，不要抢占或重复提交。"
-            "input_busy 表示动作开始前检测到按键占用，未执行输入；松开后重新观察，无需 reset。"
-            "仅用户按 Esc 触发人工接管。input_interrupted 表示输入中断或投递结果不确定。"
-            "收到 user_interrupted、input_interrupted 或 input_stopped 后立即停止本轮桌面调用，禁止自行 reset 或重试。"
-            "JS 中用 await computer.listWindows() 列窗，取目标的 ref 后 var target=computer.window(ref),view=await target.observe({screenshot:true}); "
-            "await host.emitImage(view.result); 用 view.nodes 或 view.subtree(0,0,6) 读取结构。"
-            "var b=await view.getByRole('button',{name:'确定'}); 唯一匹配且提供 click 时才用 await b.click()。"
-            "使用 role、name、enabled、actions；不推测未列出的动作。文本框按可用方法调用 fill(text)。"
-            "用 await view.click(x,y) 按截图像素点击。每张观察只允许一次输入，切换轮次或再次观察后须使用新对象。"
-            "delivery 只说明投递，effect 说明核验结果。用 await target.verify({text:'完成'}) 单次核验，或 await target.waitFor({text:'完成'},3) 有限等待。"
-            "接口不可用时可通过 host.tool('computer',args) 显式请求，读取 result.data。失败抛异常，禁止换通道重试。"
-            "JS 顶层使用可重复声明的 var，辅助函数先定义后调用；不预写包含未知界面的连续操作。"
-        ),
+        description="脚本内的桌面观察与输入。每步校验窗口引用、观察和授权，失败输入不得重放。",
         meta={"hidden": False, "domain": "client", "class": "action"},
     )]
 

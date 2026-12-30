@@ -17,6 +17,7 @@ if typing.TYPE_CHECKING:
     from agent.application.turns.context import TurnContext
 
 __all__ = (
+    "NESTED_COMPUTER_META_KEY",
     "NESTED_TOOL_DISPATCH_META_KEY",
     "NestedToolDispatch",
     "TURN_INTERRUPT_META_KEY",
@@ -32,6 +33,7 @@ ToolProgressCallback: typing.TypeAlias = Callable[
 ]
 TurnInterrupt: typing.TypeAlias = Callable[[str], Awaitable[bool]]
 
+NESTED_COMPUTER_META_KEY = "_nested_computer"
 NESTED_TOOL_DISPATCH_META_KEY = "_nested_tool_dispatch"
 TURN_INTERRUPT_META_KEY = "_turn_interrupt"
 

@@ -17,7 +17,10 @@ from agent.application.tools.coding_schemas import (
     SHELL_COMMAND_INPUT_SCHEMA,
     WRITE_STDIN_INPUT_SCHEMA,
 )
-from agent.application.tools.context import ToolHandlerContext
+from agent.application.tools.context import (
+    NESTED_COMPUTER_META_KEY,
+    ToolHandlerContext,
+)
 from agent.application.tools.definitions import ClientTool
 from agent.application.tools.execution_results import (
     client_execution_failure,
@@ -97,7 +100,6 @@ CUA_REPL_JS_DESCRIPTION = (
 def javascript_tools(
     executor: JavaScriptExecutionPort,
     *,
-    computer_enabled: bool = False,
     approval_coordinator: ApprovalCoordinatorPort | None = None,
     execution_policy: ExecutionPolicy | None = None,
 ) -> list[ClientTool]:
@@ -119,12 +121,16 @@ def javascript_tools(
                 error=error,
             )
 
+        computer_enabled = (runtime.meta or {}).get(NESTED_COMPUTER_META_KEY) is True
+
         async def call_nested_tool(
             tool_name: str,
             tool_arguments: dict[str, typing.Any],
             call_id: str,
         ) -> NestedToolOutput:
             """在当前 Turn 的工具生命周期内执行嵌套调用。"""
+            if tool_name in CUA_REPL_JS_TOOL_NAMES or (tool_name == "computer" and not computer_enabled):
+                raise RuntimeError(f"tool is unavailable in this turn: {tool_name}")
             if runtime.nested_tool_dispatch is None:
                 raise RuntimeError("nested tool dispatch is unavailable")
             await _authorize_nested_tool(

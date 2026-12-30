@@ -308,7 +308,7 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
         {"name": "computer", "inputSchema": {}, "meta": {"client_builtin": True}},
         {"name": "lookup", "inputSchema": {}, "meta": {"service": True}},
     ])
-    assert set(tools) == {"computer", "lookup"}
+    assert set(tools) == {"lookup"}
     assert tools["lookup"]["type"] == "function"
     runner = Mock(tools=[{"name": "lookup", "meta": {"service": True}}])
     runner.execute = AsyncMock(return_value=SimpleNamespace(
@@ -999,6 +999,8 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
 @pytest.mark.parametrize(("features", "can_start"), [
     (FeatureSettings(), True),
     (FeatureSettings(), False),
+    (FeatureSettings(js_repl=False), True),
+    (FeatureSettings(computer=False), True),
     (FeatureSettings(computer=False), False),
     (FeatureSettings(subagents=True, exec_permission_approvals=True, request_permissions_tool=True), True),
     (FeatureSettings(js_repl=False, computer=False), True),
@@ -1008,16 +1010,22 @@ async def test_local_registry_only_contains_host_extensions_and_script_dependenc
         Mock(), javascript=Mock(can_start=can_start), image_reader=Mock(), desktop=Mock(), features=features,
     )
     tools = (await build_tool_context(client_registry=registry)).tools
-    expected = {"computer"} if features.computer else set()
+    expected = set()
     nested = set()
     if features.js_repl and can_start:
         expected.update(("cua_repl_js", "cua_repl_js_reset"))
         nested.update(("exec_command", "write_stdin", "shell_command", "view_image"))
+        if features.computer:
+            nested.add("computer")
     assert {tool["name"] for tool in tools} == expected | nested
     for mode in (None, "app", "api"):
         visible = filter_mode_tools(mode, tools)
         exported = host_tools(visible)
         assert set(exported) == expected
+        if "cua_repl_js" in exported:
+            description = exported["cua_repl_js"]["description"]
+            assert ("computer.listWindows()" in description) == features.computer
+            assert "computer.listWindows()" not in exported["cua_repl_js_reset"]["description"]
         assert {tool["name"] for tool in host_catalog(visible, exported)} == expected | nested
 
 
@@ -1037,11 +1045,42 @@ def test_javascript_nested_tools_respect_turn_catalog():
         for name in ("cua_repl_js", "cua_repl_js_reset", "apply_patch", "shell_command", "request_permissions", "computer")
     ]
     exported = host_tools(catalog)
-    assert set(exported) == {"cua_repl_js", "cua_repl_js_reset", "computer"}
+    assert set(exported) == {"cua_repl_js", "cua_repl_js_reset"}
     assert {tool["name"] for tool in host_catalog(catalog, exported)} == {
         "cua_repl_js", "cua_repl_js_reset", "computer", "shell_command",
     }
-    assert [tool["name"] for tool in host_catalog(catalog, {"computer": {}})] == ["computer"]
+    assert host_catalog(catalog, {"computer": {}}) == []
+    assert host_catalog(catalog[1:], {"cua_repl_js": {}}) == []
+
+
+@pytest.mark.parametrize("meta", [
+    {"service": True}, {"external": True}, {"client_builtin": True, "service": True},
+    {"client_builtin": True, "hidden": True},
+])
+def test_untrusted_or_filtered_computer_never_enables_desktop(meta):
+    script = {"name": "cua_repl_js", "inputSchema": {}, "meta": {"client_builtin": True}}
+    catalog = [script, {"name": "computer", "inputSchema": {}, "meta": meta}]
+    exported = host_tools(catalog)
+    assert set(exported) == {"cua_repl_js"}
+    assert "computer.listWindows" not in exported["cua_repl_js"]["description"]
+    assert host_catalog(catalog, exported) == [script]
+
+
+@pytest.mark.anyio
+async def test_computer_cannot_be_dispatched_as_a_top_level_function():
+    tools = [
+        {"name": name, "inputSchema": {}, "meta": {"client_builtin": True}}
+        for name in ("cua_repl_js", "computer")
+    ]
+    runner = Mock(tools=tools, execute=AsyncMock())
+    host = HostCallbacks(Mock(), host_tools(tools), {}, None, runner)
+    reply = await host.answer("item/tool/call", {
+        "tool": "computer", "arguments": {"action": "list_windows"}, "callId": "forged",
+    })
+    assert reply["success"] is False
+    runner.execute.assert_not_awaited()
+    with pytest.raises(ValueError):
+        HostCallbacks(Mock(), {"other": {"name": "computer"}}, {}, None, runner)
 
 
 requires_desktop_cli = pytest.mark.skipif(

@@ -162,7 +162,7 @@ class DesktopSessionPort(typing.Protocol):
 
 @dataclass(slots=True, eq=False)
 class DesktopActivity:
-    """标识单轮桌面控制，直接调用与 JS 嵌套调用共享，禁止跨轮复用。
+    """标识单轮桌面控制，脚本 SDK 与底层嵌套调用共享，禁止跨轮复用。
 
     Harness 在首次获准执行时登记收尾函数。活动锁停状态随本轮保留，重置原生
     进程不能恢复控制；流式执行者排空工具调用后负责关闭本轮活动。
