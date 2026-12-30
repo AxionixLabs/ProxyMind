@@ -17,7 +17,7 @@ def native_executable(repository_root: Path, pytestconfig: pytest.Config) -> Pat
     if not pytestconfig.getoption("--cua-native") or sys.platform != "win32":
         pytest.skip("Requires --cua-native and an interactive Windows desktop")
     executable = pytestconfig.getoption("--cua-windows-executable") or repository_root / (
-        "artifacts/runtimes/cua/win-x64/0.1.0/runtime/desktop-sidecar.exe")
+        "artifacts/runtimes/cua/win-x64/0.2.0/runtime/desktop-sidecar.exe")
     assert executable.is_absolute() and executable.is_file(), "Build the native sidecar first"
     return executable
 
@@ -28,6 +28,6 @@ def macos_executable(repository_root: Path, pytestconfig: pytest.Config) -> Path
     if not pytestconfig.getoption("--cua-native") or sys.platform != "darwin":
         pytest.skip("Requires --cua-native on macOS")
     executable = pytestconfig.getoption("--cua-macos-executable") or repository_root / (
-        "artifacts/runtimes/cua/macos-arm64/0.1.0/runtime/DesktopSidecar.app/Contents/MacOS/desktop-sidecar")
+        "artifacts/runtimes/cua/macos-arm64/0.2.0/runtime/DesktopSidecar.app/Contents/MacOS/desktop-sidecar")
     assert executable.is_absolute() and executable.is_file(), "Build the signed macOS bundle first"
     return executable

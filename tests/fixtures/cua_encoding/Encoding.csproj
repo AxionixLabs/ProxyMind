@@ -6,8 +6,4 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="../../../sidecars/cua_windows/CaptureEncoder.cs" Link="CaptureEncoder.cs" />
-    <Compile Include="../../../sidecars/cua_windows/WindowCapture.cs" Link="WindowCapture.cs" />
-  </ItemGroup>
 </Project>

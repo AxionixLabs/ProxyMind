@@ -16,19 +16,18 @@ from infrastructure.errors import AppError
 from infrastructure.sidecars.desktop.install import DesktopRuntimeInstaller
 from infrastructure.update.runtime import Upgrade
 from infrastructure.update.zyra import RuntimeSource
+from tests.fixtures.desktop_assets import (
+    windows_image,
+    windows_runtime,
+)
 
 
 @pytest.fixture
 def archive_bytes() -> bytes:
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name in ("desktop-sidecar.exe", "desktop-sidecar.dll", "desktop-sidecar.deps.json", "coreclr.dll",
-                     "hostfxr.dll", "hostpolicy.dll", "System.Private.CoreLib.dll", "PresentationFramework.dll",
-                     "zh-Hans/resources.dll"):
-            archive.writestr(name, b"self-contained fixture")
-        archive.writestr("desktop-sidecar.runtimeconfig.json", json.dumps({"runtimeOptions": {"includedFrameworks": [
-            {"name": "Microsoft.NETCore.App"}, {"name": "Microsoft.WindowsDesktop.App"},
-        ]}}))
+        for name, content in windows_runtime().items():
+            archive.writestr(name, content)
     return output.getvalue()
 
 
@@ -62,8 +61,8 @@ async def test_lazy_install_and_offline_reuse_pin_running_session(tmp_path: Path
         paths = await asyncio.gather(*(installer.ensure() for _ in range(5)))
         assert len(set(paths)) == 1
         executable = paths[0]
-        assert executable.read_bytes() == b"self-contained fixture"
-        assert (executable.parent / "zh-Hans/resources.dll").is_file()
+        assert executable.read_bytes() == windows_image()
+        assert (executable.parent / "swiftCore.dll").read_bytes() == windows_image(dll=True)
         assert installer.current_path() == executable
         assert await DesktopRuntimeInstaller(tmp_path).ensure(local=True) == executable
         assert [call.args[0] for call in request.await_args_list] == ["verify", "ensure", "verify"]
@@ -88,10 +87,10 @@ async def test_wrong_receipt_never_selects_runtime(tmp_path: Path, receipt: byte
 
 
 @pytest.mark.anyio
-async def test_missing_dotnet_component_never_launched(tmp_path: Path, receipt: bytes) -> None:
-    (Path(json.loads(receipt)["root"]) / "coreclr.dll").unlink()
+async def test_missing_swift_component_never_launched(tmp_path: Path, receipt: bytes) -> None:
+    (Path(json.loads(receipt)["root"]) / "swiftCore.dll").unlink()
     installer = DesktopRuntimeInstaller(tmp_path)
-    with patch.object(RuntimeSource, "invoke", return_value=receipt), pytest.raises(ValueError, match="coreclr"):
+    with patch.object(RuntimeSource, "invoke", return_value=receipt), pytest.raises(ValueError, match="swiftCore"):
         await installer.ensure()
     assert installer.selected is None
 

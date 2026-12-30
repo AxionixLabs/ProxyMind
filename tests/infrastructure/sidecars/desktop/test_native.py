@@ -19,25 +19,36 @@ async def test_native_protocol_errors_and_eof(native_executable: Path) -> None:
         str(native_executable), "--parent-pid", str(os.getpid()), stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW,
     )
-    stdout, stderr = await asyncio.wait_for(process.communicate(hello + hello + b'{"v":1,"v":1}\n'), 10)
-    responses = [json.loads(line) for line in stdout.splitlines()]
+    assert process.stdin is not None and process.stdout is not None
+    responses = []
+    try:
+        for request in (hello, hello, b'{"v":1,"v":1}\n'):
+            process.stdin.write(request)
+            await process.stdin.drain()
+            responses.append(json.loads(await asyncio.wait_for(process.stdout.readline(), 10)))
+        process.stdin.close()
+        stdout, stderr = await asyncio.wait_for(process.communicate(), 10)
+        assert not stdout
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
     assert process.returncode == 0
     diagnostics = [json.loads(line) for line in stderr.splitlines()]
     assert [item["code"] for item in diagnostics] == ["duplicate_request", "invalid_request"]
-    assert all(set(item) == {"event", "id", "action", "phase", "code"} for item in diagnostics)
+    assert all(set(item) == {"id", "action", "phase", "code"} for item in diagnostics)
     assert [item["phase"] for item in diagnostics] == ["communication", "communication"]
     assert responses[0]["result"]["platform"] == "windows"
     assert responses[1]["error"]["code"] == "duplicate_request"
     assert responses[2]["error"]["code"] == "invalid_request"
-    for broken in (b'{"v":1', b"x" * 65536 + b"\n"):
+    for broken, code in ((b'{"v":1', "truncated_frame"), (b"x" * 65536 + b"\n", "request_limit")):
         process = await asyncio.create_subprocess_exec(
             str(native_executable), "--parent-pid", str(os.getpid()), stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         stdout, stderr = await asyncio.wait_for(process.communicate(broken), 10)
         assert process.returncode == 1 and not stdout
-    failure = json.loads(stderr)
-    assert failure["event"] == "desktop_failure" and failure["phase"] == "communication"
+        assert json.loads(stderr) == {"id": None, "action": None, "phase": "communication", "code": code}
 
 
 @pytest.mark.anyio
@@ -118,27 +129,29 @@ async def test_native_fragmented_utf8_batched_frames_and_exact_limit(native_exec
 @pytest.mark.anyio
 async def test_release_guard_holds_lease_until_eof_without_generating_input(native_executable: Path) -> None:
     processes: list[asyncio.subprocess.Process] = []
+
+    async def start(expected: bytes) -> asyncio.subprocess.Process:
+        process = await asyncio.create_subprocess_exec(
+            str(native_executable), "--release-input", "--parent-pid", str(os.getpid()),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        processes.append(process)
+        assert process.stdout is not None
+        assert await asyncio.wait_for(process.stdout.readexactly(1), 3) == expected
+        return process
+
     try:
-        for _ in range(2):
-            processes.append(await asyncio.create_subprocess_exec(str(native_executable), "--release-input",
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                creationflags=subprocess.CREATE_NO_WINDOW))
-
-        async def command(process: asyncio.subprocess.Process, text: str) -> bytes:
-            assert process.stdin is not None and process.stdout is not None
-            process.stdin.write(text.encode() + b"\n")
-            await process.stdin.drain()
-            return (await asyncio.wait_for(process.stdout.readline(), 3)).strip()
-
-        first, second = processes
-        assert await command(first, "begin") == b"ok"
-        assert await command(second, "begin") == b"busy"
+        first = await start(b"\x01")
+        blocked = await start(b"\x02")
+        assert await asyncio.wait_for(blocked.wait(), 3) == 1
         assert first.stdin is not None
         first.stdin.close()
-        await asyncio.wait_for(first.wait(), 3)
-        assert first.returncode == 0
-        assert await command(second, "begin") == b"ok"
-        assert await command(second, "end") == b"ok"
+        assert await asyncio.wait_for(first.wait(), 3) == 0
+        second = await start(b"\x01")
+        assert second.stdin is not None
+        second.stdin.close()
+        assert await asyncio.wait_for(second.wait(), 3) == 0
     finally:
         for process in processes:
             if process.stdin is not None:

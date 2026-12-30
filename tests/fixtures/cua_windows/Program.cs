@@ -2,14 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
-using System.Windows.Media.Imaging;
 using System.Threading.Tasks;
-using DesktopSidecar;
 
 internal static class Program
 {
@@ -83,9 +80,18 @@ internal static class Program
                             }));
                             return;
                         }
-                        if (command == "pointer-frames")
+                        if (command.StartsWith("sample ", StringComparison.Ordinal))
                         {
-                            Console.WriteLine(JsonSerializer.Serialize(PointerFrames()));
+                            var sample = Image.FromFile(command[7..]);
+                            window.Controls.Clear();
+                            window.AutoScaleMode = AutoScaleMode.None;
+                            window.FormBorderStyle = FormBorderStyle.None;
+                            window.BackgroundImageLayout = ImageLayout.None;
+                            window.BackgroundImage = sample;
+                            window.ClientSize = sample.Size;
+                            window.Refresh();
+                            window.FormClosed += (_, _) => sample.Dispose();
+                            Console.WriteLine("ok");
                             return;
                         }
                         if (command.StartsWith("overlays ", StringComparison.Ordinal))
@@ -192,51 +198,6 @@ internal static class Program
             });
         };
         Application.Run(window);
-    }
-
-    /// <summary>在同一原生控件上推进确定的时间点，检查按下、松开和取消后的像素，不调整系统设置。</summary>
-    private static Dictionary<string, byte[]> PointerFrames()
-    {
-        var pointer = new AgentPointer();
-        var size = new System.Windows.Size(pointer.Extent, pointer.Extent);
-        pointer.Measure(size);
-        pointer.Arrange(new System.Windows.Rect(size));
-        pointer.UpdateLayout();
-        var frames = new Dictionary<string, byte[]>();
-        void Frame(string name, double time, double x = 50, bool animate = true)
-        {
-            pointer.Track(new System.Windows.Point(x, 50), new System.Windows.DpiScale(1, 1), time, animate);
-            var image = new RenderTargetBitmap(62, 62, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-            image.Render(pointer);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(image));
-            using var stream = new MemoryStream();
-            encoder.Save(stream);
-            frames.Add(name, stream.ToArray());
-        }
-        Frame("idle", 0);
-        Frame("moving", 0.05, 150);
-        Frame("settled", 0.5, 150);
-        pointer.Feedback(PointerAction.Click);
-        Frame("pressed", 0.59, 150);
-        Frame("ripple", 0.81, 150);
-        Frame("released", 1.3, 150);
-        pointer.Feedback(PointerAction.Grab);
-        Frame("held", 1.6, 150);
-        pointer.Feedback(PointerAction.CancelDrag);
-        Frame("cancelled", 1.92, 150);
-        pointer.Feedback(PointerAction.Grab);
-        Frame("grabbed", 2.2, 150);
-        pointer.Feedback(PointerAction.Drop);
-        Frame("dropped", 2.48, 150);
-        Frame("rest", 3, 150);
-        pointer.Scroll(0, 1);
-        Frame("up", 3.19, 150);
-        pointer.Scroll(0, -1);
-        Frame("down", 3.38, 150);
-        pointer.Feedback(PointerAction.Click);
-        Frame("reduced", 3.45, 200, animate: false);
-        return frames;
     }
 
     /// <summary>将共享系统光标实际画到纯色底上，区分透明方案与线程本身的光标显示计数。</summary>

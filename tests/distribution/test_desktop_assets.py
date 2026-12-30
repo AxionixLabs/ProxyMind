@@ -1,44 +1,66 @@
-import json
 from pathlib import Path
 
 import pytest
 
 from infrastructure.sidecars.assets import desktop_runtime_files
+from tests.fixtures.desktop_assets import (
+    windows_image,
+    windows_runtime,
+)
 
 
 @pytest.fixture
 def assets(tmp_path: Path) -> Path:
-    root = tmp_path / "sidecars"
-    publish = root / "cua_windows" / "publish"
-    publish.mkdir(parents=True)
-    for name in ("desktop-sidecar.exe", "desktop-sidecar.dll", "desktop-sidecar.deps.json", "coreclr.dll",
-                 "hostfxr.dll", "hostpolicy.dll", "System.Private.CoreLib.dll", "PresentationFramework.dll"):
-        (publish / name).write_bytes(b"fixture")
-    (publish / "desktop-sidecar.runtimeconfig.json").write_text(json.dumps({"runtimeOptions": {"includedFrameworks": [
-        {"name": "Microsoft.NETCore.App"}, {"name": "Microsoft.WindowsDesktop.App"},
-    ]}}), encoding="utf-8")
-    return root
+    publish = tmp_path / "runtime"
+    publish.mkdir()
+    for name, content in windows_runtime().items():
+        (publish / name).write_bytes(content)
+    return publish
 
 
-def test_release_inventory_excludes_sources_caches_and_symbols(assets: Path) -> None:
-    (assets / "cua_windows" / "Program.cs").write_text("source", encoding="utf-8")
-    (assets / "cua_windows" / "publish" / "desktop-sidecar.pdb").write_bytes(b"symbols")
-    (assets / "cua_windows" / "obj").mkdir()
-    (assets / "cua_windows" / "obj" / "cache.dll").write_bytes(b"cache")
-    files = desktop_runtime_files(assets / "cua_windows/publish")
-    assert len(files) == 9
-    assert not any(path.suffix in {".pdb", ".cs"} or "obj" in path.parts for path in files)
+def test_release_inventory_excludes_sources_caches_and_installer_receipt(assets: Path) -> None:
+    (assets.parent / "Program.swift").write_bytes(b"source")
+    (assets.parent / "cache.dll").write_bytes(b"cache")
+    (assets / ".installed.json").write_bytes(b"{}")
+    files = desktop_runtime_files(assets)
+    assert {path.name for path in files} == set(windows_runtime())
+    assert len(files) == 20
 
 
-def test_release_fails_when_runtime_is_missing_or_framework_dependent(assets: Path) -> None:
-    publish = assets / "cua_windows" / "publish"
-    config = publish / "desktop-sidecar.runtimeconfig.json"
-    config.write_text('{"runtimeOptions":{"frameworks":[]}}', encoding="utf-8")
-    with pytest.raises(ValueError, match="include its .NET"):
-        desktop_runtime_files(publish)
-    (publish / "hostfxr.dll").unlink()
-    with pytest.raises(ValueError, match="hostfxr.dll"):
-        desktop_runtime_files(publish)
+@pytest.mark.parametrize("name", ["swiftCore.dll", "msvcp140.dll", "swift_Concurrency.dll", "LICENSE.md",
+                                  "SkyComputer-source.zip", "SOURCE.txt"])
+def test_release_fails_when_swift_assets_are_missing(assets: Path, name: str) -> None:
+    (assets / name).unlink()
+    with pytest.raises(ValueError, match=name):
+        desktop_runtime_files(assets)
+
+
+@pytest.mark.parametrize("name", ["coreclr.dll", "desktop-sidecar.pdb", "user32.dll", "extra.exe"])
+def test_windows_rejects_additional_files(assets: Path, name: str) -> None:
+    (assets / name).write_bytes(windows_image(dll=True))
+    with pytest.raises(ValueError, match="Unexpected"):
+        desktop_runtime_files(assets)
+
+
+@pytest.mark.parametrize("image", [
+    b"", b"MZ", windows_image(dll=True), windows_image(machine=0xAA64), windows_image(managed=True),
+    windows_image()[:340],
+])
+def test_windows_requires_native_x64_pe(assets: Path, image: bytes) -> None:
+    (assets / "desktop-sidecar.exe").write_bytes(image)
+    with pytest.raises(ValueError):
+        desktop_runtime_files(assets)
+
+
+def test_windows_rejects_linked_runtime(assets: Path) -> None:
+    library = assets / "swiftCore.dll"
+    target = library.rename(assets.parent / "outside.dll")
+    try:
+        library.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Cannot create a symlink: {exc}")
+    with pytest.raises(ValueError, match="swiftCore.dll"):
+        desktop_runtime_files(assets)
 
 
 def test_main_distribution_does_not_bundle_private_runtime_sources(repository_root: Path) -> None:

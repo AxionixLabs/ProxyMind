@@ -3,13 +3,15 @@
 
 """为脚本运行库和原生桌面驱动准备同一固定提交的独立工作区。"""
 
+import shutil
+import zipfile
 from pathlib import Path
 
 from infrastructure.errors import AppError
 from tools.runtime_export import run
 
 SKY_REPOSITORY = "https://github.com/PlaxtonFlarion/Sky.git"
-SKY_REVISION = "1b0b894b70e93a28c199ed29a7dd9391ea6b845b"
+SKY_REVISION = "63d5c877e2b388586465d15d2a66aff65338a072"
 
 
 def checkout(stage: Path) -> Path:
@@ -25,6 +27,24 @@ def checkout(stage: Path) -> Path:
     ):
         raise AppError("Expected a clean Sky checkout at " + SKY_REVISION)
     return source
+
+
+def prepare_driver(stage: Path, resources: Path) -> Path:
+    """在编译前归档固定提交的驱动源码、许可与来源，避免包含本机构建缓存。"""
+    checkout_root = checkout(stage)
+    package = checkout_root / "drivers/computer"
+    resources.mkdir(parents=True)
+    source = f"{SKY_REPOSITORY}\n{SKY_REVISION}"
+    (resources / "SOURCE.txt").write_text(source + "\n", encoding="utf-8", newline="\n")
+    with zipfile.ZipFile(resources / "SkyComputer-source.zip", "x", zipfile.ZIP_DEFLATED) as archive:
+        archive.comment = source.encode("ascii")
+        for path in sorted(package.rglob("*")):
+            if path.is_symlink():
+                raise ValueError(f"Sky driver source contains a symlink: {path}")
+            if path.is_file():
+                archive.write(path, path.relative_to(checkout_root))
+    shutil.copy2(package / "LICENSE.md", resources)
+    return package
 
 
 if __name__ == '__main__':

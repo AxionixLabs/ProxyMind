@@ -50,20 +50,7 @@ def build_driver(contents: Path) -> None:
     """从固定 Sky 提交测试并构建驱动，将许可与对应源码一起签名。"""
     with tempfile.TemporaryDirectory(prefix="cua-macos-") as temporary:
         stage = Path(temporary)
-        source = f"{sky_source.SKY_REPOSITORY}\n{sky_source.SKY_REVISION}"
-        checkout = sky_source.checkout(stage)
-        package = checkout / "drivers/computer"
-        resources = contents / "Resources"
-        resources.mkdir(parents=True)
-        shutil.copy2(package / "LICENSE.md", resources)
-        (resources / "SOURCE.txt").write_text(source + "\n", encoding="utf-8")
-        with zipfile.ZipFile(resources / "SkyComputer-source.zip", "x", zipfile.ZIP_DEFLATED) as archive:
-            archive.comment = source.encode("ascii")
-            for path in sorted(package.rglob("*")):
-                if path.is_symlink():
-                    raise ValueError(f"Sky driver source contains a symlink: {path}")
-                if path.is_file():
-                    archive.write(path, path.relative_to(checkout))
+        package = sky_source.prepare_driver(stage, contents / "Resources")
         options = ["--package-path", str(package), "--scratch-path", str(stage / "swift"),
                    "--arch", "arm64", "--disable-sandbox"]
         print(run("swift", "test", *options))

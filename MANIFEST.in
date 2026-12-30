@@ -3,13 +3,10 @@ global-exclude .env .env.*
 prune artifacts
 include ARCHITECTURE.md
 include docs/desktop-sidecar.md
-recursive-include sidecars/cua_windows *.cs *.csproj global.json packages.lock.json *.pubxml
-prune sidecars/cua_windows/bin
-prune sidecars/cua_windows/obj
-prune sidecars/cua_windows/artifacts
-prune sidecars/cua_windows/publish
+include tests/fixtures/cua_windows/*.cs tests/fixtures/cua_windows/*.csproj
+include tests/fixtures/cua_encoding/*.cs tests/fixtures/cua_encoding/*.csproj
 include sidecars/cua_macos/build.py
-include tools/desktop_candidate.py
+include tools/desktop_windows.py
 include tools/desktop_macos.py
 include tools/__init__.py
 include tools/sky_source.py

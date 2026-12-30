@@ -17,9 +17,10 @@ from infrastructure.sidecars.assets import (
     MACOS_DESKTOP_EXECUTABLE,
     desktop_runtime_files,
 )
+from tests.fixtures.desktop_assets import windows_driver
 from tools import (
-    desktop_candidate,
     desktop_macos as macos,
+    desktop_windows as windows,
     runtime_release,
     sky_source,
 )
@@ -79,65 +80,68 @@ def test_macos_build_runs_sky_tests_then_signs_original_bundle(tmp_path):
         assert not any(name.endswith(".swift") for name in archive.namelist())
 
 
-@pytest.mark.parametrize("station", ["darwin", "win32"])
-def test_production_build_uses_macos_packager_or_dotnet_only(tmp_path, station):
+def test_production_build_keeps_macos_packager(tmp_path):
     with (
         patch.object(runtime_release, "OUTPUT", tmp_path),
         patch.object(runtime_release.subprocess, "run") as run,
-        patch.object(runtime_release, "package"),
         patch.object(runtime_release, "validate"),
         patch.object(runtime_release, "commit_build"),
     ):
-        runtime_release.build(runtime_release.Target("cua", station, "0.1.0"), "-", None)
+        runtime_release.build(runtime_release.Target("cua", "darwin", runtime_release.CUA_VERSION), "-", None)
     run.assert_called_once()
-    command = run.call_args.args[0]
-    if station == "darwin":
-        assert command[:2] == [sys.executable, "sidecars/cua_macos/build.py"]
-    else:
-        assert command[:3] == ["dotnet", "publish", "DesktopSidecar.csproj"]
-        assert "-p:RestoreLockedMode=true" in command
+    assert run.call_args.args[0][:2] == [sys.executable, "sidecars/cua_macos/build.py"]
 
 
-@pytest.mark.parametrize("failure", [None, "missing_runtime", "partial", "stopped", "handshake"])
-def test_windows_candidate_uses_private_protocol_and_never_publishes(tmp_path, failure):
-    destination = tmp_path / "candidate"
+@pytest.mark.parametrize("failure", [None, "license", "missing_runtime", "partial", "stopped", "handshake"])
+def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, failure):
     checkout = tmp_path / "Sky"
+    package = checkout / "drivers/computer"
+    package.mkdir(parents=True)
+    (package / "LICENSE.md").write_bytes(b"license")
+    (package / "Package.swift").write_bytes(b"package")
     session = Mock(end_activity=AsyncMock(return_value=failure == "stopped"), close=AsyncMock())
     session.capabilities = Mock(coordinate_space="physical_screen_pixels", input_supported=failure != "partial",
                                 capture_supported=True)
 
-    def run(package, python, isolated, script, option, output):
-        assert package == checkout / "drivers/computer"
+    def run(directory, python, isolated, script, option, output):
+        assert directory == package
         assert (python, isolated, script, option) == (sys.executable, "-I", "build_windows.py", "--output")
         stage = Path(output)
         assert stage.is_dir() and not list(stage.iterdir())
-        (stage / "desktop-sidecar.exe").write_bytes(b"driver")
-        (stage / "LICENSE.md").write_bytes(b"license")
-        if failure != "missing_runtime":
-            (stage / "swiftCore.dll").write_bytes(b"runtime")
+        for name, content in windows_driver().items():
+            (stage / name).write_bytes(content)
+        if failure == "missing_runtime":
+            (stage / "swiftCore.dll").unlink()
+        if failure == "license":
+            (stage / "LICENSE.md").write_bytes(b"other")
 
     with (
+        patch.object(runtime_release, "OUTPUT", tmp_path / "runtimes"),
         patch.object(sky_source, "checkout", return_value=checkout),
-        patch.object(desktop_candidate, "run", side_effect=run),
-        patch.object(desktop_candidate, "create_desktop_session", return_value=session) as start,
+        patch.object(windows, "run", side_effect=run),
+        patch.object(windows, "create_desktop_session", return_value=session) as start,
     ):
+        target = runtime_release.Target("cua", "win32", runtime_release.CUA_VERSION)
         if failure:
             if failure == "handshake":
                 start.side_effect = AppError("protocol mismatch")
-            with pytest.raises(AppError):
-                desktop_candidate.build(destination)
-            assert not destination.exists()
+            with pytest.raises((AppError, ValueError)):
+                runtime_release.build(target, "-", None)
+            assert not target.folder.exists()
             if failure in {"partial", "stopped"}:
                 session.close.assert_awaited_once()
+            if failure in {"license", "missing_runtime"}:
+                start.assert_not_called()
             return
-        executable = desktop_candidate.build(destination)
-        with pytest.raises(FileExistsError):
-            desktop_candidate.build(destination)
-    assert executable == destination / "desktop-sidecar.exe" and executable.is_file()
+        result = runtime_release.build(target, "-", None)
+        assert result == runtime_release.validate(target, target.folder)
+        assert result.version == "0.2.0" and result.arch == "x64"
+        runtime = target.folder / "runtime"
+        assert (runtime / "SOURCE.txt").read_text().splitlines() == [sky_source.SKY_REPOSITORY, sky_source.SKY_REVISION]
+        with zipfile.ZipFile(runtime / "SkyComputer-source.zip") as archive:
+            assert archive.read("drivers/computer/Package.swift") == b"package"
+        assert set(result.files) == {path.name for path in desktop_runtime_files(runtime)}
     start.assert_awaited_once()
     assert start.await_args.kwargs == {"platform": "win32"}
     session.end_activity.assert_awaited_once()
     session.close.assert_awaited_once()
-    assert not (destination / "artifact.json").exists()
-    with pytest.raises(ValueError, match="self-contained"):
-        desktop_runtime_files(destination, platform="win32")

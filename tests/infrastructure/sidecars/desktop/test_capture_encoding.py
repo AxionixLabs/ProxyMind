@@ -1,9 +1,6 @@
 import base64
 import io
-import json
 import random
-import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -11,19 +8,23 @@ import pytest
 from PIL import Image
 from PIL import ImageDraw
 from PIL import ImageFont
-from PIL import JpegImagePlugin
 
 from agent.ports.desktop import DesktopError
 from infrastructure.sidecars.desktop.protocol import _image
+from infrastructure.sidecars.desktop.session import create_desktop_session
+from tests.infrastructure.sidecars.desktop.test_native_reliability import (
+    ControlledWindow,
+    controlled_window,
+    find_fixture,
+)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Requires the Windows image encoder")
+@pytest.mark.anyio
 @pytest.mark.parametrize("pattern,size", [("text", (1200, 700)), ("desktop", (3840, 2160)),
                                          ("noise", (1920, 1080)), ("noise", (3840, 2160))])
-def test_native_capture_encoding_preserves_geometry_and_budget(repository_root: Path, tmp_path: Path, pattern, size):
-    executable = repository_root / "tests/fixtures/cua_encoding/bin/Release/net10.0-windows10.0.19041.0/Encoding.exe"
-    if not executable.is_file():
-        pytest.skip("Build the native encoding fixture before running this test")
+async def test_native_capture_encoding_preserves_geometry_and_budget(
+    native_executable: Path, controlled_window: ControlledWindow, tmp_path: Path, pattern, size,
+):
     if pattern in {"noise", "desktop"}:
         source = Image.frombytes("RGB", size, random.Random(42).randbytes(size[0] * size[1] * 3))
         if pattern == "desktop":
@@ -40,25 +41,27 @@ def test_native_capture_encoding_preserves_geometry_and_budget(repository_root: 
                                      landmark[0] + 30, landmark[1] + 30), fill=(0, 255, 0))
     source_path = tmp_path / "input.png"
     source.save(source_path)
+    await controlled_window.command(f"sample {source_path}")
     started = time.perf_counter()
-    completed = subprocess.run([str(executable), str(source_path)], capture_output=True, check=True,
-                               creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
-    result = json.loads(completed.stdout)
-    image = _image(result)
+    session = await create_desktop_session(native_executable)
+    try:
+        window = await find_fixture(session, controlled_window)
+        assert (window.bounds.width, window.bounds.height) == size
+        image = (await session.observe(window.reference, screenshot=True)).image
+    finally:
+        await session.close()
+    assert image is not None and image.mime_type == "image/png"
     assert len(image.content) <= 8 * 1024 * 1024
     assert image.width <= size[0] and image.height <= size[1]
     assert abs(image.width / image.height - size[0] / size[1]) < 0.003
     with Image.open(io.BytesIO(image.content)) as decoded:
         decoded.load()
         assert decoded.size == (image.width, image.height)
-        if pattern == "text":
-            assert image.mime_type == "image/png"
+        if pattern == "text" or size[0] == 1920:
+            assert decoded.size == size
             assert decoded.convert("RGB").tobytes() == source.tobytes()
-        else:
-            assert image.mime_type == "image/jpeg"
-            assert JpegImagePlugin.get_sampling(decoded) == 0
-            if size[0] == 1920 or pattern == "desktop":
-                assert decoded.size == size
+        elif pattern == "noise":
+            assert image.width < size[0] and image.height < size[1]
         projected = (int(landmark[0] * image.width / size[0]), int(landmark[1] * image.height / size[1]))
         pixel = decoded.convert("RGB").getpixel(projected)
         assert pixel[1] > 245 and pixel[0] < 10 and pixel[2] < 10

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from infrastructure.sidecars.assets import (
     MACOS_DESKTOP_EXECUTABLE,
+    WINDOWS_DESKTOP_EXECUTABLE,
     desktop_runtime_files,
 )
 from infrastructure.update.installer import RuntimeInstaller
@@ -21,7 +22,7 @@ class DesktopRuntimeInstaller(RuntimeInstaller):
     @property
     def entry(self) -> Path:
         """返回桌面进程入口。"""
-        return Path(MACOS_DESKTOP_EXECUTABLE if self._platform == "darwin" else "desktop-sidecar.exe")
+        return Path(MACOS_DESKTOP_EXECUTABLE if self._platform == "darwin" else WINDOWS_DESKTOP_EXECUTABLE)
 
     def validate_files(self, directory: Path, version: str) -> None:
         """复核桌面组件布局和签名。"""

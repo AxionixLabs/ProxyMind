@@ -264,7 +264,7 @@ def test_signed_archive_bytes_preserved(publisher, tmp_path):
         patch.object(export, "local_publisher", return_value=publisher),
         patch.object(export, "read_public", return_value=None),
     ):
-        release.main(["cua", "--export-only"])
+        release.main(["cua", "--export-only", "--cua-version", target.version])
     batch, = (tmp_path / "r2").iterdir()
     channel = feed.Channel(BASE, "cua", "darwin-arm64")
     doc = publisher.authenticate(channel, (batch / channel.key).read_bytes())

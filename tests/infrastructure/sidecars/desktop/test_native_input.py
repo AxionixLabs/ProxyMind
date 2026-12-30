@@ -1,12 +1,9 @@
 import asyncio
-import base64
 import ctypes
-import io
 import json
 from pathlib import Path
 
 import pytest
-from PIL import Image
 
 from agent.ports.desktop import (
     DesktopClick,
@@ -41,37 +38,16 @@ class _CursorInfo(ctypes.Structure):
 
 
 def _cursor_shown_by_thread() -> bool:
-    """读取当前输入队列的显示标志，透明系统方案仍可能处于显示状态。"""
+    """确认系统输入队列的光标显示计数未被驱动改变。"""
     info = _CursorInfo()
     info.size = ctypes.sizeof(info)
     assert ctypes.windll.user32.GetCursorInfo(ctypes.byref(info))
     return bool(info.flags & 1)
 
 
-async def _system_cursor_pixels(fixture: ControlledWindow, *, visible: bool) -> None:
+async def _system_cursor_pixels(fixture: ControlledWindow) -> None:
     """检查全局箭头和文本光标的实际绘制结果。"""
-    assert json.loads(await fixture.exchange("cursors")) == {"arrow": visible, "text": visible}
-
-
-@pytest.mark.anyio
-async def test_pointer_feedback_preserves_tip_and_returns_to_rest(controlled_window: ControlledWindow) -> None:
-    frames = json.loads(await controlled_window.exchange("pointer-frames"))
-    alpha: dict[str, Image.Image] = {}
-    for name, encoded in frames.items():
-        with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as image:
-            alpha[name] = image.getchannel("A")
-            # 设计热点在 (48, 48)，默认比例 0.42。形变始终围绕该点。
-            assert alpha[name].getpixel((20, 20)) >= 200, name
-    idle = alpha["idle"].tobytes()
-    for name in ("settled", "released", "cancelled", "rest", "reduced"):
-        assert alpha[name].tobytes() == idle, name
-    assert alpha["moving"].tobytes() != idle
-    assert sum(alpha["pressed"].tobytes()) < sum(idle)
-    assert alpha["held"].tobytes() == alpha["grabbed"].tobytes() != idle
-    top, bottom = (0, 0, 62, 14), (0, 27, 62, 62)
-    for name in ("ripple", "dropped", "up"):
-        assert sum(alpha[name].crop(top).tobytes()) > sum(alpha["idle"].crop(top).tobytes()), name
-    assert sum(alpha["down"].crop(bottom).tobytes()) > sum(alpha["up"].crop(bottom).tobytes())
+    assert json.loads(await fixture.exchange("cursors")) == {"arrow": True, "text": True}
 
 
 @pytest.mark.anyio
@@ -225,25 +201,19 @@ async def test_real_click_unicode_keys_and_stale_observation(native_executable: 
         cursor_before_text = _cursor_shown_by_thread()
         active = asyncio.create_task(session.input(
             DesktopInput(window.reference, observation.reference, DesktopText(text))))
-        hidden = False
-        for _ in range(100):
-            if not _cursor_shown_by_thread():
-                hidden = True
-                break
-            if active.done():
-                break
+        while not active.done():
+            assert _cursor_shown_by_thread() == cursor_before_text
             await asyncio.sleep(0.01)
-        assert hidden
         await active
         await asyncio.sleep(0.1)
         state = json.loads(await controlled_window.exchange("state"))
         assert state["text"] == text and not state["held"]
         assert _cursor_shown_by_thread() == cursor_before_text
-        await _system_cursor_pixels(controlled_window, visible=False)
+        await _system_cursor_pixels(controlled_window)
     finally:
         await session.close()
     assert session._process.returncode == 0, session.stderr_tail
-    await _system_cursor_pixels(controlled_window, visible=True)
+    await _system_cursor_pixels(controlled_window)
 
 
 @pytest.mark.anyio
@@ -292,24 +262,24 @@ async def test_cross_process_exclusion_and_crash_release(native_executable: Path
             await asyncio.sleep(0.01)
         else:
             pytest.fail("Target thread's cursor display count did not recover after native process death")
-        # 第一轮异常退出后，另一轮仍持有透明方案。
+        # 一个活动异常退出不能改变其他活动或用户的指针方案。
         await asyncio.sleep(0.2)
-        await _system_cursor_pixels(controlled_window, visible=False)
+        await _system_cursor_pixels(controlled_window)
     finally:
         await asyncio.gather(session.close(), other.close())
     assert session._process.returncode != 0
     assert other._process.returncode == 0, other.stderr_tail
-    await _system_cursor_pixels(controlled_window, visible=True)
+    await _system_cursor_pixels(controlled_window)
 
 
 @pytest.mark.anyio
-async def test_idle_process_death_restores_cursor(
+async def test_idle_process_death_preserves_cursor(
     native_executable: Path, controlled_window: ControlledWindow,
 ) -> None:
     session = await create_desktop_session(native_executable)
     try:
         await find_fixture(session, controlled_window)
-        await _system_cursor_pixels(controlled_window, visible=False)
+        await _system_cursor_pixels(controlled_window)
         session._process.kill()
         await session._process.wait()
         for _ in range(100):
@@ -331,10 +301,10 @@ async def test_continuous_activity_external_movement_and_idle_escape(
     try:
         query = f"overlays {session._process.pid}"
         assert not json.loads(await controlled_window.exchange(query))["allocated"]
-        await _system_cursor_pixels(controlled_window, visible=True)
+        await _system_cursor_pixels(controlled_window)
         window = await find_fixture(session, controlled_window)
         first = json.loads(await controlled_window.exchange(query))
-        await _system_cursor_pixels(controlled_window, visible=False)
+        await _system_cursor_pixels(controlled_window)
         pointer = min(first["overlays"], key=lambda item: item["width"])
         glows = [item for item in first["overlays"] if item != pointer]
         assert len(glows) == first["displays"] >= 1
@@ -363,23 +333,24 @@ async def test_continuous_activity_external_movement_and_idle_escape(
             assert all(glow in idle["overlays"] for glow in glows)
             following, = [item for item in idle["overlays"] if item["handle"] == pointer["handle"]]
             if idle["cursor"] != origin and all(
-                abs(following[axis] + following["width"] / 3 - idle["cursor"][axis]) <= 2 for axis in ("x", "y")
+                abs(following[axis] + following["width"] * 15 / 48 - idle["cursor"][axis]) <= 2 for axis in ("x", "y")
             ):
                 break
         else:
             pytest.fail("The idle pointer did not follow an external move")
-        await _system_cursor_pixels(controlled_window, visible=False)
+        await _system_cursor_pixels(controlled_window)
         active = asyncio.create_task(session.input(DesktopInput(
             window.reference, observation.reference, DesktopMove(DesktopPoint(310, 290), 1200))))
         try:
             for _ in range(120):
                 frame = json.loads(await controlled_window.exchange(query))
                 assert {item["handle"] for item in frame["overlays"]} == set(first["allocated"])
-                if not _cursor_shown_by_thread():
+                assert _cursor_shown_by_thread()
+                if frame["cursor"] != idle["cursor"]:
                     break
                 await asyncio.sleep(0.02)
             else:
-                pytest.fail("Move did not take over the target thread's cursor")
+                pytest.fail("Move did not advance the pointer")
             await controlled_window.command("pointer")
             await controlled_window.command("shift")
             assert (await active).events_submitted > 1
@@ -393,7 +364,7 @@ async def test_continuous_activity_external_movement_and_idle_escape(
         visible = json.loads(await controlled_window.exchange(query))["overlays"]
         assert {item["handle"] for item in visible} == set(first["allocated"])
         assert all(glow in visible for glow in glows)
-        await _system_cursor_pixels(controlled_window, visible=False)
+        await _system_cursor_pixels(controlled_window)
         await controlled_window.command("interrupt")
         for _ in range(50):
             if not json.loads(await controlled_window.exchange(query))["overlays"]:
@@ -401,7 +372,7 @@ async def test_continuous_activity_external_movement_and_idle_escape(
             await asyncio.sleep(0.01)
         else:
             pytest.fail("Esc did not dismiss the indicator between calls")
-        await _system_cursor_pixels(controlled_window, visible=True)
+        await _system_cursor_pixels(controlled_window)
         with pytest.raises(DesktopError) as failure:
             await session.list_windows()
         assert failure.value.code == "input_stopped"
@@ -413,10 +384,10 @@ async def test_continuous_activity_external_movement_and_idle_escape(
         assert failure.value.code == "stale_observation"
         assert (await session.observe(window.reference, screenshot=False)).window == window.reference
         assert len(json.loads(await controlled_window.exchange(query))["overlays"]) == len(glows) + 1
-        await _system_cursor_pixels(controlled_window, visible=False)
+        await _system_cursor_pixels(controlled_window)
         assert await session.end_activity() is False
         assert not json.loads(await controlled_window.exchange(query))["allocated"]
-        await _system_cursor_pixels(controlled_window, visible=True)
+        await _system_cursor_pixels(controlled_window)
     finally:
         await session.close()
 
@@ -439,7 +410,7 @@ async def test_overlay_capture_exclusion_and_external_stop(native_executable: Pa
         else:
             await active
             pytest.fail("Drag never held its mouse button")
-        assert not _cursor_shown_by_thread()
+        assert _cursor_shown_by_thread() == cursor_before
         visuals = json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))
         assert len(visuals["overlays"]) == visuals["displays"] + 1
         assert all(item["affinity"] == 0x11 and item["transparent"] for item in visuals["overlays"])
@@ -451,7 +422,7 @@ async def test_overlay_capture_exclusion_and_external_stop(native_executable: Pa
         assert not json.loads(await controlled_window.exchange("state"))["held"]
         assert not json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))["overlays"]
         assert _cursor_shown_by_thread() == cursor_before
-        await _system_cursor_pixels(controlled_window, visible=True)
+        await _system_cursor_pixels(controlled_window)
         with pytest.raises(DesktopError) as failure:
             await session.input(DesktopInput(window.reference, observation.reference, DesktopKey(("TAB",))))
         assert failure.value.code == "input_stopped"
@@ -489,7 +460,7 @@ async def test_window_change_stops_input_but_keeps_screen_glow(
         assert not json.loads(await controlled_window.exchange("state"))["held"]
         remaining = json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))["overlays"]
         assert {item["handle"] for item in remaining} == set(before["allocated"])
-        await _system_cursor_pixels(controlled_window, visible=False)
+        await _system_cursor_pixels(controlled_window)
     finally:
         await session.close()
 
@@ -576,8 +547,8 @@ async def test_pointer_persists_and_tracks_input_between_calls(
                     assert pointer["affinity"] == 0x11 and pointer["transparent"]
                     widths.append(pointer["width"] / window.display_scale)
                     positions.append((pointer["x"], pointer["y"]))
-                    # 热点距小窗口左上角约三分之一宽度，允许一个渲染帧内的位置差。
-                    hotspot = pointer["width"] / 3
+                    # 热点距左上角各 15 DIP，允许一个渲染帧内的位置差。
+                    hotspot = pointer["width"] * 15 / 48
                     distances.append(max(abs(pointer["x"] + hotspot - state["cursor"]["x"]),
                                          abs(pointer["y"] + hotspot - state["cursor"]["y"])))
                     await asyncio.sleep(0.04)
@@ -588,14 +559,13 @@ async def test_pointer_persists_and_tracks_input_between_calls(
                     await asyncio.gather(active, return_exceptions=True)
             assert len(set(positions)) >= 3
             assert sorted(distances)[len(distances) // 2] < 12
-            assert widths and all(53 <= width <= 67 for width in widths)
+            assert widths and all(abs(width - 48) <= 1 for width in widths)
             pointer_sizes.append(sorted(widths)[len(widths) // 2])
             idle = json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))
             assert {item["handle"] for item in idle["overlays"]} == handles
             assert all(glow in idle["overlays"] for glow in glows)
-            await _system_cursor_pixels(controlled_window, visible=False)
-        assert pointer_sizes[0] < pointer_sizes[1]
-        assert pointer_sizes[0] == pointer_sizes[2]
+            await _system_cursor_pixels(controlled_window)
+        assert pointer_sizes[0] == pointer_sizes[1] == pointer_sizes[2]
     finally:
         await session.close()
     closed = json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))

@@ -33,6 +33,7 @@ from infrastructure.update.runtime import Upgrade
 from sidecars.helix.compile import build_command
 from sidecars.helix.utilities import const as service
 from tools import (
+    desktop_windows,
     runtime_export,
     runtime_upload,
 )
@@ -44,7 +45,7 @@ from tools.runtime_feed import (
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "artifacts/runtimes"
 PLATFORMS = {"darwin": "macos-arm64", "win32": "win-x64"}
-CUA_VERSION = "0.1.0"
+CUA_VERSION = "0.2.0"
 
 
 @dataclass(frozen=True)
@@ -302,9 +303,7 @@ def build(target: Target, identity: str, notary_profile: str | None) -> Artifact
         else:
             runtime.mkdir(parents=True)
             if target.name == "cua":
-                command = ["dotnet", "publish", "DesktopSidecar.csproj", "-p:PublishProfile=Windows",
-                           "-p:RestoreLockedMode=true", f"-p:Version={target.version}", "-o", str(runtime)]
-                subprocess.run(command, cwd=ROOT / "sidecars/cua_windows", env=environment, check=True)
+                desktop_windows.build(runtime)
             else:
                 subprocess.run(build_command(target.station, runtime), cwd=ROOT, env=environment, check=True)
                 if target.station == "darwin":
