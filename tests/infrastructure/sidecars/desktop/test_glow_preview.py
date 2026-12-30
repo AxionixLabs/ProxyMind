@@ -10,8 +10,13 @@ from PIL import (
     ImageDraw,
 )
 
+from agent.ports.desktop import DesktopError
 from infrastructure.sidecars.desktop.protocol import _image
 from infrastructure.sidecars.desktop.session import create_desktop_session
+from tests.infrastructure.sidecars.desktop.test_native_reliability import (
+    ControlledWindow,
+    controlled_window,
+)
 
 
 def check_primary_light(image: Image.Image, scale: float, top_inset: float = 0) -> None:
@@ -117,7 +122,9 @@ def check_motion(first: Image.Image, second: Image.Image, scale: float, motion: 
 
 
 @pytest.mark.anyio
-async def test_glow_preview_shows_without_activation_and_closes(native_executable: Path, repository_root: Path) -> None:
+async def test_glow_preview_shows_without_activation_and_closes(
+    native_executable: Path, repository_root: Path, controlled_window: ControlledWindow,
+) -> None:
     process = await asyncio.create_subprocess_exec(
         str(native_executable), "--preview-glow", "6",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -133,17 +140,21 @@ async def test_glow_preview_shows_without_activation_and_closes(native_executabl
         assert started["foregroundUnchanged"] is True
         assert started["clickThrough"] is True
         observer = await create_desktop_session(native_executable)
-        first = await observer.list_windows()
-        glows = [window for window in first.windows if window.pid == process.pid and window.title == "Desktop visual preview"]
-        pointers = [window for window in first.windows if window.pid == process.pid and window.title == "Desktop pointer preview"]
+        with pytest.raises(DesktopError) as busy:
+            await observer.list_windows()
+        assert busy.value.code == "desktop_busy"
+        # 预览独占控制权，使用独立夹具按进程和窗口句柄读取几何。
+        query = f"overlays {process.pid}"
+        first = json.loads(await controlled_window.exchange(query))["overlays"]
+        glows = [item for item in first if item["title"] == "Desktop visual preview"]
+        pointers = [item for item in first if item["title"] == "Desktop pointer preview"]
         assert len(glows) == len(pointers) == started["monitors"]
         for pointer in pointers:
-            assert abs(pointer.bounds.width / pointer.display_scale - 96) <= 1
-            assert abs(pointer.bounds.height / pointer.display_scale - 96) <= 1
+            assert abs(pointer["width"] * 96 / pointer["dpi"] - 96) <= 1
+            assert abs(pointer["height"] * 96 / pointer["dpi"] - 96) <= 1
         await asyncio.sleep(0.3)
-        second = await observer.list_windows()
-        by_reference = {window.reference: window for window in second.windows}
-        assert all(by_reference[window.reference].bounds == window.bounds for window in glows)
+        second = json.loads(await controlled_window.exchange(query))["overlays"]
+        assert all(glow in second for glow in glows)
         # 环境光逐帧变化，正式 observe 会按设计拒绝在观察过程中发生变化的窗口。
         fixture = repository_root / "tests/fixtures/cua_encoding/bin/Release/net10.0-windows10.0.19041.0/Encoding.exe"
         sampled = await asyncio.to_thread(
@@ -151,9 +162,13 @@ async def test_glow_preview_shows_without_activation_and_closes(native_executabl
             capture_output=True, check=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         frames = json.loads(sampled.stdout)
-        later = {window.reference: window for window in (await observer.list_windows()).windows}
+        later = json.loads(await controlled_window.exchange(query))["overlays"]
         for window in pointers:
-            moved = any(state[window.reference].bounds != window.bounds for state in (by_reference, later))
+            positions = {(window["x"], window["y"])}
+            for sample in (second, later):
+                current, = [item for item in sample if item["handle"] == window["handle"]]
+                positions.add((current["x"], current["y"]))
+            moved = len(positions) > 1
             assert moved is frames["motion"]
         initial, later = _image(frames["first"]), _image(frames["second"])
         with Image.open(io.BytesIO(initial.content)) as image, Image.open(io.BytesIO(later.content)) as following:

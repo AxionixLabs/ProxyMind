@@ -441,7 +441,7 @@ class MacWindow:
 
 
 def cursor_candidates(sample: OverlaySample) -> list[FixtureOverlay]:
-    """识别 Sky 的固定尺寸指针面板。空闲时图像淡出，面板仍跟随热点。"""
+    """识别 Sky 的固定尺寸指针面板，图像随操作和系统光标位置变化。"""
     return [item for item in sample.windows if item.visible and item.alpha > 0.5
             and abs(item.width - 96) <= 1 and abs(item.height - 96) <= 1]
 
@@ -566,7 +566,7 @@ async def preview_pointer(
         assert image.width == image.height and image.width >= pointer.width
         alpha = image.getchannel("A")
         if faded:
-            assert alpha.getbbox() is None
+            assert 187 <= alpha.getextrema()[1] <= 194
         else:
             scale = image.width / pointer.width
 
@@ -640,6 +640,15 @@ async def find_macos_fixture(session: DesktopSidecarSession, fixture: MacWindow)
         previous = window.reference if window else None
         await asyncio.sleep(0.1)
     pytest.fail("Native window enumeration did not find the AppKit fixture")
+
+
+async def read_only_fixture(executable: Path, fixture: MacWindow) -> DesktopSidecarSession:
+    """绑定夹具自己的窗口号和进程启动时间，不争用可见控制权。"""
+    window, started = map(int, (await fixture.exchange("identity")).split())
+    return await DesktopSidecarSession.start(
+        (str(executable), "--read-only-window", str(fixture.process.pid), str(window), str(started)),
+        expected_platform="macos",
+    )
 
 
 @pytest.mark.anyio
@@ -858,12 +867,12 @@ async def test_macos_continuous_activity_ends_on_idle_escape_or_explicit_end(
     await session.input(DesktopInput(window.reference, observation.reference, DesktopMove(center, 120)))
     observation = await session.observe(window.reference, screenshot=False)
     await session.validate_observation(window.reference, observation.reference)
-    await trial_mouse_motion(fixture, pid)
+    target = await trial_mouse_motion(fixture, pid)
     await asyncio.sleep(0.3)
-    assert activity_panels(await fixture.overlays(pid)) == panels
+    assert activity_panels(await fixture.overlays(pid), target) == panels
     await session.input(DesktopInput(window.reference, observation.reference, DesktopKey(("ESC",))))
     fresh = await session.observe(window.reference, screenshot=False)
-    assert activity_panels(await fixture.wait_for_panels(pid, active=True)) == panels
+    assert activity_panels(await fixture.wait_for_panels(pid, active=True, target=target), target) == panels
     assert await session.end_activity() is False
     await fixture.wait_for_panels(pid, active=False)
     with pytest.raises(DesktopError) as stale:
@@ -890,19 +899,21 @@ async def test_macos_continuous_activity_ends_on_idle_escape_or_explicit_end(
     activity_panels(await fixture.wait_for_panels(pid, active=True))
 
 
-async def trial_mouse_motion(fixture: MacWindow, pid: int) -> None:
-    """没有输入操作时，同一个翼光窗口仍须跟随外部鼠标移动。"""
+async def trial_mouse_motion(fixture: MacWindow, pid: int) -> tuple[float, float]:
+    """用户移开系统鼠标后，面板必须留在上次操作的落点。"""
     previous = await fixture.overlays(pid)
     original = cursor_panel(previous)
-    await fixture.state("move_cursor")
+    target = previous.cursorX, previous.cursorY
+    assert pointer_distance(previous, original) < 2
+    await fixture.state("move_away")
     for _ in range(40):
         sample = await fixture.overlays(pid)
         pointer = cursor_panel(sample)
         assert pointer.id == original.id and pointer.width == original.width
-        if abs(sample.cursorX - previous.cursorX) >= 4 and pointer_distance(sample, pointer) < 2:
-            return
+        if abs(sample.cursorX - previous.cursorX) > 14 and pointer_distance(sample, pointer, target) < 2:
+            return target
         await asyncio.sleep(0.01)
-    pytest.fail("The pointer did not move or the wing light did not follow it")
+    pytest.fail("The feedback did not stay at the original target as the cursor moved away")
 
 
 @pytest.mark.anyio
@@ -926,7 +937,10 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
         fraction = 0.3 if cursor.cursorX > window.bounds.x + window.bounds.width * 0.5 else 0.7
         target = DesktopPoint(round(state.image.width * fraction), round(state.image.height * 0.7))
         active = asyncio.create_task(session.input(DesktopInput(window.reference, state.reference, DesktopMove(target, 1200))))
-        widths, distances, positions = [], [], []
+        widths, positions = [], []
+        destination = (window.bounds.x + target.x * window.bounds.width / state.image.width,
+                       window.bounds.y + target.y * window.bounds.height / state.image.height)
+        anchored = False
         try:
             while not active.done():
                 sample = await fixture.overlays(session._process.pid)
@@ -936,7 +950,8 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
                 assert pointer.id == pointer_id
                 widths.append(pointer.width)
                 positions.append((pointer.x, pointer.y))
-                distances.append(pointer_distance(sample, pointer))
+                if pointer_distance(sample, pointer, destination) < 2 and pointer_distance(sample, pointer) > 14:
+                    anchored = True
                 await asyncio.sleep(0.025)
             assert (await active).events_submitted > 0
         finally:
@@ -945,7 +960,7 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
                 await asyncio.gather(active, return_exceptions=True)
         assert len(set(positions)) >= 3
         assert widths and all(abs(width - 96) <= 1 for width in widths)
-        assert sorted(distances)[len(distances) // 2] < 12
+        assert anchored, "Feedback must indicate the target ahead of physical cursor delivery"
         sizes.append(sorted(widths)[len(widths) // 2])
         idle = await fixture.wait_for_panels(session._process.pid, active=True)
         assert activity_panels(idle) == panels
@@ -1161,11 +1176,16 @@ async def test_macos_replaced_observation_and_failed_refresh_stay_invalid(
     await session.validate_observation(window.reference, second.reference)
     other = await create_desktop_session(macos_executable, platform="darwin")
     try:
+        with pytest.raises(DesktopError) as busy:
+            await other.list_windows()
+        assert busy.value.code == "desktop_busy"
+        assert await session.end_activity() is False
         with pytest.raises(DesktopError) as foreign:
             await other.validate_observation(window.reference, second.reference)
         assert foreign.value.code == "stale_observation"
     finally:
         await other.close()
+    second = await session.observe(window.reference, screenshot=False)
     await fixture.state("minimize")
     for _ in range(30):
         current = await find_macos_fixture(session, fixture)
@@ -1183,15 +1203,46 @@ async def test_macos_replaced_observation_and_failed_refresh_stay_invalid(
 
 
 @pytest.mark.anyio
+async def test_macos_control_and_preview_exclusive_until_owner_exits(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow, macos_executable: Path,
+) -> None:
+    """控制和预览不能叠加指针，持有者异常退出后另一个进程才能显示面板。"""
+    owner = macos_session._process
+    await find_macos_fixture(macos_session, macos_window)
+    initial = await macos_window.wait_for_panels(owner.pid, active=True)
+    peer = await create_desktop_session(macos_executable, platform="darwin")
+    try:
+        with pytest.raises(DesktopError) as busy:
+            await peer.list_windows()
+        assert busy.value.code == "desktop_busy"
+        assert not cursor_candidates(await macos_window.overlays(peer._process.pid))
+        preview = await asyncio.create_subprocess_exec(str(macos_executable), "--preview", "1")
+        assert await asyncio.wait_for(preview.wait(), 3) == 1
+        assert activity_panels(await macos_window.overlays(owner.pid)) == activity_panels(initial)
+        owner.kill()
+        assert await asyncio.wait_for(owner.wait(), 3) == -signal.SIGKILL
+        await macos_window.wait_for_panels(owner.pid, active=False)
+        await find_macos_fixture(peer, macos_window)
+        await macos_window.wait_for_panels(peer._process.pid, active=True)
+    finally:
+        await peer.close()
+
+
+@pytest.mark.anyio
 async def test_macos_concurrent_captures_survive_peer_exit(
     macos_session: DesktopSidecarSession, macos_window: MacWindow, macos_executable: Path,
 ) -> None:
     """两个独立驱动并发采集同一夹具，异常退出只影响自身会话。"""
-    peer = await create_desktop_session(macos_executable, platform="darwin")
+    peer = await read_only_fixture(macos_executable, macos_window)
     try:
+        assert not peer.capabilities.input_supported
         first, second = await asyncio.gather(
             find_macos_fixture(macos_session, macos_window), find_macos_fixture(peer, macos_window),
         )
+        with pytest.raises(DesktopError) as protected:
+            await peer.observe(second.reference, screenshot=True)
+        assert protected.value.code == "capture_denied"
+        await macos_window.state("remove_secret")
         for _ in range(8):
             left, right = await asyncio.gather(
                 macos_session.observe(first.reference, screenshot=True),
@@ -1285,6 +1336,20 @@ async def test_macos_window_capture_excludes_visible_overlay(
     assert positioning.image is not None
     await session.input(DesktopInput(window.reference, positioning.reference, DesktopMove(
         DesktopPoint(round(positioning.image.width * 0.6), round(positioning.image.height * 0.7)), 120)))
+    assert await session.end_activity() is False
+    await fixture.state("remove_secret")
+    reader = await read_only_fixture(macos_executable, fixture)
+    try:
+        await check_preview_capture(reader, fixture, macos_executable, tmp_path)
+    finally:
+        await reader.close()
+
+
+async def check_preview_capture(
+    session: DesktopSidecarSession, fixture: MacWindow, macos_executable: Path, tmp_path: Path,
+) -> None:
+    """预览独占指示层，单窗只读会话在同一位置采样对照图。"""
+    window = await find_macos_fixture(session, fixture)
     before = await session.observe(window.reference, screenshot=True)
     assert before.image is not None
     preview = await asyncio.create_subprocess_exec(str(macos_executable), "--preview", "20",
@@ -1314,7 +1379,7 @@ async def test_macos_window_capture_excludes_visible_overlay(
         first_frame = await asyncio.to_thread(preview_pixels, glow, top_inset)
         await asyncio.sleep(0.75)
         next_frame = await asyncio.to_thread(preview_pixels, glow, top_inset)
-        await asyncio.sleep(1)
+        await asyncio.sleep(3.6)
         assert activity_panels(await fixture.overlays(preview.pid)) == panels
         await preview_pointer(fixture, preview.pid, moved, faded=True)
         if sample.reduceMotion:

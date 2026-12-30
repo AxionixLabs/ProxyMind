@@ -250,6 +250,16 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
 
     private func command(_ command: String) {
         let parts = command.split(separator: " ")
+        if command == "identity" {
+            var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+            var info = kinfo_proc()
+            var size = MemoryLayout<kinfo_proc>.size
+            guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size == MemoryLayout<kinfo_proc>.size else { return }
+            let start = info.kp_proc.p_un.__p_starttime
+            let micros = UInt64(start.tv_sec) * 1_000_000 + UInt64(start.tv_usec)
+            FileHandle.standardOutput.write(Data("\(window.windowNumber) \(micros)\n".utf8))
+            return
+        }
         if parts.count == 3, parts[0] == "pointer", let pid = pid_t(parts[1]), let id = CGWindowID(parts[2]) {
             Task { await pointerImage(pid: pid, id: id) }
             return
@@ -262,6 +272,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             return
         }
         switch command {
+        case "remove_secret": secret.removeFromSuperview()
         case "small":
             window.setContentSize(NSSize(width: 640, height: 380)); window.center()
         case "large":
@@ -279,9 +290,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             let replacement = makeButton()
             surface.replaceSubview(button, with: replacement)
             button = replacement
-        case "move_cursor":
+        case "move_cursor", "move_away":
             if var point = CGEvent(source: nil)?.location {
-                point.x += point.x < window.frame.midX ? 8 : -8
+                let distance: CGFloat = command == "move_away" ? 32 : 8
+                point.x += point.x < window.frame.midX ? distance : -distance
                 CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
             }
         case "escape":
