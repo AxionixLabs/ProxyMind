@@ -539,7 +539,7 @@ async def test_real_coordinate_click_drag_scroll_and_cancel(native_executable: P
 
 
 @pytest.mark.anyio
-async def test_pointer_persists_at_target_between_calls(
+async def test_pointer_tracks_physical_motion_and_persists_between_calls(
     native_executable: Path, controlled_window: ControlledWindow,
 ) -> None:
     session = await create_desktop_session(native_executable)
@@ -561,7 +561,9 @@ async def test_pointer_persists_at_target_between_calls(
             x = 280 if abs(cursor["x"] - window.bounds.x - 400) < 60 else 400
             active = asyncio.create_task(session.input(DesktopInput(window.reference, observation.reference,
                 DesktopMove(DesktopPoint(x, 300), 1200))))
+            span = max(abs(cursor["x"] - window.bounds.x - x), abs(cursor["y"] - window.bounds.y - 300))
             distances = []
+            positions = set()
             widths = []
             try:
                 while not active.done():
@@ -572,18 +574,21 @@ async def test_pointer_persists_at_target_between_calls(
                     pointer = min(state["overlays"], key=lambda item: item["width"])
                     assert pointer["affinity"] == 0x11 and pointer["transparent"]
                     widths.append(pointer["width"] / window.display_scale)
-                    # 物理移动前指针就已指向落点，实际鼠标仍在途中。
+                    # 同一帧读取系统鼠标和指针窗口，验证二者共同移动。
                     assert abs(pointer["width"] - pointer["height"]) <= 1
                     hotspot = pointer["width"] / 2
-                    distances.append(max(abs(pointer["x"] + hotspot - window.bounds.x - x),
-                                         abs(pointer["y"] + hotspot - window.bounds.y - 300)))
-                    await asyncio.sleep(0.04)
+                    positions.add((pointer["x"], pointer["y"]))
+                    distances.append(max(abs(pointer["x"] + hotspot - state["cursor"]["x"]),
+                                         abs(pointer["y"] + hotspot - state["cursor"]["y"])))
+                    await asyncio.sleep(0.015)
                 await active
             finally:
                 if not active.done():
                     active.cancel()
                     await asyncio.gather(active, return_exceptions=True)
-            assert distances and sorted(distances)[len(distances) // 2] < 2
+            assert len(positions) >= 3
+            assert sorted(distances)[int(0.95 * len(distances))] <= 2 + span * 0.08
+            assert max(distances) <= 2 + span * 0.15
             assert widths and all(abs(width - 96) <= 1 for width in widths)
             pointer_sizes.append(sorted(widths)[len(widths) // 2])
             idle = json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))

@@ -600,6 +600,18 @@ async def macos_session(macos_executable: Path) -> typing.AsyncIterator[DesktopS
         await session.close()
 
 
+@pytest.fixture
+async def system_session(macos_executable: Path) -> typing.AsyncIterator[DesktopSidecarSession]:
+    """单独验证驱动的系统指针通道和物理按键释放守护。"""
+    session = await DesktopSidecarSession.start((str(macos_executable),), expected_platform="macos")
+    try:
+        if not session.capabilities.input_supported or not session.capabilities.capture_supported:
+            pytest.skip("Requires Accessibility, Screen Recording and Input Monitoring for the responsible host")
+        yield session
+    finally:
+        await session.close()
+
+
 @asynccontextmanager
 async def fixture_window(repository_root: Path) -> typing.AsyncIterator[MacWindow]:
     """创建独立 AppKit 夹具，并在断言失败时同样回收进程。"""
@@ -623,7 +635,7 @@ async def fixture_window(repository_root: Path) -> typing.AsyncIterator[MacWindo
 
 
 @pytest.fixture
-async def macos_window(macos_session: DesktopSidecarSession, repository_root: Path) -> typing.AsyncIterator[MacWindow]:
+async def macos_window(repository_root: Path) -> typing.AsyncIterator[MacWindow]:
     """在可用的真实桌面会话中创建目标窗口。"""
     async with fixture_window(repository_root) as window:
         yield window
@@ -852,9 +864,9 @@ async def test_macos_tab_can_advance_focus_but_transferring_during_typing_interr
 
 @pytest.mark.anyio
 async def test_macos_continuous_activity_ends_on_idle_escape_or_explicit_end(
-    macos_session: DesktopSidecarSession, macos_window: MacWindow,
+    system_session: DesktopSidecarSession, macos_window: MacWindow,
 ) -> None:
-    session, fixture = macos_session, macos_window
+    session, fixture = system_session, macos_window
     pid = session._process.pid
     await fixture.wait_for_panels(pid, active=False)
     window = await find_macos_fixture(session, fixture)
@@ -917,10 +929,67 @@ async def trial_mouse_motion(fixture: MacWindow, pid: int) -> tuple[float, float
 
 
 @pytest.mark.anyio
-async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
+async def test_macos_window_pointer_is_independent_during_move_click_drag_and_scroll(
     macos_session: DesktopSidecarSession, macos_window: MacWindow,
 ) -> None:
     session, fixture = macos_session, macos_window
+    pid = session._process.pid
+    window = await find_macos_fixture(session, fixture)
+    await session.activate(window.reference)
+    state = await session.observe(window.reference, screenshot=True)
+    assert state.image is not None
+    start = DesktopPoint(round(state.image.width * 0.2), round(state.image.height * 0.8))
+    end = DesktopPoint(round(state.image.width * 0.6), start.y)
+    initial = await fixture.overlays(pid)
+    user = initial.cursorX, initial.cursorY
+    await session.input(DesktopInput(window.reference, state.reference, DesktopMove(start, 0)))
+    for op in (DesktopMove(end, 650), DesktopDrag(end, start, 650), DesktopScroll(start, 1, 2)):
+        state = await session.observe(window.reference, screenshot=True)
+        command = DesktopInput(window.reference, state.reference, op)
+        active = asyncio.create_task(session.input(command))
+        positions = set()
+        moved = False
+        try:
+            while not active.done():
+                sample = await fixture.overlays(pid)
+                assert (sample.cursorX, sample.cursorY) == user
+                positions.add(cursor_panel(sample).x)
+                if isinstance(op, DesktopDrag) and len(positions) > 3 and not moved:
+                    await fixture.state("move_away")
+                    for _ in range(30):
+                        sample = await fixture.overlays(pid)
+                        if (sample.cursorX, sample.cursorY) != user:
+                            break
+                        await asyncio.sleep(0.005)
+                    assert abs(sample.cursorX - user[0]) == 32
+                    user = sample.cursorX, sample.cursorY
+                    moved = True
+                await asyncio.sleep(0.01)
+            assert (await active).events_submitted > 0
+        finally:
+            if not active.done():
+                active.cancel()
+                await asyncio.gather(active, return_exceptions=True)
+        if not isinstance(op, DesktopScroll):
+            assert len(positions) > 6 and max(positions) - min(positions) > window.bounds.width * 0.35
+        if isinstance(op, DesktopDrag):
+            assert moved
+    state = await session.observe(window.reference, screenshot=False)
+    button = next(node for node in state.controls if node.automation_id == "increment")
+    await session.input(DesktopInput(window.reference, state.reference, DesktopClick(button.index, "left", 1)))
+    final = await fixture.overlays(pid)
+    assert (final.cursorX, final.cursorY) == user
+    result = await fixture.state()
+    assert result.count == 1 and result.drags > 0 and result.scrolls > 0
+    assert not result.heldButtons and not result.heldKeys
+    print(f"Independent pointer: clicks={result.count}, drag events={result.drags}, scrolls={result.scrolls}")
+
+
+@pytest.mark.anyio
+async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
+    system_session: DesktopSidecarSession, macos_window: MacWindow,
+) -> None:
+    session, fixture = system_session, macos_window
     window = await find_macos_fixture(session, fixture)
     initial = await fixture.wait_for_panels(session._process.pid, active=True)
     pointer_id = cursor_panel(initial).id
@@ -940,7 +1009,8 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
         widths, positions = [], []
         destination = (window.bounds.x + target.x * window.bounds.width / state.image.width,
                        window.bounds.y + target.y * window.bounds.height / state.image.height)
-        anchored = False
+        span = max(abs(destination[0] - cursor.cursorX), abs(destination[1] - cursor.cursorY))
+        distances = []
         try:
             while not active.done():
                 sample = await fixture.overlays(session._process.pid)
@@ -950,9 +1020,8 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
                 assert pointer.id == pointer_id
                 widths.append(pointer.width)
                 positions.append((pointer.x, pointer.y))
-                if pointer_distance(sample, pointer, destination) < 2 and pointer_distance(sample, pointer) > 14:
-                    anchored = True
-                await asyncio.sleep(0.025)
+                distances.append(pointer_distance(sample, pointer))
+                await asyncio.sleep(0.01)
             assert (await active).events_submitted > 0
         finally:
             if not active.done():
@@ -960,7 +1029,10 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
                 await asyncio.gather(active, return_exceptions=True)
         assert len(set(positions)) >= 3
         assert widths and all(abs(width - 96) <= 1 for width in widths)
-        assert anchored, "Feedback must indicate the target ahead of physical cursor delivery"
+        # 允许窗口合成和系统鼠标采样相差几帧，但不能提前飞向终点或停在起点。
+        p95 = statistics.quantiles(distances, n=100, method="inclusive")[94]
+        print(f"move: span={span:.1f} pt, samples={len(distances)}, p95={p95:.1f} pt, max={max(distances):.1f} pt")
+        assert p95 <= 2 + span * 0.06 and max(distances) <= 2 + span * 0.15
         sizes.append(sorted(widths)[len(widths) // 2])
         idle = await fixture.wait_for_panels(session._process.pid, active=True)
         assert activity_panels(idle) == panels
@@ -971,11 +1043,58 @@ async def test_macos_cursor_feedback_size_hotspot_reuse_and_cleanup(
 
 
 @pytest.mark.anyio
+async def test_macos_click_feedback_does_not_precede_physical_motion(
+    system_session: DesktopSidecarSession, macos_window: MacWindow,
+) -> None:
+    """从远端点击计数按钮，确认燕子与鼠标一起出发，按钮仅执行一次。"""
+    session, fixture = system_session, macos_window
+    pid = session._process.pid
+    window = await find_macos_fixture(session, fixture)
+    await session.activate(window.reference)
+    state = await session.observe(window.reference, screenshot=True)
+    assert state.image is not None
+    button = next(node for node in state.controls if node.automation_id == "increment")
+    assert button.bounds is not None
+    fraction = 0.85 if button.bounds.x < window.bounds.width / 2 else 0.15
+    start = DesktopPoint(round(state.image.width * fraction), round(state.image.height * 0.7))
+    await session.input(DesktopInput(window.reference, state.reference, DesktopMove(start, 0)))
+    state = await session.observe(window.reference, screenshot=False)
+    button = next(node for node in state.controls if node.automation_id == "increment")
+    assert button.bounds is not None
+    target_x = state.bounds.x + button.bounds.x + button.bounds.width / 2
+    initial = await fixture.wait_for_panels(pid, active=True)
+    span = target_x - initial.cursorX
+    assert abs(span) > 120
+    command = DesktopInput(window.reference, state.reference, DesktopClick(button.index, "left", 1))
+    active = asyncio.create_task(session.input(command))
+    samples = []
+    try:
+        while not active.done():
+            sample = await fixture.overlays(pid)
+            panel = cursor_panel(sample)
+            samples.append(((sample.cursorX - initial.cursorX) / span, (panel.x + 48 - initial.cursorX) / span))
+            await asyncio.sleep(0.004)
+        assert (await active).events_submitted >= 2
+    finally:
+        if not active.done():
+            active.cancel()
+            await asyncio.gather(active, return_exceptions=True)
+    assert any(0.1 < x < 0.9 for x, _ in samples), samples
+    lead = max(tip - x for x, tip in samples)
+    print(f"click: span={abs(span):.1f} pt, samples={len(samples)}, max lead={lead:.1%}")
+    assert lead < 0.2, samples
+    assert any(0.05 < tip < 0.95 for _, tip in samples), samples
+    final = await fixture.wait_for_panels(pid, active=True)
+    assert abs(final.cursorX - target_x) < 2
+    assert (await fixture.state()).count == 1
+
+
+@pytest.mark.anyio
 async def test_macos_pointer_motion_cadence(
-    macos_session: DesktopSidecarSession, macos_window: MacWindow,
+    system_session: DesktopSidecarSession, macos_window: MacWindow,
 ) -> None:
     """分开统计提交速率和 Quartz 事件时间戳，排除观察、守护进程启停及屏幕刷新耗时。"""
-    session, fixture = macos_session, macos_window
+    session, fixture = system_session, macos_window
     window = await find_macos_fixture(session, fixture)
     await session.activate(window.reference)
     await fixture.wait_for_panels(session._process.pid, active=True)
@@ -1036,17 +1155,20 @@ async def test_macos_blocking_and_click_through_panels(
     result = await fixture.state()
     assert result.count == 1 and result.blockerClicks == 0
     assert not result.heldButtons and not result.heldKeys
-    assert activity_panels(await fixture.wait_for_panels(session._process.pid, active=True)) == panels
+    assert button.bounds is not None
+    center = (state.bounds.x + button.bounds.x + button.bounds.width / 2,
+              state.bounds.y + button.bounds.y + button.bounds.height / 2)
+    assert activity_panels(await fixture.wait_for_panels(session._process.pid, active=True, target=center), center) == panels
     await asyncio.sleep(0.85)
-    assert activity_panels(await fixture.overlays(session._process.pid)) == panels
+    assert activity_panels(await fixture.overlays(session._process.pid), center) == panels
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("ending", ["complete", "move_cursor", "target_changed", "cancel", "eof", "kill", "escape"])
 async def test_macos_drag_release_and_interruption(
-    macos_session: DesktopSidecarSession, macos_window: MacWindow, ending: str,
+    system_session: DesktopSidecarSession, macos_window: MacWindow, ending: str,
 ) -> None:
-    session, fixture = macos_session, macos_window
+    session, fixture = system_session, macos_window
     window = await find_macos_fixture(session, fixture)
     await session.activate(window.reference)
     state = await session.observe(window.reference, screenshot=True)

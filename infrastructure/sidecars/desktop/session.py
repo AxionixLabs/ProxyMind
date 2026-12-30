@@ -284,7 +284,11 @@ async def create_desktop_session(executable: Path, *, platform: str | None = Non
         raise DesktopError("unsupported_platform", f"Desktop automation is unavailable on {selected}")
     if not executable.is_file():
         raise DesktopError("unavailable", f"Desktop sidecar executable is missing: {executable}")
-    return await DesktopSidecarSession.start((str(executable.resolve()),), expected_platform=expected)
+    command = (str(executable.resolve()),)
+    if expected == "macos":
+        # Require window-addressed delivery. Never retry an unsupported launch with global input.
+        command += ("--window-pointer",)
+    return await DesktopSidecarSession.start(command, expected_platform=expected)
 
 
 if __name__ == '__main__':
