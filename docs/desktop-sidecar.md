@@ -155,17 +155,21 @@ console.log(desktopWindows);
 ```javascript
 var target = computer.window("实际窗口引用");
 var view = await target.observe({screenshot:true});
-console.log(view.nodes);
+var controls = view.nodes.filter(node => node.actions.length > 0);
+console.log(controls.map(({index, role, name, actions, focused}) => ({index, role, name, actions, focused})));
 await host.emitImage(view.result);
 ```
 
 仅启用桌面能力和嵌套工具时提供 `computer`。每步都经宿主审批，切换轮次后旧方法失效。
 `view.subtree(root, offset, limit)` 和 `await view.find(role, name, {focused: true})` 只读本次观察。
-`var button = await view.getByRole("button", {name:"保存"})` 要求按钮唯一，声明支持 `invoke` 时才能调用 `await button.click()`。两端按钮的 `role` 均为 `button`。`view.click(x,y)` 使用本次截图的像素坐标。
+示例只列出本次可直接操作的控件。SDK 在 `view.nodes[].actions` 中列出可用方法，将底层的 `invoke` 和 `set_value` 分别映射为 `click` 和 `fill`。
+`var button = await view.getByRole("button", {name:"保存"})` 要求按钮唯一，确认 `button.actions.includes("click")` 后才能调用 `await button.click()`。两端按钮的 `role` 均为 `button`。`view.click(x,y)` 使用本次截图的像素坐标。
 `delivery` 只表明投递情况。用 `await target.verify({text:"完成"})` 检查当前状态，`effect` 不证明状态变化由此前输入引起。
 `await target.waitFor({text:"完成"}, 3)` 仅接受声明式条件，
 最多观察 8 次，返回匹配的观察。每次输入都会消耗观察，拒绝或结果未知时也不重放。
-调用底层 `host.tool("computer", args)` 会使已有 SDK 观察失效。旧版运行时没有 `computer` 时可使用下表中的底层协议。
+调用底层 `host.tool("computer", args)` 会使已有 SDK 观察失效。
+
+### 底层工具协议
 
 底层工具的结构化元数据从 `result.data` 读取。SDK 的 `view.result` 仅供输出截图，输入返回投递和核验结果。
 `host.tool` 成功返回的对象没有顶层 `ok`，工具失败会抛异常；不要用 `result.ok` 判断成败。
@@ -179,12 +183,6 @@ JS 交互脚本优先用 `var` 保存结果，避免重复声明 `const/let`；�
 
 先看窗口的 `foreground` 和控件的 `focused`，再按 `tree.nodes[].actions` 选择动作。
 数组为空表示该控件没有可直接调用的操作。仅凭控件名称或角色不能推断支持情况。
-先核对目标和操作意图。下面的示例仅列出本次可直接操作的控件。
-
-```javascript
-var controls = view.result.data.tree.nodes.filter(node => node.actions.length > 0);
-console.log(controls.map(({index, role, name, actions, focused}) => ({index, role, name, actions, focused})));
-```
 
 | 动作 | 参数 | 行为 |
 |---|---|---|
