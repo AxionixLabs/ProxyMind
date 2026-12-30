@@ -36,8 +36,12 @@ from tools import (
     runtime_export,
     runtime_feed,
     runtime_rg,
+    sky_source,
 )
-from tools.runtime_export import Prepared
+from tools.runtime_export import (
+    Prepared,
+    run,
+)
 from tools.runtime_feed import (
     Catalog,
     Channel,
@@ -47,8 +51,6 @@ from tools.runtime_feed import (
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = const.NPM_PACKAGE
 TARGETS = {"win32": "win-x64", "darwin": "macos-arm64"}
-SKY_REPOSITORY = "https://github.com/PlaxtonFlarion/Sky.git"
-SKY_REVISION = "a4fc6f9764fe5a7e67b8fa72d2dab2ceb42827a2"
 
 
 @dataclass(frozen=True)
@@ -57,29 +59,6 @@ class Runtime:
 
     installer: Path
     artifacts: tuple[Prepared, ...]
-
-
-def run(
-    cwd: Path,
-    *args: str,
-    extra: dict[str, str] | None = None,
-    capture: bool = False,
-) -> str:
-    """用参数数组运行构建步骤，限制发布凭据和旧安装器配置的继承。"""
-    env = runtime_export.build_environment(os.environ)
-    if args[0] == "git":
-        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
-                    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
-            env.pop(key, None)
-    env.update(extra or {})
-    program = shutil.which(args[0], path=env["PATH"])
-    if not program:
-        raise AppError(f"Missing build program: {args[0]}")
-    result = subprocess.run(
-        [program, *args[1:]], cwd=cwd, env=env, check=True,
-        stdout=subprocess.PIPE if capture else None,
-    )
-    return result.stdout.decode("utf-8").strip() if capture else ""
 
 
 def digest(path: Path) -> str:
@@ -131,16 +110,7 @@ def prepare_script(stage: Path, prebuilt: str | None) -> Path:
         if not dist.is_absolute():
             raise AppError("SKY_DIST must be absolute")
         return dist
-    source = stage / "Sky"
-    source.mkdir()
-    run(source, "git", "init", "--quiet")
-    run(source, "git", "fetch", "--depth=1", "--no-tags", SKY_REPOSITORY, SKY_REVISION)
-    run(source, "git", "checkout", "--quiet", "--detach", "FETCH_HEAD")
-    if (
-        run(source, "git", "rev-parse", "HEAD", capture=True) != SKY_REVISION
-        or run(source, "git", "status", "--porcelain", capture=True)
-    ):
-        raise AppError("Expected a clean Sky checkout at " + SKY_REVISION)
+    source = sky_source.checkout(stage)
     run(source, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
     run(source, "npm", "run", "build")
     run(source, "node", "--test", "--test-timeout=30000", "tests/host-worker.test.mjs")

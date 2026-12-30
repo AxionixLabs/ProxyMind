@@ -96,6 +96,7 @@ from agent.protocol.items import (
     select_reply,
 )
 from agent.protocol.json_value import ThawedJsonValue
+from observability import observe
 from protocol.schema.stream_events import ContextCompactionEvent
 
 if typing.TYPE_CHECKING:
@@ -594,6 +595,11 @@ class NativeKernel:
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result = RunResult(status="failed", error=str(exc))
             finally:
+                try:
+                    await ctx.desktop_activity.close()
+                except (OSError, RuntimeError) as exc:
+                    # Harness 已封闭旧活动并回收异常进程，清理故障不能覆盖本轮结果或取消信号。
+                    observe("desktop.activity.close_failed", level="WARNING", error_type=type(exc).__name__)
                 await sink.close_previews()
                 # 本地取消不代表内核已确认中断，预算停止则有已结算的物理轮次。
                 if ctx.session_state is not None and sink.usage:

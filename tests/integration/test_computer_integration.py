@@ -3,19 +3,39 @@ import base64
 import json
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+    patch,
+)
 
 import pytest
 
+from agent.adapters.protocol.native import (
+    NativeKernel,
+    NativeOutput,
+)
+from agent.adapters.protocol.native_callbacks import (
+    HostCallbacks,
+    host_tools,
+)
 from agent.application.turns.context import ToolInvocation
+from agent.application.turns.execution import TurnExecution
+from agent.application.turns.run_result import RunResult
+from agent.ports import (
+    OutputSession,
+    TurnSessionContextPort,
+)
 from agent.ports.desktop import (
     DesktopBounds,
     DesktopError,
     DesktopImage,
     DesktopObservation,
+    DesktopScope,
     DesktopSessionPort,
     DesktopWindow,
     DesktopWindows,
+    ListDesktopWindows,
 )
 from tests.fixtures.computer import computer_harness
 
@@ -29,6 +49,86 @@ def native_session() -> AsyncMock:
         1, "physical_screen_pixels", (), False, None, DesktopImage(1, 1, base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="), "image/png"))
     return session
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled", "cleanup_error"])
+async def test_native_turn_releases_desktop_before_next_turn(tmp_path: Path, status: str) -> None:
+    native = native_session()
+    replacement = native_session()
+    factory = AsyncMock(side_effect=[native, replacement])
+    if status == "cleanup_error":
+        native.end_activity.side_effect = DesktopError("transport_closed", "disconnected")
+    async with computer_harness(tmp_path, factory) as harness:
+        context = replace(harness.turn, session_context=Mock(spec=TurnSessionContextPort, animate=False),
+                          transcript_factory=Mock(), transcript_path=str(tmp_path / "turn.jsonl"))
+        first = DesktopScope(context.sid, context.cwd, context.permissions, context.desktop_activity)
+
+        def output(_, *, context, animate):
+            return Mock(spec=OutputSession, context=context, open=AsyncMock(), close=AsyncMock(),
+                        activity=AsyncMock(), content=AsyncMock(), presentation=AsyncMock())
+
+        async def execute(*_):
+            await harness.desktop.execute(first, ListDesktopWindows())
+            if status == "failed":
+                raise RuntimeError("model failed")
+            if status == "cancelled":
+                raise asyncio.CancelledError()
+            return RunResult(status="completed")
+
+        with patch.object(NativeKernel, "_execute", side_effect=execute):
+            turn = NativeKernel(Mock(), Mock()).run(TurnExecution(context, "check"), {}, None, [], {}, output)
+            if status == "cancelled":
+                with pytest.raises(asyncio.CancelledError):
+                    await turn
+            else:
+                assert (await turn).status == ("failed" if status == "failed" else "completed")
+        assert first.activity.closed
+        native.end_activity.assert_awaited_once()
+        with pytest.raises(DesktopError, match="Desktop control ended"):
+            await harness.desktop.execute(first, ListDesktopWindows())
+        second = replace(first, activity=replace(context, turn_id="turn_next").desktop_activity)
+        await harness.desktop.execute(second, ListDesktopWindows())
+        assert factory.await_count == (2 if status == "cleanup_error" else 1)
+        await second.activity.close()
+
+
+@pytest.mark.anyio
+async def test_direct_computer_returns_references_image_and_recovery_to_model(tmp_path: Path) -> None:
+    native = native_session()
+    async with computer_harness(tmp_path, AsyncMock(return_value=native)) as harness:
+        tool = {"name": "computer", "inputSchema": {}, "meta": {"client_builtin": True}}
+        host = HostCallbacks(harness.turn, host_tools([tool]), {}, None, harness.runner)
+        listing = await host.answer("item/tool/call", {
+            "tool": "computer", "arguments": {"action": "list_windows"}, "callId": "list",
+        })
+        window = json.loads(listing["contentItems"][1]["text"])["data"]["windows"][0]["window"]
+        assert window == "window"
+        args = {"action": "observe", "window": window, "screenshot": True}
+        reply = await host.answer("item/tool/call", {"tool": "computer", "arguments": args, "callId": "shot"})
+        summary, metadata, image = reply["contentItems"]
+        assert reply["success"] and metadata["type"] == "inputText"
+        data = json.loads(metadata["text"])["data"]
+        assert data["observation"] == "observation" and data["tree"]["nodes"] == []
+        assert data["image"] == {"width": 1, "height": 1}
+        assert image["type"] == "inputImage" and image["imageUrl"].startswith("data:image/png;base64,")
+        native.observe.side_effect = DesktopError("user_interrupted", "Esc")
+        failed = await host.answer("item/tool/call", {"tool": "computer", "arguments": args, "callId": "stop"})
+        assert not failed["success"] and json.loads(failed["contentItems"][1]["text"])["data"] == {
+            "error": "user_interrupted", "nextAction": "stop",
+        }
+        await harness.turn.desktop_activity.close()
+        api = pytest.importorskip("agent_runtime.generated.v2_all")
+        output = Mock(presentation=AsyncMock())
+        transcript = Mock()
+        sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set(), host=host)
+        done = api.ThreadItem.model_validate({
+            "type": "dynamicToolCall", "tool": "computer", "arguments": args, "id": "shot",
+            **reply, "status": "completed",
+        })
+        await sink.project_item(done, completed=True)
+        recorded = transcript.append.call_args.kwargs["payload"]["result"]
+        assert recorded == {"ok": True, "text": summary["text"], "data": {}, "attachments": []}
 
 
 @pytest.mark.anyio

@@ -206,8 +206,12 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
         if isinstance(item, DynamicToolCallThreadItem):
             if sink.host is not None:
                 name = sink.host.display_name(name)
+            parts = item.content_items or ()
+            if name == "computer":
+                # 桌面工具只在首项放置展示摘要，窗口和控件内容不复制到本地转录。
+                parts = parts[:1]
             text = "\n".join(
-                part.root.text for part in item.content_items or ()
+                part.root.text for part in parts
                 if isinstance(part.root, InputTextDynamicToolCallOutputContentItem)
             )
         elif item.error:

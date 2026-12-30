@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 import typing
@@ -53,6 +54,29 @@ def build_environment(environment: typing.Mapping[str, str]) -> dict[str, str]:
     paths.append(str(Path(env.get("CARGO_HOME", Path.home() / ".cargo")) / "bin"))
     env["PATH"] = os.pathsep.join(paths)
     return env
+
+
+def run(
+    cwd: Path,
+    *args: str,
+    extra: dict[str, str] | None = None,
+    capture: bool = False,
+) -> str:
+    """用参数数组运行构建步骤，限制发布凭据和旧安装器配置的继承。"""
+    env = build_environment(os.environ)
+    if args[0] == "git":
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+            env.pop(key, None)
+    env.update(extra or {})
+    program = shutil.which(args[0], path=env["PATH"])
+    if not program:
+        raise AppError(f"Missing build program: {args[0]}")
+    result = subprocess.run(
+        [program, *args[1:]], cwd=cwd, env=env, check=True,
+        stdout=subprocess.PIPE if capture else None,
+    )
+    return result.stdout.decode("utf-8").strip() if capture else ""
 
 
 @dataclass(frozen=True)

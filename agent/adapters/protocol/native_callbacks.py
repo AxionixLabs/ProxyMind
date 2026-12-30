@@ -639,6 +639,14 @@ class HostCallbacks:
                     output = "\n".join((value, *outcome.additional_context))
                     self._javascript_results[call] = (outcome.result.ok, result_text, output)
         content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
+        if name == "computer":
+            # 窗口和观察引用、控件树及动作恢复提示只存在于结构化结果中。
+            data = outcome.result.fields.get("data")
+            if isinstance(data, dict) and data:
+                content.append({
+                    "type": "inputText",
+                    "text": json.dumps({"data": data}, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
+                })
         attachments = outcome.result.fields.get("attachments")
         if isinstance(attachments, list):
             for attachment in attachments:

@@ -80,12 +80,12 @@ async def find_fixture(session: DesktopSidecarSession, fixture: ControlledWindow
 
 @pytest.mark.anyio
 async def test_js_native_observation_and_reset(
-    repository_root: Path, tmp_path: Path, controlled_window: ControlledWindow,
+    native_executable: Path, tmp_path: Path, controlled_window: ControlledWindow,
 ) -> None:
     sessions: list[DesktopSidecarSession] = []
 
     async def create_session() -> DesktopSidecarSession:
-        session = await create_desktop_session(repository_root / "artifacts/runtimes/cua/win-x64/0.1.0/runtime/desktop-sidecar.exe")
+        session = await create_desktop_session(native_executable)
         assert isinstance(session, DesktopSidecarSession)
         sessions.append(session)
         return session

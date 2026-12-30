@@ -20,6 +20,7 @@ from metadata import const
 from tests.fixtures.sky import sky_receipt
 from tools import client_release as release
 from tools import runtime_feed as feed
+from tools import sky_source
 
 
 BASE = "https://downloads.invalid"
@@ -83,19 +84,22 @@ def test_default_build_produces_complete_manual_release(tmp_path, ops, machine):
 
 
 @pytest.mark.parametrize(("revision", "status"), [
-    (release.SKY_REVISION, ""), ("0" * 40, ""), (release.SKY_REVISION, " M package-lock.json"),
+    (sky_source.SKY_REVISION, ""), ("0" * 40, ""), (sky_source.SKY_REVISION, " M package-lock.json"),
 ])
 def test_sky_build_only_runs_on_a_clean_pinned_checkout(tmp_path, revision, status):
-    with patch.object(release, "run", side_effect=["", "", "", revision, status, "", "", ""]) as run:
-        if revision == release.SKY_REVISION and not status:
+    with (
+        patch.object(sky_source, "run", side_effect=["", "", "", revision, status]) as git,
+        patch.object(release, "run") as run,
+    ):
+        if revision == sky_source.SKY_REVISION and not status:
             assert release.prepare_script(tmp_path, None) == tmp_path / "Sky/dist/cua_node"
-            assert [item.args[1] for item in run.call_args_list[-3:]] == ["npm", "npm", "node"]
+            assert [item.args[1] for item in run.call_args_list] == ["npm", "npm", "node"]
         else:
             with pytest.raises(AppError, match="clean Sky checkout"):
                 release.prepare_script(tmp_path, None)
-            assert all(item.args[1] == "git" for item in run.call_args_list)
-    assert all(item.args[0] == tmp_path / "Sky" for item in run.call_args_list)
-    assert run.call_args_list[1].args[-2:] == (release.SKY_REPOSITORY, release.SKY_REVISION)
+            run.assert_not_called()
+    assert all(item.args[0] == tmp_path / "Sky" for item in git.call_args_list + run.call_args_list)
+    assert git.call_args_list[1].args[-2:] == (sky_source.SKY_REPOSITORY, sky_source.SKY_REVISION)
 
 
 def test_worker_entry_must_be_pinned_before_packing(tmp_path):
@@ -277,10 +281,11 @@ def test_bundled_feeds_only_contain_pinned_public_parameters(tmp_path):
 
 
 def test_signing_credentials_do_not_reach_build_tools(tmp_path):
+    environment = {"PUBLIC_RUNTIME_SIGNING_PEM": "example", "PUBLIC_RUNTIME_R2_BUCKET": "test"}
     with (
-        patch.object(release, "os", environ={"PUBLIC_RUNTIME_SIGNING_PEM": "example", "PUBLIC_RUNTIME_R2_BUCKET": "test"}),
-        patch.object(release.shutil, "which", return_value="/tool"),
-        patch.object(release.subprocess, "run") as run,
+        patch.object(release.runtime_export, "os", environ=environment),
+        patch.object(release.runtime_export.shutil, "which", return_value="/tool"),
+        patch.object(release.runtime_export.subprocess, "run") as run,
     ):
         release.run(tmp_path, "tool")
     assert set(run.call_args.kwargs["env"]) <= {"PATH"}
