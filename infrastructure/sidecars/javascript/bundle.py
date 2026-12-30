@@ -45,7 +45,9 @@ class JavaScriptBundle:
         root = Path(receipt.root)
         node, worker, entry = root / NODE, root / WORKER, root / ENTRY
         if (
-            receipt.node != str(node) or receipt.entry != str(entry)
+            # Windows 安装根目录可能含正斜杠。只统一分隔符，保留大小写与路径段校验。
+            not receipt.node or receipt.node.replace("/", os.sep) != str(node)
+            or receipt.entry.replace("/", os.sep) != str(entry)
             or not os.access(node, os.X_OK)
         ):
             raise ValueError("Invalid Sky runtime paths")

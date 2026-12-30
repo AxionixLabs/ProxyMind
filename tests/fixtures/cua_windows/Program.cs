@@ -106,7 +106,7 @@ internal static class Program
                                 if (owner != 0 && pid != owner) return true;
                                 var title = new StringBuilder(128);
                                 GetWindowText(handle, title, title.Capacity);
-                                if (title.ToString() is not ("Desktop visual preview" or "Desktop input pointer" or "Desktop pointer preview")) return true;
+                                if (title.ToString() is not ("Desktop visual preview" or "Desktop input pointer")) return true;
                                 allocated.Add(handle.ToInt64());
                                 if (IsWindowVisible(handle))
                                 {
@@ -117,7 +117,7 @@ internal static class Program
                                     if (title.ToString() == "Desktop input pointer") cursor = Cursor.Position;
                                     overlays.Add(new OverlayState(handle.ToInt64(), rect.Left, rect.Top, affinity,
                                         (styles & 0x08000020) == 0x08000020,
-                                        rect.Right - rect.Left, rect.Bottom - rect.Top, title.ToString(), GetDpiForWindow(handle)));
+                                        rect.Right - rect.Left, rect.Bottom - rect.Top));
                                 }
                                 return true;
                             }, nint.Zero);
@@ -240,9 +240,7 @@ internal static class Program
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint window, int index);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
     private delegate bool WindowCallback(nint window, nint parameter);
-    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
-    private sealed record OverlayState(long handle, int x, int y, uint affinity, bool transparent, int width, int height,
-                                       string title, uint dpi);
+    private sealed record OverlayState(long handle, int x, int y, uint affinity, bool transparent, int width, int height);
     [StructLayout(LayoutKind.Sequential)] private struct Rect { internal int Left, Top, Right, Bottom; }
 }
 

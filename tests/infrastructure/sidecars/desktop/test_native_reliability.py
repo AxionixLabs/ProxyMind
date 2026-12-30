@@ -175,13 +175,17 @@ async def test_observation_replacement_and_session_isolation(native_executable: 
         assert failure.value.code == "stale_observation"
         await session.validate_observation(window.reference, second.reference)
         with pytest.raises(DesktopError) as busy:
-            await other.list_windows()
+            await other.validate_observation(window.reference, second.reference)
         assert busy.value.code == "desktop_busy"
         await session.validate_observation(window.reference, second.reference)
-        assert await session.end_activity() is False
+        assert not await session.end_activity()
         with pytest.raises(DesktopError) as failure:
             await other.validate_observation(window.reference, second.reference)
         assert failure.value.code == "stale_observation"
+        assert not await other.end_activity()
+        with pytest.raises(DesktopError) as expired:
+            await session.validate_observation(window.reference, second.reference)
+        assert expired.value.code == "stale_observation"
     finally:
         await asyncio.gather(session.close(), other.close())
 

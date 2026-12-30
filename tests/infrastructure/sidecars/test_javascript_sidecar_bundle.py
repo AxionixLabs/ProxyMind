@@ -85,6 +85,18 @@ async def test_never_execute_from_path_or_current_directory(tmp_path: Path) -> N
         invoke.assert_not_called()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 安装器路径分隔符")
+def test_mixed_install_root_separators_keep_fixed_entrypoints(tmp_path: Path) -> None:
+    receipt = sky_receipt(tmp_path)
+    for field in ("root", "node", "entry"):
+        receipt[field] = receipt[field].replace("\\", "/", 1)
+    assert _parse_bundle(json.dumps(receipt).encode()).node == Path(receipt["root"]) / bundle.NODE
+    for field in ("node", "entry"):
+        invalid = {**receipt, field: receipt[field].replace("/", "/other/../", 1)}
+        with pytest.raises(ValueError, match="Invalid Sky runtime paths"):
+            _parse_bundle(json.dumps(invalid).encode())
+
+
 def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path) -> None:
     receipt = sky_receipt(tmp_path)
     for key, value in [
