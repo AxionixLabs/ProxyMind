@@ -333,7 +333,7 @@ async def test_continuous_activity_external_movement_and_idle_escape(
             assert all(glow in idle["overlays"] for glow in glows)
             following, = [item for item in idle["overlays"] if item["handle"] == pointer["handle"]]
             if idle["cursor"] != origin and all(
-                abs(following[axis] + following["width"] * 15 / 48 - idle["cursor"][axis]) <= 2 for axis in ("x", "y")
+                abs(following[axis] + following["width"] / 2 - idle["cursor"][axis]) <= 2 for axis in ("x", "y")
             ):
                 break
         else:
@@ -547,8 +547,9 @@ async def test_pointer_persists_and_tracks_input_between_calls(
                     assert pointer["affinity"] == 0x11 and pointer["transparent"]
                     widths.append(pointer["width"] / window.display_scale)
                     positions.append((pointer["x"], pointer["y"]))
-                    # 热点距左上角各 15 DIP，允许一个渲染帧内的位置差。
-                    hotspot = pointer["width"] * 15 / 48
+                    # 玻璃燕子的嘴尖固定在透明框中心，允许一个渲染帧内的位置差。
+                    assert abs(pointer["width"] - pointer["height"]) <= 1
+                    hotspot = pointer["width"] / 2
                     distances.append(max(abs(pointer["x"] + hotspot - state["cursor"]["x"]),
                                          abs(pointer["y"] + hotspot - state["cursor"]["y"])))
                     await asyncio.sleep(0.04)
@@ -559,7 +560,7 @@ async def test_pointer_persists_and_tracks_input_between_calls(
                     await asyncio.gather(active, return_exceptions=True)
             assert len(set(positions)) >= 3
             assert sorted(distances)[len(distances) // 2] < 12
-            assert widths and all(abs(width - 48) <= 1 for width in widths)
+            assert widths and all(abs(width - 96) <= 1 for width in widths)
             pointer_sizes.append(sorted(widths)[len(widths) // 2])
             idle = json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))
             assert {item["handle"] for item in idle["overlays"]} == handles

@@ -76,8 +76,8 @@ async def test_glow_preview_shows_without_activation_and_closes(native_executabl
         pointers = [window for window in first.windows if window.pid == process.pid and window.title == "Desktop pointer preview"]
         assert len(glows) == len(pointers) == started["monitors"]
         for pointer in pointers:
-            assert abs(pointer.bounds.width / pointer.display_scale - 48) <= 1
-            assert abs(pointer.bounds.height / pointer.display_scale - 48) <= 1
+            assert abs(pointer.bounds.width / pointer.display_scale - 96) <= 1
+            assert abs(pointer.bounds.height / pointer.display_scale - 96) <= 1
         await asyncio.sleep(0.3)
         second = await observer.list_windows()
         by_reference = {window.reference: window for window in second.windows}
@@ -98,15 +98,21 @@ async def test_glow_preview_shows_without_activation_and_closes(native_executabl
             scale = image.width / frames["logicalWidth"]
             check_motion(image, following, scale, frames["motion"])
             center = image.width / 2
-            # 深色状态条、青色圆点、Esc 键帽和三段亮字都必须出现在主屏同一条提示上。
+            # 固定 128×34 的提示条只展示青色圆点、Esc 键帽和退出控制。
             body = image.getpixel((round(center), round(14 * scale)))
             assert all(abs(a - b) <= 5 for a, b in zip(body[:3], (18, 33, 56), strict=True))
-            dot = image.crop((round(center - 85 * scale), round(23 * scale),
-                              round(center - 48 * scale), round(31 * scale)))
-            assert sum(g > 220 and b > 220 and r < 35 for r, g, b in dot.convert("RGB").getdata()) > 6
-            key = image.getpixel((round(center + 21 * scale), round(19 * scale)))
+            dot = image.getpixel((round(center - 48 * scale), round(27 * scale)))
+            assert dot[0] < 35 and dot[1] > 220 and dot[2] > 220
+            for direction in (-1, 1):
+                inside = image.getpixel((round(center + direction * 62 * scale), round(27 * scale)))
+                outside = image.getpixel((round(center + direction * 66 * scale), round(27 * scale)))
+                assert inside[:3] == body[:3] and outside[:3] != body[:3]
+                inside = image.getpixel((round(center), round((27 + direction * 15) * scale)))
+                outside = image.getpixel((round(center), round((27 + direction * 19) * scale)))
+                assert inside[:3] == body[:3] and outside[:3] != body[:3]
+            key = image.getpixel((round(center - 20 * scale), round(19 * scale)))
             assert all(key[i] - body[i] >= 20 for i in range(3))
-            for left, right in ((-48, -7), (11, 36), (40, 65)):
+            for left, right in ((-36, -4), (3, 51)):
                 area = image.crop((round(center + left * scale), round(18 * scale),
                                    round(center + right * scale), round(36 * scale)))
                 darkest, brightest = area.convert("L").getextrema()
