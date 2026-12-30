@@ -151,7 +151,7 @@ async def test_control_approval_binds_action_target_and_full_value(operation: De
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(("code", "next_action"), [
-    ("stale_window", "list_windows"), ("input_interrupted", "observe"), ("focus_changed", "observe"),
+    ("stale_window", "list_windows"), ("input_interrupted", "stop"), ("focus_changed", "observe"),
     ("user_interrupted", "stop"), ("input_stopped", "stop"),
 ])
 async def test_failed_control_action_only_advises_observation_or_stop(code: str, next_action: str) -> None:

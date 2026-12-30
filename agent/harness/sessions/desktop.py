@@ -73,7 +73,7 @@ class DesktopRuntime:
             try:
                 return await active
             except DesktopError as error:
-                if error.code in {"user_interrupted", "input_stopped"}:
+                if error.stops_activity:
                     scope.activity.stopped = True
                 if error.code in {"timeout", "protocol_error", "transport_closed", "unavailable",
                                    "overlay_unavailable", "input_monitor_unavailable"}:

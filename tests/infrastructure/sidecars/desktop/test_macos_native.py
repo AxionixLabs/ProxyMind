@@ -795,6 +795,10 @@ async def test_macos_tab_can_advance_focus_but_transferring_during_typing_interr
     assert interrupted.value.code == "input_interrupted"
     result = await fixture.state()
     assert result.text and len(result.text) < len(text) and not result.otherText and not result.heldKeys
+    with pytest.raises(DesktopError) as stopped:
+        await session.validate_observation(window.reference, refreshed.reference)
+    assert stopped.value.code == "input_stopped"
+    assert await session.end_activity() is True
     with pytest.raises(DesktopError) as consumed:
         await session.validate_observation(window.reference, refreshed.reference)
     assert consumed.value.code == "stale_observation"

@@ -262,15 +262,16 @@ def _data(result: DesktopResult) -> dict[str, ThawedJsonValue]:
     return {}
 
 
-def _failure(code: str) -> dict[str, ThawedJsonValue]:
+def _failure(error: DesktopError) -> dict[str, ThawedJsonValue]:
     """给出恢复观察或停止的建议，禁止从不确定的结果推导重试或自动切换输入方式。"""
+    code = error.code
     data: dict[str, ThawedJsonValue] = {"error": code}
-    if code in {"user_interrupted", "input_stopped", "approval_cancelled", "approval_denied"}:
+    if error.stops_activity or code in {"approval_cancelled", "approval_denied"}:
         data["nextAction"] = "stop"
     elif code in {"stale_window", "window_unavailable", "transport_closed", "timeout", "protocol_error"}:
         data["nextAction"] = "list_windows"
     elif code in {"stale_observation", "window_changed", "control_changed", "control_disabled", "control_unavailable",
-                  "invalid_target", "target_obscured", "focus_changed", "input_interrupted", "input_rejected"}:
+                  "invalid_target", "target_obscured", "focus_changed", "input_rejected"}:
         data["nextAction"] = "observe"
     return data
 
@@ -295,7 +296,7 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
                 result = await executor.execute(DesktopScope(turn.sid, turn.cwd, turn.permissions, turn.desktop_activity), command)
         except DesktopError as error:
             return client_tool_result(tool="computer", ok=False, text=f"{error.code}: {error.detail}",
-                                      args=arguments, data=_failure(error.code))
+                                      args=arguments, data=_failure(error))
         attachments: list[dict[str, ThawedJsonValue]] = []
         if isinstance(result, DesktopObservation) and result.image is not None:
             mime = result.image.mime_type
@@ -319,21 +320,22 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
             "每次输入必须传 window 和最新 observation。优先用节点 actions 明确列出的 invoke 调用按钮或 set_value 整体替换文本框的值，"
             "两者只接受 target:{element:控件index}，可以在后台执行，无需 activate。set_value 必填 text，空串清空，最多 2048 个 UTF-16 单元。"
             "activate 显式激活 window。click/move/drag/scroll/press_key/type_text 为物理输入，先确认窗口 foreground 和控件 focused。"
-            "每次输入或激活后必须重新 observe 验证应用结果。eventsSubmitted 仅表示提交次数，effect 为 confirmed 时 verified=true，仅表示文本读回一致，"
+            "输入或激活返回成功后必须重新 observe 验证应用结果。eventsSubmitted 仅表示提交次数，effect 为 confirmed 时 verified=true，仅表示文本读回一致，"
             "mismatch 表示读回不同，unverifiable 表示无法确认。失败时参考 nextAction 重新观察、枚举或停止。不得自动改用其他输入方式或重复提交。"
             "click 的 target 为 {element:控件index} 或 {x,y}；其他指针动作使用截图像素坐标，必须来自 screenshot=true 的观察。"
             "坐标原点是截图左上角，x<image.width、y<image.height；bounds.x/y 是屏幕位置，不要加到截图坐标上。"
             "选择控件必须检查 enabled=true、offscreen=false、password=false；不可点击禁用子控件，应观察并选择实际可交互的父控件。"
-            "激活失败后不得继续按键；先解决前台焦点，观察仍可只读执行。"
+            "激活失败后不得继续按键，按 nextAction 处理。"
             "click 必填 button(left/right/middle)、count(1/2)；move 使用 target:{x,y} 从当前位置移动，不接受 start/end。"
             "move/drag 必填 duration_ms(0..1200，drag至少50)；仅 drag 使用 start:{x,y}、end:{x,y}。"
             "scroll 必填 delta_x/delta_y(-20..20，正数向右/上)；press_key 使用大写 keys 数组，如 ['CTRL','A']；type_text 使用 text。"
             "用户指定 computer/UI 操作时使用本工具完成，不改用 shell 操作文件。"
             "引用不能跨会话使用，观察完成后有效期 120 秒；窗口或目标控件变化后须重新观察。失败输入不得自动重放。"
             "桌面会话在同一 sid 内跨调用保持，观察不能跨轮使用。有输入权限时，首次获准使用后各屏持续泛光，"
-            "包括截图和思考间隙。指针反馈持续跟随，用户移动鼠标不会退出。"
+            "包括截图和思考间隙。指针反馈持续跟随。"
             "input_busy 表示动作开始前检测到按键占用，未执行输入；松开后重新观察，无需 reset。"
-            "用户按 Esc 退出本轮桌面控制。user_interrupted 或 input_stopped 后立即停止，禁止自行 reset 或重试。"
+            "仅用户按 Esc 触发人工接管。input_interrupted 表示输入中断或投递结果不确定。"
+            "收到 user_interrupted、input_interrupted 或 input_stopped 后立即停止本轮桌面调用，禁止自行 reset 或重试。"
             "JS 示例：var shot = await host.tool('computer', {action:'observe',window:windowRef,screenshot:true});"
             "console.log(shot.data); await host.emitImage(shot); 所有动作的结构化结果均读取 result.data，"
             "host.tool 成功返回的对象没有顶层 ok；失败会抛异常，不要用 result.ok 判断成败。"

@@ -26,6 +26,11 @@ class DesktopError(RuntimeError):
         self.detail = detail
         super().__init__(detail)
 
+    @property
+    def stops_activity(self) -> bool:
+        """原生会话已锁停本轮，包括用户接管和输入投递结果不确定。"""
+        return self.code in {"user_interrupted", "input_stopped", "input_interrupted"}
+
 
 @dataclass(frozen=True, slots=True)
 class DesktopBounds:
@@ -138,7 +143,7 @@ class DesktopSessionPort(typing.Protocol):
         ...
 
     async def end_activity(self) -> bool:
-        """幂等收起本轮覆盖层、释放 Esc 监听并作废观察，返回用户是否已按 Esc 退出。"""
+        """幂等收起本轮覆盖层、释放 Esc 监听并作废观察，返回收束前活动是否已锁停。"""
         ...
 
     async def close(self) -> None:
@@ -158,7 +163,7 @@ class DesktopSessionPort(typing.Protocol):
 class DesktopActivity:
     """标识单轮桌面控制，直接调用与 JS 嵌套调用共享，禁止跨轮复用。
 
-    Harness 在首次获准执行时登记收尾函数。Esc 退出状态随本轮保留，重置原生
+    Harness 在首次获准执行时登记收尾函数。活动锁停状态随本轮保留，重置原生
     进程不能恢复控制；流式执行者排空工具调用后负责关闭本轮活动。
     """
 
@@ -167,7 +172,7 @@ class DesktopActivity:
     on_close: Callable[["DesktopActivity"], Awaitable[None]] | None = field(default=None, init=False, repr=False)
 
     def require_open(self) -> None:
-        """拒绝已结束或被用户终止的轮次再次启动桌面操作。"""
+        """拒绝已结束或已锁停的轮次再次启动桌面操作。"""
         if self.closed or self.stopped:
             raise DesktopError("input_stopped", "Desktop control ended for this turn. Do not retry or reset.")
 

@@ -5,7 +5,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import (
+    Image,
+    ImageDraw,
+)
 
 from infrastructure.sidecars.desktop.protocol import _image
 from infrastructure.sidecars.desktop.session import create_desktop_session
@@ -19,26 +22,50 @@ def check_primary_light(image: Image.Image, scale: float, top_inset: float = 0) 
         return image.crop((round(cx + left * scale), round(cy + top * scale),
                            round(cx + right * scale), round(cy + bottom * scale))).convert("RGBA")
 
-    star = patch(-2, -2, 2, 2)
-    assert max(min(pixel) for pixel in star.get_flattened_data()) > 185
+    # 直径 8 点的亮核应覆盖约 50 平方点。抗锯齿外沿比中心暗，分别校验亮度和轮廓。
+    assert max(min(pixel) for pixel in patch(-2, -2, 2, 2).get_flattened_data()) > 185
+    dot = patch(-6, -6, 6, 6)
+    bright = bytes(min(pixel) > 160 for pixel in dot.get_flattened_data())
+    bounds = Image.frombytes("L", dot.size, bright).getbbox()
+    assert bounds is not None
+    assert 6.5 <= (bounds[2] - bounds[0]) / scale <= 9.5
+    assert 6.5 <= (bounds[3] - bounds[1]) / scale <= 9.5
+    assert 36 <= sum(bright) / (scale * scale) <= 62
     for side in (-1, 1):
-        arc = patch(20 * side - 4, -6, 20 * side + 4, -2)
-        assert any(blue > 200 and alpha > 120 for _, _, blue, alpha in arc.get_flattened_data())
-        # 旧版窄条延伸到 ±64，宽条还覆盖更远的区域。两侧允许有流动的泛光。
-        for distance in (58, 70, 110):
-            pixel = image.getpixel((round(cx + side * distance * scale), round(cy + 3 * scale)))
+        # 同时检查靠近亮点的曲线和超过旧版 48 点半宽的远端弧光。
+        for distance, top, bottom in ((22, -6, 6), (56, -11, 0)):
+            arc = patch(distance * side - 6, top, distance * side + 6, bottom)
+            lit = sum(blue > 200 and alpha > 120 for _, _, blue, alpha in arc.get_flattened_data())
+            assert lit >= 6 * scale * scale
+        # 在弧光下方检查旧窄条的填充色，在 160 点画布两侧检查旧宽条。
+        for distance, offset in ((52, 12), (85, 3), (110, 3)):
+            pixel = image.getpixel((round(cx + side * distance * scale), round(cy + offset * scale)))
             assert max(abs(a - b) for a, b in zip(pixel[:3], (18, 33, 56), strict=True)) > 5
 
 
 @pytest.mark.parametrize(("scale", "inset", "mode"), [(1, 0, "RGB"), (1.5, 0, "RGBA"), (2, 32, "RGBA")])
 def test_primary_light_requires_both_arcs_and_star_without_backplate(scale: float, inset: int, mode: str) -> None:
-    image = Image.new(mode, (round(320 * scale), round(100 * scale)), (10, 48, 106, 130))
+    background = (10, 48, 106, 130)
+    image = Image.new(mode, (round(320 * scale), round(100 * scale)), background)
     cx, cy = round(image.width / 2), round((inset + 24) * scale)
-    image.putpixel((cx, cy), (245, 252, 255))
+    draw = ImageDraw.Draw(image)
     for side in (-1, 1):
-        image.putpixel((cx + round(side * 20 * scale), cy - round(4 * scale)), (151, 218, 242))
+        draw.line([(cx + round(side * x * scale), cy + round(y * scale)) for x, y in ((10, 4), (38, -8), (70, -3))],
+                  fill=(151, 218, 242), width=round(2 * scale))
+    radius = round(2 * scale)
+    draw.ellipse((cx - radius, cy - radius, cx + radius - 1, cy + radius - 1), fill=(245, 252, 255))
+    with pytest.raises(AssertionError):
+        check_primary_light(image, scale, inset)
+    radius = round(4 * scale)
+    draw.ellipse((cx - radius, cy - radius, cx + radius - 1, cy + radius - 1), fill=(245, 252, 255))
     check_primary_light(image, scale, inset)
-    for x, y in ((0, 0), (-20, -4), (20, -4), (-58, 3), (70, 3), (-110, 3)):
+    for side in (-1, 1):
+        bad = image.copy()
+        x = cx + round(side * 60 * scale)
+        bad.paste(background, (x - round(12 * scale), 0, x + round(12 * scale), image.height))
+        with pytest.raises(AssertionError):
+            check_primary_light(bad, scale, inset)
+    for x, y in ((-52, 12), (85, 3), (-110, 3)):
         bad = image.copy()
         bad.putpixel((round(cx + x * scale), round(cy + y * scale)), (18, 33, 56))
         with pytest.raises(AssertionError):

@@ -103,7 +103,7 @@ def decode_capabilities(value: dict[str, ThawedJsonValue]) -> DesktopCapabilitie
 
 
 def decode_activity_end(value: dict[str, ThawedJsonValue]) -> bool:
-    """校验本轮收束回执，区分正常完成和用户在空闲期间按 Esc 退出。"""
+    """校验本轮收束回执，区分正常完成和收束前已锁停的活动。"""
     _fields(value, "stopped")
     return _boolean(value["stopped"])
 

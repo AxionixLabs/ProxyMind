@@ -9,6 +9,9 @@ from agent.harness.sessions.desktop import DesktopRuntime
 from agent.ports.desktop import (
     DesktopActivity,
     DesktopError,
+    DesktopInput,
+    DesktopMove,
+    DesktopPoint,
     DesktopScope,
     DesktopSessionPort,
     DesktopWindows,
@@ -85,25 +88,49 @@ async def test_activity_covers_calls_then_releases_only_the_turn() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("when", ["during_input", "idle", "reset"])
-async def test_escape_survives_reset_and_queued_actions_but_not_a_new_turn(when: str) -> None:
+@pytest.mark.parametrize("code", ["input_busy", "desktop_busy", "focus_changed", "target_obscured"])
+async def test_preflight_conflicts_are_not_user_takeover_and_do_not_replay_input(code: str) -> None:
+    session = native()
+    session.input.side_effect = DesktopError(code, "Input blocked before submission")
+    factory = AsyncMock(return_value=session)
+    runtime = DesktopRuntime(factory)
+    current = scope()
+    command = DesktopInput("window", "observation", DesktopMove(DesktopPoint(20, 40), 120))
+    try:
+        with pytest.raises(DesktopError) as failure:
+            await runtime.execute(current, command)
+        assert failure.value.code == code
+        await runtime.execute(current, ListDesktopWindows())
+        session.list_windows.assert_awaited_once()
+        session.input.assert_awaited_once_with(command)
+        session.end_activity.assert_not_called()
+        factory.assert_awaited_once()
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("code", ["user_interrupted", "input_stopped", "input_interrupted", None])
+async def test_activity_stop_survives_reset_and_queued_actions_but_not_a_new_turn(code: str | None) -> None:
     first, second = native(), native()
     first.end_activity.return_value = True
     factory = AsyncMock(side_effect=[first, second])
     runtime = DesktopRuntime(factory)
     current = scope()
     try:
-        if when == "reset":
+        if code is None:
+            # 空闲期间按 Esc，直到收束时才收到停止回执。
             await runtime.execute(current, ListDesktopWindows())
         else:
-            code = "user_interrupted" if when == "during_input" else "input_stopped"
-            first.list_windows.side_effect = DesktopError(code, "Esc")
+            command = DesktopInput("window", "observation", DesktopMove(DesktopPoint(20, 40), 120))
+            first.input.side_effect = DesktopError(code, "Activity stopped")
             results = await asyncio.gather(
-                runtime.execute(current, ListDesktopWindows()), runtime.execute(current, ListDesktopWindows()),
+                runtime.execute(current, command), runtime.execute(current, ListDesktopWindows()),
                 return_exceptions=True,
             )
             assert [error.code for error in results if isinstance(error, DesktopError)] == [code, "input_stopped"]
-            first.list_windows.assert_awaited_once()
+            first.input.assert_awaited_once_with(command)
+            first.list_windows.assert_not_called()
         await runtime.reset_session(current.session_id, current.activity)
         with pytest.raises(DesktopError) as stopped:
             await runtime.execute(current, ListDesktopWindows())
