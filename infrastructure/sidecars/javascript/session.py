@@ -70,7 +70,6 @@ class JavaScriptSidecarSession:
     ) -> None:
         """创建尚未启动进程的惰性 Session。"""
         self.cwd = cwd.resolve()
-        self.session_id = session_id
         self.access_mode = access_mode
         self._process = JavaScriptSidecarProcess(
             cwd=self.cwd,

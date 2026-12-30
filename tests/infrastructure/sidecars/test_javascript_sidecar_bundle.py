@@ -24,6 +24,10 @@ from tests.fixtures import public_identifiers as published
 from tests.fixtures.sky import sky_receipt
 
 
+def _parse_bundle(data: bytes) -> bundle.JavaScriptBundle:
+    return bundle.JavaScriptBundle.from_verified(zyra.Receipt.parse(data, "sky", zyra.native_target()))
+
+
 @pytest.mark.anyio
 async def test_only_first_use_can_install_and_bad_receipts_do_not_trigger_install(tmp_path: Path) -> None:
     installer = tmp_path / zyra.INSTALLER
@@ -90,14 +94,14 @@ def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path) 
         ("manifestSha256", receipt["manifestSha256"][:16] + "0" * 48),
     ]:
         with pytest.raises(ValueError):
-            bundle.JavaScriptBundle.from_receipt(json.dumps({**receipt, key: value}).encode())
+            _parse_bundle(json.dumps({**receipt, key: value}).encode())
     root = Path(receipt["root"])
     (root / bundle.WORKER).write_bytes(b"changed")
     with pytest.raises(ValueError, match="digest"):
-        bundle.JavaScriptBundle.from_receipt(json.dumps(receipt).encode())
+        _parse_bundle(json.dumps(receipt).encode())
     (root / "manifest.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="protocol"):
-        bundle.JavaScriptBundle.from_receipt(json.dumps(receipt).encode())
+        _parse_bundle(json.dumps(receipt).encode())
 
 
 @pytest.mark.parametrize("invalid", [
@@ -107,7 +111,7 @@ def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path) 
 def test_sky_rejects_incompatible_manifest_even_when_digest_matches(tmp_path, invalid):
     receipt = sky_receipt(tmp_path, **invalid)
     with pytest.raises(ValueError, match="protocol"):
-        bundle.JavaScriptBundle.from_receipt(json.dumps(receipt).encode())
+        _parse_bundle(json.dumps(receipt).encode())
 
 
 def test_sky_rejects_ambiguous_protocol_and_oversized_worker(tmp_path: Path) -> None:

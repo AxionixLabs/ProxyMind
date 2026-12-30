@@ -4,8 +4,9 @@ from unittest.mock import patch
 import pytest
 
 from agent.ports.javascript import JavaScriptExecutionError
-from infrastructure.update import zyra
+from infrastructure.sidecars.javascript.bundle import resolve_bundle
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
+from infrastructure.update import zyra
 
 
 @pytest.mark.anyio
@@ -25,7 +26,7 @@ async def test_startup_check_is_local_per_provider_and_rechecked_at_launch(tmp_p
         assert first._sessions == {}
         installer.unlink()
         with pytest.raises(JavaScriptExecutionError, match="ZYRA_BIN"):
-            await first.ensure_available()
+            await resolve_bundle(first.installer, install=False)
         assert not first.can_start
         installer.touch(mode=0o700)
         installer.write_bytes(b"test installer")
@@ -42,7 +43,7 @@ async def test_provider_checks_runtime_without_creating_session(
     """可用性检查不得提前创建 Session 或启动持久 Kernel。"""
     provider = JavaScriptSidecarProvider(tmp_path)
     try:
-        await provider.ensure_available()
+        await resolve_bundle(provider.installer, install=False)
         assert provider._sessions == {}
     finally:
         await provider.close()

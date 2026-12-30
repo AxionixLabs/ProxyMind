@@ -82,9 +82,29 @@ def test_default_build_produces_complete_manual_release(tmp_path, ops, machine):
     export.assert_called_once_with(tmp_path / "artifacts/r2", publisher.return_value, runtime.artifacts)
 
 
+@pytest.mark.parametrize(("revision", "status"), [
+    (release.SKY_REVISION, ""), ("0" * 40, ""), (release.SKY_REVISION, " M package-lock.json"),
+])
+def test_sky_build_only_runs_on_a_clean_pinned_checkout(tmp_path, revision, status):
+    with patch.object(release, "run", side_effect=["", "", "", revision, status, "", "", ""]) as run:
+        if revision == release.SKY_REVISION and not status:
+            assert release.prepare_script(tmp_path, None) == tmp_path / "Sky/dist/cua_node"
+            assert [item.args[1] for item in run.call_args_list[-3:]] == ["npm", "npm", "node"]
+        else:
+            with pytest.raises(AppError, match="clean Sky checkout"):
+                release.prepare_script(tmp_path, None)
+            assert all(item.args[1] == "git" for item in run.call_args_list)
+    assert all(item.args[0] == tmp_path / "Sky" for item in run.call_args_list)
+    assert run.call_args_list[1].args[-2:] == (release.SKY_REPOSITORY, release.SKY_REVISION)
+
+
 def test_worker_entry_must_be_pinned_before_packing(tmp_path):
     receipt = sky_receipt(tmp_path)
-    dist = release.prepare_script(tmp_path, receipt["root"])
+    with patch.object(release, "run") as prepare:
+        dist = release.prepare_script(tmp_path, receipt["root"])
+        with pytest.raises(AppError, match="absolute"):
+            release.prepare_script(tmp_path, "relative")
+        prepare.assert_not_called()
     channel = feed.Channel(BASE, "sky", receipt["target"])
     publisher = feed.Publisher(BASE, Ed25519PrivateKey.generate())
     installer = tmp_path / "zyra"

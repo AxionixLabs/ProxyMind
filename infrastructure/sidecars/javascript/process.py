@@ -68,11 +68,6 @@ class JavaScriptSidecarProcess:
         """返回有界标准错误尾部。"""
         return STDERR_TAIL_SEPARATOR.join(self._stderr_tail)
 
-    @property
-    def temp_path(self) -> Path:
-        """返回当前 Session 独占的临时目录。"""
-        return Path(self._temp_dir.name)
-
     async def start(self) -> None:
         """校验 bundle 和 Node 后按不可变安全信封启动 Kernel。"""
         if self._closed:

@@ -40,11 +40,6 @@ class JavaScriptBundle:
     worker: Path
 
     @classmethod
-    def from_receipt(cls, data: bytes) -> "JavaScriptBundle":
-        """只接收本机 Sky 回执，并核对私有工作进程协议和入口。"""
-        return cls.from_verified(Receipt.parse(data, "sky", native_target()))
-
-    @classmethod
     def from_verified(cls, receipt: Receipt) -> "JavaScriptBundle":
         """在版本切换前核验本机工作进程协议和绑定的文件。"""
         root = Path(receipt.root)

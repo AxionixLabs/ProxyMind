@@ -35,7 +35,8 @@ async def test_worker_uses_only_the_verified_entry_and_private_environment(tmp_p
             )
             env = flags["env"]
             assert env["NODE_REPL_SESSION_ID"] == "sid"
-            assert env["NODE_REPL_TMP_DIR"] == str(process.temp_path)
+            assert env["NODE_REPL_TMP_DIR"] == env["TMPDIR"] == env["TMP"] == env["TEMP"]
+            assert Path(env["TMPDIR"]).is_dir()
             assert set(env) <= {
                 "SystemRoot", "LANG", "LC_ALL", "TZ", "NODE_REPL_NODE_MODULE_DIRS",
                 "HOME", "NODE_REPL_SESSION_ID", "NODE_REPL_TMP_DIR", "TMPDIR", "TMP", "TEMP",

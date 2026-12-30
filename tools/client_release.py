@@ -47,6 +47,8 @@ from tools.runtime_feed import (
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = const.NPM_PACKAGE
 TARGETS = {"win32": "win-x64", "darwin": "macos-arm64"}
+SKY_REPOSITORY = "https://github.com/PlaxtonFlarion/Sky.git"
+SKY_REVISION = "a4fc6f9764fe5a7e67b8fa72d2dab2ceb42827a2"
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,10 @@ def run(
 ) -> str:
     """用参数数组运行构建步骤，限制发布凭据和旧安装器配置的继承。"""
     env = runtime_export.build_environment(os.environ)
+    if args[0] == "git":
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+            env.pop(key, None)
     env.update(extra or {})
     program = shutil.which(args[0], path=env["PATH"])
     if not program:
@@ -118,18 +124,27 @@ def check_server(ops: str, stage: Path, version: str) -> None:
         raise AppError("SDK and native server versions differ")
 
 
-def prepare_script(source: Path, prebuilt: str | None) -> Path:
-    """使用指定产物，或按锁文件构建并运行宿主工作进程定向测试。"""
+def prepare_script(stage: Path, prebuilt: str | None) -> Path:
+    """采用指定的离线发行目录，或在独立工作区构建固定提交并验证宿主工作进程。"""
     if prebuilt:
         dist = Path(prebuilt)
         if not dist.is_absolute():
             raise AppError("SKY_DIST must be absolute")
-    else:
-        run(source, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
-        run(source, "npm", "run", "build")
-        run(source, "node", "--test", "--test-timeout=30000", "tests/host-worker.test.mjs")
-        dist = source / "dist/cua_node"
-    return dist
+        return dist
+    source = stage / "Sky"
+    source.mkdir()
+    run(source, "git", "init", "--quiet")
+    run(source, "git", "fetch", "--depth=1", "--no-tags", SKY_REPOSITORY, SKY_REVISION)
+    run(source, "git", "checkout", "--quiet", "--detach", "FETCH_HEAD")
+    if (
+        run(source, "git", "rev-parse", "HEAD", capture=True) != SKY_REVISION
+        or run(source, "git", "status", "--porcelain", capture=True)
+    ):
+        raise AppError("Expected a clean Sky checkout at " + SKY_REVISION)
+    run(source, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+    run(source, "npm", "run", "build")
+    run(source, "node", "--test", "--test-timeout=30000", "tests/host-worker.test.mjs")
+    return source / "dist/cua_node"
 
 
 def feed_configuration(
@@ -306,14 +321,15 @@ def release(ops: str, machine: str) -> None:
     run(ROOT / "npm", "npm", "run", "check")
     kernel = prepare_kernel(ROOT)
     check_server(ops, kernel.source, kernel.bundle.version)
-    inputs = {
-        "kernel": kernel.source,
-        "sky": prepare_script(ROOT.parent / "Sky", os.environ.get("SKY_DIST")),
-        "rg": runtime_rg.prepare(ops, out / "rg", os.environ.get("RG_ARCHIVE")),
-    }
-    runtime = prepare_installer(
-        ROOT.parent / "Zyra", inputs, out / "catalogs", publisher, runtime_feed.TARGETS[ops],
-    )
+    with tempfile.TemporaryDirectory(prefix="pika-release-") as stage:
+        inputs = {
+            "kernel": kernel.source,
+            "sky": prepare_script(Path(stage), os.environ.get("SKY_DIST")),
+            "rg": runtime_rg.prepare(ops, out / "rg", os.environ.get("RG_ARCHIVE")),
+        }
+        runtime = prepare_installer(
+            ROOT.parent / "Zyra", inputs, out / "catalogs", publisher, runtime_feed.TARGETS[ops],
+        )
     installer = runtime.installer
     checksum = verify_installer(ops, kernel.bundle, installer)
     asyncio.run(post_build(KernelBuild(kernel.source, kernel.bundle, installer, checksum)))

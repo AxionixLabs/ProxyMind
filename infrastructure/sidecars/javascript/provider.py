@@ -13,7 +13,6 @@ from agent.ports.javascript import (
     NestedToolDispatch,
     JavaScriptResetDisposition,
 )
-from infrastructure.sidecars.javascript.bundle import resolve_bundle
 from infrastructure.sidecars.javascript.session import JavaScriptSidecarSession
 from infrastructure.update.zyra import (
     installer_available,
@@ -43,10 +42,6 @@ class JavaScriptSidecarProvider:
     def can_start(self) -> bool:
         """仅核对本地安装器和生命周期状态，首次执行时再验证 Sky。"""
         return not self._closed and installer_available(self.installer)
-
-    async def ensure_available(self) -> None:
-        """不创建 Session 地验证 bundle 和 Node 运行时。"""
-        await resolve_bundle(self.installer, install=False)
 
     async def execute(
         self,
