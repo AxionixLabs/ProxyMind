@@ -73,6 +73,8 @@ class JavaScriptExecutionRequest:
     cwd: str
     access_mode: SandboxMode
     timeout_ms: int
+    # 仅用于轮换脚本中的桌面引用。实际调用仍须经过本轮注册表和逐步审批。
+    computer_turn: str | None = None
 
 
 class JavaScriptResetDisposition(enum.StrEnum):

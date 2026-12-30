@@ -28,8 +28,12 @@ from agent.ports import (
 )
 from agent.ports.desktop import (
     DesktopBounds,
+    DesktopControl,
     DesktopError,
     DesktopImage,
+    DesktopInput,
+    DesktopInputResult,
+    DesktopInvoke,
     DesktopObservation,
     DesktopScope,
     DesktopSessionPort,
@@ -158,6 +162,62 @@ async def test_js_computer_preserves_image_metadata_and_reset_scope(tmp_path: Pa
         assert (await harness.execute("await host.tool('computer', {action:'list_windows'});", "call_after_reset")).result.ok
         assert factory.await_count == 2
     assert native.close.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_window_sdk_uses_native_approval_and_consumes_observation(tmp_path: Path) -> None:
+    session = native_session()
+    button = DesktopControl(0, -1, "保存", "Button", "", True, False, False,
+                            DesktopBounds(0, 0, 1, 1), False, ("invoke",))
+    session.observe.return_value = replace(session.observe.return_value, controls=(button,))
+    session.input.return_value = DesktopInputResult(1, True, "unverifiable")
+    async with computer_harness(tmp_path, AsyncMock(return_value=session)) as harness:
+        observed = await harness.execute("""
+            var windows = await computer.listWindows();
+            var view = await computer.observe(windows.windows[0].window,true);
+            var [button] = await view.find("Button","保存");
+            if (view.subtree().Count !== 1 || button.setValue) throw Error("capabilities");
+            await host.emitImage(view.result);
+        """, "call_sdk_observe")
+        assert observed.result.ok, observed.result.text
+        assert observed.result.fields["attachments"]
+        clicked = await harness.execute("console.log((await button.invoke()).effect)", "call_sdk_invoke")
+        assert clicked.result.ok and clicked.result.fields["data"]["output"] == "unverifiable"
+        replay = await harness.execute("await view.click(0,0)", "call_sdk_replay")
+        assert not replay.result.ok and "Stale" in replay.result.text
+        session.input.assert_awaited_once_with(DesktopInput("window", "observation", DesktopInvoke(0)))
+        requests = [call.args[0].payload.get("arguments")["action"]
+                    for call in harness.interaction.present_approval.await_args_list]
+        assert requests == ["list_windows", "observe", "invoke"]
+
+
+@pytest.mark.anyio
+async def test_window_sdk_turn_rotation_and_disabled_surface(tmp_path: Path) -> None:
+    session = native_session()
+    async with computer_harness(tmp_path / "enabled", AsyncMock(return_value=session)) as harness:
+        first = await harness.execute("var saved = await computer.observe('window',true)", "call_capture")
+        assert first.result.ok, first.result.text
+        await harness.turn.desktop_activity.close()
+        harness.turn = replace(harness.turn, turn_id="turn_changed")
+        stale = await harness.execute("await saved.type('stale')", "call_old_turn")
+        assert not stale.result.ok and "turn ended" in stale.result.text
+        session.input.assert_not_awaited()
+        assert harness.interaction.present_approval.await_count == 1
+    factory = AsyncMock()
+    async with computer_harness(tmp_path / "disabled", factory, enabled=False) as harness:
+        hidden = await harness.execute("console.log(typeof computer)", "call_hidden")
+        assert hidden.result.ok and hidden.result.fields["data"]["output"] == "undefined"
+        factory.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_window_sdk_declined_approval_never_reaches_driver(tmp_path: Path) -> None:
+    factory = AsyncMock()
+    async with computer_harness(tmp_path, factory, decision="decline") as harness:
+        declined = await harness.execute("await computer.listWindows()", "call_sdk_denied")
+        assert not declined.result.ok
+        assert harness.interaction.present_approval.await_count == 1
+        factory.assert_not_awaited()
 
 
 @pytest.mark.anyio

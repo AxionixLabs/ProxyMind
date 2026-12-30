@@ -57,6 +57,7 @@ def encode_exec(
     request_id: str,
     code: str,
     timeout_ms: int,
+    computer_turn: str | None = None,
 ) -> bytes:
     """构造不可变 Kernel 已定义的 Cell 执行消息。"""
     return _encode({
@@ -64,6 +65,7 @@ def encode_exec(
         "id": request_id,
         "code": code,
         "timeout_ms": timeout_ms,
+        **({"computer_turn": computer_turn} if computer_turn else {}),
     })
 
 

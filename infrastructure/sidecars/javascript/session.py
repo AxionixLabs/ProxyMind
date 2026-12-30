@@ -36,6 +36,7 @@ SUPPORTED_IMAGE_TYPES = {
     "image/png",
     "image/webp",
 }
+STARTUP_TIMEOUT_MS = 5_000
 
 
 @dataclass(slots=True)
@@ -88,6 +89,7 @@ class JavaScriptSidecarSession:
         *,
         timeout_ms: int,
         call_tool: NestedToolDispatch,
+        computer_turn: str | None = None,
     ) -> JavaScriptExecution:
         """在当前 Session 中串行执行一个 Cell。"""
         if self._closed:
@@ -109,7 +111,7 @@ class JavaScriptSidecarSession:
                 )
             try:
                 await self._ensure_kernel()
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, JavaScriptExecutionError):
                 await asyncio.shield(self._reset_kernel())
                 raise
 
@@ -126,6 +128,7 @@ class JavaScriptSidecarSession:
                         request_id=request_id,
                         code=code,
                         timeout_ms=timeout_ms,
+                        computer_turn=computer_turn,
                     ))
                     message = await self._wait_for_execution(request, timeout_ms / 1000)
                 except asyncio.TimeoutError as error:
@@ -213,6 +216,20 @@ class JavaScriptSidecarSession:
         if previous_reader is not None:
             await asyncio.gather(previous_reader, return_exceptions=True)
         await self._process.start()
+        # 子进程创建完成时 Node 可能仍在加载。空帧不携带脚本、桌面轮次或工具授权。
+        probe = _request_id()
+        try:
+            async with asyncio.timeout(STARTUP_TIMEOUT_MS / 1000):
+                await self._process.write(encode_exec(request_id=probe, code="", timeout_ms=STARTUP_TIMEOUT_MS))
+                ready = await self._process.read()
+        except TimeoutError as error:
+            raise JavaScriptExecutionError(
+                JavaScriptFailureKind.UNAVAILABLE, "JavaScript sidecar startup timed out",
+            ) from error
+        if not isinstance(ready, ExecResultMessage) or ready.request_id != probe or not ready.ok:
+            raise JavaScriptExecutionError(
+                JavaScriptFailureKind.PROTOCOL_ERROR, "JavaScript sidecar startup failed",
+            )
         self._reader_task = asyncio.create_task(
             self._read_messages(),
             name="javascript sidecar stdout",

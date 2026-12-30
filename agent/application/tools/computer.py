@@ -108,14 +108,14 @@ def _command(arguments: dict[str, ThawedJsonValue]) -> DesktopCommand | None:
     action = arguments.get("action")
     if not isinstance(action, str) or action not in _FIELDS or set(arguments) != {"action", *_FIELDS[action]}:
         raise ValueError("Unsupported computer action or fields")
-    if action in ("list_windows", "reset") and set(arguments) == {"action"}:
+    if action in ("list_windows", "reset"):
         return ListDesktopWindows() if action == "list_windows" else None
-    if action == "observe" and set(arguments) == {"action", "window", "screenshot"}:
+    if action == "observe":
         screenshot = arguments["screenshot"]
         if not isinstance(screenshot, bool):
             raise ValueError("screenshot must be a boolean")
         return ObserveDesktopWindow(_reference(arguments, "window"), screenshot)
-    if action == "validate_observation" and set(arguments) == {"action", "window", "observation"}:
+    if action == "validate_observation":
         return ValidateDesktopObservation(_reference(arguments, "window"), _reference(arguments, "observation"))
     if action == "activate":
         return ActivateDesktopWindow(_reference(arguments, "window"))
@@ -330,11 +330,12 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
             "input_busy 表示动作开始前检测到按键占用，未执行输入；松开后重新观察，无需 reset。"
             "仅用户按 Esc 触发人工接管。input_interrupted 表示输入中断或投递结果不确定。"
             "收到 user_interrupted、input_interrupted 或 input_stopped 后立即停止本轮桌面调用，禁止自行 reset 或重试。"
-            "JS 示例：var shot = await host.tool('computer', {action:'observe',window:windowRef,screenshot:true});"
-            "console.log(shot.data); await host.emitImage(shot); 所有动作的结构化结果均读取 result.data，"
-            "host.tool 成功返回的对象没有顶层 ok；失败会抛异常，不要用 result.ok 判断成败。"
-            "不要读取 result.output.tree，不要丢弃工具结果外层对象。坐标动作使用 shot.data.observation；"
-            "不要再取 screenshot=false 的观察替换它。move 不接受 element。"
+            "JS 中用 await computer.listWindows() 列窗，选定窗口后 var shot = await computer.observe(windowRef,true); "
+            "await host.emitImage(shot.result); 用 shot.Nodes 或 shot.subtree(0,0,6) 读取结构。"
+            "await shot.find('Button','确定') 精确查找，唯一匹配且提供 invoke 时才调用它；文本框按可用方法调用 setValue(text)。"
+            "用 await shot.click(x,y) 按截图像素点击。每张观察只允许一次输入，切换轮次或再次观察后须使用新对象。"
+            "用 await computer.waitFor(windowRef,s=>s.Nodes.some(n=>n.Name==='完成'),3) 只读复核。"
+            "接口不可用时可通过 host.tool('computer',args) 显式请求，读取 result.data。失败抛异常，禁止换通道重试。"
             "JS 顶层使用可重复声明的 var，辅助函数先定义后调用；不预写包含未知界面的连续操作。"
         ),
         meta={"hidden": False, "domain": "client", "class": "action"},

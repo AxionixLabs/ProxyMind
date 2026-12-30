@@ -97,6 +97,7 @@ CUA_REPL_JS_DESCRIPTION = (
 def javascript_tools(
     executor: JavaScriptExecutionPort,
     *,
+    computer_enabled: bool = False,
     approval_coordinator: ApprovalCoordinatorPort | None = None,
     execution_policy: ExecutionPolicy | None = None,
 ) -> list[ClientTool]:
@@ -149,6 +150,7 @@ def javascript_tools(
                     cwd=turn.cwd,
                     access_mode=turn.permissions.sandbox_mode,
                     timeout_ms=int(args["timeout_ms"]),
+                    computer_turn=turn.turn_id if computer_enabled and runtime.nested_tool_dispatch else None,
                 ),
                 call_tool=call_nested_tool,
             )

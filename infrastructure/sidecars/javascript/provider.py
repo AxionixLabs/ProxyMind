@@ -87,6 +87,7 @@ class JavaScriptSidecarProvider:
         return await session.execute(
             request.code,
             timeout_ms=request.timeout_ms,
+            computer_turn=request.computer_turn,
             call_tool=call_tool,
         )
 

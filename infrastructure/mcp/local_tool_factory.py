@@ -34,6 +34,7 @@ def build_client_tool_registry(
     if settings.js_repl and javascript.can_start:
         tools.extend(javascript_tools(
             javascript,
+            computer_enabled=settings.computer,
             approval_coordinator=approval_coordinator,
             execution_policy=execution_policy,
         ))

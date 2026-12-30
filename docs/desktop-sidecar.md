@@ -146,21 +146,26 @@ js_repl = true
 先枚举并读取结果，再选择真实窗口引用：
 
 ```javascript
-var desktopWindows = await host.tool("computer", {action: "list_windows"});
-console.log(desktopWindows.data);
+var desktopWindows = await computer.listWindows();
+console.log(desktopWindows.windows);
 ```
 
 确认目标后用刚取得的引用观察。下例中的 `实际窗口引用` 必须替换为枚举结果：
 
 ```javascript
-var desktopObservation = await host.tool("computer", {
-  action: "observe", window: "实际窗口引用", screenshot: true
-});
-console.log(desktopObservation.data);
-await host.emitImage(desktopObservation);
+var view = await computer.observe("实际窗口引用", true);
+console.log(view.Nodes);
+await host.emitImage(view.result);
 ```
 
-所有本地工具的结构化元数据始终从 `result.data` 读取，与是否有图片无关。
+仅启用桌面能力和嵌套工具时提供 `computer`。每步都经宿主审批，切换轮次后旧方法失效。
+`view.subtree(root, offset, limit)` 和 `await view.find(role, name, {focused: true})` 只读本次观察。
+`await view.clickControl("Button", "保存")` 要求按钮唯一且声明支持 `invoke`，macOS 使用观察返回的角色名。
+`await computer.waitFor(windowRef, s => s.Nodes.some(n => n.Name === "完成"), 3)` 只接受同步布尔条件，
+最多观察 8 次，返回匹配的观察。每次输入都会消耗观察，拒绝或结果未知时也不重放。
+调用底层 `host.tool("computer", args)` 会使已有 SDK 观察失效。旧版运行时没有 `computer` 时可使用下表中的底层协议。
+
+底层工具的结构化元数据从 `result.data` 读取。SDK 的观察保留完整的 `view.result`，其他操作直接返回数据。
 `host.tool` 成功返回的对象没有顶层 `ok`，工具失败会抛异常；不要用 `result.ok` 判断成败。
 坐标以截图左上角为原点，必须满足 `0 <= x < image.width`、`0 <= y < image.height`；
 `bounds.x/y` 是窗口在屏幕上的位置，不应叠加到传入的截图坐标。
@@ -175,7 +180,7 @@ JS 交互脚本优先用 `var` 保存结果，避免重复声明 `const/let`；�
 先核对目标和操作意图。下面的示例仅列出本次可直接操作的控件。
 
 ```javascript
-var controls = desktopObservation.data.tree.nodes.filter(node => node.actions.length > 0);
+var controls = view.result.data.tree.nodes.filter(node => node.actions.length > 0);
 console.log(controls.map(({index, role, name, actions, focused}) => ({index, role, name, actions, focused})));
 ```
 
