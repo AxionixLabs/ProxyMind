@@ -18,22 +18,22 @@
 Windows x64
 
 ```powershell
-npm publish ./popkit-pika-win32-<版本>.tgz --access public
+npm publish ./popkita-pika-win32-<版本>.tgz --access public
 ```
 
 macOS ARM64
 
 ```shell
-npm publish ./popkit-pika-darwin-<版本>.tgz --access public
+npm publish ./popkita-pika-darwin-<版本>.tgz --access public
 ```
 
 确认两个平台的同版本都可下载后，从任一端发布一次主包。
 
 ```shell
-npm view @popkit/pika-win32@<版本> version
-npm view @popkit/pika-darwin@<版本> version
-npm publish ./popkit-pika-<版本>.tgz --access public
-npm view @popkit/pika@<版本> version
+npm view @popkita/pika-win32@<版本> version
+npm view @popkita/pika-darwin@<版本> version
+npm publish ./popkita-pika-<版本>.tgz --access public
+npm view @popkita/pika@<版本> version
 ```
 
 主包通过精确版本的可选依赖选择本机平台包。两个平台都在 `applications/ClientRuntime/` 中提供 CLI 和安装器，无需单独发布 Zyra。

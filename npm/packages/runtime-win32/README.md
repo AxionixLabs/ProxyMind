@@ -1,3 +1,3 @@
 # Windows CLI Runtime
 
-Windows runtime package for `@popkit/pika`.
+Windows runtime package for `@popkita/pika`.

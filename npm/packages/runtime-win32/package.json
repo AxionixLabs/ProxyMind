@@ -1,5 +1,5 @@
 {
-  "name": "@popkit/pika-win32",
+  "name": "@popkita/pika-win32",
   "version": "0.1.0",
   "description": "Windows runtime for the desktop client.",
   "os": [

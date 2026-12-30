@@ -1,5 +1,5 @@
 {
-  "name": "@popkit/workspace",
+  "name": "@popkita/workspace",
   "private": true,
   "description": "CLI distribution workspace.",
   "type": "module",

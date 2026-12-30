@@ -1,5 +1,5 @@
 {
-  "name": "@popkit/pika",
+  "name": "@popkita/pika",
   "version": "0.1.0",
   "description": "Command-line launcher for the desktop client.",
   "type": "module",
@@ -13,8 +13,8 @@
     "LICENSE"
   ],
   "optionalDependencies": {
-    "@popkit/pika-win32": "0.1.0",
-    "@popkit/pika-darwin": "0.1.0"
+    "@popkita/pika-win32": "0.1.0",
+    "@popkita/pika-darwin": "0.1.0"
   },
   "engines": {
     "node": ">=18"

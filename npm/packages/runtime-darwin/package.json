@@ -1,5 +1,5 @@
 {
-  "name": "@popkit/pika-darwin",
+  "name": "@popkita/pika-darwin",
   "version": "0.1.0",
   "description": "macOS runtime for the desktop client.",
   "os": [

@@ -4,7 +4,7 @@
 
 COMMAND = "pika"
 MACOS_BUNDLE_ID = "Pika"
-NPM_SCOPE = "@popkit"
+NPM_SCOPE = "@popkita"
 LAUNCHER_PACKAGE = f"{NPM_SCOPE}/{COMMAND}"
 RESUME = f"{COMMAND} resume"
 SERVICE_COMPONENT = "helix"

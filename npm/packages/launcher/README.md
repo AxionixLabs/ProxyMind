@@ -3,7 +3,7 @@
 Install with:
 
 ```bash
-npm install -g @popkit/pika
+npm install -g @popkita/pika
 ```
 
 The package installs a `pika` command and loads the platform runtime from the

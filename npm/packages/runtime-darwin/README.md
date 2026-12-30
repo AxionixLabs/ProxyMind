@@ -1,3 +1,3 @@
 # macOS CLI Runtime
 
-macOS runtime package for `@popkit/pika`.
+macOS runtime package for `@popkita/pika`.
