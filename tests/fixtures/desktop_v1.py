@@ -80,13 +80,13 @@ async def exercise(driver: Path, root: Path, work: Path, fixture: asyncio.subpro
         """只将当前测试窗口提交给脚本，拒绝其他目标和未计划动作。"""
         assert name == "computer" and fixture.returncode is None
         action = args["action"]
-        assert isinstance(action, str) and action in {"list_windows", "observe", "invoke", "click", "set_value"}
+        assert isinstance(action, str) and action in {"list_windows", "activate", "observe", "invoke", "click", "set_value"}
         assert action == "list_windows" or args.get("window") in allowed
         calls.append(action)
         result = await tool.handler(args, ToolHandlerContext(Mock(spec=McpSessionPort), turn, {}, call_id=call_id))
         data = thaw_object(result.data, field_name="desktop")
         if not result.ok:
-            raise RuntimeError(str(data.get("error")))
+            raise RuntimeError(f"{action}: {data.get('error')}")
         if action == "list_windows":
             windows = data["windows"]
             assert isinstance(windows, list)
@@ -121,6 +121,11 @@ async def exercise(driver: Path, root: Path, work: Path, fixture: asyncio.subpro
                 await asyncio.sleep(.15)
             assert allowed
             await run("computer.window(rows[0].ref)")
+            if not mac:
+                # 等待脚本进程启动完毕，再让专用窗口申请前台。前台丢失即停止。
+                assert await exchange(fixture, "activate") == b"ok"
+                await run("await computer.current().activate()")
+                assert json.loads(await exchange(fixture, "state"))["foreground"]
             initial = await cursor()
             await run("""
                 var target=await computer.current(), view=await target.observe({screenshot:true});
@@ -139,7 +144,10 @@ async def exercise(driver: Path, root: Path, work: Path, fixture: asyncio.subpro
             else:
                 raise AssertionError("Button invocation did not reach the fixture")
             assert await cursor() == initial
+            if not mac:
+                assert json.loads(await exchange(fixture, "state"))["foreground"]
             await run("""
+                await target.waitFor({stable:true},3);
                 var frame=await target.observe({screenshot:true});
                 var rect=(await frame.getByRole("button",{name:"Increment counter"})).bounds;
                 await frame.click(Math.floor(rect.x+rect.width/2),Math.floor(rect.y+rect.height/2));
@@ -162,7 +170,8 @@ async def exercise(driver: Path, root: Path, work: Path, fixture: asyncio.subpro
                 try { await target.observe() } catch(e) { console.log(e.message.includes("approval_denied")) }
             """) == "true"
             assert coordinator.request_outcome.await_count == len(calls)
-            assert [v for v in calls if v not in ("observe","list_windows")] == ["invoke","click","set_value"]
+            expected = ([] if mac else ["activate"]) + ["invoke", "click", "set_value"]
+            assert [v for v in calls if v not in ("observe", "list_windows")] == expected
             await exchange(fixture, "escape" if mac else "interrupt")
             await asyncio.sleep(.3)
             assert await session.end_activity() is True
