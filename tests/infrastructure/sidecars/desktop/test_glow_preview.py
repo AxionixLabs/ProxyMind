@@ -10,6 +10,7 @@ from PIL import (
     ImageDraw,
 )
 
+from agent.ports.desktop import DesktopError
 from infrastructure.sidecars.desktop.protocol import _image
 from infrastructure.sidecars.desktop.session import create_desktop_session
 
@@ -133,17 +134,9 @@ async def test_glow_preview_shows_without_activation_and_closes(native_executabl
         assert started["foregroundUnchanged"] is True
         assert started["clickThrough"] is True
         observer = await create_desktop_session(native_executable)
-        first = await observer.list_windows()
-        glows = [window for window in first.windows if window.pid == process.pid and window.title == "Desktop visual preview"]
-        pointers = [window for window in first.windows if window.pid == process.pid and window.title == "Desktop pointer preview"]
-        assert len(glows) == len(pointers) == started["monitors"]
-        for pointer in pointers:
-            assert abs(pointer.bounds.width / pointer.display_scale - 96) <= 1
-            assert abs(pointer.bounds.height / pointer.display_scale - 96) <= 1
-        await asyncio.sleep(0.3)
-        second = await observer.list_windows()
-        by_reference = {window.reference: window for window in second.windows}
-        assert all(by_reference[window.reference].bounds == window.bounds for window in glows)
+        with pytest.raises(DesktopError) as busy:
+            await observer.list_windows()
+        assert busy.value.code == "desktop_busy"
         # 环境光逐帧变化，正式 observe 会按设计拒绝在观察过程中发生变化的窗口。
         fixture = repository_root / "tests/fixtures/cua_encoding/bin/Release/net10.0-windows10.0.19041.0/Encoding.exe"
         sampled = await asyncio.to_thread(
@@ -151,10 +144,15 @@ async def test_glow_preview_shows_without_activation_and_closes(native_executabl
             capture_output=True, check=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         frames = json.loads(sampled.stdout)
-        later = {window.reference: window for window in (await observer.list_windows()).windows}
-        for window in pointers:
-            moved = any(state[window.reference].bounds != window.bounds for state in (by_reference, later))
-            assert moved is frames["motion"]
+        before, after = frames["before"], frames["after"]
+        assert len(before["visual"]) == len(before["pointer"]) == started["monitors"]
+        assert before["visual"] == after["visual"]
+        assert before["pointer"].keys() == after["pointer"].keys()
+        for handle, pointer in before["pointer"].items():
+            following = after["pointer"][handle]
+            for axis in ("width", "height"):
+                assert abs(pointer[axis] - 96) <= 1 and following[axis] == pointer[axis]
+            assert (following != pointer) is frames["motion"]
         initial, later = _image(frames["first"]), _image(frames["second"])
         with Image.open(io.BytesIO(initial.content)) as image, Image.open(io.BytesIO(later.content)) as following:
             scale = image.width / frames["logicalWidth"]
@@ -167,6 +165,7 @@ async def test_glow_preview_shows_without_activation_and_closes(native_executabl
         assert stopped["event"] == "glow_stopped"
         assert stopped["reason"] == "timeout"
         assert stopped["visibleWindows"] == 0
+        await observer.list_windows()
         timing = stopped["frameTiming"]
         assert timing["samples"] > 0
         assert 0 < timing["meanMs"] <= timing["maximumMs"]

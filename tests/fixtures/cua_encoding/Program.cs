@@ -42,14 +42,43 @@ internal static class Program
         if (dpi == 0 || !GetClientRect(window, out Rect bounds))
             throw new InvalidOperationException("Cannot read preview size.");
         double logicalWidth = (bounds.Right - bounds.Left) * 96.0 / dpi;
+        var before = PreviewWindows(owner);
         JsonObject first = await SampleFrame(device, item);
         await Task.Delay(850);
         JsonObject second = await SampleFrame(device, item);
         Console.WriteLine(new JsonObject
         {
+            ["before"] = before, ["after"] = PreviewWindows(owner),
             ["motion"] = motion, ["logicalWidth"] = logicalWidth, ["first"] = first, ["second"] = second,
         }.ToJsonString());
     }
+
+    // 预览本身独占视觉反馈。直接读取本次预览的窗口，不发起第二个控制会话。
+    private static JsonObject PreviewWindows(uint owner)
+    {
+        var result = new JsonObject();
+        foreach (string kind in new[] { "visual", "pointer" })
+        {
+            var windows = new JsonObject();
+            nint hwnd = nint.Zero;
+            while ((hwnd = FindWindowEx(nint.Zero, hwnd, null, $"Desktop {kind} preview")) != nint.Zero)
+            {
+                GetWindowThreadProcessId(hwnd, out uint pid);
+                if (pid != owner) continue;
+                uint dpi = GetDpiForWindow(hwnd);
+                if (!IsWindowVisible(hwnd) || dpi == 0 || !GetWindowRect(hwnd, out var r))
+                    throw new InvalidOperationException("Preview window unavailable.");
+                windows[hwnd.ToString()] = new JsonObject {
+                    ["x"] = r.Left, ["y"] = r.Top,
+                    ["width"] = (r.Right-r.Left)*96.0/dpi, ["height"] = (r.Bottom-r.Top)*96.0/dpi
+                };
+            }
+            result[kind] = windows;
+        }
+        return result;
+    }
+
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { internal int Left, Top, Right, Bottom; }
@@ -80,7 +109,8 @@ internal static class Program
         };
         session.StartCapture();
         using var frame = await ready.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
+        // 分层窗口的 BGRA 已预乘透明度，编码为 PNG 时须还原直通颜色，避免验收再次预乘。
+        using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Premultiplied);
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
         encoder.SetSoftwareBitmap(bitmap);

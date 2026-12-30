@@ -218,17 +218,36 @@ async def test_real_click_unicode_keys_and_stale_observation(native_executable: 
         await session.input(DesktopInput(window.reference, observation.reference, DesktopKey(("CTRL", "A"))))
         observation = await session.observe(window.reference, screenshot=False)
         text = "x" * 63 + "🐱" + "CUA 中文 🐱" * 10
+        hide_while_typing = ctypes.c_int()
+        assert ctypes.windll.user32.SystemParametersInfoW(0x1020, 0, ctypes.byref(hide_while_typing), 0)  # SPI_GETMOUSEVANISH
         cursor_before_text = _cursor_shown_by_thread()
+        await _system_cursor_pixels(controlled_window)
         active = asyncio.create_task(session.input(
             DesktopInput(window.reference, observation.reference, DesktopText(text))))
         while not active.done():
-            assert _cursor_shown_by_thread() == cursor_before_text
-            await asyncio.sleep(0.01)
-        await active
-        await asyncio.sleep(0.1)
+            if not hide_while_typing.value:
+                assert _cursor_shown_by_thread() == cursor_before_text
+            await _system_cursor_pixels(controlled_window)
+            await asyncio.sleep(0.02)
+        result = await active
+        # SendInput 只确认入队。每个 UTF-16 单元提交一对事件，只轮询回读，不重发文本。
+        assert result.events_submitted == len(text.encode("utf-16-le"))
+        async with asyncio.timeout(2):
+            while True:
+                state = json.loads(await controlled_window.exchange("state"))
+                if state["text"] == text:
+                    break
+                await asyncio.sleep(0.025)
+        await asyncio.sleep(0.05)
         state = json.loads(await controlled_window.exchange("state"))
         assert state["text"] == text and not state["held"]
-        assert _cursor_shown_by_thread() == cursor_before_text
+        # Windows 可在键入时自动隐藏指针。移动后必须恢复，且两种系统光标都能正常绘制。
+        await controlled_window.command("pointer")
+        for _ in range(50):
+            if _cursor_shown_by_thread():
+                break
+            await asyncio.sleep(0.01)
+        assert _cursor_shown_by_thread()
         await _system_cursor_pixels(controlled_window)
     finally:
         await session.close()
@@ -241,12 +260,17 @@ async def test_cross_process_exclusion_and_crash_release(native_executable: Path
     session = await create_desktop_session(native_executable)
     other = await create_desktop_session(native_executable)
     try:
-        window = await find_fixture(session, controlled_window)
         other_window = await find_fixture(other, controlled_window)
+        other_observation = await other.observe(other_window.reference, screenshot=True)
+        button = next(control for control in other_observation.controls if control.automation_id == "increment")
+        assert not await other.end_activity()
+        window = await find_fixture(session, controlled_window)
+        with pytest.raises(DesktopError) as busy:
+            await other.list_windows()
+        assert busy.value.code == "desktop_busy"
         await controlled_window.command("activate")
         await session.activate(window.reference)
         observation = await session.observe(window.reference, screenshot=True)
-        other_observation = await other.observe(other_window.reference, screenshot=True)
         drag = DesktopDrag(DesktopPoint(280, 300), DesktopPoint(400, 300), 1200)
         active = asyncio.create_task(session.input(DesktopInput(window.reference, observation.reference, drag)))
         for _ in range(100):
@@ -260,10 +284,11 @@ async def test_cross_process_exclusion_and_crash_release(native_executable: Path
             await other.input(DesktopInput(other_window.reference, other_observation.reference,
                                            DesktopMove(DesktopPoint(300, 300), 0)))
         assert failure.value.code == "desktop_busy"
-        fresh = await other.observe(other_window.reference, screenshot=False)
-        button = next(control for control in fresh.controls if control.automation_id == "increment")
+        with pytest.raises(DesktopError) as read:
+            await other.observe(other_window.reference, screenshot=False)
+        assert read.value.code == "desktop_busy"
         with pytest.raises(DesktopError) as blocked:
-            await other.input(DesktopInput(other_window.reference, fresh.reference, DesktopInvoke(button.index)))
+            await other.input(DesktopInput(other_window.reference, other_observation.reference, DesktopInvoke(button.index)))
         assert blocked.value.code == "desktop_busy"
         assert json.loads(await controlled_window.exchange("state"))["count"] == 0
         session._process.kill()
@@ -285,6 +310,10 @@ async def test_cross_process_exclusion_and_crash_release(native_executable: Path
         # 一个活动异常退出不能改变其他活动或用户的指针方案。
         await asyncio.sleep(0.2)
         await _system_cursor_pixels(controlled_window)
+        await find_fixture(other, controlled_window)
+        with pytest.raises(DesktopError) as stale:
+            await other.validate_observation(other_window.reference, other_observation.reference)
+        assert stale.value.code == "stale_observation"
     finally:
         await asyncio.gather(session.close(), other.close())
     assert session._process.returncode != 0
@@ -532,7 +561,7 @@ async def test_real_coordinate_click_drag_scroll_and_cancel(native_executable: P
 
 
 @pytest.mark.anyio
-async def test_pointer_persists_and_tracks_input_between_calls(
+async def test_pointer_persists_at_action_target_between_calls(
     native_executable: Path, controlled_window: ControlledWindow,
 ) -> None:
     session = await create_desktop_session(native_executable)
@@ -552,6 +581,9 @@ async def test_pointer_persists_and_tracks_input_between_calls(
             observation = await session.observe(window.reference, screenshot=True)
             cursor = json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))["cursor"]
             x = 280 if abs(cursor["x"] - window.bounds.x - 400) < 60 else 400
+            assert observation.image is not None
+            target_x = observation.bounds.x + x * observation.bounds.width / observation.image.width
+            target_y = observation.bounds.y + 300 * observation.bounds.height / observation.image.height
             active = asyncio.create_task(session.input(DesktopInput(window.reference, observation.reference,
                 DesktopMove(DesktopPoint(x, 300), 1200))))
             positions = []
@@ -567,11 +599,11 @@ async def test_pointer_persists_and_tracks_input_between_calls(
                     assert pointer["affinity"] == 0x11 and pointer["transparent"]
                     widths.append(pointer["width"] / window.display_scale)
                     positions.append((pointer["x"], pointer["y"]))
-                    # 玻璃燕子的嘴尖固定在透明框中心，允许一个渲染帧内的位置差。
+                    # 非拖拽时燕子先飞到动作目标，系统指针沿自己的轨迹移动。
                     assert abs(pointer["width"] - pointer["height"]) <= 1
                     hotspot = pointer["width"] / 2
-                    distances.append(max(abs(pointer["x"] + hotspot - state["cursor"]["x"]),
-                                         abs(pointer["y"] + hotspot - state["cursor"]["y"])))
+                    distances.append(max(abs(pointer["x"] + hotspot - target_x),
+                                         abs(pointer["y"] + hotspot - target_y)))
                     await asyncio.sleep(0.04)
                 await active
             finally:
@@ -579,7 +611,7 @@ async def test_pointer_persists_and_tracks_input_between_calls(
                     active.cancel()
                     await asyncio.gather(active, return_exceptions=True)
             assert len(set(positions)) >= 3
-            assert sorted(distances)[len(distances) // 2] < 12
+            assert sorted(distances)[len(distances) // 2] <= 2
             assert widths and all(abs(width - 96) <= 1 for width in widths)
             pointer_sizes.append(sorted(widths)[len(widths) // 2])
             idle = json.loads(await controlled_window.exchange(f"overlays {session._process.pid}"))
