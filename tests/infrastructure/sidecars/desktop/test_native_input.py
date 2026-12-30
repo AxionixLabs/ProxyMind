@@ -7,12 +7,14 @@ import pytest
 
 from agent.ports.desktop import (
     DesktopClick,
+    DesktopControl,
     DesktopDrag,
     DesktopError,
     DesktopInput,
     DesktopInvoke,
     DesktopKey,
     DesktopMove,
+    DesktopObservation,
     DesktopPoint,
     DesktopScroll,
     DesktopSetValue,
@@ -50,6 +52,22 @@ async def _system_cursor_pixels(fixture: ControlledWindow) -> None:
     assert json.loads(await fixture.exchange("cursors")) == {"arrow": True, "text": True}
 
 
+async def _control_feedback(fixture: ControlledWindow, pid: int, shot: DesktopObservation, control: DesktopControl) -> int:
+    """独立绘制线程在下一帧将反馈移至 UIA 控件中心，系统鼠标保持原位。"""
+    assert control.bounds is not None
+    x = shot.bounds.x + control.bounds.x + control.bounds.width / 2
+    y = shot.bounds.y + control.bounds.y + control.bounds.height / 2
+    for _ in range(40):
+        sample = json.loads(await fixture.exchange(f"overlays {pid}"))
+        assert len(sample["overlays"]) == sample["displays"] + 1
+        pointer = min(sample["overlays"], key=lambda item: item["width"])
+        if abs(pointer["x"] + pointer["width"] / 2 - x) < 2 and abs(pointer["y"] + pointer["height"] / 2 - y) < 2:
+            assert pointer["transparent"] and pointer["affinity"] == 0x11
+            return pointer["handle"]
+        await asyncio.sleep(0.025)
+    pytest.fail("The feedback window did not reach the verified control center")
+
+
 @pytest.mark.anyio
 async def test_background_control_actions_preserve_foreground_and_pointer(
     native_executable: Path, controlled_window: ControlledWindow,
@@ -75,6 +93,7 @@ async def test_background_control_actions_preserve_foreground_and_pointer(
         command = DesktopInput(target, shot.reference, DesktopInvoke(button.index))
         clicked = await session.input(command)
         assert clicked.events_submitted == 1 and clicked.requires_observation and clicked.effect == "unverifiable"
+        feedback = await _control_feedback(controlled_window, session._process.pid, shot, button)
         after = json.loads(await controlled_window.exchange("state"))
         assert after["witnessFocused"] and not after["foreground"] and not after["held"], after
         assert after["cursor"] == before["cursor"]
@@ -89,6 +108,7 @@ async def test_background_control_actions_preserve_foreground_and_pointer(
             assert edit.actions == ("set_value",) and not edit.focused
             result = await session.input(DesktopInput(target, shot.reference, DesktopSetValue(edit.index, text)))
             assert result.events_submitted == 1 and result.requires_observation and result.effect == effect
+            assert await _control_feedback(controlled_window, session._process.pid, shot, edit) == feedback
             state = json.loads(await controlled_window.exchange("state"))
             assert state["text"] == text.upper() and state["count"] == 1
             assert state["witnessFocused"] and not state["foreground"] and not state["held"], state

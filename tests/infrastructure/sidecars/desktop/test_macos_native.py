@@ -408,11 +408,11 @@ class MacWindow:
         """从 Window Server 读取指定进程的真实窗口和系统指针位置。"""
         return OverlaySample.model_validate_json(await self.exchange(f"overlays {pid}"))
 
-    async def wait_for_panels(self, pid: int, *, active: bool) -> OverlaySample:
+    async def wait_for_panels(self, pid: int, *, active: bool, target: tuple[float, float] | None = None) -> OverlaySample:
         """等待 Window Server 发布各屏完整几何或完成撤场。窗口数先于最终位置到达。"""
         for _ in range(100):
             sample = await self.overlays(pid)
-            if active and matching_panel_ids(sample) is not None:
+            if active and matching_panel_ids(sample, target) is not None:
                 return sample
             if not active and sample.displays and not any(item.visible for item in sample.windows):
                 return sample
@@ -427,24 +427,25 @@ def cursor_candidates(sample: OverlaySample) -> list[FixtureOverlay]:
 
 
 def cursor_panel(sample: OverlaySample) -> FixtureOverlay:
-    """整个活动只有一个跟随真实指针的反馈窗口。"""
+    """物理输入和虚拟控件操作共用一个反馈窗口。"""
     cursors = cursor_candidates(sample)
     assert len(cursors) == 1, sample
     return cursors[0]
 
 
-def pointer_distance(sample: OverlaySample, pointer: FixtureOverlay) -> float:
-    """燕子翻转和收翼时，嘴尖始终位于透明窗口中心。"""
-    return max(abs(pointer.x + 48 - sample.cursorX), abs(pointer.y + 48 - sample.cursorY))
+def pointer_distance(sample: OverlaySample, pointer: FixtureOverlay, target: tuple[float, float] | None = None) -> float:
+    """真实指针或后台控件的已核验中心应位于透明窗口的热点。"""
+    x, y = target if target is not None else (sample.cursorX, sample.cursorY)
+    return max(abs(pointer.x + 48 - x), abs(pointer.y + 48 - y))
 
 
-def matching_panel_ids(sample: OverlaySample) -> set[int] | None:
+def matching_panel_ids(sample: OverlaySample, target: tuple[float, float] | None = None) -> set[int] | None:
     """每块屏幕各有一个泛光面板，全桌面共享一个跟随指针。"""
     visible = [item for item in sample.windows if item.visible]
     if not sample.displays or len(visible) != len(sample.displays) + 1 or any(item.alpha <= 0.5 for item in visible):
         return None
     cursors = cursor_candidates(sample)
-    if len(cursors) != 1 or pointer_distance(sample, cursors[0]) >= 2:
+    if len(cursors) != 1 or pointer_distance(sample, cursors[0], target) >= 2:
         return None
     found = {cursors[0].id}
     for screen in sample.displays:
@@ -457,9 +458,9 @@ def matching_panel_ids(sample: OverlaySample) -> set[int] | None:
     return found
 
 
-def activity_panels(sample: OverlaySample) -> set[int]:
+def activity_panels(sample: OverlaySample, target: tuple[float, float] | None = None) -> set[int]:
     """活动中的每次采样都必须满足完整几何，不能依赖重试掩盖中途的闪烁。"""
-    panels = matching_panel_ids(sample)
+    panels = matching_panel_ids(sample, target)
     assert panels is not None, sample
     return panels
 
@@ -487,6 +488,9 @@ async def test_macos_panel_readiness_requires_complete_geometry_before_returning
         assert await fixture.wait_for_panels(1, active=True) is ready
         assert samples.await_count == len(incomplete) + 1
     assert activity_panels(ready) == {1, 2, 3}
+    virtual = ready.model_copy(update={"cursorX": 720, "cursorY": 960})
+    assert matching_panel_ids(virtual) is None
+    assert activity_panels(virtual, (148, 248)) == {1, 2, 3}
     for extra in (panel(4, 895, 37, 130, 36), panel(4, -785, 57, 130, 36)):
         assert matching_panel_ids(ready.model_copy(update={"windows": windows + [extra]})) is None
 
@@ -647,6 +651,12 @@ async def test_macos_background_actions_preserve_foreground_focus_and_pointer(
         command = DesktopInput(background.reference, observation.reference, DesktopInvoke(button.index))
         invoked = await session.input(command)
         assert invoked.events_submitted == 1 and invoked.requires_observation and invoked.effect == "unverifiable"
+        assert button.bounds is not None
+        center = (observation.bounds.x + button.bounds.x + button.bounds.width / 2,
+                  observation.bounds.y + button.bounds.y + button.bounds.height / 2)
+        after = await foreground.wait_for_panels(session._process.pid, active=True, target=center)
+        assert activity_panels(after, center) == panels
+        assert (after.frontmostPID, after.cursorX, after.cursorY) == (initial.frontmostPID, initial.cursorX, initial.cursorY)
         with pytest.raises(DesktopError) as replay:
             await session.input(command)
         assert replay.value.code == "stale_observation"
@@ -658,7 +668,7 @@ async def test_macos_background_actions_preserve_foreground_focus_and_pointer(
         assert state.count == 1 and not state.heldButtons and not state.heldKeys
         assert all(event.sourcePID != session._process.pid for event in state.events)
         after = await foreground.overlays(session._process.pid)
-        assert activity_panels(after) == panels
+        assert activity_panels(after, center) == panels
         assert (after.frontmostPID, after.cursorX, after.cursorY) == (initial.frontmostPID, initial.cursorX, initial.cursorY)
         assert not (await find_macos_fixture(session, target)).foreground
         assert (await find_macos_fixture(session, foreground)).foreground
@@ -854,7 +864,7 @@ async def test_macos_continuous_activity_ends_on_idle_escape_or_explicit_end(
 
 
 async def trial_mouse_motion(fixture: MacWindow, pid: int) -> None:
-    """没有输入操作时，同一个燕子窗口仍须跟随外部鼠标移动。"""
+    """没有输入操作时，同一个翼光窗口仍须跟随外部鼠标移动。"""
     previous = await fixture.overlays(pid)
     original = cursor_panel(previous)
     await fixture.state("move_cursor")
@@ -865,7 +875,7 @@ async def trial_mouse_motion(fixture: MacWindow, pid: int) -> None:
         if abs(sample.cursorX - previous.cursorX) >= 4 and pointer_distance(sample, pointer) < 2:
             return
         await asyncio.sleep(0.01)
-    pytest.fail("The pointer did not move or the swallow did not follow it")
+    pytest.fail("The pointer did not move or the wing light did not follow it")
 
 
 @pytest.mark.anyio
