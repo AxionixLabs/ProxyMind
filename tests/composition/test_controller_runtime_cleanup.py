@@ -7,7 +7,6 @@ from unittest.mock import (
     AsyncMock,
     Mock,
     call,
-    patch,
 )
 
 import pytest
@@ -267,8 +266,7 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
 
     host.workspace_runtime = WorkspaceRuntimeOwner(
         launch, application_layout=None, coding_factory=create_coding,
-        execution_policy_factory=lambda **kw: SimpleNamespace(root=kw["workspace_root"]),
-        image_reader_factory=lambda root: SimpleNamespace(root=root),
+        network_rules_factory=lambda **kw: SimpleNamespace(root=kw["workspace_root"]),
     )
     conversation, root_resources = _root_session(ConversationState(
         cid="cid_test_12345678", sid="sid_test_1_abcdef",

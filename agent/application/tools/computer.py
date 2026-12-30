@@ -5,7 +5,7 @@ import base64
 
 from agent.application.tools.authorization import ToolTurnInterrupted
 from agent.application.tools.context import ToolHandlerContext
-from agent.application.tools.definitions import ClientTool
+from agent.application.tools.definitions import ToolHandler
 from agent.application.tools.results import (
     LocalToolResult,
     client_tool_result,
@@ -33,23 +33,9 @@ from agent.protocol.json_value import ThawedJsonValue
 
 
 COMPUTER_JS_GUIDANCE = (
-    "桌面操作只通过此 JS 工具中的 computer SDK 执行，每步由宿主独立授权。"
-    "用户要求操作界面时不得改用 Shell 操作文件。先用 var rows=await computer.listWindows(); nodeRepl.write(rows) "
-    "列窗，确认目标索引 i 后用 var target=computer.window(rows[i].ref) 绑定。"
-    "var view=await target.observe({screenshot:true}); await host.emitImage(view.result); "
-    "用 view.nodes 或 view.subtree(0,0,6) 读取控件。"
-    "var b=await view.getByRole('button',{name:'确定'}); 唯一匹配且可用时才用 await b.click()。"
-    "只操作启用、可见、非密码的控件，按 actions 选择方法，文本框可用时调用 fill(text)。"
-    "坐标输入要求目标窗口在前台，按截图像素调用 await view.click(x,y)，不要加屏幕偏移。"
-    f"观察最多有效 {wire.OBSERVATION_SECONDS} 秒，每次输入后、窗口变化或跨轮都须重新观察。"
-    "delivery 仅表示投递，核对 effect 并重新观察；可用 await target.verify({text:'完成'}) 或 "
-    "await target.waitFor({text:'完成'},3) 核验。不得重放失败或结果未知的输入。"
-    "底层动作通过 await host.tool('computer',args) 调用，会使已有 SDK 观察失效。"
-    "先传 {action:'observe',window:ref,screenshot:true}，输入必须带 window 和最新 result.data.observation。"
-    "move/click/scroll 使用 target:{x,y}，click 还需 button 和 count，scroll 还需 delta_x/delta_y。"
-    f"drag 用 start/end 代替 target，move/drag 需 duration_ms，最大 {wire.DURATION_MS}。"
-    "按键和打字先确认焦点，press_key 传大写 keys 数组，type_text 传 text。失败时按 nextAction 处理。"
-    "遇到 user_interrupted、input_interrupted 或 input_stopped 立即停止本轮桌面操作，不得重试、重置或换通道。"
+    "操作桌面前按需读取 computer-use 技能。只用本工具内置的 computer SDK，逐步授权。"
+    "先用 nodeRepl.write(await computer.listWindows()) 确认目标，观察后操作，再观察核验。"
+    "每次输入都会消耗观察。遇到用户中断立即停止，结果未知不得重放，不得换用 Shell 绕过授权。"
 )
 
 
@@ -165,11 +151,11 @@ def _failure(error: DesktopError) -> dict[str, ThawedJsonValue]:
     return data
 
 
-def computer_tools(
+def desktop_handler(
     executor: DesktopExecutionPort, *, approval_coordinator: ApprovalCoordinatorPort | None,
     allowed_keys: frozenset[str] = wire.MACOS_KEYS,
-) -> list[ClientTool]:
-    """构造单一桌面工具，执行前授权，调用级上下文不跨 Turn 保存。"""
+) -> ToolHandler:
+    """为脚本 SDK 绑定桌面端口，逐次校验和授权，不对外注册工具。"""
 
     async def handle(arguments: dict[str, ThawedJsonValue], runtime: ToolHandlerContext) -> LocalToolResult:
         """校验并授权一次桌面观察，使用既有结构化结果和图片附件。"""
@@ -204,11 +190,7 @@ def computer_tools(
         return client_tool_result(tool="computer", ok=True, text=summary,
                                   args=arguments, data=_data(result), attachments=attachments)
 
-    return [ClientTool(
-        name="computer", input_schema=desktop_codec.input_schema(allowed_keys), handler=handle,
-        description="脚本内的桌面观察与输入。每步校验窗口引用、观察和授权，失败输入不得重放。",
-        meta={"hidden": False, "domain": "client", "class": "action"},
-    )]
+    return handle
 
 
 if __name__ == '__main__':

@@ -118,6 +118,7 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
     """按调用身份配对内核工具条目，实时通知与轮末缺失补写共用同一次提交。"""
     from agent_runtime.generated.v2_all import (
         CollabAgentToolCallThreadItem,
+        CommandExecutionSource,
         CommandExecutionThreadItem,
         DynamicToolCallThreadItem,
         FileChangeThreadItem,
@@ -148,6 +149,8 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
         duration = item.duration_ms
         text = item.aggregated_output or ""
         data = {"output": text, "exit_code": item.exit_code}
+        if item.source is CommandExecutionSource.user_shell:
+            data["source"] = "userShell"
     elif isinstance(item, WebSearchThreadItem):
         name = "web_search"
         arguments, text = _web_search(item)

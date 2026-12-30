@@ -318,86 +318,26 @@ def test_extension_execution_is_exclusive_to_native_kernel() -> None:
     assert (PROJECT_ROOT / "frontends/mcp/server.py").exists()
 
 
-def test_execution_policy_is_split_between_domain_and_config() -> None:
-    """确保执行策略值对象与规则文件解析分别归属 domain/config。"""
-    legacy_manager = (
-        PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "exec_policy.py"
-    )
-    manager_path = (
-        PROJECT_ROOT / "infrastructure" / "config" / "execution_policy_manager.py"
-    )
-    assert not legacy_manager.is_file(), "legacy execution policy manager still exists"
-    assert manager_path.is_file(), "infrastructure execution policy manager is missing"
-    requirement_path = (
-        PROJECT_ROOT
-        / "agent"
-        / "domain"
-        / "execution_policy"
-        / "requirements.py"
-    )
-    assert requirement_path.is_file(), "execution policy requirement domain is missing"
-
-    legacy_root = PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "execpolicy"
-    legacy_sources = tuple(legacy_root.rglob("*.py"))
-    assert not legacy_sources, (
-        "legacy execution policy sources still exist: "
-        + ", ".join(
-            str(path.relative_to(PROJECT_ROOT))
-            for path in legacy_sources
-        )
-    )
-
-    legacy_modules = {
-        f"{LEGACY_APP}.native_coding.exec.exec_policy",
-        f"{LEGACY_APP}.native_coding.exec.execpolicy",
-        f"{LEGACY_APP}.native_coding.exec.execpolicy.decision",
-        f"{LEGACY_APP}.native_coding.exec.execpolicy.rule",
-        f"{LEGACY_APP}.native_coding.exec.execpolicy.policy",
-        f"{LEGACY_APP}.native_coding.exec.execpolicy.parser",
-    }
-    violations: list[str] = []
+def test_kernel_owns_command_policy_and_native_tools() -> None:
+    """宿主不再解析命令规则、生成审批要求或实现内核原生工具。"""
+    for relative in (
+        "agent/domain/execution_policy",
+        "agent/application/tools/processes.py",
+        "agent/application/tools/media.py",
+        "infrastructure/config/execution_policy_manager.py",
+        "infrastructure/config/execution_policy.py",
+        "infrastructure/platform/command_safety",
+        "infrastructure/workspace/commands/process.py",
+        "infrastructure/workspace/commands/shell.py",
+    ):
+        path = PROJECT_ROOT / relative
+        assert not path.is_file() and not list(path.rglob("*.py")), relative
     for path in _all_python_sources():
         tree = _parsed_source(path)
         for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module in legacy_modules:
-                    violations.append(
-                        f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-
-    assert not violations, (
-        "legacy execution policy imports remain:\n" + "\n".join(violations)
-    )
-
-    domain_root = PROJECT_ROOT / "agent" / "domain" / "execution_policy"
-    domain_violations: list[str] = []
-    for path in domain_root.rglob("*.py"):
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module.startswith((LEGACY_APP, "infrastructure")):
-                    domain_violations.append(
-                        f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-
-    assert not domain_violations, (
-        "execution policy domain imports infrastructure/application code:\n"
-        + "\n".join(domain_violations)
-    )
-
-    manager_source = manager_path.read_text(encoding="utf-8-sig")
-    requirement_source = requirement_path.read_text(encoding="utf-8-sig")
-    assert "class ExecApprovalRequirement" not in manager_source
-    assert "class ExecPolicyAmendment" not in manager_source
-    assert "class ExecutionPolicyRequirement" in requirement_source
-    assert "class ExecutionPolicyAmendment" in requirement_source
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                assert node.name not in {
+                    "create_exec_approval_requirement_for_command", "_authorize_nested_tool",
+                    "persist_execpolicy_amendment", "process_tools", "media_tools",
+                }, path
+    assert (PROJECT_ROOT / "infrastructure/config/network_rules.py").is_file()

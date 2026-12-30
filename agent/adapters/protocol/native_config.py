@@ -59,6 +59,16 @@ class NativeRuntime:
     resolver: typing.Callable[[str], typing.Awaitable[Path]] | None = None
     on_warning: typing.Callable[[str, str], None] | None = None
     on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None
+    desktop_available: typing.Callable[[], bool] | None = None
+
+    def skill_roots(self) -> tuple[Path, ...]:
+        """按当前工作区的能力选择随附技能目录，技能发现和正文加载交给内核。"""
+        if self.bundled_skills is None:
+            return ()
+        roots = [self.bundled_skills]
+        if self.desktop_available and self.desktop_available():
+            roots.append(self.bundled_skills.parent / "desktop")
+        return tuple(path.resolve() for path in roots if path.is_dir())
 
     def mcp_revision(self) -> str | None:
         """取得当前工作区的内核连接版本，供会话判断连接能否复用。"""
@@ -86,6 +96,7 @@ class NativeRuntime:
         resolver: typing.Callable[[str], typing.Awaitable[Path]] | None = None,
         on_warning: typing.Callable[[str, str], None] | None = None,
         on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None,
+        desktop_available: typing.Callable[[], bool] | None = None,
     ) -> NativeRuntime:
         """组合根提供安装器时只使用其验证的程序，源码开发可指定绝对路径。"""
         configured = os.environ.get("EIDOS_SERVER_BIN") if resolver is None else None
@@ -95,7 +106,7 @@ class NativeRuntime:
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
         return cls(
             binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
-            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills,
+            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available,
         )
 
     async def resolve_binary(self, sdk_version: str) -> Path:
@@ -109,9 +120,10 @@ class NativeRuntime:
         """为当前内核进程登记产品随附的技能目录。"""
         from agent_runtime.generated.v2_all import SkillsExtraRootsSetResponse
 
-        if self.bundled_skills and self.bundled_skills.is_dir():
+        roots = self.skill_roots()
+        if roots:
             await client.request(
-                "skills/extraRoots/set", {"extraRoots": [str(self.bundled_skills.resolve())]},
+                "skills/extraRoots/set", {"extraRoots": [str(root) for root in roots]},
                 response_model=SkillsExtraRootsSetResponse,
             )
 
@@ -125,12 +137,13 @@ class NativeRuntime:
         if len(catalog.data) != 1 or Path(catalog.data[0].cwd).resolve() != Path(cwd).resolve():
             raise ValueError("无法核对当前工作区的技能目录")
         result = []
+        roots = self.skill_roots()
         for skill in catalog.data[0].skills:
             entry = Path(skill.path.root)
             if not entry.is_absolute() or not skill.enabled:
                 continue
             source = "project" if skill.scope.value == "repo" else "user"
-            if self.bundled_skills and entry.is_relative_to(self.bundled_skills):
+            if any(entry.is_relative_to(root) for root in roots):
                 source = "bundled"
             result.append(SkillSpec(skill.name, skill.description, source, entry.parent, entry))
         return tuple(result)
@@ -197,7 +210,7 @@ class NativeRuntime:
         preferences: typing.Mapping[str, ThawedJsonValue],
         receipts: ReceiptStore | None,
         *,
-        operation: typing.Literal["turn", "compact", "fork", "management"] = "turn",
+        operation: typing.Literal["turn", "shell", "compact", "fork", "management"] = "turn",
         user_input: bool = False,
         features: FeatureSettings = FeatureSettings(),
         agents: AgentSettings = AgentSettings(),
@@ -216,7 +229,7 @@ class NativeRuntime:
                 "COMSPEC", "PATHEXT", "AGENT_CA_CERTIFICATE",
             }
         }
-        is_turn = operation == "turn"
+        is_turn = operation in {"turn", "shell"}
         can_ask = is_turn and user_input
         overrides = [
             "analytics.enabled=false", "check_for_update_on_startup=false", "feedback.enabled=false",
@@ -240,7 +253,7 @@ class NativeRuntime:
         section = f"[model_providers.{provider}]" if provider else "model_provider"
         model = str(primary.get("model") or "").strip()
         endpoint = str(primary.get("base_url") or "").strip()
-        needs_model = operation != "management"
+        needs_model = operation not in {"management", "shell"}
         if needs_model and (endpoint or primary.get("apikey")) and not model:
             raise ValueError(f"请在客户端 config.toml 的 {section} 中填写 model")
         if needs_model and primary.get("enabled"):

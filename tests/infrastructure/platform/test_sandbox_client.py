@@ -26,7 +26,6 @@ from infrastructure.platform.sandbox import (
 from infrastructure.update.kernel import kernel_resolver
 from infrastructure.workspace.commands.sandbox_failures import SandboxToolFailure
 from infrastructure.workspace.commands.sandbox_failures import map_sandbox_failure
-from infrastructure.workspace.runtime import WorkspaceCoding
 from infrastructure.platform.process_sessions import (
     ProcessSession,
     ProcessSessionManager,
@@ -209,26 +208,18 @@ async def test_kernel_control_failures_return_stable_tool_reasons(
     manager = ProcessSessionManager(sandbox_factory=lambda: client)
 
     manager.sessions[session.session_id] = session
-    coding = WorkspaceCoding(root=tmp_path, process_sessions=manager)
     try:
-        result = await coding.write_stdin(
-            session_id=session.session_id,
-            control=control,
-        )
+        with pytest.raises(SandboxProtocolError) as error:
+            await manager.apply(session, control=control)
+        failure = map_sandbox_failure(error.value, control=control)
+        assert isinstance(failure, SandboxToolFailure)
+        assert failure.reason == expected_reason
+        assert failure.backend_code == "synthetic failure"
+        assert failure.stage == "control"
     finally:
         manager.remove(session.session_id)
         process.finish(-1)
-        await coding.close()
-
-    data = result["data"]
-    failure = map_sandbox_failure(
-        SandboxProtocolError("synthetic failure"),
-        control=control,
-    )
-    assert isinstance(failure, SandboxToolFailure)
-    assert data["reason"] == failure.reason == expected_reason
-    assert data["backend_code"] == failure.backend_code == "synthetic failure"
-    assert data["stage"] == failure.stage == "control"
+        await manager.close()
 
 
 def test_unknown_control_outcome_is_not_downgraded_to_control_failure() -> None:
@@ -292,7 +283,7 @@ async def test_process_session_manager_owns_byte_output_snapshot(tmp_path) -> No
 
 @pytest.mark.anyio
 @pytest.mark.runtime_p0
-async def test_exec_session_projects_inferred_sandbox_denial_after_prior_drain(
+async def test_exec_session_preserves_denial_output_after_prior_drain(
     tmp_path,
 ) -> None:
     """验证持久会话使用非消费输出快照识别文件读取拒绝。"""
@@ -320,7 +311,6 @@ async def test_exec_session_projects_inferred_sandbox_denial_after_prior_drain(
     )
     manager = ProcessSessionManager(sandbox_factory=lambda: client)
     manager.sessions[session.session_id] = session
-    coding = WorkspaceCoding(root=tmp_path, process_sessions=manager)
     stderr = (
         "Get-Content: Access to the path 'C:\\protected.txt' is denied.\n"
     ).encode("utf-8")
@@ -331,110 +321,14 @@ async def test_exec_session_projects_inferred_sandbox_denial_after_prior_drain(
     process.finish(1)
 
     try:
-        result = await coding.write_stdin(
-            session_id=session.session_id,
-            wait_ms=0,
+        evidence = await manager.sandbox_denial_evidence(
+            session, timed_out=False, execution_outcome_unknown=False,
         )
+        assert evidence is not None
+        assert evidence.evidence_code == "windows_powershell_path_access_denied"
+        assert evidence.evidence_source == "inferred_output"
     finally:
-        await coding.close()
-
-    data = result["data"]
-    assert result["ok"] is False
-    assert data["reason"] == "sandbox_denied"
-    assert data["evidence_source"] == "inferred_output"
-    assert data["evidence_code"] == "windows_powershell_path_access_denied"
-    assert data["stage"] == "execution"
-    assert data["failure_context"]["evidence_source"] == "inferred_output"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("tool", ("shell_command", "exec_command"))
-async def test_sandbox_spawn_failure_uses_shared_tool_mapping(
-    tmp_path,
-    monkeypatch,
-    tool: str,
-) -> None:
-    """验证两个命令入口共享 v1 失败映射和 failure_context。"""
-    layout = ApplicationLayout(
-        mode="source",
-        platform="win32",
-        executable=tmp_path / "main.py",
-        root=tmp_path,
-    )
-    coding = create_workspace_coding(
-        root=tmp_path,
-        application_layout=layout,
-        network_access="enabled",
-    )
-    client = coding._process_sessions._require_sandbox()
-    assert client is not None
-
-    async def fail_spawn(**_kwargs):
-        raise SandboxProtocolError(
-            "sandbox_spawn_failed",
-            "CreateProcess failed with OS error 5",
-        )
-
-    monkeypatch.setattr(client, "spawn", fail_spawn)
-    try:
-        execute = getattr(coding, tool)
-        result = await execute(
-            command="Write-Output ok",
-            sandbox_mode="workspace-read",
-        )
-    finally:
-        await coding.close()
-
-    data = result["data"]
-    assert result["ok"] is False
-    assert data["reason"] == "sandbox_process_start_failed"
-    assert data["backend_code"] == "sandbox_spawn_failed"
-    assert data["stage"] == "spawn"
-    assert data["retryable"] is False
-    assert data["detail"] == "CreateProcess failed with OS error 5"
-    assert data["failure_context"]["backend_code"] == "sandbox_spawn_failed"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("tool", ("shell_command", "exec_command"))
-async def test_unknown_execution_error_is_not_sandbox_unavailable(
-    tmp_path,
-    monkeypatch,
-    tool: str,
-) -> None:
-    """验证未知实现异常按工具内部错误观测。"""
-    layout = ApplicationLayout(
-        mode="source",
-        platform="win32",
-        executable=tmp_path / "main.py",
-        root=tmp_path,
-    )
-    coding = create_workspace_coding(
-        root=tmp_path,
-        application_layout=layout,
-        network_access="enabled",
-    )
-    client = coding._process_sessions._require_sandbox()
-    assert client is not None
-
-    async def fail_spawn(**_kwargs):
-        raise RuntimeError("synthetic implementation defect")
-
-    monkeypatch.setattr(client, "spawn", fail_spawn)
-    try:
-        execute = getattr(coding, tool)
-        result = await execute(
-            command="Write-Output ok",
-            sandbox_mode="workspace-read",
-        )
-    finally:
-        await coding.close()
-
-    data = result["data"]
-    assert result["ok"] is False
-    assert data["reason"] == "tool_internal_error"
-    assert data["exception_type"] == "RuntimeError"
-    assert "backend_code" not in data
+        await manager.close()
 
 
 @pytest.mark.anyio
@@ -472,53 +366,23 @@ async def test_process_session_manager_uses_injected_process_capability() -> Non
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("tool", ("shell_command", "exec_command"))
-async def test_unknown_outcome_is_fail_closed_for_both_command_entries(
-    tmp_path,
-    monkeypatch,
-    tool: str,
-) -> None:
-    """验证结果未知不会自动重试到宿主进程或完整权限执行。"""
-    layout = ApplicationLayout(
-        mode="source",
-        platform="win32",
-        executable=tmp_path / "main.py",
-        root=tmp_path,
-    )
-    coding = create_workspace_coding(
-        root=tmp_path,
-        application_layout=layout,
-        network_access="enabled",
-    )
-    client = coding._process_sessions._require_sandbox()
-    assert client is not None
-    spawn_count = [0]
-
-    async def uncertain_spawn(**_kwargs):
-        spawn_count[0] += 1
-        logical_process = SandboxProcess(
-            client,
-            f"sandbox-unknown-{spawn_count[0]}",
-        )
-        logical_process.finish(-1, outcome_unknown=True)
-        return logical_process
-
-    host_spawn = AsyncMock(
-        side_effect=AssertionError("host process fallback is forbidden"),
-    )
-    monkeypatch.setattr(client, "spawn", uncertain_spawn)
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", host_spawn)
+@pytest.mark.parametrize("error", [
+    SandboxOutcomeUnknown("lost response"),
+    SandboxProtocolError("sandbox_spawn_failed", "CreateProcess failed"),
+    RuntimeError("internal failure"),
+])
+async def test_sandbox_failure_never_falls_back_to_host(tmp_path, error):
+    client = Mock(spawn=AsyncMock(side_effect=error), close=AsyncMock())
+    capability = InMemoryProcessCapability()
+    manager = ProcessSessionManager(sandbox_factory=lambda: client, process_capability=capability)
     try:
-        execute = getattr(coding, tool)
-        result = await execute(
-            command="Write-Output side-effect",
-            sandbox_mode="workspace-read",
-        )
+        with pytest.raises(type(error)):
+            await manager.start(ProcessSessionSpec(
+                command="probe", args=("probe",), cwd=str(tmp_path), display_cwd=".", runtime={},
+                origin="test", timeout_sec=30, idle_timeout_sec=30, sandbox_mode="workspace-read",
+            ))
+        client.spawn.assert_awaited_once()
+        assert not manager.sessions
     finally:
-        await coding.close()
-
-    assert result["ok"] is False
-    assert result["data"]["reason"] == "execution_outcome_unknown"
-    assert result["data"]["execution_outcome_unknown"] is True
-    assert spawn_count[0] == 1
-    host_spawn.assert_not_awaited()
+        await manager.close()
+        await capability.aclose()

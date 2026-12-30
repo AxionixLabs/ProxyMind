@@ -134,7 +134,7 @@ from ..features.review import (
     WorkspaceReviewCatalogPort,
     WorkspaceReviewPreparationPort,
 )
-from ..features.shell import run_shell_escape
+from ..features.shell import parse_shell_escape
 from ..features.skills import choose_skill
 from ..features.tools import print_available_tools
 from ..features.transcript_export import export_conversation
@@ -204,6 +204,7 @@ class DispatchAction(enum.Enum):
     """描述一项输入完成命令分派后的下一步。"""
     HANDLED = "handled"
     MODEL_TURN = "model_turn"
+    USER_SHELL = "user_shell"
     REVIEW_TURN = "review_turn"
     GOAL_TURN = "goal_turn"
     EXIT = "exit"
@@ -1218,11 +1219,9 @@ class TuiCommandDispatcher(object):
         if ignored_tui_input(prompt_text):
             return DispatchAction.HANDLED
 
-        if prompt_text.startswith("!"):
-            self._present()
-            if await run_shell_escape(self.runtime, self.host, prompt_text):
-                self._present()
-                return DispatchAction.HANDLED
+        shell = parse_shell_escape(prompt_text)
+        if shell is not None:
+            return DispatchAction.USER_SHELL if shell else DispatchAction.HANDLED
 
         command = prompt_text.strip().lower()
 

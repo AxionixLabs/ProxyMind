@@ -22,12 +22,7 @@ from agent.application.mcp.elicitation import (
     elicitation_text,
 )
 from agent.application.tools.catalog import meta_for_tool
-from agent.application.tools.computer import COMPUTER_JS_GUIDANCE
-from agent.application.tools.javascript import (
-    CUA_REPL_JS_TOOL_NAMES,
-    NESTED_PROCESS_TOOLS,
-)
-from agent.application.tools.media import VIEW_IMAGE_TOOL
+from agent.application.tools.javascript import CUA_REPL_JS_TOOL_NAMES
 from agent.application.turns.context import (
     ToolInvocation,
     TurnContext,
@@ -39,7 +34,10 @@ from agent.domain.mcp_elicitation import (
     ElicitationRequest,
     McpInvocation,
 )
-from agent.domain.tool_policy import CUA_REPL_JS_TOOL
+from agent.domain.tool_policy import (
+    CUA_REPL_JS_TOOL,
+    KERNEL_ONLY_TOOLS,
+)
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.protocol.json_value import ThawedJsonValue
@@ -50,7 +48,7 @@ if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
-_NESTED_ONLY_TOOLS = NESTED_PROCESS_TOOLS | {VIEW_IMAGE_TOOL, "computer"}
+_RESERVED_TOOLS = KERNEL_ONLY_TOOLS | {"computer"}
 
 
 class _Exposure(Flag):
@@ -62,7 +60,7 @@ class _Exposure(Flag):
 
 
 def _local_tool(meta: ThawedJsonValue) -> bool:
-    """只允许本地注册表提供桌面、脚本及其嵌套能力。"""
+    """只允许本地注册表提供脚本入口。"""
     return (
         isinstance(meta, dict) and meta.get("client_builtin") is True
         and not meta.get("external") and not meta.get("service")
@@ -73,13 +71,11 @@ def _exposure(name: str, tool: Payload) -> _Exposure:
     """在本轮过滤后的目录上确定调用入口，服务不能覆盖本地保留名。"""
     meta = tool.get("meta")
     if (
-        not name or name != name.strip() or name.startswith("mcp__")
+        not name or name in _RESERVED_TOOLS or name != name.strip() or name.startswith("mcp__")
         or not isinstance(tool.get("inputSchema"), dict) or not isinstance(meta, dict)
         or meta.get("hidden") or meta.get("external")
     ):
         return _Exposure.HIDDEN
-    if name in _NESTED_ONLY_TOOLS:
-        return _Exposure.NESTED if _local_tool(meta) else _Exposure.HIDDEN
     if name in CUA_REPL_JS_TOOL_NAMES:
         return _Exposure.DIRECT if _local_tool(meta) else _Exposure.HIDDEN
     if meta.get("service") is True and not meta.get("client_builtin"):
@@ -99,14 +95,11 @@ def _function_name(name: str) -> str:
 def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
     """仅导出可直调的动态工具，桌面能力通过本轮脚本说明提供。"""
     result: dict[str, Payload] = {}
-    desktop = False
     for tool in tools:
         name = tool.get("name")
         if not isinstance(name, str):
             continue
         exposure = _exposure(name, tool)
-        if name == "computer" and _Exposure.NESTED in exposure:
-            desktop = True
         if _Exposure.DIRECT not in exposure:
             continue
         if name in result:
@@ -115,28 +108,20 @@ def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
             "type": "function", "name": _function_name(name),
             "description": str(tool.get("description") or name), "inputSchema": tool["inputSchema"],
         }
-    if desktop and CUA_REPL_JS_TOOL in result:
-        script = result[CUA_REPL_JS_TOOL]
-        script["description"] = f"{script['description']}\n{COMPUTER_JS_GUIDANCE}"
     return result
 
 
 def host_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Payload]:
-    """保留扩展的审批元数据，脚本启用时额外开放受限嵌套工具。"""
+    """只保留核验过的宿主工具，业务工具通过本轮元数据声明脚本可见性。"""
     allowed: list[Payload] = []
-    nested = CUA_REPL_JS_TOOL in exported and any(
-        tool.get("name") == CUA_REPL_JS_TOOL and _Exposure.DIRECT in _exposure(CUA_REPL_JS_TOOL, tool)
-        for tool in tools
-    )
     for tool in tools:
         name = tool.get("name")
-        if not isinstance(name, str):
+        if not isinstance(name, str) or name not in exported:
             continue
         exposure = _exposure(name, tool)
-        if _Exposure.DIRECT in exposure and name in exported:
-            allowed.append(tool)
-        elif nested and exposure == _Exposure.NESTED:
-            allowed.append(tool)
+        meta = tool.get("meta")
+        if _Exposure.DIRECT in exposure and isinstance(meta, dict):
+            allowed.append({**tool, "meta": {**meta, "script_visible": _Exposure.NESTED in exposure}})
     return allowed
 
 
@@ -371,7 +356,7 @@ class HostCallbacks:
         for name, spec in self.tools.items():
             function = spec.get("name")
             if (not isinstance(function, str) or not function or function in self._names
-                    or name in _NESTED_ONLY_TOOLS or function in _NESTED_ONLY_TOOLS):
+                    or name in _RESERVED_TOOLS or function in _RESERVED_TOOLS):
                 raise ValueError(f"宿主工具函数名无效或冲突 {name}")
             self._names[function] = name
 

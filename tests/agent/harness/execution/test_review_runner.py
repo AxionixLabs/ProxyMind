@@ -96,7 +96,7 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
         elicitation=None,
         conversation=conversation,
         approval_coordinator=object(),
-        workspace_runtime=SimpleNamespace(execution_policy=object(), coding=Mock()),
+        workspace_runtime=SimpleNamespace(coding=Mock()),
         execution=object(),
         turn_foreground_lifecycle=lifecycle,
         frontend=SimpleNamespace(session_factory=Mock()),

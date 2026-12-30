@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 
-import asyncio
 import typing
 from dataclasses import replace
 from pathlib import Path
@@ -205,28 +204,13 @@ async def test_client_tool_call_projects_mcp_result_metadata() -> None:
 
 
 @pytest.mark.anyio
-async def test_empty_terminal_poll_waits_from_start_and_releases_on_cancel() -> None:
+@pytest.mark.parametrize("name", ["computer", "view_image", "exec_command", "shell_command", "write_stdin"])
+async def test_private_and_native_calls_never_reach_host_tool_executor(name: str) -> None:
     runner, _ports = _runner()
-    started = asyncio.Event()
-    async def execute(*_args, **_kwargs):
-        started.set()
-        await asyncio.Event().wait()
-    runner.tool_execution.execute = execute
-    invocation = replace(
-        _invocation(), name="write_stdin", arguments={"session_id": "exec-original"},
-    )
-    task = asyncio.create_task(runner._execute_allowed_call(
-        invocation,
-    ))
-    try:
-        await asyncio.wait_for(started.wait(), timeout=2)
-        runner.activity.terminal_wait_started.assert_awaited_once_with("call-1", "exec-original")
-        runner.activity.terminal_wait_completed.assert_not_awaited()
-    finally:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-    runner.activity.terminal_wait_completed.assert_awaited_once_with("call-1", "exec-original")
+    runner.tool_execution.execute = AsyncMock()
+    with pytest.raises(ValueError, match="禁止宿主工具分派"):
+        await runner.execute(replace(_invocation(), name=name))
+    runner.tool_execution.execute.assert_not_awaited()
 
 
 @pytest.mark.anyio

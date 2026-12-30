@@ -318,6 +318,14 @@ def test_native_shell_start_and_result_use_running_then_ran_titles() -> None:
     assert result.plain_text.startswith("• Ran echo ready\n")
 
 
+def test_native_user_shell_keeps_explicit_user_attribution() -> None:
+    result = render_native_tool_result_view(build_native_tool_result_view(
+        "exec_command", {"command": "echo ready"}, ok=True,
+        data={"output": "ready", "source": "userShell", "exit_code": 0}, call_id="user-cmd",
+    ))[0]
+    assert result.plain_text.startswith("• You ran echo ready")
+
+
 def test_review_command_uses_native_git_trace_titles() -> None:
     arguments = {"command": "git status --short"}
     start = render_tool_start_view(build_tool_start_view(

@@ -1,7 +1,6 @@
 import pytest
 from unittest.mock import Mock
 
-from main import create_workspace_coding
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.config.schema import (
     ConfigValidationError,
@@ -10,7 +9,6 @@ from infrastructure.config.schema import (
 )
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
-from infrastructure.platform.images import FileImageReader
 from agent.application.config.settings import FeatureSettings
 from agent.ports.desktop import DesktopExecutionPort
 from agent.ports.javascript import JavaScriptExecutionPort
@@ -35,12 +33,11 @@ def test_feature_settings_use_normalized_defaults() -> None:
 def test_registry_exposes_only_host_extensions_and_javascript_dependencies(tmp_path, settings) -> None:
     desktop = Mock(spec=DesktopExecutionPort)
     tools = build_client_tool_registry(
-        create_workspace_coding(root=tmp_path, application_layout=None),
         javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
-        desktop=desktop, image_reader=FileImageReader(tmp_path), features=settings,
+        desktop=desktop, features=settings,
     ).list_tools().tools
     assert {tool.name for tool in tools} == {
-        "computer", "cua_repl_js", "cua_repl_js_reset", "exec_command", "shell_command", "write_stdin", "view_image",
+        "cua_repl_js", "cua_repl_js_reset",
     }
     description = next(tool.description for tool in tools if tool.name == "cua_repl_js")
     assert description
@@ -101,9 +98,7 @@ def test_invalid_feature_settings_are_rejected(features, message) -> None:
 @pytest.mark.parametrize("computer", [True, False])
 def test_js_repl_feature_removes_both_repl_tools_and_desktop(tmp_path, computer) -> None:
     tools = build_client_tool_registry(
-        create_workspace_coding(root=tmp_path, application_layout=None),
         javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
-        image_reader=FileImageReader(tmp_path),
         features=FeatureSettings(js_repl=False, computer=computer),
     ).list_tools().tools
     names = {tool.name for tool in tools}
@@ -113,58 +108,15 @@ def test_js_repl_feature_removes_both_repl_tools_and_desktop(tmp_path, computer)
     assert not names
 
 
-def test_permission_features_control_tool_surface(tmp_path) -> None:
+@pytest.mark.parametrize("enabled", [True, False])
+def test_permission_flags_never_register_kernel_tools_in_host(enabled: bool) -> None:
     tools = build_client_tool_registry(
-        create_workspace_coding(root=tmp_path, application_layout=None),
         javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
-        image_reader=FileImageReader(tmp_path),
         features=FeatureSettings(
-            computer=False,
-            request_permissions_tool=False,
-            exec_permission_approvals=False,
+            computer=False, request_permissions_tool=enabled, exec_permission_approvals=enabled,
         ),
     ).list_tools().tools
-    by_name = {tool.name: tool for tool in tools}
-
-    assert "request_permissions" not in by_name
-    assert "with_additional_permissions" not in by_name["shell_command"].inputSchema[
-        "properties"
-    ]["sandbox_permissions"]["enum"]
-    assert "additional_permissions" not in by_name["exec_command"].inputSchema[
-        "properties"
-    ]
-
-
-def test_permission_features_are_disabled_by_default(tmp_path) -> None:
-    names = {
-        tool.name
-        for tool in build_client_tool_registry(
-            create_workspace_coding(root=tmp_path, application_layout=None),
-            javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
-            image_reader=FileImageReader(tmp_path),
-            features=FeatureSettings(computer=False),
-        ).list_tools().tools
-    }
-    assert "request_permissions" not in names
-
-
-def test_permission_features_can_be_enabled_explicitly(tmp_path) -> None:
-    tools = build_client_tool_registry(
-        create_workspace_coding(root=tmp_path, application_layout=None),
-        javascript=Mock(spec=JavaScriptExecutionPort, can_start=True),
-        image_reader=FileImageReader(tmp_path),
-        features=FeatureSettings(
-            computer=False,
-            request_permissions_tool=True,
-            exec_permission_approvals=True,
-        ),
-    ).list_tools().tools
-    by_name = {tool.name: tool for tool in tools}
-
-    assert "request_permissions" not in by_name
-    assert "with_additional_permissions" in by_name["shell_command"].inputSchema[
-        "properties"
-    ]["sandbox_permissions"]["enum"]
+    assert {tool.name for tool in tools} == {"cua_repl_js", "cua_repl_js_reset"}
 
 
 @pytest.mark.parametrize(("feature", "enabled"), [("js_repl", False), ("computer", False)])

@@ -16,10 +16,13 @@ from agent.application.tools.catalog import (
 )
 from agent.application.tools.authorization import ToolTurnInterrupted
 from agent.application.tools.context import (
-    NESTED_COMPUTER_META_KEY,
+    DESKTOP_DISPATCH_META_KEY,
     NESTED_TOOL_DISPATCH_META_KEY,
     TURN_INTERRUPT_META_KEY,
+    ToolHandlerContext,
 )
+from agent.application.tools.definitions import ToolHandler
+from agent.application.tools.results import LocalToolResult
 from agent.application.tools.execution import (
     ClientToolResultEnvelope,
     ToolExecutionAdapter,
@@ -34,7 +37,10 @@ from agent.application.views.builders.tools import (
     build_tool_start_view,
 )
 from agent.application.views.contracts import PresentationSink
-from agent.domain.tool_policy import CUA_REPL_JS_TOOL
+from agent.domain.tool_policy import (
+    CUA_REPL_JS_TOOL,
+    KERNEL_ONLY_TOOLS,
+)
 from agent.ports import (
     EffectJournal,
     LocalEffectReconciliationRequired,
@@ -47,7 +53,10 @@ from agent.ports import (
     desktop_contract,
 )
 from agent.ports.transcript import TranscriptSink
-from agent.protocol.json_value import ThawedJsonValue
+from agent.protocol.json_value import (
+    ThawedJsonValue,
+    thaw_object,
+)
 
 
 @dataclass(slots=True)
@@ -283,7 +292,7 @@ class ClientToolCallRunner:
 
             runtime_meta = {
                 **(invocation.meta or {}),
-                NESTED_COMPUTER_META_KEY: has_tool(self.tools, "computer"),
+                DESKTOP_DISPATCH_META_KEY: self._dispatch_desktop if has_tool(self.tools, CUA_REPL_JS_TOOL) else None,
                 NESTED_TOOL_DISPATCH_META_KEY: dispatch_nested_tool,
             }
             if self.interrupt_turn is not None:
@@ -295,30 +304,14 @@ class ClientToolCallRunner:
             )
 
         try:
-            session_id = arguments.get("session_id")
-            terminal_session_id = (
-                session_id
-                if name == "write_stdin"
-                and isinstance(session_id, str)
-                and not arguments.get("stdin")
-                and arguments.get("control", "none") == "none"
-                else ""
+            tool_run = await self.tool_execution.execute(
+                self.session,
+                presentation=self.presentation,
+                tools=self.tools,
+                invocation=invocation,
+                pref_config=self.pref_config,
+                enable_progress_notify=True,
             )
-            if terminal_session_id:
-                await self.activity.terminal_wait_started(call_id, terminal_session_id)
-            try:
-                tool_run = await self.tool_execution.execute(
-                    self.session,
-                    presentation=self.presentation,
-                    tools=self.tools,
-                    invocation=invocation,
-                    pref_config=self.pref_config,
-                    enable_progress_notify=True,
-                )
-            finally:
-                if terminal_session_id:
-                    await self.activity.terminal_wait_completed(call_id, terminal_session_id)
-
             ok = tool_run.ok
             fields = tool_run.fields
             text = tool_run.text
@@ -360,8 +353,34 @@ class ClientToolCallRunner:
             nested_output=nested_output,
         )
 
+    async def _dispatch_desktop(
+        self, handler: ToolHandler, arguments: dict[str, ThawedJsonValue], runtime: ToolHandlerContext,
+    ) -> NestedToolOutput:
+        """仅为脚本内的桌面 SDK 绑定调用身份、活动和私有返回值。"""
+        call_id = runtime.call_id
+        action = arguments.get("action")
+        if not call_id or not isinstance(action, str) or action not in desktop_contract.TOOL_FIELDS:
+            raise RuntimeError("Unsupported computer action or fields")
+        await self.activity.tool_started(call_id, "nested", name="computer")
+        try:
+            await self._desktop_event(call_id, action)
+            result = await handler(arguments, runtime)
+            await self._desktop_event(call_id, action, result)
+            if not result.ok:
+                raise RuntimeError(result.text)
+            images: list[ThawedJsonValue] = []
+            for attachment in result.attachments:
+                item = thaw_object(attachment, field_name="desktop image")
+                images.append({"type": "input_image", "image_url": item["data_url"], "detail": item["detail"]})
+            return {
+                "type": "function_call_output", "call_id": call_id, "output": images or result.text,
+                "data": thaw_object(result.data, field_name="desktop data"),
+            }
+        finally:
+            await self.activity.tool_completed(call_id, "nested", name="computer")
+
     async def _desktop_event(
-        self, call_id: str, action: str, result: ClientToolCallResult | None = None,
+        self, call_id: str, action: str, result: LocalToolResult | None = None,
     ) -> None:
         """内核只报告外层脚本。桌面动作仅记录类型和状态，不复制输入、观察内容或附件。"""
         args: dict[str, ThawedJsonValue] = {"action": action}
@@ -372,23 +391,23 @@ class ClientToolCallRunner:
             await self.presentation.emit(build_tool_start_view("computer", args, call_id=call_id))
             return
         data: dict[str, ThawedJsonValue] = {}
-        raw = result.fields.get("data")
-        if isinstance(raw, dict):
-            if isinstance(raw.get("image"), dict):
-                data["image"] = {}
-            if raw.get("effect") in desktop_contract.EFFECTS:
-                data["effect"] = raw["effect"]
-            error = raw.get("error")
-            if not result.ok and isinstance(error, str) and error.isidentifier() and error.isascii():
-                data["error"] = error
+        raw = result.data
+        if isinstance(raw.get("image"), typing.Mapping):
+            data["image"] = {}
+        effect = raw.get("effect")
+        if isinstance(effect, str) and effect in desktop_contract.EFFECTS:
+            data["effect"] = effect
+        error = raw.get("error")
+        if not result.ok and isinstance(error, str) and error.isidentifier() and error.isascii():
+            data["error"] = error
         if self.transcript is not None:
             payload.update({
-                "ok": result.ok, "status": "completed" if result.ok else "failed", "duration_ms": result.cost_ms,
+                "ok": result.ok, "status": "completed" if result.ok else "failed",
                 "result": {"ok": result.ok, "text": "", "data": data, "attachments": []},
             })
             self.transcript.append("tool.completed" if result.ok else "tool.failed", actor="tool", payload=payload)
         await self.presentation.emit(build_native_tool_result_view(
-            "computer", args, ok=result.ok, data=data, cost_ms=result.cost_ms, call_id=call_id,
+            "computer", args, ok=result.ok, data=data, call_id=call_id,
         ))
 
     async def _execute_nested_tool(
@@ -401,20 +420,17 @@ class ClientToolCallRunner:
     ) -> NestedToolOutput:
         """在触发活动和审批前按本轮目录核对嵌套调用。"""
         tool = find_tool(self.tools, tool_name)
-        if tool is None or tool.get("name") != tool_name or not call_id.strip():
+        if (
+            tool is None or tool.get("name") != tool_name or not call_id.strip()
+            or item_meta(tool).get("script_visible") is not True
+        ):
             raise RuntimeError(f"tool is unavailable in this turn: {tool_name}")
-        action = arguments.get("action")
-        desktop_action = action if (
-            tool_name == "computer" and isinstance(action, str) and action in desktop_contract.TOOL_FIELDS
-        ) else None
         await self.activity.tool_started(
             call_id,
             "nested",
             name=tool_name,
         )
         try:
-            if desktop_action:
-                await self._desktop_event(call_id, desktop_action)
             outcome = await self.execute(
                 ToolInvocation(
                     turn=turn,
@@ -424,8 +440,6 @@ class ClientToolCallRunner:
                     meta=item_meta(tool),
                 ),
             )
-            if desktop_action:
-                await self._desktop_event(call_id, desktop_action, outcome.result)
         finally:
             await self.activity.tool_completed(
                 call_id,
@@ -442,6 +456,8 @@ class ClientToolCallRunner:
         invocation: ToolInvocation,
     ) -> ClientToolCallOutcome:
         """仅处理宿主动态工具，由内核管理前后置事件。"""
+        if invocation.name in KERNEL_ONLY_TOOLS or invocation.name == "computer":
+            raise ValueError(f"禁止宿主工具分派 {invocation.name}")
         if invocation.meta and invocation.meta.get("external") is True:
             raise ValueError("外接 MCP 工具必须由内核执行")
         effect = invocation.effect

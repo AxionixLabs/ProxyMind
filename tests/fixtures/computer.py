@@ -32,12 +32,8 @@ from agent.stores.approvals.grants import InMemorySessionGrantStore
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.mcp.tool_catalog import build_tool_context
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
-from infrastructure.platform.images import FileImageReader
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
-from main import (
-    create_javascript_provider,
-    create_workspace_coding,
-)
+from main import create_javascript_provider
 
 
 @dataclass
@@ -68,10 +64,9 @@ async def computer_harness(
     approvals = DomainApprovalCoordinator(ApprovalCoordinator(interaction),
         fact_store=SQLiteApprovalFactStore(directory / "approvals.db"), grant_store=InMemorySessionGrantStore())
     desktop = DesktopRuntime(factory)
-    coding = create_workspace_coding(root=directory, application_layout=None)
     javascript = create_javascript_provider(workspace_root=directory, application_layout=None)
-    registry = build_client_tool_registry(coding, javascript=javascript, desktop=desktop,
-        image_reader=FileImageReader(directory), approval_coordinator=approvals,
+    registry = build_client_tool_registry(javascript=javascript, desktop=desktop,
+        approval_coordinator=approvals,
         features=FeatureSettings(js_repl=True, computer=enabled))
     context = await build_tool_context(client_registry=registry)
     turn = TurnContext.create(agent=AgentContext.root("sid_computer"), cid="cid_computer", sid="sid_computer",
@@ -91,4 +86,3 @@ async def computer_harness(
                 await desktop.close()
             finally:
                 await approvals.close()
-                await coding.close()

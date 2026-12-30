@@ -9,7 +9,6 @@ from infrastructure.config.paths import resolve_application_layout
 from infrastructure.platform.sandbox import SandboxClient
 from agent.adapters.protocol.native_config import NativeRuntime
 from infrastructure.platform.shell_runtime import ShellRuntimeResolver
-from main import create_workspace_coding
 
 
 pytestmark = pytest.mark.runtime_p0
@@ -120,72 +119,6 @@ async def test_windows_kernel_non_tty_process_baselines(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    "scenario",
-    (
-        "success",
-        "nonzero",
-        "parser_error",
-        "timeout",
-        "truncation",
-    ),
-)
-async def test_windows_sandboxed_shell_command_non_tty_contract(
-    tmp_path: Path,
-    repository_root: Path,
-    scenario: str,
-) -> None:
-    """冻结一次性 Sandbox 命令在阶段 1 修复后的公开结果契约。"""
-    target = tmp_path / "shell-command.txt"
-    target.write_text("shell command baseline", encoding="utf-8")
-    escaped_target = str(target).replace("'", "''")
-    commands = {
-        "success": f"Get-Content -LiteralPath '{escaped_target}'",
-        "nonzero": "exit 7",
-        "parser_error": "python - <<'PY'",
-        "timeout": "Start-Sleep -Seconds 5",
-        "truncation": "Write-Output ('x' * 30000)",
-    }
-    coding = create_workspace_coding(
-        root=tmp_path,
-        application_layout=_windows_sandbox_layout_or_skip(repository_root),
-        network_access="enabled",
-    )
-
-    try:
-        result = await coding.shell_command(
-            command=commands[scenario],
-            sandbox_mode="workspace-read",
-            timeout_sec=1 if scenario == "timeout" else 10,
-        )
-    finally:
-        await coding.close()
-
-    data = result["data"]
-    assert data["execution_backend"] == "windows"
-    if scenario == "success":
-        assert result["ok"] is True
-        assert data["stdout"].strip() == "shell command baseline"
-    elif scenario == "nonzero":
-        assert result["ok"] is False
-        assert data["reason"] == "command_failed"
-        assert data["exit_code"] == 7
-    elif scenario == "parser_error":
-        assert result["ok"] is False
-        assert data["reason"] == "command_failed"
-        assert data["exit_code"] == 1
-        assert "ParserError" in data["stderr"]
-    elif scenario == "timeout":
-        assert result["ok"] is False
-        assert data["reason"] == "command_timed_out"
-        assert data["timed_out"] is True
-    else:
-        assert result["ok"] is True
-        assert data["stdout_truncated"] is True
-        assert data["truncated"] is True
-
-
-@pytest.mark.anyio
 async def test_windows_kernel_file_read_denial_is_not_startup_failure(
     tmp_path: Path,
     repository_root: Path,
@@ -195,36 +128,20 @@ async def test_windows_kernel_file_read_denial_is_not_startup_failure(
     if not protected_file.is_file():
         pytest.skip(f"protected Windows fixture is unavailable: {protected_file}")
     escaped_target = str(protected_file).replace("'", "''")
-    coding = create_workspace_coding(
-        root=tmp_path,
-        application_layout=_windows_sandbox_layout_or_skip(repository_root),
-        network_access="enabled",
-    )
-
+    client = _new_windows_client(tmp_path, repository_root)
     try:
-        result = await coding.shell_command(
-            command=f"Get-Content -LiteralPath '{escaped_target}'",
-            sandbox_mode="workspace-read",
-            timeout_sec=10,
+        _, stderr, code = await _run_process(
+            client, command=f"$ErrorActionPreference='Stop'; Get-Content -LiteralPath '{escaped_target}'", cwd=tmp_path,
         )
+        assert code != 0 and stderr
     finally:
-        await coding.close()
-
-    data = result["data"]
-    assert result["ok"] is False
-    assert data["reason"] == "sandbox_denied"
-    assert data["evidence_source"] == "inferred_output"
-    assert data["evidence_code"] == "windows_powershell_path_access_denied"
-    assert data["stage"] == "execution"
-    assert "backend_code" not in data
+        await client.close()
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("tool", ("shell_command", "exec_command"))
 async def test_windows_dotnet_write_denial_preserves_execution_evidence(
     tmp_path: Path,
     repository_root: Path,
-    tool: str,
 ) -> None:
     workspace = tmp_path / "工作区 空格"
     protected_directory = workspace / ".git"
@@ -236,42 +153,10 @@ async def test_windows_dotnet_write_denial_preserves_execution_evidence(
         "$ErrorActionPreference='Stop'; "
         f"[System.IO.File]::WriteAllText('{escaped_target}', 'must-not-write')"
     )
-    coding = create_workspace_coding(
-        root=workspace,
-        application_layout=_windows_sandbox_layout_or_skip(repository_root),
-        network_access="enabled",
-    )
-
+    client = _new_windows_client(workspace, repository_root)
     try:
-        if tool == "shell_command":
-            result = await coding.shell_command(
-                command=command,
-                sandbox_mode="workspace-write",
-                timeout_sec=10,
-            )
-        else:
-            result = await coding.exec_command(
-                command=command,
-                sandbox_mode="workspace-write",
-                timeout_sec=10,
-                yield_time_ms=1000,
-            )
-            if result["data"]["status"] == "running":
-                result = await coding.write_stdin(
-                    session_id=result["data"]["session_id"],
-                    wait_ms=10000,
-                )
+        _, stderr, code = await _run_process(client, command=command, cwd=workspace)
+        assert code != 0 and stderr
+        assert protected_file.read_text(encoding="utf-8") == "unchanged"
     finally:
-        await coding.close()
-
-    data = result["data"]
-    assert result["ok"] is False
-    assert data["reason"] == "sandbox_denied"
-    assert data["exit_code"] != 0
-    assert "WriteAllText" in data["stderr"]
-    assert "is denied" in data["stderr"]
-    assert data["evidence_source"] == "inferred_output"
-    assert data["evidence_code"] == "windows_powershell_path_access_denied"
-    assert data["stage"] == "execution"
-    assert "backend_code" not in data
-    assert protected_file.read_text(encoding="utf-8") == "unchanged"
+        await client.close()

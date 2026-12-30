@@ -13,7 +13,7 @@ from unittest.mock import (
 )
 
 from agent.application.approvals.models import ApprovalOutcome
-from agent.application.tools.computer import computer_tools
+from agent.application.tools.computer import desktop_handler
 from agent.application.tools.context import ToolHandlerContext
 from agent.application.turns.context import (
     AgentContext,
@@ -72,7 +72,7 @@ async def exercise(driver: Path, root: Path, work: Path, fixture: asyncio.subpro
     coordinator = AsyncMock(spec=ApprovalCoordinatorPort)
     coordinator.request_outcome.return_value = ApprovalOutcome.create("accept", source="user", reason="user")
     keys = wire.MACOS_KEYS if mac else wire.KEYS
-    tool = computer_tools(runtime, approval_coordinator=coordinator, allowed_keys=keys)[0]
+    tool = desktop_handler(runtime, approval_coordinator=coordinator, allowed_keys=keys)
     calls: list[str] = []
     allowed: set[str] = set()
 
@@ -83,7 +83,7 @@ async def exercise(driver: Path, root: Path, work: Path, fixture: asyncio.subpro
         assert isinstance(action, str) and action in {"list_windows", "activate", "observe", "invoke", "click", "set_value"}
         assert action == "list_windows" or args.get("window") in allowed
         calls.append(action)
-        result = await tool.handler(args, ToolHandlerContext(Mock(spec=McpSessionPort), turn, {}, call_id=call_id))
+        result = await tool(args, ToolHandlerContext(Mock(spec=McpSessionPort), turn, {}, call_id=call_id))
         data = thaw_object(result.data, field_name="desktop")
         if not result.ok:
             raise RuntimeError(f"{action}: {data.get('error')}")

@@ -262,12 +262,8 @@ class ApplicationHost:
                 return None
 
         async def persist_network_rule(rule: ManagedNetworkRule) -> None:
-            """把网络持久允许交给当前执行策略的 Effect owner。"""
-            execution_policy = self.workspace_runtime.execution_policy
-            persist = getattr(execution_policy, "persist_network_rule", None)
-            if not callable(persist):
-                raise RuntimeError("network policy persistence is unavailable")
-            persist(rule)
+            """将网络授权写入当前工作区对应的规则文件。"""
+            self.workspace_runtime.network_rules.persist_network_rule(rule)
 
         workspace_runtime_factory = runtime_services.create_workspace_runtime
         if workspace_runtime_factory is None:
@@ -294,11 +290,8 @@ class ApplicationHost:
             tool_runtime_builder=runtime_services.create_tool_runtime,
             client_registry_factory=(
                 lambda: runtime_services.create_client_tool_registry(
-                    self.workspace_runtime.coding,
                     javascript=self.javascript_execution,
                     desktop=self.desktop_execution,
-                    image_reader=self.workspace_runtime.image_reader,
-                    execution_policy=self.workspace_runtime.execution_policy,
                     approval_coordinator=self.approval_coordinator,
                     features=self.features,
                 )
@@ -333,6 +326,9 @@ class ApplicationHost:
                 extension_settings=self._extension_settings,
                 mcp_menu=lambda: self.execution.external_mcp,
                 skill_settings=lambda: self.settings.config.load().get("skills"),
+                desktop_available=lambda: (
+                    self.features.js_repl and self.features.computer and self.javascript_execution.can_start
+                ),
                 on_warning=self._kernel_warning,
                 on_skills=receiver.refresh_skills if isinstance(receiver, SkillCatalogReceiver) else None,
             ),
@@ -494,11 +490,8 @@ class ApplicationHost:
         )
         try:
             client = self.runtime_services.create_client_tool_registry(
-                resources.coding,
                 javascript=self.javascript_execution,
                 desktop=self.desktop_execution,
-                image_reader=resources.image_reader,
-                execution_policy=resources.execution_policy,
                 approval_coordinator=self.approval_coordinator,
                 features=features,
             )

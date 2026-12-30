@@ -20,12 +20,6 @@ from agent.application.mcp.oauth import McpOAuthService
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.observation import TurnObservationCallbacks
 from agent.composition import create_runtime_services
-from agent.domain.approvals import (
-    ManagedNetworkRule,
-    NetworkDecision,
-    NetworkProtocol,
-)
-from agent.domain.execution_policy import Decision
 from agent.domain.policies import (
     NetworkAccess,
     PermissionSettings,
@@ -62,7 +56,7 @@ from frontends.runtime import (
 )
 from frontends.terminal.worked import emit_worked_footer
 from frontends.tui.features.conversation import ConversationCompactor
-from infrastructure.config.execution_policy_manager import ExecPolicyManager
+from infrastructure.config.network_rules import NetworkRuleStore
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.config.paths import resolve_application_layout
 from infrastructure.config.preferences import Preferences
@@ -77,7 +71,6 @@ from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
 from infrastructure.mcp.tool_runtime import CompositeToolRuntime
 from infrastructure.platform.animation import AsyncAnimManager
 from infrastructure.platform.browser import open_browser_url
-from infrastructure.platform.images import FileImageReader
 from infrastructure.platform.process_sessions import ProcessSessionManager
 from infrastructure.platform.pty import LocalInteractiveProcessCapability
 from infrastructure.platform.sandbox import SandboxClient
@@ -117,6 +110,7 @@ class BoundRootTurnRunner:
         *,
         message: str,
         native_review: ReviewIntent | None = None,
+        native_shell: bool = False,
         **kwargs: typing.Any,
     ) -> RunResult:
         """执行绑定进程级能力的根轮次。"""
@@ -127,6 +121,7 @@ class BoundRootTurnRunner:
             kernel=NativeKernel(
                 controller.local_sessions.runtime, controller.conversation.history, controller.elicitation,
                 review_request=native_review,
+                user_shell=native_shell,
                 features=controller.features,
                 agents=controller.agent_settings,
                 tool_execution=None if native_review else controller.runtime_services.tool_execution,
@@ -135,7 +130,6 @@ class BoundRootTurnRunner:
                 terminals=controller.terminals,
             ),
             approval_coordinator=controller.approval_coordinator,
-            execution_policy=controller.workspace_runtime.execution_policy,
             execution_runtime=controller.execution,
             lifecycle=controller.turn_foreground_lifecycle,
             session_factory=controller.frontend.session_factory,
@@ -349,39 +343,19 @@ def create_workspace_runtime(
 ) -> WorkspaceRuntimeOwner:
     """在唯一进程组合根装配本机工作区运行时。"""
 
-    def create_execution_policy(
-        *,
-        workspace_root: str | os.PathLike[str],
-    ) -> ExecPolicyManager:
-        """创建执行策略并把已有网络规则水合到受管代理。"""
-        manager = ExecPolicyManager(workspace_root=workspace_root)
+    def create_network_rules(*, workspace_root: str | os.PathLike[str]) -> NetworkRuleStore:
+        """仅为宿主受管代理恢复已批准的网络规则。"""
+        store = NetworkRuleStore(workspace_root)
         if network_policy is not None:
-            protocol_map = {
-                "http": NetworkProtocol.HTTP,
-                "https": NetworkProtocol.HTTPS,
-                "socks5_tcp": NetworkProtocol.SOCKS5_TCP,
-                "socks5_udp": NetworkProtocol.SOCKS5_UDP,
-            }
-            for rule in manager.policy.network_rules:
-                if rule.decision is not Decision.Allow:
-                    continue
-                protocol = protocol_map.get(rule.protocol.value)
-                if protocol is None:
-                    continue
-                network_policy.install_rule(ManagedNetworkRule(
-                    host=rule.host,
-                    protocol=protocol,
-                    decision=NetworkDecision.ALLOW,
-                    port=rule.port,
-                ))
-        return manager
+            for rule in store.rules:
+                network_policy.install_rule(rule)
+        return store
 
     return WorkspaceRuntimeOwner(
         workspace_root,
         application_layout=application_layout,
         coding_factory=create_workspace_coding,
-        execution_policy_factory=create_execution_policy,
-        image_reader_factory=FileImageReader,
+        network_rules_factory=create_network_rules,
         process_capability=process_capability,
         interactive_process_capability=interactive_process_capability,
         network_access=network_access,

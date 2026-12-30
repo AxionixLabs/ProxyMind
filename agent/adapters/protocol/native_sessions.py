@@ -336,6 +336,7 @@ async def connect_thread(
         "network": network,
         "mcpRevision": None if review else runtime.mcp_revision(),
         "skills": runtime.skill_settings() if runtime.skill_settings else None,
+        "skillRoots": [str(root) for root in runtime.skill_roots()],
         "configTime": path.stat().st_mtime_ns if path.is_file() else None,
     }
     specs = list(host.tools.values())

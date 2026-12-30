@@ -935,8 +935,9 @@ def test_workspace_coding_has_infrastructure_ownership() -> None:
 
     runtime = (PROJECT_ROOT / "infrastructure" / "workspace" / "runtime.py")
     source = runtime.read_text(encoding="utf-8-sig")
-    assert "class WorkspaceCoding(" in source
-    assert "class NativeCoding(" not in source
+    classes = {node.name for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
+    assert "WorkspaceCoding" in classes
+    assert "NativeCoding" not in classes
 
     composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
     assert "from infrastructure.workspace.runtime import WorkspaceCoding" in composition

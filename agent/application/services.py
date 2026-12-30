@@ -20,13 +20,8 @@ from agent.ports import (
     ToolRegistryPort,
     ToolRuntimeBuilder,
 )
-from agent.ports.media import ImageReaderPort
 from agent.ports.desktop import DesktopExecutionPort
-from agent.ports.workspace import (
-    ExecutionPolicy,
-    WorkspaceCodingPort,
-    WorkspaceRuntimeFactory,
-)
+from agent.ports.workspace import WorkspaceRuntimeFactory
 from .config.settings import FeatureSettings
 from .tools.execution import ToolExecutionAdapter
 from .turns.commands import TurnApplication
@@ -58,12 +53,9 @@ class ClientToolRegistryBuilder(typing.Protocol):
 
     def __call__(
         self,
-        coding: WorkspaceCodingPort,
         *,
         javascript: JavaScriptExecutionPort,
-        image_reader: ImageReaderPort,
         desktop: DesktopExecutionPort,
-        execution_policy: ExecutionPolicy | None,
         approval_coordinator: ApprovalCoordinatorPort | None,
         features: FeatureSettings | None,
     ) -> ToolRegistryPort:

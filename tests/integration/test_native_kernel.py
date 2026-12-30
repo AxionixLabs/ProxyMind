@@ -469,6 +469,9 @@ async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
         management = await runtime.configure(str(tmp_path), {"primary": primary}, store, operation="management")
         assert "AGENT_MODEL_KEY" not in management.env
         assert management.tool_capabilities is None
+        shell = await runtime.configure(str(tmp_path), {"primary": primary}, store, operation="shell")
+        assert "AGENT_MODEL_KEY" not in shell.env
+        assert "thread/tools/replace" in shell.required_capabilities
         assert "AGENT_EXEC_SERVER_URL" not in config.env
         assert 'model_providers.host.wire_api="chat"' in config.config_overrides
         assert config.server_url is None
@@ -838,6 +841,60 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("case", ["complete", "cancel", "lost", "spoof"])
+async def test_user_shell_only_submits_explicit_tui_input_once(tmp_path, case):
+    sdk = pytest.importorskip("agent_runtime")
+    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock(), user_shell=True)
+    ctx = SimpleNamespace(source="mcp" if case == "spoof" else "tui", cid="c", sid="s",
+                          turn_id="local", session_state=Mock())
+    execution = SimpleNamespace(context=ctx, goal=None, message="!echo ready | sort")
+    sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set())
+    client = Mock(request=AsyncMock(), submit_once=AsyncMock(), turn_interrupt=AsyncMock())
+    start = api.TurnStartedNotification(thread_id="tid", turn=api.Turn.model_validate({
+        "id": "shell", "status": "inProgress", "items": [],
+    }))
+    item = {
+        "type": "commandExecution", "id": "cmd", "source": "userShell", "command": "echo ready | sort",
+        "cwd": str(tmp_path), "commandActions": [], "aggregatedOutput": "ready\n",
+        "exitCode": 0, "status": "completed",
+    }
+    end = api.TurnCompletedNotification(thread_id="tid", turn=api.Turn.model_validate({
+        "id": "shell", "status": "completed", "items": [item],
+    }))
+    client.next_goal_notification = AsyncMock(side_effect=[
+        SimpleNamespace(payload=start),
+        asyncio.CancelledError() if case == "cancel" else SimpleNamespace(payload=end),
+    ])
+    with sdk.ReceiptStore() as store:
+        client.receipts = store
+        if case == "spoof":
+            assert (await kernel._submit(client, "tid", execution, sink)).status == "failed"
+            client.request.assert_not_awaited()
+            assert store.turn("tid", "local") is None
+            return
+        if case == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await kernel._submit(client, "tid", execution, sink)
+            client.turn_interrupt.assert_awaited_once_with("tid", "shell")
+        elif case == "lost":
+            client.request.side_effect = TimeoutError()
+            for _ in range(2):
+                assert (await kernel._submit(client, "tid", execution, sink)).status == "reconciliation_required"
+        else:
+            assert (await kernel._submit(client, "tid", execution, sink)).ok
+            assert store.turn("tid", "local").turn_id == "shell"
+            completed = sink.transcript.append.call_args
+            assert completed.args == ("tool.completed",)
+            data = completed.kwargs["payload"]["result"]["data"]
+            assert data["output"] == "ready\n" and data["source"] == "userShell"
+        client.request.assert_awaited_once()
+        assert client.request.await_args.args == ("thread/shellCommand", {"threadId": "tid", "command": "echo ready | sort"})
+        client.submit_once.assert_not_awaited()
+        assert client.unregister_goal_operation.call_count == client.register_goal_operation.call_count
+
+
+@pytest.mark.anyio
 async def test_goal_preflight_failure_can_retry_but_unknown_result_cannot(tmp_path):
     sdk = pytest.importorskip("agent_runtime")
     kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
@@ -1007,17 +1064,13 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
 ])
 async def test_local_registry_only_contains_host_extensions_and_script_dependencies(features, can_start):
     registry = build_client_tool_registry(
-        Mock(), javascript=Mock(can_start=can_start), image_reader=Mock(), desktop=Mock(), features=features,
+        javascript=Mock(can_start=can_start), desktop=Mock(), features=features,
     )
     tools = (await build_tool_context(client_registry=registry)).tools
     expected = set()
-    nested = set()
     if features.js_repl and can_start:
         expected.update(("cua_repl_js", "cua_repl_js_reset"))
-        nested.update(("exec_command", "write_stdin", "shell_command", "view_image"))
-        if features.computer:
-            nested.add("computer")
-    assert {tool["name"] for tool in tools} == expected | nested
+    assert {tool["name"] for tool in tools} == expected
     for mode in (None, "app", "api"):
         visible = filter_mode_tools(mode, tools)
         exported = host_tools(visible)
@@ -1025,18 +1078,49 @@ async def test_local_registry_only_contains_host_extensions_and_script_dependenc
         if "cua_repl_js" in exported:
             description = exported["cua_repl_js"]["description"]
             assert ("computer.listWindows()" in description) == features.computer
+            assert ("computer-use" in description) == features.computer
+            assert "host.tool('computer'" not in description
             assert "computer.listWindows()" not in exported["cua_repl_js_reset"]["description"]
-        assert {tool["name"] for tool in host_catalog(visible, exported)} == expected | nested
+        assert {tool["name"] for tool in host_catalog(visible, exported)} == expected
+
+
+@pytest.mark.anyio
+async def test_desktop_skill_follows_current_workspace_capabilities(repository_root, tmp_path):
+    pytest.importorskip("agent_runtime")
+    available = Mock(return_value=False)
+    runtime = NativeRuntime.discover(repository_root, tmp_path, desktop_available=available)
+    client = Mock(request=AsyncMock())
+    base = repository_root / "schematic" / "skills"
+    for enabled in (False, True, False):
+        available.return_value = enabled
+        await runtime.skills_config(client, str(tmp_path))
+        method, params = client.request.await_args.args
+        assert method == "skills/extraRoots/set"
+        expected = ["bundled", "desktop"] if enabled else ["bundled"]
+        assert params == {"extraRoots": [str((base / name).resolve()) for name in expected]}
+    skill = (base / "desktop" / "computer-use" / "SKILL.md").read_text(encoding="utf-8")
+    assert "name: computer-use" in skill and "computer.listWindows()" in skill
+    assert "host.tool(" not in skill and "target.verify(" in skill
 
 
 def test_service_tools_cannot_replace_disabled_local_capabilities():
     tools = [
         {"name": name, "inputSchema": {}, "meta": {"service": True}}
         for name in ("computer", "cua_repl_js", "cua_repl_js_reset", "exec_command", "shell_command",
-                     "write_stdin", "view_image", " lookup ")
+                     "write_stdin", "view_image", "thread/shellCommand", "command/exec", "apply_patch", " lookup ")
     ]
     assert host_tools(tools) == {}
     assert host_catalog(tools, {"cua_repl_js": {}}) == []
+
+
+def test_only_business_service_tools_can_be_nested():
+    tools = [
+        {"name": "cua_repl_js", "inputSchema": {}, "meta": {"client_builtin": True, "script_visible": True}},
+        {"name": "device_info", "inputSchema": {}, "meta": {"service": True}},
+    ]
+    script, service = host_catalog(tools, host_tools(tools))
+    assert not script["meta"]["script_visible"]
+    assert service["meta"]["script_visible"]
 
 
 def test_javascript_nested_tools_respect_turn_catalog():
@@ -1047,7 +1131,7 @@ def test_javascript_nested_tools_respect_turn_catalog():
     exported = host_tools(catalog)
     assert set(exported) == {"cua_repl_js", "cua_repl_js_reset"}
     assert {tool["name"] for tool in host_catalog(catalog, exported)} == {
-        "cua_repl_js", "cua_repl_js_reset", "computer", "shell_command",
+        "cua_repl_js", "cua_repl_js_reset",
     }
     assert host_catalog(catalog, {"computer": {}}) == []
     assert host_catalog(catalog[1:], {"cua_repl_js": {}}) == []
@@ -1063,7 +1147,7 @@ def test_untrusted_or_filtered_computer_never_enables_desktop(meta):
     exported = host_tools(catalog)
     assert set(exported) == {"cua_repl_js"}
     assert "computer.listWindows" not in exported["cua_repl_js"]["description"]
-    assert host_catalog(catalog, exported) == [script]
+    assert host_catalog(catalog, exported) == [{**script, "meta": {"client_builtin": True, "script_visible": False}}]
 
 
 @pytest.mark.anyio
@@ -1252,8 +1336,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
                 }]}
             elif javascript and len(observed) == 1 and "cua_repl_js" in names:
                 code = (
-                    'const nested = await host.tool("shell_command", {command: "echo nested-ok"});'
-                    'console.log(123 * 456, nested.data.stdout, nested.data.execution_backend);'
+                    'console.log(123 * 456);'
                     'try { await host.tool("shell_command", {command: "echo denied > forbidden.txt"}); }'
                     'catch { console.log("write-blocked"); }'
                 )
@@ -1325,11 +1408,9 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         assert len(outputs) == 1 and "cell-expected-error" in outputs[0], outputs
         assert b"cell-expected-error" in result.stdout
     elif javascript:
-        assert len(outputs) == 1 and "56088" in outputs[0] and "nested-ok" in outputs[0], outputs
+        assert len(outputs) == 1 and "56088" in outputs[0], outputs
         assert "write-blocked" in outputs[0]
         assert not (tmp_path / "forbidden.txt").exists()
-        if sys.platform == "darwin":
-            assert "macos" in outputs[0]
     if external:
         assert "mcp__sample__ping" in catalogs[0]
         assert "无法向模型提供 MCP".encode() not in result.stderr + result.stdout

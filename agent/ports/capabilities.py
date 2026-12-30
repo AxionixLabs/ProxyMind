@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
-from agent.domain.execution_policy import SandboxPermission
 from agent.protocol import (
     McpToolDefinition,
     McpToolResult,
@@ -104,7 +103,7 @@ class ProcessSpec:
     cwd: str | Path
     env: Mapping[str, str] = field(default_factory=dict)
     sandbox_mode: SandboxMode = "danger-full-access"
-    sandbox_permissions: SandboxPermission = "use_default"
+    sandbox_permissions: typing.Literal["use_default", "with_additional_permissions", "require_escalated"] = "use_default"
     additional_permissions: Mapping[str, JsonValue] | None = None
     stdin_open: bool = True
 

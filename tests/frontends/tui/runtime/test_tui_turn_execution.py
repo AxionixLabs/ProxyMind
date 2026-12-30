@@ -69,6 +69,20 @@ async def test_tui_turn_submits_frozen_input_to_bound_root_runner() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("explicit", [True, False])
+async def test_only_explicit_tui_shell_action_can_request_native_shell(explicit: bool) -> None:
+    runner = _RecordingRootTurnRunner(RunResult(status="completed"))
+    await run_tui_model_turn(
+        runner, message_text="!echo ready", pref_config={}, permissions=preset_permissions("read-only"),
+        user_shell=explicit,
+    )
+    _, message, options = runner.calls[0]
+    assert options["source"] == "tui"
+    assert message == "!echo ready"
+    assert options.get("native_shell", False) is explicit
+
+
+@pytest.mark.anyio
 async def test_tui_turn_uses_message_as_session_title() -> None:
     runner = _RecordingRootTurnRunner(RunResult(status="completed"))
 

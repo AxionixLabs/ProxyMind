@@ -7,7 +7,6 @@ import contextlib
 from agent.domain.policies import NetworkAccess
 from agent.ports.capabilities import ProcessCapability
 from agent.ports.interactive_process import InteractiveProcessCapability
-from agent.ports.media import ImageReaderFactory
 from agent.ports.network import (
     NetworkBlockedHandlerFactory,
     NetworkPolicyPort,
@@ -15,8 +14,8 @@ from agent.ports.network import (
 from agent.ports.workspace import (
     CodingFactory,
     CodingRuntime,
-    ExecutionPolicy,
-    ExecutionPolicyFactory,
+    NetworkRuleStore,
+    NetworkRuleStoreFactory,
     WorkspaceCodingPort,
     WorkspaceResources,
     WorkspaceRoot,
@@ -24,7 +23,7 @@ from agent.ports.workspace import (
 
 
 class WorkspaceRuntimeOwner:
-    """持有当前工作区的编码、Shell、媒体读取与执行策略资源。"""
+    """管理工作区的进程资源与受管代理网络规则。"""
 
     def __init__(
         self,
@@ -32,8 +31,7 @@ class WorkspaceRuntimeOwner:
         *,
         application_layout: object | None,
         coding_factory: CodingFactory,
-        execution_policy_factory: ExecutionPolicyFactory,
-        image_reader_factory: ImageReaderFactory,
+        network_rules_factory: NetworkRuleStoreFactory,
         process_capability: ProcessCapability | None = None,
         interactive_process_capability: InteractiveProcessCapability | None = None,
         network_access: NetworkAccess = "restricted",
@@ -43,8 +41,7 @@ class WorkspaceRuntimeOwner:
         """为初始工作区创建运行时资源并绑定实例工厂。"""
         self._application_layout = application_layout
         self._coding_factory = coding_factory
-        self._execution_policy_factory = execution_policy_factory
-        self._image_reader_factory = image_reader_factory
+        self._network_rules_factory = network_rules_factory
         self._process_capability = process_capability
         self._interactive_process_capability = interactive_process_capability
         self._network_access = network_access
@@ -54,10 +51,8 @@ class WorkspaceRuntimeOwner:
         self._close_tasks: set[asyncio.Task[None]] = set()
         self._closed = False
 
-        self.execution_policy = self._create_execution_policy(workspace_root)
-        self.image_reader = self._image_reader_factory(workspace_root)
+        self.network_rules = self._create_network_rules(workspace_root)
         self.coding = self._create_coding(workspace_root)
-        self.user_shell = self.coding.user_shell
 
     def replace(self, workspace_root: WorkspaceRoot) -> None:
         """替换当前工作区资源，并异步回收旧编码实例。"""
@@ -71,18 +66,15 @@ class WorkspaceRuntimeOwner:
         """创建目标能力，准备失败时保持活动工作区不变。"""
         if self._closed:
             raise RuntimeError("workspace runtime is closed")
-        execution_policy = self._create_execution_policy(workspace_root)
-        image_reader = self._image_reader_factory(workspace_root)
+        network_rules = self._create_network_rules(workspace_root)
         coding = self._create_coding(workspace_root, network_access=network_access)
-        return WorkspaceResources(coding, execution_policy, image_reader)
+        return WorkspaceResources(coding, network_rules)
 
     def activate(self, resources: WorkspaceResources) -> WorkspaceResources:
         """同步替换能力并将旧能力交给切换调用方回收。"""
-        previous = WorkspaceResources(self.coding, self.execution_policy, self.image_reader)
-        self.execution_policy = resources.execution_policy
-        self.image_reader = resources.image_reader
+        previous = WorkspaceResources(self.coding, self.network_rules)
+        self.network_rules = resources.network_rules
         self.coding = resources.coding
-        self.user_shell = resources.coding.user_shell
         return previous
 
     async def close(self) -> None:
@@ -156,12 +148,12 @@ class WorkspaceRuntimeOwner:
             network_blocked_handler_factory=self._network_blocked_handler_factory,
         )
 
-    def _create_execution_policy(
+    def _create_network_rules(
         self,
         workspace_root: WorkspaceRoot,
-    ) -> ExecutionPolicy:
-        """创建绑定指定工作区的执行策略管理器。"""
-        return self._execution_policy_factory(workspace_root=workspace_root)
+    ) -> NetworkRuleStore:
+        """创建绑定指定工作区的网络规则存储。"""
+        return self._network_rules_factory(workspace_root=workspace_root)
 
     def _retire(self, coding: CodingRuntime) -> None:
         """将旧编码实例加入当前或最终回收流程。"""

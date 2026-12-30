@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import (
@@ -195,10 +196,42 @@ async def test_window_sdk_uses_native_approval_and_consumes_observation(tmp_path
         assert clicked.result.ok and clicked.result.fields["data"]["output"] == "submitted unverifiable"
         replay = await harness.execute("await view.click(0,0)", "call_sdk_replay")
         assert not replay.result.ok and "Stale" in replay.result.text
+        session.observe.return_value = replace(
+            session.observe.return_value, reference="updated", controls=(replace(button, name="已保存"),),
+        )
+        verified = await harness.execute(
+            "nodeRepl.write((await target.verify({text:'已保存'})).effect)", "call_sdk_verify",
+        )
+        assert verified.result.ok and verified.result.fields["data"]["output"] == "confirmed"
         session.input.assert_awaited_once_with(DesktopInput("window", "observation", DesktopInvoke(0)))
         requests = [call.args[0].payload.get("arguments")["action"]
                     for call in harness.interaction.present_approval.await_args_list]
-        assert requests == ["list_windows", "observe", "invoke"]
+        assert requests == ["list_windows", "observe", "invoke", "observe"]
+
+
+@pytest.mark.anyio
+async def test_desktop_skill_examples_run_in_one_repl(tmp_path: Path, repository_root: Path) -> None:
+    skill = repository_root / "schematic" / "skills" / "desktop" / "computer-use" / "SKILL.md"
+    cells = re.findall(r"```js\n(.*?)\n```", skill.read_text(encoding="utf-8"), re.DOTALL)
+    assert len(cells) == 4
+    native = native_session()
+    control = DesktopControl(0, -1, "保存", "AXButton", "", True, False, False,
+                             DesktopBounds(0, 0, 1, 1), False, ("invoke",))
+    before = replace(native.observe.return_value, controls=(control,))
+    native.observe.side_effect = [before, replace(before, reference="next", controls=())]
+    native.input.return_value = DesktopInputResult(1, True, "unverifiable")
+    async with computer_harness(tmp_path, AsyncMock(return_value=native)) as harness:
+        for index, code in enumerate(cells):
+            if index == 1:
+                code = "var i = 0;\n" + code
+            response = await harness.execute(code, f"skill-step-{index}")
+            assert response.result.ok, response.result.text
+            if index in (1, 3):
+                assert response.result.fields["attachments"]
+        native.input.assert_awaited_once_with(DesktopInput("window", "observation", DesktopInvoke(0)))
+        requests = [call.args[0].payload.get("arguments")["action"]
+                    for call in harness.interaction.present_approval.await_args_list]
+        assert requests == ["list_windows", "observe", "invoke", "observe"]
 
 
 @pytest.mark.anyio
@@ -245,12 +278,10 @@ async def test_window_sdk_turn_rotation_and_disabled_surface(tmp_path: Path) -> 
 
 
 @pytest.mark.anyio
-async def test_turn_filter_removes_desktop_sdk_and_blocks_raw_calls(tmp_path: Path) -> None:
+async def test_private_desktop_api_requires_enabled_sdk(tmp_path: Path) -> None:
     factory = AsyncMock()
-    async with computer_harness(tmp_path, factory) as harness:
-        harness.runner.tools = [tool for tool in harness.runner.tools if tool["name"] != "computer"]
-        hidden = await harness.execute("console.log(typeof computer)", "hidden")
-        assert hidden.result.ok and hidden.result.fields["data"]["output"] == "undefined"
+    async with computer_harness(tmp_path, factory, enabled=False) as harness:
+        assert all(tool["name"] != "computer" for tool in harness.runner.tools)
         denied = await harness.execute("await host.tool('computer',{action:'list_windows'})", "raw")
         assert not denied.result.ok
         harness.interaction.present_approval.assert_not_awaited()

@@ -11,7 +11,6 @@ from dataclasses import (
 from agent.domain.policies import PermissionSettings
 from agent.ports import (
     ApprovalCoordinatorPort,
-    ExecutionPolicy,
     TurnSessionContextPort,
     TurnSessionStatePort,
     TurnCleanupPort,
@@ -169,7 +168,6 @@ class TurnContext:
     cwd: str
     permissions: PermissionSettings
     approval_coordinator: ApprovalCoordinatorPort | None = None
-    execution_policy: ExecutionPolicy | None = None
     transcript_factory: TranscriptFactory | None = None
     cleanup: TurnCleanupPort | None = None
     session_context: TurnSessionContextPort | None = None
@@ -193,7 +191,6 @@ class TurnContext:
         cwd: str,
         permissions: PermissionSettings,
         approval_coordinator: ApprovalCoordinatorPort | None = None,
-        execution_policy: ExecutionPolicy | None = None,
         transcript_factory: TranscriptFactory | None = None,
         cleanup: TurnCleanupPort | None = None,
         session_context: TurnSessionContextPort | None = None,
@@ -234,7 +231,6 @@ class TurnContext:
             cwd=str(cwd or "").strip(),
             permissions=permissions,
             approval_coordinator=approval_coordinator,
-            execution_policy=execution_policy,
             transcript_factory=transcript_factory,
             cleanup=cleanup,
             session_context=session_context,

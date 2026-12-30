@@ -171,6 +171,56 @@ def _goal_result(result: RunResult, state: str) -> RunResult:
     return replace(result, status="interrupted", reason=state, error=result.error or f"目标已停止 · {state}")
 
 
+async def run_user_shell(
+    client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution, sink: NativeOutput,
+) -> RunResult:
+    """只提交用户在交互终端显式输入的命令，沿用内核事件与去重回执。"""
+    from agent_runtime import AgentRuntimeError
+    from agent_runtime.generated.v2_all import (
+        ThreadShellCommandResponse,
+        TurnStartedNotification,
+    )
+
+    ctx = execution.context
+    command = execution.message.removeprefix("!").strip()
+    if ctx.source != "tui" or not execution.message.startswith("!") or not command or execution.goal is not None:
+        raise ValueError("仅交互终端允许显式运行用户命令")
+    token = ("turn", tid, ctx.turn_id)
+    params = {"threadId": tid, "command": command}
+    # 此 RPC 只确认接收，不返回轮次 ID。先订阅 SDK 的线程事件队列，避免快速命令先于回执完成。
+    route = client.register_goal_operation(tid)
+    current = ""
+    try:
+        if client.receipts.claim(token, params) is not None:
+            return await sink.finish(await recorded_turn(client, client.receipts, tid, ctx.turn_id))
+        await client.request("thread/shellCommand", params, response_model=ThreadShellCommandResponse)
+        async with asyncio.timeout(30):
+            while not current:
+                event = (await client.next_goal_notification(route)).payload
+                if isinstance(event, TurnStartedNotification) and event.thread_id == tid:
+                    current = event.turn.id
+        client.receipts.record(token, "accepted", current, {"turnId": current})
+        if sink.input_event:
+            sink.input_event(MarkerEvent(type="turn.started", cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id))
+        while True:
+            event = (await client.next_goal_notification(route)).payload
+            result = await sink.consume(event, current)
+            if result is not None:
+                client.receipts.record(token, "complete", current, {"turnId": current})
+                return result
+    except asyncio.CancelledError:
+        active = current or route.current_turn()
+        if active:
+            with contextlib.suppress(AgentRuntimeError, OSError, ValueError):
+                async with asyncio.timeout(3):
+                    await client.turn_interrupt(tid, active)
+        raise
+    finally:
+        client.unregister_goal_operation(route)
+        route.finish()
+        route.wake_notification_reader()
+
+
 async def run_goal(
     client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution,
     sink: NativeOutput, sessions: NativeSessions | None,

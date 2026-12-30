@@ -6,30 +6,21 @@ import typing
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent.domain.execution_policy import (
-    ExecutionPolicyAmendment,
-    ExecutionPolicyRequirement,
-)
+from agent.domain.approvals import ManagedNetworkRule
 from agent.domain.policies import NetworkAccess
 from .capabilities import ProcessCapability
 from .interactive_process import InteractiveProcessCapability
-from .media import ImageReaderPort
 from .network import (
     NetworkBlockedHandlerFactory,
     NetworkPolicyPort,
 )
-from .process_tools import (
-    UserShellPort,
-    WorkspaceProcessPort,
-)
+from .process_tools import WorkspaceProcessPort
 
 __all__ = (
     "CodingFactory",
     "CodingRuntime",
-    "ExecutionPolicy",
-    "ExecutionPolicyAmendment",
-    "ExecutionPolicyFactory",
-    "ExecutionPolicyRequirement",
+    "NetworkRuleStore",
+    "NetworkRuleStoreFactory",
     "FileSearchMatch",
     "FileSearchPort",
     "FileSearchQuery",
@@ -71,8 +62,7 @@ class WorkspaceResources:
     """保存待提交的工作区能力；创建方负责未提交资源的关闭。"""
 
     coding: "WorkspaceCodingPort"
-    execution_policy: "ExecutionPolicy"
-    image_reader: ImageReaderPort
+    network_rules: "NetworkRuleStore"
 
 
 class WorkspaceChangePort(typing.Protocol):
@@ -90,7 +80,6 @@ class WorkspaceChangePort(typing.Protocol):
 class CodingRuntime(typing.Protocol):
     """定义工作区编码能力的资源生命周期契约。"""
 
-    user_shell: UserShellPort
 
     async def close(self) -> None:
         """释放编码能力持有的全部资源。"""
@@ -105,32 +94,11 @@ class WorkspaceCodingPort(
     """聚合一个工作区内共享生命周期的命令与进程能力。"""
 
 
-@typing.runtime_checkable
-class ExecutionPolicy(typing.Protocol):
-    """定义绑定工作区的本地执行策略端口。"""
+class NetworkRuleStore(typing.Protocol):
+    """由工作区配置层保存受管代理的授权。"""
 
-    @property
-    def policy_fingerprint(self) -> str:
-        """绑定当前工作区及生效的规则，规则变化后旧授权不可复用。"""
-        ...
-
-    def create_exec_approval_requirement_for_command(
-        self,
-        command: typing.Sequence[str] | str,
-        *,
-        approval_policy: str,
-        sandbox_mode: str,
-        amendment_id: str,
-        sandbox_permissions: object,
-    ) -> ExecutionPolicyRequirement:
-        """按当前策略判定命令是否允许、需要审批或禁止。"""
-        ...
-
-    def persist_execpolicy_amendment(
-        self,
-        amendment: dict[str, object],
-    ) -> os.PathLike[str]:
-        """持久化用户确认的执行策略规则提案。"""
+    def persist_network_rule(self, rule: ManagedNetworkRule) -> Path:
+        """追加已经确认的网络规则。"""
         ...
 
 
@@ -151,10 +119,10 @@ class CodingFactory(typing.Protocol):
         ...
 
 
-class ExecutionPolicyFactory(typing.Protocol):
-    """定义组合根创建工作区执行策略的工厂契约。"""
+class NetworkRuleStoreFactory(typing.Protocol):
+    """定义组合根创建工作区网络规则的工厂契约。"""
 
-    def __call__(self, *, workspace_root: WorkspaceRoot) -> ExecutionPolicy:
+    def __call__(self, *, workspace_root: WorkspaceRoot) -> NetworkRuleStore:
         ...
 
 
@@ -162,9 +130,7 @@ class WorkspaceRuntime(typing.Protocol):
     """定义 Controller 消费的工作区资源生命周期边界。"""
 
     coding: WorkspaceCodingPort
-    execution_policy: ExecutionPolicy
-    image_reader: ImageReaderPort
-    user_shell: UserShellPort
+    network_rules: NetworkRuleStore
 
     def prepare(
         self, workspace_root: WorkspaceRoot, *, network_access: NetworkAccess,

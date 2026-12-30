@@ -34,7 +34,10 @@ from agent.adapters.protocol.native_sessions import (
     NativeSessions,
     connect_thread,
 )
-from agent.adapters.protocol.native_tasks import run_goal
+from agent.adapters.protocol.native_tasks import (
+    run_goal,
+    run_user_shell,
+)
 from agent.adapters.protocol.native_tools import (
     CommandPreview,
     project_tool,
@@ -522,6 +525,7 @@ class NativeKernel:
     history: ConversationHistoryPort
     elicitation: McpElicitationHandler | None = None
     review_request: ReviewIntent | None = None
+    user_shell: bool = False
     features: FeatureSettings = FeatureSettings()
     agents: AgentSettings = AgentSettings()
     sessions: NativeSessions | None = None
@@ -573,11 +577,11 @@ class NativeKernel:
             ))
             record_turn_started(
                 transcript, execution,
-                client_message_id=ctx.turn_id if execution.goal is None and not self.review else None,
+                client_message_id=ctx.turn_id if execution.goal is None and not self.review and not self.user_shell else None,
             )
             sink.input_event = prepared.callbacks.input_event
             try:
-                exported = {} if self.review else host_tools(tools)
+                exported = {} if self.review or self.user_shell else host_tools(tools)
                 callbacks = HostCallbacks(ctx, exported, preferences, self.elicitation)
                 sink.host = callbacks
                 if exported:
@@ -647,10 +651,11 @@ class NativeKernel:
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         config = await self.runtime.configure(
             ctx.cwd, host.preferences, None,
-            user_input=not self.review and host.elicitation is not None,
+            operation="shell" if self.user_shell else "turn",
+            user_input=not self.review and not self.user_shell and host.elicitation is not None,
             features=FeatureSettings() if self.review else self.features, agents=self.agents,
         )
-        extensions = self.runtime.extensions(ctx.cwd, include_mcp=not self.review)
+        extensions = self.runtime.extensions(ctx.cwd, include_mcp=not self.review and not self.user_shell)
         config = with_mcp_environment(config, extensions)
         params: Payload = {
             "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
@@ -693,6 +698,9 @@ class NativeKernel:
         if state is not None:
             state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=False)
         try:
+            if self.user_shell:
+                sink.submission_result = await run_user_shell(client, tid, execution, sink)
+                return sink.submission_result
             if execution.goal is not None:
                 sink.submission_result = await run_goal(client, tid, execution, sink, self.sessions)
                 return sink.submission_result

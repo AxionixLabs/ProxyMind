@@ -337,6 +337,7 @@ async def run_tui_model_turn(
     turn_runner: TuiRootTurnRunner,
     *,
     message_text: str,
+    user_shell: bool = False,
     pref_config: dict[str, typing.Any],
     permissions: PermissionSettings,
     attachments: typing.Iterable[typing.Mapping[str, typing.Any]] = (),
@@ -381,6 +382,8 @@ async def run_tui_model_turn(
         ),
         "turn_id": turn_id,
     }
+    if user_shell:
+        prompt_kwargs["native_shell"] = True
     if goal is not None:
         prompt_kwargs["goal"] = goal
     if extras:

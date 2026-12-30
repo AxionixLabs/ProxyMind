@@ -72,7 +72,6 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
         conversation=conversation,
         approval_coordinator=object(),
         workspace_runtime=SimpleNamespace(
-            execution_policy=object(),
             coding=SimpleNamespace(),
         ),
         execution=object(),

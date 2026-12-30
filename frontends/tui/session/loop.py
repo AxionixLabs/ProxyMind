@@ -617,6 +617,7 @@ async def _run_tui_loop(
             return await run_tui_model_turn(
                 turn_runner,
                 message_text=command.message,
+                user_shell=action is DispatchAction.USER_SHELL,
                 pref_config=command.pref_config_value() or {},
                 permissions=state.permissions,
                 attachments=command.attachment_values(),

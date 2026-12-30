@@ -16,12 +16,11 @@ Sidecar 是由客户端启动和关闭的独立桌面进程，用来枚举窗口
 客户端与 Aether 使用同一份 Sky 驱动，前者使用通用 v1 会话，后者的本机代理使用绑定目标的会话。
 客户端不加载驱动动态库，不持有系统控件，不在客户端绘制桌面指示层。
 
-两种平台均提供窗口枚举、界面观察、截图和输入。Windows 使用 UI Automation 和 Windows.Graphics.Capture，macOS 使用系统辅助功能与 ScreenCaptureKit。客户端只向脚本开放内部 `computer` 工具，拒绝模型直接调用。
+两种平台均提供窗口枚举、界面观察、截图和输入。Windows 使用 UI Automation 和 Windows.Graphics.Capture，macOS 使用系统辅助功能与 ScreenCaptureKit。客户端只向脚本提供 `computer` SDK，不注册同名工具。
 `computer` 与 `js_repl` 默认开启，仍按本次操作的权限规则审批。
 
 **四边泛光只用于 Computer Use。** 打开网址、使用浏览器工具或通过 Playwright 操作页面，
-都不会启动桌面泛光。通过 `computer` 操作浏览器的原生窗口仍属于桌面控制，
-在 JavaScript 中调用 `host.tool("computer", ...)` 时也遵循相同规则。
+都不会启动桌面泛光。通过 `computer` 操作浏览器的原生窗口仍属于桌面控制。
 
 有输入权限时，本轮第一次获准使用桌面后，各显示器四边出现蓝紫色泛光，
 主屏顶部的亮点两侧是向上扬起的掠翼，沿用玻璃燕子的质感，每侧主弧内还有一段较短的弧光。
@@ -147,7 +146,7 @@ js_repl = true
 
 ```javascript
 var desktopWindows = await computer.listWindows();
-console.log(desktopWindows);
+nodeRepl.write(desktopWindows);
 ```
 
 确认目标后用刚取得的 `desktopWindows[i].ref` 绑定窗口。后续调用可用 `computer.current()` 取得该目标。下例中的 `实际窗口引用` 必须替换为枚举结果：
@@ -160,18 +159,18 @@ console.log(controls.map(({index, role, name, actions, focused}) => ({index, rol
 await host.emitImage(view.result);
 ```
 
-仅启用桌面能力和嵌套工具时提供 `computer`。每步都经宿主审批，切换轮次后旧方法失效。
+桌面能力与 JS 均可用时，客户端向内核登记 `computer-use` 技能目录。技能按需提供列窗、观察、操作和核验步骤，仍受用户技能设置约束。只有脚本内的 `computer` SDK 能请求桌面操作。每步都经宿主审批，切换轮次后旧方法失效。
 `view.subtree(root, offset, limit)` 和 `await view.find(role, name, {focused: true})` 只读本次观察。
 示例只列出本次可直接操作的控件。SDK 在 `view.nodes[].actions` 中列出可用方法，将底层的 `invoke` 和 `set_value` 分别映射为 `click` 和 `fill`。
 `var button = await view.getByRole("button", {name:"保存"})` 要求按钮唯一，确认 `button.actions.includes("click")` 后才能调用 `await button.click()`。两端按钮的 `role` 均为 `button`。`view.click(x,y)` 使用本次截图的像素坐标。
 `delivery` 只表明投递情况。用 `await target.verify({text:"完成"})` 检查当前状态，`effect` 不证明状态变化由此前输入引起。
 `await target.waitFor({text:"完成"}, 3)` 仅接受声明式条件，
 最多观察 8 次，返回匹配的观察。每次输入都会消耗观察，拒绝或结果未知时也不重放。
-调用底层 `host.tool("computer", args)` 会使已有 SDK 观察失效。
+执行下一次输入前，先通过 `target.observe()` 获取新观察。遇到用户中断时立即停止。
 
-### 底层工具协议
+### SDK 与宿主的内部通信
 
-底层工具的结构化元数据从 `result.data` 读取。SDK 的 `view.result` 仅供输出截图，输入返回投递和核验结果。
+以下字段用于调试 Sky 和宿主之间的通信。脚本使用上方 SDK 即可。内部回调的结构化元数据从 `result.data` 读取。SDK 的 `view.result` 仅供输出截图，输入返回投递和核验结果。
 `host.tool` 成功返回的对象没有顶层 `ok`，工具失败会抛异常；不要用 `result.ok` 判断成败。
 坐标以截图左上角为原点，必须满足 `0 <= x < image.width`、`0 <= y < image.height`；
 `bounds.x/y` 是窗口在屏幕上的位置，不应叠加到传入的截图坐标。
@@ -387,7 +386,7 @@ Swift 原生实现位于 Sky 的 `drivers/computer`，最低 macOS 14.2，仅支
 `SkyComputer-source.zip` 放入 `DesktopSidecar.app/Contents/Resources/`。
 构建基线为 Xcode 26.3 / Swift 6.2.4；运行成品使用系统框架，不需要 Swift 或 .NET SDK。
 Intel、Rosetta 下的 x64 Python 和低于 14.2 的系统明确返回 `unsupported_platform`。
-两个平台共用脚本内的 `computer` 工具、审批流程和 Harness 会话生命周期。
+两个平台共用脚本内的 `computer` SDK、审批流程和 Harness 会话生命周期。
 
 在仓库根目录构建开发包与测试夹具：
 

@@ -1,10 +1,7 @@
 import asyncio
 import pytest
 from types import SimpleNamespace
-from unittest.mock import (
-    AsyncMock,
-    Mock,
-)
+from unittest.mock import AsyncMock
 
 from agent.harness.workspace_runtime import WorkspaceRuntimeOwner
 from agent.harness.sessions.workspace_change import WorkspaceChange
@@ -15,7 +12,6 @@ class _CodingRuntime:
     def __init__(self, root, application_layout, closed) -> None:
         self.root = root
         self.application_layout = application_layout
-        self.user_shell = object()
         self._closed = closed
 
     async def close(self) -> None:
@@ -37,8 +33,7 @@ def _runtime_owner(closed):
         "workspace-a",
         application_layout=SimpleNamespace(root="application"),
         coding_factory=create_coding,
-        execution_policy_factory=create_policy,
-        image_reader_factory=lambda root: SimpleNamespace(root=root),
+        network_rules_factory=create_policy,
     )
     return owner, policies
 
@@ -54,9 +49,7 @@ async def test_workspace_replacement_updates_resources_and_retires_previous() ->
 
     assert owner.coding.root == "workspace-b"
     assert owner.coding is not previous
-    assert owner.user_shell is owner.coding.user_shell
-    assert owner.execution_policy is policies[-1]
-    assert owner.image_reader.root == "workspace-b"
+    assert owner.network_rules is policies[-1]
     assert policies[-1].workspace_root == "workspace-b"
     assert closed == ["workspace-a"]
 
@@ -164,10 +157,9 @@ async def test_workspace_close_releases_both_process_capabilities_on_failure() -
         "workspace-a",
         application_layout=SimpleNamespace(root="application"),
         coding_factory=create_coding,
-        execution_policy_factory=(
+        network_rules_factory=(
             lambda *, workspace_root: SimpleNamespace(workspace_root=workspace_root)
         ),
-        image_reader_factory=lambda root: SimpleNamespace(root=root),
         process_capability=process_capability,
         interactive_process_capability=interactive_process_capability,
     )

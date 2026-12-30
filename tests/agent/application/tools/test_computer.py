@@ -12,7 +12,7 @@ from agent.application.approvals.legacy import domain_action_from_request
 from agent.application.approvals.models import ApprovalOutcome
 from agent.application.approvals.presentation import ToolApprovalPresentation
 from agent.application.tools.authorization import ToolTurnInterrupted
-from agent.application.tools.computer import computer_tools
+from agent.application.tools.computer import desktop_handler
 from agent.application.tools.context import ToolHandlerContext
 from agent.application.turns.context import (
     AgentContext,
@@ -66,15 +66,13 @@ def approval(decision: str) -> AsyncMock:
 
 
 @pytest.mark.anyio
-async def test_platform_keys_match_schema_and_reject_before_approval() -> None:
+async def test_platform_key_filter_rejects_invalid_input_before_approval() -> None:
     executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
     for allowed in (wire.MACOS_KEYS, wire.KEYS):
-        tool = computer_tools(executor, approval_coordinator=coordinator, allowed_keys=allowed)[0]
-        assert set(tool.input_schema["properties"]["keys"]["items"]["enum"]) == allowed
         assert "F20" in allowed
-    mac = computer_tools(executor, approval_coordinator=coordinator, allowed_keys=wire.MACOS_KEYS)[0]
+    mac = desktop_handler(executor, approval_coordinator=coordinator, allowed_keys=wire.MACOS_KEYS)
     for number in range(21, 25):
-        result = await mac.handler({"action":"press_key", "window":"w", "observation":"o", "keys":[f"F{number}"]}, context())
+        result = await mac({"action":"press_key", "window":"w", "observation":"o", "keys":[f"F{number}"]}, context())
         assert not result.ok and result.data["error"] == "invalid_arguments"
     coordinator.request_outcome.assert_not_called()
     executor.execute.assert_not_called()
@@ -90,7 +88,7 @@ async def test_platform_keys_match_schema_and_reject_before_approval() -> None:
 ])
 async def test_invalid_arguments_never_prompt_or_execute(arguments: dict[str, ThawedJsonValue]) -> None:
     executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
-    result = await computer_tools(executor, approval_coordinator=coordinator)[0].handler(arguments, context())
+    result = await desktop_handler(executor, approval_coordinator=coordinator)(arguments, context())
     assert not result.ok and result.data["error"] == "invalid_arguments"
     coordinator.request_outcome.assert_not_called()
     executor.execute.assert_not_called()
@@ -117,7 +115,7 @@ async def test_invalid_arguments_never_prompt_or_execute(arguments: dict[str, Th
 ])
 async def test_invalid_input_never_reaches_approval_or_runtime(fields: dict[str, ThawedJsonValue]) -> None:
     executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
-    result = await computer_tools(executor, approval_coordinator=coordinator)[0].handler(
+    result = await desktop_handler(executor, approval_coordinator=coordinator)(
         {"window": "window", "observation": "observation", **fields}, context())
     assert not result.ok and result.data["error"] == "invalid_arguments"
     coordinator.request_outcome.assert_not_called()
@@ -128,7 +126,7 @@ async def test_invalid_input_never_reaches_approval_or_runtime(fields: dict[str,
 async def test_input_approval_binds_exact_keys_and_reports_submission() -> None:
     executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
     executor.execute.return_value = DesktopInputResult(4, True, "unverifiable")
-    result = await computer_tools(executor, approval_coordinator=coordinator)[0].handler(
+    result = await desktop_handler(executor, approval_coordinator=coordinator)(
         {"action": "press_key", "window": "window", "observation": "observation", "keys": ["CTRL", "A"]}, context())
     payload = coordinator.request_outcome.call_args.args[0]
     action = domain_action_from_request(build_approval_request(payload))
@@ -150,7 +148,7 @@ async def test_control_approval_binds_action_target_and_full_value(operation: De
     else:
         args["action"] = "invoke"
         executor.execute.return_value = DesktopInputResult(1, True, "unverifiable")
-    result = await computer_tools(executor, approval_coordinator=coordinator)[0].handler(args, context())
+    result = await desktop_handler(executor, approval_coordinator=coordinator)(args, context())
     assert result.ok and result.data["effect"] == executor.execute.return_value.effect
     assert result.data["verified"] is False
     assert "Do not replay" in result.text and "测试" not in result.text
@@ -173,8 +171,8 @@ async def test_control_approval_binds_action_target_and_full_value(operation: De
 async def test_failed_control_action_only_advises_observation_or_stop(code: str, next_action: str) -> None:
     executor = AsyncMock(spec=DesktopExecutionPort)
     executor.execute.side_effect = DesktopError(code, "Operation interrupted")
-    tool = computer_tools(executor, approval_coordinator=approval("accept"))[0]
-    result = await tool.handler({"action": "invoke", "window": "w", "observation": "o", "target": {"element": 1}}, context())
+    tool = desktop_handler(executor, approval_coordinator=approval("accept"))
+    result = await tool({"action": "invoke", "window": "w", "observation": "o", "target": {"element": 1}}, context())
     assert not result.ok and result.data == {"error": code, "nextAction": next_action}
     executor.execute.assert_awaited_once()
     executor.reset_session.assert_not_called()
@@ -184,7 +182,7 @@ async def test_failed_control_action_only_advises_observation_or_stop(code: str,
 @pytest.mark.parametrize("decision", ["decline", "cancel"])
 async def test_denial_prevents_native_execution(decision: str) -> None:
     executor = AsyncMock(spec=DesktopExecutionPort)
-    result = await computer_tools(executor, approval_coordinator=approval(decision))[0].handler({"action": "list_windows"}, context())
+    result = await desktop_handler(executor, approval_coordinator=approval(decision))({"action": "list_windows"}, context())
     assert not result.ok
     executor.execute.assert_not_called()
 
@@ -195,7 +193,7 @@ async def test_cancel_uses_current_call_interrupt() -> None:
     runtime = context()
     runtime.interrupt_turn = AsyncMock(return_value=True)
     with pytest.raises(ToolTurnInterrupted):
-        await computer_tools(executor, approval_coordinator=approval("cancel"))[0].handler({"action": "list_windows"}, runtime)
+        await desktop_handler(executor, approval_coordinator=approval("cancel"))({"action": "list_windows"}, runtime)
     runtime.interrupt_turn.assert_awaited_once_with("call_test")
     executor.execute.assert_not_called()
 
@@ -205,7 +203,7 @@ async def test_desktop_approval_uses_local_kind_and_complete_identity() -> None:
     executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
     executor.execute.return_value = observation()
     args: dict[str, ThawedJsonValue] = {"action": "observe", "window": "window", "screenshot": True}
-    result = await computer_tools(executor, approval_coordinator=coordinator)[0].handler(args, context())
+    result = await desktop_handler(executor, approval_coordinator=coordinator)(args, context())
     payload = coordinator.request_outcome.call_args.args[0]
     request = build_approval_request(payload)
     action = domain_action_from_request(request)
@@ -227,16 +225,16 @@ async def test_approval_policy_and_reset_do_not_infer_workspace_authorization() 
     executor = AsyncMock(spec=DesktopExecutionPort)
     executor.execute.return_value = DesktopWindows((), False)
     coordinator = approval("accept")
-    tool = computer_tools(executor, approval_coordinator=coordinator)[0]
+    tool = desktop_handler(executor, approval_coordinator=coordinator)
     runtime = context()
     runtime.turn_context = replace(runtime.turn_context, permissions=replace(runtime.turn_context.permissions, approval_policy="never"))
-    denied = await tool.handler({"action": "list_windows"}, runtime)
+    denied = await tool({"action": "list_windows"}, runtime)
     assert denied.data["error"] == "approval_required"
     executor.execute.assert_not_called()
-    allowed = await tool.handler({"action": "list_windows"}, context(full_access=True))
+    allowed = await tool({"action": "list_windows"}, context(full_access=True))
     assert allowed.ok
     coordinator.request_outcome.assert_not_called()
-    reset = await tool.handler({"action": "reset"}, runtime)
+    reset = await tool({"action": "reset"}, runtime)
     assert reset.ok
     executor.reset_session.assert_awaited_once_with("sid_test", runtime.turn_context.desktop_activity)
 
@@ -246,6 +244,6 @@ async def test_missing_approval_identity_fails_closed() -> None:
     runtime = context(full_access=True)
     runtime.call_id = None
     executor = AsyncMock(spec=DesktopExecutionPort)
-    result = await computer_tools(executor, approval_coordinator=None)[0].handler({"action": "list_windows"}, runtime)
+    result = await desktop_handler(executor, approval_coordinator=None)({"action": "list_windows"}, runtime)
     assert result.data["error"] == "approval_identity_missing"
     executor.execute.assert_not_called()

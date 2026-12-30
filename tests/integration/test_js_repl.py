@@ -7,28 +7,19 @@
 """
 
 import asyncio
-import base64
-import inspect
 import json
 import os
 import re
 from collections import deque
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from mcp import types as mcp_types
 
-from agent.application.approvals.coordinator import ApprovalCoordinator
-from agent.application.approvals.legacy import DomainApprovalCoordinator
-from agent.application.approvals.models import ApprovalOutcome
-from agent.application.tools.processes import process_tools
 from agent.application.tools.javascript import (
-    _authorize_nested_tool,
     _javascript_failure_result,
     _cua_repl_js_arguments,
-    _nested_canonical_arguments,
     javascript_tools,
 )
 from agent.application.tools.coding_schemas import CUA_REPL_JS_INPUT_SCHEMA
@@ -36,22 +27,13 @@ from agent.application.tools.context import (
     NESTED_TOOL_DISPATCH_META_KEY,
     ToolHandlerContext,
 )
-from agent.application.tools.authorization import (
-    ExecutionAuthorizationError,
-    ToolTurnInterrupted,
-)
+from agent.application.tools.authorization import ExecutionAuthorizationError
 from infrastructure.mcp.local_tool_registry import ToolRegistry
 from infrastructure.mcp.local_tool_factory import build_client_tool_registry
 from infrastructure.mcp.composite_session import CompositeToolSession
 from infrastructure.mcp.nested_tool_results import _nested_tool_response
-from main import (
-    create_javascript_provider,
-    create_workspace_coding,
-)
-from infrastructure.config.execution_policy import PolicyParser
-from infrastructure.config.execution_policy_manager import ExecPolicyManager
+from main import create_javascript_provider
 from agent.ports.capabilities import SandboxMode
-from agent.ports.process_tools import WorkspaceProcessPort
 from agent.ports.javascript import (
     JavaScriptExecution,
     JavaScriptExecutionError,
@@ -68,21 +50,14 @@ from infrastructure.sidecars.javascript.process import (
 )
 from infrastructure.sidecars.javascript.protocol import FRAME_MAX_BYTES
 from infrastructure.sidecars.javascript.provider import JavaScriptSidecarProvider
-from infrastructure.workspace.runtime import WorkspaceCoding
-from infrastructure.platform.images import FileImageReader
-from agent.application.turns.context import AgentContext, ToolInvocation, TurnContext
+from agent.application.turns.context import (
+    AgentContext,
+    TurnContext,
+)
 from agent.harness.tools.client_calls import ClientToolCallRunner
 from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
-from infrastructure.mcp.nested_tool_results import nested_tool_output
-from agent.composition import open_effect_journal
 from agent.application.config.settings import FeatureSettings
-from agent.domain.policies import (
-    PermissionSettings,
-    preset_permissions,
-)
-from agent.stores.approvals.facts import InMemoryApprovalFactStore
-from agent.stores.approvals.grants import InMemorySessionGrantStore
-from tests.fixtures import public_identifiers as published
+from agent.domain.policies import preset_permissions
 
 
 @pytest.mark.parametrize("kind", [JavaScriptFailureKind.RUNTIME_ERROR, JavaScriptFailureKind.EXECUTION_TIMEOUT])
@@ -106,33 +81,6 @@ def test_javascript_failure_keeps_host_diagnostics_private(kind: JavaScriptFailu
     assert failure["text"] == "native coding failed: cua_repl_js_execution_failed"
     assert "error_summary" not in failure["data"]
     assert failure["data"]["error"] == failure["data"]["failure_context"]["error"] == "private-stderr"
-
-
-@pytest.mark.parametrize("tool", ["shell_command", "exec_command", "write_stdin"])
-def test_nested_process_tool_defaults_match_public_contract(tool: str) -> None:
-    tools = process_tools(AsyncMock(spec=WorkspaceProcessPort))
-    schema = next(item.input_schema for item in tools if item.name == tool)
-    supplied = {"session_id": "exec_test"} if tool == "write_stdin" else {"command": "echo test"}
-    canonical = _nested_canonical_arguments(tool, supplied)
-    for name, field in schema["properties"].items():
-        if "default" in field:
-            assert canonical[name] == field["default"]
-            for owner in (WorkspaceProcessPort, WorkspaceCoding):
-                assert inspect.signature(getattr(owner, tool)).parameters[name].default == canonical[name]
-    assert _nested_canonical_arguments(tool, canonical) == canonical
-
-
-def test_nested_approval_preserves_explicit_values_and_filters_untrusted_fields() -> None:
-    supplied = {"command": "echo test", "yield_time_ms": 0, "tty": False, "policy_fingerprint": "untrusted"}
-    command = _nested_canonical_arguments("exec_command", supplied)
-    assert command["yield_time_ms"] == 0 and command["tty"] is False and command["shell"] is None
-    assert "policy_fingerprint" not in command and "policy_fingerprint" in supplied
-    size = {"terminal_rows": 40, "terminal_columns": 120}
-    poll = {"session_id": "exec_test", "wait_ms": 0, **size}
-    read = _nested_canonical_arguments("write_stdin", poll)
-    assert read["wait_ms"] == 0 and not size.keys() & read.keys()
-    resized = _nested_canonical_arguments("write_stdin", {**poll, "control": "resize"})
-    assert size.items() <= resized.items()
 
 
 async def _execute(
@@ -1092,7 +1040,7 @@ def _nested_dispatch_meta(session, turn, *names):
     runner = ClientToolCallRunner(
         session=session,
         presentation=AsyncMock(),
-        tools=[{"name": name} for name in names],
+        tools=[{"name": name, "meta": {"service": True, "script_visible": True}} for name in names],
         pref_config={},
         tool_execution=McpToolExecutionAdapter(),
         activity=AsyncMock(),
@@ -1108,476 +1056,26 @@ def _nested_dispatch_meta(session, turn, *names):
 
 
 @pytest.mark.anyio
-async def test_cua_repl_js_client_tool_executes_without_shell_metadata(
-    tmp_path: Path,
-) -> None:
-    coding = create_workspace_coding(root=tmp_path, application_layout=None)
-    javascript = create_javascript_provider(
-        workspace_root=tmp_path,
-        application_layout=None,
-    )
-    registry = build_client_tool_registry(
-        coding,
-        javascript=javascript,
-        image_reader=FileImageReader(tmp_path),
-        features=FeatureSettings(js_repl=True, computer=False),
-    )
+@pytest.mark.parametrize("name", ["shell", "shell_command", "exec_command", "write_stdin", "view_image"])
+@pytest.mark.parametrize("preset", ["read-only", "full-access"])
+async def test_kernel_tools_cannot_be_reissued_by_host_js(tmp_path: Path, name: str, preset: str) -> None:
+    javascript = create_javascript_provider(workspace_root=tmp_path, application_layout=None)
+    registry = build_client_tool_registry(javascript=javascript, features=FeatureSettings(computer=False))
     session = CompositeToolSession(client_registry=registry)
     turn = TurnContext.create(
-        agent=AgentContext.root("sid_root"),
-        cid="cid_root",
-        sid="sid_root",
-        source="test",
-        pref_config={},
-        cwd=str(tmp_path),
-        permissions=preset_permissions("auto"),
-        turn_id="turn_root",
+        agent=AgentContext.root("sid_root"), cid="cid_root", sid="sid_root", source="test",
+        pref_config={}, cwd=str(tmp_path), permissions=preset_permissions(preset), turn_id="turn_root",
     )
-    image_path = tmp_path / "pixel.png"
-    image_path.write_bytes(base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
-        "AAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
-    ))
-    code = (
-        f"const out = await host.tool('view_image', {{path: {json.dumps(str(image_path))}}}); "
-        "await host.emitImage(out); console.log(out.type);"
-    )
-    arguments = {"code": code, "timeout_ms": 5000}
+    dispatch = AsyncMock()
     try:
         result = await session.call_tool(
-            "cua_repl_js",
-            arguments,
-            call_id="call_cua_repl_js",
-            meta=_nested_dispatch_meta(session, turn, "view_image"),
-            turn_context=turn,
-            pref_config={},
+            "cua_repl_js", {"code": f"await host.tool('{name}', {{}})"}, call_id="js",
+            meta={NESTED_TOOL_DISPATCH_META_KEY: dispatch}, turn_context=turn, pref_config={},
         )
-        reset = await session.call_tool(
-            "cua_repl_js_reset",
-            {},
-            call_id="call_cua_repl_js_reset",
-            turn_context=turn,
-            pref_config={},
-        )
-        after_reset = await session.call_tool(
-            "cua_repl_js",
-            {"code": "console.log(typeof out);", "timeout_ms": 5000},
-            call_id="call_cua_repl_js_after_reset",
-            turn_context=turn,
-            pref_config={},
-        )
+        assert result.isError
+        dispatch.assert_not_awaited()
     finally:
         await javascript.close()
-        await coding.close()
-
-    assert result.isError is False
-    assert result.structuredContent["data"]["output"] == "function_call_output"
-    assert result.structuredContent["attachments"][0]["mime_type"] == "image/png"
-    assert reset.isError is False
-    assert reset.structuredContent["data"]["reset"] is True
-    assert after_reset.structuredContent["data"]["output"] == "undefined"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("tool_name", ("shell_command", "exec_command"))
-@pytest.mark.parametrize(
-    ("sandbox_permissions", "justification"),
-    [(None, "需要运行诊断命令"), ("use_default", ""), ("use_default", "需要运行诊断命令")],
-)
-async def test_cua_repl_js_full_access_nested_command_accepts_justification(
-    tmp_path: Path,
-    tool_name: str,
-    sandbox_permissions: str | None,
-    justification: str,
-) -> None:
-    coding = create_workspace_coding(root=tmp_path, application_layout=None)
-    javascript = create_javascript_provider(
-        workspace_root=tmp_path,
-        application_layout=None,
-    )
-    coordinator = SimpleNamespace(request_outcome=AsyncMock())
-    manager = ExecPolicyManager(workspace_root=tmp_path, rules_paths=())
-    registry = ToolRegistry([
-        *javascript_tools(
-            javascript,
-            approval_coordinator=coordinator,
-            execution_policy=manager,
-        ),
-        *process_tools(coding),
-    ])
-    session = CompositeToolSession(client_registry=registry)
-    turn = TurnContext.create(
-        agent=AgentContext.root("sid_justification"),
-        cid="cid_justification",
-        sid="sid_justification",
-        source="test",
-        pref_config={},
-        cwd=str(tmp_path),
-        permissions=preset_permissions("full-access"),
-        turn_id="turn_justification",
-    )
-    arguments = {
-        "command": "echo sandbox-justification-ok",
-        "justification": justification,
-    }
-    if sandbox_permissions is not None:
-        arguments["sandbox_permissions"] = sandbox_permissions
-    code = (
-        f"const result = await host.tool({json.dumps(tool_name)}, {json.dumps(arguments)}); "
-        "console.log(JSON.stringify(result.output));"
-    )
-    try:
-        result = await session.call_tool(
-            "cua_repl_js",
-            {"code": code, "timeout_ms": 30_000},
-            call_id="call_justification",
-            meta=_nested_dispatch_meta(session, turn, tool_name),
-            turn_context=turn,
-            pref_config={},
-        )
-    finally:
-        await javascript.close()
-        await coding.close()
-
-    assert result.isError is False, result.structuredContent
-    command_result = json.loads(result.structuredContent["data"]["output"])
-    assert command_result["exit_code"] == 0
-    assert command_result["sandbox_mode"] == "danger-full-access"
-    assert command_result["execution_backend"] == "local"
-    assert command_result["stdout"].strip() == "sandbox-justification-ok"
-    coordinator.request_outcome.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_cua_repl_js_nested_shell_uses_local_approval(tmp_path: Path) -> None:
-    events = []
-
-    class Coordinator:
-        def __init__(self) -> None:
-            self.requests = []
-
-        async def request_outcome(self, approval):
-            self.requests.append(approval)
-            events.append("approval")
-            return ApprovalOutcome.create(
-                "accept",
-                source="user",
-                reason="user",
-            )
-
-    coordinator = Coordinator()
-    coding = create_workspace_coding(root=tmp_path, application_layout=None)
-    javascript = create_javascript_provider(
-        workspace_root=tmp_path,
-        application_layout=None,
-    )
-    coding.shell_command = AsyncMock(return_value=coding.ok_result(
-        "nested shell completed",
-        output="nested-ok",
-    ))
-    exec_policy_manager = ExecPolicyManager(
-        workspace_root=tmp_path,
-        rules_paths=(),
-        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
-    )
-    registry = ToolRegistry([
-        *javascript_tools(
-            javascript,
-            approval_coordinator=coordinator,
-            execution_policy=exec_policy_manager,
-        ),
-        *process_tools(coding),
-    ])
-    session = CompositeToolSession(client_registry=registry)
-    turn = TurnContext.create(
-        agent=AgentContext.root("sid_nested"),
-        cid="cid_nested",
-        sid="sid_nested",
-        source="test",
-        pref_config={},
-        cwd=str(tmp_path),
-        permissions=preset_permissions("auto"),
-        turn_id="turn_nested",
-    )
-    arguments = {
-        "code": "await host.tool('shell_command', {command: 'rm -rf nested'});",
-        "timeout_ms": 5000,
-    }
-
-    async def dispatch_nested(tool, args, call_id):
-        events.append("dispatch")
-        result = await session.call_tool(
-            tool,
-            args,
-            call_id=call_id,
-            turn_context=turn,
-            pref_config={},
-        )
-        return nested_tool_output(
-            session,
-            tool_name=tool,
-            result=result,
-            call_id=call_id,
-        )
-
-    try:
-        result = await session.call_tool(
-            "cua_repl_js",
-            arguments,
-            call_id="call_nested",
-            turn_context=turn,
-            pref_config={},
-            meta={"_nested_tool_dispatch": dispatch_nested},
-        )
-    finally:
-        await javascript.close()
-        await coding.close()
-
-    assert result.isError is False
-    assert result.structuredContent["data"]["output"] == ""
-    assert "nested shell completed" not in result.structuredContent["data"]["output"]
-    assert events == ["approval", "dispatch"]
-    assert coordinator.requests[0]["tool"] == "shell_command"
-    assert coordinator.requests[0]["command"] == "rm -rf nested"
-    coding.shell_command.assert_awaited_once()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("change", [
-    {"sid": "other"}, {"cid": "other"}, {"tool": "shell_command"}, {"workspace": "other"},
-    {"mode": "read-only"}, {"network": "enabled"}, {"reviewer": "auto_review"}, {"policy": "untrusted"},
-    {"args": {"command": "echo other"}}, {"args": {"cwd": "other"}}, {"args": {"environment_id": "other"}},
-    {"args": {"shell": "/bin/bash"}}, {"args": {"tty": True}}, {"args": {"sandbox_permissions": "require_escalated"}},
-    {"rules": 'prefix_rule(pattern=["other"], decision="prompt")'},
-])
-async def test_nested_session_approval_matches_only_the_same_execution_boundary(tmp_path, change):
-    prompt_rule = 'prefix_rule(pattern=["echo"], decision="prompt")\n'
-    manager = ExecPolicyManager(workspace_root=tmp_path, rules_paths=(), policy=PolicyParser.new(prompt_rule).build())
-    ui = SimpleNamespace(
-        approval_source="user", approval_snapshot_changed=lambda snapshot: None,
-        begin_approval_session=AsyncMock(), end_approval_session=AsyncMock(),
-        present_approval=AsyncMock(return_value="acceptForSession"),
-    )
-    grants = InMemorySessionGrantStore()
-    coordinator = DomainApprovalCoordinator(
-        ApprovalCoordinator(ui), fact_store=InMemoryApprovalFactStore(), grant_store=grants,
-    )
-
-    async def authorize(
-        turn_id, *, sid="session", cid="client", tool="exec_command", workspace=".",
-        mode="workspace-write", network="restricted", reviewer="user", policy="on-request", args=None, rules="",
-    ):
-        if rules:
-            manager.policy = PolicyParser.new(prompt_rule + rules).build()
-        turn = TurnContext.create(
-            agent=AgentContext.root(sid), cid=cid, sid=sid, source="test", pref_config={},
-            cwd=str(tmp_path / workspace), turn_id=f"turn_{turn_id}",
-            permissions=PermissionSettings(mode, policy, approvals_reviewer=reviewer, network_access=network),
-        )
-        runtime = ToolHandlerContext(session=SimpleNamespace(), turn_context=turn, pref_config={}, call_id="outer")
-        await _authorize_nested_tool(
-            runtime, tool=tool, call_id="nested", execution_policy=manager,
-            approval_coordinator=coordinator,
-            arguments={"command": "echo hello", "policy_fingerprint": "untrusted", **(args or {})},
-        )
-
-    try:
-        await authorize("first")
-        await authorize("second")
-        assert ui.present_approval.await_count == 1
-        await authorize("third", **change)
-        assert ui.present_approval.await_count == 2
-        manager.policy = PolicyParser.new('prefix_rule(pattern=["echo"], decision="forbidden")').build()
-        with pytest.raises(ExecutionAuthorizationError) as failure:
-            await authorize("forbidden")
-        assert failure.value.reason == "local_exec_policy_forbidden"
-        assert ui.present_approval.await_count == 2
-        manager.policy = PolicyParser.new(prompt_rule).build()
-        await grants.clear("session")
-        await authorize("reopened")
-        assert ui.present_approval.await_count == 3
-    finally:
-        await coordinator.close()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("preset", ["auto", "full-access"])
-@pytest.mark.parametrize("cwd", [None, "subdir"])
-async def test_nested_permission_requests_cannot_reuse_kernel_grants(
-    tmp_path: Path, preset: str, cwd: str | None,
-) -> None:
-    turn = TurnContext.create(
-        agent=AgentContext.root("sid_local"), cid="cid_local", sid="sid_local", source="test",
-        pref_config={}, cwd=str(tmp_path), permissions=preset_permissions(preset), turn_id="turn_local",
-    )
-    runtime = ToolHandlerContext(session=SimpleNamespace(), turn_context=turn, pref_config={})
-    policy = ExecPolicyManager(workspace_root=tmp_path, rules_paths=())
-    coordinator = AsyncMock()
-    coordinator.request_outcome.return_value = SimpleNamespace(decision="acceptForSession")
-    with pytest.raises(ExecutionAuthorizationError) as failure:
-        await _authorize_nested_tool(
-            runtime, tool="shell_command", call_id="nested", execution_policy=policy,
-            approval_coordinator=coordinator,
-            arguments={
-                "command": "echo hello", "sandbox_permissions": "with_additional_permissions",
-                **({"cwd": cwd} if cwd else {}),
-                "additional_permissions": {"file_system": {"read": ["relative"]}},
-            },
-        )
-    if preset == "full-access":
-        assert failure.value.reason == "additional_permissions_approval_required"
-        coordinator.request_outcome.assert_not_awaited()
-    else:
-        assert failure.value.reason == "nested_tool_approval_denied"
-        request = coordinator.request_outcome.await_args.args[0]
-        assert request["sid"] == turn.sid and request["turn_id"] == turn.turn_id
-        assert request["available_decisions"] == ["accept", "decline", "cancel"]
-        workdir = (tmp_path / (cwd or ".")).resolve()
-        assert request["cwd"] == str(workdir)
-        assert request["additional_permissions"] == {"file_system": {"read": [str(workdir / "relative")]}}
-
-
-@pytest.mark.anyio
-async def test_nested_approval_cancel_interrupts_turn(tmp_path: Path) -> None:
-    class Coordinator:
-        async def request_outcome(self, _approval):
-            return ApprovalOutcome.create(
-                "cancel",
-                source="user",
-                reason="user",
-            )
-
-    turn = TurnContext.create(
-        agent=AgentContext.root("sid_nested_cancel"),
-        cid="cid_nested_cancel",
-        sid="sid_nested_cancel",
-        source="test",
-        pref_config={},
-        cwd=str(tmp_path),
-        permissions=preset_permissions("auto"),
-        turn_id="turn_nested_cancel",
-    )
-    interrupt = AsyncMock(return_value=True)
-    runtime = ToolHandlerContext(
-        session=SimpleNamespace(),
-        turn_context=turn,
-        pref_config={},
-        interrupt_turn=interrupt,
-    )
-    manager = ExecPolicyManager(
-        workspace_root=tmp_path,
-        rules_paths=(),
-        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
-    )
-
-    with pytest.raises(ToolTurnInterrupted):
-        await _authorize_nested_tool(
-            runtime,
-            tool="shell_command",
-            arguments={"command": "rm -rf nested"},
-            approval_coordinator=Coordinator(),
-            execution_policy=manager,
-            call_id="nested-cancel",
-        )
-
-    interrupt.assert_awaited_once_with("nested-cancel")
-
-
-@pytest.mark.anyio
-async def test_cua_repl_js_nested_shell_stays_inside_javascript_trace_after_approval(
-    tmp_path: Path,
-) -> None:
-    events = []
-
-    class Approval:
-        async def request_outcome(self, approval):
-            events.append(("approval", approval["command"]))
-            return ApprovalOutcome.create(
-                "accept",
-                source="user",
-                reason="user",
-            )
-
-    class Presentation:
-        async def emit(self, view):
-            events.append(("view", view))
-
-    coding = create_workspace_coding(root=tmp_path, application_layout=None)
-    javascript = create_javascript_provider(
-        workspace_root=tmp_path,
-        application_layout=None,
-    )
-    coding.shell_command = AsyncMock(return_value=coding.ok_result(
-        "nested shell completed",
-        command="echo nested",
-        output="nested-ok",
-        output_lines=["nested-ok"],
-        exit_code=0,
-    ))
-    exec_policy_manager = ExecPolicyManager(
-        workspace_root=tmp_path,
-        rules_paths=(),
-        writable_rules_path=tmp_path / published.DEFAULT_HOME / "rules" / "default.rules",
-    )
-    registry = ToolRegistry([
-        *javascript_tools(
-            javascript,
-            approval_coordinator=Approval(),
-            execution_policy=exec_policy_manager,
-        ),
-        *process_tools(coding),
-    ])
-    session = CompositeToolSession(client_registry=registry)
-    turn = TurnContext.create(
-        agent=AgentContext.root("sid_nested_trace"),
-        cid="cid_nested_trace",
-        sid="sid_nested_trace",
-        source="test",
-        pref_config={},
-        cwd=str(tmp_path),
-        permissions=preset_permissions("auto"),
-        turn_id="turn_nested_trace",
-    )
-    runner = ClientToolCallRunner(
-        session=session,
-        presentation=Presentation(),
-        tools=[
-            {"name": "cua_repl_js", "meta": {"client_builtin": True}},
-            {"name": "shell_command", "meta": {"client_builtin": True}},
-        ],
-        pref_config={},
-        tool_execution=McpToolExecutionAdapter(),
-        activity=SimpleNamespace(
-            tool_started=AsyncMock(),
-            tool_completed=AsyncMock(),
-        ),
-        effect_journal=open_effect_journal(tmp_path / "effects.db", cid="cid_nested_trace", sid="sid_nested_trace"),
-    )
-
-    try:
-        outcome = await runner.execute(
-            ToolInvocation(
-                turn=turn,
-                call_id="call-js",
-                name="cua_repl_js",
-                arguments={
-                    "code": (
-                        'await host.tool("shell_command", {'
-                        'command: "echo nested", '
-                        'sandbox_permissions: "require_escalated"'
-                        '});'
-                    ),
-                    "timeout_ms": 5000,
-                },
-            ),
-        )
-    finally:
-        await javascript.close()
-        await coding.close()
-
-    assert events == [("approval", "echo nested")]
-    coding.shell_command.assert_awaited_once()
-    assert outcome.result.fields["data"]["output"] == ""
 
 
 def test_cua_repl_js_function_bridge_preserves_mixed_image_content() -> None:
@@ -1633,15 +1131,11 @@ async def test_cua_repl_js_mcp_bridge_preserves_type_and_image_rules(
                 ))
             return mcp_types.CallToolResult(content=content, isError=False)
 
-    coding = create_workspace_coding(root=tmp_path, application_layout=None)
     javascript = create_javascript_provider(
         workspace_root=tmp_path,
         application_layout=None,
     )
-    registry = ToolRegistry([
-        *javascript_tools(javascript),
-        *process_tools(coding),
-    ])
+    registry = ToolRegistry(javascript_tools(javascript))
     session = CompositeToolSession(
         service_session=ServiceSession(),
         client_registry=registry,
@@ -1696,7 +1190,6 @@ async def test_cua_repl_js_mcp_bridge_preserves_type_and_image_rules(
         )
     finally:
         await javascript.close()
-        await coding.close()
 
     mixed_output = mixed.structuredContent["data"]["output"]
     assert "mcp_tool_call_output 2" in mixed_output

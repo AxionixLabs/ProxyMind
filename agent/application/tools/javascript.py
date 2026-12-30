@@ -2,47 +2,35 @@
 # Notes: ==== Runtime ====
 
 import typing
-from pathlib import Path
+from dataclasses import replace
 
-from agent.application.approvals.amendments import approval_execpolicy_amendment
 from agent.application.tools.authorization import (
     ExecutionAuthorizationError,
-    ToolTurnInterrupted,
     reject_model_execution,
 )
 from agent.application.tools.coding_schemas import (
     CUA_REPL_JS_INPUT_SCHEMA,
     CUA_REPL_JS_RESET_INPUT_SCHEMA,
-    EXEC_COMMAND_INPUT_SCHEMA,
-    SHELL_COMMAND_INPUT_SCHEMA,
-    WRITE_STDIN_INPUT_SCHEMA,
 )
+from agent.application.tools.computer import COMPUTER_JS_GUIDANCE
 from agent.application.tools.context import (
-    NESTED_COMPUTER_META_KEY,
+    DESKTOP_DISPATCH_META_KEY,
     ToolHandlerContext,
 )
-from agent.application.tools.definitions import ClientTool
+from agent.application.tools.definitions import (
+    ClientTool,
+    ToolHandler,
+)
 from agent.application.tools.execution_results import (
     client_execution_failure,
     client_execution_result,
 )
-from agent.application.tools.processes import (
-    EXEC_COMMAND_TOOL,
-    SHELL_COMMAND_TOOL,
-    WRITE_STDIN_TOOL,
-)
 from agent.application.tools.results import LocalToolResult
-from agent.domain.execution_policy import validate_sandbox_permission_arguments
-from agent.domain.identifiers import derive_stable_id
-from agent.domain.permission_profiles import (
-    normalize_permission_profile,
-    normalize_working_directory,
-)
 from agent.domain.tool_policy import (
     CUA_REPL_JS_RESET_TOOL,
     CUA_REPL_JS_TOOL,
+    KERNEL_ONLY_TOOLS,
 )
-from agent.ports.approvals import ApprovalCoordinatorPort
 from agent.ports.javascript import (
     JavaScriptExecution,
     JavaScriptExecutionError,
@@ -52,22 +40,14 @@ from agent.ports.javascript import (
     JavaScriptResetDisposition,
     NestedToolOutput,
 )
-from agent.ports.workspace import ExecutionPolicy
 
 __all__ = (
     "CUA_REPL_JS_TOOL_NAMES",
-    "NESTED_PROCESS_TOOLS",
     "javascript_tools",
 )
 
 
 CUA_REPL_JS_TOOL_NAMES = frozenset({CUA_REPL_JS_TOOL, CUA_REPL_JS_RESET_TOOL})
-_PROCESS_SCHEMAS = {
-    SHELL_COMMAND_TOOL: SHELL_COMMAND_INPUT_SCHEMA,
-    EXEC_COMMAND_TOOL: EXEC_COMMAND_INPUT_SCHEMA,
-    WRITE_STDIN_TOOL: WRITE_STDIN_INPUT_SCHEMA,
-}
-NESTED_PROCESS_TOOLS = frozenset(_PROCESS_SCHEMAS)
 
 CUA_REPL_JS_DESCRIPTION = (
     "在当前 sid 持有的持久 Node.js Kernel 中执行 JavaScript，支持顶层 await 和 fetch。"
@@ -84,7 +64,7 @@ CUA_REPL_JS_DESCRIPTION = (
     "不要为持久代码包裹整段块作用域。Kernel 禁止 process、node:process、child_process、"
     "node:child_process、worker_threads 和 node:worker_threads。"
     "await host.tool(name, args) 只可调用本轮宿主允许的嵌套工具，沿用对应工具的参数校验、"
-    "权限和审批流程。执行命令时按需使用 await host.tool(\"shell_command\", {command: \"...\"})。"
+    "权限和审批流程。Shell、进程交互和图片文件读取使用本轮内核提供的原生工具，不能通过 host.tool 调用。"
     "调用成功返回 function_call_output。"
     "本地工具的结构化元数据始终读取 result.data（包括有图和无图）；result.output 是展示内容。"
     "成功返回的 function_call_output 没有顶层 ok；工具失败时 await host.tool 会抛异常，不要检查 result.ok。"
@@ -97,12 +77,7 @@ CUA_REPL_JS_DESCRIPTION = (
 )
 
 
-def javascript_tools(
-    executor: JavaScriptExecutionPort,
-    *,
-    approval_coordinator: ApprovalCoordinatorPort | None = None,
-    execution_policy: ExecutionPolicy | None = None,
-) -> list[ClientTool]:
+def javascript_tools(executor: JavaScriptExecutionPort, *, desktop: ToolHandler | None = None) -> list[ClientTool]:
     """构造持久 JavaScript 内核工具及其嵌套调用编排。"""
 
     async def cua_repl_js_handler(
@@ -121,7 +96,7 @@ def javascript_tools(
                 error=error,
             )
 
-        computer_enabled = (runtime.meta or {}).get(NESTED_COMPUTER_META_KEY) is True
+        dispatch_desktop = (runtime.meta or {}).get(DESKTOP_DISPATCH_META_KEY)
 
         async def call_nested_tool(
             tool_name: str,
@@ -129,18 +104,14 @@ def javascript_tools(
             call_id: str,
         ) -> NestedToolOutput:
             """在当前 Turn 的工具生命周期内执行嵌套调用。"""
-            if tool_name in CUA_REPL_JS_TOOL_NAMES or (tool_name == "computer" and not computer_enabled):
+            if tool_name == "computer":
+                if desktop is None or not callable(dispatch_desktop) or not call_id.strip():
+                    raise RuntimeError("desktop is unavailable in this turn")
+                return await dispatch_desktop(desktop, tool_arguments, replace(runtime, call_id=call_id))
+            if tool_name in KERNEL_ONLY_TOOLS or tool_name in CUA_REPL_JS_TOOL_NAMES:
                 raise RuntimeError(f"tool is unavailable in this turn: {tool_name}")
             if runtime.nested_tool_dispatch is None:
                 raise RuntimeError("nested tool dispatch is unavailable")
-            await _authorize_nested_tool(
-                runtime,
-                tool=tool_name,
-                arguments=tool_arguments,
-                approval_coordinator=approval_coordinator,
-                execution_policy=execution_policy,
-                call_id=call_id,
-            )
             return await runtime.nested_tool_dispatch(
                 tool_name,
                 tool_arguments,
@@ -156,7 +127,7 @@ def javascript_tools(
                     cwd=turn.cwd,
                     access_mode=turn.permissions.sandbox_mode,
                     timeout_ms=int(args["timeout_ms"]),
-                    computer_turn=turn.turn_id if computer_enabled and runtime.nested_tool_dispatch else None,
+                    computer_turn=turn.turn_id if desktop is not None and callable(dispatch_desktop) else None,
                 ),
                 call_tool=call_nested_tool,
             )
@@ -216,7 +187,7 @@ def javascript_tools(
     return [
         ClientTool(
             name=CUA_REPL_JS_TOOL,
-            description=CUA_REPL_JS_DESCRIPTION,
+            description=CUA_REPL_JS_DESCRIPTION + ("\n" + COMPUTER_JS_GUIDANCE if desktop is not None else ""),
             input_schema=CUA_REPL_JS_INPUT_SCHEMA,
             meta={"hidden": False, "domain": "coding", "class": "shell"},
             handler=cua_repl_js_handler,
@@ -286,205 +257,6 @@ def _cua_repl_js_reset_arguments(
             f"{sorted(arguments)}",
         )
     return {}
-
-
-def _nested_canonical_arguments(
-    tool: str,
-    arguments: dict[str, typing.Any],
-) -> dict[str, typing.Any]:
-    """仅用进程工具公开字段与默认值生成审批参数，保留宿主的环境标识。"""
-    properties = _PROCESS_SCHEMAS[tool]["properties"]
-    ignore_size = tool == WRITE_STDIN_TOOL and arguments.get("control") != "resize"
-    canonical = {}
-    for name, field in properties.items():
-        if ignore_size and name in {"terminal_rows", "terminal_columns"}:
-            continue
-        if name in arguments:
-            canonical[name] = arguments[name]
-        elif "default" in field:
-            canonical[name] = field["default"]
-    if tool == EXEC_COMMAND_TOOL:
-        canonical["shell"] = arguments.get("shell") or None
-    if tool != WRITE_STDIN_TOOL and arguments.get("environment_id") not in (None, ""):
-        canonical["environment_id"] = str(arguments["environment_id"])
-    return canonical
-
-
-async def _authorize_nested_tool(
-    runtime: ToolHandlerContext,
-    *,
-    tool: str,
-    arguments: dict[str, typing.Any],
-    approval_coordinator: ApprovalCoordinatorPort | None,
-    execution_policy: ExecutionPolicy | None,
-    call_id: str,
-) -> None:
-    """按本地规则审批 JavaScript 发起的嵌套进程调用。"""
-    if tool not in NESTED_PROCESS_TOOLS:
-        return None
-    if execution_policy is None:
-        raise ExecutionAuthorizationError(
-            "nested_tool_policy_unavailable",
-            f"execution policy is required for nested {tool} command",
-        )
-
-    permissions = runtime.turn_context.permissions
-    try:
-        sandbox_permissions = validate_sandbox_permission_arguments(arguments)
-    except ValueError as error:
-        raise ExecutionAuthorizationError(
-            "sandbox_permissions_invalid",
-            str(error),
-        ) from error
-
-    canonical = _nested_canonical_arguments(tool, arguments)
-    command_cwd = normalize_working_directory(
-        Path(runtime.turn_context.cwd) / str(canonical.get("cwd") or ".").strip()
-    )
-    additional_permissions = arguments.get("additional_permissions")
-    if additional_permissions is not None:
-        try:
-            additional_permissions = normalize_permission_profile(
-                additional_permissions,
-                cwd=command_cwd,
-            )
-        except ValueError as error:
-            raise ExecutionAuthorizationError(
-                "additional_permissions_invalid",
-                str(error),
-            ) from error
-
-    requirement = execution_policy.create_exec_approval_requirement_for_command(
-        str(arguments.get("command") or ""),
-        approval_policy=permissions.approval_policy,
-        sandbox_mode=permissions.sandbox_mode,
-        amendment_id=f"local-rule-{call_id}",
-        sandbox_permissions=sandbox_permissions,
-    )
-    if requirement.state == "forbidden":
-        raise ExecutionAuthorizationError(
-            "local_exec_policy_forbidden",
-            requirement.reason
-            or f"local execution policy forbids nested {tool} command",
-        )
-
-    additional_approval_required = (
-        sandbox_permissions == "with_additional_permissions"
-        and bool(additional_permissions)
-    )
-    if (
-        additional_approval_required
-        and runtime.turn_context.permissions.approval_policy == "never"
-    ):
-        raise ExecutionAuthorizationError(
-            "additional_permissions_approval_required",
-            "additional permissions require approval, but approval policy is never",
-        )
-
-    requires_approval = (
-        requirement.state == "needs_approval"
-        or additional_approval_required
-    )
-    approved = not requires_approval
-    if additional_permissions is not None:
-        canonical["additional_permissions"] = additional_permissions
-
-    if requires_approval:
-        if approval_coordinator is None:
-            raise ExecutionAuthorizationError(
-                "nested_tool_approval_unavailable",
-                f"approval coordinator is required for nested {tool} command",
-            )
-
-        turn = runtime.turn_context
-        agent = turn.agent
-        approval: dict[str, typing.Any] = {
-            "id": derive_stable_id("nested", turn.cid, turn.sid, turn.turn_id, agent.agent_id, runtime.call_id, call_id),
-            "sid": turn.sid,
-            "turn_id": turn.turn_id,
-            "nested_scope": {
-                "cid": turn.cid,
-                "agent": agent.agent_id,
-                "workspace": turn.cwd,
-                "cwd": canonical.get("cwd"),
-                "tool": tool,
-                "shell": canonical.get("shell"),
-                "sandbox_mode": permissions.sandbox_mode,
-                "approval_policy": permissions.approval_policy,
-                "approvals_reviewer": permissions.approvals_reviewer,
-                "network_access": permissions.network_access,
-                "policy_fingerprint": execution_policy.policy_fingerprint,
-            },
-            "cwd": command_cwd,
-            "sandbox_permissions": sandbox_permissions,
-            "environment_id": canonical.get("environment_id"),
-            "tty": canonical.get("tty"),
-            "additional_permissions": additional_permissions,
-            "call_id": call_id,
-            "tool": tool,
-            "arguments": canonical,
-            "command": str(canonical.get("command") or ""),
-            "environment": (
-                "host" if sandbox_permissions == "require_escalated" else "local"
-            ),
-            "justification": str(
-                arguments.get("justification")
-                or "JavaScript requested a nested local process tool."
-            ),
-            "agent_id": agent.agent_id,
-            "agent_type": agent.agent_type,
-            "agent_depth": agent.depth,
-        }
-
-        amendment = requirement.proposed_execpolicy_amendment
-        if additional_approval_required:
-            approval["available_decisions"] = ["accept", "decline", "cancel"]
-        elif amendment is not None:
-            approval["proposed_execpolicy_amendment"] = {
-                "id": amendment.id,
-                "command_prefix": list(amendment.command_prefix),
-                "display": amendment.display,
-            }
-
-        outcome = await approval_coordinator.request_outcome(approval)
-        decision = outcome.decision
-        if decision == "cancel":
-            if runtime.interrupt_turn is None:
-                raise ExecutionAuthorizationError(
-                    "nested_tool_approval_cancelled",
-                    f"nested {tool} approval was cancelled",
-                )
-            interrupted = await runtime.interrupt_turn(call_id)
-            if not interrupted:
-                raise ExecutionAuthorizationError(
-                    "nested_tool_approval_cancelled",
-                    f"nested {tool} approval could not interrupt the turn",
-                )
-            raise ToolTurnInterrupted(
-                f"nested {tool} approval cancelled the turn"
-            )
-
-        approved = decision == "accept"
-        if not additional_approval_required and decision == "acceptForSession":
-            approved = amendment is None
-        elif not additional_approval_required and decision == "acceptWithExecpolicyAmendment":
-            proposal = approval_execpolicy_amendment(approval)
-            if proposal is None:
-                approved = False
-            else:
-                try:
-                    execution_policy.persist_execpolicy_amendment({
-                        "command_prefix": list(proposal.command_prefix),
-                    })
-                    approved = True
-                except (OSError, UnicodeError, ValueError):
-                    approved = False
-
-    if not approved:
-        raise ExecutionAuthorizationError(
-            "nested_tool_approval_denied",
-            f"nested {tool} call was not approved",
-        )
 
 
 def _authorization_failure(

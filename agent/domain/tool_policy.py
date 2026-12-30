@@ -8,6 +8,11 @@ Rule = dict[str, typing.Any]
 CUA_REPL_JS_TOOL = "cua_repl_js"
 CUA_REPL_JS_RESET_TOOL = "cua_repl_js_reset"
 
+KERNEL_ONLY_TOOLS = frozenset({
+    "exec_command", "shell_command", "write_stdin", "shell", "view_image",
+    "apply_patch", "request_permissions", "update_plan", "thread/shellCommand", "command/exec",
+})
+
 ToolFilterMode = typing.Literal["app", "api"]
 ModeToolPolicy = dict[str, tuple[Rule, ...] | None]
 

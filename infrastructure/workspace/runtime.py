@@ -4,30 +4,14 @@
 import os
 import typing
 
-from agent.domain.execution_policy import SandboxPermission
-from agent.domain.permission_profiles import PermissionProfile
-from agent.ports.capabilities import SandboxMode
-from agent.ports.process_tools import (
-    EXEC_COMMAND_DEFAULT_COLUMNS,
-    EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC,
-    EXEC_COMMAND_DEFAULT_OUTPUT_CHARS,
-    EXEC_COMMAND_DEFAULT_ROWS,
-    EXEC_COMMAND_DEFAULT_TIMEOUT_SEC,
-    EXEC_COMMAND_DEFAULT_YIELD_MS,
-    SHELL_COMMAND_DEFAULT_TIMEOUT_SEC,
-    WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
-    WRITE_STDIN_DEFAULT_WAIT_MS,
-    ProcessSessionSnapshot,
-)
+from pathlib import Path
+
+from agent.ports.process_tools import ProcessSessionSnapshot
 from infrastructure.platform.process_sessions import ProcessSessionManager
-from infrastructure.workspace.commands.process import ProcessCommandExecutor
-from infrastructure.workspace.commands.shell import ShellCommandExecutor
-from infrastructure.workspace.commands.user_shell import UserShellExecution
-from infrastructure.workspace.context import WorkspaceContext
 
 
-class WorkspaceCoding(WorkspaceContext):
-    """聚合绑定同一工作区生命周期的编码执行能力。"""
+class WorkspaceCoding:
+    """管理绑定当前工作区的进程快照。"""
 
     def __init__(
         self,
@@ -36,124 +20,11 @@ class WorkspaceCoding(WorkspaceContext):
         process_sessions: ProcessSessionManager,
     ) -> None:
         """初始化共享运行时状态并装配各能力组件。"""
-        super().__init__(root=root)
+        self.root = Path(root or os.getcwd()).resolve()
 
         if not isinstance(process_sessions, ProcessSessionManager):
             raise TypeError("process_sessions must be ProcessSessionManager")
         self._process_sessions = process_sessions
-
-        self.user_shell = UserShellExecution(
-            root=self.root,
-            sessions=self._process_sessions,
-            relative_path=self.relative_path,
-        )
-
-        self._shell_command = ShellCommandExecutor(self, sessions=self._process_sessions)
-        self._exec_command = ProcessCommandExecutor(self, sessions=self._process_sessions)
-
-    async def shell_command(
-        self,
-        *,
-        command: str,
-        cwd: str = ".",
-        timeout_sec: int = SHELL_COMMAND_DEFAULT_TIMEOUT_SEC,
-        output_encoding: str = "auto",
-        sandbox_mode: SandboxMode = "danger-full-access",
-        sandbox_permissions: SandboxPermission = "use_default",
-        additional_permissions: PermissionProfile | None = None,
-        cid: str = "",
-        sid: str = "",
-        run_id: str = "",
-        environment_id: str = "",
-    ) -> dict[str, typing.Any]:
-        """执行单条 shell 命令。"""
-        return await self._shell_command.shell_command(
-            command=command,
-            cwd=cwd,
-            timeout_sec=timeout_sec,
-            output_encoding=output_encoding,
-            sandbox_mode=sandbox_mode,
-            sandbox_permissions=sandbox_permissions,
-            additional_permissions=additional_permissions,
-            cid=cid,
-            sid=sid,
-            run_id=run_id,
-            environment_id=environment_id,
-        )
-
-    async def exec_command(
-        self,
-        *,
-        command: str,
-        cwd: str = ".",
-        shell: str | None = None,
-        tty: bool = False,
-        terminal_rows: int = EXEC_COMMAND_DEFAULT_ROWS,
-        terminal_columns: int = EXEC_COMMAND_DEFAULT_COLUMNS,
-        yield_time_ms: int = EXEC_COMMAND_DEFAULT_YIELD_MS,
-        max_output_chars: int = EXEC_COMMAND_DEFAULT_OUTPUT_CHARS,
-        timeout_sec: int = EXEC_COMMAND_DEFAULT_TIMEOUT_SEC,
-        idle_timeout_sec: int = EXEC_COMMAND_DEFAULT_IDLE_TIMEOUT_SEC,
-        cid: str = "",
-        sid: str = "",
-        run_id: str = "",
-        turn_id: str = "",
-        call_id: str = "",
-        environment_id: str = "",
-        sandbox_mode: SandboxMode = "danger-full-access",
-        sandbox_permissions: SandboxPermission = "use_default",
-        additional_permissions: PermissionProfile | None = None,
-    ) -> dict[str, typing.Any]:
-        """启动可持续读写的 shell 命令会话。"""
-        return await self._exec_command.exec_command(
-            command=command,
-            cwd=cwd,
-            shell=shell,
-            tty=tty,
-            terminal_rows=terminal_rows,
-            terminal_columns=terminal_columns,
-            yield_time_ms=yield_time_ms,
-            max_output_chars=max_output_chars,
-            timeout_sec=timeout_sec,
-            idle_timeout_sec=idle_timeout_sec,
-            cid=cid,
-            sid=sid,
-            run_id=run_id,
-            turn_id=turn_id,
-            call_id=call_id,
-            environment_id=environment_id,
-            sandbox_mode=sandbox_mode,
-            sandbox_permissions=sandbox_permissions,
-            additional_permissions=additional_permissions,
-        )
-
-    async def write_stdin(
-        self,
-        *,
-        session_id: str,
-        stdin: str = "",
-        wait_ms: int = WRITE_STDIN_DEFAULT_WAIT_MS,
-        max_output_chars: int = WRITE_STDIN_DEFAULT_OUTPUT_CHARS,
-        control: str = "none",
-        terminal_rows: int | None = None,
-        terminal_columns: int | None = None,
-        cid: str = "",
-        sid: str = "",
-        call_id: str = "",
-    ) -> dict[str, typing.Any]:
-        """向 shell 命令会话写入输入或轮询输出。"""
-        return await self._exec_command.write_stdin(
-            session_id=session_id,
-            stdin=stdin,
-            wait_ms=wait_ms,
-            max_output_chars=max_output_chars,
-            control=control,
-            terminal_rows=terminal_rows,
-            terminal_columns=terminal_columns,
-            cid=cid,
-            sid=sid,
-            call_id=call_id,
-        )
 
     async def running_exec_sessions(self) -> dict[str, typing.Any]:
         """返回当前仍在运行的本地进程会话摘要。"""

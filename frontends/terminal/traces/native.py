@@ -311,11 +311,12 @@ def render_tool_trace(
             )
             return f"{title_prefix}{command}".rstrip()
 
-        display_prefix = (
-            "• Running "
-            if name == "exec_command" and payload.get("status") == "running"
-            else "• Ran "
-        )
+        display_prefix = "• Ran "
+        if name == "exec_command":
+            if payload.get("status") == "running":
+                display_prefix = "• Running "
+            elif payload.get("source") == "userShell":
+                display_prefix = "• You ran "
         command = _shell_command_title(
             payload.get("command") or args.get("command"),
             title_prefix=SHELL_TRACE_TITLE_PREFIX,

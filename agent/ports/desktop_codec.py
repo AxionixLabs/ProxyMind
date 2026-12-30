@@ -29,46 +29,6 @@ _ELEMENT_SCHEMA: dict[str, ThawedJsonValue] = {
 }
 
 
-def _action_schema(action: str, fields: tuple[str, ...]) -> dict[str, ThawedJsonValue]:
-    """按动作约束目标种类和文本长度，只有替换控件值允许清空。"""
-    properties: dict[str, ThawedJsonValue] = {"action": {"const": action}}
-    if action in ("invoke", "set_value"):
-        properties["target"] = _ELEMENT_SCHEMA
-    if action in ("move", "scroll"):
-        properties["target"] = _POINT_SCHEMA
-    if action == "type_text":
-        properties["text"] = {"minLength": 1}
-    if action == "drag":
-        properties["duration_ms"] = {"minimum": wire.DRAG_MIN_MS}
-    return {"properties": properties, "required": ["action", *fields], "maxProperties": len(fields) + 1}
-
-
-def input_schema(allowed_keys: frozenset[str]) -> dict[str, ThawedJsonValue]:
-    """仅向模型声明当前宿主可提交的按键。"""
-    return {
-        "type": "object",
-        "properties": {
-            "action": {"type": "string", "enum": list(wire.TOOL_FIELDS)},
-            "window": {"type": "string", "minLength": 1, "maxLength": 64},
-            "screenshot": {"type": "boolean"},
-            "observation": {"type": "string", "minLength": 1, "maxLength": 64},
-            "target": {"oneOf": [_POINT_SCHEMA, _ELEMENT_SCHEMA]},
-            "start": _POINT_SCHEMA, "end": _POINT_SCHEMA,
-            "button": {"type": "string", "enum": list(wire.MOUSE_BUTTONS)},
-            "count": {"type": "integer", "minimum": 1, "maximum": 2},
-            "duration_ms": {"type": "integer", "minimum": 0, "maximum": wire.DURATION_MS},
-            "delta_x": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
-            "delta_y": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
-            "keys": {"type": "array", "minItems": 1, "maxItems": wire.KEY_COUNT, "uniqueItems": True,
-                     "items": {"type": "string", "enum": sorted(allowed_keys)}},
-            "text": {"type": "string", "maxLength": wire.TEXT_UNITS},
-        },
-        "required": ["action"],
-        "additionalProperties": False,
-        "oneOf": [_action_schema(action, fields) for action, fields in wire.TOOL_FIELDS.items()],
-    }
-
-
 def _integer(value: ThawedJsonValue, minimum: int, maximum: int) -> int:
     """限制整数字段，不把布尔值当作坐标或次数。"""
     if not isinstance(value, int) or isinstance(value, bool) or not minimum <= value <= maximum:
