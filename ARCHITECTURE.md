@@ -632,7 +632,7 @@ Sidecar 必须满足：
 `infrastructure.sidecars.desktop` 独占原生进程启动、私有 IPC 与外部载荷校验；
 Windows 和 macOS 从 `tools/sky_source.py` 固定提交的 Sky `drivers/computer` 构建独立 Swift 进程。
 Windows 由 `tools.desktop_windows` 调用 Sky 构建并复核 x64 程序、运行库及握手。
-macOS 由 `sidecars/cua_macos/build.py` 调用 `tools.desktop_macos` 签名、公证与打包。
+macOS 由 `tools.desktop_macos` 调用 Sky 构建并完成签名、公证与打包。
 两端随组件提供完整驱动源码和许可。测试专用窗口及像素采样程序只存在于 `tests/fixtures`。
 平台引用不向上泄露原生句柄。
 窗口列表、控件树和图片为观察结果，不构成用户授权或线上状态。

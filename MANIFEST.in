@@ -5,7 +5,6 @@ include ARCHITECTURE.md
 include docs/desktop-sidecar.md
 include tests/fixtures/cua_windows/*.cs tests/fixtures/cua_windows/*.csproj
 include tests/fixtures/cua_encoding/*.cs tests/fixtures/cua_encoding/*.csproj
-include sidecars/cua_macos/build.py
 include tools/desktop_windows.py
 include tools/desktop_macos.py
 include tools/__init__.py

@@ -295,7 +295,7 @@ def build(target: Target, identity: str, notary_profile: str | None) -> Artifact
         work = Path(scratch) / "release"
         runtime = work / "runtime"
         if target.name == "cua" and target.station == "darwin":
-            command = [sys.executable, "sidecars/cua_macos/build.py", "--version", target.version,
+            command = [sys.executable, "-m", "tools.desktop_macos", "--version", target.version,
                        "--output", str(work), "--identity", identity]
             if notary_profile:
                 command.extend(["--notary-profile", notary_profile])

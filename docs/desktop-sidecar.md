@@ -367,8 +367,8 @@ swift build --package-path tests/fixtures/cua_macos --scratch-path .cache/cua-ma
 python -m pytest tests/infrastructure/sidecars/desktop/test_macos_native.py --cua-native -q -rs
 ```
 
-构建目录不可覆盖。同版本重新构建时，使用组件脚本
-`python sidecars/cua_macos/build.py --version 0.2.0 --output <新目录>`。
+构建目录不可覆盖。同版本重新构建时，在仓库根目录运行
+`python -m tools.desktop_macos --version 0.2.0 --output <新目录>`。
 根目录的 `build.py cua` 使用统一产物目录。测试默认使用
 `artifacts/runtimes/cua/macos-arm64/0.2.0/runtime/DesktopSidecar.app/Contents/MacOS/desktop-sidecar`，
 其他产物通过 `--cua-macos-executable <绝对路径>` 指定。未授权 GUI 测试会明确跳过；

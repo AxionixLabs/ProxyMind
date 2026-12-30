@@ -80,16 +80,20 @@ def test_macos_build_runs_sky_tests_then_signs_original_bundle(tmp_path):
         assert not any(name.endswith(".swift") for name in archive.namelist())
 
 
-def test_production_build_keeps_macos_packager(tmp_path):
+def test_production_build_invokes_macos_packager_directly(tmp_path):
     with (
         patch.object(runtime_release, "OUTPUT", tmp_path),
         patch.object(runtime_release.subprocess, "run") as run,
         patch.object(runtime_release, "validate"),
         patch.object(runtime_release, "commit_build"),
     ):
-        runtime_release.build(runtime_release.Target("cua", "darwin", runtime_release.CUA_VERSION), "-", None)
+        runtime_release.build(runtime_release.Target("cua", "darwin", runtime_release.CUA_VERSION), "Developer ID", "profile")
     run.assert_called_once()
-    assert run.call_args.args[0][:2] == [sys.executable, "sidecars/cua_macos/build.py"]
+    command = run.call_args.args[0]
+    assert command[:6] == [sys.executable, "-m", "tools.desktop_macos", "--version", runtime_release.CUA_VERSION, "--output"]
+    assert Path(command[6]).is_relative_to(tmp_path)
+    assert command[7:] == ["--identity", "Developer ID", "--notary-profile", "profile"]
+    assert run.call_args.kwargs["cwd"] == runtime_release.ROOT
 
 
 @pytest.mark.parametrize("failure", [None, "license", "missing_runtime", "partial", "stopped", "handshake"])
