@@ -116,6 +116,7 @@ class DesktopObservation:
     tree_truncated: bool
     tree_error: str | None
     image: DesktopImage | None
+    input_supported: bool = False
 
 
 class DesktopSessionPort(typing.Protocol):

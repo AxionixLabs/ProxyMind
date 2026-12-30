@@ -10,91 +10,26 @@ from agent.application.tools.results import (
     LocalToolResult,
     client_tool_result,
 )
+from agent.ports import desktop_codec
 from agent.ports import desktop_contract as wire
 from agent.ports.approvals import ApprovalCoordinatorPort
 from agent.ports.desktop import (
     ActivateDesktopWindow,
     DesktopBounds,
-    DesktopClick,
     DesktopCommand,
-    DesktopDrag,
     DesktopError,
     DesktopExecutionPort,
     DesktopInput,
     DesktopInputResult,
-    DesktopInvoke,
-    DesktopKey,
-    DesktopMove,
     DesktopObservation,
-    DesktopOperation,
-    DesktopPoint,
     DesktopResult,
     DesktopScope,
-    DesktopScroll,
-    DesktopSetValue,
-    DesktopText,
     DesktopWindows,
     ListDesktopWindows,
     ObserveDesktopWindow,
     ValidateDesktopObservation,
 )
 from agent.protocol.json_value import ThawedJsonValue
-
-
-_FIELDS = {
-    "list_windows": (), "reset": (), "activate": ("window",),
-    "observe": ("window", "screenshot"), "validate_observation": ("window", "observation"),
-    **{name: ("window", "observation", *fields) for name, fields in wire.OPERATION_FIELDS.items()},
-}
-_POINT_SCHEMA: dict[str, ThawedJsonValue] = {
-    "type": "object", "properties": {"x": {"type": "integer", "minimum": 0, "maximum": wire.IMAGE_PIXELS},
-                                     "y": {"type": "integer", "minimum": 0, "maximum": wire.IMAGE_PIXELS}},
-    "required": ["x", "y"], "additionalProperties": False,
-}
-_ELEMENT_SCHEMA: dict[str, ThawedJsonValue] = {
-    "type": "object", "properties": {"element": {"type": "integer", "minimum": 0, "maximum": wire.NODES - 1}},
-    "required": ["element"], "additionalProperties": False,
-}
-
-
-def _action_schema(action: str, fields: tuple[str, ...]) -> dict[str, ThawedJsonValue]:
-    """按动作约束目标种类和文本长度，只有替换控件值允许清空。"""
-    properties: dict[str, ThawedJsonValue] = {"action": {"const": action}}
-    if action in ("invoke", "set_value"):
-        properties["target"] = _ELEMENT_SCHEMA
-    if action in ("move", "scroll"):
-        properties["target"] = _POINT_SCHEMA
-    if action == "type_text":
-        properties["text"] = {"minLength": 1}
-    if action == "drag":
-        properties["duration_ms"] = {"minimum": wire.DRAG_MIN_MS}
-    return {"properties": properties, "required": ["action", *fields], "maxProperties": len(fields) + 1}
-
-
-def _input_schema(allowed_keys: frozenset[str]) -> dict[str, ThawedJsonValue]:
-    """仅向模型声明当前宿主可提交的按键。"""
-    return {
-        "type": "object",
-        "properties": {
-            "action": {"type": "string", "enum": list(_FIELDS)},
-            "window": {"type": "string", "minLength": 1, "maxLength": 64},
-            "screenshot": {"type": "boolean"},
-            "observation": {"type": "string", "minLength": 1, "maxLength": 64},
-            "target": {"oneOf": [_POINT_SCHEMA, _ELEMENT_SCHEMA]},
-            "start": _POINT_SCHEMA, "end": _POINT_SCHEMA,
-            "button": {"type": "string", "enum": list(wire.MOUSE_BUTTONS)},
-            "count": {"type": "integer", "minimum": 1, "maximum": 2},
-            "duration_ms": {"type": "integer", "minimum": 0, "maximum": wire.DURATION_MS},
-            "delta_x": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
-            "delta_y": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
-            "keys": {"type": "array", "minItems": 1, "maxItems": wire.KEY_COUNT, "uniqueItems": True,
-                     "items": {"type": "string", "enum": sorted(allowed_keys)}},
-            "text": {"type": "string", "maxLength": wire.TEXT_UNITS},
-        },
-        "required": ["action"],
-        "additionalProperties": False,
-        "oneOf": [_action_schema(action, fields) for action, fields in _FIELDS.items()],
-    }
 
 
 def _reference(arguments: dict[str, ThawedJsonValue], name: str) -> str:
@@ -108,7 +43,7 @@ def _reference(arguments: dict[str, ThawedJsonValue], name: str) -> str:
 def _command(arguments: dict[str, ThawedJsonValue], allowed_keys: frozenset[str]) -> DesktopCommand | None:
     """按动作验证完整字段集合，None 仅代表关闭会话的 reset。"""
     action = arguments.get("action")
-    if not isinstance(action, str) or action not in _FIELDS or set(arguments) != {"action", *_FIELDS[action]}:
+    if not isinstance(action, str) or action not in wire.TOOL_FIELDS or set(arguments) != {"action", *wire.TOOL_FIELDS[action]}:
         raise ValueError("Unsupported computer action or fields")
     if action in ("list_windows", "reset"):
         return ListDesktopWindows() if action == "list_windows" else None
@@ -121,68 +56,7 @@ def _command(arguments: dict[str, ThawedJsonValue], allowed_keys: frozenset[str]
         return ValidateDesktopObservation(_reference(arguments, "window"), _reference(arguments, "observation"))
     if action == "activate":
         return ActivateDesktopWindow(_reference(arguments, "window"))
-    return DesktopInput(_reference(arguments, "window"), _reference(arguments, "observation"), _operation(action, arguments, allowed_keys))
-
-
-def _integer(value: ThawedJsonValue, minimum: int, maximum: int) -> int:
-    """限制整数字段，不把布尔值当作坐标或次数。"""
-    if not isinstance(value, int) or isinstance(value, bool) or not minimum <= value <= maximum:
-        raise ValueError(f"Expected an integer in {minimum}..{maximum}")
-    return value
-
-
-def _point(value: ThawedJsonValue) -> DesktopPoint:
-    """只接受当前观察截图中的有界像素坐标。"""
-    if not isinstance(value, dict) or set(value) != {"x", "y"}:
-        raise ValueError("Expected screenshot coordinates {x, y}")
-    return DesktopPoint(_integer(value["x"], 0, wire.IMAGE_PIXELS), _integer(value["y"], 0, wire.IMAGE_PIXELS))
-
-
-def _operation(action: str, arguments: dict[str, ThawedJsonValue], allowed_keys: frozenset[str]) -> DesktopOperation:
-    """把完整输入参数转换为具名值，拒绝未定义目标与按键。"""
-    if action in ("invoke", "set_value"):
-        raw = arguments["target"]
-        if not isinstance(raw, dict) or set(raw) != {"element"}:
-            raise ValueError("Expected a control target {element}")
-        index = _integer(raw["element"], 0, wire.NODES - 1)
-        return DesktopInvoke(index) if action == "invoke" else DesktopSetValue(index, _text(arguments["text"], allow_empty=True))
-    if action == "click":
-        raw = arguments["target"]
-        target = _integer(raw["element"], 0, wire.NODES - 1) if isinstance(raw, dict) and set(raw) == {"element"} else _point(raw)
-        button = arguments["button"]
-        if button == "left" or button == "right" or button == "middle":
-            return DesktopClick(target, button, _integer(arguments["count"], 1, 2))
-        raise ValueError("Invalid mouse button")
-    if action == "move":
-        return DesktopMove(_point(arguments["target"]), _integer(arguments["duration_ms"], 0, wire.DURATION_MS))
-    if action == "drag":
-        return DesktopDrag(_point(arguments["start"]), _point(arguments["end"]), _integer(arguments["duration_ms"], wire.DRAG_MIN_MS, wire.DURATION_MS))
-    if action == "scroll":
-        x, y = _integer(arguments["delta_x"], -wire.SCROLL_DELTA, wire.SCROLL_DELTA), _integer(arguments["delta_y"], -wire.SCROLL_DELTA, wire.SCROLL_DELTA)
-        if x == y == 0:
-            raise ValueError("Scroll requires a nonzero delta")
-        return DesktopScroll(_point(arguments["target"]), x, y)
-    if action == "press_key":
-        values = arguments["keys"]
-        if not isinstance(values, list) or not 1 <= len(values) <= wire.KEY_COUNT:
-            raise ValueError("Expected one to four named keys")
-        keys: list[str] = []
-        for value in values:
-            if not isinstance(value, str) or value not in allowed_keys or value in keys:
-                raise ValueError("Unsupported or duplicate key")
-            keys.append(value)
-        return DesktopKey(tuple(keys))
-    if action == "type_text":
-        return DesktopText(_text(arguments["text"], allow_empty=False))
-    raise ValueError("Unsupported input action")
-
-
-def _text(value: ThawedJsonValue, *, allow_empty: bool) -> str:
-    """按原生文本单位限制长度，禁止空字符及不完整的代理对。"""
-    if (not isinstance(value, str) or (not allow_empty and not value) or "\0" in value or len(value) > wire.TEXT_UNITS
-            or len(value.encode("utf-16-le")) > 2 * wire.TEXT_UNITS):
-        raise ValueError(f"Expected {0 if allow_empty else 1}..{wire.TEXT_UNITS} UTF-16 units without NUL")
-    return value
+    return DesktopInput(_reference(arguments, "window"), _reference(arguments, "observation"), desktop_codec.operation(action, arguments, allowed_keys))
 
 
 async def _authorize(
@@ -249,7 +123,7 @@ def _data(result: DesktopResult) -> dict[str, ThawedJsonValue]:
         return {
             "window": result.window, "observation": result.reference, "capturedAt": result.captured_at,
             "bounds": _bounds(result.bounds), "displayScale": result.display_scale,
-            "coordinateSpace": result.coordinate_space,
+            "coordinateSpace": result.coordinate_space, "inputSupported": result.input_supported,
             "tree": {"nodes": controls, "truncated": result.tree_truncated, "error": result.tree_error},
             "image": None if result.image is None else {"width": result.image.width, "height": result.image.height},
         }
@@ -310,7 +184,7 @@ def computer_tools(
                                   args=arguments, data=_data(result), attachments=attachments)
 
     return [ClientTool(
-        name="computer", input_schema=_input_schema(allowed_keys), handler=handle,
+        name="computer", input_schema=desktop_codec.input_schema(allowed_keys), handler=handle,
         description=(
             "观察本机桌面窗口。list_windows 枚举；observe 必须传 window 和 screenshot 布尔值；"
             "validate_observation 校验 window 与 observation；reset 关闭本会话桌面进程并作废引用。"
@@ -335,10 +209,10 @@ def computer_tools(
             "input_busy 表示动作开始前检测到按键占用，未执行输入；松开后重新观察，无需 reset。"
             "仅用户按 Esc 触发人工接管。input_interrupted 表示输入中断或投递结果不确定。"
             "收到 user_interrupted、input_interrupted 或 input_stopped 后立即停止本轮桌面调用，禁止自行 reset 或重试。"
-            "JS 中用 await computer.listWindows() 列窗，选定窗口后 var target=computer.window(windowRef),view=await target.observe({screenshot:true}); "
-            "await host.emitImage(view.result); 用 view.Nodes 或 view.subtree(0,0,6) 读取结构。"
+            "JS 中用 await computer.listWindows() 列窗，取目标的 ref 后 var target=computer.window(ref),view=await target.observe({screenshot:true}); "
+            "await host.emitImage(view.result); 用 view.nodes 或 view.subtree(0,0,6) 读取结构。"
             "var b=await view.getByRole('button',{name:'确定'}); 唯一匹配且提供 click 时才用 await b.click()。"
-            "Role 保留原值，SemanticRole 跨平台一致。文本框按可用方法调用 fill(text)。"
+            "使用 role、name、enabled、actions；不推测未列出的动作。文本框按可用方法调用 fill(text)。"
             "用 await view.click(x,y) 按截图像素点击。每张观察只允许一次输入，切换轮次或再次观察后须使用新对象。"
             "delivery 只说明投递，effect 说明核验结果。用 await target.verify({text:'完成'}) 单次核验，或 await target.waitFor({text:'完成'},3) 有限等待。"
             "接口不可用时可通过 host.tool('computer',args) 显式请求，读取 result.data。失败抛异常，禁止换通道重试。"

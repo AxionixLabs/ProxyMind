@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import asyncio
+import dataclasses
 import math
 import os
 import subprocess
@@ -11,22 +12,17 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from agent.ports import desktop_codec
 from agent.ports import desktop_contract as wire
 from agent.ports.desktop import (
     DesktopCapabilities,
-    DesktopClick,
-    DesktopDrag,
     DesktopError,
     DesktopInput,
     DesktopInputResult,
     DesktopInvoke,
     DesktopKey,
-    DesktopMove,
     DesktopObservation,
-    DesktopPoint,
-    DesktopScroll,
     DesktopSetValue,
-    DesktopText,
     DesktopWindows,
 )
 from agent.protocol.json_value import ThawedJsonValue
@@ -131,29 +127,11 @@ class DesktopSidecarSession:
         operation = command.operation
         if isinstance(operation, (DesktopInvoke, DesktopSetValue)) and not self.capabilities.control_actions:
             raise DesktopError("control_unavailable", "Desktop control actions are unavailable")
-        match operation:
-            case DesktopInvoke():
-                payload = _payload("invoke", target={"element": operation.element})
-            case DesktopSetValue():
-                payload = _payload("set_value", target={"element": operation.element}, text=operation.text)
-            case DesktopClick():
-                payload = _payload("click", target=_target(operation.target),
-                                   button=operation.button, count=operation.count)
-            case DesktopMove():
-                payload = _payload("move", target=_target(operation.target), duration_ms=operation.duration_ms)
-            case DesktopDrag():
-                payload = _payload("drag", start=_target(operation.start), end=_target(operation.end),
-                                   duration_ms=operation.duration_ms)
-            case DesktopScroll():
-                payload = _payload("scroll", target=_target(operation.target),
-                                   delta_x=operation.delta_x, delta_y=operation.delta_y)
-            case DesktopKey():
-                allowed = wire.KEYS if self.capabilities.platform == "windows" else wire.MACOS_KEYS
-                if not allowed.issuperset(operation.keys):
-                    raise DesktopError("invalid_request", "Key unavailable on this platform")
-                payload = _payload("press_key", keys=list(operation.keys))
-            case DesktopText():
-                payload = _payload("type_text", text=operation.text)
+        if isinstance(operation, DesktopKey):
+            allowed = wire.KEYS if self.capabilities.platform == "windows" else wire.MACOS_KEYS
+            if not allowed.issuperset(operation.keys):
+                raise DesktopError("invalid_request", "Key unavailable on this platform")
+        payload = desktop_codec.encode_operation(operation)
         return await self._request("input", {"window": command.window, "observation": command.observation,
                                              "operation": payload}, lambda value: decode_input_result(value, operation))
 
@@ -176,7 +154,7 @@ class DesktopSidecarSession:
                 raise DesktopError("protocol_error", "Desktop observation coordinate space mismatch")
             if any(action not in self.capabilities.control_actions for node in result.controls for action in node.actions):
                 raise DesktopError("protocol_error", "Unadvertised desktop control action")
-            return result
+            return dataclasses.replace(result, input_supported=self.capabilities.input_supported)
 
         return await self._request("observe", {"window": window, "screenshot": screenshot}, decode)
 
@@ -277,21 +255,6 @@ class DesktopSidecarSession:
         if stdout is not None:
             while await stdout.read(64 * 1024):
                 pass
-
-
-def _payload(kind: str, **fields: ThawedJsonValue) -> dict[str, ThawedJsonValue]:
-    """按同一份 V1 契约校验工具字段并映射原生字段。"""
-    names = wire.OPERATION_FIELDS[kind]
-    if fields.keys() != set(names):
-        raise DesktopError("invalid_request", "Invalid desktop operation fields")
-    return {"kind": kind, **{key: fields[name] for name, key in zip(names, wire.WIRE_FIELDS[kind], strict=True)}}
-
-
-def _target(value: DesktopPoint | int) -> dict[str, ThawedJsonValue]:
-    """保留控件与截图坐标两种互斥目标的协议形状。"""
-    if isinstance(value, DesktopPoint):
-        return {"x": value.x, "y": value.y}
-    return {"element": value}
 
 
 async def create_desktop_session(executable: Path, *, platform: str | None = None) -> DesktopSidecarSession:

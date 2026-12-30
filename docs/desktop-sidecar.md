@@ -147,27 +147,27 @@ js_repl = true
 
 ```javascript
 var desktopWindows = await computer.listWindows();
-console.log(desktopWindows.windows);
+console.log(desktopWindows);
 ```
 
-确认目标后用刚取得的引用观察。下例中的 `实际窗口引用` 必须替换为枚举结果：
+确认目标后用刚取得的 `desktopWindows[i].ref` 绑定窗口。后续调用可用 `computer.current()` 取得该目标。下例中的 `实际窗口引用` 必须替换为枚举结果：
 
 ```javascript
 var target = computer.window("实际窗口引用");
 var view = await target.observe({screenshot:true});
-console.log(view.Nodes);
+console.log(view.nodes);
 await host.emitImage(view.result);
 ```
 
 仅启用桌面能力和嵌套工具时提供 `computer`。每步都经宿主审批，切换轮次后旧方法失效。
 `view.subtree(root, offset, limit)` 和 `await view.find(role, name, {focused: true})` 只读本次观察。
-`var button = await view.getByRole("button", {name:"保存"})` 要求按钮唯一，声明支持 `invoke` 时才能调用 `await button.click()`。原始 `Role` 保留 `ControlType.Button` 或 `AXButton`，两端的 `SemanticRole` 均为 `Button`。
+`var button = await view.getByRole("button", {name:"保存"})` 要求按钮唯一，声明支持 `invoke` 时才能调用 `await button.click()`。两端按钮的 `role` 均为 `button`。`view.click(x,y)` 使用本次截图的像素坐标。
 `delivery` 只表明投递情况。用 `await target.verify({text:"完成"})` 检查当前状态，`effect` 不证明状态变化由此前输入引起。
-`await target.waitFor({text:"完成"}, 3)` 支持声明式条件和同步布尔回调，
+`await target.waitFor({text:"完成"}, 3)` 仅接受声明式条件，
 最多观察 8 次，返回匹配的观察。每次输入都会消耗观察，拒绝或结果未知时也不重放。
 调用底层 `host.tool("computer", args)` 会使已有 SDK 观察失效。旧版运行时没有 `computer` 时可使用下表中的底层协议。
 
-底层工具的结构化元数据从 `result.data` 读取。SDK 的观察保留完整的 `view.result`，其他操作直接返回数据。
+底层工具的结构化元数据从 `result.data` 读取。SDK 的 `view.result` 仅供输出截图，输入返回投递和核验结果。
 `host.tool` 成功返回的对象没有顶层 `ok`，工具失败会抛异常；不要用 `result.ok` 判断成败。
 坐标以截图左上角为原点，必须满足 `0 <= x < image.width`、`0 <= y < image.height`；
 `bounds.x/y` 是窗口在屏幕上的位置，不应叠加到传入的截图坐标。

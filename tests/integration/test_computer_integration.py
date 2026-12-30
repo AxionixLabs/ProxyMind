@@ -51,7 +51,7 @@ def native_session() -> AsyncMock:
     session.list_windows.return_value = DesktopWindows((DesktopWindow("window", "fixture", 10, bounds, 1, False, True),), False)
     session.observe.return_value = DesktopObservation("window", "observation", "2026-11-05T00:00:00Z", bounds,
         1, "physical_screen_pixels", (), False, None, DesktopImage(1, 1, base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="), "image/png"))
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="), "image/png"), input_supported=True)
     return session
 
 
@@ -175,10 +175,10 @@ async def test_window_sdk_uses_native_approval_and_consumes_observation(tmp_path
     async with computer_harness(tmp_path, AsyncMock(return_value=session)) as harness:
         observed = await harness.execute("""
             var windows = await computer.listWindows();
-            var target = computer.window(windows.windows[0].window);
+            var target = computer.window(windows[0].ref);
             var view = await target.observe({screenshot:true});
             var button = await view.getByRole("button",{name:"保存"});
-            if (view.subtree().Count !== 1 || button.setValue || button.SemanticRole !== "Button") throw Error("capabilities");
+            if (view.subtree().count !== 1 || button.fill || button.role !== "button") throw Error("capabilities");
             await host.emitImage(view.result);
         """, "call_sdk_observe")
         assert observed.result.ok, observed.result.text
@@ -200,16 +200,16 @@ async def test_wait_for_delayed_calls_never_request_approval(tmp_path: Path) -> 
         result = await harness.execute("""
             var pending;
             try {
-                await computer.waitFor("window", () => {
+                await computer.window("window").waitFor({get text() {
                     pending = new Promise(resolve => setTimeout(resolve, 10)).then(async () => {
-                        try { await computer.activate("window") } catch {}
+                        try { await computer.current().activate() } catch {}
                         try { await host.tool("computer",{action:"activate", window:"window"}) } catch {}
                     });
                     return "invalid";
-                });
+                }}, 1);
             } catch {}
             await pending;
-            await computer.observe("window");
+            await computer.current().observe();
         """, "call_wait_delayed")
         assert result.result.ok, result.result.text
         session.activate.assert_not_awaited()
@@ -221,7 +221,7 @@ async def test_wait_for_delayed_calls_never_request_approval(tmp_path: Path) -> 
 async def test_window_sdk_turn_rotation_and_disabled_surface(tmp_path: Path) -> None:
     session = native_session()
     async with computer_harness(tmp_path / "enabled", AsyncMock(return_value=session)) as harness:
-        first = await harness.execute("var saved = await computer.observe('window',true)", "call_capture")
+        first = await harness.execute("var saved = await computer.window('window').observe({screenshot:true})", "call_capture")
         assert first.result.ok, first.result.text
         await harness.turn.desktop_activity.close()
         harness.turn = replace(harness.turn, turn_id="turn_changed")

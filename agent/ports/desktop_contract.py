@@ -40,16 +40,6 @@ KEYS = frozenset((
 ))
 MACOS_KEYS = KEYS.difference(('F21', 'F22', 'F23', 'F24'))
 CONTROL_PROFILES = {'windows': (('invoke', 'set_value'), ()), 'macos': (('invoke', 'set_value'),)}
-WIRE_FIELDS = {
-    'click': ('target', 'button', 'count'),
-    'invoke': ('target',),
-    'set_value': ('target', 'text'),
-    'move': ('target', 'durationMs'),
-    'drag': ('start', 'end', 'durationMs'),
-    'scroll': ('target', 'deltaX', 'deltaY'),
-    'press_key': ('keys',),
-    'type_text': ('text',),
-}
 OPERATION_FIELDS = {
     'click': ('target', 'button', 'count'),
     'invoke': ('target',),
@@ -59,6 +49,14 @@ OPERATION_FIELDS = {
     'scroll': ('target', 'delta_x', 'delta_y'),
     'press_key': ('keys',),
     'type_text': ('text',),
+}
+TOOL_FIELDS = {
+    'list_windows': (),
+    'reset': (),
+    'activate': ('window',),
+    'observe': ('window', 'screenshot'),
+    'validate_observation': ('window', 'observation'),
+    **{name: ("window", "observation", *fields) for name, fields in OPERATION_FIELDS.items()},
 }
 
 
