@@ -37,6 +37,14 @@ def test_rejects_malformed_or_ambiguous_frames(frame: bytes) -> None:
 
 def test_sky_response_contract(fixtures_root: Path) -> None:
     cases = json.loads((fixtures_root / "desktop_frames.json").read_text(encoding="utf-8"))
+    for sample in cases["native"]:
+        capabilities = decode_capabilities({
+            "platform": sample["platform"], "coordinateSpace": sample["coordinateSpace"],
+            "protocol": 1, "activityScope": "turn", "inputSupported": True, "captureSupported": True,
+            "actions": ["list_windows", "observe", "validate_observation", "end_activity", "activate", "input"],
+            "controlActions": sample["controlActions"],
+        })
+        assert capabilities.control_actions == ("invoke", "set_value")
     assert decode_response(cases["valid"].encode(), "test") == {"n": 1}
     for frame in cases["invalid"]:
         with pytest.raises(DesktopError):
@@ -138,7 +146,11 @@ def test_input_handshake_requires_both_native_actions() -> None:
         decode_capabilities(payload)
     payload["actions"] = ["list_windows", "observe", "validate_observation", "end_activity", "activate", "input"]
     assert decode_capabilities(payload).input_supported
-    for actions in ([], ["invoke"], ["invoke", "invoke"], ["invoke", "unknown"]):
+    degraded = decode_capabilities({**payload, "controlActions": []})
+    assert degraded.input_supported and not degraded.control_actions
+    with pytest.raises(DesktopError):
+        decode_capabilities({**payload, "platform": "macos", "coordinateSpace": "logical_screen_points", "controlActions": []})
+    for actions in (["invoke"], ["invoke", "invoke"], ["invoke", "unknown"]):
         with pytest.raises(DesktopError):
             decode_capabilities({**payload, "controlActions": actions})
 

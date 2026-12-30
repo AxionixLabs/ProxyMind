@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from agent.ports import desktop_contract as wire
 from agent.ports.desktop import (
     DesktopCapabilities,
     DesktopClick,
@@ -128,6 +129,8 @@ class DesktopSidecarSession:
         """把具名输入转换为私有协议，一次提交且不重放。"""
         self._require_input()
         operation = command.operation
+        if isinstance(operation, (DesktopInvoke, DesktopSetValue)) and not self.capabilities.control_actions:
+            raise DesktopError("control_unavailable", "Desktop control actions are unavailable")
         payload: dict[str, ThawedJsonValue]
         match operation:
             case DesktopInvoke():
@@ -146,6 +149,9 @@ class DesktopSidecarSession:
                 payload = {"kind": "scroll", "target": _target(operation.target),
                            "deltaX": operation.delta_x, "deltaY": operation.delta_y}
             case DesktopKey():
+                allowed = wire.KEYS if self.capabilities.platform == "windows" else wire.MACOS_KEYS
+                if not allowed.issuperset(operation.keys):
+                    raise DesktopError("invalid_request", "Key unavailable on this platform")
                 payload = {"kind": "press_key", "keys": list(operation.keys)}
             case DesktopText():
                 payload = {"kind": "type_text", "text": operation.text}

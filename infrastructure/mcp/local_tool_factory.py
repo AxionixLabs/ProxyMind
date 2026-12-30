@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
+import sys
+
 from agent.application.config.settings import FeatureSettings
 from agent.application.tools.computer import computer_tools
 from agent.application.tools.definitions import ClientTool
 from agent.application.tools.javascript import javascript_tools
 from agent.application.tools.media import media_tools
 from agent.application.tools.processes import process_tools
+from agent.ports import desktop_contract as wire
 from agent.ports.approvals import ApprovalCoordinatorPort
 from agent.ports.desktop import DesktopExecutionPort
 from agent.ports.javascript import JavaScriptExecutionPort
@@ -45,7 +48,10 @@ def build_client_tool_registry(
     if settings.computer:
         if desktop is None:
             raise ValueError("Enabled computer tool requires a desktop executor")
-        tools.extend(computer_tools(desktop, approval_coordinator=approval_coordinator))
+        tools.extend(computer_tools(
+            desktop, approval_coordinator=approval_coordinator,
+            allowed_keys=wire.KEYS if sys.platform == "win32" else wire.MACOS_KEYS,
+        ))
     return ToolRegistry(tools)
 
 

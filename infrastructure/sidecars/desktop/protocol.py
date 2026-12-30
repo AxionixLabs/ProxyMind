@@ -96,7 +96,8 @@ def decode_capabilities(value: dict[str, ThawedJsonValue]) -> DesktopCapabilitie
         raise DesktopError("protocol_error", "Desktop runtime lacks activity control or has invalid capabilities")
     input_supported = _boolean(value["inputSupported"])
     control_actions = _control_actions(value["controlActions"])
-    if control_actions != (wire.CONTROLS if input_supported else ()):
+    degraded = platform == "windows" and input_supported and not control_actions
+    if not degraded and control_actions != (wire.CONTROLS if input_supported else ()):
         raise DesktopError("protocol_error", "Desktop control capabilities are inconsistent")
     if set(actions) != required.union(wire.WRITE_ACTIONS if input_supported else ()):
         raise DesktopError("protocol_error", "Desktop input capabilities are inconsistent")
@@ -115,7 +116,7 @@ def decode_activity_end(value: dict[str, ThawedJsonValue]) -> bool:
 
 def decode_input_result(value: dict[str, ThawedJsonValue], operation: DesktopOperation | None = None) -> DesktopInputResult:
     """验证输入提交事实，不把系统接受事件等同于应用完成业务操作。"""
-    _fields(value, "eventsSubmitted", "requiresObservation", "effect")
+    _fields(value, *wire.INPUT_RECEIPT_FIELDS)
     count = _integer(value["eventsSubmitted"])
     if count > 10000 or not _boolean(value["requiresObservation"]):
         raise DesktopError("protocol_error", "Invalid desktop input result")

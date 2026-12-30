@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agent.ports.desktop import DesktopError
+from agent.ports.desktop import DesktopError, DesktopInput, DesktopInvoke, DesktopSetValue
 from infrastructure.sidecars.desktop.session import (
     DesktopSidecarSession,
     create_desktop_session,
@@ -19,6 +19,23 @@ async def start_fixture(root: Path, mode: str, *, timeout: float = 5) -> Desktop
         (sys.executable, "-u", str(root / "tests" / "fixtures" / "desktop_sidecar.py"), mode),
         expected_platform="windows", timeout=timeout,
     )
+
+
+@pytest.mark.anyio
+async def test_degraded_windows_keeps_session_but_never_dispatches_controls(repository_root: Path) -> None:
+    session = await start_fixture(repository_root, "no_uia")
+    try:
+        assert session.capabilities.input_supported
+        assert not session.capabilities.control_actions
+        with patch.object(session, "_request") as request:
+            for action in (DesktopInvoke(0), DesktopSetValue(0, "text")):
+                with pytest.raises(DesktopError) as failure:
+                    await session.input(DesktopInput("w", "o", action))
+                assert failure.value.code == "control_unavailable"
+            request.assert_not_awaited()
+        assert not (await session.list_windows()).windows
+    finally:
+        await session.close()
 
 
 @pytest.mark.anyio

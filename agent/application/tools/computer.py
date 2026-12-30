@@ -71,28 +71,30 @@ def _action_schema(action: str, fields: tuple[str, ...]) -> dict[str, ThawedJson
     return {"properties": properties, "required": ["action", *fields], "maxProperties": len(fields) + 1}
 
 
-COMPUTER_INPUT_SCHEMA: dict[str, ThawedJsonValue] = {
-    "type": "object",
-    "properties": {
-        "action": {"type": "string", "enum": list(_FIELDS)},
-        "window": {"type": "string", "minLength": 1, "maxLength": 64},
-        "screenshot": {"type": "boolean"},
-        "observation": {"type": "string", "minLength": 1, "maxLength": 64},
-        "target": {"oneOf": [_POINT_SCHEMA, _ELEMENT_SCHEMA]},
-        "start": _POINT_SCHEMA, "end": _POINT_SCHEMA,
-        "button": {"type": "string", "enum": ["left", "right", "middle"]},
-        "count": {"type": "integer", "minimum": 1, "maximum": 2},
-        "duration_ms": {"type": "integer", "minimum": 0, "maximum": wire.DURATION_MS},
-        "delta_x": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
-        "delta_y": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
-        "keys": {"type": "array", "minItems": 1, "maxItems": wire.KEY_COUNT, "uniqueItems": True,
-                 "items": {"type": "string", "enum": sorted(wire.KEYS)}},
-        "text": {"type": "string", "maxLength": wire.TEXT_UNITS},
-    },
-    "required": ["action"],
-    "additionalProperties": False,
-    "oneOf": [_action_schema(action, fields) for action, fields in _FIELDS.items()],
-}
+def _input_schema(allowed_keys: frozenset[str]) -> dict[str, ThawedJsonValue]:
+    """仅向模型声明当前宿主可提交的按键。"""
+    return {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(_FIELDS)},
+            "window": {"type": "string", "minLength": 1, "maxLength": 64},
+            "screenshot": {"type": "boolean"},
+            "observation": {"type": "string", "minLength": 1, "maxLength": 64},
+            "target": {"oneOf": [_POINT_SCHEMA, _ELEMENT_SCHEMA]},
+            "start": _POINT_SCHEMA, "end": _POINT_SCHEMA,
+            "button": {"type": "string", "enum": list(wire.MOUSE_BUTTONS)},
+            "count": {"type": "integer", "minimum": 1, "maximum": 2},
+            "duration_ms": {"type": "integer", "minimum": 0, "maximum": wire.DURATION_MS},
+            "delta_x": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
+            "delta_y": {"type": "integer", "minimum": -wire.SCROLL_DELTA, "maximum": wire.SCROLL_DELTA},
+            "keys": {"type": "array", "minItems": 1, "maxItems": wire.KEY_COUNT, "uniqueItems": True,
+                     "items": {"type": "string", "enum": sorted(allowed_keys)}},
+            "text": {"type": "string", "maxLength": wire.TEXT_UNITS},
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+        "oneOf": [_action_schema(action, fields) for action, fields in _FIELDS.items()],
+    }
 
 
 def _reference(arguments: dict[str, ThawedJsonValue], name: str) -> str:
@@ -103,7 +105,7 @@ def _reference(arguments: dict[str, ThawedJsonValue], name: str) -> str:
     return value
 
 
-def _command(arguments: dict[str, ThawedJsonValue]) -> DesktopCommand | None:
+def _command(arguments: dict[str, ThawedJsonValue], allowed_keys: frozenset[str]) -> DesktopCommand | None:
     """按动作验证完整字段集合，None 仅代表关闭会话的 reset。"""
     action = arguments.get("action")
     if not isinstance(action, str) or action not in _FIELDS or set(arguments) != {"action", *_FIELDS[action]}:
@@ -119,7 +121,7 @@ def _command(arguments: dict[str, ThawedJsonValue]) -> DesktopCommand | None:
         return ValidateDesktopObservation(_reference(arguments, "window"), _reference(arguments, "observation"))
     if action == "activate":
         return ActivateDesktopWindow(_reference(arguments, "window"))
-    return DesktopInput(_reference(arguments, "window"), _reference(arguments, "observation"), _operation(action, arguments))
+    return DesktopInput(_reference(arguments, "window"), _reference(arguments, "observation"), _operation(action, arguments, allowed_keys))
 
 
 def _integer(value: ThawedJsonValue, minimum: int, maximum: int) -> int:
@@ -136,7 +138,7 @@ def _point(value: ThawedJsonValue) -> DesktopPoint:
     return DesktopPoint(_integer(value["x"], 0, wire.IMAGE_PIXELS), _integer(value["y"], 0, wire.IMAGE_PIXELS))
 
 
-def _operation(action: str, arguments: dict[str, ThawedJsonValue]) -> DesktopOperation:
+def _operation(action: str, arguments: dict[str, ThawedJsonValue], allowed_keys: frozenset[str]) -> DesktopOperation:
     """把完整输入参数转换为具名值，拒绝未定义目标与按键。"""
     if action in ("invoke", "set_value"):
         raw = arguments["target"]
@@ -166,7 +168,7 @@ def _operation(action: str, arguments: dict[str, ThawedJsonValue]) -> DesktopOpe
             raise ValueError("Expected one to four named keys")
         keys: list[str] = []
         for value in values:
-            if not isinstance(value, str) or value not in wire.KEYS or value in keys:
+            if not isinstance(value, str) or value not in allowed_keys or value in keys:
                 raise ValueError("Unsupported or duplicate key")
             keys.append(value)
         return DesktopKey(tuple(keys))
@@ -268,13 +270,16 @@ def _failure(error: DesktopError) -> dict[str, ThawedJsonValue]:
     return data
 
 
-def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: ApprovalCoordinatorPort | None) -> list[ClientTool]:
+def computer_tools(
+    executor: DesktopExecutionPort, *, approval_coordinator: ApprovalCoordinatorPort | None,
+    allowed_keys: frozenset[str] = wire.MACOS_KEYS,
+) -> list[ClientTool]:
     """构造单一桌面工具，执行前授权，调用级上下文不跨 Turn 保存。"""
 
     async def handle(arguments: dict[str, ThawedJsonValue], runtime: ToolHandlerContext) -> LocalToolResult:
         """校验并授权一次桌面观察，使用既有结构化结果和图片附件。"""
         try:
-            command = _command(arguments)
+            command = _command(arguments, allowed_keys)
         except ValueError as error:
             return client_tool_result(tool="computer", ok=False, text=str(error), data={"error": "invalid_arguments"})
         turn = runtime.turn_context
@@ -305,7 +310,7 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
                                   args=arguments, data=_data(result), attachments=attachments)
 
     return [ClientTool(
-        name="computer", input_schema=COMPUTER_INPUT_SCHEMA, handler=handle,
+        name="computer", input_schema=_input_schema(allowed_keys), handler=handle,
         description=(
             "观察本机桌面窗口。list_windows 枚举；observe 必须传 window 和 screenshot 布尔值；"
             "validate_observation 校验 window 与 observation；reset 关闭本会话桌面进程并作废引用。"
@@ -332,7 +337,7 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
             "收到 user_interrupted、input_interrupted 或 input_stopped 后立即停止本轮桌面调用，禁止自行 reset 或重试。"
             "JS 中用 await computer.listWindows() 列窗，选定窗口后 var shot = await computer.observe(windowRef,true); "
             "await host.emitImage(shot.result); 用 shot.Nodes 或 shot.subtree(0,0,6) 读取结构。"
-            "await shot.find('Button','确定') 精确查找，唯一匹配且提供 invoke 时才调用它；文本框按可用方法调用 setValue(text)。"
+            "await shot.find('Button','确定') 按语义查找，Role 保留原值，SemanticRole 跨平台一致；唯一匹配且提供 invoke 时才调用它；文本框按可用方法调用 setValue(text)。"
             "用 await shot.click(x,y) 按截图像素点击。每张观察只允许一次输入，切换轮次或再次观察后须使用新对象。"
             "用 await computer.waitFor(windowRef,s=>s.Nodes.some(n=>n.Name==='完成'),3) 只读复核。"
             "接口不可用时可通过 host.tool('computer',args) 显式请求，读取 result.data。失败抛异常，禁止换通道重试。"

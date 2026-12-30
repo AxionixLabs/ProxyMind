@@ -1,5 +1,27 @@
 {
   "valid": "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":{\"n\":1}}\n",
+  "native": [
+    {
+      "platform": "windows",
+      "role": "ControlType.Button",
+      "coordinateSpace": "physical_screen_pixels",
+      "controlActions": [
+        "invoke",
+        "set_value"
+      ],
+      "lastFunctionKey": "F24"
+    },
+    {
+      "platform": "macos",
+      "role": "AXButton",
+      "coordinateSpace": "logical_screen_points",
+      "controlActions": [
+        "invoke",
+        "set_value"
+      ],
+      "lastFunctionKey": "F20"
+    }
+  ],
   "invalid": [
     "{\"v\":1,\"id\":\"test\",\"ok\":true,\"result\":{\"n\":1}}",
     "{\"v\":1,\"id\":\"other\",\"ok\":true,\"result\":{\"n\":1}}\n",

@@ -15,6 +15,8 @@ def main() -> None:
                 "coordinateSpace": "logical_screen_points" if mode == "macos" else "physical_screen_pixels",
                 "captureSupported": True, "inputSupported": False, "controlActions": [],
             }
+            if mode == "no_uia":
+                result.update(inputSupported=True, actions=[*result["actions"], "activate", "input"])
         else:
             if mode == "timeout":
                 time.sleep(10)

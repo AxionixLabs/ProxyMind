@@ -27,6 +27,8 @@ READ_ACTIONS = ('list_windows', 'observe', 'validate_observation', 'end_activity
 WRITE_ACTIONS = ('activate', 'input')
 CONTROLS = ('invoke', 'set_value')
 EFFECTS = ('unverifiable', 'confirmed', 'mismatch')
+INPUT_RECEIPT_FIELDS = ('eventsSubmitted', 'requiresObservation', 'effect')
+MOUSE_BUTTONS = ('left', 'right', 'middle')
 KEYS = frozenset((
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L',
     'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X',
@@ -36,6 +38,7 @@ KEYS = frozenset((
     'CTRL', 'ALT', 'SHIFT', 'WIN', 'ENTER', 'TAB', 'ESC', 'SPACE', 'BACKSPACE', 'DELETE', 'HOME', 'END',
     'LEFT', 'UP', 'RIGHT', 'DOWN', 'PAGEUP', 'PAGEDOWN',
 ))
+MACOS_KEYS = KEYS.difference(('F21', 'F22', 'F23', 'F24'))
 OPERATION_FIELDS = {
     'click': ('target', 'button', 'count'),
     'invoke': ('target',),

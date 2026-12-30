@@ -160,7 +160,7 @@ await host.emitImage(view.result);
 
 仅启用桌面能力和嵌套工具时提供 `computer`。每步都经宿主审批，切换轮次后旧方法失效。
 `view.subtree(root, offset, limit)` 和 `await view.find(role, name, {focused: true})` 只读本次观察。
-`await view.clickControl("Button", "保存")` 要求按钮唯一且声明支持 `invoke`，macOS 使用观察返回的角色名。
+`await view.clickControl("Button", "保存")` 要求按钮唯一且声明支持 `invoke`。原始 `Role` 保留 `ControlType.Button` 或 `AXButton`，两端的 `SemanticRole` 均为 `Button`。
 `await computer.waitFor(windowRef, s => s.Nodes.some(n => n.Name === "完成"), 3)` 只接受同步布尔条件，
 最多观察 8 次，返回匹配的观察。每次输入都会消耗观察，拒绝或结果未知时也不重放。
 调用底层 `host.tool("computer", args)` 会使已有 SDK 观察失效。旧版运行时没有 `computer` 时可使用下表中的底层协议。
@@ -302,7 +302,8 @@ stdout 只写协议，stderr 用于有界诊断。
 | `end_activity` | `{}` | `{stopped: boolean}`，报告收束前活动是否因 Esc 接管或输入中断而锁停，未启动时返回 false |
 
 握手结果必须声明 `activityScope="turn"`、三个观察操作和 `end_activity`，
-`inputSupported=true` 必须同时声明 `activate/input` 和 `controlActions=["invoke","set_value"]`。
+`inputSupported=true` 必须同时声明 `activate/input`。通常 `controlActions=["invoke","set_value"]`。
+Windows 未能初始化 UIA 时可声明空数组，此时拒绝控件操作，保留已声明的物理输入。禁止自动回退或重放。
 无输入权限时 `controlActions` 与每个节点的 `actions` 均为空数组。控件操作使用
 `{kind:"invoke",target:{element:index}}` 或 `{kind:"set_value",target:{element:index},text}`。
 握手与收束不启动活动，

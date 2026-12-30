@@ -25,6 +25,7 @@ from agent.domain.approvals import (
     allowed_decisions,
 )
 from agent.domain.policies import preset_permissions
+from agent.ports import desktop_contract as wire
 from agent.ports.approvals import ApprovalCoordinatorPort
 from agent.ports.desktop import (
     DesktopBounds,
@@ -62,6 +63,21 @@ def approval(decision: str) -> AsyncMock:
     coordinator = AsyncMock(spec=ApprovalCoordinatorPort)
     coordinator.request_outcome.return_value = ApprovalOutcome.create(decision, source="user", reason="user")
     return coordinator
+
+
+@pytest.mark.anyio
+async def test_platform_keys_match_schema_and_reject_before_approval() -> None:
+    executor, coordinator = AsyncMock(spec=DesktopExecutionPort), approval("accept")
+    for allowed in (wire.MACOS_KEYS, wire.KEYS):
+        tool = computer_tools(executor, approval_coordinator=coordinator, allowed_keys=allowed)[0]
+        assert set(tool.input_schema["properties"]["keys"]["items"]["enum"]) == allowed
+        assert "F20" in allowed
+    mac = computer_tools(executor, approval_coordinator=coordinator, allowed_keys=wire.MACOS_KEYS)[0]
+    for number in range(21, 25):
+        result = await mac.handler({"action":"press_key", "window":"w", "observation":"o", "keys":[f"F{number}"]}, context())
+        assert not result.ok and result.data["error"] == "invalid_arguments"
+    coordinator.request_outcome.assert_not_called()
+    executor.execute.assert_not_called()
 
 
 @pytest.mark.anyio

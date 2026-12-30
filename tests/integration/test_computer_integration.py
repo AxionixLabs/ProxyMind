@@ -165,9 +165,10 @@ async def test_js_computer_preserves_image_metadata_and_reset_scope(tmp_path: Pa
 
 
 @pytest.mark.anyio
-async def test_window_sdk_uses_native_approval_and_consumes_observation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("role", ["ControlType.Button", "AXButton"])
+async def test_window_sdk_uses_native_approval_and_consumes_observation(tmp_path: Path, role: str) -> None:
     session = native_session()
-    button = DesktopControl(0, -1, "保存", "Button", "", True, False, False,
+    button = DesktopControl(0, -1, "保存", role, "", True, False, False,
                             DesktopBounds(0, 0, 1, 1), False, ("invoke",))
     session.observe.return_value = replace(session.observe.return_value, controls=(button,))
     session.input.return_value = DesktopInputResult(1, True, "unverifiable")
@@ -176,7 +177,7 @@ async def test_window_sdk_uses_native_approval_and_consumes_observation(tmp_path
             var windows = await computer.listWindows();
             var view = await computer.observe(windows.windows[0].window,true);
             var [button] = await view.find("Button","保存");
-            if (view.subtree().Count !== 1 || button.setValue) throw Error("capabilities");
+            if (view.subtree().Count !== 1 || button.setValue || button.SemanticRole !== "Button") throw Error("capabilities");
             await host.emitImage(view.result);
         """, "call_sdk_observe")
         assert observed.result.ok, observed.result.text
@@ -189,6 +190,30 @@ async def test_window_sdk_uses_native_approval_and_consumes_observation(tmp_path
         requests = [call.args[0].payload.get("arguments")["action"]
                     for call in harness.interaction.present_approval.await_args_list]
         assert requests == ["list_windows", "observe", "invoke"]
+
+
+@pytest.mark.anyio
+async def test_wait_for_delayed_calls_never_request_approval(tmp_path: Path) -> None:
+    session = native_session()
+    async with computer_harness(tmp_path, AsyncMock(return_value=session)) as harness:
+        result = await harness.execute("""
+            var pending;
+            try {
+                await computer.waitFor("window", () => {
+                    pending = new Promise(resolve => setTimeout(resolve, 10)).then(async () => {
+                        try { await computer.activate("window") } catch {}
+                        try { await host.tool("computer",{action:"activate", window:"window"}) } catch {}
+                    });
+                    return "invalid";
+                });
+            } catch {}
+            await pending;
+            await computer.observe("window");
+        """, "call_wait_delayed")
+        assert result.result.ok, result.result.text
+        session.activate.assert_not_awaited()
+        assert session.observe.await_count == 2
+        assert harness.interaction.present_approval.await_count == 2
 
 
 @pytest.mark.anyio
