@@ -52,6 +52,7 @@ from infrastructure.sidecars.desktop.session import (
 from infrastructure.update.runtime import Upgrade
 from infrastructure.update.zyra import RuntimeSource
 from tests.fixtures.computer import computer_harness
+from tests.infrastructure.sidecars.desktop.test_glow_preview import check_primary_light
 
 
 @asynccontextmanager
@@ -438,9 +439,9 @@ def pointer_distance(sample: OverlaySample, pointer: FixtureOverlay) -> float:
 
 
 def matching_panel_ids(sample: OverlaySample) -> set[int] | None:
-    """每块屏幕都有泛光，全桌面共享一个主屏退出提示和一个跟随指针。"""
+    """每块屏幕各有一个泛光面板，全桌面共享一个跟随指针。"""
     visible = [item for item in sample.windows if item.visible]
-    if not sample.displays or len(visible) != len(sample.displays) + 2 or any(item.alpha <= 0.5 for item in visible):
+    if not sample.displays or len(visible) != len(sample.displays) + 1 or any(item.alpha <= 0.5 for item in visible):
         return None
     cursors = cursor_candidates(sample)
     if len(cursors) != 1 or pointer_distance(sample, cursors[0]) >= 2:
@@ -453,12 +454,7 @@ def matching_panel_ids(sample: OverlaySample) -> set[int] | None:
         if glow is None:
             return None
         found.add(glow.id)
-    primary = sample.displays[0]
-    hint = next((item for item in visible if item.id not in found
-                 and abs(item.width - 130) <= 1 and abs(item.height - 36) <= 1
-                 and abs(item.x + item.width / 2 - primary.x - primary.width / 2) <= 1
-                 and abs(item.y - primary.usableTop - 9) <= 1), None)
-    return found | {hint.id} if hint is not None else None
+    return found
 
 
 def activity_panels(sample: OverlaySample) -> set[int]:
@@ -476,12 +472,11 @@ async def test_macos_panel_readiness_requires_complete_geometry_before_returning
     def panel(identifier: int, x: int, y: int, width: int, height: int) -> FixtureOverlay:
         return FixtureOverlay(id=identifier, x=x, y=y, width=width, height=height, visible=True, alpha=1, title="")
 
-    windows = [panel(1, 0, 0, 1920, 1080), panel(2, 895, 37, 130, 36),
-               panel(3, -1440, 20, 1440, 900), panel(4, 100, 200, 96, 96)]
+    windows = [panel(1, 0, 0, 1920, 1080), panel(2, -1440, 20, 1440, 900), panel(3, 100, 200, 96, 96)]
     ready = OverlaySample(windows=windows, displays=screens, reduceMotion=False, cursorX=148, cursorY=248, frontmostPID=1)
     incomplete = []
-    for index, update in [(2, {"width": 1438}), (1, {"y": 39}), (1, {"width": 250}),
-                          (3, {"width": 48, "height": 48}), (3, {"x": 102}), (1, {"id": 4})]:
+    for index, update in [(1, {"width": 1438}), (0, {"y": 2}), (1, {"alpha": 0.5}),
+                          (2, {"width": 48, "height": 48}), (2, {"x": 102}), (1, {"id": 3})]:
         partial = windows.copy()
         partial[index] = partial[index].model_copy(update=update)
         sample = ready.model_copy(update={"windows": partial})
@@ -491,8 +486,9 @@ async def test_macos_panel_readiness_requires_complete_geometry_before_returning
     with patch.object(fixture, "overlays", new_callable=AsyncMock, side_effect=[*incomplete, ready]) as samples:
         assert await fixture.wait_for_panels(1, active=True) is ready
         assert samples.await_count == len(incomplete) + 1
-    assert activity_panels(ready) == {1, 2, 3, 4}
-    assert matching_panel_ids(ready.model_copy(update={"windows": windows + [panel(5, -785, 57, 130, 36)]})) is None
+    assert activity_panels(ready) == {1, 2, 3}
+    for extra in (panel(4, 895, 37, 130, 36), panel(4, -785, 57, 130, 36)):
+        assert matching_panel_ids(ready.model_copy(update={"windows": windows + [extra]})) is None
 
 
 @dataclass(frozen=True)
@@ -500,15 +496,15 @@ class PreviewPixels:
     edge: bytes
     interior: bytes
     green: bytes
-    caption: bytes
 
 
-def preview_pixels(glow: FixtureOverlay, hint: FixtureOverlay) -> PreviewPixels:
+def preview_pixels(glow: FixtureOverlay, top_inset: float) -> PreviewPixels:
     """按窗口身份单独采样可捕获的预览，不读取背景桌面。"""
-    assert glow.id > 0 and hint.id > 0
+    assert glow.id > 0
     with ImageGrab.grab(window=glow.id) as image:
         opacity = image.getchannel("A")
         width, height = opacity.size
+        check_primary_light(image, width / glow.width, top_inset)
         assert opacity.crop((width // 3, height // 3, 2 * width // 3, 2 * height // 3)).getbbox() is None
 
         def ring(channel: Image.Image, distance: float) -> bytes:
@@ -533,15 +529,7 @@ def preview_pixels(glow: FixtureOverlay, hint: FixtureOverlay) -> PreviewPixels:
             low, high = side.getextrema()
             assert 120 <= high < 245 and high - low >= 40
         assert max(interior) >= 45 and max(interior) - min(interior) >= 20
-    with ImageGrab.grab(window=hint.id) as image:
-        scale = image.width / hint.width
-        alpha = image.getchannel("A")
-        bounds = alpha.point(lambda value: 255 if value > 180 else 0).getbbox()
-        assert bounds is not None and alpha.getextrema()[1] > 240
-        assert abs((bounds[2] - bounds[0]) / scale - 128) <= 2
-        assert abs((bounds[3] - bounds[1]) / scale - 34) <= 2
-        caption = image.tobytes()
-    return PreviewPixels(edge, interior, green, caption)
+    return PreviewPixels(edge, interior, green)
 
 
 def preview_pointer(pointer: FixtureOverlay, *, faded: bool, flipped: bool = False) -> bytes:
@@ -1213,13 +1201,13 @@ async def test_macos_window_capture_excludes_visible_overlay(
         later = await fixture.overlays(preview.pid)
         assert activity_panels(later) == panels
         moved = cursor_panel(later)
-        visible = [item for item in sample.windows if item.visible and item.alpha > 0.9]
-        glow = max(visible, key=lambda item: item.width * item.height)
-        hint = next(item for item in visible if abs(item.width - 130) <= 1)
-        first_frame = await asyncio.to_thread(preview_pixels, glow, hint)
+        primary = sample.displays[0]
+        glow = next(item for item in sample.windows if item.visible and item.id != pointer.id
+                    and abs(item.x - primary.x) <= 1 and abs(item.y - primary.y) <= 1)
+        top_inset = primary.usableTop - primary.y
+        first_frame = await asyncio.to_thread(preview_pixels, glow, top_inset)
         await asyncio.sleep(0.75)
-        next_frame = await asyncio.to_thread(preview_pixels, glow, hint)
-        assert first_frame.caption == next_frame.caption
+        next_frame = await asyncio.to_thread(preview_pixels, glow, top_inset)
         await asyncio.sleep(1)
         assert activity_panels(await fixture.overlays(preview.pid)) == panels
         await asyncio.to_thread(preview_pointer, moved, faded=True)

@@ -27,7 +27,7 @@ internal static class Program
             window = FindWindowEx(nint.Zero, window, null, "Desktop visual preview");
             if (window == nint.Zero) throw new InvalidOperationException("Missing glow preview.");
             GetWindowThreadProcessId(window, out uint pid);
-            // 退出状态条只出现在主屏上。
+            // 只有主屏的泛光层包含顶部双弧与星点。
             if (pid == owner && GetWindowRect(window, out var frame) && frame.Left == 0 && frame.Top == 0) break;
         } while (true);
         if (!SystemParametersInfo(0x1042, 0, out bool motion, 0))

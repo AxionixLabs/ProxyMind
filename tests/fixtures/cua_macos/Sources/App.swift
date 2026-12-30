@@ -207,7 +207,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         let displays: [DisplayFrame] = NSScreen.screens.compactMap { screen in
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
             let frame = CGDisplayBounds(id.uint32Value)
-            let topInset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
+            let topInset = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
             return DisplayFrame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height,
                                 usableTop: frame.minY + topInset)
         }

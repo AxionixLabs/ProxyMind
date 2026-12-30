@@ -330,7 +330,7 @@ def computer_tools(executor: DesktopExecutionPort, *, approval_coordinator: Appr
             "scroll 必填 delta_x/delta_y(-20..20，正数向右/上)；press_key 使用大写 keys 数组，如 ['CTRL','A']；type_text 使用 text。"
             "用户指定 computer/UI 操作时使用本工具完成，不改用 shell 操作文件。"
             "引用不能跨会话使用，观察完成后有效期 120 秒；窗口或目标控件变化后须重新观察。失败输入不得自动重放。"
-            "桌面会话在同一 sid 内跨调用保持，观察不能跨轮使用。有输入权限时，首次获准使用后各屏持续泛光并提示 Esc 退出控制，"
+            "桌面会话在同一 sid 内跨调用保持，观察不能跨轮使用。有输入权限时，首次获准使用后各屏持续泛光，"
             "包括截图和思考间隙。指针反馈持续跟随，用户移动鼠标不会退出。"
             "input_busy 表示动作开始前检测到按键占用，未执行输入；松开后重新观察，无需 reset。"
             "用户按 Esc 退出本轮桌面控制。user_interrupted 或 input_stopped 后立即停止，禁止自行 reset 或重试。"

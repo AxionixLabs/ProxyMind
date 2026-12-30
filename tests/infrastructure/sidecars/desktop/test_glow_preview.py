@@ -11,6 +11,40 @@ from infrastructure.sidecars.desktop.protocol import _image
 from infrastructure.sidecars.desktop.session import create_desktop_session
 
 
+def check_primary_light(image: Image.Image, scale: float, top_inset: float = 0) -> None:
+    """在主屏的泛光层内检查星点、双弧和两侧留白，坐标以逻辑点计。"""
+    cx, cy = image.width / 2, (top_inset + 24) * scale
+
+    def patch(left: int, top: int, right: int, bottom: int) -> Image.Image:
+        return image.crop((round(cx + left * scale), round(cy + top * scale),
+                           round(cx + right * scale), round(cy + bottom * scale))).convert("RGBA")
+
+    star = patch(-2, -2, 2, 2)
+    assert max(min(pixel) for pixel in star.get_flattened_data()) > 185
+    for side in (-1, 1):
+        arc = patch(20 * side - 4, -6, 20 * side + 4, -2)
+        assert any(blue > 200 and alpha > 120 for _, _, blue, alpha in arc.get_flattened_data())
+        # 旧版窄条延伸到 ±64，宽条还覆盖更远的区域。两侧允许有流动的泛光。
+        for distance in (58, 70, 110):
+            pixel = image.getpixel((round(cx + side * distance * scale), round(cy + 3 * scale)))
+            assert max(abs(a - b) for a, b in zip(pixel[:3], (18, 33, 56), strict=True)) > 5
+
+
+@pytest.mark.parametrize(("scale", "inset", "mode"), [(1, 0, "RGB"), (1.5, 0, "RGBA"), (2, 32, "RGBA")])
+def test_primary_light_requires_both_arcs_and_star_without_backplate(scale: float, inset: int, mode: str) -> None:
+    image = Image.new(mode, (round(320 * scale), round(100 * scale)), (10, 48, 106, 130))
+    cx, cy = round(image.width / 2), round((inset + 24) * scale)
+    image.putpixel((cx, cy), (245, 252, 255))
+    for side in (-1, 1):
+        image.putpixel((cx + round(side * 20 * scale), cy - round(4 * scale)), (151, 218, 242))
+    check_primary_light(image, scale, inset)
+    for x, y in ((0, 0), (-20, -4), (20, -4), (-58, 3), (70, 3), (-110, 3)):
+        bad = image.copy()
+        bad.putpixel((round(cx + x * scale), round(cy + y * scale)), (18, 33, 56))
+        with pytest.raises(AssertionError):
+            check_primary_light(bad, scale, inset)
+
+
 def check_motion(first: Image.Image, second: Image.Image, scale: float, motion: bool) -> None:
     assert first.size == second.size
     w, h = first.size
@@ -50,8 +84,6 @@ def check_motion(first: Image.Image, second: Image.Image, scale: float, motion: 
         assert image.getpixel((w // 2, h // 2))[2] < 5
     if motion:
         assert max(abs(first.getpixel(p)[2] - second.getpixel(p)[2]) for p in inside) > 6
-    label = (round(w / 2 - 48 * scale), round(16 * scale), round(w / 2 + 48 * scale), round(38 * scale))
-    assert first.crop(label).tobytes() == second.crop(label).tobytes()
 
 
 @pytest.mark.anyio
@@ -97,26 +129,8 @@ async def test_glow_preview_shows_without_activation_and_closes(native_executabl
         with Image.open(io.BytesIO(initial.content)) as image, Image.open(io.BytesIO(later.content)) as following:
             scale = image.width / frames["logicalWidth"]
             check_motion(image, following, scale, frames["motion"])
-            center = image.width / 2
-            # 固定 128×34 的提示条只展示青色圆点、Esc 键帽和退出控制。
-            body = image.getpixel((round(center), round(14 * scale)))
-            assert all(abs(a - b) <= 5 for a, b in zip(body[:3], (18, 33, 56), strict=True))
-            dot = image.getpixel((round(center - 48 * scale), round(27 * scale)))
-            assert dot[0] < 35 and dot[1] > 220 and dot[2] > 220
-            for direction in (-1, 1):
-                inside = image.getpixel((round(center + direction * 62 * scale), round(27 * scale)))
-                outside = image.getpixel((round(center + direction * 66 * scale), round(27 * scale)))
-                assert inside[:3] == body[:3] and outside[:3] != body[:3]
-                inside = image.getpixel((round(center), round((27 + direction * 15) * scale)))
-                outside = image.getpixel((round(center), round((27 + direction * 19) * scale)))
-                assert inside[:3] == body[:3] and outside[:3] != body[:3]
-            key = image.getpixel((round(center - 20 * scale), round(19 * scale)))
-            assert all(key[i] - body[i] >= 20 for i in range(3))
-            for left, right in ((-36, -4), (3, 51)):
-                area = image.crop((round(center + left * scale), round(18 * scale),
-                                   round(center + right * scale), round(36 * scale)))
-                darkest, brightest = area.convert("L").getextrema()
-                assert darkest < 150 and brightest > 160 and brightest - darkest > 80
+            check_primary_light(image, scale)
+            check_primary_light(following, scale)
         stdout, stderr = await asyncio.wait_for(process.communicate(), 10)
         assert process.returncode == 0 and not stderr
         stopped = json.loads(stdout)
