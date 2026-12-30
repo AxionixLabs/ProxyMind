@@ -69,6 +69,8 @@ def test_macos_build_runs_sky_tests_then_signs_original_bundle(tmp_path):
         macos.main()
     assert commands[0][:2] == ("swift", "test")
     assert commands[1][-2:] == ("--product", "desktop-sidecar")
+    target = commands[1].index("-target")
+    assert commands[1][target - 1:target + 3] == ("-Xswiftc", "-target", "-Xswiftc", "arm64-apple-macosx14.2")
     assert [command[:3] for command in commands if command[0] == "xcrun"] == [
         ("xcrun", "notarytool", "submit"), ("xcrun", "stapler", "staple"), ("xcrun", "stapler", "validate"),
     ]

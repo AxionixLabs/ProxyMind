@@ -9,7 +9,10 @@ import statistics
 import sys
 import typing
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    replace,
+)
 from pathlib import Path
 from unittest.mock import (
     AsyncMock,
@@ -24,7 +27,10 @@ from PIL import (
 )
 from pydantic import BaseModel
 
+from agent.domain.policies import preset_permissions
+from agent.harness.sessions.desktop import DesktopRuntime
 from agent.ports.desktop import (
+    DesktopActivity,
     DesktopClick,
     DesktopDrag,
     DesktopError,
@@ -32,11 +38,17 @@ from agent.ports.desktop import (
     DesktopInvoke,
     DesktopKey,
     DesktopMove,
+    DesktopObservation,
     DesktopPoint,
     DesktopScroll,
+    DesktopScope,
     DesktopSetValue,
     DesktopText,
     DesktopWindow,
+    DesktopWindows,
+    ListDesktopWindows,
+    ObserveDesktopWindow,
+    ValidateDesktopObservation,
 )
 from infrastructure.sidecars.assets import desktop_runtime_files
 from infrastructure.sidecars.desktop.install import DesktopRuntimeInstaller
@@ -96,9 +108,14 @@ async def test_macos_protocol_strictness_unicode_and_eof(macos_executable: Path)
 async def test_macos_end_activity_is_strict_and_idle_without_input_permissions(macos_executable: Path) -> None:
     async with native_process(macos_executable) as process:
         payload = encode_request("invalid", "end_activity", {"stop": True}) + encode_request("end", "end_activity", {})
-        stdout, stderr = await asyncio.wait_for(process.communicate(payload), 5)
+        before = encode_request("before", "end_activity", {})
+        stdout, stderr = await asyncio.wait_for(process.communicate(before + encode_request("hello", "hello", {}) + payload), 5)
         assert process.returncode == 0, stderr.decode()
-        invalid, completed = stdout.splitlines(keepends=True)
+        premature, hello, invalid, completed = stdout.splitlines(keepends=True)
+        with pytest.raises(DesktopError) as uninitialized:
+            decode_response(premature, "before")
+        assert uninitialized.value.code == "protocol_error"
+        decode_capabilities(decode_response(hello, "hello"))
         with pytest.raises(DesktopError) as rejected:
             decode_response(invalid, "invalid")
         assert rejected.value.code == "invalid_request"
@@ -152,6 +169,9 @@ async def test_macos_release_guard_lease_and_eof(macos_executable: Path) -> None
 async def test_macos_diagnostics_are_bounded(macos_executable: Path) -> None:
     async with native_process(macos_executable) as process:
         assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(encode_request("hello", "hello", {}))
+        await process.stdin.drain()
+        decode_capabilities(decode_response(await asyncio.wait_for(process.stdout.readline(), 5), "hello"))
         for index in range(300):
             process.stdin.write(encode_request(str(index), "unknown", {}))
             await process.stdin.drain()
@@ -536,9 +556,14 @@ def preview_pixels(glow: FixtureOverlay, top_inset: float) -> PreviewPixels:
     return PreviewPixels(edge, interior, green)
 
 
-def preview_pointer(pointer: FixtureOverlay, *, faded: bool, flipped: bool = False) -> bytes:
+async def preview_pointer(
+    fixture: MacWindow, pid: int, pointer: FixtureOverlay, *, faded: bool, flipped: bool = False,
+) -> bytes:
     assert pointer.id > 0
-    with ImageGrab.grab(window=pointer.id) as image:
+    encoded = (await fixture.exchange(f"pointer {pid} {pointer.id}")).strip()
+    assert encoded, "ScreenCaptureKit did not return the preview pointer window"
+    with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as image:
+        assert image.width == image.height and image.width >= pointer.width
         alpha = image.getchannel("A")
         if faded:
             assert alpha.getbbox() is None
@@ -605,12 +630,14 @@ async def macos_window(macos_session: DesktopSidecarSession, repository_root: Pa
 
 
 async def find_macos_fixture(session: DesktopSidecarSession, fixture: MacWindow) -> DesktopWindow:
-    """等待正式枚举端口识别夹具的主窗口。"""
+    """等待 AppKit 启动完成，连续两次枚举确认同一窗口引用后再开始操作。"""
+    previous: str | None = None
     for _ in range(30):
         listing = await session.list_windows()
         window = next((item for item in listing.windows if item.pid == fixture.process.pid and item.title == "CUA macOS Fixture"), None)
-        if window is not None:
+        if window is not None and window.reference == previous:
             return window
+        previous = window.reference if window else None
         await asyncio.sleep(0.1)
     pytest.fail("Native window enumeration did not find the AppKit fixture")
 
@@ -1156,6 +1183,69 @@ async def test_macos_replaced_observation_and_failed_refresh_stay_invalid(
 
 
 @pytest.mark.anyio
+async def test_macos_concurrent_captures_survive_peer_exit(
+    macos_session: DesktopSidecarSession, macos_window: MacWindow, macos_executable: Path,
+) -> None:
+    """两个独立驱动并发采集同一夹具，异常退出只影响自身会话。"""
+    peer = await create_desktop_session(macos_executable, platform="darwin")
+    try:
+        first, second = await asyncio.gather(
+            find_macos_fixture(macos_session, macos_window), find_macos_fixture(peer, macos_window),
+        )
+        for _ in range(8):
+            left, right = await asyncio.gather(
+                macos_session.observe(first.reference, screenshot=True),
+                peer.observe(second.reference, screenshot=True),
+            )
+            assert left.reference != right.reference
+            assert left.bounds == right.bounds
+            for frame in (left, right):
+                assert frame.image and frame.tree_error is None
+                assert any(control.automation_id == "increment" for control in frame.controls)
+                with Image.open(io.BytesIO(frame.image.content)) as image:
+                    image.load()
+                    assert image.size == (frame.image.width, frame.image.height)
+        peer._process.kill()
+        assert await asyncio.wait_for(peer._process.wait(), 3) == -signal.SIGKILL
+        state = await macos_session.observe(first.reference, screenshot=True)
+        assert state.image
+        await macos_session.validate_observation(first.reference, state.reference)
+    finally:
+        await peer.close()
+
+
+@pytest.mark.anyio
+async def test_macos_permission_changes_retire_process_and_observations(
+    macos_executable: Path, macos_window: MacWindow, tmp_path: Path,
+) -> None:
+    """轮内连续切换宿主权限，旧进程必须退出，旧观察不能在新权限下生效。"""
+    sessions: list[DesktopSidecarSession] = []
+
+    async def factory() -> DesktopSidecarSession:
+        session = await create_desktop_session(macos_executable, platform="darwin")
+        sessions.append(session)
+        return session
+
+    runtime = DesktopRuntime(factory)
+    scope = DesktopScope("fixture", str(tmp_path), preset_permissions("read-only"), DesktopActivity())
+    try:
+        for index in range(6):
+            listing = await runtime.execute(scope, ListDesktopWindows())
+            assert isinstance(listing, DesktopWindows) and len(sessions) == index + 1
+            window = next(item for item in listing.windows if item.pid == macos_window.process.pid)
+            state = await runtime.execute(scope, ObserveDesktopWindow(window.reference, screenshot=False))
+            assert isinstance(state, DesktopObservation)
+            scope = replace(scope, permissions=preset_permissions("auto" if index % 2 == 0 else "read-only"))
+            with pytest.raises(DesktopError) as stale:
+                await runtime.execute(scope, ValidateDesktopObservation(window.reference, state.reference))
+            assert stale.value.code == "stale_observation"
+            assert len(sessions) == index + 2 and sessions[-2]._process.returncode == 0
+    finally:
+        await runtime.close()
+    assert all(session._process.returncode == 0 for session in sessions)
+
+
+@pytest.mark.anyio
 async def test_macos_repeated_capture_memory_stays_bounded(
     macos_session: DesktopSidecarSession, macos_window: MacWindow,
 ) -> None:
@@ -1207,8 +1297,10 @@ async def test_macos_window_capture_excludes_visible_overlay(
                       if display.x <= sample.cursorX < display.x + display.width
                       and display.y <= sample.cursorY < display.y + display.height)
         flipped = screen.x + screen.width - sample.cursorX < 54
-        initial = await asyncio.to_thread(preview_pointer, pointer, faded=False, flipped=flipped)
-        assert await asyncio.to_thread(preview_pointer, pointer, faded=False, flipped=flipped) == initial
+        # 等待入场收翼动作结束，再比较静止帧和淡出后的透明通道。
+        await asyncio.sleep(0.35)
+        initial = await preview_pointer(fixture, preview.pid, pointer, faded=False, flipped=flipped)
+        assert await preview_pointer(fixture, preview.pid, pointer, faded=False, flipped=flipped) == initial
         after = await session.observe(window.reference, screenshot=True)
         assert after.image is not None
         assert before.bounds == after.bounds
@@ -1224,7 +1316,7 @@ async def test_macos_window_capture_excludes_visible_overlay(
         next_frame = await asyncio.to_thread(preview_pixels, glow, top_inset)
         await asyncio.sleep(1)
         assert activity_panels(await fixture.overlays(preview.pid)) == panels
-        await asyncio.to_thread(preview_pointer, moved, faded=True)
+        await preview_pointer(fixture, preview.pid, moved, faded=True)
         if sample.reduceMotion:
             assert first_frame == next_frame
         else:

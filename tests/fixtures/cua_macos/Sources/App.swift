@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import ScreenCaptureKit
 
 struct State: Encodable {
     let ready: Bool
@@ -228,8 +229,31 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         panel.orderFrontRegardless()
         blocker = panel
     }
+    // screencapture -l 对完全透明的面板会返回空文件，直接采样同一窗口的透明通道。
+    private func pointerImage(pid: pid_t, id: CGWindowID) async {
+        var response = Data()
+        defer { response.append(10); FileHandle.standardOutput.write(response) }
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+              let window = content.windows.first(where: { $0.windowID == id && $0.owningApplication?.processID == pid }),
+              window.frame.size == CGSize(width: 96, height: 96) else { return }
+        let config = SCStreamConfiguration()
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        config.shouldBeOpaque = false
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        config.width = Int(window.frame.width * CGFloat(filter.pointPixelScale))
+        config.height = Int(window.frame.height * CGFloat(filter.pointPixelScale))
+        guard let image: CGImage = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+        response = png.base64EncodedData()
+    }
+
     private func command(_ command: String) {
         let parts = command.split(separator: " ")
+        if parts.count == 3, parts[0] == "pointer", let pid = pid_t(parts[1]), let id = CGWindowID(parts[2]) {
+            Task { await pointerImage(pid: pid, id: id) }
+            return
+        }
         if parts.count == 2, parts[0] == "overlays", let pid = pid_t(parts[1]) { overlays(pid: pid); return }
         if parts.first == "motion" {
             let sample = trace.motion(parts.count == 2 ? Int64(parts[1]) : nil)

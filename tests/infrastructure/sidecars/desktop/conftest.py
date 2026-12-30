@@ -30,4 +30,4 @@ def macos_executable(repository_root: Path, pytestconfig: pytest.Config) -> Path
     executable = pytestconfig.getoption("--cua-macos-executable") or repository_root / (
         "artifacts/runtimes/cua/macos-arm64/0.2.0/runtime/DesktopSidecar.app/Contents/MacOS/desktop-sidecar")
     assert executable.is_absolute() and executable.is_file(), "Build the signed macOS bundle first"
-    return executable
+    return executable.resolve()

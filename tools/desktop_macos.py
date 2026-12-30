@@ -19,6 +19,8 @@ from pathlib import Path
 from tools import sky_source
 from tools.runtime_export import build_environment
 
+MINIMUM_OS = "14.2"
+
 
 def run(*arguments: str) -> str:
     """执行有界构建步骤，失败时保留工具原始诊断。"""
@@ -54,7 +56,9 @@ def build_driver(contents: Path) -> None:
         options = ["--package-path", str(package), "--scratch-path", str(stage / "swift"),
                    "--arch", "arm64", "--disable-sandbox"]
         print(run("swift", "test", *options))
-        build = ["swift", "build", *options, "--configuration", "release"]
+        # Sky 的默认部署版本较低，客户端要求 Mach-O 与安装清单声明的最低版本一致。
+        build = ["swift", "build", *options, "--configuration", "release",
+                 "-Xswiftc", "-target", "-Xswiftc", f"arm64-apple-macosx{MINIMUM_OS}"]
         print(run(*build, "--product", "desktop-sidecar"))
         binary = Path(run(*build, "--show-bin-path")) / "desktop-sidecar"
         executable = contents / "MacOS/desktop-sidecar"
@@ -95,7 +99,7 @@ def main() -> None:
                 "CFBundleIdentifier": "com.axionixlabs.desktop-sidecar", "CFBundleExecutable": "desktop-sidecar",
                 "CFBundleName": "Desktop Sidecar", "CFBundleDisplayName": "Desktop Sidecar",
                 "CFBundlePackageType": "APPL", "CFBundleVersion": args.version,
-                "CFBundleShortVersionString": args.version, "LSMinimumSystemVersion": "14.2",
+                "CFBundleShortVersionString": args.version, "LSMinimumSystemVersion": MINIMUM_OS,
                 "LSUIElement": True, "NSHighResolutionCapable": True,
             }, stream)
         signing = ["/usr/bin/codesign", "--force", "--options", "runtime", "--sign", args.identity]
@@ -118,7 +122,7 @@ def main() -> None:
                      for path in sorted(bundle.rglob("*")) if path.is_file()}
         (work / "artifact.json").write_text(json.dumps({
             "service": "cua", "version": args.version, "station": "darwin", "arch": "arm64", "bundleIdentifier": "com.axionixlabs.desktop-sidecar",
-            "minimumOS": "14.2", "signature": args.identity, "notarized": release,
+            "minimumOS": MINIMUM_OS, "signature": args.identity, "notarized": release,
             "filename": name, "size": (work / name).stat().st_size, "hash": sha, "files": inventory,
             "swift": run("swift", "--version"), "xcode": run("xcodebuild", "-version"),
         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
