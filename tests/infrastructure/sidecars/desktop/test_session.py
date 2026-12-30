@@ -124,6 +124,16 @@ async def test_cancellation_closes_active_process(repository_root: Path) -> None
 
 
 @pytest.mark.anyio
+async def test_macos_old_driver_cannot_fall_back_to_system_input() -> None:
+    reject = "import sys; print('invalid_arguments', file=sys.stderr); sys.exit(2)"
+    with pytest.raises(DesktopError, match="Update CUA") as caught:
+        await DesktopSidecarSession.start(
+            (sys.executable, "-c", reject, "--window-pointer"), expected_platform="macos",
+        )
+    assert caught.value.code == "unavailable"
+
+
+@pytest.mark.anyio
 async def test_missing_binary_and_unsupported_platform(tmp_path: Path) -> None:
     with pytest.raises(DesktopError) as failure:
         await create_desktop_session(tmp_path / "missing.exe", platform="win32")

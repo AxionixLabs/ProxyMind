@@ -90,6 +90,11 @@ class DesktopSidecarSession:
             session._capabilities = capabilities
             accepted = True
             return session
+        except DesktopError as error:
+            if (expected_platform == "macos" and command[-1] == "--window-pointer"
+                    and process.returncode == 2 and "invalid_arguments" in session.stderr_tail):
+                raise DesktopError("unavailable", "Update CUA to a version supporting the macOS window pointer.") from error
+            raise
         finally:
             if not accepted:
                 await session.close()

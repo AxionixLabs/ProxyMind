@@ -942,6 +942,8 @@ async def test_macos_window_pointer_is_independent_during_move_click_drag_and_sc
     end = DesktopPoint(round(state.image.width * 0.6), start.y)
     initial = await fixture.overlays(pid)
     user = initial.cursorX, initial.cursorY
+    trace = MotionSample.model_validate_json(await fixture.exchange(f"motion {pid}"))
+    assert trace.listening and not trace.timestamps
     await session.input(DesktopInput(window.reference, state.reference, DesktopMove(start, 0)))
     for op in (DesktopMove(end, 650), DesktopDrag(end, start, 650), DesktopScroll(start, 1, 2)):
         state = await session.observe(window.reference, screenshot=True)
@@ -982,6 +984,9 @@ async def test_macos_window_pointer_is_independent_during_move_click_drag_and_sc
     result = await fixture.state()
     assert result.count == 1 and result.drags > 0 and result.scrolls > 0
     assert not result.heldButtons and not result.heldKeys
+    trace = MotionSample.model_validate_json(await fixture.exchange("motion"))
+    assert trace.listening and not trace.timestamps, "The driver submitted global mouse moves"
+    assert all(event.sourcePID != pid for event in result.events), "Window input reached the global event tap"
     print(f"Independent pointer: clicks={result.count}, drag events={result.drags}, scrolls={result.scrolls}")
 
 
