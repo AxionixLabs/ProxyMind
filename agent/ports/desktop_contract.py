@@ -39,6 +39,17 @@ KEYS = frozenset((
     'LEFT', 'UP', 'RIGHT', 'DOWN', 'PAGEUP', 'PAGEDOWN',
 ))
 MACOS_KEYS = KEYS.difference(('F21', 'F22', 'F23', 'F24'))
+CONTROL_PROFILES = {'windows': (('invoke', 'set_value'), ()), 'macos': (('invoke', 'set_value'),)}
+WIRE_FIELDS = {
+    'click': ('target', 'button', 'count'),
+    'invoke': ('target',),
+    'set_value': ('target', 'text'),
+    'move': ('target', 'durationMs'),
+    'drag': ('start', 'end', 'durationMs'),
+    'scroll': ('target', 'deltaX', 'deltaY'),
+    'press_key': ('keys',),
+    'type_text': ('text',),
+}
 OPERATION_FIELDS = {
     'click': ('target', 'button', 'count'),
     'invoke': ('target',),

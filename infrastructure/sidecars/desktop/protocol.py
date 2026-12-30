@@ -67,11 +67,16 @@ def decode_response(frame: bytes, request_id: str) -> dict[str, ThawedJsonValue]
     raise DesktopError(_string(failure["code"], 64), _string(failure["message"], 4096))
 
 
+def _is_control_action(action: ThawedJsonValue) -> typing.TypeGuard[DesktopControlAction]:
+    """仅接受绑定中声明的原生控件动作。"""
+    return isinstance(action, str) and action in wire.CONTROLS
+
+
 def _control_actions(value: ThawedJsonValue) -> tuple[DesktopControlAction, ...]:
     """收窄原生控件能力，拒绝未知或重复动作。"""
     actions: list[DesktopControlAction] = []
-    for action in _array(value, 2):
-        if action != "invoke" and action != "set_value":
+    for action in _array(value, len(wire.CONTROLS)):
+        if not _is_control_action(action):
             raise DesktopError("protocol_error", "Unknown desktop control action")
         if action in actions:
             raise DesktopError("protocol_error", "Duplicate desktop control action")
@@ -96,8 +101,7 @@ def decode_capabilities(value: dict[str, ThawedJsonValue]) -> DesktopCapabilitie
         raise DesktopError("protocol_error", "Desktop runtime lacks activity control or has invalid capabilities")
     input_supported = _boolean(value["inputSupported"])
     control_actions = _control_actions(value["controlActions"])
-    degraded = platform == "windows" and input_supported and not control_actions
-    if not degraded and control_actions != (wire.CONTROLS if input_supported else ()):
+    if control_actions not in (wire.CONTROL_PROFILES[platform] if input_supported else ((),)):
         raise DesktopError("protocol_error", "Desktop control capabilities are inconsistent")
     if set(actions) != required.union(wire.WRITE_ACTIONS if input_supported else ()):
         raise DesktopError("protocol_error", "Desktop input capabilities are inconsistent")

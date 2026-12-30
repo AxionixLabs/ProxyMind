@@ -153,15 +153,17 @@ console.log(desktopWindows.windows);
 确认目标后用刚取得的引用观察。下例中的 `实际窗口引用` 必须替换为枚举结果：
 
 ```javascript
-var view = await computer.observe("实际窗口引用", true);
+var target = computer.window("实际窗口引用");
+var view = await target.observe({screenshot:true});
 console.log(view.Nodes);
 await host.emitImage(view.result);
 ```
 
 仅启用桌面能力和嵌套工具时提供 `computer`。每步都经宿主审批，切换轮次后旧方法失效。
 `view.subtree(root, offset, limit)` 和 `await view.find(role, name, {focused: true})` 只读本次观察。
-`await view.clickControl("Button", "保存")` 要求按钮唯一且声明支持 `invoke`。原始 `Role` 保留 `ControlType.Button` 或 `AXButton`，两端的 `SemanticRole` 均为 `Button`。
-`await computer.waitFor(windowRef, s => s.Nodes.some(n => n.Name === "完成"), 3)` 只接受同步布尔条件，
+`var button = await view.getByRole("button", {name:"保存"})` 要求按钮唯一，声明支持 `invoke` 时才能调用 `await button.click()`。原始 `Role` 保留 `ControlType.Button` 或 `AXButton`，两端的 `SemanticRole` 均为 `Button`。
+`delivery` 只表明投递情况。用 `await target.verify({text:"完成"})` 检查当前状态，`effect` 不证明状态变化由此前输入引起。
+`await target.waitFor({text:"完成"}, 3)` 支持声明式条件和同步布尔回调，
 最多观察 8 次，返回匹配的观察。每次输入都会消耗观察，拒绝或结果未知时也不重放。
 调用底层 `host.tool("computer", args)` 会使已有 SDK 观察失效。旧版运行时没有 `computer` 时可使用下表中的底层协议。
 

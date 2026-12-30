@@ -131,30 +131,29 @@ class DesktopSidecarSession:
         operation = command.operation
         if isinstance(operation, (DesktopInvoke, DesktopSetValue)) and not self.capabilities.control_actions:
             raise DesktopError("control_unavailable", "Desktop control actions are unavailable")
-        payload: dict[str, ThawedJsonValue]
         match operation:
             case DesktopInvoke():
-                payload = {"kind": "invoke", "target": {"element": operation.element}}
+                payload = _payload("invoke", target={"element": operation.element})
             case DesktopSetValue():
-                payload = {"kind": "set_value", "target": {"element": operation.element}, "text": operation.text}
+                payload = _payload("set_value", target={"element": operation.element}, text=operation.text)
             case DesktopClick():
-                payload = {"kind": "click", "target": _target(operation.target),
-                           "button": operation.button, "count": operation.count}
+                payload = _payload("click", target=_target(operation.target),
+                                   button=operation.button, count=operation.count)
             case DesktopMove():
-                payload = {"kind": "move", "target": _target(operation.target), "durationMs": operation.duration_ms}
+                payload = _payload("move", target=_target(operation.target), duration_ms=operation.duration_ms)
             case DesktopDrag():
-                payload = {"kind": "drag", "start": _target(operation.start), "end": _target(operation.end),
-                           "durationMs": operation.duration_ms}
+                payload = _payload("drag", start=_target(operation.start), end=_target(operation.end),
+                                   duration_ms=operation.duration_ms)
             case DesktopScroll():
-                payload = {"kind": "scroll", "target": _target(operation.target),
-                           "deltaX": operation.delta_x, "deltaY": operation.delta_y}
+                payload = _payload("scroll", target=_target(operation.target),
+                                   delta_x=operation.delta_x, delta_y=operation.delta_y)
             case DesktopKey():
                 allowed = wire.KEYS if self.capabilities.platform == "windows" else wire.MACOS_KEYS
                 if not allowed.issuperset(operation.keys):
                     raise DesktopError("invalid_request", "Key unavailable on this platform")
-                payload = {"kind": "press_key", "keys": list(operation.keys)}
+                payload = _payload("press_key", keys=list(operation.keys))
             case DesktopText():
-                payload = {"kind": "type_text", "text": operation.text}
+                payload = _payload("type_text", text=operation.text)
         return await self._request("input", {"window": command.window, "observation": command.observation,
                                              "operation": payload}, lambda value: decode_input_result(value, operation))
 
@@ -278,6 +277,14 @@ class DesktopSidecarSession:
         if stdout is not None:
             while await stdout.read(64 * 1024):
                 pass
+
+
+def _payload(kind: str, **fields: ThawedJsonValue) -> dict[str, ThawedJsonValue]:
+    """按同一份 V1 契约校验工具字段并映射原生字段。"""
+    names = wire.OPERATION_FIELDS[kind]
+    if fields.keys() != set(names):
+        raise DesktopError("invalid_request", "Invalid desktop operation fields")
+    return {"kind": kind, **{key: fields[name] for name, key in zip(names, wire.WIRE_FIELDS[kind], strict=True)}}
 
 
 def _target(value: DesktopPoint | int) -> dict[str, ThawedJsonValue]:

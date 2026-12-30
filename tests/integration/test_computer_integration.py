@@ -175,15 +175,16 @@ async def test_window_sdk_uses_native_approval_and_consumes_observation(tmp_path
     async with computer_harness(tmp_path, AsyncMock(return_value=session)) as harness:
         observed = await harness.execute("""
             var windows = await computer.listWindows();
-            var view = await computer.observe(windows.windows[0].window,true);
-            var [button] = await view.find("Button","保存");
+            var target = computer.window(windows.windows[0].window);
+            var view = await target.observe({screenshot:true});
+            var button = await view.getByRole("button",{name:"保存"});
             if (view.subtree().Count !== 1 || button.setValue || button.SemanticRole !== "Button") throw Error("capabilities");
             await host.emitImage(view.result);
         """, "call_sdk_observe")
         assert observed.result.ok, observed.result.text
         assert observed.result.fields["attachments"]
-        clicked = await harness.execute("console.log((await button.invoke()).effect)", "call_sdk_invoke")
-        assert clicked.result.ok and clicked.result.fields["data"]["output"] == "unverifiable"
+        clicked = await harness.execute("var r=await button.click(); console.log(r.delivery,r.effect)", "call_sdk_invoke")
+        assert clicked.result.ok and clicked.result.fields["data"]["output"] == "submitted unverifiable"
         replay = await harness.execute("await view.click(0,0)", "call_sdk_replay")
         assert not replay.result.ok and "Stale" in replay.result.text
         session.input.assert_awaited_once_with(DesktopInput("window", "observation", DesktopInvoke(0)))
