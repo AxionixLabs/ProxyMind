@@ -40,7 +40,8 @@ class WindowsConPtyInputReader(Vt100ConsoleInputReader):
         read: DWORD,
         input_records: typing.Sequence[INPUT_RECORD],
     ) -> typing.Iterator[str]:
-        """按 Console 事件顺序返回 VT 字符和 ConPTY Unicode 码元。"""
+        """按批次交给 VT 解析器，避免大段粘贴时逐字符重扫已收到的全部内容。"""
+        characters = []
         for index in range(read.value):
             input_record = input_records[index]
             if input_record.EventType not in EventTypes:
@@ -55,7 +56,9 @@ class WindowsConPtyInputReader(Vt100ConsoleInputReader):
             if char == "\x00":
                 continue
             if event.KeyDown or event.VirtualKeyCode == _VK_MENU:
-                yield char
+                characters.append(char)
+        if characters:
+            yield "".join(characters)
 
 
 def create_windows_input(stream: typing.TextIO) -> Input:

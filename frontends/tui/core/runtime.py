@@ -1660,6 +1660,8 @@ class TuiRuntime(object):
         attachment_labels: typing.Iterable[str] = ()
     ) -> bool:
         """把最近提交的用户正文关联到即将执行的模型轮次。"""
+        if self._pending_input_turn == turn_id:
+            return True
         changed = self.document.bind_latest_user_turn(
             turn_id,
             prompt,
@@ -2228,6 +2230,7 @@ class TuiRuntime(object):
         """更新已提交但尚未开始的模型轮次状态。"""
         self.task_state.set_turn_start_pending(pending)
         if not pending and not self.execution_active and self._interrupt_query is None:
+            self._pending_input_turn = None
             self._cancel_submission_wait()
 
     def set_foreground_active(self, active: bool) -> None:
@@ -2602,6 +2605,7 @@ class TuiRuntime(object):
         await self.activity.clear()
 
         self.task_state.clear()
+        self._pending_input_turn = None
         self._running_process_status_label = ""
         self._running_user_shell_status_label = ""
         self._running_background_shell_status_label = ""

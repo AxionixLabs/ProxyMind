@@ -568,8 +568,8 @@ class TokenCompletionMenuControl(UIControl):
             meta_width = FILE_CATEGORY_WIDTH if width >= self.MIN_WIDTH + FILE_CATEGORY_WIDTH else 0
             return width - meta_width, meta_width
         if any(item.kind in MENTION_MENU_KINDS for item in items):
-            # 长文件名不能挤掉所属目录及右侧的类型列。
-            main_width = self._main_width(max(1, (width - 4) // 2), items)
+            # 保留右侧类型列，奇数宽度的余量留给文件名。
+            main_width = self._main_width(max(1, (width - 2 * TOKEN_MENU_LEFT_PADDING + 1) // 2), items)
             return main_width, max(0, width - main_width)
         main_width = self._main_width(width, items)
         meta_width = TokenCompletionMenuControl._meta_width(

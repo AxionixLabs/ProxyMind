@@ -362,10 +362,7 @@ class TuiCommandDispatcher(object):
             "ps": lambda _request: StreamLocalAction(
                 key="ps",
                 name="tui background terminals snapshot",
-                factory=lambda: append_exec_stream_snapshot(
-                    self.runtime,
-                    self.host,
-                ),
+                factory=lambda: self._show_exec_snapshot(streaming=True),
             ),
             "stop": lambda _request: StreamLocalAction(
                 key="stop",
@@ -575,6 +572,16 @@ class TuiCommandDispatcher(object):
             )
         )
         return True
+
+    async def _show_exec_snapshot(self, *, streaming: bool) -> None:
+        """等待已发起的停止操作收尾，再读取后台终端，取消查询不影响停止操作。"""
+        stopping = self._local_tasks.get("stop")
+        if stopping is not None and not stopping.done():
+            await asyncio.shield(stopping)
+        if streaming:
+            await append_exec_stream_snapshot(self.runtime, self.host)
+        elif await manage_exec_sessions(self.runtime, self.host):
+            self._present()
 
     def _diff_local_action(self) -> StreamLocalAction:
         """返回普通状态和流式状态共用的差异查询动作。"""
@@ -1397,11 +1404,7 @@ class TuiCommandDispatcher(object):
             return DispatchAction.HANDLED
 
         if matches_command(command, "ps"):
-            if await manage_exec_sessions(
-                self.runtime,
-                self.host,
-            ):
-                self._present()
+            await self._show_exec_snapshot(streaming=False)
             return DispatchAction.HANDLED
 
         if matches_command(command, "stop"):

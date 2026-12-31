@@ -90,7 +90,9 @@ def test_native_questions_navigate_notes_and_partial_submission(tmp_path, reposi
     }]
     handler = _model("request_user_input", {"questions": questions}, ready, release, replies)
     with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
-        term.resize(TerminalSize(columns=width, rows=height))
+        # prompt_toolkit 在 Windows 预留最后一列，按菜单实际可用宽度验证换行和快捷键。
+        columns = width + 1 if sys.platform == "win32" else width
+        term.resize(TerminalSize(columns=columns, rows=height))
         _start(term, ready, release)
         first = _visible(term, "Question 1/3 (3 unanswered)", "› 1. 正式", "←/→ to navigate questions")
         assert questions[0]["question"] in "".join(first.split())

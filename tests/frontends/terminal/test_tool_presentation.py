@@ -326,6 +326,24 @@ def test_native_user_shell_keeps_explicit_user_attribution() -> None:
     assert result.plain_text.startswith("• You ran echo ready")
 
 
+@pytest.mark.parametrize(("command", "display"), [
+    (r'"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "python -c \"print(42)\""',
+     'python -c "print(42)"'),
+    (r"""powershell.exe -NoProfile -Command 'Get-Content C:\temp\file.txt'""",
+     r"Get-Content C:\temp\file.txt"),
+    ("pwsh -c 'echo ready'", "echo ready"),
+    ("other.exe -Command 'echo ready'", "other.exe -Command 'echo ready'"),
+    ("pwsh -Command 'echo x' extra", "pwsh -Command 'echo x' extra"),
+    ("pwsh -Command 'unfinished", "pwsh -Command 'unfinished"),
+])
+def test_native_shell_title_unwraps_only_an_unambiguous_powershell_command(command: str, display: str) -> None:
+    result = render_native_tool_result_view(build_native_tool_result_view(
+        "exec_command", {"command": command}, ok=True,
+        data={"output": "ready", "source": "userShell", "exit_code": 0}, call_id="user-cmd",
+    ))[0]
+    assert result.plain_text.splitlines()[0] == f"• You ran {display}"
+
+
 def test_review_command_uses_native_git_trace_titles() -> None:
     arguments = {"command": "git status --short"}
     start = render_tool_start_view(build_tool_start_view(

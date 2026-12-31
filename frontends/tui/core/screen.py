@@ -408,7 +408,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             style="class:input-surface",
         )
         self.input_right_margin_window = Window(
-            width=Dimension.exact(self.INPUT_TEXT_RIGHT_MARGIN),
+            width=lambda: Dimension.exact(self._input_right_margin()),
             height=self._input_dimension,
             dont_extend_width=True,
             dont_extend_height=True,
@@ -3554,6 +3554,10 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             + interaction_gap_height
         )
 
+    def _input_right_margin(self) -> int:
+        """输出后端预留的末列已算作右边距，避免额外挤占输入光标的位置。"""
+        return max(0, self.INPUT_TEXT_RIGHT_MARGIN - self._reserved_output_columns)
+
     def _input_content_height(self, *, width: int) -> int:
         """按指定终端宽度计算输入内容的自然显示行数。"""
         text = self.input.buffer.text
@@ -3563,7 +3567,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                 1,
                 width
                 - self.INPUT_TEXT_LEFT_MARGIN
-                - self.INPUT_TEXT_RIGHT_MARGIN,
+                - self._input_right_margin(),
             ),
         )
 

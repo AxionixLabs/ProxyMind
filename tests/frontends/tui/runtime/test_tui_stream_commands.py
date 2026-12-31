@@ -412,8 +412,28 @@ async def test_long_tool_keeps_ps_and_stop_available_during_turn() -> None:
     assert "/ps\n\nBackground terminals" in transcript
     assert "python -m pytest\n    ↳ collecting tests" in transcript
 
+    stop_started = asyncio.Event()
+    release_stop = asyncio.Event()
+
+    async def delayed_stop(*, session_ids):
+        stop_started.set()
+        await release_stop.wait()
+        coding.running_exec_sessions.return_value = {"count": 0, "items": []}
+        return stopped
+
+    coding.stop_exec_sessions.side_effect = delayed_stop
     assert dispatcher.handle_stream_command("/stop", Mock(return_value=None))
-    await dispatcher._local_tasks["stop"]
+    stop_task = dispatcher._local_tasks["stop"]
+    await asyncio.wait_for(stop_started.wait(), timeout=2)
+    assert dispatcher.handle_stream_command("/ps", Mock(return_value=None))
+    snapshot_task = dispatcher._local_tasks["ps"]
+    try:
+        await asyncio.sleep(0)
+        host.terminals.running.assert_awaited_once()
+    finally:
+        release_stop.set()
+    await asyncio.gather(stop_task, snapshot_task)
+    assert "No background terminals running" in fragments_text(runtime.document.fragments(width=100))
 
     coding.stop_exec_sessions.assert_awaited_once_with(
         session_ids=("exec_long",),

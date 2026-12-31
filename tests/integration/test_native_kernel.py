@@ -1406,6 +1406,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         )
         env = {k: v for k, v in os.environ.items() if k.upper() in {
             "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
+            "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432",
             "ZYRA_BIN", "ZYRA_INSTALL_ROOT",
         }}
         env.setdefault("ZYRA_INSTALL_ROOT", str(tmp_path / "Zyra" / const.APP_NAME.capitalize()))
@@ -1678,6 +1679,7 @@ def _native_terminal(
         pytest.skip("Requires the native host binary")
     env = {k: v for k, v in os.environ.items() if k.upper() in {
         "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
+        "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432",
     }}
     env.update({
         "HOME": str(root), "USERPROFILE": str(root), published.CONFIG_HOME_ENV: str(root),

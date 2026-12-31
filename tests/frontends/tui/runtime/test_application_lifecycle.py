@@ -83,6 +83,13 @@ async def test_terminal_resize_before_first_poll_and_after_reopen(
                 assert application.render_counter == revision
                 assert rendered.empty()
 
+                # 两次轮询之间，按键触发了一次不同宽度的重绘，随后终端又调回原宽度。
+                output.size = initial
+                application._redraw()
+                output.size = target
+                assert rendered.get_nowait() == initial
+                assert await asyncio.wait_for(rendered.get(), 1.0) == target
+
                 output.size = Size(rows=28, columns=100)
                 assert await asyncio.wait_for(rendered.get(), 1.0) == output.size
             finally:

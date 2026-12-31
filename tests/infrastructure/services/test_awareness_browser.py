@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 
+import errno
 import os
-from pathlib import Path
+import random
 import socket
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -68,11 +70,23 @@ def choose_option(page, field, value):
     assert page.locator(f"#{field}").input_value() == value
 
 
+def _bind_browser_socket(sock: socket.socket) -> None:
+    """在动态端口段绑定测试服务，避开系统自动分配的浏览器受限端口。"""
+    ports = random.sample(range(49_152, 65_536), k=16)
+    for port in ports:
+        try:
+            sock.bind(("127.0.0.1", port))
+            return
+        except OSError as error:
+            if error.errno not in (errno.EADDRINUSE, errno.EACCES) or port == ports[-1]:
+                raise
+
+
 @pytest.fixture
 def awareness_url(tmp_path):
     app = create_app(ConfigSession(ConfigStore(tmp_path / "config.toml")))
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        _bind_browser_socket(sock)
         sock.listen()
         port = sock.getsockname()[1]
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))

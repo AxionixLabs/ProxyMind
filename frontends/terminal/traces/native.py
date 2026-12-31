@@ -467,18 +467,31 @@ def _shell_command_title(
     )
 
 
+def _shell_title_text(text: str) -> str:
+    """按内核的 shlex 序列化还原单层 Shell 包装，参数无法明确识别时保留原文。"""
+    lower = text.casefold()
+    if not any(marker in lower for marker in (" -lc ", " -c ", " -command ")):
+        return text
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        return text
+    if len(parts) not in {3, 4}:
+        return text
+    shell = parts[0].replace("\\", "/").rsplit("/", 1)[-1]
+    if shell in {"bash", "sh", "zsh"} and len(parts) == 3 and parts[1] in {"-c", "-lc"}:
+        return parts[2]
+    if shell.casefold().removesuffix(".exe") in {"pwsh", "powershell"}:
+        if len(parts) == 4 and parts[1].casefold() != "-noprofile":
+            return text
+        if parts[-2].casefold() in {"-c", "-command"}:
+            return parts[-1]
+    return text
+
+
 def _shell_command_raw_lines(command: typing.Any) -> list[str]:
     """标题只剥离能明确识别的单层 Shell 包装，原始命令仍保留在完整记录中。"""
-    text = command_text(command)
-    if isinstance(command, list):
-        text = command_preview(command).title
-    elif " -lc " in text or " -c " in text:
-        try:
-            parts = shlex.split(text)
-        except ValueError:
-            parts = []
-        if len(parts) == 3 and parts[1] in {"-c", "-lc"} and parts[0].rsplit("/", 1)[-1] in {"bash", "sh", "zsh"}:
-            text = parts[2]
+    text = command_preview(command).title if isinstance(command, list) else _shell_title_text(command_text(command))
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
     while lines and not lines[-1]:

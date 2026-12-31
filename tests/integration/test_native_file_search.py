@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 import sys
+import time
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,7 +29,9 @@ from tests.integration.test_native_kernel import (
 )
 from tests.pty import (
     PtyKey,
+    TerminalHarness,
     TerminalSize,
+    TerminalSnapshot,
 )
 from protocol.schema import eidos as api
 
@@ -291,6 +294,23 @@ async def test_tui_search_uses_current_workspace_and_unicode_offsets(file_search
         await model.close_file_search()
 
 
+def _picker_frame(term: TerminalHarness, query: str, name: str | None) -> TerminalSnapshot:
+    """等待光标回到当前草稿，并排除上一查询的只读预览和分段输出的中间帧。"""
+    deadline = time.monotonic() + 5
+    while True:
+        frame = term.screen.snapshot()
+        if (
+            not frame.cursor.hidden
+            and frame.visible_lines[frame.cursor.row].rstrip().endswith(query)
+            and (name or "no matches") in frame.visible_text
+            and ("enter/tab insert" in frame.visible_text) == (name is not None)
+        ):
+            return frame
+        if time.monotonic() >= deadline:
+            pytest.fail(f"Missing picker for {query}, {name}, {frame.cursor}\n{frame.visible_text}")
+        time.sleep(0.02)
+
+
 @requires_desktop_cli
 @pytest.mark.pty_acceptance
 def test_mention_picker_keeps_selection_across_resize_and_submits_the_project_skill(tmp_path, repository_root):
@@ -321,7 +341,7 @@ def test_mention_picker_keeps_selection_across_resize_and_submits_the_project_sk
         term.wait_for_screen_text("检查 $webapp-testing")
         term.resize(TerminalSize(rows=14, columns=48))
         term.write_user_text("@note")
-        frame = term.wait_for_screen_text("入口验证-2-notes.md").visible_text
+        frame = _picker_frame(term, "@note", "入口验证-2-notes.md").visible_text
         assert "enter/tab insert · esc close · ←/→ filter" in frame
         for width, height, result in (
             (84, 24, "入口验证-2-notes.md"),
@@ -331,11 +351,11 @@ def test_mention_picker_keeps_selection_across_resize_and_submits_the_project_sk
             term.resize(TerminalSize(rows=height, columns=width))
             term.write_user_text("s")
             term.wait_for_screen_text("› 检查 $webapp-testing @notes")
-            populated = term.wait_for_screen_text(result)
+            populated = _picker_frame(term, "@notes", result)
             term.write_user_text("x")
-            empty = term.wait_for_screen_text("no matches")
+            empty = _picker_frame(term, "@notesx", None)
             term.send_key(PtyKey.BACKSPACE)
-            restored = term.wait_for_screen_text(result)
+            restored = _picker_frame(term, "@notes", result)
             assert populated.cursor.row == empty.cursor.row == restored.cursor.row
             assert populated.cursor.column == restored.cursor.column == empty.cursor.column - 1
             for screen in (populated, empty, restored):
@@ -344,7 +364,7 @@ def test_mention_picker_keeps_selection_across_resize_and_submits_the_project_sk
                 assert "esc close" in hint
                 assert ("enter/tab insert" in hint) == (screen is not empty)
             term.send_key(PtyKey.BACKSPACE)
-            term.wait_for_screen_text(result)
+            _picker_frame(term, "@note", result)
         term.write_user_text("\x1b[B")
         term.wait_for_screen_text("› 入口验证-1-notes.md")
         term.resize(TerminalSize(rows=11, columns=32))

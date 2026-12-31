@@ -33,7 +33,7 @@ async def test_cancel_capture_reaps_nested_process(tmp_path) -> None:
             await task
         result = subprocess.run(
             ["tasklist", "/FI", f"PID eq {child_pid}", "/FO", "CSV", "/NH"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, encoding="oem", errors="replace", check=True,
         )
         rows = list(csv.reader(result.stdout.splitlines()))
         assert not any(len(row) > 1 and row[1] == str(child_pid) for row in rows)

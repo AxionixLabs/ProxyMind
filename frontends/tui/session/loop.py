@@ -389,6 +389,13 @@ async def _run_tui_loop(
         runtime.submissions.enqueue_message(initial_prompt)
     attachment_start_pending = initial_prompt is None and bool(initial_images)
 
+    async def read_turn_message(turn_id: str) -> str:
+        """在交还事件循环前绑定模型输入，避免未确认的回显提前写入原生滚屏。"""
+        message = await host.frontend.interaction.read_message(state.prompt_context())
+        if runtime.turn_start_pending and message.strip():
+            runtime.bind_submitted_turn(turn_id, message)
+        return message
+
     while not host.lifecycle.stop_event.is_set():
         await foreground_tasks.wait()
         if host.lifecycle.stop_event.is_set():
@@ -420,6 +427,7 @@ async def _run_tui_loop(
             if not recovery_ready:
                 break
 
+        turn_id = short_uid(12)
         submission = None
         if attachment_start_pending:
             attachment_start_pending = False
@@ -434,7 +442,7 @@ async def _run_tui_loop(
                 raise
         else:
             prompt_task = asyncio.create_task(
-                host.frontend.interaction.read_message(state.prompt_context()),
+                read_turn_message(turn_id),
                 name="tui read message",
             )
             try:
@@ -537,8 +545,6 @@ async def _run_tui_loop(
             runtime.set_turn_start_pending(False)
             raise
         application.emit(ApplicationView(type="tui.gap"))
-
-        turn_id = short_uid(12)
 
         turn_input_control = TuiTurnInputControl(
             host,

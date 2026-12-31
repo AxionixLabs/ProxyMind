@@ -31,18 +31,15 @@ class TerminalApplication(Application[None]):
             super()._on_resize()
 
     async def _poll_output_size(self) -> None:
-        """从本次运行的首帧尺寸开始检查，避免首次等待吞掉缩放。"""
+        """按最近一次绘制的尺寸检查缩放，包含两次轮询间由按键触发的重绘。"""
         interval = self.terminal_size_polling_interval
         if interval is None:
             return
 
-        # 首帧和后台任务启动之间也可能发生缩放，基线必须来自已渲染尺寸。
-        size = self.renderer._last_size
         while True:
-            new_size = self.output.get_size()
-            if size is not None and new_size != size:
+            size = self.renderer._last_size
+            if size is not None and self.output.get_size() != size:
                 self._on_resize()
-            size = new_size
             await asyncio.sleep(interval)
 
 

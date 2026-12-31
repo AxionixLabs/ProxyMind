@@ -364,7 +364,10 @@ def completion_hint_fragments(
         keys = [("esc", "close"), ("←/→", "filter")]
     elif mention:
         keys.extend((("↑/↓", "select"), ("←/→", "filter")))
-    right = get_cwidth(position) + 1 if position else left_padding
+    # 引用菜单在窄屏保留一列右边距，避免位置数字落在终端不可绘制的末列。
+    right = 1 if mention else left_padding
+    if position:
+        right += get_cwidth(position) + 1
     available = max(0, width - left_padding - right)
     while len(keys) > 2 and get_cwidth(" · ".join(f"{key} {label}" for key, label in keys)) > available:
         keys.pop(2)

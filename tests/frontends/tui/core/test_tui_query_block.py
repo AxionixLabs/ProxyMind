@@ -397,6 +397,28 @@ def test_surface_command_blanks_footer_as_soon_as_it_is_submitted() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("started", [True, False])
+async def test_input_binding_survives_attachment_capture_until_confirmed_or_cancelled(started: bool) -> None:
+    runtime = TuiRuntime()
+    runtime.submissions.enqueue_message("review this file")
+    prompt = await runtime.read_message(PromptContext(model="test"))
+
+    assert runtime.bind_submitted_turn("turn", prompt)
+    assert runtime.bind_submitted_turn("turn", prompt, has_attachments=True, attachment_labels=["file.txt"])
+    assert [block.raw_text for block in runtime.document.blocks] == [prompt]
+    assert runtime._native_scrollback_deferred()
+
+    if started:
+        runtime.set_execution_active(True)
+    runtime.set_turn_start_pending(False)
+    if started:
+        runtime.confirm_submitted_input("previous-turn")
+        assert runtime._native_scrollback_deferred()
+        runtime.confirm_submitted_input("turn")
+    assert not runtime._native_scrollback_deferred()
+
+
+@pytest.mark.anyio
 async def test_empty_message_with_attachments_skips_empty_query_block() -> None:
     runtime = TuiRuntime()
     runtime.bind_pending_attachment_check(lambda: True)

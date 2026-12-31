@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -124,12 +125,18 @@ async def test_windows_kernel_file_read_denial_is_not_startup_failure(
     repository_root: Path,
 ) -> None:
     """验证进程启动后的文件读取拒绝保留推断证据而非启动错误。"""
-    protected_file = Path(r"C:\Windows\System32\config\SAM")
-    if not protected_file.is_file():
-        pytest.skip(f"protected Windows fixture is unavailable: {protected_file}")
-    escaped_target = str(protected_file).replace("'", "''")
     client = _new_windows_client(tmp_path, repository_root)
     try:
+        protected_file = tmp_path / "拒绝读取.txt"
+        protected_file.write_text("private fixture", encoding="utf-8")
+        # 只拒绝临时文件的数据读取，保留属性查询与测试清理权限。
+        subprocess.run(
+            ["icacls.exe", str(protected_file), "/deny", "*S-1-1-0:(RD)"],
+            check=True, capture_output=True,
+        )
+        with pytest.raises(PermissionError):
+            protected_file.read_bytes()
+        escaped_target = str(protected_file).replace("'", "''")
         _, stderr, code = await _run_process(
             client, command=f"$ErrorActionPreference='Stop'; Get-Content -LiteralPath '{escaped_target}'", cwd=tmp_path,
         )

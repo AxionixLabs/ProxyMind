@@ -2331,6 +2331,26 @@ async def test_approval_dismissal_restores_current_stream_layout(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("reserved", [0, 1])
+async def test_narrow_draft_keeps_cursor_in_last_input_cell(reserved: int) -> None:
+    with create_pipe_input() as pipe_input:
+        output = _AlternateScreenOutput(columns=32 - reserved, rows=11)
+        with patch("frontends.tui.core.screen.output_reserved_right_columns", return_value=reserved):
+            runtime = TuiRuntime(input_obj=pipe_input, output_obj=output)
+        await runtime.open()
+        try:
+            runtime.screen.input.buffer.insert_text("检查 " + "x" * 23)
+            frame = await _render_next_frame(runtime)
+            window = runtime.screen.input.window
+            area = frame.visible_windows_to_write_positions[window]
+            cursor = frame.get_cursor_position(window)
+            assert area.height == 1
+            assert (cursor.x, cursor.y) == (30, area.ypos)
+        finally:
+            await runtime.close()
+
+
+@pytest.mark.anyio
 async def test_approval_replaces_composer_after_query_enters_scrollback(
 ) -> None:
     with create_pipe_input() as pipe_input:

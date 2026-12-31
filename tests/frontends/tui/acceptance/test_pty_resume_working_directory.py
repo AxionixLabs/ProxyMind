@@ -256,10 +256,16 @@ def test_real_cli_all_picker_and_in_app_resume(resume_fixture):
         terminal.write_user_text("1")
         terminal.wait_for_screen_text("HISTORY_resume-history", timeout=15)
         _verify_execution_directory(terminal, fixture.history, "first-cwd.txt")
-        terminal.send_key(PtyKey.ESCAPE)
+        # 命令回显和会话落盘都早于终端收尾，等当前屏渲染完本轮分隔线再输入。
+        deadline = time.monotonic() + 15
+        while "────" not in terminal.screen.snapshot().visible_text.partition("first-cwd.txt")[2]:
+            if time.monotonic() >= deadline:
+                raise AssertionError(terminal.diagnostics().screen.visible_text)
+            time.sleep(0.05)
         terminal.write_user_text("/resume")
+        terminal.wait_for_screen_text("Resume a session")
         terminal.send_key(PtyKey.ENTER)
-        terminal.wait_for_screen_text("Resume")
+        terminal.wait_for_screen_text("Resume a previous session")
         terminal.write_user(b"\x1b[C")
         terminal.wait_for_screen_text("[All]")
         terminal.write_user_text("resume-launch")
