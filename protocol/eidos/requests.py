@@ -5,6 +5,7 @@ import asyncio
 import json
 import typing
 from collections import deque
+from dataclasses import dataclass
 
 from protocol.eidos.receipts import ReceiptStore
 from protocol.schema.json_value import JsonObject
@@ -14,7 +15,16 @@ from protocol.eidos.errors import (
 )
 from protocol.eidos.connection import Connection
 
-Handler = typing.Callable[[str, JsonObject], typing.Awaitable[JsonObject]]
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ServerReply:
+    """将本地一次性写入通知与线上 JSON 分离，通知只在当前请求仍有效且写入成功时调用。"""
+
+    result: JsonObject
+    on_sent: typing.Callable[[], None]
+
+
+Handler = typing.Callable[[str, JsonObject], typing.Awaitable[JsonObject | ServerReply]]
 CAPABILITY = {
     "item/commandExecution/requestApproval": "approvals",
     "item/fileChange/requestApproval": "approvals",
@@ -49,6 +59,9 @@ class ServerRequests:
     async def _answer(self, connection: Connection, rid: int | str, method: str, params: JsonObject) -> None:
         """只有仍持有请求号的交互能够提交一次回复。"""
         reply: JsonObject = {"id": rid}
+        on_sent = None
+        loop = asyncio.get_running_loop()
+        expires = loop.time() + self.timeout
         try:
             if not self.handler or CAPABILITY.get(method) not in self.enabled:
                 raise EidosError("未授权的交互")
@@ -61,12 +74,16 @@ class ServerRequests:
                 key = ("tool", thread, json.dumps([turn, call]))
                 if self.receipts.claim(key, params):
                     raise EidosError("重复调用")
-            async with asyncio.timeout(self.timeout) as deadline:
+            async with asyncio.timeout_at(expires) as deadline:
                 result = await self.handler(method, params)
             if rid not in self.tasks:
                 return
             if deadline.expired():
                 raise TimeoutError
+            if isinstance(result, ServerReply):
+                if method != "item/tool/requestUserInput":
+                    raise ValueError("该请求不支持写入通知")
+                on_sent, result = result.on_sent, result.result
             if key is not None and isinstance(turn, str):
                 if not isinstance(result.get("success"), bool) or not isinstance(result.get("contentItems"), list):
                     raise ValueError("工具回执无效")
@@ -75,12 +92,25 @@ class ServerRequests:
         except Exception:
             # 不向服务端转发可能包含本机路径或凭据的异常内容。
             reply["error"] = {"code": -32603, "message": "Host request failed"}
-        if self.tasks.pop(rid, None) is not None:
-            self.recent.append(rid)
+        # 写入期间仍可能收到撤销或断线通知，保留请求归属直到连接解除背压。
+        pending = self.tasks.get(rid)
+        if pending is None:
+            return
+        try:
+            await connection.send(reply)
+        except TransportClosedError:
+            return
+        finally:
+            owned = self.tasks.get(rid) is pending
+            if owned:
+                del self.tasks[rid]
+                self.recent.append(rid)
+        if on_sent is not None and owned and not connection.closed and loop.time() < expires:
             try:
-                await connection.send(reply)
-            except TransportClosedError:
-                return
+                on_sent()
+            except Exception as error:
+                # 回复已经发出，不能因本地显示失败重发或泄露回答内容。
+                loop.call_exception_handler({"message": f"内核回复写入通知失败 ({type(error).__name__})"})
 
     def cancel(self, method: str = "", params: JsonObject | None = None) -> list[asyncio.Task[None]]:
         """按请求或轮次撤销，断线时撤销全部交互并丢弃迟到回执。"""

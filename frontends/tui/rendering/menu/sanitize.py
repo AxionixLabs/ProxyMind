@@ -62,6 +62,7 @@ def sanitize_menu_request(request: MenuRequest) -> MenuRequest:
         page=replace(
             request.page,
             compact_footer_hint=sanitize_terminal_line(request.page.compact_footer_hint),
+            countdown=sanitize_terminal_line(request.page.countdown),
         ) if request.page is not None else None,
         initial_query=(
             sanitize_terminal_text(request.initial_query)

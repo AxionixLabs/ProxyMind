@@ -151,12 +151,26 @@ class MenuAction(object):
 
 @dataclass(frozen=True, slots=True)
 class MenuPage:
-    """描述逐题菜单的紧凑文案和原地翻页动作。回调只在当前视图内同步执行，末页不设 advance。"""
+    """逐题视图的同步回调。编辑和选项变化由问题持有者处理，未提交的文字只存入该题草稿。
+
+    预览备注时焦点仍在选项。close_editor 的参数指定是否保留确认状态，末页不设 advance。
+    """
 
     compact_footer_hint: str
     edit: typing.Callable[[int], "MenuRequest"] | None = None
-    move: typing.Callable[[int, int], "MenuRequest"] | None = None
+    close_editor: typing.Callable[[bool], "MenuRequest"] | None = None
+    move: typing.Callable[[int], "MenuRequest"] | None = None
     advance: typing.Callable[[str], "MenuRequest"] | None = None
+    answered: bool = False
+    confirmation: bool = False
+    selection_cleared: bool = False
+    preview_notes: bool = False
+    revise: typing.Callable[[int | None, bool], "MenuRequest"] | None = None
+    draft: typing.Callable[[str, bool], "MenuRequest | None"] | None = None
+    measure_pages: typing.Callable[[], typing.Iterator["MenuRequest"]] | None = None
+    input_clipped: bool = False
+    interacted: bool = False
+    countdown: str = ""
 
 
 @dataclass(frozen=True, slots=True)

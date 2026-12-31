@@ -42,6 +42,7 @@ from observability import observe
 from protocol.schema.turn_inputs import MAX_USER_INPUT_TEXT_CHARS
 
 if typing.TYPE_CHECKING:
+    from protocol.eidos.requests import ServerReply
     from protocol.schema.eidos import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
@@ -376,7 +377,7 @@ class HostCallbacks:
                 lines.extend(prefix + line for line in change.diff.splitlines())
         return {"files": paths, "patch": "\n".join(lines)} if paths else None
 
-    async def answer(self, method: str, params: Payload) -> Payload:
+    async def answer(self, method: str, params: Payload) -> Payload | ServerReply:
         """在协议客户端截止前撤下未完成的交互，超时按各自正式契约收束。"""
         deadline = asyncio.timeout(HOST_CALLBACK_TIMEOUT_SEC)
         try:
@@ -403,7 +404,7 @@ class HostCallbacks:
             return {"permissions": {}, "scope": "turn"}
         return {"decision": "cancel"}
 
-    async def _dispatch(self, method: str, params: Payload) -> Payload:
+    async def _dispatch(self, method: str, params: Payload) -> Payload | ServerReply:
         """在当前事件循环等待工具、用户输入和最小范围的一次性审批。"""
         if method == "item/tool/call":
             return await self._call(params)
@@ -573,13 +574,14 @@ class HostCallbacks:
             content[key] = list(value) if isinstance(value, tuple) else value
         return {"action": "accept", "content": content, "_meta": None}
 
-    async def ask(self, params: Payload) -> Payload:
+    async def ask(self, params: Payload) -> Payload | ServerReply:
         """将内核问题投递到宿主交互队列，取消或非交互执行时不代答。"""
         questions = params.get("questions")
         item = params.get("itemId")
+        is_blocking = params.get("isBlocking", True)
         if (
             self.elicitation is None or not isinstance(questions, list) or not questions
-            or not isinstance(item, str) or not item.strip()
+            or not isinstance(item, str) or not item.strip() or not isinstance(is_blocking, bool)
         ):
             return {"answers": {}}
         ctx = self.context
@@ -589,23 +591,26 @@ class HostCallbacks:
                 return {"answers": {}}
             request = ElicitationRequest(
                 f"{ctx.turn_id}-{item}", "local", McpInvocation(ctx.sid, ctx.turn_id, item, ctx.agent.agent_id),
-                "请补充任务信息", fields, origin="user_input",
+                "请补充任务信息", fields, origin="user_input", is_blocking=is_blocking,
             )
             response = await self.elicitation.request_elicitation(request)
             request.validate_response(response)
         except ValueError:
             return {"answers": {}}
-        if response.action != "accept":
-            return {"answers": {}}
-        values, notes = dict(response.content), dict(response.notes)
         answers: Payload = {}
-        for question in fields:
-            value = values.get(question.name)
-            items: list[ThawedJsonValue] = [value] if isinstance(value, str) else []
-            if question.name in notes:
-                items.append(f"user_note: {notes[question.name]}")
-            answers[question.name] = {"answers": items}
-        return {"answers": answers}
+        if response.action == "accept":
+            for question in fields:
+                option, note = response.question_answer(question)
+                items: list[ThawedJsonValue] = [option] if option is not None else []
+                if note:
+                    items.append(f"user_note: {note}")
+                answers[question.name] = {"answers": items}
+        result: Payload = {"answers": answers}
+        if response.on_sent is None:
+            return result
+        from protocol.eidos.requests import ServerReply
+
+        return ServerReply(result, response.on_sent)
 
     async def _call(self, params: Payload) -> Payload:
         """按本轮清单和现有审批策略执行一次动态工具调用。"""

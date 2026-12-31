@@ -5,6 +5,7 @@ import json
 import sys
 from unittest.mock import (
     AsyncMock,
+    Mock,
     patch,
 )
 
@@ -19,6 +20,7 @@ from protocol.eidos.errors import (
     TransportClosedError,
 )
 from protocol.eidos.receipts import ReceiptStore
+from protocol.eidos.requests import ServerReply
 from protocol.schema import eidos
 
 
@@ -191,6 +193,54 @@ async def test_reject_mismatched_handshake_before_enabling_interactions(tmp_path
             await client.initialize()
         assert not client.initialized and not client.interactions.enabled
         client.connection.send.assert_not_awaited()
+    finally:
+        await client.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["success", "resolved", "disconnected", "failed", "expired", "display_error"])
+async def test_question_echo_requires_a_live_request_after_writing(mode):
+    entered, release = asyncio.Event(), asyncio.Event()
+    sent = Mock(side_effect=ValueError("private answer") if mode == "display_error" else None)
+    result = {"answers": {"q": {"answers": ["user_note: yes"]}}}
+    handler = AsyncMock(return_value=ServerReply(result, sent))
+    timeout = 0.02 if mode == "expired" else 3
+    client = EidosClient(EidosConfig(callback_timeout=timeout), handler=handler)
+    client.interactions.enabled.add("userInput")
+
+    async def write(frame):
+        entered.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            # 即使底层写入刚好完成并消耗了取消，也不得回显已撤销的请求。
+            return
+        if mode == "failed":
+            raise TransportClosedError("write failed")
+
+    client.connection.send = AsyncMock(side_effect=write)
+    try:
+        with patch.object(asyncio.get_running_loop(), "call_exception_handler") as report:
+            client._incoming("item/tool/requestUserInput", {}, 8)
+            task = client.interactions.tasks[8][1]
+            await asyncio.wait_for(entered.wait(), 1)
+            sent.assert_not_called()
+            if mode == "resolved":
+                client._incoming("serverRequest/resolved", {"requestId": 8}, None)
+            elif mode == "disconnected":
+                client.connection._fail("disconnected")
+            elif mode == "expired":
+                await asyncio.sleep(0.04)
+            release.set()
+            await task
+            if mode == "display_error":
+                report.assert_called_once()
+                assert "private answer" not in str(report.call_args)
+            else:
+                report.assert_not_called()
+        assert sent.call_count == int(mode in ("success", "display_error"))
+        assert not client.interactions.tasks
+        client.connection.send.assert_awaited_once_with({"id": 8, "result": result})
     finally:
         await client.close()
 

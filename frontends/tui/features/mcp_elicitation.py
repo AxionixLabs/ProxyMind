@@ -6,23 +6,39 @@ from dataclasses import (
     dataclass,
     field,
 )
+from enum import Enum
+
+from prompt_toolkit.utils import get_cwidth
 
 from agent.domain.mcp_elicitation import (
+    OTHER_OPTION_LABEL,
     ElicitationField,
     ElicitationRequest,
     ElicitationResponse,
     FormValue,
 )
+from agent.ports.presentation import TextSpan
+from frontends.terminal.text import sanitize_terminal_text
+from frontends.terminal.text_layout import layout_styled_line
 from frontends.tui.contracts.menu import (
     STANDARD_MENU_FOOTER_HINT,
     MenuEmptyAcceptAction,
     MenuFooterCommand,
     MenuFooterHint,
+    MenuFooterTone,
     MenuOption,
     MenuPage,
     MenuRequest,
     MenuShortcutAction,
     MenuTextInputMode,
+)
+from frontends.tui.contracts.text import FragmentBlock
+from frontends.tui.core.styles import (
+    BODY_STYLE,
+    BRIGHT_STYLE,
+    MUTED_STYLE,
+    TERMINAL_CYAN_STYLE,
+    fragment_block,
 )
 
 SelectMenu: typing.TypeAlias = typing.Callable[[MenuRequest], typing.Awaitable[str | None]]
@@ -147,143 +163,286 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
                 error = "Invalid value"
 
 
-async def _confirm_partial(count: int, select: SelectMenu) -> bool:
+class QuestionAction(str, Enum):
+    """区分主动中断、非阻塞超时和编辑器返回的普通文本。"""
+
+    INTERRUPT = "interrupt"
+    TIMEOUT = "timeout"
+
+
+class QuestionInterrupted(Exception):
+    """通知当前会话用户主动中断了提问所在的轮次。"""
+
+
+def question_history(request: ElicitationRequest, response: ElicitationResponse, width: int | None) -> FragmentBlock:
+    """展示已提交的公开回答，正文按列宽缩进，完整记录保留未折行的原文。"""
+    fields = request.fields or ()
+    spans: list[TextSpan] = []
+
+    def append(prefix: str, *parts: TextSpan) -> None:
+        """窄屏优先让出缩进，长答案的续行留出足够的文字空间。"""
+        if width and prefix.startswith(" "):
+            room = width - sum(get_cwidth(part.text) for part in parts)
+            if len(prefix) > width // 2 or len(prefix.lstrip()) <= room < len(prefix):
+                prefix = prefix.lstrip()
+        indent = " " * get_cwidth(prefix)
+        if width and len(indent) > width // 2:
+            indent = "  "
+        if spans:
+            spans.append(TextSpan("\n"))
+        if width and get_cwidth(prefix) + 2 > width:
+            spans.extend(layout_styled_line(
+                [TextSpan(prefix.rstrip(), MUTED_STYLE)], terminal_width=width, measure_width=get_cwidth,
+            ))
+            spans.append(TextSpan("\n"))
+            prefix = indent = ""
+        spans.extend(layout_styled_line(
+            parts, first_prefix=TextSpan(prefix, MUTED_STYLE), continuation_prefix=TextSpan(indent),
+            terminal_width=width, measure_width=get_cwidth,
+        ))
+
+    def answer(label: str, text: str) -> None:
+        """保留手动输入的换行，按第一行的标签对齐后续行。"""
+        for index, line in enumerate(sanitize_terminal_text(text).split("\n")):
+            append(" " * len(label) if index else label, TextSpan(line, TERMINAL_CYAN_STYLE))
+
+    append("• ", TextSpan("Questions", BRIGHT_STYLE), TextSpan(f" {len(response.content)}/{len(fields)} answered", MUTED_STYLE))
+    for question in fields:
+        option, note = response.question_answer(question)
+        prompt = TextSpan(sanitize_terminal_text(question.title), BODY_STYLE)
+        if option is None and not note:
+            append("  • ", prompt, TextSpan(" (unanswered)", MUTED_STYLE))
+            continue
+        append("  • ", prompt)
+        if option is not None:
+            answer("    answer: ", option)
+        if note:
+            answer("    note: " if question.choices else "    answer: ", note)
+    return fragment_block(*spans)
+
+
+async def _confirm_partial(count: int, select: SelectMenu) -> bool | None:
     """未回答的问题须由用户确认跳过，返回时定位到首个空题。"""
     summary = f"{count} unanswered question{'s' if count != 1 else ''}"
-    return await select(MenuRequest(
+    result = await select(MenuRequest(
         title="Submit with unanswered questions?", body=(summary,),
-        compact_title="Submit anyway?", page=MenuPage("enter confirm | esc back"),
+        compact_title="Submit anyway?", page=MenuPage("enter confirm | esc back", confirmation=True, interacted=True),
+        cancel_value=QuestionAction.INTERRUPT,
         options=(
             MenuOption("submit", "Proceed", f"Submit with {summary}"),
             MenuOption("back", "Go back", "Return to the first unanswered question"),
         ),
-        footer_hint="Press enter to confirm or esc to go back",
-    )) == "submit"
+        footer_hint=MenuFooterHint(commands=(
+            MenuFooterCommand((MenuShortcutAction.ACCEPT,), "to confirm"),
+            MenuFooterCommand((MenuShortcutAction.CANCEL,), "to go back"),
+        )),
+        footer_tone=MenuFooterTone.KEY_EMPHASIS,
+    ))
+    if result is QuestionAction.INTERRUPT:
+        raise QuestionInterrupted
+    return None if result is None else result == "submit"
 
 
-@dataclass(frozen=True, slots=True)
-class _QuestionAnswer:
-    """保留已确认答案的来源，自填文字可以与预设选项同名。"""
+@dataclass(slots=True)
+class _QuestionDraft:
+    """按题保存高亮和草稿，只有显式确认的内容才能进入回执。"""
 
-    value: str
-    choice_index: int | None = None
-    note: str = ""
+    selected: int | None = 0
+    text: str = ""
+    notes_visible: bool = False
+    committed: bool = False
+    clipped: bool = False
 
 
 @dataclass(slots=True)
 class _Questions:
-    """持有当前提问的高亮位置与已提交答案，切换问题不会自动勾选。"""
+    """持有一次提问的各题状态，切题和提交共用当前菜单视图。"""
 
     fields: tuple[ElicitationField, ...]
     page: int = 0
-    edit_index: int | None = None
-    positions: dict[str, int] = field(default_factory=dict)
-    answers: dict[str, _QuestionAnswer] = field(default_factory=dict)
+    drafts: list[_QuestionDraft] = field(init=False)
+    interacted: bool = False
+    focus_notes: bool = False
 
-    def move(self, step: int, selected: int) -> MenuRequest:
-        """保留每题的光标，在同一个菜单中直接切换页面。"""
-        self.positions[self.fields[self.page].name] = selected
-        self.page = (self.page + step) % len(self.fields)
+    def __post_init__(self) -> None:
+        """选项默认高亮第一行，自由题直接进入编辑。"""
+        self.drafts = [_QuestionDraft(notes_visible=not item.choices) for item in self.fields]
+        if self.fields:
+            self._focus(0)
+
+    def _focus(self, index: int) -> None:
+        """在选项间翻题时仍可左右导航，只有正在编辑的题目接管文本键。"""
+        self.page = index
+        self.focus_notes = not self.fields[index].choices or (self.focus_notes and self.drafts[index].notes_visible)
+
+    def move(self, step: int) -> MenuRequest:
+        """只切换题目，原题的草稿和确认状态分别保留。"""
+        self._focus((self.page + step) % len(self.fields))
         return self.menu()
 
     def advance(self, answer: str) -> MenuRequest:
-        """确认当前答案并直接接管下一题的按键，末题仍需单独处理漏答确认。"""
+        """在同一视图内提交并切题，让同批到达的按键落到新题。"""
         self._record(answer)
-        self.page += 1
+        return self.move(1)
+
+    def revise(self, selected: int | None, commit: bool) -> MenuRequest:
+        """改选撤销旧确认，清空选择同时丢弃备注。"""
+        draft = self.drafts[self.page]
+        if selected is None:
+            self.drafts[self.page] = _QuestionDraft(selected=None)
+            self.focus_notes = False
+        else:
+            draft.selected = selected
+            draft.committed = commit
         return self.menu()
 
-    def menu(self, edit_index: int | None = None) -> MenuRequest:
-        """把问题和选项描述按终端宽度折行，编辑备注时标出所选项。"""
-        question = self.fields[self.page]
-        key = question.name
-        self.edit_index = edit_index
+    def edit(self, selected: int) -> MenuRequest:
+        """在当前高亮项进入编辑，保留切题前的草稿。"""
+        draft = self.drafts[self.page]
+        if draft.selected != selected:
+            draft.committed = False
+        draft.selected = selected
+        draft.notes_visible = self.focus_notes = True
+        return self.menu()
+
+    def close_editor(self, preserve: bool) -> MenuRequest:
+        """清除备注并退回选项，仅在空框退格时保留原确认。"""
+        draft = self.drafts[self.page]
+        self.drafts[self.page] = _QuestionDraft(selected=draft.selected, committed=preserve and draft.committed)
+        self.focus_notes = False
+        return self.menu()
+
+    def save_draft(self, text: str, clipped: bool) -> MenuRequest | None:
+        """同步编辑内容，只有撤销原确认时才需重绘题头。"""
+        draft = self.drafts[self.page]
+        changed = draft.text != text
+        draft.text = text
+        draft.clipped = clipped
+        if changed and draft.committed:
+            draft.committed = False
+            return self.menu()
+        return None
+
+    def menu(self) -> MenuRequest:
+        """只呈现当前题，编辑内容从该题草稿恢复。"""
+        return self._menu(self.page, self.drafts[self.page])
+
+    def measure_pages(self) -> typing.Iterator[MenuRequest]:
+        """提供同组各题未展开时的布局，测量过程不切换当前题。"""
+        for index, question in enumerate(self.fields):
+            if question.choices:
+                yield self._menu(index, _QuestionDraft())
+
+    def _menu(self, index: int, draft: _QuestionDraft) -> MenuRequest:
+        """把同一题的选项、备注、进度和快捷键投影到同一张卡片。"""
+        question = self.fields[index]
         count = len(self.fields)
-        advance = self.advance if self.page + 1 < count else None
-        compact_title = f"Question {self.page + 1}/{count}"
-        title = f"{compact_title} ({count - len(self.answers)} unanswered)"
-        submit = "enter to submit all" if count > 1 and self.page == count - 1 else "enter to submit answer"
-        if edit_index is not None or not question.choices:
-            body = (question.title,)
-            previous = self.answers.get(key)
-            initial = previous.value if previous is not None and previous.choice_index is None else ""
-            placeholder = "Type your answer (optional)"
-            if edit_index is not None:
-                self.positions[key] = edit_index
-                if edit_index < len(question.choices):
-                    label = question.choices[edit_index][1]
-                    body += (f"› {label}",)
-                    placeholder = "Add notes"
-                    initial = previous.note if previous is not None and previous.choice_index == edit_index else ""
-            return MenuRequest(
-                title=title, compact_title=compact_title, body=body,
-                body_wrap=True, text_input_mode=MenuTextInputMode.MULTILINE, text_input_max_length=question.max_length,
-                text_input_max_rows=4, text_input_allow_empty=True, text_input_preserve_whitespace=True,
-                empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY, initial_query=initial,
-                search_placeholder=placeholder,
-                search_prompt_prefix="› ",
-                page=MenuPage(
-                    "enter save | esc back" if edit_index is not None else "enter save | esc cancel",
-                    edit=(lambda _: self.menu()) if edit_index is not None else None,
-                    advance=advance,
-                ),
-                footer_hint=f"tab or esc to go back | {submit}" if edit_index is not None else f"{submit} | esc to cancel",
-            )
+        last = index + 1 == count
+        missing = sum(not item.committed for item in self.drafts)
+        compact_title = f"Question {index + 1}/{count}"
+        title = f"{compact_title} ({missing} unanswered)" if missing else compact_title
         descriptions = dict(question.choice_descriptions)
         options = tuple(
             MenuOption(f"choice:{i}", label, descriptions.get(value, ""))
             for i, (value, label) in enumerate(question.choices)
         )
-        if question.allow_other:
-            options += (MenuOption("other", "None of the above", "Enter your own answer", edit_on_select=True),)
-        navigate = " | ←/→ to navigate questions" if count > 1 else ""
+        if options and question.allow_other:
+            options += (MenuOption("other", OTHER_OPTION_LABEL, "Optionally, add details in notes (tab)", edit_on_select=True),)
+        submit = "to submit all" if count > 1 and last else "to submit answer"
+        hints = [MenuFooterCommand((MenuShortcutAction.ACCEPT,), submit)]
+        compact = ["enter"]
+        if options and draft.notes_visible:
+            hints.insert(0, MenuFooterCommand((MenuShortcutAction.CANCEL,), "to clear notes", ("tab",)))
+            compact.append("esc clear")
+            if not self.focus_notes and count > 1:
+                hints.append(MenuFooterCommand((), "to navigate questions", ("←/→",)))
+                compact.append("←/→")
+        else:
+            if options and draft.selected is not None:
+                hints.insert(0, MenuFooterCommand((), "to add notes", ("tab",)))
+                compact.insert(0, "tab note")
+            if count > 1:
+                hints.append(
+                    MenuFooterCommand((), "to navigate questions", ("←/→",)) if options
+                    else MenuFooterCommand((), "change question", ("ctrl+p / ctrl+n",))
+                )
+                compact.append("←/→" if options else "^p/^n")
+            hints.append(MenuFooterCommand((MenuShortcutAction.CANCEL,), "to interrupt"))
+            compact.append("esc")
         return MenuRequest(
             title=title, compact_title=compact_title, body=(question.title,), body_wrap=True, options=options,
-            selected=self.positions.get(key, 0),
+            selected=draft.selected or 0, cancel_value=QuestionAction.INTERRUPT,
+            text_input_mode=MenuTextInputMode.MULTILINE if draft.notes_visible else MenuTextInputMode.NONE,
+            text_input_max_length=question.max_length, text_input_max_rows=4, text_input_allow_empty=True,
+            text_input_preserve_whitespace=True, empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY,
+            initial_query=draft.text, search_placeholder="Add notes" if options else "Type your answer (optional)",
+            search_prompt_prefix="› ",
             page=MenuPage(
-                "tab note | enter | ←/→ | esc" if count > 1 else "tab note | enter | esc",
-                edit=self.menu, move=self.move if count > 1 else None, advance=advance,
+                " | ".join(compact), edit=self.edit if options else None,
+                close_editor=self.close_editor if options and draft.notes_visible else None,
+                preview_notes=draft.notes_visible and not self.focus_notes,
+                move=self.move if count > 1 else None, advance=None if last else self.advance,
+                revise=self.revise if options else None, draft=self.save_draft,
+                measure_pages=self.measure_pages if count > 1 and options else None,
+                answered=draft.committed, selection_cleared=draft.selected is None, input_clipped=draft.clipped,
+                interacted=self.interacted,
             ),
-            footer_hint=f"tab to add notes | {submit}{navigate} | esc to cancel",
+            footer_hint=MenuFooterHint(tuple(hints), prefix="", separator=" | "),
+            footer_tone=MenuFooterTone.KEY_EMPHASIS,
         )
 
     def _record(self, result: str) -> None:
-        """按提交时的页面区分选项、备注与自填文本，重新确认同一项时保留备注。"""
+        """编辑态始终按原文接收，保留与选项标识同名的用户输入。"""
         question = self.fields[self.page]
-        key = question.name
-        index = self.edit_index
-        if not question.choices or index == len(question.choices):
-            if result.strip():
-                self.answers[key] = _QuestionAnswer(result)
+        draft = self.drafts[self.page]
+        if self.focus_notes:
+            draft.text = result
+        elif result == "other":
+            draft.selected = len(question.choices)
+        elif result:
+            draft.selected = int(result.removeprefix("choice:"))
+        draft.committed = draft.selected is not None if question.choices else bool(result.strip())
+
+    def _response(self) -> ElicitationResponse:
+        """按题目原序分离预设选项、附加备注和自填内容。"""
+        content: list[tuple[str, str]] = []
+        notes: list[tuple[str, str]] = []
+        other: list[str] = []
+        for question, draft in zip(self.fields, self.drafts, strict=True):
+            if not draft.committed:
+                continue
+            index = draft.selected
+            if question.choices and index is not None and index < len(question.choices):
+                content.append((question.name, question.choices[index][0]))
+                if draft.text.strip():
+                    notes.append((question.name, draft.text.strip()))
             else:
-                self.answers.pop(key, None)
-            return
-        if index is None:
-            index = int(result.removeprefix("choice:"))
-            self.positions[key] = index
-            previous = self.answers.get(key)
-            if previous is not None and previous.choice_index == index:
-                return
-            note = ""
-        else:
-            note = result.strip()
-        self.answers[key] = _QuestionAnswer(question.choices[index][0], index, note)
+                content.append((question.name, draft.text))
+                if question.choices:
+                    other.append(question.name)
+        return ElicitationResponse("accept", tuple(content), tuple(notes), tuple(other))
 
     async def ask(self, select: SelectMenu) -> ElicitationResponse:
-        """记录本题答案后进入下一题，末题提交时再次确认未答项。"""
+        """末题提交前确认漏答，主动中断和自动过期均不回传草稿。"""
         while self.fields:
             answer = await select(self.menu())
+            if answer is QuestionAction.INTERRUPT:
+                raise QuestionInterrupted
+            if answer is QuestionAction.TIMEOUT:
+                return ElicitationResponse("decline")
             if answer is None:
                 return ElicitationResponse("cancel")
+            self.interacted = True
             self._record(answer)
-            missing = [i for i, item in enumerate(self.fields) if item.name not in self.answers]
-            if missing and not await _confirm_partial(len(missing), select):
-                self.page = missing[0]
-                continue
-            return ElicitationResponse(
-                "accept",
-                tuple((key, saved.value) for key, saved in self.answers.items()),
-                tuple((key, saved.note) for key, saved in self.answers.items() if saved.note),
-            )
+            missing = [i for i, draft in enumerate(self.drafts) if not draft.committed]
+            if missing:
+                proceed = await _confirm_partial(len(missing), select)
+                if proceed is None:
+                    return ElicitationResponse("cancel")
+                if not proceed:
+                    self._focus(missing[0])
+                    continue
+            return self._response()
         return ElicitationResponse("cancel")
 
 

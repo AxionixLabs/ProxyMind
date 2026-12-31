@@ -41,15 +41,17 @@ async def test_agent_questions_keep_choices_descriptions_and_custom_answer(actio
     async def select(choices):
         assert choices.title == "Question 1/1 (1 unanswered)" and choices.body == ("Choose",)
         assert [(item.label, item.detail) for item in choices.options] == [
-            ("A", "First"), ("B", "Second"), ("None of the above", "Enter your own answer"),
+            ("A", "First"), ("B", "Second"), ("None of the above", "Optionally, add details in notes (tab)"),
         ]
         if action == "choice:0":
             return choices.options[0].value
         assert choices.options[2].edit_on_select
         editor = choices.page.edit(2)
+        assert editor.options == choices.options
+        assert editor.search_placeholder == "Add notes"
         if action == "custom":
             return "Custom"
-        restored = editor.page.edit(0)
+        restored = editor.page.close_editor(False)
         assert restored.selected == 2
         return restored.options[1].value
 
@@ -70,11 +72,11 @@ async def test_question_notes_survive_navigation_and_stale_notes_are_dropped_aft
         second = menu.page.edit(1).page.advance("  Only in staging  ")
         third = second.page.edit(0).page.advance("Local")
         assert "Question 3/3" in third.title
-        previous = third.page.move(-1, 0)
+        previous = third.page.move(-1)
         assert "Question 2/3" in previous.title
-        editor = previous.page.edit(0)
-        assert editor.initial_query == "Local"
-        restored = editor.page.edit(0)
+        assert previous.initial_query == "Local"
+        assert previous.page.preview_notes
+        restored = previous.page.close_editor(False)
         assert restored.selected == 0
         last = restored.page.advance(restored.options[1].value)
         assert last.page.advance is None
@@ -136,15 +138,16 @@ async def test_custom_answer_equal_to_option_can_be_reopened_and_edited():
 
     async def select(menu):
         second = menu.page.edit(1).page.advance("A")
-        first = second.page.move(-1, 0)
+        first = second.page.move(-1)
         assert first.selected == 1
+        assert first.initial_query == "A"
         editor = first.page.edit(first.selected)
-        assert editor.initial_query == "A"
         second = editor.page.advance(editor.initial_query + "B")
         return second.options[0].value
 
     response = await present_elicitation(request, select)
     assert response.content == (("target", "AB"), ("region", "A"))
+    assert response.other_answers == ("target",)
     assert not response.notes
 
 

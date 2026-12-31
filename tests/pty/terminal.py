@@ -358,6 +358,23 @@ class _ReportingScreen(pyte.HistoryScreen):
         super().__init__(columns, lines, history=history)
         self.primary: pyte.HistoryScreen | None = None
 
+    def draw(self, data: str) -> None:
+        """保留组合表情里的零宽格式符，避免 pyte 丢弃同一批次剩余文字。"""
+        start = 0
+        for match in re.finditer("[\u200c\u200d\ufe0e\ufe0f]", data):
+            super().draw(data[start:match.start()])
+            start = match.end()
+            # 延用 pyte 的逐码点列宽。宽字符的第二个单元格是空占位。
+            row = self.buffer[self.cursor.y]
+            column = self.cursor.x - 1
+            if column > 0 and not row[column].data:
+                column -= 1
+            if column >= 0:
+                cell = row[column]
+                row[column] = cell._replace(data=cell.data + match.group())
+                self.dirty.add(self.cursor.y)
+        super().draw(data[start:])
+
     def _swap_screen(self, other: pyte.HistoryScreen) -> None:
         """交换两套画布及各自的滚屏历史，保留同一解析器和终端输入通道。"""
         self.buffer, other.buffer = other.buffer, self.buffer

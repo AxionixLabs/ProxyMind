@@ -53,24 +53,9 @@ class MenuViewOwner(typing.Protocol):
     def clear_state_child_dismissal(state: typing.Any) -> None: ...
 
 
-@dataclass
+@dataclass(slots=True)
 class MenuState(object):
     """保存一个菜单 view 的请求、位置和等待结果。"""
-
-    __slots__ = (
-        "request",
-        "future",
-        "selected",
-        "session_id",
-        "dismiss_after_child_accept",
-        "completion",
-        "result",
-        "query",
-        "query_cursor",
-        "input_clipped",
-        "base_footer_hint",
-        "scroll_top",
-    )
 
     request: MenuRequest
     future: asyncio.Future[typing.Any]
@@ -84,6 +69,8 @@ class MenuState(object):
     input_clipped: bool
     base_footer_hint: MenuFooterValue
     scroll_top: int
+    question_page: int = 0
+    question_size: tuple[int, int] | None = None
 
 
 @dataclass(slots=True)

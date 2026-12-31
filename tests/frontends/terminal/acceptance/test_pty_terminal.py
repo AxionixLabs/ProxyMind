@@ -20,6 +20,16 @@ from tests.pty import spawn_terminal
 pytestmark = pytest.mark.pty_acceptance
 
 
+@pytest.mark.parametrize("chunk", [1, 1024])
+def test_joined_emoji_preserve_following_text_and_erase_to_end_of_line(chunk):
+    screen = TerminalScreen(TerminalSize(rows=4, columns=40))
+    value = "备注 👩‍💻 排版 ✈️ 中文"
+    data = ("old" * 10 + "\r" + value + "\x1b[K").encode("utf-8")
+    for start in range(0, len(data), chunk):
+        screen.feed(data[start:start + chunk])
+    assert screen.snapshot().visible_lines[0].rstrip() == value
+
+
 def test_alternate_buffer_restores_selection_without_repainting():
     screen = TerminalScreen(TerminalSize(rows=7, columns=20))
     screen.feed(b"selected\x1b[?104")

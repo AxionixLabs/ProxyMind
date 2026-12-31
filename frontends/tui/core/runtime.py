@@ -3,6 +3,7 @@
 
 import asyncio
 import contextlib
+import math
 import typing
 from collections import deque
 from dataclasses import (
@@ -17,7 +18,12 @@ from agent.domain.mcp_elicitation import (
     ElicitationRequest,
     ElicitationResponse,
 )
-from frontends.tui.features.mcp_elicitation import present_elicitation
+from frontends.tui.features.mcp_elicitation import (
+    QuestionAction,
+    QuestionInterrupted,
+    present_elicitation,
+    question_history,
+)
 
 from prompt_toolkit.input.base import Input
 from prompt_toolkit.output.base import Output
@@ -119,6 +125,7 @@ from ..prompting.commands import (
     slash_command_notice_message,
     submission_replaces_query
 )
+from ..rendering.menu.state import MenuState
 from ..rendering.text_sanitize import sanitize_fragment_block
 from ..runtime.background import (
     BackgroundTaskManager,
@@ -145,6 +152,8 @@ from ..runtime.transcript import (
 )
 
 ModalResult = typing.TypeVar("ModalResult")
+_QUESTION_GRACE_SEC = 60
+_QUESTION_COUNTDOWN_SEC = 60
 
 
 @dataclass(slots=True)
@@ -2783,6 +2792,48 @@ class TuiRuntime(object):
             if owns_session:
                 await self.end_approval_session()
 
+    async def _question_timed_out(self, state: MenuState) -> bool:
+        """非阻塞提问先静默等待，再逐秒倒计时，用户操作或视图被遮挡后停止自动提交。"""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _QUESTION_GRACE_SEC + _QUESTION_COUNTDOWN_SEC
+        while not state.future.done():
+            page = state.request.page
+            if page is None or page.interacted or page.confirmation:
+                return False
+            if (
+                self._closing or self._modal_depth or self.screen.menu.state is not state
+                or not self.screen.bottom_pane.is_active("menu")
+                or not self.screen.application.layout.has_focus(self.screen.menu_control)
+            ):
+                if page.countdown:
+                    state.request = replace(state.request, page=replace(page, countdown=""))
+                return False
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return True
+            if remaining > _QUESTION_COUNTDOWN_SEC:
+                delay = remaining - _QUESTION_COUNTDOWN_SEC
+            else:
+                seconds = math.ceil(remaining)
+                duration = f"{seconds // 60}m {seconds % 60:02}s" if seconds >= 60 else f"{seconds}s"
+                # 只刷新标题，不重新装配菜单，以保留选项、滚动位置和输入光标。
+                state.request = replace(state.request, page=replace(page, countdown=f"auto-resolves in {duration}"))
+                self.invalidate()
+                delay = remaining - (seconds - 1)
+            await asyncio.wait((state.future,), timeout=delay)
+        return False
+
+    def _show_question_history(self, request: ElicitationRequest, response: ElicitationResponse) -> None:
+        """连接写回成功后在当前终端追加一份可随宽度重排的问答记录。"""
+        if self._closing or self.turn_output_suppressed:
+            return
+        render = partial(question_history, request, response)
+        # 正文布局有最小宽度，极窄屏的首次回显仍需按提问卡的物理宽度折行。
+        self.append_history_block(
+            render(self.screen.menu.get_width()), kind="operation", transcript_block=render(None),
+            display_renderer=render, display_render_width=self.terminal_width,
+        )
+
     async def present_elicitation(self, request: ElicitationRequest) -> ElicitationResponse:
         """借用同一审批批次的活动暂停及菜单表面，只清理当前交互创建的视图。"""
         if self._closing:
@@ -2794,6 +2845,12 @@ class TuiRuntime(object):
             future = self.screen.menu.push(replace(menu, view_id=view_id))
             self.screen.bottom_pane.activate("menu")
             try:
+                state = self.screen.menu.state
+                if (
+                    request.origin == "user_input" and not request.is_blocking
+                    and state is not None and state.future is future and await self._question_timed_out(state)
+                ):
+                    return QuestionAction.TIMEOUT
                 value = await future
                 if value is None or isinstance(value, str):
                     return value
@@ -2804,7 +2861,14 @@ class TuiRuntime(object):
                     self.screen.bottom_pane.activate("approval")
 
         try:
-            return await present_elicitation(request, select)
+            response = await present_elicitation(request, select)
+            if request.origin == "user_input" and response.action != "cancel":
+                return replace(response, on_sent=partial(self._show_question_history, request, response))
+            return response
+        except QuestionInterrupted:
+            if request.origin == "user_input" and not self._closing:
+                self.submissions.interrupt_turn()
+            return ElicitationResponse("cancel")
         finally:
             self.screen.menu.dismiss_view_by_id(view_id)
 

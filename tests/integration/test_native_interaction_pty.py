@@ -64,8 +64,8 @@ def _visible(term, *fragments):
         time.sleep(0.02)
 
 
-def _finish(term):
-    screen = _visible(term, "interaction-done", "› 保留草稿")
+def _finish(term, *, interrupted=False):
+    screen = _visible(term, "Conversation interrupted" if interrupted else "interaction-done", "› 保留草稿")
     assert "› 保留草稿" in (line.rstrip() for line in screen.splitlines())
     assert "Question " not in screen and "Field 1/1" not in screen
     for _ in "保留草稿":
@@ -105,15 +105,15 @@ def test_native_questions_navigate_notes_and_partial_submission(tmp_path, reposi
         if cancel:
             assert "1. 正式" not in bottom
             term.send_key(PtyKey.ESCAPE)
-            _finish(term)
-            assert [json.loads(reply) for reply in replies] == [{"answers": {}}]
+            _finish(term, interrupted=True)
+            assert not replies
             return
         term.send_key(PtyKey.TAB)
-        _visible(term, "Add notes", "› 预发布")
+        _visible(term, "Add notes", "› 2. 预发布")
         term.write_user_text("撤回")
         _visible(term, "› 撤回")
         term.send_key(PtyKey.ESCAPE)
-        _visible(term, "› 2. 预发布")
+        _visible(term, "› 2. 预发布", "tab to add notes")
         term.send_key(PtyKey.TAB)
         _visible(term, "Add notes")
         term.write_user_text("仅供测试使用")
@@ -121,11 +121,17 @@ def test_native_questions_navigate_notes_and_partial_submission(tmp_path, reposi
         _visible(term, "Question 2/3 (2 unanswered)", "选择区域")
         term.write_user(b"\x1b[D")
         _visible(term, "Question 1/3 (2 unanswered)", "› 2. 预发布")
+        _visible(term, "› 仅供测试使用")
         term.write_user(b"\x1b[C\x1b[C")
         _visible(term, "Question 3/3 (2 unanswered)", "› 1. main")
         term.send_key(PtyKey.ENTER)
         _visible(term, "Submit with unanswered questions?", "1 unanswered question", "› 1. Proceed")
-        term.send_key(PtyKey.ESCAPE)
+        term.write_user(b"2")
+        _visible(term, "› 2. Go back")
+        term.write_user(b"1")
+        _visible(term, "› 1. Proceed")
+        assert not replies
+        term.send_key(PtyKey.BACKSPACE)
         _visible(term, "Question 2/3 (1 unanswered)", "选择区域")
         term.write_user(b"\x1b[C")
         _visible(term, "Question 3/3 (1 unanswered)", "› 1. main")
@@ -133,6 +139,12 @@ def test_native_questions_navigate_notes_and_partial_submission(tmp_path, reposi
         _visible(term, "Submit with unanswered questions?", "› 1. Proceed")
         term.send_key(PtyKey.ENTER)
         _finish(term)
+        snap = term.screen.snapshot()
+        history = "\n".join((*snap.scrollback_lines, *snap.visible_lines))
+        assert history.count("Questions 2/3 answered") == 1
+        assert "answer: 预发布" in history and "note: 仅供测试使用" in history
+        assert "选择区域 (unanswered)" in history and "answer: main" in history
+        assert "撤回" not in history
     assert [json.loads(reply) for reply in replies] == [{"answers": {
         "target": {"answers": ["预发布", "user_note: 仅供测试使用"]},
         "region": {"answers": []}, "branch": {"answers": ["main"]},
@@ -142,8 +154,9 @@ def test_native_questions_navigate_notes_and_partial_submission(tmp_path, reposi
 @pytest.mark.parametrize(("burst", "answers"), [
     pytest.param("\t验证👩‍💻排版\r", ["窄屏布局", "user_note: 验证👩‍💻排版"], id="notes"),
     pytest.param("\t验证👩‍💻排版", ["窄屏布局", "user_note: 验证👩‍💻排版"], id="notes-after-render"),
-    pytest.param("4自定义答案\r", ["自定义答案"], id="other"),
-    pytest.param("\t\x1b[200~第一行\n第二行\x1b[201~\r", ["窄屏布局", "user_note: 第一行\n第二行"], id="paste"),
+    pytest.param("\x1b[B\x1b[B\r自定义答案\r", ["None of the above", "user_note: 自定义答案"], id="other"),
+    pytest.param("4", ["None of the above"], id="other-without-notes"),
+    pytest.param("\x1b[200~第一行\n第二行\x1b[201~\r", ["窄屏布局", "user_note: 第一行\n第二行"], id="paste"),
 ])
 def test_native_question_accepts_text_in_same_pty_write(tmp_path, repository_root, burst, answers):
     ready, release, replies = threading.Event(), threading.Event(), []
@@ -163,9 +176,9 @@ def test_native_question_accepts_text_in_same_pty_write(tmp_path, repository_roo
         term.write_user(b"\x1b[B")
         _visible(term, "› 2. 窄屏布局")
         term.write_user_text(burst)
-        if not burst.endswith("\r"):
+        if burst.endswith("排版"):
             # 等待组合字符实际绘制，下一帧必须从正确的列更新题号。
-            _visible(term, "› 验证")
+            _visible(term, "› 验证👩‍💻排版")
             term.send_key(PtyKey.ENTER)
         _visible(term, "Question 2/3 (2 unanswered)", "› 1. 华北")
         assert not replies
@@ -173,6 +186,15 @@ def test_native_question_accepts_text_in_same_pty_write(tmp_path, repository_roo
         _visible(term, "Question 3/3 (1 unanswered)", "› 1. main")
         term.send_key(PtyKey.ENTER)
         _finish(term)
+        snap = term.screen.snapshot()
+        history = "\n".join((*snap.scrollback_lines, *snap.visible_lines))
+        assert history.count("Questions 3/3 answered") == 1
+        assert f"answer: {answers[0]}" in history
+        if len(answers) > 1:
+            note = answers[1].removeprefix("user_note: ")
+            assert "note: " + note.replace("\n", "\n          ") in "\n".join(
+                line.rstrip() for line in history.splitlines()
+            )
     assert [json.loads(reply) for reply in replies] == [{"answers": {
         "target": {"answers": answers}, "region": {"answers": ["华南"]}, "branch": {"answers": ["main"]},
     }}]
@@ -199,7 +221,7 @@ def test_native_questions_keep_selection_and_full_note_across_resizes(tmp_path, 
         for key, marker, suffix in [(b"\x1b[B", "› 2.", "乙"), (b"\x1b[A", "› 1.", "甲")] * 3:
             term.write_user(key)
             screen = _visible(term, marker, "Question 1/2")
-            selected, = (line for line in screen.splitlines() if line.startswith("›"))
+            selected, = (line for line in screen.splitlines() if line.lstrip().startswith("›"))
             assert selected.rstrip().endswith(suffix)
         term.write_user_text("\x1b[B\t\x1b[200~" + note + "\x1b[201~")
         _visible(term, "END")

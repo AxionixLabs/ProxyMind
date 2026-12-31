@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import (
     AsyncMock,
+    Mock,
     patch,
 )
 
@@ -53,6 +54,68 @@ async def test_kernel_questions_reject_unsupported_input_before_display(kernel_f
     result = await host.answer("item/tool/requestUserInput", {"itemId": "ask", "questions": [question]})
     assert result == {"answers": {}}
     host.elicitation.request_elicitation.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("flags", "expected"), [
+    ({}, True),
+    ({"isBlocking": False, "autoResolutionMs": None}, False),
+    ({"isBlocking": True, "autoResolutionMs": 1}, True),
+])
+async def test_kernel_questions_use_blocking_flag_and_keep_answer_sources(kernel_form, flags, expected):
+    host, _ = kernel_form
+    choice = {"question": "Choose", "isOther": True, "options": [{"label": "A"}]}
+    questions = [
+        {**choice, "id": "preset"}, {**choice, "id": "other"}, {**choice, "id": "empty"},
+        {"id": "details", "question": "Explain"}, {"id": "skip", "question": "Skipped"},
+    ]
+    handler = host.elicitation.request_elicitation
+    handler.return_value = ElicitationResponse(
+        "accept", (("preset", "A"), ("other", "A"), ("empty", ""), ("details", "  第一行\n第二行  ")),
+        notes=(("preset", "  staging  "),), other_answers=("other", "empty"),
+    )
+    result = await host.answer("item/tool/requestUserInput", {"itemId": "ask", "questions": questions, **flags})
+    assert handler.await_args.args[0].is_blocking is expected
+    assert result == {"answers": {
+        "preset": {"answers": ["A", "user_note: staging"]},
+        "other": {"answers": ["None of the above", "user_note: A"]},
+        "empty": {"answers": ["None of the above"]},
+        "details": {"answers": ["user_note: 第一行\n第二行"]},
+        "skip": {"answers": []},
+    }}
+
+
+@pytest.mark.anyio
+async def test_kernel_questions_reject_invalid_blocking_flag_before_display(kernel_form):
+    host, _ = kernel_form
+    result = await host.answer("item/tool/requestUserInput", {
+        "itemId": "ask", "questions": [{"id": "q", "question": "Continue?"}], "isBlocking": "false",
+    })
+    assert result == {"answers": {}}
+    host.elicitation.request_elicitation.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("response", [
+    ElicitationResponse("accept", (("choice", "unmarked"),)),
+    ElicitationResponse("accept", (("choice", "A"),), other_answers=("choice", "choice")),
+    ElicitationResponse("accept", (("choice", "A"),), other_answers=("unknown",)),
+    ElicitationResponse("accept", (("choice", "A"),), (("choice", "note"),), ("choice",)),
+    ElicitationResponse("accept", (("choice", "x" * 4097),), other_answers=("choice",)),
+    ElicitationResponse("accept", (("text", "A"),), other_answers=("text",)),
+    ElicitationResponse("accept", (("fixed", "A"),), other_answers=("fixed",)),
+])
+async def test_kernel_questions_reject_invalid_other_answer_source(kernel_form, response):
+    host, _ = kernel_form
+    host.elicitation.request_elicitation.return_value = response
+    result = await host.answer("item/tool/requestUserInput", {
+        "itemId": "ask", "questions": [
+            {"id": "choice", "question": "Choose", "isOther": True, "options": [{"label": "A"}, {"label": "x" * 4097}]},
+            {"id": "text", "question": "Explain", "isOther": True},
+            {"id": "fixed", "question": "Choose", "options": [{"label": "A"}]},
+        ],
+    })
+    assert result == {"answers": {}}
 
 
 @pytest.mark.anyio
@@ -117,6 +180,50 @@ async def test_kernel_questions_do_not_submit_cancelled_or_invalid_input(kernel_
     host.elicitation.request_elicitation.return_value = response
     result = await host.answer("item/tool/requestUserInput", {"itemId": "ask", "questions": [question]})
     assert result == {"answers": {}}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", [
+    "submitted", "auto", "cancel", "decline", "invalid", "mcp", "deadline",
+])
+async def test_only_valid_question_results_schedule_a_local_echo(kernel_form, mode):
+    host, params = kernel_form
+    sent = Mock()
+    method = "mcpServer/elicitation/request"
+    if mode == "mcp":
+        response = ElicitationResponse("accept", (("count", 2),), on_sent=sent)
+        expected = {"action": "decline", "content": None, "_meta": None}
+    else:
+        method = "item/tool/requestUserInput"
+        params = {"itemId": "ask", "questions": [{"id": "q", "question": "What?"}], "isBlocking": mode != "auto"}
+        expected = {"answers": {}}
+        if mode in ("auto", "cancel", "decline"):
+            response = ElicitationResponse("cancel" if mode == "cancel" else "decline", on_sent=sent)
+        else:
+            response = ElicitationResponse("accept", (("bad" if mode == "invalid" else "q", "yes"),), on_sent=sent)
+            if mode == "submitted":
+                expected = {"answers": {"q": {"answers": ["user_note: yes"]}}}
+
+    async def answer(request):
+        if mode == "deadline":
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                pass
+        return response
+
+    host.elicitation.request_elicitation.side_effect = answer
+    client = native_api.EidosClient(native_api.EidosConfig(), handler=host.answer)
+    client.interactions.enabled = {"userInput", "approvals"}
+    client.connection.send = AsyncMock()
+    try:
+        with patch("agent.adapters.protocol.native_callbacks.HOST_CALLBACK_TIMEOUT_SEC", 0 if mode == "deadline" else 3):
+            client._incoming(method, params, 7)
+            await client.interactions.tasks[7][1]
+        client.connection.send.assert_awaited_once_with({"id": 7, "result": expected})
+        assert sent.call_count == int(mode in ("submitted", "auto"))
+    finally:
+        await client.close()
 
 
 @pytest.mark.anyio

@@ -8,6 +8,9 @@ import pytest
 from prompt_toolkit.utils import get_cwidth
 
 from frontends.tui.contracts.menu import (
+    MenuFooterCommand,
+    MenuFooterHint,
+    MenuFooterTone,
     MenuOption,
     MenuPage,
     MenuRequest,
@@ -15,6 +18,7 @@ from frontends.tui.contracts.menu import (
 )
 from frontends.tui.core.menu import TuiMenu
 from frontends.tui.rendering.fragments import fragments_text
+from frontends.tui.rendering.menu.surface import question_page_count
 from frontends.tui.rendering.screen.layout import (
     allocate_approval_view_layout,
     allocate_auxiliary_pane_layout,
@@ -113,15 +117,14 @@ async def test_question_panel_keeps_distinct_labels_and_marker_in_view(width: in
         assert len(lines) <= height
         assert all(get_cwidth(line) <= width for line in lines)
         assert menu.content_height_for_state(state, width=width) == natural
-        marker, = (line for line in lines if line.startswith("›"))
-        assert marker.startswith(f"› {index + 1}. 路径") and marker.endswith(suffix)
+        marker, = (line for line in lines if line.lstrip().startswith("›"))
+        assert marker.startswith(f"  › {index + 1}. 路径") and marker.endswith(suffix)
         assert "…" in marker and "…\u0301" not in marker
         if height >= 3:
-            assert lines[0].strip().startswith("Question 1/3")
+            assert "1/3" in lines[0]
             assert "题干" in lines[1]
     assert state.request.options[-1].label == common + "丁"
-    if width <= 40:
-        assert menu.footer_height_for_state(state, width=width) == 1
+    assert menu.footer_height_for_state(state, width=width) == 0
     menu.cancel()
 
 
@@ -129,7 +132,7 @@ async def test_question_panel_keeps_distinct_labels_and_marker_in_view(width: in
 async def test_question_window_scroll_does_not_shrink_on_last_wrapped_option() -> None:
     menu = TuiMenu(
         invalidate=lambda: None, focus_menu=lambda: None, focus_input=lambda: None,
-        get_width=lambda: 44, get_render_height=lambda: 8,
+        get_width=lambda: 46, get_render_height=lambda: 8,
     )
     menu.push(MenuRequest(
         title="Question 1/3 (3 unanswered)", body=("这次先检查搜索面板的哪部分体验？",),
@@ -147,7 +150,7 @@ async def test_question_window_scroll_does_not_shrink_on_last_wrapped_option() -
         state.selected = index
         lines = fragments_text(menu.surface_fragments_for_state(state)).splitlines()
         assert len(lines) == 8
-        assert any(line.startswith(f"› {index + 1}. ") for line in lines)
+        assert any(line.startswith(f"  › {index + 1}. ") for line in lines)
         if index == 0:
             assert lines[-1].endswith("…")
     menu.cancel()
@@ -163,7 +166,8 @@ async def test_question_notes_preserve_title_choice_and_visible_cursor_after_res
     note = "第一行\n" + "备注" * 100 + "\n最后一行"
     menu.push(MenuRequest(
         title="Question 1/3 (3 unanswered)", compact_title="Question 1/3", page=MenuPage("enter save"),
-        body=("请选择版本", "› 发布" + "候选" * 50 + "乙"), body_wrap=True,
+        body=("请选择版本",), body_wrap=True,
+        options=(MenuOption("release", "发布" + "候选" * 50 + "乙"),),
         text_input_mode=MenuTextInputMode.MULTILINE, text_input_max_rows=4,
         search_prompt_prefix="› ", initial_query=note,
     ))
@@ -178,8 +182,132 @@ async def test_question_notes_preserve_title_choice_and_visible_cursor_after_res
         if height >= 4:
             assert lines[0].strip().startswith("Question 1/3")
             assert lines[1].strip() == "请选择版本"
-            assert lines[2].strip().startswith("› 发布") and lines[2].endswith("乙")
+            assert any(line.startswith("  › 1. 发布") and line.endswith("乙") for line in lines)
     assert state.query == note
+    menu.cancel()
+
+
+@pytest.mark.anyio
+async def test_question_card_insets_and_prompt_styles_follow_its_answer_state() -> None:
+    menu = TuiMenu(
+        invalidate=lambda: None, focus_menu=lambda: None, focus_input=lambda: None,
+        get_width=lambda: 52,
+    )
+    for answered, prompt_style in ((False, "class:tui-menu.question"), (True, "class:tui-menu.body")):
+        menu.push(MenuRequest(
+            title="Question 1/2 (2 unanswered)", body=("请选择",), body_wrap=True,
+            options=(MenuOption("red", "红色"), MenuOption("blue", "蓝色")),
+            page=MenuPage("enter", answered=answered, countdown="60s"),
+            footer_hint="tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt",
+        ))
+        state = menu.state
+        assert state is not None
+        card = menu.surface_fragments_for_state(state)
+        assert (prompt_style, "请选择") in card
+        assert ("class:terminal.failure", "60s") in card
+        assert fragments_text(card).splitlines() == [
+            "  Question 1/2 (2 unanswered) · 60s",
+            "  请选择",
+            "  ",
+            "  › 1. 红色",
+            "    2. 蓝色",
+            "  ",
+            "  tab to add notes | enter to submit answer",
+            "  ←/→ to navigate questions | esc to interrupt",
+        ]
+        assert fragments_text(menu.fragments()) == fragments_text(card)
+        menu.cancel()
+
+
+@pytest.mark.anyio
+async def test_question_shortcuts_wrap_at_command_boundaries_and_remain_bottom_aligned() -> None:
+    width = 52
+    menu = TuiMenu(
+        invalidate=lambda: None, focus_menu=lambda: None, focus_input=lambda: None,
+        get_width=lambda: width, get_render_height=lambda: 11,
+    )
+    menu.push(MenuRequest(
+        title="Question 1/3", page=MenuPage("tab note | enter | ←/→ | esc", selection_cleared=True),
+        body=("Which part should we check first in the search layout?",), body_wrap=True,
+        options=(MenuOption("files", "文件搜索"), MenuOption("keys", "键盘操作")),
+        footer_tone=MenuFooterTone.KEY_EMPHASIS,
+        footer_hint=MenuFooterHint(
+            prefix="", separator=" | ", commands=(
+                MenuFooterCommand((), "to add notes", ("tab",)),
+                MenuFooterCommand((), "to submit answer", ("enter",)),
+                MenuFooterCommand((), "to navigate questions", ("←/→",)),
+                MenuFooterCommand((), "to interrupt", ("esc",)),
+            ),
+        ),
+    ))
+    state = menu.state
+    assert state is not None
+    for width in (52, 44, 52):
+        card = menu.surface_fragments_for_state(state)
+        lines = fragments_text(card).splitlines()
+        assert len(lines) == 11
+        assert "›" not in fragments_text(card)
+        assert " ".join(line.strip() for line in lines[1:3]) == state.request.body[0]
+        assert lines[-2].endswith(" | enter to submit answer")
+        assert lines[-1].startswith("  ←/→ to navigate questions | esc")
+        assert [text for style, text in card if style == "class:terminal.primary bold"] == [
+            "tab", "enter", "←/→", "esc",
+        ]
+        assert ("class:tui-menu.footer.secondary", " to submit answer") in card
+    menu.cancel()
+
+
+@pytest.mark.anyio
+async def test_smallest_question_card_keeps_four_hanzi_label_and_both_actions() -> None:
+    menu = TuiMenu(
+        invalidate=lambda: None, focus_menu=lambda: None, focus_input=lambda: None,
+        get_width=lambda: 14, get_render_height=lambda: 4,
+    )
+    menu.push(MenuRequest(
+        title="Question 1/3", body=("这次先检查搜索面板的哪部分体验？",), body_wrap=True,
+        page=MenuPage("tab note | enter | ←/→ | esc"), options=(MenuOption("files", "文件搜索"),),
+        footer_hint="tab to add notes | enter to submit answer", footer_tone=MenuFooterTone.KEY_EMPHASIS,
+    ))
+    state = menu.state
+    assert state is not None
+    card = menu.surface_fragments_for_state(state)
+    lines = fragments_text(card).splitlines()
+    assert lines == [" Q1/3 · 1/3", " 这次先检查搜", " › 1. 文件搜索", " tab | enter"]
+    assert max(map(get_cwidth, lines)) == 14
+    assert [text for style, text in card if style == "class:terminal.primary bold"] == ["tab", "enter"]
+    menu.cancel()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("width", "height"), ((14, 4), (20, 6), (32, 7), (52, 13)))
+async def test_question_pages_keep_every_character_and_reply_control(width: int, height: int) -> None:
+    menu = TuiMenu(
+        invalidate=lambda: None, focus_menu=lambda: None, focus_input=lambda: None,
+        get_width=lambda: width, get_render_height=lambda: height,
+    )
+    prompt = "开头" + "中文与组合字符e\u0301" * 40 + "末尾"
+    menu.push(MenuRequest(
+        title="Question 1/1", compact_title="Question 1/1", body=(prompt,), body_wrap=True,
+        options=(MenuOption("yes", "确认"), MenuOption("no", "返回")),
+        page=MenuPage("enter | esc"), footer_hint="enter to submit answer | esc to interrupt",
+    ))
+    state = menu.state
+    assert state is not None
+    count = question_page_count(state, width=width, max_height=height, config=menu._RENDER_CONFIG)
+    assert count > 1
+    chunks: list[str] = []
+    markers: set[int] = set()
+    for index in range(count):
+        state.question_page = index
+        card = menu.surface_fragments_for_state(state)
+        chunks.extend(text for style, text in card if style == "class:tui-menu.question")
+        lines = fragments_text(card).splitlines()
+        assert len(lines) <= height
+        assert all(get_cwidth(line) <= width for line in lines)
+        assert f"{index + 1}/{count}" in lines[0]
+        markers.add(next(i for i, text in enumerate(lines) if "› 1. 确认" in text))
+    assert "".join(chunks) == prompt
+    assert len(markers) == 1
     menu.cancel()
 
 

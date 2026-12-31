@@ -60,6 +60,7 @@ if typing.TYPE_CHECKING:
         EidosClient,
         ReceiptStore,
     )
+    from protocol.eidos.requests import ServerReply
     from protocol.schema.eidos import (
         ThreadResumeResponse,
         ThreadStartResponse,
@@ -275,7 +276,7 @@ class NativeConnection:
             self.client = fresh
             self.notifications = asyncio.create_task(self.observe(runtime, tid))
 
-    async def answer(self, method: str, params: Payload | None) -> Payload:
+    async def answer(self, method: str, params: Payload | None) -> Payload | ServerReply:
         """只把当前线程和轮次的双向请求交给对应前端。"""
         host = self.host
         if host is None or params is None or host.active_turn is None:

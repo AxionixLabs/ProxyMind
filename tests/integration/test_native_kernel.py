@@ -371,7 +371,7 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     assert await host.answer(method, {"itemId": "j", "command": "ls"}) == {"decision": "cancel"}
     assert await host.answer("item/tool/requestUserInput", {
         "itemId": "ask", "questions": [{"id": "q", "question": "Continue?"}],
-    }) == {"answers": {"q": {"answers": ["yes"]}}}
+    }) == {"answers": {"q": {"answers": ["user_note: yes"]}}}
 
 
 @pytest.mark.anyio
@@ -1243,9 +1243,11 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
     history = Mock()
     history.read_transcript.return_value = []
     dialog = AsyncMock() if interactive else None
+    sent = Mock()
     if dialog is not None:
         dialog.request_elicitation.return_value = ElicitationResponse(
             "accept", (("target", "B"), ("branch", "Custom")), notes=(("target", "Only on staging"),),
+            other_answers=("branch",), on_sent=sent,
         )
     kernel = NativeKernel(runtime, history, dialog)
     catalogs = []
@@ -1295,16 +1297,18 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
             model.shutdown()
             worker.join()
     assert catalogs == ([True, True] if interactive else [False])
+    assert sent.call_count == int(interactive)
     if dialog is not None:
         dialog.request_elicitation.assert_awaited_once()
         request = dialog.request_elicitation.await_args.args[0]
         assert request.origin == "user_input"
+        assert not request.is_blocking
         field = request.fields[0]
         assert field.allow_other and field.choices == (("A", "A"), ("B", "B"))
         assert field.choice_descriptions == (("A", "First"), ("B", "Second"))
         assert answers == [{"answers": {
             "target": {"answers": ["B", "user_note: Only on staging"]},
-            "branch": {"answers": ["Custom"]},
+            "branch": {"answers": ["None of the above", "user_note: Custom"]},
             "region": {"answers": []},
         }}]
     else:

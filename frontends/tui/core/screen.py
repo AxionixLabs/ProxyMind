@@ -3612,6 +3612,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         return bool(
             state is None
             or state.request.text_input_mode is MenuTextInputMode.NONE
+            or (state.request.page is not None and state.request.page.preview_notes)
         )
 
     def _menu_surface_style(self) -> str:
@@ -3833,6 +3834,9 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
         if surface == "menu":
             active_view = self.bottom_pane.active_view
+            # 极短窗口将上下装饰行让给提问卡的选项和备注输入。
+            state = self.menu.state
+            question = state is not None and state.request.page is not None
             natural_footer_height = (
                 active_view.footer_height(self._panel_width())
                 if active_view is not None
@@ -3847,7 +3851,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                 available_height=available_height,
                 natural_content_height=natural_content_height,
                 natural_footer_height=natural_footer_height,
-                vertical_inset=TuiMenu.SURFACE_VERTICAL_INSET,
+                vertical_inset=0 if question and available_height < 8 else TuiMenu.SURFACE_VERTICAL_INSET,
             )
 
         raise ValueError(f"Unsupported bottom surface: {surface}")
