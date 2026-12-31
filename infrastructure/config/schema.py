@@ -33,8 +33,8 @@ from infrastructure.config.providers import (
 )
 from infrastructure.hooks.discovery import normalize_hook_table
 from protocol.schema.model_config import (
-    MODEL_CONTEXT_FIELDS,
-    parse_model_context_config,
+    MODEL_OPTION_FIELDS,
+    parse_model_options,
 )
 
 DEFAULT_SCROLLBACK_REFLOW_LINE_LIMIT: typing.Final[int] = 10_000
@@ -99,6 +99,23 @@ def _normalize_hosted_tools(raw: typing.Any) -> dict[str, typing.Any]:
     }
 
 
+def _kernel_services(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    """解析用户选择的独立服务，地址和凭据只取自被引用的模型配置。"""
+    routes = _as_dict(data.get("services"))
+    mode = routes.get("web_search", "cached")
+    if mode not in ("disabled", "cached", "live"):
+        raise ConfigValidationError("services.web_search must be disabled, cached or live")
+    result: dict[str, typing.Any] = {"web_search": mode}
+    for name in ("search", "images"):
+        if name not in routes:
+            continue
+        profile = _normalize_model_slot({**data, "model_provider": routes[name]})
+        if not profile["base_url"] or (name == "images" and not profile["model"]):
+            raise ConfigValidationError(f"services.{name} requires a configured provider")
+        result[name] = profile
+    return result
+
+
 def _normalize_model_slot(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
     """把外部模型配置转换为稳定的 primary 槽位。"""
     provider_id = _as_str(data.get("model_provider")).strip()
@@ -138,7 +155,7 @@ def _normalize_model_slot(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
             default=DEFAULT_REASONING_EFFORT,
         ),
         "enabled": bool(provider_config and model and kind),
-        **parse_model_context_config(provider_config),
+        **parse_model_options(provider_config),
     }
 
 
@@ -274,6 +291,7 @@ def normalize_config(raw: typing.Any) -> dict[str, typing.Any]:
                 defaults["service"]["domain"]
             ).strip() or defaults["service"]["domain"]
         },
+        **({"services": _kernel_services(data)} if data.get("services") else {}),
         "model": {"primary": _normalize_model_slot(data)},
         "skills": {
             "enabled": _as_str_list(skills.get("enabled")),
@@ -291,6 +309,9 @@ def normalize_config(raw: typing.Any) -> dict[str, typing.Any]:
 STRING_CONFIG_PATHS = frozenset({
     ("model_provider",),
     ("service", "domain"),
+    ("services", "search"),
+    ("services", "images"),
+    ("services", "web_search"),
     ("sandbox_mode",),
     ("approval_policy",),
     ("approvals_reviewer",),
@@ -320,6 +341,7 @@ STRING_LIST_CONFIG_PATHS = frozenset({
 
 TABLE_CONFIG_PATHS = (
     ("service",),
+    ("services",),
     ("model_providers",),
     ("skills",),
     ("features",),
@@ -349,6 +371,7 @@ ROOT_CONFIG_FIELDS = frozenset({
     "model_providers",
     "project_root_markers",
     "service",
+    "services",
     "skills",
     "features",
     "hosted_tools",
@@ -454,6 +477,7 @@ TUI_LIST_KEYMAP_FIELDS = frozenset({
     "cancel",
 })
 TUI_APPROVAL_KEYMAP_FIELDS = frozenset({
+    "next_request",
     "expand_details",
     "accept_selected",
     "move_down",
@@ -649,9 +673,9 @@ def validate_config_value(
             )
         return None
 
-    if len(path) == 3 and path[0] == "model_providers" and path[2] in MODEL_CONTEXT_FIELDS:
+    if len(path) == 3 and path[0] == "model_providers" and path[2] in MODEL_OPTION_FIELDS:
         try:
-            parse_model_context_config({path[2]: value})
+            parse_model_options({path[2]: value})
         except ValueError as error:
             raise ConfigValidationError(f"{dotted}: {error}") from error
         return None
@@ -807,17 +831,17 @@ def _validate_known_config(config: dict[str, typing.Any]) -> None:
                 )
             _validate_known_fields(
                 provider,
-                MODEL_PROVIDER_STRING_FIELDS | MODEL_CONTEXT_FIELDS,
+                MODEL_PROVIDER_STRING_FIELDS | MODEL_OPTION_FIELDS,
                 f"model_providers.{name}",
             )
-            for field in MODEL_PROVIDER_STRING_FIELDS | MODEL_CONTEXT_FIELDS:
+            for field in MODEL_PROVIDER_STRING_FIELDS | MODEL_OPTION_FIELDS:
                 if field in provider:
                     validate_config_value(
                         ("model_providers", name, field),
                         provider[field],
                     )
             try:
-                parse_model_context_config(provider)
+                parse_model_options(provider)
             except ValueError as error:
                 raise ConfigValidationError(f"model_providers.{name}: {error}") from error
 
@@ -858,6 +882,7 @@ def _validate_known_config(config: dict[str, typing.Any]) -> None:
 
     nested_fields = (
         (config.get("service"), SERVICE_FIELDS, "service"),
+        (config.get("services"), {"search", "images", "web_search"}, "services"),
         (config.get("skills"), SKILL_FIELDS, "skills"),
         (config.get("features"), FEATURE_CONFIG_FIELDS, "features"),
         (config.get("hosted_tools"), HOSTED_TOOL_FIELDS, "hosted_tools"),
@@ -1234,7 +1259,7 @@ def provider_profile_values(
         ),
         **{
             ("model_providers", normalized_id, field): value
-            for field, value in parse_model_context_config(profile).items()
+            for field, value in parse_model_options(profile).items()
         },
     }
 

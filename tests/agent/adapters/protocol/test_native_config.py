@@ -11,6 +11,31 @@ from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_TIMEOUT_SEC
 from metadata import const
 
 
+@pytest.mark.anyio
+async def test_server_config_does_not_forward_process_options_or_service_credentials(tmp_path):
+    pytest.importorskip("agent_runtime")
+    routes = {
+        "images": {"name": "art", "base_url": "https://image.invalid", "apikey": "art-key", "model": "draw"},
+        "search": {"name": "lookup", "base_url": "https://search.invalid", "apikey": "web-key"},
+        "web_search": "live",
+    }
+    local = NativeRuntime(Path(sys.executable), tmp_path, service_settings=lambda: routes)
+    config = await local.configure(str(tmp_path), {}, None, operation="management")
+    options = local.service_config(config)
+    assert options["services.image_model"] == "draw"
+    assert options["web_search"] == "live"
+    for name, secret in (("images", "art-key"), ("search", "web-key")):
+        alias = options[f"services.{name}"]
+        assert secret not in str(options)
+        assert config.env[options[f"model_providers.{alias}.env_key"]] == secret
+    remote = NativeRuntime(None, tmp_path, service_settings=lambda: routes, server_url="wss://host.invalid")
+    config = await remote.configure(str(tmp_path), {}, None, user_input=True)
+    assert config.server_url == remote.server_url
+    assert not (config.home or config.cwd or config.env or config.server_bin or config.config_overrides)
+    assert remote.service_config(config) == {}
+    assert "userInput" in config.required_capabilities
+
+
 def test_conversation_defaults_preserve_local_instructions(tmp_path):
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     defaults = runtime.conversation_instructions()

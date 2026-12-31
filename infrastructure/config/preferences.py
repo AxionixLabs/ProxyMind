@@ -15,7 +15,7 @@ from observability import (
     observe,
     observe_exception
 )
-from protocol.schema.model_config import parse_model_context_config
+from protocol.schema.model_config import parse_model_options
 
 
 class ConfigReader(typing.Protocol):
@@ -79,7 +79,7 @@ def config_to_preferences(config: dict[str, typing.Any]) -> dict[str, typing.Any
                 slot.get("reasoning_effort")
             ),
             "enabled": _as_bool(slot.get("enabled"), False),
-            **parse_model_context_config(slot),
+            **parse_model_options(slot),
         }
 
     primary = _as_dict(model.get("primary"))
@@ -233,7 +233,7 @@ class Preferences(object):
             "base_url": str(slot.get("base_url", "")),
             "reasoning_effort": _normalize_reasoning_effort(slot.get("reasoning_effort")),
             "enabled": _as_bool(slot.get("enabled"), False),
-            **parse_model_context_config(slot),
+            **parse_model_options(slot),
         }
 
     @classmethod

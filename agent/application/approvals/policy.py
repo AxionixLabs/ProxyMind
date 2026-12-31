@@ -74,7 +74,7 @@ def approval_decisions(
             raise ValueError(f"unsupported approval kind: {kind}")
         local_mcp = (
             kind == "mcp_tool_call"
-            and approval.get("_local_mcp_approval") is True
+            and (approval.get("_local_mcp_approval") is True or approval.get("kernel_approval") is True)
         )
 
         for raw_decision in raw_decisions:

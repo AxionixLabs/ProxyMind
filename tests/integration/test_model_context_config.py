@@ -21,19 +21,28 @@ def test_profile_context_settings_reach_active_preferences(tmp_path):
     create_provider(session, {
         "id": "model-a", "name": "Model A", "kind": "openai", "model": "model-a",
         "model_context_window": 128000, "model_auto_compact_token_limit": 90000,
+        "apply_patch": False, "image_input": True,
     })
     set_active_provider(session, "model-a")
     pref = config_to_preferences(session.load())
     primary = pref["primary"]
     assert primary["model_context_window"] == 128000
+    assert primary["image_input"] is True
+    assert primary["apply_patch"] is False
     assert primary["model_auto_compact_token_limit"] == 90000
     result = update_provider(session, "model-a", {
         "model_context_window": 64000,
         "model_auto_compact_token_limit": None,
+        "image_input": None, "apply_patch": True,
     })
     profile = next(item for item in result["providers"] if item["id"] == "model-a")
     assert "model_auto_compact_token_limit" not in profile
     assert profile["model_context_window"] == 64000
+    assert "image_input" not in profile
+    assert profile["apply_patch"] is True
+    for key, value in (("image_input", "false"), ("apply_patch", 1)):
+        with pytest.raises(ValueError, match=key):
+            update_provider(session, "model-a", {key: value})
     assert "model_auto_compact_token_limit" not in session.store.read_raw()["model_providers"]["model-a"]
 
 

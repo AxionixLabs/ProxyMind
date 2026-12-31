@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+import asyncio
+
 import pytest
 
 from agent.application.approvals.coordinator import ApprovalCoordinator
@@ -41,6 +43,41 @@ def _payload(run_id: str, approval_id: str) -> dict[str, object]:
         "cwd": "D:/workspace",
         "available_decisions": ["accept", "acceptForSession", "decline"],
     }
+
+
+@pytest.mark.anyio
+async def test_concurrent_kernel_callbacks_are_visible_in_one_queue(tmp_path):
+    release, queued = asyncio.Event(), asyncio.Event()
+
+    class Interaction(_Interaction):
+        def approval_snapshot_changed(self, snapshot):
+            if snapshot.current is not None and snapshot.pending_count:
+                queued.set()
+
+        async def present_approval(self, request):
+            self.calls.append(request.key.request_id)
+            await release.wait()
+            return "decline"
+
+    interaction = Interaction()
+    bridge = DomainApprovalCoordinator(
+        ApprovalCoordinator(interaction),
+        fact_store=SQLiteApprovalFactStore(tmp_path / "approvals.sqlite3"),
+        grant_store=InMemorySessionGrantStore(),
+    )
+    tasks = [asyncio.create_task(bridge.request_outcome({
+        **_payload("parent", name), "kernel_approval": True, "agent_id": name,
+    })) for name in ("first", "second")]
+    try:
+        await asyncio.wait_for(queued.wait(), timeout=2)
+        assert bridge.snapshot.unresolved_count == 2
+        assert len(interaction.calls) <= 1
+        release.set()
+        assert [outcome.decision for outcome in await asyncio.gather(*tasks)] == ["decline", "decline"]
+        assert len(interaction.calls) == 2
+    finally:
+        release.set()
+        await bridge.close()
 
 
 @pytest.mark.anyio

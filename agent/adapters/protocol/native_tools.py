@@ -5,11 +5,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import shlex
 import typing
 from dataclasses import dataclass
 
 from agent.adapters.protocol.native_agents import verified_child_reply
 from agent.adapters.protocol.native_callbacks import Payload
+from agent.application.approvals.summary import approval_review_action_summary
+from agent.application.views.approval import (
+    ApprovalReviewActionKind,
+    ApprovalReviewView,
+)
 from agent.application.views.builders.tools import (
     build_generic_tool_result_view,
     build_native_tool_result_view,
@@ -25,6 +32,8 @@ from agent.protocol.json_value import (
 
 if typing.TYPE_CHECKING:
     from agent_runtime.generated.v2_all import (
+        ItemGuardianApprovalReviewCompletedNotification,
+        ItemGuardianApprovalReviewStartedNotification,
         ThreadItem,
         WebSearchThreadItem,
     )
@@ -114,6 +123,95 @@ def _web_search(item: WebSearchThreadItem) -> tuple[Payload, str]:
     return arguments, query
 
 
+async def project_review(
+    sink: NativeOutput, event: ItemGuardianApprovalReviewStartedNotification | ItemGuardianApprovalReviewCompletedNotification,
+) -> None:
+    """依据评审标识合并开始和终态，缺失裁决字段时不推断授权。"""
+    from agent_runtime.generated.v2_all import ItemGuardianApprovalReviewCompletedNotification
+    from pydantic.alias_generators import to_snake
+
+    rid = event.review_id
+    completed = isinstance(event, ItemGuardianApprovalReviewCompletedNotification)
+    if rid in sink.reviews and (sink.reviews[rid] or not completed):
+        return
+    sink.reviews[rid] = completed
+    item = event.action.root
+    action = item.model_dump(mode="json")
+    action["type"] = to_snake(item.type)
+    if item.type in ("execve", "command"):
+        action["source"] = item.source.name
+    elif item.type == "networkAccess":
+        action["protocol"] = item.protocol.name
+    kind: ApprovalReviewActionKind = "command" if item.type == "execve" else action["type"]
+    display = action
+    if item.type == "execve":
+        display = {"command": shlex.join([item.program, *item.argv])}
+    summary = approval_review_action_summary(kind, display)
+    aid = item.approval_id if item.type == "writeStdin" else rid
+    project = sink.activity.approval_review_completed if completed else sink.activity.approval_review_started
+    await project(rid, aid, event.target_item_id or aid, action_summary=summary,
+                  presentation_epoch=sink.identity.presentation_epoch)
+    if not isinstance(event, ItemGuardianApprovalReviewCompletedNotification):
+        return
+    review = event.review
+    try:
+        view = ApprovalReviewView(
+            review_id=rid, approval_id=aid, call_id=event.target_item_id or aid,
+            action_kind=kind, action_summary=summary, status=review.status.name,
+            risk_level=review.risk_level.value if review.risk_level else None,
+            user_authorization=review.user_authorization.value if review.user_authorization else None,
+            rationale=review.rationale,
+        )
+    except ValueError:
+        await sink.project_progress(rid, "Guardian", f"{summary} · {review.status.value} · 评审信息不完整")
+        return
+    await sink.output.presentation.emit(view)
+    if view.status == "denied":
+        await _reconsider(sink, event, action)
+
+
+async def _reconsider(sink: NativeOutput, event: ItemGuardianApprovalReviewCompletedNotification, action: Payload) -> None:
+    """仅在用户明确复核后把原始拒绝决定反馈给所属线程，禁止重放操作。"""
+    from agent_runtime import AgentRuntimeError
+    from agent_runtime.generated.v2_all import ThreadApproveGuardianDeniedActionResponse
+
+    host = sink.host
+    active = (event.thread_id, event.turn_id)
+    if (not host or not host.elicitation or host.active_turn != active or not sink.source_thread
+            or host.context.permissions.approval_policy == "never"):
+        return
+    rid = event.review_id
+    decision = "确认批准"
+    description = " · ".join(
+        f"{key} {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
+        for key, value in action.items() if key not in ("type", "source") and value is not None
+    )
+    answer = await host.ask({"itemId": rid, "questions": [{
+        "id": "decision", "header": "人工复核",
+        "question": f"批准后只写回本线程，不会自动重跑。\n{description}",
+        "options": [{"label": "维持拒绝"}, {"label": decision}],
+    }]})
+    answers = answer.get("answers")
+    selected = answers.get("decision") if isinstance(answers, dict) else None
+    values = selected.get("answers") if isinstance(selected, dict) else None
+    if host.active_turn != active or not isinstance(values, list) or not values or values[0] != decision:
+        return
+    payload = {
+        "id": rid, "turn_id": event.turn_id, "target_item_id": event.target_item_id,
+        "started_at_ms": event.started_at_ms, "completed_at_ms": event.completed_at_ms,
+        "decision_source": event.decision_source.root, **event.review.model_dump(mode="json"), "action": action,
+    }
+    try:
+        await sink.source_thread[1].request(
+            "thread/approveGuardianDeniedAction", {"threadId": event.thread_id, "event": payload},
+            response_model=ThreadApproveGuardianDeniedActionResponse,
+        )
+    except (AgentRuntimeError, OSError):
+        await sink.project_progress(rid, "Guardian", "内核未确认人工复核，未重试")
+    else:
+        await sink.project_progress(rid, "Guardian", "人工复核已写回，未重跑操作")
+
+
 async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool) -> None:
     """按调用身份配对内核工具条目，实时通知与轮末缺失补写共用同一次提交。"""
     from agent_runtime.generated.v2_all import (
@@ -122,6 +220,8 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
         CommandExecutionThreadItem,
         DynamicToolCallThreadItem,
         FileChangeThreadItem,
+        FileIdThreadItem,
+        ResultThreadItem,
         ImageViewThreadItem,
         InputTextDynamicToolCallOutputContentItem,
         McpToolCallThreadItem,
@@ -154,6 +254,18 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
     elif isinstance(item, WebSearchThreadItem):
         name = "web_search"
         arguments, text = _web_search(item)
+    elif isinstance(item, (FileIdThreadItem, ResultThreadItem)):
+        name = "image_generation"
+        # 只展示内核确认的文件引用，不把图片字节或输入图写进转录。
+        if item.saved_path:
+            text = item.saved_path.root
+            data["path"] = text
+            arguments = {"path": text}
+        elif isinstance(item, FileIdThreadItem):
+            text = item.file_id
+            arguments = {"file_id": text}
+        else:
+            text = item.status
     elif isinstance(item, ImageViewThreadItem):
         name = "view_image"
         text = item.path.root
@@ -240,7 +352,7 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
     sink.tool_results.add(item.id)
     status = (
         "completed" if isinstance(item, (SubAgentActivityThreadItem, WebSearchThreadItem, ImageViewThreadItem))
-        else item.status.value
+        else item.status if isinstance(item, (FileIdThreadItem, ResultThreadItem)) else item.status.value
     )
     ok = status == "completed"
     if isinstance(item, DynamicToolCallThreadItem) and item.success is False:

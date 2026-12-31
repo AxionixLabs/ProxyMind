@@ -103,6 +103,12 @@ def _browsing_summary(
                 detail = "for " + detail
         else:
             label = "Browsing the web"
+    elif view.name == "image_generation":
+        label = "Generated image" if completed else "Generating image"
+        target = view.arguments.get("path") or view.arguments.get("file_id")
+        detail = target if isinstance(target, str) else ""
+        if not transcript:
+            detail = detail.replace("\\", "/").rsplit("/", 1)[-1]
     elif view.name == "view_image" and isinstance(view, GenericToolResultView):
         path = view.arguments.get("path")
         if not isinstance(path, str) or not path:
@@ -120,7 +126,7 @@ def _browsing_summary(
         spans=(
             TextSpan(line[:2], TextStyle(dim=True)),
             TextSpan(line[2:end], TextStyle(bold=True)),
-            TextSpan(line[end:], TextStyle(dim=view.name == "view_image")),
+            TextSpan(line[end:], TextStyle(dim=view.name in {"view_image", "image_generation"})),
         ),
         preserve_spans=True,
     )

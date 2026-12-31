@@ -157,6 +157,7 @@ class TuiListKeymap(object):
 @dataclass(frozen=True, slots=True)
 class TuiApprovalKeymap(object):
     """保存审批表面的按键映射。"""
+    next_request: TuiActionBindings
     expand_details: TuiActionBindings
     accept_selected: TuiActionBindings
     move_down: TuiActionBindings
@@ -686,6 +687,7 @@ def _default_list_keymap() -> TuiListKeymap:
 def _default_approval_keymap() -> TuiApprovalKeymap:
     """返回审批表面的默认按键。"""
     return TuiApprovalKeymap(
+        next_request=_default_bindings("approval.next_request", "tab"),
         expand_details=_default_bindings(
             "approval.expand_details",
             "ctrl-a",

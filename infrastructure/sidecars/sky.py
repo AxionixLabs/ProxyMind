@@ -6,6 +6,7 @@
 import asyncio
 import os
 import sys
+import typing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from infrastructure.sidecars.desktop.install import DesktopRuntimeInstaller
 from infrastructure.update.sky_manifest import (
     ENTRY,
     NODE,
+    MissingStandaloneMcp,
     verify_sky_manifest,
 )
 from infrastructure.update.zyra import (
@@ -75,8 +77,9 @@ async def resolve_bundle(installer: Path, *, install: bool) -> SkyBundle:
             receipt = source.parse_receipt(data)
         try:
             bundle = await asyncio.to_thread(SkyBundle.from_verified, receipt)
-        except ValueError:
-            if not install or data is None:
+        except ValueError as error:
+            # ensure 在更新不可用时也可能返回已验签的旧包。
+            if not install or (data is None and not isinstance(error, MissingStandaloneMcp)):
                 raise
             # 已验签的旧版可能没有独立 MCP。只在候选版本通过完整核验后切换。
             async with asyncio.timeout(180):
@@ -100,7 +103,10 @@ class SkyRuntime:
         self.driver: DesktopRuntimeInstaller | None = None
         self.desktop_ready = False
 
-    async def server(self, *, enabled: bool, computer: bool) -> dict[str, ThawedJsonValue] | None:
+    async def server(
+        self, *, enabled: bool, computer: bool,
+        on_warning: typing.Callable[[str], None] | None = None,
+    ) -> dict[str, ThawedJsonValue] | None:
         """脚本关闭时完全跳过探测。桌面能力由独立开关和受信发行路径共同决定。"""
         self.desktop_ready = False
         if not enabled or not installer_available(self.installer):
@@ -109,18 +115,20 @@ class SkyRuntime:
             self.bundle = await resolve_bundle(self.installer, install=True)
         env: dict[str, ThawedJsonValue] = {}
         if computer and sys.platform in {"win32", "darwin"}:
-            if self.driver is None:
-                self.driver = DesktopRuntimeInstaller(
-                    runtimes_dir() / "cua", platform=sys.platform, application_root=self.root,
-                )
             try:
+                if self.driver is None:
+                    self.driver = DesktopRuntimeInstaller(
+                        runtimes_dir() / "cua", platform=sys.platform, application_root=self.root,
+                    )
                 path = await self.driver.ensure(local=self.driver.current_path() is not None)
-            except AppError as exc:
-                raise RuntimeError("Unable to install the desktop component") from exc
-            if not path.is_absolute():
-                raise ValueError("Expected absolute Sky driver path")
-            env = {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(path)}
-            self.desktop_ready = True
+                if not path.is_absolute():
+                    raise ValueError("Expected absolute Sky driver path")
+            except (AppError, OSError, ValueError):
+                if on_warning:
+                    on_warning("桌面驱动安装或校验失败，本轮仅启用 Sky 脚本。")
+            else:
+                env = {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(path)}
+                self.desktop_ready = True
         return {
             "command": str(self.bundle.node), "args": [str(self.bundle.entry), "--stdio"],
             "env": env, "enabled_tools": ["js", "js_reset"], "tool_timeout_sec": 600,

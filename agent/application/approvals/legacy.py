@@ -17,10 +17,7 @@ from agent.application.approvals.models import (
     ApprovalResolutionReason as LegacyResolutionReason,
 )
 from agent.application.approvals.factory import build_approval_request
-from agent.application.approvals.core import (
-    ApprovalCore,
-    PresentationArbiter,
-)
+from agent.application.approvals.core import ApprovalCore
 from agent.domain.approvals import (
     ActionFingerprint,
     AmendmentOperation,
@@ -116,7 +113,8 @@ class DomainApprovalCoordinator:
         self._core = ApprovalCore(
             fact_store,
             grant_store,
-            presentation=PresentationArbiter(self._presentation),
+            # 现有协调器负责串行展示，外层互斥锁会让并发审批在入队前阻塞。
+            presentation=self._presentation,
         )
 
     @property

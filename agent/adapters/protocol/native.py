@@ -31,6 +31,7 @@ from agent.adapters.protocol.native_extensions import (
 )
 from agent.adapters.protocol.native_history import recorded_turn
 from agent.adapters.protocol.native_sessions import (
+    NativeConnection,
     NativeSessions,
     connect_thread,
 )
@@ -40,6 +41,7 @@ from agent.adapters.protocol.native_tasks import (
 )
 from agent.adapters.protocol.native_tools import (
     CommandPreview,
+    project_review,
     project_tool,
 )
 from agent.adapters.protocol.turn_setup import (
@@ -53,9 +55,7 @@ from agent.application.config.settings import (
     FeatureSettings,
 )
 from agent.application.tools.execution import ToolExecutionAdapter
-from agent.application.turns.execution import (
-    TurnExecution,
-)
+from agent.application.turns.execution import TurnExecution
 from agent.application.turns.lifecycle import handle_lifecycle_event
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.transcript import (
@@ -138,9 +138,10 @@ class NativeOutput:
     last_plan: PlanUpdateView | None = None
     proposed_plans: set[str] = field(default_factory=set)
     review_summary: tuple[str, str] | None = None
+    connection: NativeConnection | None = None
+    reviews: dict[str, bool] = field(default_factory=dict)
     source_thread: tuple[str, AsyncAgentRuntimeClient] | None = None
     hook_runs: dict[str, bool] = field(default_factory=dict)
-
     phases: dict[str, AssistantTextPhase] = field(default_factory=dict)
     progress: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict)
     retry_pending: bool = False
@@ -323,6 +324,8 @@ class NativeOutput:
             DynamicToolCallThreadItem,
             ExitedReviewModeThreadItem,
             FileChangeThreadItem,
+            FileIdThreadItem,
+            ResultThreadItem,
             ImageViewThreadItem,
             McpToolCallThreadItem,
             PlanThreadItem,
@@ -344,7 +347,7 @@ class NativeOutput:
                 await self.finish_item(item.root.id, item.root.text)
             elif isinstance(item.root, (
                 PlanThreadItem, SubAgentActivityThreadItem, ExitedReviewModeThreadItem,
-                WebSearchThreadItem, ImageViewThreadItem,
+                WebSearchThreadItem, ImageViewThreadItem, FileIdThreadItem, ResultThreadItem,
             )):
                 await self.project_item(item, completed=True)
             elif isinstance(item.root, (
@@ -400,6 +403,9 @@ class NativeOutput:
             HookStartedNotification,
             ItemCompletedNotification,
             ItemStartedNotification,
+            ItemGuardianApprovalReviewStartedNotification,
+            ItemGuardianApprovalReviewCompletedNotification,
+            StrictReviewRequiredNotification,
             McpToolCallProgressNotification,
             PlanDeltaNotification,
             ReasoningSummaryPartAddedNotification,
@@ -415,6 +421,8 @@ class NativeOutput:
         if isinstance(event, (
             AgentMessageDeltaNotification, CommandExecutionOutputDeltaNotification, ErrorNotification,
             FileChangeOutputDeltaNotification, ItemCompletedNotification, ItemStartedNotification,
+            ItemGuardianApprovalReviewStartedNotification, ItemGuardianApprovalReviewCompletedNotification,
+            StrictReviewRequiredNotification,
             McpToolCallProgressNotification, PlanDeltaNotification, TerminalInteractionNotification,
             ReasoningSummaryPartAddedNotification, ReasoningSummaryTextDeltaNotification,
             ThreadTokenUsageUpdatedNotification, TurnDiffUpdatedNotification, TurnPlanUpdatedNotification,
@@ -424,6 +432,12 @@ class NativeOutput:
         elif isinstance(event, TurnCompletedNotification):
             if event.turn.id != turn_id or (self.source_thread and event.thread_id != self.source_thread[0]):
                 return None
+        if isinstance(event, (ItemGuardianApprovalReviewStartedNotification, ItemGuardianApprovalReviewCompletedNotification)):
+            await project_review(self, event)
+            return None
+        if isinstance(event, StrictReviewRequiredNotification):
+            await self.project_progress(turn_id, "Guardian", "内核已启用严格自动审查")
+            return None
         if isinstance(event, TerminalInteractionNotification):
             await self.terminal_interaction(event.item_id, event.process_id, has_input=bool(event.stdin))
             return None
@@ -654,6 +668,8 @@ class NativeKernel:
             user_input=not self.review and not self.user_shell and host.elicitation is not None,
             features=FeatureSettings() if self.review else self.features, agents=self.agents,
         )
+        if not self.review and not self.user_shell:
+            extensions.update(self.runtime.service_config(config))
         config = with_mcp_environment(config, extensions)
         params: Payload = {
             "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
@@ -671,6 +687,7 @@ class NativeKernel:
                 if not tid:
                     raise RuntimeError("内核未确认线程")
                 await verify_hooks(client, tid, extensions)
+                sink.connection = connection
                 result = await self._submit(client, tid, execution, sink)
                 if result.reason == "input_rejected" and connection.initial_binding is not None:
                     connection.initial_binding.discard(tid)
@@ -730,16 +747,38 @@ class NativeKernel:
     ) -> RunResult:
         """绑定活动轮次控制并在取消时核验内核结果。"""
         from agent_runtime import AgentRuntimeError
-        from agent_runtime.errors import InvalidRequestError
+        from agent_runtime.errors import (
+            InvalidRequestError,
+            TransportClosedError,
+        )
 
-        key = execution.context.turn_id
         if sink.host is not None and not self.review:
             sink.host.active_turn = (tid, turn_id)
         try:
-            with bind_turn_input(
-                None if self.review else self.sessions, client, tid, turn_id, execution, sink.transcript, sink.input_event,
-            ) as sink.active_input:
-                return await sink.stream(client, turn_id)
+            previous: TurnInputReceipts | None = None
+            while True:
+                try:
+                    with bind_turn_input(
+                        None if self.review else self.sessions, client, tid, turn_id, execution, sink.transcript, sink.input_event,
+                        previous=previous,
+                    ) as sink.active_input:
+                        if previous is not None:
+                            current = await recorded_turn(client, client.receipts, tid, previous.key, include_active=True)
+                            if current is None or current.id != turn_id:
+                                return await sink.finish(None)
+                            if current.status.value != "inProgress":
+                                return await sink.finish(current)
+                        return await sink.stream(client, turn_id)
+                except TransportClosedError:
+                    connection = sink.connection
+                    if previous or self.review or not connection or not connection.config.server_url or not sink.active_input:
+                        raise
+                    previous = sink.active_input
+                    client.unregister_turn_notifications(turn_id)
+                    await sink.project_progress(turn_id, "Eidos", "连接中断，正在恢复原轮次")
+                    await connection.reconnect(self.runtime, tid, turn_id)
+                    client = connection.client
+                    sink.source_thread = (tid, client)
         except asyncio.CancelledError:
             if sink.host is not None:
                 sink.host.active_turn = None
@@ -748,7 +787,7 @@ class NativeKernel:
                     # Esc 与终态可能交错，内核已无活动轮次时仍核验本次消息的实际归属。
                     with contextlib.suppress(InvalidRequestError):
                         await client.turn_interrupt(tid, turn_id)
-                    sink.submission_result = await sink.finish(await recorded_turn(client, client.receipts, tid, key))
+                    sink.submission_result = await sink.finish(await recorded_turn(client, client.receipts, tid, execution.context.turn_id))
             raise
         finally:
             if sink.host is not None:

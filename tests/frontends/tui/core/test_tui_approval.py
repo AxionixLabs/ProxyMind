@@ -169,6 +169,33 @@ def test_network_approval_card_uses_target_row_and_network_colors() -> None:
     ).color == ""
 
 
+@pytest.mark.parametrize("width,height", [(16, 6), (28, 9), (48, 12)])
+def test_long_permission_path_keeps_access_filename_and_details(width, height):
+    path = "/private/" + "workspace/" * 12 + "验收.txt"
+    approval = {"kind": "request_permissions", "permissions": {
+        "file_system": {"entries": [{"access": "read", "path": path}]},
+    }}
+    assert approval_pager_title(approval) == "A C C E S S"
+    assert path in "".join(_line_texts(approval_command_pager_lines(approval)))
+    decisions = ["grantForTurn", "grantForTurnWithStrictAutoReview", "grantForSession", "decline"]
+    for selected in range(len(decisions)):
+        rows = _line_texts(tui_approval_content_lines(
+            decisions, approval=approval, width=width, max_height=height, selected_index=selected,
+        ))
+        assert len(rows) <= height and all(get_cwidth(row) <= width for row in rows)
+        assert all(part in "".join(rows) for part in ("read", "验收.txt", "ctrl+a", f"› {selected + 1}."))
+
+
+def test_permission_target_precedes_long_reason_when_height_is_limited():
+    approval = {
+        "kind": "request_permissions", "permissions": {"network": {"enabled": True}},
+        "environment_id": "local", "reason": "本次请求仅用于审批卡展示检查。" * 10,
+    }
+    decisions = ["grantForTurn", "grantForTurnWithStrictAutoReview", "grantForSession", "decline"]
+    rows = _line_texts(tui_approval_content_lines(decisions, approval=approval, width=48, max_height=15))
+    assert len(rows) <= 15 and any("network" in row for row in rows)
+
+
 @pytest.mark.parametrize("width,height", [(16, 6), (28, 9), (36, 11)])
 def test_compact_permissions_distinguish_turn_review_and_session(width, height):
     decisions = ["grantForTurn", "grantForTurnWithStrictAutoReview", "grantForSession", "decline", "cancel"]
@@ -360,7 +387,7 @@ def test_mcp_approval_codex_layout_and_three_parameter_limit() -> None:
         "  2. Allow for this session  Run the tool and remember this choice for this session.",
         "  3. Always allow            Run the tool and remember this choice for future tool calls.",
         "  4. Cancel                  Cancel this tool call",
-        "", "enter to submit | esc to cancel", "",
+        "", "ctrl+a details | enter to submit | esc to cancel", "",
     ]
     assert "hidden" in "\n".join(_line_texts(approval_command_pager_lines(approval)))
 
@@ -434,6 +461,10 @@ def test_patch_approval_uses_dedicated_fullscreen_title_and_preview() -> None:
     summary = next(line for line in card_lines if "Edited" in _line_texts([line])[0])
     assert summary[0] == ("class:approval-patch-action", "Edited")
     assert summary[2] == ("class:approval-patch-path", "src/app.py")
+    compact = _line_texts(tui_approval_content_lines(
+        ["accept", "decline"], approval=approval, width=28, max_height=6,
+    ))
+    assert compact[1:4] == ["Edit src/app.py", "-old", "+new"]
     assert not TUI_APPROVAL_STYLE.get_attrs_for_style_str(
         "class:approval-patch-path"
     ).bold
@@ -517,9 +548,10 @@ def test_subagent_approval_displays_trusted_source_before_question() -> None:
         width=32,
         max_height=5,
     )
-    assert _line_texts(constrained)[0].startswith(
-        "Would you like to run"
-    )
+    compact = _line_texts(constrained)
+    assert "Agent review · agent_review" in compact
+    assert "$ pytest -q" in compact
+    assert "1/3" in compact[0] and "ctrl+a" in compact[0]
 
 
 def test_multiline_command_preserves_lines_and_prefix_alignment() -> None:
@@ -660,7 +692,8 @@ def test_command_truncation_keeps_head_tail_and_all_options() -> None:
     assert text_lines[option_index + 2].startswith("  3. ")
 
 
-def test_single_command_row_budget_marks_truncation() -> None:
+@pytest.mark.parametrize("height", [5, 7])
+def test_command_preview_uses_available_rows_and_marks_truncation(height) -> None:
     lines = tui_approval_content_lines(
         ["accept", "acceptForSession", "decline"],
         approval={
@@ -670,14 +703,49 @@ def test_single_command_row_budget_marks_truncation() -> None:
             "show_timer": False,
         },
         width=40,
-        max_height=7,
+        max_height=height,
     )
     text_lines = _line_texts(lines)
 
-    assert len(lines) == 7
-    assert text_lines[2].startswith("$ echo line-0")
-    assert text_lines[2].endswith(" …")
+    assert len(lines) == height
+    assert text_lines[1].startswith("$ echo line-0")
+    assert text_lines[-4].endswith(" …")
+    assert "ctrl+a" in text_lines[0]
     assert any(line.startswith("› 1. ") for line in text_lines)
+
+
+@pytest.mark.parametrize("width,height", [(48, 11), (28, 9), (16, 6)])
+def test_short_patch_keeps_filename_diff_and_decision_during_navigation(width, height):
+    path = "/项目/" + "路径/" * 30 + "delta.txt"
+    patch = f"*** Update File: {path}\n@@ -1 +1 @@\n-old\n+new"
+    approval = {"tool": "apply_patch", "patch": patch, "environment_id": "host", "reason": "审批测试"}
+    decisions = ["accept", "acceptForSession", "decline", "cancel"]
+    positions = set()
+    for selected in range(len(decisions)):
+        lines = _line_texts(tui_approval_content_lines(
+            decisions, approval=approval, width=width, max_height=height, selected_index=selected,
+        ))
+        assert len(lines) <= height and all(get_cwidth(row) <= width for row in lines)
+        assert "ctrl+a" in lines[0] and any(row.endswith("delta.txt") for row in lines)
+        assert "-old" in lines and "+new" in lines
+        assert sum(row.startswith(f"› {selected + 1}.") for row in lines) == 1
+        positions.add((len(lines), lines.index("-old"), lines.index("+new")))
+    assert len(positions) == 1
+    assert path in "\n".join(_line_texts(approval_command_pager_lines(approval)))
+
+
+def test_tiny_command_keeps_payload_after_shell_wrapper_and_respects_details_key():
+    keymap = TuiRuntimeKeymap.from_config({"tui": {"keymap": {"approval": {"expand_details": "f18"}}}})
+    command = '''/bin/zsh -lc "python3 -c 'print(372314+7)'"'''
+    lines = _line_texts(tui_approval_content_lines(
+        ["accept", "acceptWithExecpolicyAmendment", "cancel"],
+        approval={"tool": "exec_command", "command": command, "reason": "申请命令执行权限"},
+        width=16, max_height=6, selected_index=2, keymap=keymap.approval,
+    ))
+    assert command in "".join(lines)
+    assert "f18" in lines[0] and "ctrl+a" not in lines[0]
+    assert lines[-1].startswith("› 3. Cancel")
+    assert all(get_cwidth(row) <= 16 for row in lines)
 
 
 def test_approval_layout_respects_width_and_height_budgets() -> None:
@@ -1503,10 +1571,16 @@ async def test_approval_queue_advances_fifo_without_restoring_input() -> None:
     assert approval.state.presentation.context.approval_id == "first"
     assert approval.pending_count == 1
     assert runtime.screen.bottom_pane.active_surface == "approval"
-    assert "1 approval waiting" in "".join(
-        text for _style, text in approval.footer_fragments()
+    assert "1 approval waiting · tab next" in "".join(
+        text for _style, text in approval.fragments()
     )
 
+    _invoke_approval_binding(approval, (Keys.ControlI,))
+    await _wait_for_presented_approval(approval, "second")
+    assert not first.done() and not second.done()
+    _invoke_approval_binding(approval, (Keys.ControlI,))
+    await _wait_for_presented_approval(approval, "first")
+    assert not first.done() and not second.done()
     approval.finish("accept")
 
     assert await first == "accept"

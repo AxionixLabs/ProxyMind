@@ -19,6 +19,7 @@ PROPERTY_GROUPS = {
     "provider-model": "inference", "provider-route": "inference", "provider-effort": "inference",
     "provider-base-url": "connection", "provider-api-key": "connection",
     "provider-context-window": "capacity", "provider-compact-limit": "capacity",
+    "provider-image-input": "capacity", "provider-apply-patch": "capacity",
 }
 
 
@@ -138,6 +139,8 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             capacity.click()
             fill_property(page, "provider-context-window", "128000")
             fill_property(page, "provider-compact-limit", "90000")
+            choose_option(page, "provider-image-input", "true")
+            choose_option(page, "provider-apply-patch", "false")
             playwright.expect(page.locator("#capacity-summary")).to_contain_text("128")
             capacity.click()
             playwright.expect(page.locator("#provider-compact-limit")).to_be_hidden()
@@ -160,6 +163,8 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             open_group(page, "capacity")
             playwright.expect(page.locator("#provider-context-window")).to_have_value("128000")
             playwright.expect(page.locator("#provider-compact-limit")).to_have_value("90000")
+            playwright.expect(page.locator("#provider-image-input")).to_have_value("true")
+            playwright.expect(page.locator("#provider-apply-patch")).to_have_value("false")
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#provider-editor")).to_be_hidden()
             playwright.expect(page.locator("#models")).to_be_visible()
@@ -177,6 +182,8 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             assert "api_key" not in result["providers"][0]
             assert result["providers"][0]["model_context_window"] == 128000
             assert result["providers"][0]["model_auto_compact_token_limit"] == 90000
+            assert result["providers"][0]["image_input"] is True
+            assert result["providers"][0]["apply_patch"] is False
             page.keyboard.press("Escape")
             page.locator("#save-pref").click()
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-dirty", "false")

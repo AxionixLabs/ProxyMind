@@ -19,6 +19,7 @@ from agent.application.approvals.models import (
     ApprovalRequest,
     ApprovalRequestKey,
     ApprovalResolutionReason,
+    DeferApproval,
     ElicitationQueueRequest,
     ResolvedApproval,
 )
@@ -333,6 +334,14 @@ class ApprovalCoordinator:
 
                 try:
                     decision = await presentation
+                except DeferApproval:
+                    async with self._lock:
+                        if current is self._current and not current.future.done():
+                            current.presentation_task = None
+                            self._pending.append(current)
+                            self._current = self._take_pending()
+                            self._changed()
+                    continue
                 except asyncio.CancelledError:
                     async with self._lock:
                         if not current.future.done():

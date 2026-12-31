@@ -68,6 +68,10 @@ def normalize_approval_decision(value: object) -> ApprovalDecisionValue:
     raise ValueError(f"unsupported approval decision: {normalized}")
 
 
+class DeferApproval(Exception):
+    """展示端请求暂缓当前审批，不产生授权或拒绝决定。"""
+
+
 @dataclass(frozen=True, slots=True)
 class ApprovalRequestKey(object):
     """稳定标识一个审批请求，供去重和外部解决使用。"""

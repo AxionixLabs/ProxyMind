@@ -42,6 +42,15 @@ async def test_sky_connection_requires_verified_runtime_and_explicit_surfaces(tm
             desktop = await runtime.server(enabled=True, computer=True)
         assert desktop["env"] == {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(driver)}
         assert runtime.desktop_ready
+        warning = Mock()
+        with patch.object(sky, "sys", SimpleNamespace(platform="darwin")):
+            installer.return_value.ensure.side_effect = [ValueError("private details"), driver]
+            assert await runtime.server(enabled=True, computer=True, on_warning=warning) == plain
+            assert not runtime.desktop_ready
+            assert await runtime.server(enabled=True, computer=True, on_warning=warning) == desktop
+            assert runtime.desktop_ready
+        warning.assert_called_once()
+        assert "private" not in warning.call_args.args[0]
         assert await runtime.server(enabled=True, computer=False) == plain
         assert not runtime.desktop_ready
         resolve.assert_awaited_once()

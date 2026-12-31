@@ -452,6 +452,8 @@ function openProviderEditor(providerId = "") {
   fieldValue("provider-api-key", providerEditor.apiKeyMaskActive ? "********" : "");
   fieldValue("provider-base-url", provider?.base_url || "");
   fieldValue("provider-context-window", provider?.model_context_window ?? "");
+  fieldValue("provider-image-input", String(provider?.image_input ?? "auto"));
+  fieldValue("provider-apply-patch", String(provider?.apply_patch ?? "auto"));
   fieldValue("provider-compact-limit", provider?.model_auto_compact_token_limit ?? "");
   syncCapacitySummary();
   ui.deleteProviderButton.hidden = !provider;
@@ -524,6 +526,11 @@ function syncCapacitySummary() {
   properties.sync();
 }
 
+function optionalCapability(id) {
+  const value = fieldSelectValue(id, "auto");
+  return value === "auto" ? null : value === "true";
+}
+
 function collectProvider() {
   return {
     id: fieldInputValue("provider-id"),
@@ -532,6 +539,8 @@ function collectProvider() {
     model: fieldInputValue("provider-model"),
     route: fieldSelectValue("provider-route", "responses"),
     reasoning_effort: fieldSelectValue("provider-effort", "medium"),
+    image_input: optionalCapability("provider-image-input"),
+    apply_patch: optionalCapability("provider-apply-patch"),
     api_key: providerEditor.apiKeyMaskActive ? "" : fieldInputValue("provider-api-key"),
     clear_api_key: providerEditor.clearApiKey,
     base_url: fieldInputValue("provider-base-url"),

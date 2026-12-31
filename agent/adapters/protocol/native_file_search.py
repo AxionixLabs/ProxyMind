@@ -30,6 +30,7 @@ if typing.TYPE_CHECKING:
 
 _SEARCH_PAGE_SIZE = 50
 _SEARCH_TIMEOUT = 5.0
+_EMPTY_RESULT_GRACE_SEC = 0.05
 
 
 def _literal_query(text: str) -> str:
@@ -112,9 +113,13 @@ class _SearchSession:
         """首批可见结果立即发布，遍历结束后再补查被 Git 元数据挤出首页的文件。"""
         if self.snapshot is None:
             return
-        if self.snapshot or (self.indexed and not self.overflow):
+        if self.snapshot:
             self.stop_waiting()
             self.publish(self.text, self.snapshot)
+        elif self.indexed and not self.overflow:
+            # 完成通知与最后的结果可交错，仅合并空快照。换词、关闭或非空结果都撤销本次发布。
+            self.stop_waiting()
+            self.waiting = asyncio.get_running_loop().call_later(_EMPTY_RESULT_GRACE_SEC, self.publish, self.text, ())
         if self.indexed and self.overflow:
             # Windows 的反斜杠会转义其后的空格，目录排除词须放末尾。
             exclude = "!^.git$ !/.git$ !/.git/ !^.git/" if os.sep == "/" else "!^.git$ !\\.git$ !.git\\"
@@ -140,6 +145,8 @@ class _SearchSession:
                                 await self._flush()
                     elif isinstance(event, FuzzyFileSearchSessionUpdatedNotification):
                         if not self.text or event.session_id != self.session_id or event.query != self.query:
+                            continue
+                        if not event.files and self.snapshot:
                             continue
                         supplement = self.query != _literal_query(self.text)
                         matches = {item.relative: item for item in self.snapshot or ()} if supplement else {}

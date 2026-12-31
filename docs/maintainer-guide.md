@@ -184,6 +184,11 @@ Server contract + protocol/schema + protocol/client
 该用例使用模拟内核元数据。正式交付必须由 Zyra 验签，确认 `zyra verify sky --client pika`
 通过且清单含 `standalone_mcp`，并在交互终端验证授权与拒绝。
 
+若旧清单缺少 `standalone_mcp`，先运行 `zyra check sky --client pika`，比较当前和最新的
+`manifestSha256`。同一版本号可对应不同构建。固定清单的安装器若只授权旧构建，需要用配套的
+Sky 归档和新版清单重新构建 Zyra。只更新 Sky 源码不会切换已安装的运行库。
+从源码制包会同时运行工作进程和独立 MCP 测试。切换前客户端会核验候选版本的入口、工作进程和协议。
+
 先完成上面的内核安装，再运行 `python -m pytest tests/integration/test_native_kernel.py -q -rs`。
 验收采用本机回环模型服务、隔离状态目录与实际 Eidos 进程。缺失 SDK 或原生程序造成的跳过不能视为实机通过。
 不需要配置远端执行服务。

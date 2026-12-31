@@ -12,6 +12,7 @@ from prompt_toolkit.keys import Keys
 from agent.application.approvals.models import (
     ApprovalDecisionValue,
     ApprovalQueueSnapshot,
+    DeferApproval,
 )
 from agent.application.approvals.presentation import (
     ApprovalPresentation,
@@ -295,6 +296,11 @@ class TuiApproval(object):
     def _build_key_bindings(self) -> KeyBindings:
         """创建审批卡局部按键绑定。"""
         bindings = KeyBindings()
+
+        @bind_key_action(bindings, self.keymap.next_request)
+        def _(event) -> None:
+            if self.pending_count and self.state is not None and not self.state.future.done():
+                self.state.future.set_exception(DeferApproval())
 
         @bind_key_action(bindings, self.keymap.expand_details)
         def _(event) -> None:

@@ -17,8 +17,8 @@ from infrastructure.config.schema import provider_profile_values
 from infrastructure.config.session import ConfigSession
 from infrastructure.services.service_config import normalize_domain
 from protocol.schema.model_config import (
-    MODEL_CONTEXT_FIELDS,
-    parse_model_context_config,
+    MODEL_OPTION_FIELDS,
+    parse_model_options,
 )
 
 HOSTED_TOOL_GROUPS = ("perf_engine", "sandbox_cloud")
@@ -99,7 +99,7 @@ def update_provider(
     for field in ("name", "kind", "model", "route", "reasoning_effort", "base_url"):
         if field in payload:
             merged[field] = payload[field]
-    for field in MODEL_CONTEXT_FIELDS:
+    for field in MODEL_OPTION_FIELDS:
         if field in payload:
             merged[field] = payload[field]
     if payload.get("clear_api_key"):
@@ -115,7 +115,7 @@ def update_provider(
     )
     cleared_paths = [
         ("model_providers", normalized_id, field)
-        for field in MODEL_CONTEXT_FIELDS
+        for field in MODEL_OPTION_FIELDS
         if field in current and field in payload and payload[field] is None
     ]
     config_session.update_user(
@@ -233,7 +233,7 @@ def provider_profile_to_pref(
         "api_key_configured": bool(profile["api_key"]),
         "active": provider_id == active_id,
         "ready": bool(profile["model"]),
-        **parse_model_context_config(profile),
+        **parse_model_options(profile),
     }
 
 
@@ -269,7 +269,7 @@ def normalize_provider_profile(provider_id: str, raw: typing.Any) -> dict[str, s
         "reasoning_effort": raw_effort,
         "api_key": clean_text(data.get("api_key", data.get("apikey"))),
         "base_url": clean_text(data.get("base_url")),
-        **parse_model_context_config(data),
+        **parse_model_options(data),
     }
 
 

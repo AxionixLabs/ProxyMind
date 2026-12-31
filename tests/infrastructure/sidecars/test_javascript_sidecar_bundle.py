@@ -52,6 +52,32 @@ async def test_only_first_use_can_install_and_bad_receipts_do_not_trigger_instal
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("installed", [True, False])
+@pytest.mark.parametrize("compatible", [True, False])
+async def test_legacy_sky_requires_verified_standalone_candidate(tmp_path, installed, compatible):
+    installer = tmp_path / zyra.INSTALLER
+    installer.touch(mode=0o700)
+    installer.write_bytes(b"test installer")
+    previous = json.dumps(sky_receipt(tmp_path, standalone=False)).encode()
+    candidate = sky_receipt(tmp_path, standalone=compatible)
+    payload = json.dumps(candidate).encode()
+    replies = [previous] if installed else [None, previous]
+    replies.append(payload)
+    if compatible:
+        replies.append(payload)
+    with patch.object(zyra.RuntimeSource, "invoke", side_effect=replies) as invoke:
+        if compatible:
+            result = await bundle.resolve_bundle(installer, install=True)
+            assert result.entry == Path(candidate["entry"])
+            assert invoke.await_args == call("activate", candidate=candidate["manifestSha256"], progress=None)
+        else:
+            with pytest.raises(RuntimeError) as failure:
+                await bundle.resolve_bundle(installer, install=True)
+            assert isinstance(failure.value.__cause__, sky_manifest.MissingStandaloneMcp)
+            assert invoke.await_args == call("prepare", candidate=None, progress=None)
+
+
+@pytest.mark.anyio
 async def test_never_execute_from_path_or_current_directory(tmp_path: Path) -> None:
     installer = tmp_path / zyra.INSTALLER
     installer.touch(mode=0o700)

@@ -212,6 +212,33 @@ def test_native_questions_keep_selection_and_full_note_across_resizes(tmp_path, 
     }}]
 
 
+def test_native_patch_keeps_diff_and_denial_across_resize_and_pager(tmp_path, repository_root):
+    ready, release, replies = threading.Event(), threading.Event(), []
+    patch = "*** Begin Patch\n*** Update File: delta.txt\n@@\n-old\n+new\n*** End Patch"
+    handler = _model("apply_patch", {"patch": patch}, ready, release, replies)
+    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
+        target = tmp_path / "workspace" / "delta.txt"
+        target.write_text("old\n", encoding="utf-8")
+        _start(term, ready, release)
+        _visible(term, "Yes, proceed", "-old", "+new")
+        term.write_user(b"\x1b[B" * 2)
+        for width, height in [(52, 16), (32, 10), (20, 7)]:
+            term.resize(TerminalSize(columns=width, rows=height))
+            screen = _visible(term, "ctrl+a", "delta.txt", "-old", "+new", "› 3.")
+            assert screen.count("› 3.") == 1
+        term.write_user(b"\x01")
+        _visible(term, "P A T C H")
+        term.resize(TerminalSize(columns=52, rows=16))
+        _visible(term, "-old", "+new")
+        term.write_user(b"q")
+        _visible(term, "› 3.", "delta.txt")
+        term.send_key(PtyKey.ENTER)
+        term.resize(TerminalSize(columns=100, rows=26))
+        _finish(term)
+        assert target.read_text(encoding="utf-8") == "old\n"
+    assert len(replies) == 1 and "rejected" in replies[0]
+
+
 @pytest.mark.parametrize(("width", "height", "decision"), [(100, 26, "rejected"), (50, 14, "cancelled")])
 def test_native_mcp_approval_keys_preserve_draft(tmp_path, repository_root, width, height, decision):
     ready, release, replies = threading.Event(), threading.Event(), []
@@ -237,6 +264,35 @@ def test_native_mcp_approval_keys_preserve_draft(tmp_path, repository_root, widt
         _finish(term)
     assert len(replies) == 1 and f"user {decision} MCP tool call" in replies[0]
     assert not any(fact.event == "tool.started" for fact in read_facts(fixture.facts_path))
+
+
+@pytest.mark.parametrize("index", [2, 3])
+def test_native_mcp_remember_scope_and_details_on_small_screen(tmp_path, repository_root, index):
+    ready, release, replies = threading.Event(), threading.Event(), []
+    fixture = FixtureSpec(tmp_path, "sample", "stdio", repository=repository_root)
+    servers = {"sample": {
+        "command": sys.executable, "args": list(fixture.arguments()), "cwd": str(repository_root),
+        "required": True, "enabled_tools": ["ping"], "default_tools_approval_mode": "auto",
+    }}
+    handler = _model("mcp__sample__ping", {"value": "preview-123"}, ready, release, replies)
+    with _native_terminal(
+        tmp_path, repository_root, handler, model="tty-check", route="chat_completions", mcp_servers=servers,
+    ) as term:
+        _start(term, ready, release)
+        _visible(term, "Allow for this session", "Always allow", "ctrl+a details")
+        term.resize(TerminalSize(columns=20, rows=7))
+        _visible(term, "sample · ping", "preview-123", "ctrl+a")
+        term.write_user(b"\x1b[B" * (index - 1))
+        _visible(term, f"› {index}.", f"{index}/5")
+        term.write_user(b"\x01")
+        _visible(term, "Server: sample")
+        term.write_user(b"q")
+        _visible(term, f"› {index}.", "ctrl+a")
+        term.resize(TerminalSize(columns=100, rows=26))
+        _visible(term, f"› {index}.")
+        term.send_key(PtyKey.ENTER)
+        _finish(term)
+    assert sum(fact.event == "tool.started" for fact in read_facts(fixture.facts_path)) == 1
 
 
 def test_native_mcp_form_keeps_selection_and_error_visible_after_resize(tmp_path, repository_root):

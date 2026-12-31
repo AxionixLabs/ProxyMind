@@ -151,6 +151,46 @@ async def test_child_control_requires_current_parent_and_live_turn(tmp_path, nam
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("state", ["inProgress", "completed", "missing"])
+async def test_server_stream_restores_only_original_turn_without_replaying(tmp_path, state):
+    sdk = pytest.importorskip("agent_runtime")
+    from agent_runtime.errors import TransportClosedError
+    from agent_runtime.generated.v2_all import Turn
+
+    runtime = NativeRuntime(None, tmp_path, server_url="wss://example.invalid")
+    sessions = NativeSessions(runtime, Mock(), lambda: str(tmp_path), Mock(), Mock())
+    kernel = NativeKernel(runtime, Mock(), sessions=sessions)
+    ctx = SimpleNamespace(cid="c", sid="s", turn_id="t", session_state=Mock())
+    execution = SimpleNamespace(context=ctx, message="start", input_payload={}, goal=None)
+    client, fresh = AsyncMock(), AsyncMock()
+    client.unregister_turn_notifications = Mock()
+    fresh.unregister_turn_notifications = Mock()
+    client.receipts = fresh.receipts = Mock()
+    client.submit_once.return_value = sdk.TurnSubmission("original", True)
+    events = []
+    sink = Mock(input_event=events.append, project_progress=AsyncMock())
+    sink.connection = SimpleNamespace(
+        client=fresh, config=sdk.AgentRuntimeConfig(server_url=runtime.server_url), reconnect=AsyncMock(),
+    )
+    sink.stream = AsyncMock(side_effect=[TransportClosedError("test"), RunResult(status="completed")])
+    sink.finish = AsyncMock(return_value=RunResult(status="reconciliation_required" if state == "missing" else "completed"))
+    turn = None if state == "missing" else Turn(id="original", status=state, items=[])
+    with patch("agent.adapters.protocol.native.recorded_turn", AsyncMock(return_value=turn)):
+        result = await kernel._submit(client, "thread", execution, sink)
+    client.submit_once.assert_awaited_once()
+    fresh.submit_once.assert_not_awaited()
+    sink.connection.reconnect.assert_awaited_once_with(runtime, "thread", "original")
+    assert [event.type for event in events] == ["turn.started"]
+    assert result.ok == (state != "missing")
+    if state == "inProgress":
+        assert sink.stream.await_args.args == (fresh, "original")
+    else:
+        sink.stream.assert_awaited_once()
+        sink.finish.assert_awaited_once_with(turn)
+    assert not sessions.active_threads
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(("cancel", "confirmed"), [(False, True), (True, True), (True, False)])
 async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_path, cancel, confirmed):
     sdk = pytest.importorskip("agent_runtime")
@@ -471,6 +511,19 @@ async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
         assert "AGENT_EXEC_SERVER_URL" not in config.env
         assert 'model_providers.host.wire_api="chat"' in config.config_overrides
         assert config.server_url is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route", ["responses", "chat_completions", "messages"])
+async def test_local_model_capabilities(tmp_path, route):
+    sdk = pytest.importorskip("agent_runtime")
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    primary = {"enabled": True, "route": route, "model": "test.v1", "base_url": "http://localhost/v1"}
+    with sdk.ReceiptStore() as store:
+        for options in ({}, {"apply_patch": False, "image_input": True}, {"image_input": False}):
+            config = await runtime.configure(str(tmp_path), {"primary": {**primary, **options}}, store)
+            settings = tomllib.loads("\n".join(config.config_overrides))
+            assert settings["model_providers"]["host"]["models"]["test.v1"] == {"apply_patch": True, **options}
 
 
 @pytest.mark.anyio
@@ -1865,14 +1918,19 @@ async def _verify_connection_lifecycle(runtime, sessions, history, preferences, 
     first = await execute("reuse-1", "never")
     second = await execute("reuse-2", "never")
     assert first is second
-    preferences["primary"].update(model="local-test-2", reasoning_effort="high")
-    updated = await execute("hot-settings", "never")
-    assert updated is second
+    preferences["primary"].update(reasoning_effort="high")
+    hot = await execute("hot-settings", "never")
+    assert hot is second
+    assert (await hot.client.thread_read(hot.tid)).thread.reasoning_effort.value == "high"
+    # Capabilities are keyed by model in the server's startup configuration.
+    preferences["primary"].update(model="local-test-2")
+    updated = await execute("changed-model", "never")
+    assert updated is not hot and updated.tid == hot.tid
     current = (await updated.client.thread_read(updated.tid)).thread
     assert current.model == "local-test-2" and current.reasoning_effort.value == "high"
     preferences["primary"] = {**preferences["primary"], "model": "local-test", "reasoning_effort": "low"}
     changed = await execute("changed", "on-request")
-    assert changed is not second and changed.tid == second.tid
+    assert changed is not updated and changed.tid == updated.tid
     current = (await changed.client.thread_read(changed.tid)).thread
     assert current.model == "local-test" and current.reasoning_effort.value == "low"
     preferences["primary"].update(model="local-test-3", model_context_window=500000, reasoning_effort="medium")

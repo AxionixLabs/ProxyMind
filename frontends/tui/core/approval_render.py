@@ -37,7 +37,14 @@ from frontends.terminal.styles import (
     COMMAND_STRING_STYLE,
 )
 from frontends.terminal.traces.command_parts import render_command_parts
-from frontends.tui.contracts.text import FormattedLine
+from frontends.tui.contracts.text import (
+    FormattedLine,
+    FormattedText,
+)
+from frontends.tui.rendering.fragments import (
+    iter_text_units,
+    wrap_formatted_lines,
+)
 from .keymap import (
     TuiApprovalKeymap,
     TuiRuntimeKeymap,
@@ -104,12 +111,25 @@ def tui_approval_content_lines(
     approval = ensure_approval_presentation(approval)
     resolved_keymap = keymap or TuiRuntimeKeymap.defaults().approval
     content_width = max(1, int(width or 80))
+    prefix: list[list[tuple[str, str]]] = []
+    if pending_count and (max_height is None or max_height >= 4):
+        key = primary_binding_label(resolved_keymap.next_request).casefold()
+        hint = f"{pending_count} approval{'s' if pending_count != 1 else ''} waiting"
+        if key:
+            hint = f"{hint} · {key} next" if get_cwidth(hint + key) + 8 <= content_width else f"+{pending_count} · {key} next"
+        prefix.append(_clip_plain_line(hint, style="class:approval-meta", max_width=content_width))
+        if max_height is not None:
+            max_height -= 1
     if isinstance(approval, McpApprovalPresentation):
-        return _mcp_approval_content_lines(
+        if source := _approval_agent_source_line(approval, max_width=content_width):
+            if max_height is None or max_height >= 4:
+                prefix.append(source)
+                if max_height is not None:
+                    max_height -= 1
+        return prefix + _mcp_approval_content_lines(
             approval,
             decisions=decisions,
             selected_index=selected_index,
-            pending_count=pending_count,
             max_width=content_width,
             max_height=max_height,
             keymap=resolved_keymap,
@@ -208,20 +228,16 @@ def tui_approval_content_lines(
     footer_lines = _wrap_fragment_line(
         [(
             "class:approval-footer",
-            (
-                f"{pending_count} approval"
-                f"{'s' if pending_count != 1 else ''} waiting · "
-                if pending_count > 0
-                else ""
-            ) + (f"Press {footer_actions}" if footer_actions else ""),
+            f"Press {footer_actions}" if footer_actions else "",
         )],
         max_width=content_width,
     )
-    if max_height is not None and len(footer_lines) > 1 and not pending_count:
+    if max_height is not None and len(footer_lines) > 1:
         footer_lines = _compact_footer(confirm_label, cancel_label, content_width)
 
-    return _fit_approval_sections(
+    return prefix + _fit_approval_sections(
         approval=approval,
+        details_key=primary_binding_label(resolved_keymap.expand_details).casefold(),
         decisions=decisions,
         selected_index=selected_index,
         question_lines=question_lines,
@@ -333,7 +349,7 @@ def _approval_agent_source_line(
     return _clip_fragment_line(
         sanitize_formatted_text([(
             "class:approval-meta",
-            f"Agent {agent_type} · {agent_id}",
+            f"Agent {agent_type} · {agent_id}" if agent_type != agent_id else f"Agent {agent_id}",
         )]),
         max_width=max_width,
     )
@@ -505,7 +521,6 @@ def _mcp_approval_content_lines(
     *,
     decisions: list[ApprovalDecisionValue],
     selected_index: int,
-    pending_count: int,
     max_width: int,
     max_height: int | None,
     keymap: TuiApprovalKeymap,
@@ -514,13 +529,6 @@ def _mcp_approval_content_lines(
     header = _wrap_fragment_line(
         [("class:approval-meta", "Field 1/1")], max_width=max_width,
     )
-    if source := _approval_agent_source_line(approval, max_width=max_width):
-        header.append(source)
-    if pending_count:
-        header.extend(_wrap_fragment_line(
-            [("class:approval-meta", f"{pending_count} approval{'s' if pending_count != 1 else ''} waiting")],
-            max_width=max_width,
-        ))
     prompt = _wrap_fragment_line(
         [("class:approval-mcp-prompt", approval.context.prompt)], max_width=max_width,
     )
@@ -535,9 +543,11 @@ def _mcp_approval_content_lines(
     ]
     confirm = primary_binding_label(keymap.accept_selected).casefold()
     cancel = next((binding.label.casefold() for binding in keymap.decline if binding.label == "Esc"), "")
+    details = primary_binding_label(keymap.expand_details).casefold()
     footer = _wrap_fragment_line(
         [("class:approval-footer", " | ".join(
             value for value in (
+                f"{details} details" if details and approval.arguments else "",
                 f"{confirm} to submit" if confirm else "",
                 f"{cancel} to cancel" if cancel else "",
             ) if value
@@ -556,21 +566,35 @@ def _mcp_approval_content_lines(
             decisions, selected_index=selected_index, max_width=max_width, descriptions=False,
         ), max_width=max_width,
     )
-    if height <= len(options):
+    show_details = bool(params and details and height >= 4)
+    if height <= len(options) and not show_details:
         return _visible_options(options, selected_index, height)
-    if len(footer) > 1:
+    if len(footer) > 1 and not (params and details):
         footer = _compact_footer(confirm, cancel, max_width)
-    if len(prompt) + len(options) + bool(params) > height:
+    if len(prompt) + len(options) + bool(params) + bool(params and details) > height:
         prompt = _wrap_fragment_line(
             [("class:approval-mcp-prompt", f"{approval.server} · {approval.tool_name}")], max_width=max_width,
         )
         header = []
-        if len(prompt) + len(options) > height:
+        if len(prompt) + len(options) > height and not show_details:
             target = _truncate_text_lines(prompt, budget=min(2, height - 1), max_width=max_width)
             return [*target, *_visible_options(options, selected_index, height - len(target))]
+    if show_details:
+        # 让参数和详情入口各占至少一行，决定列表按选中项滚动。
+        if len(prompt) + len(options) + 2 > height:
+            target = _truncate_text_lines(prompt, budget=min(2, height - 3), max_width=max_width)
+            count = max(1, height - len(target) - 1 - min(len(params), 2))
+            choices = _visible_options(options, selected_index, count)
+            preview = _truncate_text_lines(params, budget=height - len(target) - len(choices) - 1, max_width=max_width)
+            hint = f"↑↓ {selected_index + 1}/{len(options)} · {details}" if count < len(options) else f"{details} details"
+            if get_cwidth(hint) > max_width:
+                hint = details
+            return [*target, *preview, *choices, _clip_plain_line(hint, style="class:approval-footer", max_width=max_width)]
+        if len(footer) + len(options) + len(prompt) + len(params) > height or len(approval.arguments) > 3:
+            footer = [_clip_plain_line(f"{details} details", style="class:approval-footer", max_width=max_width)]
     footer = footer if len(footer) + len(options) + len(prompt) + 1 <= height else []
     budget = height - len(options) - len(footer)
-    header = header if len(header) + len(prompt) <= budget else []
+    header = header if len(header) + len(prompt) + bool(params) <= budget else []
     question = _truncate_text_lines(prompt, budget=budget - len(header), max_width=max_width)
     params = _truncate_text_lines(params, budget=budget - len(header) - len(question), max_width=max_width)
     return [*header, *question, *params, *options, *footer]
@@ -743,6 +767,8 @@ def approval_pager_title(
         return "P A T C H"
     if isinstance(approval, McpApprovalPresentation):
         return "M C P"
+    if isinstance(approval, RequestPermissionsApprovalPresentation):
+        return "A C C E S S"
     return "E X E C"
 
 
@@ -915,9 +941,136 @@ def _command_parts(command: str) -> list[tuple[str, str]]:
     ]
 
 
+def _compact_path(path: str, width: int) -> str:
+    """从文件名向前保留完整字符，明确标出省略的路径。"""
+    if get_cwidth(path) <= width:
+        return path
+    suffix: list[str] = []
+    room = width - 1
+    for unit in reversed(list(iter_text_units(path))):
+        room -= get_cwidth(unit)
+        if room < 0:
+            break
+        suffix.append(unit)
+    tail = "".join(reversed(suffix))
+    separator = re.search(r"[/\\]", tail)
+    return "…" + (tail[separator.start():] if separator else tail)
+
+
+def _patch_changes(approval: ApplyPatchApprovalPresentation) -> typing.Iterator[tuple[str, str]]:
+    """从结构化预览或内核补丁中按顺序读取文件动作和实际改动。"""
+    view = approval.patch_view
+    if view and view.files:
+        actions = {"update": "Edit", "add": "Add", "delete": "Delete", "rename": "Move"}
+        for file in view.files:
+            yield actions[file.action], file.new_path or file.old_path
+            for hunk in file.hunks:
+                for entry in hunk.lines:
+                    if entry.kind != "context":
+                        yield ("+" if entry.kind == "add" else "-"), entry.text
+        return
+
+    actions = {"Update File": "Edit", "Add File": "Add", "Delete File": "Delete", "Move to": "Move"}
+    for line in _command_raw_lines(approval.patch):
+        header = re.fullmatch(r"\*\*\* (Update File|Add File|Delete File|Move to): (.+)", line)
+        if header:
+            yield actions[header[1]], header[2]
+        elif line.startswith(("+", "-")):
+            yield line[0], line[1:]
+
+
+def _compact_patch(approval: ApplyPatchApprovalPresentation, width: int) -> list[FormattedText]:
+    """优先展示文件名和增删行，完整路径和上下文保留在详情页。"""
+    rows: list[FormattedText] = []
+    for action, text in _patch_changes(approval):
+        if action in {"+", "-"}:
+            style = "class:approval-patch-count-add" if action == "+" else "class:approval-patch-count-remove"
+            rows.extend(wrap_formatted_lines(sanitize_formatted_text([(style, action + text)]), width=width))
+        else:
+            prefix = action + " "
+            path = "".join(part for _, part in sanitize_formatted_text([("", text)]))
+            rows.extend(_wrap_fragment_line([
+                ("class:approval-patch-action", prefix),
+                ("class:approval-patch-path", _compact_path(path, width - len(prefix))),
+            ], max_width=width))
+    return rows or _single_patch_lines(approval.patch, max_width=width)
+
+
+def _compact_review(
+    approval: ApplyPatchApprovalPresentation | ExecApprovalPresentation | RequestPermissionsApprovalPresentation,
+    options: list[FormattedText],
+    details: list[list[FormattedText]],
+    footer: list[FormattedText],
+    *,
+    selected: int,
+    width: int,
+    height: int,
+    details_key: str,
+) -> list[FormattedText]:
+    """窄屏先分配操作预览，再填入说明与留白。选择变化只滚动选项。"""
+    if isinstance(approval, ApplyPatchApprovalPresentation):
+        title = "Apply edits?"
+        rows = _compact_patch(approval, width)
+    elif isinstance(approval, RequestPermissionsApprovalPresentation):
+        title = "Grant access?"
+        details = details[:-1]  # The rule itself is the preview.
+        rows = _wrap_fragment_line(
+            [("class:approval-permission-rule", approval.summary)], max_width=width,
+        )
+    else:
+        title = "Run command?"
+        rows = []
+        for command in approval.commands:
+            for index, raw in enumerate(_command_raw_lines(command)):
+                prefix = ("class:approval-context", "$ " if index == 0 else "  ")
+                rows.extend(wrap_formatted_lines(
+                    sanitize_formatted_text([prefix, *_command_parts(raw)]), width=width,
+                ))
+
+    # 至少保留一项可操作的决定。短窗口只滚动实际选项，编号及按键保持不变。
+    source = _approval_agent_source_line(approval, max_width=width)
+    available = height - 1 - int(bool(source))
+    reserved = min(len(options), 2) if width < 24 else len(options)
+    preview_height = min(len(rows), max(1, available - reserved))
+    choices = _visible_options(options, selected, min(len(options), available - preview_height))
+    if len(choices) < len(options):
+        title = f"↑↓ {selected + 1}/{len(options)}"
+    heading = title
+    if details_key:
+        for label in (f"{title}  ·  {details_key} details", f"{title} · {details_key}", f"{details_key} details"):
+            if get_cwidth(label) <= width:
+                heading = label
+                break
+    header = [_clip_plain_line(heading, style="class:approval-question", max_width=width)]
+    if source:
+        header.append(source)
+    spare = available - preview_height - len(choices)
+    for group in details:
+        if len(group) <= spare:
+            header.extend(group)
+            spare -= len(group)
+    if isinstance(approval, RequestPermissionsApprovalPresentation) and 1 < preview_height < len(rows):
+        safe_rule = "".join(text for _, text in sanitize_formatted_text([("", approval.summary)]))
+        rows = rows[:preview_height - 1] + [[("class:approval-permission-rule", _compact_path(safe_rule, width))]]
+    elif preview_height < len(rows):
+        last = preview_height - 1
+        rows = rows[:last] + [_line_with_suffix(
+            rows[last], suffix=" …", suffix_style="class:approval-omitted", max_width=width,
+        )]
+    hint = footer if len(footer) <= spare else []
+    spare -= len(hint)
+    if spare >= 2 + int(bool(hint)):
+        return _assemble_approval_sections(
+            question_lines=header, detail_lines=[], command_lines=rows, option_lines=choices,
+            footer_lines=hint, padding=False, gaps=True,
+        )
+    return [*header, *rows, *([[]] if spare else []), *choices, *hint]
+
+
 def _fit_approval_sections(
     *,
     approval: ApprovalPresentation,
+    details_key: str,
     decisions: list[ApprovalDecisionValue],
     selected_index: int,
     question_lines: list[list[tuple[str, str]]],
@@ -943,6 +1096,20 @@ def _fit_approval_sections(
     if len(full) <= height:
         return full
 
+    if max_width >= 8 and height >= 4 and (
+        isinstance(approval, ApplyPatchApprovalPresentation)
+        or (isinstance(approval, RequestPermissionsApprovalPresentation) and get_cwidth(approval.summary) > max_width)
+        or (
+            max_width <= 52 and isinstance(approval, ExecApprovalPresentation) and approval.context.kind == "command"
+            and approval.commands and not approval.additional_permissions
+        )
+    ):
+        return _compact_review(
+            approval, _compact_options(decisions, option_groups, max_width=max_width),
+            detail_groups, footer_lines, selected=selected_index, width=max_width,
+            height=height, details_key=details_key,
+        )
+
     options = [line for group in option_groups for line in group]
 
     if max_width < 40 and not approval.context.agent_id:
@@ -959,7 +1126,9 @@ def _fit_approval_sections(
     # 网络目标需要折行时，先释放分隔空白，再滚动选项，保证域名和端口可核对。
     target_rows = min(3, len(command_lines)) if approval.context.kind == "network_access" else 1
     minimum_text_rows = 1 + target_rows
-    if len(options) + minimum_text_rows > height or (max_width < 32 and len(options) > len(option_groups)):
+    if (isinstance(approval, RequestPermissionsApprovalPresentation)
+            or len(options) + minimum_text_rows > height
+            or (max_width < 32 and len(options) > len(option_groups))):
         options = _compact_options(decisions, option_groups, max_width=max_width)
         if isinstance(approval, RequestPermissionsApprovalPresentation):
             # 权限范围在窄屏上也属于操作目标，不能随可选的说明一起收起。

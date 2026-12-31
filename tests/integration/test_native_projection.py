@@ -53,6 +53,48 @@ async def native_screen():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("approve", [True, False])
+@pytest.mark.parametrize(("action", "expected"), [
+    (dict(type="command", source="unifiedExec", command="echo reviewed", cwd="/tmp"),
+     {"type": "command", "source": "unified_exec"}),
+    (dict(type="networkAccess", target="test.invalid:443", host="test.invalid", protocol="socks5Tcp", port=443),
+     {"type": "network_access", "protocol": "socks5_tcp"}),
+])
+async def test_native_guardian_denial_is_scoped_and_not_replayed(native_screen, approve, action, expected):
+    protocol = pytest.importorskip("agent_runtime.generated.v2_all")
+    runtime, sink = native_screen
+    client = sink.source_thread[1]
+    host = Mock()
+    host.active_turn = ("thread", "turn")
+    host.ask = AsyncMock(return_value={"answers": {"decision": {"answers": ["确认批准" if approve else "维持拒绝"]}}})
+    sink.host = host
+    fields = dict(
+        threadId="thread", turnId="turn", reviewId="assessment", startedAtMs=12,
+        targetItemId="tool", action=action,
+    )
+    started = protocol.ItemGuardianApprovalReviewStartedNotification(**fields, review={"status": "inProgress"})
+    completed = protocol.ItemGuardianApprovalReviewCompletedNotification(
+        **fields, completedAtMs=16, decisionSource="agent",
+        review=dict(status="denied", riskLevel="medium", userAuthorization="low", rationale="Needs consent"),
+    )
+    await sink.consume(completed, "other")
+    assert not sink.reviews
+    for event in (started, started, completed, completed, started):
+        await sink.consume(event, "turn")
+    host.ask.assert_awaited_once()
+    if approve:
+        client.request.assert_awaited_once()
+        method, payload = client.request.await_args.args
+        assert method == "thread/approveGuardianDeniedAction"
+        assert payload["threadId"] == "thread"
+        assert expected.items() <= payload["event"]["action"].items()
+        assert payload["event"]["id"] == "assessment"
+    else:
+        client.request.assert_not_awaited()
+    client.turn_start.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_command_burst_refreshes_the_latest_line_and_stops_at_completion(native_screen, tmp_path):
     api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime, sink = native_screen
@@ -114,6 +156,10 @@ async def test_native_search_and_image_view_have_one_visible_record_per_call(nat
             "results": [{"opaque": "do-not-copy"}],
         }),
         api.ThreadItem.model_validate({"type": "imageView", "id": "image", "path": "/tmp/test.png"}),
+        api.ThreadItem.model_validate({
+            "type": "imageGeneration", "id": "draw", "status": "completed", "savedPath": "/tmp/draw.png",
+            "result": "do-not-copy",
+        }),
     ]
     if live:
         for item in items:
@@ -123,13 +169,15 @@ async def test_native_search_and_image_view_have_one_visible_record_per_call(nat
     result = await sink.finish(api.Turn(id="turn", status="completed", items=items))
     assert not result.assistant_text
     entries = sink.transcript.append.call_args_list
-    assert [entry.args[0] for entry in entries] == ["tool.started", "tool.completed"] * 2
+    assert [entry.args[0] for entry in entries] == ["tool.started", "tool.completed"] * 3
     assert entries[1].kwargs["payload"]["arguments"] == {"queries": ["first", "second"]}
     assert entries[3].kwargs["payload"]["arguments"] == {"path": "/tmp/test.png"}
     assert "do-not-copy" not in repr(entries)
     screen = document_text(runtime.document)
     assert "Searched the web for first, second" in screen
     assert "Viewed image test.png" in screen
+    assert "Generated image draw.png" in screen
+    assert "/tmp/draw.png" in transcript_text(runtime.document)
     assert "/tmp/" not in screen and "view_image" not in screen and "web_search" not in screen
     assert "/tmp/test.png" in transcript_text(runtime.document)
 

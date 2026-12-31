@@ -319,6 +319,7 @@ class HostCallbacks:
     elicitation: McpElicitationHandler | None
     runner: ClientToolCallRunner | None = None
     active_turn: tuple[str, str] | None = field(default=None, init=False)
+    source: dict[str, str] = field(default_factory=dict, init=False)
     _names: dict[str, str] = field(default_factory=dict, init=False)
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
@@ -407,7 +408,7 @@ class HostCallbacks:
         if method == "item/tool/call":
             return await self._call(params)
         if method == "item/tool/requestUserInput":
-            return await self._ask(params)
+            return await self.ask(params)
         if method == "mcpServer/elicitation/request":
             return await self._mcp_form(params)
         if method == "item/permissions/requestApproval":
@@ -425,7 +426,7 @@ class HostCallbacks:
         if identity is None:
             return {"decision": "decline"}
         approval: Payload = {
-            **identity,
+            **identity, **self.source,
             "arguments": dict(params), "category": "patch" if patch else "exec",
             "command": str(params.get("command") or ""),
             "reason": str(params.get("reason") or "本地执行请求额外权限"),
@@ -473,7 +474,7 @@ class HostCallbacks:
         environment = str(params.get("environmentId") or "")
         reason = str(params.get("reason") or "")
         outcome = await coordinator.request_outcome({
-            **identity,
+            **identity, **self.source,
             "kind": "request_permissions", "tool": "request_permissions",
             "arguments": {"permissions": display, "reason": reason, "environment_id": environment},
             "permissions": display, "reason": reason, "environment_id": environment,
@@ -525,12 +526,19 @@ class HostCallbacks:
                     return declined
                 if coordinator is None or ctx.permissions.approval_policy == "never":
                     return _cancel_mcp_tool("non_interactive") if self.elicitation is None else declined
+                persist = meta.get("persist")
+                modes = persist if isinstance(persist, list) else [persist]
+                remember = {
+                    decision: scope
+                    for decision, scope in (("acceptForSession", "session"), ("acceptAndRemember", "always"))
+                    if scope in modes
+                }
                 outcome = await coordinator.request_outcome({
                     "id": identity, "request_id": identity, "call_id": identity, "turn_id": ctx.turn_id,
-                    "sid": ctx.sid, "kernel_approval": True,
+                    **self.source, "sid": ctx.sid, "kernel_approval": True,
                     "kind": "mcp_tool_call", "server": server, "tool_name": tool,
                     "tool": f"mcp__{server}__{tool}", "arguments": arguments,
-                    "available_decisions": ["accept", "decline", "cancel"], "risk": "local_policy",
+                    "available_decisions": ["accept", *remember, "decline", "cancel"], "risk": "local_policy",
                 })
                 if self.active_turn is not active:
                     return declined
@@ -538,6 +546,8 @@ class HostCallbacks:
                     if outcome.reason == "policy" and self.elicitation is None:
                         return _cancel_mcp_tool("non_interactive")
                     return _cancel_mcp_tool("interrupted")
+                if outcome.decision in remember:
+                    return {"action": "accept", "content": {}, "_meta": {"persist": remember[outcome.decision]}}
                 if outcome.decision == "accept":
                     return {"action": "accept", "content": {}, "_meta": None}
                 if outcome.decision == "cancel":
@@ -563,7 +573,7 @@ class HostCallbacks:
             content[key] = list(value) if isinstance(value, tuple) else value
         return {"action": "accept", "content": content, "_meta": None}
 
-    async def _ask(self, params: Payload) -> Payload:
+    async def ask(self, params: Payload) -> Payload:
         """将内核问题投递到宿主交互队列，取消或非交互执行时不代答。"""
         questions = params.get("questions")
         item = params.get("itemId")

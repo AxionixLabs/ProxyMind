@@ -121,6 +121,22 @@
             <div class="label-row"><label for="provider-compact-limit">Auto-compaction threshold</label></div>
             <input id="provider-compact-limit" type="number" min="1" step="1" placeholder="Optional" />
           </div>
+          <div class="pair-item">
+            <div class="label-row"><label for="provider-image-input">Image input</label></div>
+            <select data-property-native id="provider-image-input">
+              <option value="auto">Protocol default</option>
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+          </div>
+          <div class="pair-item">
+            <div class="label-row"><label for="provider-apply-patch">Apply patch</label></div>
+            <select data-property-native id="provider-apply-patch">
+              <option value="auto">Default (enabled)</option>
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+          </div>
         </div>
         </details>
       </div>

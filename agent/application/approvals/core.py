@@ -163,7 +163,7 @@ class ApprovalCore:
         fact_store: ApprovalFactStore,
         grant_store: SessionGrantStore,
         *,
-        presentation: PresentationArbiter | None = None,
+        presentation: ApprovalPresentationPort | None = None,
         registry: RunApprovalRegistry | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:

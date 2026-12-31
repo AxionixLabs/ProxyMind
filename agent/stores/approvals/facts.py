@@ -3,6 +3,7 @@
 
 import asyncio
 import sqlite3
+import threading
 from pathlib import Path
 
 from agent.ports.session_deletion import LocalDeletionTarget
@@ -54,6 +55,9 @@ _SCHEMA_SQL += key_guard_sql("approval_facts", "session_id", "approval_session")
 
 class SQLiteApprovalFactStore:
     """使用 SQLite 保存审批事实，并以事务保证首个终态获胜。"""
+
+    # SQLite 在空库上并发切换日志模式可能直接返回 BUSY，连接超时对这次切换无效。
+    _journal_lock = threading.Lock()
 
     def __init__(self, db_path: str | Path) -> None:
         """绑定审批事实数据库路径。"""
@@ -122,7 +126,12 @@ class SQLiteApprovalFactStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.db_path, timeout=30.0)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
+        try:
+            with self._journal_lock:
+                connection.execute("PRAGMA journal_mode=WAL").fetchone()
+        except sqlite3.Error:
+            connection.close()
+            raise
         connection.execute("PRAGMA synchronous=FULL")
         current_version = int(
             connection.execute("PRAGMA user_version").fetchone()[0]

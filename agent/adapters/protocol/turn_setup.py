@@ -227,6 +227,7 @@ class TurnInputReceipts:
 def bind_turn_input(
     sessions: NativeSessions | None, client: AsyncAgentRuntimeClient, tid: str, turn_id: str,
     execution: TurnExecution, transcript: TranscriptSink, input_event: TurnInputEventHandler | None,
+    *, previous: TurnInputReceipts | None = None,
 ) -> typing.Iterator[TurnInputReceipts]:
     """在物理轮次存续期间绑定追加输入，仅在内核确认后写入本地消息。"""
     from agent_runtime import AgentRuntimeError
@@ -234,7 +235,10 @@ def bind_turn_input(
     from agent_runtime.generated.v2_all import TurnSteerResponse
 
     ctx = execution.context
-    receipts = TurnInputReceipts(client, tid, turn_id, ctx.turn_id, transcript, input_event)
+    if previous is not None and (previous.tid, previous.turn_id, previous.key) != (tid, turn_id, ctx.turn_id):
+        raise ValueError("追加输入回执不属于当前轮次")
+    receipts = previous or TurnInputReceipts(client, tid, turn_id, ctx.turn_id, transcript, input_event)
+    receipts.client = client
     outcomes = receipts.outcomes
 
     async def steer(value: SteerTurnInput) -> bool | None:
@@ -276,7 +280,7 @@ def bind_turn_input(
         sessions.controls[scope] = steer
         sessions.active_threads[ctx.sid] = active
     try:
-        if input_event is not None:
+        if previous is None and input_event is not None:
             input_event(MarkerEvent(type="turn.started", cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id))
         yield receipts
     finally:

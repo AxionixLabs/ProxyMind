@@ -23,6 +23,7 @@ from agent.adapters.protocol.native_extensions import (
 )
 from agent.adapters.protocol.native_history import (
     final_reply_item,
+    recent_turns,
     recorded_turn,
 )
 from agent.application.config.skills import SkillSelection
@@ -59,7 +60,10 @@ if typing.TYPE_CHECKING:
         AsyncAgentRuntimeClient,
         ReceiptStore,
     )
-    from agent_runtime.generated.v2_all import ThreadResumeResponse
+    from agent_runtime.generated.v2_all import (
+        ThreadResumeResponse,
+        ThreadStartResponse,
+    )
     from agent.adapters.protocol.native_callbacks import (
         HostCallbacks,
         Payload,
@@ -184,8 +188,8 @@ class NativeConnection:
         )
 
         warnings: set[str] = set()
-        cwd = self.config.cwd
-        if not cwd:
+        cwd = self.config.cwd or self.settings.get("cwd")
+        if not isinstance(cwd, str) or not cwd:
             raise ValueError("内核连接缺少工作区")
         try:
             while True:
@@ -233,18 +237,95 @@ class NativeConnection:
         )
         await self.client.initialize()
 
+    def verify_permissions(self, response: ThreadResumeResponse | ThreadStartResponse, *, restoring: bool) -> None:
+        """核对线程的权限边界，新建只读线程可在提交前显式调整网络策略。"""
+        expected = {
+            "read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess",
+        }
+        sandbox = response.sandbox.root
+        if (response.approval_policy.model_dump(mode="json") != self.settings["approvalPolicy"]
+                or response.approvals_reviewer.value != self.settings["approvalsReviewer"]
+                or sandbox.type != expected.get(str(self.settings["sandbox"]))):
+            raise RuntimeError("内核未确认当前审批或沙箱设置，已停止提交")
+        if sandbox.type == "workspaceWrite" or (restoring and sandbox.type == "readOnly"):
+            if sandbox.network_access != self.settings["network"]:
+                raise RuntimeError("内核未确认工作区联网设置，已停止提交")
+
+    async def reconnect(self, runtime: NativeRuntime, tid: str, turn_id: str) -> None:
+        """只重连原端点和原线程，先订阅再读取历史，不重新提交用户输入。"""
+        from agent_runtime import AsyncAgentRuntimeClient
+
+        host = self.host
+        if not self.config.server_url or not host or self.tid != tid or host.active_turn != (tid, turn_id):
+            raise RuntimeError("无法确认待恢复的活动轮次")
+        if self.notifications is not None:
+            self.notifications.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.notifications
+        config = replace(self.config, receipts=self.client.receipts)
+        async with asyncio.timeout(12):
+            fresh = await self.resources.enter_async_context(AsyncAgentRuntimeClient(config, approval_handler=self.answer))
+            await fresh.initialize()
+            fresh.register_turn_notifications(turn_id)
+            response = await fresh.thread_resume(tid, {"excludeTurns": True})
+            self.verify_permissions(response, restoring=True)
+            if response.thread.id != tid or self.host is not host or host.active_turn != (tid, turn_id):
+                fresh.unregister_turn_notifications(turn_id)
+                raise RuntimeError("内核未确认原线程或审批配置")
+            self.client = fresh
+            self.notifications = asyncio.create_task(self.observe(runtime, tid))
+
     async def answer(self, method: str, params: Payload | None) -> Payload:
         """只把当前线程和轮次的双向请求交给对应前端。"""
         host = self.host
         if host is None or params is None or host.active_turn is None:
             raise RuntimeError("内核请求不属于当前活动轮次")
         active = host.active_turn
-        if active != (params.get("threadId"), params.get("turnId")):
-            raise RuntimeError("内核请求不属于当前活动轮次")
-        result = await host.answer(method, params)
+        handler = host
+        child, turn = params.get("threadId"), params.get("turnId")
+        if active != (child, turn):
+            if (not isinstance(child, str) or not child or child == active[0] or not isinstance(turn, str)
+                    or not turn or method not in {
+                        "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+                        "item/permissions/requestApproval", "mcpServer/elicitation/request",
+                    }):
+                raise RuntimeError("内核请求不属于当前活动轮次")
+            if method == "mcpServer/elicitation/request":
+                meta = params.get("_meta")
+                if not isinstance(meta, dict) or meta.get("agent_runtime_approval_kind") != "mcp_tool_call":
+                    raise RuntimeError("不允许跨线程表单")
+            handler = await self.child_handler(host, active, child, turn, method, params)
+        result = await handler.answer(method, params)
         if self.host is not host or host.active_turn != active:
             raise RuntimeError("请求所属轮次已结束")
         return result
+
+    async def child_handler(
+        self, host: HostCallbacks, active: tuple[str, str], child: str, turn: str, method: str, params: Payload,
+    ) -> HostCallbacks:
+        """只接纳内核确认的直属子线程当前轮次，补丁预览使用同轮同条目的快照。"""
+        from agent_runtime.generated.v2_all import FileChangeThreadItem
+
+        patch = method == "item/fileChange/requestApproval"
+        async with asyncio.timeout(5):
+            thread = (await self.client.thread_read(child, include_turns=False)).thread
+            if thread.id != child or thread.parent_thread_id != active[0]:
+                raise RuntimeError("内核请求不属于当前活动轮次")
+            latest = await anext(recent_turns(self.client, child, limit=1, full=patch), None)
+        if (latest is None or latest.id != turn or latest.status.value != "inProgress"
+                or self.host is not host or host.active_turn != active):
+            raise RuntimeError("请求所属轮次已结束")
+        handler = replace(host)
+        handler.active_turn = (child, turn)
+        handler.source = {"agent_id": child, "agent_type": thread.agent_nickname or thread.agent_role or "agent"}
+        if patch:
+            for item in latest.items:
+                if isinstance(item.root, FileChangeThreadItem) and item.root.id == params.get("itemId"):
+                    await handler.file_change(child, turn, item.root, completed=False)
+                    break
+            else:
+                raise RuntimeError("子线程缺少待审补丁")
+        return handler
 
     async def close(self) -> None:
         """解除回调并等待进程和回执库关闭。"""
@@ -399,15 +480,7 @@ async def connect_thread(
                 thread = await client.thread_start({**params, "config": overrides, "dynamicTools": specs})
                 tid = thread.thread.id
             sandbox = thread.sandbox.root
-            expected = {
-                "read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess",
-            }
-            if (thread.approvals_reviewer.value != permissions.approvals_reviewer
-                    or thread.approval_policy.model_dump(mode="json") != permissions.approval_policy
-                    or sandbox.type != expected[permissions.sandbox_mode]):
-                raise RuntimeError("内核未确认当前审批或沙箱设置，已停止提交")
-            if sandbox.type == "workspaceWrite" and sandbox.network_access != network:
-                raise RuntimeError("内核未确认工作区联网设置，已停止提交")
+            connection.verify_permissions(thread, restoring=False)
             if sandbox.type == "readOnly" and sandbox.network_access != network:
                 await client.update_settings(tid, {"sandboxPolicy": {"type": "readOnly", "networkAccess": network}})
             if not creating:

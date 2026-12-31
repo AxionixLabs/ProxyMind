@@ -163,6 +163,13 @@ async def test_menu_receives_partial_snapshots_and_replaces_query_during_walk(ro
                 assert await queries.get() == (session, "ab")
                 snapshot("a", "stale")
                 snapshot("ab")
+                notifications.put_nowait(SimpleNamespace(
+                    payload=api.FuzzyFileSearchSessionCompletedNotification(sessionId=session),
+                ))
+                # 等到完成通知确实被消费，模拟最后一批结果仍在传输。
+                while not notifications.empty():
+                    await asyncio.sleep(0)
+                assert not refreshed.is_set()
                 snapshot("ab", "abd")
                 await refreshed.wait()
                 assert [entry.display_text for entry in model.completion_menu_completions(document)] == ["abd"]
@@ -170,6 +177,17 @@ async def test_menu_receives_partial_snapshots_and_replaces_query_during_walk(ro
                 snapshot("ab", "abc", "abd")
                 await refreshed.wait()
                 assert [entry.display_text for entry in model.completion_menu_completions(document)] == ["abc", "abd"]
+                refreshed.clear()
+                snapshot("ab")
+                while not notifications.empty():
+                    await asyncio.sleep(0)
+                assert not refreshed.is_set()
+                missing = Document("@missing")
+                assert model.completion_menu_completions(missing) == ()
+                assert await queries.get() == (session, "missing")
+                snapshot("missing")
+                await refreshed.wait()
+                assert model.completion_menu_completions(missing) == ()
         finally:
             await model.close_file_search()
     assert client.request.await_args_list[-1].args[0] == "fuzzyFileSearch/sessionStop"

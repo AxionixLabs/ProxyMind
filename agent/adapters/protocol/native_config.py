@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -26,7 +27,7 @@ from agent.application.config.skills import (
 )
 from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_TIMEOUT_SEC
 from metadata import const
-from protocol.schema.model_config import parse_model_context_config
+from protocol.schema.model_config import parse_model_options
 
 if typing.TYPE_CHECKING:
     from agent_runtime import (
@@ -46,7 +47,7 @@ _CALLBACK_CLEANUP_SEC = 30
 
 @dataclass(frozen=True, slots=True)
 class NativeRuntime:
-    """定位本地内核和独立的持久化目录，不使用服务端执行地址。"""
+    """选择 SDK 传输方式，按服务端点隔离线程绑定与回执。"""
 
     binary: Path | None
     home: Path
@@ -62,9 +63,13 @@ class NativeRuntime:
     desktop_available: typing.Callable[[], bool] | None = None
     sky_server: typing.Callable[[], typing.Awaitable[dict[str, ThawedJsonValue] | None]] | None = None
 
+    service_settings: typing.Callable[[], ThawedJsonValue] | None = None
+
+    server_url: str | None = None
+
     def skill_roots(self) -> tuple[Path, ...]:
         """按当前工作区的能力选择随附技能目录，技能发现和正文加载交给内核。"""
-        if self.bundled_skills is None:
+        if self.server_url or self.bundled_skills is None:
             return ()
         roots = [self.bundled_skills]
         if self.desktop_available and self.desktop_available():
@@ -78,7 +83,7 @@ class NativeRuntime:
 
     def extensions(self, cwd: str, *, include_mcp: bool = True) -> dict[str, ThawedJsonValue]:
         """为一次新建、恢复或分支冻结扩展声明。"""
-        if self.extension_settings is None:
+        if self.server_url or self.extension_settings is None:
             return {}
         approved, servers = self.extension_settings(cwd)
         menu = self.mcp_menu() if self.mcp_menu and include_mcp else None
@@ -90,7 +95,7 @@ class NativeRuntime:
     async def turn_extensions(self, cwd: str) -> dict[str, ThawedJsonValue]:
         """合并本轮可用的独立 Sky 连接，保留用户配置和内核的工具发现。"""
         extensions = self.extensions(cwd)
-        if self.sky_server is None:
+        if self.server_url or self.sky_server is None:
             return extensions
         try:
             server = await self.sky_server()
@@ -117,6 +122,7 @@ class NativeRuntime:
         on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None,
         desktop_available: typing.Callable[[], bool] | None = None,
         sky_server: typing.Callable[[], typing.Awaitable[dict[str, ThawedJsonValue] | None]] | None = None,
+        service_settings: typing.Callable[[], ThawedJsonValue] | None = None,
     ) -> NativeRuntime:
         """组合根提供安装器时只使用其验证的程序，源码开发可指定绝对路径。"""
         configured = os.environ.get("EIDOS_SERVER_BIN") if resolver is None else None
@@ -124,10 +130,45 @@ class NativeRuntime:
             raise ValueError("EIDOS_SERVER_BIN 必须是绝对路径")
         binary = Path(configured) if configured else None
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
+        url = os.environ.get("EIDOS_SERVER_URL")
+        if url:
+            home = home / "connections" / hashlib.sha256(url.encode()).hexdigest()
         return cls(
             binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
-            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available, sky_server,
+            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available, sky_server, service_settings, url,
         )
+
+    def service_config(self, config: AgentRuntimeConfig) -> dict[str, ThawedJsonValue]:
+        """将服务路由交给内核，各服务独立认证，禁止密钥进入启动参数。"""
+        routes = self.service_settings() if self.service_settings and not self.server_url else None
+        if not isinstance(routes, dict) or config.env is None:
+            return {}
+        overrides: dict[str, ThawedJsonValue] = {}
+        for service in ("search", "images"):
+            profile = routes.get(service)
+            if not isinstance(profile, dict):
+                continue
+            endpoint = str(profile["base_url"]).rstrip("/")
+            url = urlsplit(endpoint)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.query or url.fragment:
+                raise ValueError(f"services.{service} 需要不含凭据的服务根地址")
+            alias = f"host_{service}"
+            prefix = f"model_providers.{alias}."
+            overrides[f"services.{service}"] = alias
+            overrides[prefix + "name"] = profile["name"]
+            overrides[prefix + "base_url"] = endpoint
+            overrides[prefix + "request_max_retries"] = 0
+            key = profile.get("apikey")
+            if isinstance(key, str) and key:
+                variable = f"AGENT_{service.upper()}_KEY"
+                config.env[variable] = key
+                overrides[prefix + "env_key"] = variable
+            if service == "search":
+                overrides["web_search"] = routes["web_search"]
+            else:
+                overrides["features.image_generation"] = True
+                overrides["services.image_model"] = profile["model"]
+        return overrides
 
     async def resolve_binary(self, sdk_version: str) -> Path:
         """为这次连接取得与 SDK 配对的本机入口，不在进程搜索路径中查找。"""
@@ -170,7 +211,7 @@ class NativeRuntime:
 
     async def list_skills(self, cwd: str) -> tuple[SkillSpec, ...]:
         """为选择界面读取内核技能，无需发起模型请求或携带供应商凭据。"""
-        if not self.resolver and (not self.binary or not self.binary.is_file()):
+        if not self.server_url and not self.resolver and (not self.binary or not self.binary.is_file()):
             return ()
         from agent_runtime import (
             AgentRuntimeError,
@@ -254,6 +295,20 @@ class NativeRuntime:
             __version__ as sdk_version,
         )
 
+        is_turn = operation in {"turn", "shell"}
+        can_ask = is_turn and user_input
+        required = ("approvals", "thread/tools/replace") if is_turn else ()
+        if can_ask:
+            required += ("userInput",)
+        config = AgentRuntimeConfig(
+            expected_version=sdk_version, required_capabilities=required,
+            tool_capabilities={"dynamicTools": True, "userInput": can_ask, "approvals": True} if is_turn else None,
+            callback_timeout=HOST_CALLBACK_TIMEOUT_SEC + _CALLBACK_CLEANUP_SEC, receipts=receipts,
+        )
+        if self.server_url:
+            config.server_url = self.server_url
+            config.server_token = os.environ.get("EIDOS_SERVER_TOKEN")
+            return config
         env = {
             key: value for key, value in os.environ.items()
             if key.upper() in {
@@ -262,8 +317,6 @@ class NativeRuntime:
                 "COMSPEC", "PATHEXT", "AGENT_CA_CERTIFICATE",
             }
         }
-        is_turn = operation in {"turn", "shell"}
-        can_ask = is_turn and user_input
         overrides = [
             "analytics.enabled=false", "check_for_update_on_startup=false", "feedback.enabled=false",
             "tools.update_plan.enabled=true",
@@ -308,19 +361,17 @@ class NativeRuntime:
                     prefix + "wire_api=" + json.dumps(wire),
                     prefix + "requires_openai_auth=false",
                 ))
-                limits = parse_model_context_config(primary)
-                capabilities: list[str] = []
-                if wire in {"chat", "anthropic"}:
-                    capabilities.append("apply_patch = true")
-                    if is_turn and features.subagents:
-                        overrides.append("features.multi_agent_v2.use_tool_namespace=false")
-                if "model_context_window" in limits:
-                    capabilities.append(f"context_window = {limits['model_context_window']}")
-                if capabilities:
-                    slug = json.dumps(model, ensure_ascii=False)
-                    overrides.append(prefix + f"models={{ {slug} = {{ {', '.join(capabilities)} }} }}")
-                if "model_auto_compact_token_limit" in limits:
-                    overrides.append(f"model_auto_compact_token_limit={limits['model_auto_compact_token_limit']}")
+                options = parse_model_options(primary)
+                capabilities: dict[str, bool | int] = {"apply_patch": options.get("apply_patch", True)}
+                if "image_input" in options:
+                    capabilities["image_input"] = options["image_input"]
+                if "model_context_window" in options:
+                    capabilities["context_window"] = options["model_context_window"]
+                fields = ", ".join(f"{key} = {json.dumps(value)}" for key, value in capabilities.items())
+                slug = json.dumps(model, ensure_ascii=False)
+                overrides.append(prefix + f"models={{ {slug} = {{ {fields} }} }}")
+                if "model_auto_compact_token_limit" in options:
+                    overrides.append(f"model_auto_compact_token_limit={options['model_auto_compact_token_limit']}")
                 key = primary.get("apikey")
                 if not key and provider and self.active_preferences is not None:
                     current = self.active_preferences().get("primary")
@@ -344,17 +395,12 @@ class NativeRuntime:
             if key := os.environ.get("AGENT_MODEL_KEY"):
                 env["AGENT_MODEL_KEY"] = key
         binary = await self.resolve_binary(sdk_version)
-        required = ("approvals", "thread/tools/replace") if is_turn else ()
-        if can_ask:
-            required += ("userInput",)
-        return AgentRuntimeConfig(
-            server_bin=str(binary), home=str(self.home), cwd=cwd,
-            config_overrides=tuple(overrides), env=env, expected_version=sdk_version,
-            required_capabilities=required,
-            tool_capabilities={"dynamicTools": True, "userInput": can_ask, "approvals": True} if is_turn else None,
-            callback_timeout=HOST_CALLBACK_TIMEOUT_SEC + _CALLBACK_CLEANUP_SEC,
-            receipts=receipts,
-        )
+        config.server_bin = str(binary)
+        config.home = str(self.home)
+        config.cwd = cwd
+        config.config_overrides = tuple(overrides)
+        config.env = env
+        return config
 
 
 if __name__ == '__main__':

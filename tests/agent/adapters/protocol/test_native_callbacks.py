@@ -183,7 +183,30 @@ async def test_mcp_tool_approval_never_attributes_other_cancellations_to_user(ke
     assert result == {
         "action": "cancel", "content": None, "_meta": {"agent_runtime_approval_cancellation_reason": expected},
     }
-    assert ask.await_args.args[0]["available_decisions"] == ["accept", "decline", "cancel"]
+    assert ask.await_args.args[0]["available_decisions"] == ["accept", "acceptForSession", "acceptAndRemember", "decline", "cancel"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("offered,decision,expected", [
+    (["session", "always"], "acceptForSession", "session"),
+    ("always", "acceptAndRemember", "always"),
+    (["session"], "acceptAndRemember", None),
+    (None, "acceptForSession", None),
+])
+async def test_mcp_persist_only_echoes_explicit_offered_scope(kernel_form, offered, decision, expected):
+    host, params = kernel_form
+    host.context.permissions = SimpleNamespace(approval_policy="on-request")
+    ask = AsyncMock(return_value=SimpleNamespace(decision=decision, source="user", reason="user"))
+    host.context.approval_coordinator = SimpleNamespace(request_outcome=ask)
+    params.update(requestedSchema={"type": "object", "properties": {}}, _meta={
+        "agent_runtime_approval_kind": "mcp_tool_call", "tool_name": "publish", "persist": offered,
+    })
+    answer = await host.answer("mcpServer/elicitation/request", params)
+    if expected:
+        assert answer == {"action": "accept", "content": {}, "_meta": {"persist": expected}}
+    else:
+        assert answer["action"] == "decline"
+        assert decision not in ask.await_args.args[0]["available_decisions"]
 
 
 @pytest.mark.anyio
@@ -316,6 +339,37 @@ def kernel_approval():
         "kind": "command", "command": "echo ok", "cwd": "/work", "environmentId": "local",
     }
     return HostCallbacks(context, {}, {}, None), ui.request_outcome, params
+
+
+@pytest.mark.anyio
+async def test_native_child_approval_checks_parent_and_live_turn(kernel_approval):
+    sdk = pytest.importorskip("agent_runtime")
+    from agent.adapters.protocol.native_sessions import NativeConnection
+
+    host, prompt, params = kernel_approval
+    host.active_turn = ("parent", "parent-turn")
+    params["availableDecisions"] = ["accept", "decline"]
+    connection = NativeConnection(sdk.AgentRuntimeConfig(), {}, host=host)
+    connection.client = AsyncMock()
+    child = SimpleNamespace(id="thread", parent_thread_id="other", agent_nickname="Test", agent_role=None)
+    connection.client.thread_read.return_value = SimpleNamespace(thread=child)
+    turn = SimpleNamespace(id="kernel-turn", status=SimpleNamespace(value="completed"))
+    connection.client.request.return_value = SimpleNamespace(data=[turn], next_cursor=None)
+    method = "item/commandExecution/requestApproval"
+    with pytest.raises(RuntimeError):
+        await connection.answer(method, params)
+    child.parent_thread_id = "parent"
+    with pytest.raises(RuntimeError):
+        await connection.answer(method, params)
+    turn.status.value = "inProgress"
+    with pytest.raises(RuntimeError):
+        await connection.answer("item/tool/call", params)
+    prompt.assert_not_awaited()
+    prompt.return_value = SimpleNamespace(decision="decline")
+    assert await connection.answer(method, params) == {"decision": "decline"}
+    assert prompt.await_args.args[0]["agent_id"] == child.id
+    assert prompt.await_args.args[0]["agent_type"] == "Test"
+    assert host.active_turn == ("parent", "parent-turn")
 
 
 @pytest.mark.anyio

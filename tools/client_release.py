@@ -113,7 +113,8 @@ def prepare_script(stage: Path, prebuilt: str | None) -> Path:
     source = sky_source.checkout(stage)
     run(source, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
     run(source, "npm", "run", "build")
-    run(source, "node", "--test", "--test-timeout=30000", "tests/host-worker.test.mjs")
+    run(source, "node", "--test", "--test-timeout=30000",
+        "tests/host-worker.test.mjs", "tests/standalone.test.mjs")
     return source / "dist/cua_node"
 
 

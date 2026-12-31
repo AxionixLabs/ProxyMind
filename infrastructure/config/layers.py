@@ -51,6 +51,7 @@ PROJECT_USER_ONLY_ROOTS = frozenset({
     "project_root_markers",
     "projects",
     "service",
+    "services",
     "tui",
     "approvals_reviewer",
     "network_access",

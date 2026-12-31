@@ -99,7 +99,7 @@ async def _unique_input_turn(client: AsyncAgentRuntimeClient, tid: str, message_
 
 async def recorded_turn(
     client: AsyncAgentRuntimeClient, receipts: ReceiptStore, tid: str, key: str,
-    *, client_message_id: str | None = None,
+    *, client_message_id: str | None = None, include_active: bool = False,
 ) -> Turn | None:
     """按回执定位单轮，持续目标还需核对目标终态，禁止把中间轮次当成成功。"""
     from agent_runtime.generated.v2_all import (
@@ -130,7 +130,7 @@ async def recorded_turn(
                 return None
             continue
         if turn.status == TurnStatus.in_progress:
-            return None
+            return turn if include_active and receipt.turn_id == turn.id and receipts.turn(tid, key) == receipt else None
         result = await load_turn_items(client, tid, turn)
         if receipt.turn_id is None and sum(
             isinstance(item.root, UserMessageThreadItem) and item.root.client_id == client_message_id

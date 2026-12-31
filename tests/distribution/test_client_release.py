@@ -94,6 +94,7 @@ def test_sky_build_only_runs_on_a_clean_pinned_checkout(tmp_path, revision, stat
         if revision == sky_source.SKY_REVISION and not status:
             assert release.prepare_script(tmp_path, None) == tmp_path / "Sky/dist/cua_node"
             assert [item.args[1] for item in run.call_args_list] == ["npm", "npm", "node"]
+            assert "tests/standalone.test.mjs" in run.call_args.args
         else:
             with pytest.raises(AppError, match="clean Sky checkout"):
                 release.prepare_script(tmp_path, None)

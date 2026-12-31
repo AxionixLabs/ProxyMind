@@ -22,6 +22,10 @@ WORKER = f"{MODULES}/@eidos/repl/worker.js"
 MAX_WORKER_BYTES = 64 << 20
 
 
+class MissingStandaloneMcp(ValueError):
+    """旧版运行库仍提供工作进程，但不能独立承接内核的 MCP 会话。"""
+
+
 @dataclass(frozen=True, slots=True)
 class SkyManifest:
     """从同一份已核验清单取得版本和完整摘要，供回执与发行目录比对。"""
@@ -42,6 +46,8 @@ def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
     mcp = manifest.get("standalone_mcp")
     files = manifest.get("files")
     version = manifest.get("version")
+    if "standalone_mcp" not in manifest and api == {"protocol": 1, "worker": WORKER}:
+        raise MissingStandaloneMcp("Sky manifest is missing standalone_mcp")
     if (
         type(manifest.get("protocol")) is not int or manifest["protocol"] != 1
         or not isinstance(api, dict) or type(api.get("protocol")) is not int

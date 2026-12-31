@@ -7,7 +7,7 @@ export function createProperties(root){
     {id:"identity",label:"Identity",fields:["provider-name","provider-id","provider-kind"],summary:["provider-kind"]},
     {id:"inference",label:"Inference",fields:["provider-model","provider-route","provider-effort"],summary:["provider-effort"]},
     {id:"connection",label:"Connection",fields:["provider-base-url","provider-api-key"],summary:["provider-api-key"]},
-    {id:"capacity",label:"Capacity",fields:["provider-context-window","provider-compact-limit"],summary:["capacity-summary"]}
+    {id:"capacity",label:"Capacity",fields:["provider-context-window","provider-compact-limit","provider-image-input","provider-apply-patch"],summary:["capacity-summary"]}
   ];
   let active=null,currentGroup=null;
   const byId=id=>document.getElementById(id);
