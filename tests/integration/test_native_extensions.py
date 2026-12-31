@@ -237,7 +237,7 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
             cwd=str(cwd), cid="client", sid="session", session_state=None, turn_id=key,
             permissions=PermissionSettings("read-only", "never"),
         )
-        host = HostCallbacks(context, {}, {"primary": {
+        host = HostCallbacks(context, {"primary": {
             "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
             "model": "test", "route": "responses",
         }}, None)
@@ -365,7 +365,7 @@ async def test_native_subagent_hooks_and_verified_final_reply(tmp_path, reposito
                 cid="client", sid="session", turn_id="test", session_state=None, cwd=str(tmp_path),
                 permissions=PermissionSettings("read-only", "never"),
             )
-            host = HostCallbacks(context, {}, {"primary": {
+            host = HostCallbacks(context, {"primary": {
                 "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
                 "model": "local-test", "route": "responses",
             }}, None)
@@ -512,7 +512,7 @@ async def _run_native_extension_case(native_api, runtime, tmp_path, fixture, tra
                 sid="host-session", turn_id="host-turn", permissions=PermissionSettings("read-only", "on-request"),
                 approval_coordinator=SimpleNamespace(request_outcome=ask),
             )
-            host = HostCallbacks(context, {}, {}, None)
+            host = HostCallbacks(context, {}, None)
             callback = AsyncMock(side_effect=host.answer)
             async with asyncio.timeout(40), native_api.EidosClient(config, handler=callback) as client:
                 await client.initialize()

@@ -618,23 +618,16 @@ def test_service_runtime_setup_is_infrastructure_owned() -> None:
 
 
 def test_external_mcp_infrastructure_has_responsibility_modules() -> None:
-    """确保基础设施只持有本地产品会话及交互适配，外接服务由内核执行。"""
+    """MCP 基础设施只持有服务注册配置及错误展示适配。"""
     target_root = PROJECT_ROOT / "infrastructure" / "mcp"
     assert {
         path.name
         for path in target_root.glob("*.py")
     } == {
         "__init__.py",
-        "composite_session.py",
         "errors.py",
-        "local_session.py",
         "registry.py",
         "settings.py",
-        "tool_catalog.py",
-        "tool_execution.py",
-        "tool_invocation.py",
-        "tool_results.py",
-        "tool_runtime.py",
     }
 
     legacy_paths = (
@@ -753,14 +746,8 @@ def test_local_tool_contracts_have_single_ownership_boundary() -> None:
         violations
     )
 
-    tool_boundary_violations = _forbidden_imports(
-        "agent/application/tools",
-        {"agent.harness", "agent.stores", "infrastructure", LEGACY_APP},
-    )
-    assert not tool_boundary_violations, (
-        "application tools cross their execution boundary:\n"
-        + "\n".join(tool_boundary_violations)
-    )
+    for package in ("agent/application/tools", "agent/harness/tools"):
+        assert not any((PROJECT_ROOT / package).rglob("*.py")), package
 
     assert not any(
         (PROJECT_ROOT / LEGACY_APP / "client_tools").glob("**/*.py")
@@ -770,8 +757,8 @@ def test_local_tool_contracts_have_single_ownership_boundary() -> None:
         assert not (PROJECT_ROOT / "infrastructure" / "mcp" / f"{name}.py").exists()
 
 
-def test_tool_runtime_is_composed_at_process_root() -> None:
-    """确保组合根注入工具实现且执行资源拥有动态会话状态。"""
+def test_extensions_are_configured_at_process_root_and_invoked_by_kernel() -> None:
+    """确保组合根只装配扩展配置，由内核完成工具发现和调用。"""
     reverse_imports = _forbidden_module_imports(
         LEGACY_APP,
         {"infrastructure.mcp.tool_runtime"},
@@ -785,17 +772,22 @@ def test_tool_runtime_is_composed_at_process_root() -> None:
     resources = (
         PROJECT_ROOT / "agent" / "harness" / "execution" / "resources.py"
     ).read_text(encoding="utf-8-sig")
-    runtime = (
-        PROJECT_ROOT / "infrastructure" / "mcp" / "tool_runtime.py"
-    ).read_text(encoding="utf-8-sig")
-
-    assert "def create_tool_runtime(" in composition
-    assert "create_tool_runtime=create_tool_runtime" in composition
+    adapter = PROJECT_ROOT / "agent" / "adapters" / "protocol"
+    extensions = (adapter / "native_extensions.py").read_text(encoding="utf-8")
+    capabilities = (adapter / "native_config.py").read_text(encoding="utf-8")
+    assert "issue_token=issue_tool_token" in host
+    assert "service_token=self._local_service_token" in host
+    assert "await manager.verified_instance()" in host
+    assert "return self.execution.service_token()" in host
+    assert "bearer_token_env_var" in extensions
+    assert "mcpServerStatus/list" in extensions
+    assert '"dynamicTools": False' in capabilities
+    assert "create_tool_runtime" not in composition
     assert "create_client_tool_registry" not in composition
     assert "client_registry" not in resources
     assert "sky_server=" in host
     assert "create_builtin_tool_registry" not in composition
-    assert "ToolRuntimeSources(" in resources
+    assert "ToolRuntimeSources(" not in resources
     assert "ToolRuntimeSources(" not in host
     assert "CompositeToolRuntime" not in host
     assert "build_client_tool_registry" not in host
@@ -808,10 +800,8 @@ def test_tool_runtime_is_composed_at_process_root() -> None:
     assert "self.client_tools" not in host
     assert "self.builtin_tools" not in host
     assert "self.event_reporting" not in host
-    assert "ClientToolProvider" not in runtime
-    assert "BuiltinToolProvider" not in runtime
-    assert "ExternalMcpProvider" not in runtime
-    assert "ServiceMcpProvider" not in runtime
+    for provider in ("ClientToolProvider", "BuiltinToolProvider", "ExternalMcpProvider", "ServiceMcpProvider"):
+        assert provider not in resources + composition + host + extensions
 
 
 def test_frontend_output_sanitizer_has_no_legacy_source() -> None:
@@ -896,8 +886,8 @@ def test_workspace_process_boundaries_have_no_legacy_sources() -> None:
     )
 
 
-def test_workspace_coding_has_infrastructure_ownership() -> None:
-    """确保工作区编码实现按领域与基础设施边界归位。"""
+def test_workspace_infrastructure_does_not_own_coding_tools() -> None:
+    """宿主保留工作区选择、搜索与展示，工具执行由内核负责。"""
     legacy_root = PROJECT_ROOT / LEGACY_APP / "native_coding"
     assert not any(legacy_root.rglob("*.py"))
 
@@ -921,14 +911,14 @@ def test_workspace_coding_has_infrastructure_ownership() -> None:
         + "\n".join(infrastructure_violations)
     )
 
-    runtime = (PROJECT_ROOT / "infrastructure" / "workspace" / "runtime.py")
-    source = runtime.read_text(encoding="utf-8-sig")
-    classes = {node.name for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
-    assert "WorkspaceCoding" in classes
-    assert "NativeCoding" not in classes
+    assert not (PROJECT_ROOT / "infrastructure/workspace/runtime.py").exists()
+    ports = _parsed_source(PROJECT_ROOT / "agent/ports/workspace.py")
+    classes = {node.name for node in ports.body if isinstance(node, ast.ClassDef)}
+    assert {"FileSearchPort", "WorkspaceChangePort"} <= classes
+    assert not classes.intersection({"WorkspaceCoding", "NativeCoding"})
 
     composition = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
-    assert "from infrastructure.workspace.runtime import WorkspaceCoding" in composition
+    assert "WorkspaceCoding" not in composition
     assert f"from {LEGACY_APP}.native_coding" not in composition
 
 
@@ -967,12 +957,21 @@ def test_command_safety_has_platform_ownership() -> None:
     )
 
 
-def test_process_execution_substrate_has_platform_ownership() -> None:
-    """确保进程捕获、解码、内核沙箱适配和 shell 解析由平台基础设施持有。"""
-    process_sessions = (
-        PROJECT_ROOT / "infrastructure" / "platform" / "process_sessions.py"
-    )
-    assert process_sessions.is_file(), "platform process session manager is missing"
+def test_kernel_owns_interactive_process_sessions_and_sandbox() -> None:
+    """用户命令、后台终端和沙箱通过内核操作，宿主保留平台辅助能力。"""
+    platform = PROJECT_ROOT / "infrastructure" / "platform"
+    for name in (
+        "pty", "network", "process_sessions", "output_decoder", "sandbox", "sandbox_denials", "shell_runtime",
+    ):
+        assert not (platform / f"{name}.py").exists(), name
+        assert not any((platform / name).rglob("*.py")), name
+    assert (platform / "process_capture.py").is_file()
+    assert (platform / "shell_tools.py").is_file()
+    assert not (PROJECT_ROOT / "agent/ports/interactive_process.py").exists()
+    ports = _parsed_source(PROJECT_ROOT / "agent/ports/process_tools.py")
+    assert {node.name for node in ports.body if isinstance(node, ast.ClassDef)} == {
+        "KernelTerminal", "KernelTerminalPort",
+    }
 
     legacy_paths = (
         PROJECT_ROOT / LEGACY_APP / "native_coding" / "exec" / "process_capture.py",
@@ -1017,30 +1016,18 @@ def test_process_execution_substrate_has_platform_ownership() -> None:
         "legacy process execution imports remain:\n" + "\n".join(violations)
     )
 
-    workspace_runtime_path = (
-        PROJECT_ROOT / "infrastructure" / "workspace" / "runtime.py"
-    )
-    workspace_runtime_tree = ast.parse(
-        workspace_runtime_path.read_text(encoding="utf-8-sig"),
-        filename=str(workspace_runtime_path),
-    )
-    workspace_runtime_imports = {
-        node.module or ""
-        for node in ast.walk(workspace_runtime_tree)
-        if isinstance(node, ast.ImportFrom) and node.level == 0
-    }
-    assert "infrastructure.platform.sandbox" not in workspace_runtime_imports
-    assert not any(
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "SandboxClient"
-        for node in ast.walk(workspace_runtime_tree)
-    )
+    for name in ("main.py", "composition.py"):
+        source = (PROJECT_ROOT / name).read_text(encoding="utf-8-sig")
+        assert "infrastructure.platform.sandbox" not in source
+        assert "SandboxClient(" not in source
+        assert "ProcessSessionManager(" not in source
 
-    composition_path = PROJECT_ROOT / "main.py"
-    composition_source = composition_path.read_text(encoding="utf-8-sig")
-    assert "SandboxClient(" in composition_source
-    assert "ProcessSessionManager(" in composition_source
+    adapter = PROJECT_ROOT / "agent" / "adapters" / "protocol"
+    tasks = (adapter / "native_tasks.py").read_text(encoding="utf-8")
+    terminals = (adapter / "native_terminals.py").read_text(encoding="utf-8")
+    assert "thread/shellCommand" in tasks
+    assert "thread/backgroundTerminals/list" in terminals
+    assert "thread/backgroundTerminals/terminate" in terminals
 
 
 def test_hook_output_spill_is_not_host_owned() -> None:
@@ -1119,8 +1106,12 @@ def test_runtime_environment_helpers_have_platform_ownership() -> None:
     )
 
 
-def test_workspace_runtime_owner_belongs_to_harness() -> None:
-    """确保工作区资源生命周期不再由 legacy runtime 或 Controller 隐式装配。"""
+def test_workspace_change_resets_service_state_without_creating_a_runtime() -> None:
+    """工作区变更不再创建宿主执行环境，仍需重置服务状态。"""
+    harness = PROJECT_ROOT / "agent" / "harness"
+    assert not (harness / "workspace_runtime.py").exists()
+    change = (harness / "sessions/workspace_change.py").read_text(encoding="utf-8")
+    assert "def commit(" in change and "self._external_mcp.reset()" in change
     legacy_path = (
         PROJECT_ROOT
         / LEGACY_APP

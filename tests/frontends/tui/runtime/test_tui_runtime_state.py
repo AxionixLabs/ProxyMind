@@ -14,37 +14,11 @@ from frontends.tui.runtime.background import (
 from frontends.tui.runtime.state import (
     ActivityHandoffState,
     CommandLayoutState,
-    ProcessCompletionStore,
 )
 
 
 def _block(text: str) -> FragmentBlock:
     return FragmentBlock((('', text),))
-
-
-def test_process_completion_store_isolates_snapshots_and_preserves_latest() -> None:
-    store = ProcessCompletionStore()
-    source = {
-        "session_id": "session-a",
-        "items": [{"name": "docs"}],
-    }
-
-    assert store.retain(source, label="first")
-    source["items"].append({"name": "history"})
-    assert store.snapshots() == ({
-        "session_id": "session-a",
-        "items": [{"name": "docs"}],
-    },)
-
-    assert store.retain({"session_id": "session-b"}, label="second")
-    assert store.latest_label("running") == "second"
-
-    returned = store.snapshots()
-    returned[0]["items"].clear()
-    assert store.snapshots()[0]["items"] == [{"name": "docs"}]
-
-    assert store.acknowledge("session-b")
-    assert store.latest_label("running") == "first"
 
 
 def test_deferred_block_buffer_transfers_a_single_batch() -> None:
@@ -116,6 +90,6 @@ async def test_background_task_manager_reports_failures_and_closes_tasks() -> No
     async def wait() -> None:
         await release.wait()
 
-    manager.start_session("session-a", wait())
+    manager.start(wait(), name="waiting")
     await manager.close()
     assert not manager

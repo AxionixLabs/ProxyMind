@@ -28,7 +28,6 @@ from agent.protocol.context_usage import (
 from agent.protocol.json_value import ThawedJsonValue
 from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
-from agent.stores.effects.journal import LocalEffectJournal
 from agent.stores.runs.store import SQLiteRunStore
 from agent.stores.sessions.deletion import SQLiteSessionDeletionStore
 from agent.stores.sessions.history import ConversationHistoryStore
@@ -37,7 +36,6 @@ from protocol.schema.identifiers import (
     new_cid,
     new_sid,
 )
-from protocol.schema.stream_events import ExecutionEffect
 
 
 def _seed_snapshot(directory: Path, owner: LocalDeletionTarget, child: LocalDeletionTarget | None = None) -> None:
@@ -63,7 +61,7 @@ def store(directory: Path, owner: LocalDeletionTarget) -> SQLiteSessionDeletionS
         history=ConversationHistoryStore(directory / "history.db"),
         graphs=HistoricalAgentIndex(directory / "agents.db"),
         runs=SQLiteRunStore(directory / "runtime.db"),
-        effects=LocalEffectJournal(directory / "effects.db", cid=owner.cid, sid=owner.sid),
+        effects_path=directory / "effects.db",
         approvals=SQLiteApprovalFactStore(directory / "approvals.db"),
         transcripts=ConversationTranscriptStore(directory / "sessions"),
     )
@@ -79,11 +77,6 @@ def command(
         idempotency_key="intent_" + owner.sid + suffix, message="isolated acceptance",
         coordinates=TurnCoordinates(owner.cid, owner.sid, "turn_" + owner.sid),
     )
-
-
-def effect(owner: LocalDeletionTarget, *, suffix: str = "") -> ExecutionEffect:
-    """创建与本地 Run outbox 身份不同的工具效果。"""
-    return ExecutionEffect(effect_id="effect_" + owner.sid + suffix, fingerprint="a" * 64, replay="manual")
 
 
 def approval(owner: LocalDeletionTarget) -> CommandApprovalAction:
@@ -119,9 +112,14 @@ async def seed(directory: Path, owner: LocalDeletionTarget) -> None:
     ))
     _seed_snapshot(directory, owner)
     await backend.approvals.record_requested(approval(owner))
-    await backend.effects.begin(effect(owner))
-    await backend.effects.commit(effect(owner), {"answer": "isolated effect"})
-    await backend.effects.save_tool_result(owner.cid, owner.sid, "call_one", {"ok": True}, {"ok": True})
+    with sqlite3.connect(backend.effects_path) as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS local_effects (effect_id TEXT PRIMARY KEY, cid TEXT, sid TEXT, result_payload TEXT);
+        CREATE TABLE IF NOT EXISTS local_tool_results (cid TEXT, sid TEXT, call_id TEXT);
+        PRAGMA user_version=3;
+        """)
+        db.execute("INSERT INTO local_effects VALUES (?, ?, ?, NULL)", ("effect_" + owner.sid, owner.cid, owner.sid))
+        db.execute("INSERT INTO local_tool_results VALUES (?, ?, ?)", (owner.cid, owner.sid, "call_one"))
     application = open_turn_application(directory / "runtime.db")
     request = command(owner)
 
@@ -153,8 +151,8 @@ def rows(directory: Path) -> dict[str, int]:
     }
     counts: dict[str, int] = {}
     for database, names in tables.items():
-        if database == "agents" and not (directory / "agents.db").exists():
-            counts["agent_graph_checkpoints"] = 0
+        if database in ("agents", "effects") and not (directory / f"{database}.db").exists():
+            counts.update(dict.fromkeys(names, 0))
             continue
         with sqlite3.connect(directory / f"{database}.db") as connection:
             for table in names:

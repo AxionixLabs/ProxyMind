@@ -343,14 +343,6 @@ class TuiScreen(ResumePickerScreenPort):
             invalidate=self.invalidate,
             get_width=lambda: self.terminal_width,
         )
-        self.user_shell_status = TuiProcessStatus(
-            invalidate=self.invalidate,
-            get_width=lambda: self.terminal_width,
-        )
-        self.background_shell_status = TuiProcessStatus(
-            invalidate=self.invalidate,
-            get_width=lambda: self.terminal_width,
-        )
 
         self.input = TextArea(
             name=INPUT_BUFFER_NAME,
@@ -2096,13 +2088,7 @@ class TuiScreen(ResumePickerScreenPort):
     def _process_status_fragments(self) -> FormattedText:
         """生成独立后台动画槽位中的单行状态。"""
         if self.activity_block is not None:
-            return self.user_shell_status.fragments()
-
-        background_fragments = self.background_shell_status.fragments()
-        if background_fragments:
-            return background_fragments
-
-        # 保留完成提示和直接设置进程摘要时的既有展示行为。
+            return []
         return self.process_status.fragments()
 
     def _visible_queued_categories(self) -> tuple[bool, bool, bool]:
@@ -2875,9 +2861,7 @@ class TuiScreen(ResumePickerScreenPort):
             return 0
 
         if self.activity_block is not None:
-            return int(self.user_shell_status.active)
-        if self.background_shell_status.active:
-            return 1
+            return 0
         return int(self.process_status.active)
 
     def _process_status_height(self) -> int:

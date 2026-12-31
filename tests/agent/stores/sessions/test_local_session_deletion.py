@@ -14,12 +14,10 @@ from agent.ports.session_deletion import (
 )
 from agent.ports.persistence import RunPersistenceConflict
 from agent.protocol import RunEvent
-from agent.stores.effects.journal import LocalEffectJournal
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
 from tests.agent.stores.sessions.deletion_fixture import (
     approval,
     command,
-    effect,
     rows,
     seeded,
     store,
@@ -77,8 +75,6 @@ def test_late_store_and_transcript_writes_are_rejected(tmp_path):
         lambda: backend.history.touch_session(cid=owner.cid, sid=owner.sid),
         lambda: backend.history.get_or_create_fork_request(cid=owner.cid, sid=owner.sid, request_id="fork_late"),
         lambda: asyncio.run(backend.approvals.record_requested(approval(owner))),
-        lambda: asyncio.run(backend.effects.begin(effect(owner, suffix="_late"))),
-        lambda: asyncio.run(backend.effects.save_tool_result(owner.cid, owner.sid, "late", {}, {})),
     ):
         with pytest.raises((sqlite3.IntegrityError, SessionDeletionConflict)):
             write()
@@ -203,7 +199,7 @@ def test_path_escape_hard_links_and_sidecar_links_are_rejected(tmp_path):
     assert outside.read_text(encoding="utf-8") == "must survive"
 
 
-def test_legacy_effect_migration_uses_saved_receipt_and_blocks_unowned_rows(tmp_path):
+def test_historical_cleanup_uses_saved_ownership_and_blocks_unowned_rows(tmp_path):
     owner, unknown = target(), target()
     path = tmp_path / "effects.db"
     with sqlite3.connect(path) as connection:
@@ -214,29 +210,27 @@ def test_legacy_effect_migration_uses_saved_receipt_and_blocks_unowned_rows(tmp_
         PRAGMA user_version=2;
         """)
         for identity, payload in (
-            (effect(owner).effect_id, json.dumps({"reconciliation_result_payload": {"cid": owner.cid, "sid": owner.sid}})),
-            (effect(unknown).effect_id, None),
+            (owner.sid, json.dumps({"reconciliation_result_payload": {"cid": owner.cid, "sid": owner.sid}})),
+            (unknown.sid, None),
         ):
             connection.execute("INSERT INTO local_effects VALUES (?, ?, 'manual', 'committed', ?, '', 1, 1)",
                                (identity, "a" * 64, payload))
-    journal = LocalEffectJournal(path, cid=owner.cid, sid=owner.sid)
-    assert asyncio.run(journal.inspect(effect(owner))).action == "reuse"
+    backend = store(tmp_path, owner)
     with pytest.raises(SessionDeletionConflict, match="unresolved"):
-        journal.delete_sessions((owner,))
+        backend._delete_historical_results((owner,))
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT count(*) FROM local_effects").fetchone() == (2,)
-        assert connection.execute("SELECT cid, sid FROM local_effects WHERE effect_id = ?",
-                                  (effect(owner).effect_id,)).fetchone() == (owner.cid, owner.sid)
+        connection.execute("DELETE FROM local_effects WHERE effect_id = ?", (unknown.sid,))
+    backend._delete_historical_results((owner,))
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT count(*) FROM local_effects").fetchone() == (0,)
 
 
-def test_effect_identity_cannot_cross_session_boundaries(tmp_path):
-    first, second = target(), target()
-    journal = LocalEffectJournal(tmp_path / "effects.db", cid=first.cid, sid=first.sid)
-    asyncio.run(journal.begin(effect(first)))
-    other = LocalEffectJournal(tmp_path / "effects.db", cid=second.cid, sid=second.sid)
-    for operation in (other.inspect(effect(first)), other.begin(effect(first)), other.commit(effect(first), {})):
-        with pytest.raises(SessionDeletionConflict, match="ownership"):
-            asyncio.run(operation)
+def test_deletion_never_creates_an_effect_store(tmp_path):
+    owner = target()
+    backend = store(tmp_path, owner)
+    backend._delete_historical_results((owner,))
+    assert not backend.effects_path.exists()
 
 
 def test_retry_rejects_changed_database_and_transcript_locations(tmp_path):

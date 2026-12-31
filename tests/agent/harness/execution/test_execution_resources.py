@@ -1,37 +1,14 @@
 # -*- coding: utf-8 -*-
 
-from types import SimpleNamespace
-from unittest.mock import (
-    AsyncMock,
-    Mock,
-)
+from unittest.mock import Mock
 
 import pytest
 
 from agent.harness.execution.resources import ExecutionResources
 
 
-def _resources(
-) -> tuple[ExecutionResources, SimpleNamespace]:
-    runtime = SimpleNamespace(with_session=AsyncMock())
-    runtime_builder = Mock(return_value=runtime)
-
-    async def await_cleanup(awaitable):
-        return await awaitable
-
-    resources = ExecutionResources(
-        tool_runtime_builder=runtime_builder,
-        mcp_config=None,
-        await_cleanup=await_cleanup,
-    )
-    return resources, SimpleNamespace(
-        runtime=runtime,
-        sources=runtime_builder.call_args.args[0],
-    )
-
-
 def test_execution_resources_own_service_profile_and_environment_snapshot() -> None:
-    resources, _owned = _resources()
+    resources = ExecutionResources()
     environment = {"paths": ["sample-runtime"]}
 
     resources.link_service(environment)
@@ -51,7 +28,7 @@ def test_execution_resources_own_service_profile_and_environment_snapshot() -> N
 
 
 def test_execution_resources_reject_profile_change_when_service_is_unlinked() -> None:
-    resources, _owned = _resources()
+    resources = ExecutionResources()
 
     with pytest.raises(RuntimeError, match="not linked"):
         resources.set_service_tool_profile("api")
@@ -59,7 +36,7 @@ def test_execution_resources_reject_profile_change_when_service_is_unlinked() ->
 
 @pytest.mark.anyio
 async def test_execution_resources_close_owned_runtime_resources() -> None:
-    resources, owned = _resources()
+    resources = ExecutionResources()
     resources.external_mcp.reset = Mock()
     resources.link_service(tool_profile="api")
 
@@ -69,22 +46,23 @@ async def test_execution_resources_close_owned_runtime_resources() -> None:
     resources.external_mcp.reset.assert_called_once_with()
 
 
-@pytest.mark.anyio
-async def test_execution_resources_delegate_complete_tool_session_contract() -> None:
-    resources, owned = _resources()
-    callback = AsyncMock()
-    before_user_flow = AsyncMock()
-    owned.runtime.with_session.return_value = "completed"
-
-    result = await resources.with_mcp_session(
-        {"primary": {"model": "test-model"}},
-        callback,
-        before_user_flow=before_user_flow,
-    )
-
-    assert result == "completed"
-    owned.runtime.with_session.assert_awaited_once_with(
-        {"primary": {"model": "test-model"}},
-        callback,
-        before_user_flow=before_user_flow,
-    )
+def test_scoped_credentials_rotate_before_expiration_and_on_relink(monkeypatch):
+    issue = Mock(side_effect=["one", "two", "three", "four"])
+    clock = Mock(return_value=0)
+    monkeypatch.setattr("agent.harness.execution.resources.time.time", clock)
+    resources = ExecutionResources(issue_token=issue)
+    assert resources.service_token() is None
+    issue.assert_not_called()
+    resources.link_service(tool_profile="app")
+    assert resources.service_token() == "one"
+    clock.return_value = 1799
+    assert resources.service_token() == "one"
+    clock.return_value = 1800
+    assert resources.service_token() == "two"
+    resources.set_service_tool_profile("api")
+    assert resources.service_token() == "three"
+    issue.assert_called_with("api")
+    resources.unlink_service()
+    assert resources.service_token() is None
+    resources.link_service(tool_profile="api")
+    assert resources.service_token() == "four"

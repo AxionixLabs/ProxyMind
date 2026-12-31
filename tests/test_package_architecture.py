@@ -82,6 +82,63 @@ def test_tool_service_is_independent_of_client_packages() -> None:
     assert violations == []
 
 
+def test_client_does_not_implement_a_tool_dispatcher_or_mcp_client() -> None:
+    """允许对外 MCP 服务端和启动探测，外接工具的注册与调用必须由内核负责。"""
+    violations: list[str] = []
+    retired_methods = {"call_tool", "list_tools", "with_mcp_session", "register_tool"}
+    retired_requests = {"tools/list", "tools/call", "thread/tools/replace", "item/tool/call"}
+    for path in _production_python_sources():
+        for node in ast.walk(_parsed_source(path)):
+            if isinstance(node, ast.ImportFrom):
+                modules = {node.module or ""}
+                if node.module == "mcp":
+                    modules.update(f"mcp.{alias.name}" for alias in node.names)
+            elif isinstance(node, ast.Import):
+                modules = {alias.name for alias in node.names}
+            elif isinstance(node, ast.Constant) and node.value in retired_requests:
+                violations.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {node.value}")
+                continue
+            elif isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
+                method = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+                if method in retired_methods:
+                    violations.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {method}")
+                continue
+            else:
+                continue
+            for module in modules:
+                if module.startswith("mcp.client.") or module in {
+                    "mcp.client", "mcp.ClientSession", "mcp.StdioServerParameters",
+                }:
+                    violations.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}")
+    assert not violations, "client owns tool dispatch:\n" + "\n".join(violations)
+
+
+def test_historical_tool_results_are_only_referenced_by_session_deletion() -> None:
+    """旧工具流水只允许删除历史记录，现行轮次使用内核协议回执。"""
+    assert not any((PROJECT_ROOT / "agent/stores/effects").rglob("*.py"))
+    deletion = PROJECT_ROOT / "agent/stores/sessions/deletion.py"
+    tables = ("local_effects", "local_tool_results")
+    for path in _production_python_sources():
+        source = path.read_text(encoding="utf-8").lower()
+        if not any(table in source for table in tables):
+            continue
+        assert path == deletion, path
+        for node in ast.walk(_parsed_source(path)):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                sql = " ".join(node.value.lower().split())
+                if any(table in sql for table in tables):
+                    assert not sql.startswith(("create ", "insert ", "update ", "replace ")), sql
+    cleanup = deletion.read_text(encoding="utf-8")
+    assert "self._delete_historical_results(" in cleanup
+    assert "?mode=rw" in cleanup
+    for table in tables:
+        assert f"DELETE FROM {table} WHERE cid = ? AND sid = ?" in cleanup
+    turn_setup = (PROJECT_ROOT / "agent/adapters/protocol/turn_setup.py").read_text(encoding="utf-8")
+    assert "client.submit_once(" in turn_setup
+    receipts = (PROJECT_ROOT / "protocol/eidos/receipts.py").read_text(encoding="utf-8")
+    assert "class ReceiptStore:" in receipts
+
+
 def test_movable_tests_do_not_derive_root_from_file_depth() -> None:
     """确保可迁移测试从 pytest fixture 接收仓库根。"""
     violations: list[str] = []

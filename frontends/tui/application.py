@@ -14,13 +14,10 @@ from agent.domain.policies import PermissionSettings
 from agent.domain.tool_policy import ToolFilterMode
 from agent.ports import (
     AttachmentStatePort,
-    BeforeToolSession,
     FrontendActivityPort,
-    McpSessionPort,
     ProcessLifecyclePort,
     RootConversationPort,
     TurnForegroundLifecyclePort,
-    WorkspaceRuntime,
 )
 from agent.ports.conversation import ThreadTasksPort
 from agent.ports.environment import ExecutionEnvironment
@@ -28,6 +25,7 @@ from agent.ports.mcp_runtime import (
     McpControlRequest,
     McpControlResult,
     McpRuntimeSnapshot,
+    McpServiceSnapshot,
 )
 from agent.ports.process_tools import KernelTerminalPort
 from agent.ports.workspace import (
@@ -48,9 +46,6 @@ __all__ = (
     "TuiSettingsPort",
     "TuiSubagentPort",
 )
-
-
-SessionResult = typing.TypeVar("SessionResult")
 
 
 class TuiSettingsPort(typing.Protocol):
@@ -95,6 +90,11 @@ class ExternalMcpOwnerPort(typing.Protocol):
         """读取带实例身份的本地事实，不建立连接。"""
         ...
 
+    @property
+    def observed_services(self) -> tuple[McpServiceSnapshot, ...]:
+        """返回内核最近公布的 MCP 服务，不触发发现或创建会话。"""
+        ...
+
     async def control(
         self,
         request: McpControlRequest,
@@ -122,18 +122,6 @@ class TuiExecutionResourcesPort(typing.Protocol):
 
     def unlink_service(self) -> None:
         """解除本地服务工具链接。"""
-        ...
-
-    async def with_mcp_session(
-        self,
-        pref_config: dict[str, typing.Any],
-        function: Callable[
-            [McpSessionPort, list[dict[str, typing.Any]]],
-            Awaitable[SessionResult],
-        ],
-        before_user_flow: BeforeToolSession | None = None,
-    ) -> SessionResult:
-        """使用当前工具目录运行一个短期 MCP 会话。"""
         ...
 
 
@@ -206,17 +194,16 @@ class ResumeApplicationHost(typing.Protocol):
     history_workspace: str
     lifecycle: ProcessLifecyclePort
     settings: TuiSettingsPort
-    workspace_runtime: WorkspaceRuntime
     file_search: FileSearchPort
 
     async def skill_catalog(self) -> tuple[SkillSpec, ...]:
         """由组合根在当前工作区读取内核技能，供启动、恢复和菜单刷新使用。"""
         ...
 
-    async def prepare_workspace(
+    def prepare_workspace(
         self, workspace: Path, resolution: ConfigResolution,
     ) -> WorkspaceChangePort:
-        """准备目标工作区并移交提交、清理责任，失败时保留当前会话。"""
+        """准备目标工作区并移交提交责任，失败时保留当前会话。"""
         ...
 
 
@@ -245,7 +232,6 @@ class TuiApplicationHost(ResumeApplicationHost, typing.Protocol):
     subagents: TuiSubagentPort
     terminals: KernelTerminalPort
     thread_tasks: ThreadTasksPort
-    workspace_runtime: WorkspaceRuntime
 
 
 if __name__ == '__main__':

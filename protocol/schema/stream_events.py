@@ -10,11 +10,6 @@ from dataclasses import (
 
 TurnCompletedStatus: typing.TypeAlias = typing.Literal["completed", "failed", "interrupted", "cancelled"]
 
-EffectReplay: typing.TypeAlias = typing.Literal[
-    "safe",
-    "manual"
-]
-
 ContextCompactionPhase: typing.TypeAlias = typing.Literal[
     "pre_turn",
     "mid_turn",
@@ -25,14 +20,6 @@ ContextCompactionTrigger: typing.TypeAlias = typing.Literal[
     "automatic",
     "manual",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class ExecutionEffect:
-    """描述客户端执行前必须遵守的持久效果约束。"""
-    effect_id: str
-    fingerprint: str
-    replay: EffectReplay
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

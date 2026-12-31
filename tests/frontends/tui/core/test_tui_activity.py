@@ -576,18 +576,8 @@ async def test_stale_external_mcp_lease_cannot_clear_new_startup_activity() -> N
 
 
 @pytest.mark.anyio
-async def test_model_submission_marks_pending_before_inline_process_detach(
-    monkeypatch,
-) -> None:
+async def test_model_submission_marks_pending_before_next_input() -> None:
     runtime = TuiRuntime()
-    detach_started = asyncio.Event()
-    release_detach = asyncio.Event()
-
-    async def detach() -> None:
-        detach_started.set()
-        await release_detach.wait()
-
-    monkeypatch.setattr(runtime, "detach_inline_process", detach)
 
     read_task = asyncio.create_task(runtime.read_message(PromptContext(
         model="test-model",
@@ -595,12 +585,9 @@ async def test_model_submission_marks_pending_before_inline_process_detach(
     runtime.screen.input.buffer.text = "continue the task"
     runtime.submissions.accept_input(runtime.screen.input.buffer)
 
-    await detach_started.wait()
+    assert await read_task == "continue the task"
     assert runtime.turn_start_pending
     assert runtime.submission_deferred
-
-    release_detach.set()
-    assert await read_task == "continue the task"
 
     runtime.set_turn_start_pending(False)
     assert not runtime.turn_start_pending

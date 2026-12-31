@@ -1,10 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-from .capabilities import (
-    McpToolDefinition,
-    McpToolResult,
-)
 from .commands import (
     RunCommand,
     SubmitReviewCommand,
@@ -43,6 +39,4 @@ __all__ = (
     "SteerTurnInput",
     "ConversationForkReceipt",
     "ForkPrompt",
-    "McpToolDefinition",
-    "McpToolResult",
 )

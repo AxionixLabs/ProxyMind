@@ -17,7 +17,7 @@ from tests.architecture.source_inventory import (
 def test_turn_execution_contract_is_owned_by_application() -> None:
     """确保 TurnExecution 只由 application 持有，Harness runner 不定义值对象。"""
     legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "turns" / "executor.py"
-    runner_path = PROJECT_ROOT / "agent" / "harness" / "execution" / "turn_runner.py"
+    runner_path = PROJECT_ROOT / "agent" / "harness" / "execution" / "root_runner.py"
     target_path = PROJECT_ROOT / "agent" / "application" / "turns" / "execution.py"
     ports_path = PROJECT_ROOT / "agent" / "ports" / "hooks.py"
     assert not legacy_path.is_file(), "legacy runtime turn executor still exists"
@@ -69,7 +69,7 @@ def test_turn_execution_contract_is_owned_by_application() -> None:
 
 def test_turn_executor_uses_runtime_port_without_controller_reflection() -> None:
     """确保 Harness runner 只消费 Turn 运行时端口，不反射具体 Controller。"""
-    target_path = PROJECT_ROOT / "agent" / "harness" / "execution" / "turn_runner.py"
+    target_path = PROJECT_ROOT / "agent" / "harness" / "execution" / "root_runner.py"
     tree = ast.parse(target_path.read_text(encoding="utf-8-sig"), filename=str(target_path))
 
     imported_modules: list[str] = []
@@ -82,7 +82,14 @@ def test_turn_executor_uses_runtime_port_without_controller_reflection() -> None
             imported_names.extend(alias.name for alias in node.names)
 
     assert f"{LEGACY_APP}.controller" not in imported_modules
-    assert "TurnExecutionRuntimePort" in imported_names
+    assert {"ExecutionKernel", "TurnForegroundLifecyclePort"} <= set(imported_names)
+    foreground_calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id == "run_foreground_turn"
+    ]
+    assert len(foreground_calls) == 1
+    assert ast.unparse(foreground_calls[0].args[1]) == "kernel.run"
     imported_roots = {
         module.partition(".")[0]
         for module in imported_modules
@@ -152,12 +159,13 @@ def test_root_turn_preparation_uses_session_port() -> None:
     assert not controller_accesses
 
 
-def test_mcp_session_contract_is_owned_by_agent_ports() -> None:
-    """确保 MCP 会话只由 agent ports 定义，runtime 不保留协议契约。"""
+def test_mcp_ports_expose_service_control_and_snapshots_only() -> None:
+    """宿主仅持有服务配置和状态，不定义外接 MCP 客户端会话。"""
     legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "mcp" / "contracts.py"
-    target_path = PROJECT_ROOT / "agent" / "ports" / "mcp_session.py"
+    target_path = PROJECT_ROOT / "agent" / "ports" / "mcp_runtime.py"
     assert not legacy_path.is_file(), "legacy MCP session contract still exists"
-    assert target_path.is_file(), "agent MCP session port is missing"
+    assert not (target_path.parent / "mcp_session.py").exists()
+    assert target_path.is_file(), "agent MCP control port is missing"
 
     violations: list[str] = []
     for path in _all_python_sources():
@@ -168,7 +176,7 @@ def test_mcp_session_contract_is_owned_by_agent_ports() -> None:
                 modules = tuple(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 modules = (node.module or "",)
-            if f"{LEGACY_APP}.runtime.mcp.contracts" in modules:
+            if {f"{LEGACY_APP}.runtime.mcp.contracts", "agent.ports.mcp_session"}.intersection(modules):
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}:{node.lineno}")
     assert not violations, "legacy MCP session imports remain:\n" + "\n".join(violations)
 
@@ -178,7 +186,12 @@ def test_mcp_session_contract_is_owned_by_agent_ports() -> None:
         for node in target_tree.body
         if isinstance(node, ast.ClassDef)
     }
-    assert target_classes == {"McpSessionPort"}
+    assert {"McpRuntime", "McpConfigReader", "McpServiceSnapshot"} <= target_classes
+    assert "McpSessionPort" not in target_classes
+    assert not {
+        node.name for node in ast.walk(target_tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }.intersection({"call_tool", "list_tools"})
     target_violations: list[str] = []
     for node in ast.walk(target_tree):
         modules: tuple[str, ...] = ()
@@ -200,11 +213,9 @@ def test_turn_execution_ports_are_owned_by_agent_ports() -> None:
             PROJECT_ROOT / "agent" / "ports" / "turns.py": {
                 "ExecutionKernel",
                 "TurnCleanupPort",
-                "TurnExecutionRuntimePort",
                 "TurnStartResultPort",
                 "RootTurnSessionPort",
                 "TurnInputEventHandler",
-                "TurnOperation",
                 "TurnSessionContextPort",
                 "TurnSessionStatePort",
                 "TurnResultPort",
@@ -212,7 +223,7 @@ def test_turn_execution_ports_are_owned_by_agent_ports() -> None:
     }
     legacy_path = PROJECT_ROOT / LEGACY_APP / "runtime" / "turns" / "executor.py"
     implementation_paths = (
-        PROJECT_ROOT / "agent" / "harness" / "execution" / "turn_runner.py",
+        PROJECT_ROOT / "agent" / "harness" / "execution" / "root_runner.py",
     )
     assert not legacy_path.is_file(), "legacy runtime executor still exists"
 
@@ -246,6 +257,7 @@ def test_turn_execution_ports_are_owned_by_agent_ports() -> None:
             if isinstance(node, ast.ClassDef) and node.name in {
                 "TurnResult",
                 "TurnOperation",
+                "TurnExecutionRuntimePort",
                 "SubagentExecutionPort",
                 "SubagentOperation",
             }:
@@ -311,11 +323,13 @@ def test_extension_execution_is_exclusive_to_native_kernel() -> None:
         "mcp/oauth_credentials", "mcp/oauth_callback",
     ):
         assert not (PROJECT_ROOT / "infrastructure" / (file + ".py")).exists()
-    port = (PROJECT_ROOT / "agent/ports/tool_runtime.py").read_text(encoding="utf-8")
+    assert not (PROJECT_ROOT / "agent/ports/tool_runtime.py").exists()
+    port = (PROJECT_ROOT / "agent/ports/mcp_runtime.py").read_text(encoding="utf-8")
     assert "ExternalToolGroupPort" not in port
     assert "call_hook_tool" not in port
     assert "external_tools" not in port
-    assert (PROJECT_ROOT / "frontends/mcp/server.py").exists()
+    server = (PROJECT_ROOT / "frontends/mcp/server.py").read_text(encoding="utf-8")
+    assert "FastMCP(" in server and 'name="agent_execute"' in server
 
 
 def test_kernel_owns_command_policy_and_native_tools() -> None:
@@ -324,6 +338,9 @@ def test_kernel_owns_command_policy_and_native_tools() -> None:
         "agent/domain/execution_policy",
         "agent/application/tools/processes.py",
         "agent/application/tools/media.py",
+        "agent/application/approvals/network.py",
+        "agent/ports/network.py",
+        "infrastructure/config/network_rules.py",
         "infrastructure/config/execution_policy_manager.py",
         "infrastructure/config/execution_policy.py",
         "infrastructure/platform/command_safety",
@@ -340,4 +357,3 @@ def test_kernel_owns_command_policy_and_native_tools() -> None:
                     "create_exec_approval_requirement_for_command", "_authorize_nested_tool",
                     "persist_execpolicy_amendment", "process_tools", "media_tools",
                 }, path
-    assert (PROJECT_ROOT / "infrastructure/config/network_rules.py").is_file()

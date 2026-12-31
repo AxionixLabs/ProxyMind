@@ -12,10 +12,8 @@ from agent.ports.environment import (
     ShowPrompt,
     SignInPrompt,
 )
-from infrastructure.config.cloud_auth import (
-    CloudAuth,
-    write_private_state,
-)
+from infrastructure.config.cloud_auth import CloudAuth
+from infrastructure.config.private_state import write_private_state
 from metadata import const
 from protocol.client.cloud_auth import (
     CloudAuthError,

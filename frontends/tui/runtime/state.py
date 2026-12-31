@@ -3,64 +3,10 @@
 
 import contextlib
 import contextvars
-import copy
 import typing
 from dataclasses import dataclass
 
 from ..core.activity import ActivityLease
-
-
-@dataclass(frozen=True, slots=True)
-class ProcessCompletion(object):
-    """保存尚未由用户确认的后台进程完成状态。"""
-    snapshot: dict[str, typing.Any]
-    label: str
-
-
-class ProcessCompletionStore(object):
-    """按完成顺序保存进程快照，并隔离调用方的后续修改。"""
-
-    def __init__(self) -> None:
-        self._items: dict[str, ProcessCompletion] = {}
-
-    def retain(
-        self,
-        snapshot: dict[str, typing.Any],
-        *,
-        label: str,
-    ) -> bool:
-        """保存有效会话快照，并返回是否发生了状态变更。"""
-        session_id = str(snapshot.get("session_id") or "").strip()
-        if not session_id:
-            return False
-
-        self._items.pop(session_id, None)
-        self._items[session_id] = ProcessCompletion(
-            snapshot=copy.deepcopy(snapshot),
-            label=str(label or "").strip(),
-        )
-        return True
-
-    def snapshots(self) -> tuple[dict[str, typing.Any], ...]:
-        """返回与内部状态隔离的全部完成快照。"""
-        return tuple(
-            copy.deepcopy(item.snapshot)
-            for item in self._items.values()
-        )
-
-    def acknowledge(self, session_id: typing.Any) -> bool:
-        """移除指定会话快照，并返回是否命中。"""
-        sid = str(session_id or "").strip()
-        return bool(sid and self._items.pop(sid, None) is not None)
-
-    def latest_label(self, fallback: str) -> str:
-        """返回最近完成项标签；没有完成项时返回运行中标签。"""
-        completion = next(reversed(self._items.values()), None)
-        return completion.label if completion is not None else fallback
-
-    def clear(self) -> None:
-        """清空全部尚未确认的完成状态。"""
-        self._items.clear()
 
 
 @dataclass

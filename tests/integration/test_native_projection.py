@@ -258,7 +258,7 @@ async def test_native_usage_previews_only_the_active_turn_and_commits_once(recor
     )
     sink = NativeOutput(
         AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(),
-        source_thread=("thread", AsyncMock()), host=HostCallbacks(ctx, {}, {}, None),
+        source_thread=("thread", AsyncMock()), host=HostCallbacks(ctx, {}, None),
     )
     event = _usage(api, 56_000)
     for field in ("turn_id", "thread_id"):

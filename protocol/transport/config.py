@@ -13,7 +13,6 @@ BASE_URL = r"http://127.0.0.1:3333"
 MCP_ED   = r"/tools/mcp"
 MCP_SERVER_NAME = "tool-service"
 
-MASTER   = r"7zUyfFya8Av0_ixhxKgLeGfVkKF0xy5qQw9pGnEobEZx6kgjKmrUVHiUvdlibNKwybf_H1vRt7_-2PfMLmtACA%"
 ISSUER   = r"https://auth.tools.local/issuer"
 AUDIENCE = r"tool-service-mcp"
 

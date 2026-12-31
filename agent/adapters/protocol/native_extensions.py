@@ -29,6 +29,7 @@ from agent.protocol.json_value import (
     freeze_json,
     thaw_json,
 )
+from protocol.transport import config as transport
 
 if typing.TYPE_CHECKING:
     from protocol.eidos.client import (
@@ -122,9 +123,18 @@ def mcp_config(raw: ThawedJsonValue, selections: dict[str, bool]) -> Payload:
     return {"mcp_servers": thaw_json(freeze_json(servers, field_name="mcp_servers"))}
 
 
-def with_mcp_environment(config: EidosConfig, extensions: Payload) -> EidosConfig:
+def with_mcp_environment(
+    config: EidosConfig, extensions: Payload, *, service_token: str | None = None,
+) -> EidosConfig:
     """仅向内核子进程传递启用服务显式引用的变量，禁止在启动参数里放置密钥。"""
     servers = extensions.get("mcp_servers")
+    variable_name = "HELIX_MCP_TOKEN"
+    if service_token is not None:
+        if not service_token or config.server_url or config.env is None:
+            raise ValueError("本地工具凭据只能用于本机内核")
+        servers = extensions.setdefault("mcp_servers", {})
+        if not isinstance(servers, dict) or any(name.casefold() == "helix" for name in servers):
+            raise ValueError("The MCP server name helix is reserved for the linked service.")
     if not isinstance(servers, dict):
         return config
     env = dict(config.env or {})
@@ -135,12 +145,26 @@ def with_mcp_environment(config: EidosConfig, extensions: Payload) -> EidosConfi
         names = list(headers.values()) if isinstance(headers, dict) else []
         if "bearer_token_env_var" in server:
             names.append(server["bearer_token_env_var"])
+        inherited = server.get("env_vars")
+        if service_token and any(
+            isinstance(key, str) and key.upper() == variable_name
+            for key in (*names, *(inherited if isinstance(inherited, list) else []))
+        ):
+            raise ValueError(f"MCP 服务 {name} 引用了保留凭据")
         for variable in names:
             if not isinstance(variable, str) or not os.environ.get(variable):
                 raise ValueError(f"MCP 服务 {name} 缺少认证环境变量")
             if variable in env and env[variable] != os.environ[variable]:
                 raise ValueError(f"MCP 服务 {name} 的认证变量与内核环境冲突")
             env[variable] = os.environ[variable]
+    if service_token is not None:
+        env[variable_name] = service_token
+        servers["helix"] = {
+            "url": transport.BASE_URL + transport.MCP_ED,
+            "bearer_token_env_var": variable_name,
+            "required": True,
+            "tool_timeout_sec": 1800,
+        }
     return replace(config, env=env)
 
 

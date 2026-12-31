@@ -19,7 +19,7 @@ def setup_host(*choices, preset="auto", computer=True, registered=True):
         sid="local", turn_id="local-turn", agent=SimpleNamespace(agent_id="root"),
         permissions=preset_permissions(preset),
     )
-    host = HostCallbacks(context, {}, {}, AsyncMock())
+    host = HostCallbacks(context, {}, AsyncMock())
     host.active_turn = ("thread", "turn")
     host.elicitation.request_elicitation.side_effect = [
         approval(choice) if choice not in ("cancel", "decline") else ElicitationResponse(choice)

@@ -6,9 +6,6 @@ import contextlib
 import typing
 
 from agent.ports.frontend import ActivityStatusKind
-from agent.application.views.contracts import PresentationView
-from frontends.interaction import PromptContext
-from frontends.terminal.capabilities import TerminalCapabilities
 from frontends.tui.contracts.menu import MenuRequest
 from frontends.tui.contracts.pager import StaticPagerRequest
 from frontends.tui.contracts.resume import (
@@ -17,10 +14,7 @@ from frontends.tui.contracts.resume import (
 )
 from frontends.tui.contracts.text import FragmentBlock
 from agent.application.config.skills import SkillSpec
-from ..core.document import (
-    TuiBlockKind,
-    WidthBlockRenderer,
-)
+from ..core.document import TuiBlockKind
 from ..core.interrupt import InterruptDisposition
 from ..core.queued import (
     SteerResolution,
@@ -329,8 +323,6 @@ class ForegroundRuntimePort(typing.Protocol):
 class ProcessRuntimePort(typing.Protocol):
     """描述进程 feature 在一个 TUI 会话内可使用的最小运行时能力。"""
 
-    context: PromptContext
-
     @property
     def execution_active(self) -> bool:
         """判断当前是否仍有前台模型轮次。"""
@@ -338,26 +330,6 @@ class ProcessRuntimePort(typing.Protocol):
 
     def add_turn_finished_callback(self, callback: typing.Callable[[], None]) -> typing.Callable[[], None]:
         """订阅轮次收束，进程监视器退出时调用返回的解绑函数。"""
-        ...
-
-    @property
-    def terminal_capabilities(self) -> TerminalCapabilities:
-        """返回会话冻结的终端能力。"""
-        ...
-
-    @property
-    def inline_process_session_id(self) -> str:
-        """返回当前嵌入正文的进程会话标识。"""
-        ...
-
-    @property
-    def inline_process_session_ids(self) -> tuple[str, ...]:
-        """返回仍由 UserShell watcher 管理的全部会话标识。"""
-        ...
-
-    @property
-    def background_process_session_ids(self) -> frozenset[str]:
-        """返回已切入后台的 UserShell 会话标识。"""
         ...
 
     @property
@@ -369,34 +341,6 @@ class ProcessRuntimePort(typing.Protocol):
         """更新进程状态摘要行。"""
         ...
 
-    def set_user_shell_status_label(self, label: str) -> None:
-        """更新手动 Shell 后台动画摘要行。"""
-        ...
-
-    def set_background_shell_status_label(self, label: str) -> None:
-        """更新全部后台 Shell 动画摘要行。"""
-        ...
-
-    def process_completion_snapshots(self) -> tuple[dict[str, typing.Any], ...]:
-        """返回等待用户确认的进程完成快照。"""
-        ...
-
-    def acknowledge_process_completion(self, session_id: typing.Any) -> None:
-        """确认并移除一项进程完成快照。"""
-        ...
-
-    def suppress_process_completion(self, session_id: str) -> None:
-        """抑制用户主动停止会话产生的完成摘要。"""
-        ...
-
-    def consume_suppressed_process_completion(self, session_id: str) -> bool:
-        """消费一项已抑制的进程完成标识。"""
-        ...
-
-    def cancel_background_session_task(self, session_id: str) -> None:
-        """取消指定进程会话的后台监视任务。"""
-        ...
-
     def append_block(
         self,
         block: FragmentBlock,
@@ -404,144 +348,6 @@ class ProcessRuntimePort(typing.Protocol):
         kind: TuiBlockKind = "system"
     ) -> None:
         """追加进程 feature 产生的稳定正文。"""
-        ...
-
-    def begin_inline_process(
-        self,
-        session_id: str,
-        block: FragmentBlock,
-        *,
-        transcript_block: FragmentBlock | None = None,
-        gap_before: int | None = None
-    ) -> asyncio.Future[typing.Any]:
-        """在正文中创建可更新的 Shell 执行单元。"""
-        ...
-
-    async def handoff_inline_process(self) -> None:
-        """提交当前 Shell 并等待其稳定正文进入终端滚屏区。"""
-        ...
-
-    async def start_inline_process(
-        self,
-        session_id: str,
-        block: FragmentBlock,
-        *,
-        transcript_block: FragmentBlock | None = None,
-        gap_before: int | None = None
-    ) -> asyncio.Future[typing.Any]:
-        """按顺序完成前一 Shell 的交接并创建新的正文执行单元。"""
-        ...
-
-    def update_inline_process(
-        self,
-        block: FragmentBlock,
-        *,
-        session_id: str | None = None,
-        transcript_block: FragmentBlock | None = None,
-        gap_before: int | None = None
-    ) -> None:
-        """更新正文中的 Shell 执行单元。"""
-        ...
-
-    def resolve_inline_process(
-        self,
-        value: typing.Any = None,
-        *,
-        session_id: str | None = None
-    ) -> None:
-        """提交 Shell 执行单元的动作结果。"""
-        ...
-
-    async def wait_inline_process_settled(
-        self,
-        session_id: str | None = None
-    ) -> None:
-        """等待正文中的 Shell 执行单元收束。"""
-        ...
-
-    def dismiss_inline_process(self, session_id: str | None = None) -> None:
-        """清理未提交的 Shell 执行单元。"""
-        ...
-
-    def mark_inline_process_background(self, session_id: str) -> None:
-        """把已切后台的 UserShell 标记为后台终端。"""
-        ...
-
-    def append_history_block(
-        self,
-        block: FragmentBlock,
-        *,
-        kind: TuiBlockKind = "operation",
-        transcript_block: FragmentBlock | None = None,
-        source: PresentationView | None = None,
-        raw_text: str | None = None,
-        display_renderer: WidthBlockRenderer | None = None,
-        display_render_width: int | None = None,
-    ) -> None:
-        """追加后台命令完成历史，不修改原稳定块。"""
-        ...
-
-    def settle_detached_inline_process(
-        self,
-        session_id: str
-    ) -> None:
-        """释放已完成后台 Shell 的运行状态。"""
-        ...
-
-    def commit_inline_process(
-        self,
-        block: FragmentBlock,
-        *,
-        session_id: str | None = None,
-        transcript_block: FragmentBlock | None = None,
-        retain_for_background: bool = False,
-        display_renderer: WidthBlockRenderer | None = None,
-        display_render_width: int | None = None,
-    ) -> None:
-        """把 Shell 执行单元及可选宽度重排入口提交为稳定正文。"""
-        ...
-
-    def commit_process_result(
-        self,
-        block: FragmentBlock,
-        *,
-        transcript_block: FragmentBlock | None = None
-    ) -> None:
-        """提交已结束且属于当前会话的进程摘要。"""
-        ...
-
-    def start_background_session_task(
-        self,
-        session_id: str,
-        coroutine: typing.Coroutine[typing.Any, typing.Any, None]
-    ) -> None:
-        """启动指定进程会话的唯一后台监视任务。"""
-        ...
-
-    def retain_process_completion(
-        self,
-        snapshot: dict[str, typing.Any],
-        *,
-        label: str
-    ) -> None:
-        """保存不属于当前会话的进程完成快照。"""
-        ...
-
-    def queue_background_block(
-        self,
-        block: FragmentBlock,
-        *,
-        transcript_block: FragmentBlock | None = None
-    ) -> None:
-        """在流式边界提交后台进程摘要。"""
-        ...
-
-    async def select_menu(self, request: MenuRequest) -> typing.Any:
-        """打开进程 feature 所需的菜单并返回用户选择。"""
-        ...
-
-    async def wait_for_process_routing_boundary(self) -> None:
-        """等待命令结果路由到稳定正文的安全边界。"""
         ...
 
 

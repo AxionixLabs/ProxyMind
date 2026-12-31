@@ -148,6 +148,10 @@ def test_tool_mode_policy_belongs_to_domain() -> None:
         "tool mode policy crosses its domain boundary:\n"
         + "\n".join(domain_violations)
     )
+    assert not any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        for node in tree.body
+    ), "tool mode constants must not own tool registration, filtering or dispatch"
 
 
 def test_turn_result_and_session_identity_boundaries_are_explicit() -> None:
@@ -306,7 +310,8 @@ def test_runtime_support_responsibilities_have_explicit_owners() -> None:
         for node in mcp_tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
-    assert "is_transport_close_exception" in mcp_functions
+    assert {"summarize_exception", "redact_external_text"} <= mcp_functions
+    assert not mcp_functions.intersection({"is_transport_close_exception", "exception_type_name"})
 
     session_violations = _forbidden_imports(
         "agent/harness/sessions",
@@ -420,7 +425,7 @@ def test_execution_context_contracts_are_owned_by_agent_application() -> None:
         for node in tree.body
         if isinstance(node, ast.ClassDef)
     }
-    assert classes == {"AgentContext", "TurnContext", "ToolInvocation"}
+    assert classes == {"AgentContext", "TurnContext"}
     violations = []
     forbidden_roots = {"infrastructure", LEGACY_APP, LEGACY_CORE, "observability", "server"}
     for node in ast.walk(tree):

@@ -44,14 +44,6 @@ async def test_prompt_context_is_loaded_before_runtime_open() -> None:
             }),
             permissions=preset_permissions("auto"),
         ),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(
-                running_exec_sessions=AsyncMock(return_value={
-                    "count": 1,
-                    "items": [{"command": "pytest -q"}],
-                }),
-            ),
-        ),
         set_history_workspace=workspace_updates.append,
     )
 
@@ -60,12 +52,7 @@ async def test_prompt_context_is_loaded_before_runtime_open() -> None:
     assert not runtime.active
     assert runtime.context.model == "gpt-test high"
     assert runtime.context.permissions_label == "Ask for approval"
-    assert runtime.screen.process_status.label == (
-        "1 background terminal running · /ps to view · /stop to close"
-    )
-    assert runtime.screen.background_shell_status.label == (
-        "1 background terminal running · /ps to view · /stop to close"
-    )
+    assert runtime.screen.process_status.label == ""
     assert workspace_updates == []
     host.settings.fresh_preferences.assert_awaited_once_with(ttl_sec=0.0)
 
@@ -121,11 +108,6 @@ async def test_first_trust_keeps_input_hidden_until_startup_finishes() -> None:
                         },
                     }),
                     permissions=preset_permissions("auto"),
-                ),
-                workspace_runtime=SimpleNamespace(
-                    coding=SimpleNamespace(
-                        running_exec_sessions=AsyncMock(return_value={}),
-                    ),
                 ),
                 set_history_workspace=lambda _workspace: None,
             )

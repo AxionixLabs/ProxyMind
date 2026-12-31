@@ -274,7 +274,6 @@ def test_application_presentation_ports_are_owned_by_agent() -> None:
         "progress.py",
         "run.py",
         "tool_display.py",
-        "tool_execution.py",
         "tools.py",
     }
 
@@ -373,7 +372,7 @@ def test_application_view_builders_are_pure_and_owned_by_application() -> None:
 
 
 def test_tool_execution_projection_has_application_ownership() -> None:
-    """确保工具展示投影归 application，SDK 执行与增强归基础设施。"""
+    """确保内核工具事件只经适配器投影到展示层。"""
     legacy_paths = (
         PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "display.py",
         PROJECT_ROOT / LEGACY_APP / "runtime" / "tools" / "progress.py",
@@ -388,7 +387,7 @@ def test_tool_execution_projection_has_application_ownership() -> None:
     assert not any(legacy_enhancement.rglob("*.py"))
 
     application_path = (
-        PROJECT_ROOT / "agent" / "application" / "views" / "tool_execution.py"
+        PROJECT_ROOT / "agent" / "application" / "views" / "tool_display.py"
     )
     application_tree = ast.parse(
         application_path.read_text(encoding="utf-8-sig"),
@@ -424,7 +423,21 @@ def test_tool_execution_projection_has_application_ownership() -> None:
         PROJECT_ROOT / "infrastructure" / "mcp" / "tool_execution.py",
         PROJECT_ROOT / "infrastructure" / "mcp" / "tool_invocation.py",
     )
-    assert all(path.is_file() for path in infrastructure_paths)
+    assert not any(path.is_file() for path in infrastructure_paths)
+    adapter = PROJECT_ROOT / "agent" / "adapters" / "protocol"
+    native = (adapter / "native.py").read_text(encoding="utf-8")
+    assert "await project_tool(" in native
+    assert "await project_review(" in native
+    callbacks = (adapter / "native_callbacks.py").read_text(encoding="utf-8")
+    requests = (PROJECT_ROOT / "protocol/eidos/requests.py").read_text(encoding="utf-8")
+    for method in (
+        "item/commandExecution/requestApproval",
+        "item/fileChange/requestApproval",
+        "item/permissions/requestApproval",
+        "mcpServer/elicitation/request",
+        "item/tool/requestUserInput",
+    ):
+        assert method in requests and method in callbacks, method
     infrastructure_violations = _forbidden_module_imports(
         "infrastructure",
         {
@@ -442,50 +455,20 @@ def test_tool_execution_projection_has_application_ownership() -> None:
     )
 
 
-def test_tool_execution_orchestration_is_harness_owned() -> None:
-    """确保宿主负责产品扩展工具，计划执行由内核负责。"""
+def test_tool_execution_orchestration_is_kernel_owned() -> None:
+    """模型调用原生工具与外部扩展均由内核负责，宿主不再中转。"""
     legacy_root = PROJECT_ROOT / LEGACY_APP / "runtime" / "tools"
     legacy_hook = PROJECT_ROOT / LEGACY_APP / "runtime" / "hooks" / "tool.py"
     assert not any(legacy_root.rglob("*.py"))
     assert not legacy_hook.exists()
 
-    target_paths = (
-        PROJECT_ROOT / "agent" / "application" / "tools" / "execution.py",
-        PROJECT_ROOT / "agent" / "harness" / "tools" / "client_calls.py",
-        PROJECT_ROOT / "agent" / "adapters" / "protocol" / "native.py",
-    )
-    for name in ("plan_calls.py", "plan_execution.py"):
-        assert not (PROJECT_ROOT / "agent" / "harness" / "tools" / name).exists()
-    assert all(path.is_file() for path in target_paths)
-
-    violations = _forbidden_imports(
-        "agent/harness/tools",
-        {
-            "backend",
-            "engine",
-            "frontends",
-            "infrastructure",
-            "mcp",
-            LEGACY_APP,
-            LEGACY_CORE,
-            "protocol",
-            "server",
-        },
-    )
-    assert not violations, "Harness tool orchestration crosses adapters:\n" + (
-        "\n".join(violations)
-    )
-
-    client_source = target_paths[1].read_text(encoding="utf-8-sig")
-    assert "CallToolResult" not in client_source
-    assert "ToolExecutionAdapter" in client_source
-
-    service_source = (
-        PROJECT_ROOT / "agent" / "application" / "services.py"
-    ).read_text(encoding="utf-8-sig")
-    root_source = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8-sig")
-    assert "tool_execution: ToolExecutionAdapter" in service_source
-    assert "tool_execution=McpToolExecutionAdapter()" in root_source
+    service = (PROJECT_ROOT / "agent/application/services.py").read_text(encoding="utf-8")
+    root = (PROJECT_ROOT / "main.py").read_text(encoding="utf-8")
+    assert "ToolExecutionAdapter" not in service + root
+    assert "kernel=NativeKernel(" in root
+    client = (PROJECT_ROOT / "protocol/eidos/client.py").read_text(encoding="utf-8")
+    for operation in ("thread/start", "turn/start", "review/start"):
+        assert operation in client, operation
 
 
 def test_kernel_owns_hook_execution_and_projects_events() -> None:
@@ -1005,7 +988,7 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
         assert f"{LEGACY_HOST}: typing.Any" not in feature_source
         assert 'getattr(controller, "conversation"' not in feature_source
         assert 'getattr(host, "animate"' not in feature_source
-        assert 'getattr(host.workspace_runtime, "coding"' not in feature_source
+        assert "workspace_runtime" not in feature_source
         assert 'getattr(host.frontend.application, "viewport"' not in feature_source
         assert (
             'getattr(controller.frontend.application, "viewport"'
@@ -1024,16 +1007,19 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
     tools_feature_source = (
         PROJECT_ROOT / "frontends" / "tui" / "features" / "tools.py"
     ).read_text(encoding="utf-8-sig")
-    assert "owner.snapshot.services" in tools_feature_source
+    assert "host.execution.external_mcp.observed_services" in tools_feature_source
+    assert "list_tools(" not in tools_feature_source
+    assert "call_tool(" not in tools_feature_source
     assert "service.tools" in tools_feature_source
     assert "external_group" not in tools_feature_source
     assert 'getattr(application, "viewport"' not in tools_feature_source
 
-    mcp_session_source = (
-        PROJECT_ROOT / "agent" / "ports" / "mcp_session.py"
+    mcp_runtime_source = (
+        PROJECT_ROOT / "agent" / "ports" / "mcp_runtime.py"
     ).read_text(encoding="utf-8-sig")
-    assert "def display_name_for_tool" not in mcp_session_source
-    assert "def mcp_approval_descriptor" not in mcp_session_source
+    assert "def display_name_for_tool" not in mcp_runtime_source
+    assert "def mcp_approval_descriptor" not in mcp_runtime_source
+    assert "server_stats" not in mcp_runtime_source
 
     tool_service_runtime_source = (
         PROJECT_ROOT / "frontends" / "tool_service" / "runtime.py"
@@ -1049,11 +1035,6 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
         PROJECT_ROOT / "frontends" / "tui" / "session" / "barriers.py"
     ).read_text(encoding="utf-8-sig")
     assert 'getattr(external_mcp, "started"' not in barrier_source
-
-    tool_runtime_source = (
-        PROJECT_ROOT / "agent" / "ports" / "tool_runtime.py"
-    ).read_text(encoding="utf-8-sig")
-    assert "server_stats" not in tool_runtime_source
 
     runtime_source = (
         PROJECT_ROOT / "frontends" / "tui" / "core" / "runtime.py"
@@ -1183,7 +1164,8 @@ def test_frontends_use_injected_application_hosts() -> None:
     assert "class CliCommandHost(ResumeApplicationHost, typing.Protocol)" in cli_dispatch
     tui_host = (frontend_root / "tui" / "application.py").read_text(encoding="utf-8-sig")
     assert "class ResumeApplicationHost(typing.Protocol)" in tui_host
-    assert "async def prepare_workspace(" in tui_host
+    assert "def prepare_workspace(" in tui_host
+    assert "workspace_runtime" not in tui_host
     assert "class McpApplicationHost(typing.Protocol)" in mcp_server
     assert "application_host_factory=create_application_host" in composition
     reverse_violations = _forbidden_imports(LEGACY_APP, {"frontends"})

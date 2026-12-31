@@ -183,7 +183,7 @@ async def test_cloud_approval_identifies_the_server_without_using_local_paths(tm
         cwd="/local", sid="s", turn_id="turn", permissions=SimpleNamespace(approval_policy="on-request"),
         approval_coordinator=coordinator,
     )
-    host = HostCallbacks(ctx, {}, {}, None, cloud_host=runtime.cloud_host)
+    host = HostCallbacks(ctx, {}, None, cloud_host=runtime.cloud_host)
     params = {"threadId": "t", "turnId": "turn", "itemId": "i", "environmentId": "local", "reason": "Read"}
     method = "item/permissions/requestApproval"
     denied = await host.answer(method, {**params, "permissions": {"fileSystem": {"read": ["C:/relative"]}}})

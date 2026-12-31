@@ -58,10 +58,6 @@ from frontends.tui.core.render import (
     wrap_formatted_lines,
 )
 from frontends.tui.core.runtime import TuiRuntime
-from frontends.tui.features.processes import (
-    exec_session_user_shell_block,
-    exec_session_summary_block,
-)
 from frontends.tui.core.screen import (
     FrameGeometry,
     _clear_terminal_for_resize_replay,
@@ -542,43 +538,6 @@ def test_active_block_keeps_spacing_while_it_is_updated_and_committed() -> None:
 
     assert _document_text(document) == "tool\n\nfinal"
     assert document.blocks[-1].kind == "assistant"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("gap_before", "expected_gap"),
-    [(None, "\n\n"), (2, "\n\n\n")],
-)
-async def test_inline_process_keeps_requested_spacing_before_title(
-    gap_before: int | None,
-    expected_gap: str,
-) -> None:
-    runtime = TuiRuntime()
-    runtime.append_block(_block("Finished"), kind="system")
-
-    process = runtime.begin_inline_process(
-        "exec_shell",
-        _block("Exec running"),
-        gap_before=gap_before,
-    )
-
-    assert _document_text(runtime.document) == f"Finished{expected_gap}Exec running"
-
-    runtime.update_inline_process(
-        _block("Exec updated"),
-        session_id="exec_shell",
-        gap_before=gap_before,
-    )
-    assert _document_text(runtime.document) == f"Finished{expected_gap}Exec updated"
-
-    runtime.resolve_inline_process("done", session_id="exec_shell")
-    assert await process == "done"
-    runtime.commit_inline_process(
-        _block("Exec complete"),
-        session_id="exec_shell",
-    )
-
-    assert _document_text(runtime.document) == f"Finished{expected_gap}Exec complete"
 
 
 def test_running_command_error_enters_document_after_active_block() -> None:
@@ -1667,130 +1626,6 @@ async def test_long_stream_grows_after_approval_and_consecutive_tools() -> None:
                 await approval_task
             runtime.set_execution_active(False)
             await runtime.activity.clear()
-            await runtime.close()
-
-
-@pytest.mark.anyio
-async def test_inline_shell_grows_known_viewport_like_stream_content() -> None:
-    with create_pipe_input() as pipe_input:
-        output = _KnownInlineHeightOutput(
-            columns=80,
-            rows=18,
-            available_rows=6,
-        )
-        runtime = TuiRuntime(input_obj=pipe_input, output_obj=output)
-
-        await runtime.open()
-        process = None
-        try:
-            input_rows = []
-            screen_heights = []
-
-            for line_count in (1, 2, 4):
-                snapshot = {
-                    "ok": True,
-                    "session_id": "exec_shell",
-                    "command": "ping -t 8.8.8.8",
-                    "status": "running",
-                    "origin": "tui_shell",
-                    "output_lines": [
-                        f"reply {index}"
-                        for index in range(line_count)
-                    ],
-                }
-                block = exec_session_user_shell_block(
-                    snapshot,
-                    terminal_width=80,
-                )
-                if process is None:
-                    process = runtime.begin_inline_process(
-                        "exec_shell",
-                        block,
-                    )
-                else:
-                    runtime.update_inline_process(
-                        block,
-                        session_id="exec_shell",
-                    )
-
-                screen = await _render_next_frame(runtime)
-                positions = screen.visible_windows_to_write_positions
-                input_rows.append(
-                    positions[runtime.screen.input.window].ypos
-                )
-                screen_heights.append(screen.height)
-
-                assert runtime.screen._bottom_pane_top_inset_visible()
-                visible = _rendered_screen_text(screen)
-                assert "Running ping -t 8.8.8.8" in visible
-                assert f"reply {line_count - 1}" in visible
-
-            assert input_rows == [4, 5, 7]
-            assert screen_heights == [7, 8, 10]
-        finally:
-            if runtime.inline_process_session_id:
-                runtime.resolve_inline_process("detach", session_id="exec_shell")
-                if process is not None:
-                    await process
-                runtime.dismiss_inline_process("exec_shell")
-            await runtime.close()
-
-
-@pytest.mark.anyio
-async def test_inline_shell_crops_title_only_after_cell_exceeds_terminal() -> None:
-    with create_pipe_input() as pipe_input:
-        output = _KnownInlineHeightOutput(
-            columns=80,
-            rows=12,
-            available_rows=6,
-        )
-        runtime = TuiRuntime(input_obj=pipe_input, output_obj=output)
-
-        await runtime.open()
-        process = None
-        try:
-            oversized = exec_session_user_shell_block(
-                {
-                    "ok": True,
-                    "session_id": "exec_shell",
-                    "command": "ping -t 8.8.8.8",
-                    "status": "running",
-                    "origin": "tui_shell",
-                    "output_lines": [f"reply {index}" for index in range(20)],
-                },
-                terminal_width=80,
-            )
-            process = runtime.begin_inline_process("exec_shell", oversized)
-            oversized_screen = await _render_next_frame(runtime)
-            oversized_text = _rendered_screen_text(oversized_screen)
-
-            assert oversized_screen.height == 12
-            assert "Running ping -t 8.8.8.8" not in oversized_text
-            assert "reply 19" in oversized_text
-
-            compact = exec_session_user_shell_block(
-                {
-                    "ok": True,
-                    "session_id": "exec_shell",
-                    "command": "ping -t 8.8.8.8",
-                    "status": "running",
-                    "origin": "tui_shell",
-                    "output_lines": ["reply 0", "reply 1"],
-                },
-                terminal_width=80,
-            )
-            runtime.update_inline_process(compact, session_id="exec_shell")
-            compact_screen = await _render_next_frame(runtime)
-            compact_text = _rendered_screen_text(compact_screen)
-
-            assert "Running ping -t 8.8.8.8" in compact_text
-            assert "reply 1" in compact_text
-        finally:
-            if runtime.inline_process_session_id:
-                runtime.resolve_inline_process("detach", session_id="exec_shell")
-                if process is not None:
-                    await process
-                runtime.dismiss_inline_process("exec_shell")
             await runtime.close()
 
 

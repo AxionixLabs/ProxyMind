@@ -2,19 +2,10 @@
 # Notes: ==== Runtime ====
 
 import typing
-from collections.abc import (
-    AsyncIterator,
-    Mapping,
-)
-from dataclasses import dataclass, field
+from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
-from agent.protocol import (
-    McpToolDefinition,
-    McpToolResult,
-    RunCommand,
-)
+from agent.protocol import RunCommand
 from agent.protocol.json_value import (
     JsonValue,
     ThawedJsonValue,
@@ -31,16 +22,9 @@ ToolServiceState: typing.TypeAlias = typing.Literal[
     "closed",
 ]
 
-SandboxMode: typing.TypeAlias = typing.Literal[
-    "danger-full-access",
-    "read-only",
-    "workspace-read",
-    "workspace-write",
-]
-
 
 class CapabilityError(RuntimeError):
-    """表示模型、MCP、工具服务、进程或文件能力已经归一化的失败。"""
+    """表示模型、MCP、工具服务或文件能力已经归一化的失败。"""
 
     def __init__(
         self,
@@ -94,103 +78,6 @@ class CapabilityError(RuntimeError):
         }
 
 
-@dataclass(frozen=True, slots=True)
-class ProcessSpec:
-    """描述受控进程能力的一次启动请求。"""
-
-    argv: tuple[str, ...]
-    cwd: str | Path
-    env: Mapping[str, str] = field(default_factory=dict)
-    sandbox_mode: SandboxMode = "danger-full-access"
-    sandbox_permissions: typing.Literal["use_default", "with_additional_permissions", "require_escalated"] = "use_default"
-    additional_permissions: Mapping[str, JsonValue] | None = None
-    stdin_open: bool = True
-
-    def __post_init__(self) -> None:
-        """校验进程参数并冻结环境快照。"""
-        if isinstance(self.argv, (str, bytes)):
-            raise TypeError("process argv must be a sequence of strings")
-        argv = tuple(self.argv)
-        if not argv or not isinstance(argv[0], str) or not argv[0].strip():
-            raise ValueError("process argv is required")
-        if any(not isinstance(item, str) or not item for item in argv):
-            raise TypeError("process argv must contain only strings")
-        cwd = str(self.cwd or "").strip()
-        if not cwd:
-            raise ValueError("process cwd is required")
-        if self.sandbox_mode not in {
-            "danger-full-access",
-            "read-only",
-            "workspace-read",
-            "workspace-write",
-        }:
-            raise ValueError("process sandbox_mode is invalid")
-        if self.sandbox_permissions not in {
-            "use_default",
-            "require_escalated",
-            "with_additional_permissions",
-        }:
-            raise ValueError("process sandbox_permissions is invalid")
-        if self.sandbox_permissions == "with_additional_permissions":
-            if not isinstance(self.additional_permissions, Mapping):
-                raise ValueError(
-                    "process additional_permissions are required for the selected permission"
-                )
-        elif self.additional_permissions is not None:
-            raise ValueError(
-                "process additional_permissions require with_additional_permissions"
-            )
-        if not isinstance(self.stdin_open, bool):
-            raise TypeError("process stdin_open must be boolean")
-        if not isinstance(self.env, Mapping):
-            raise TypeError("process env must be an object")
-        env: dict[str, str] = {}
-        for key, value in self.env.items():
-            if not isinstance(key, str) or not key.strip():
-                raise ValueError("process env contains an empty name")
-            if not isinstance(value, str):
-                raise TypeError("process env values must be strings")
-            env[key.strip()] = value
-        object.__setattr__(self, "argv", argv)
-        object.__setattr__(self, "cwd", cwd)
-        object.__setattr__(self, "env", MappingProxyType(env))
-        if self.additional_permissions is not None:
-            additional_permissions = freeze_json(
-                dict(self.additional_permissions),
-                field_name="process additional_permissions",
-            )
-            if not isinstance(additional_permissions, Mapping):
-                raise TypeError("process additional_permissions must be an object")
-            object.__setattr__(
-                self,
-                "additional_permissions",
-                additional_permissions,
-            )
-
-
-@typing.runtime_checkable
-class McpCapability(typing.Protocol):
-    """提供 MCP 工具发现、调用和关闭生命周期。"""
-
-    async def list_tools(self) -> tuple[McpToolDefinition, ...]:
-        """返回当前可用的工具定义快照。"""
-        ...
-
-    async def call_tool(
-        self,
-        name: str,
-        *,
-        arguments: Mapping[str, JsonValue] | None = None,
-        call_id: str | None = None,
-    ) -> McpToolResult:
-        """调用一个已发现工具并返回稳定结果。"""
-        ...
-
-    async def aclose(self) -> None:
-        """关闭能力持有的会话和连接。"""
-        ...
-
-
 @typing.runtime_checkable
 class ToolServiceCapability(typing.Protocol):
     """提供工具服务执行面的串行启停和就绪生命周期。"""
@@ -214,52 +101,6 @@ class ToolServiceCapability(typing.Protocol):
 
     async def aclose(self) -> None:
         """关闭执行面并释放所有资源。"""
-        ...
-
-
-@typing.runtime_checkable
-class ProcessHandle(typing.Protocol):
-    """提供受控进程的读写、等待和终止生命周期。"""
-
-    session_id: str
-    pid: int | None
-    returncode: int | None
-
-    def read_stdout(self) -> AsyncIterator[str]:
-        """按顺序读取标准输出文本片段。"""
-        ...
-
-    def read_stderr(self) -> AsyncIterator[str]:
-        """按顺序读取标准错误文本片段。"""
-        ...
-
-    async def write(self, data: str, *, eof: bool = False) -> None:
-        """向标准输入写入文本或发送 EOF。"""
-        ...
-
-    async def wait(self) -> int:
-        """等待进程退出并返回退出码。"""
-        ...
-
-    async def terminate(self, *, force: bool = False) -> None:
-        """请求进程优雅退出或强制终止。"""
-        ...
-
-    async def aclose(self) -> None:
-        """关闭句柄并回收底层进程。"""
-        ...
-
-
-@typing.runtime_checkable
-class ProcessCapability(typing.Protocol):
-    """提供受控进程的创建和全局回收能力。"""
-
-    async def spawn(self, spec: ProcessSpec) -> ProcessHandle:
-        """按不可变启动参数创建一个进程句柄。"""
-        ...
-
-    async def aclose(self) -> None:
-        """回收该能力创建的全部进程。"""
         ...
 
 

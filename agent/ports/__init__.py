@@ -11,12 +11,7 @@ from .capabilities import (
     FilesystemCapability,
     ToolServiceCapability,
     ToolServiceState,
-    McpCapability,
     ModelCapabilityError,
-    ProcessCapability,
-    ProcessHandle,
-    ProcessSpec,
-    SandboxMode,
     TurnExecutor,
     TurnExecutorResult,
 )
@@ -57,21 +52,9 @@ from .hooks import (
     HookRegistryFactory,
     HookRegistryPort,
 )
-from .interactive_process import (
-    InteractiveProcessCapability,
-    InteractiveProcessHandle,
-    InteractiveProcessSpec,
-    TerminalSize,
-)
 from .mcp_runtime import (
     McpConfigReader,
     McpRuntime,
-)
-from .mcp_session import McpSessionPort
-from .network import (
-    NetworkBlockedHandler,
-    NetworkBlockedHandlerFactory,
-    NetworkPolicyPort,
 )
 from .output import (
     ApprovalPresentationChanged,
@@ -112,11 +95,6 @@ from .output import (
     TurnTerminalStatus,
 )
 from .persistence import (
-    EffectIntent,
-    EffectJournal,
-    EffectJournalDecision,
-    EffectJournalFactory,
-    LocalEffectReconciliationRequired,
     RecoveryResolution,
     RunPersistence,
     RunPersistenceConflict,
@@ -128,9 +106,6 @@ from .persistence import (
 from .presentation import TurnForegroundLifecyclePort
 from .process_lifecycle import ProcessLifecyclePort
 from .process_resources import ProcessResourcePort
-from .process_tools import (
-    WorkspaceProcessPort,
-)
 from .sessions import (
     RunExecution,
     SessionRuntime,
@@ -148,14 +123,6 @@ from .session_deletion import (
     SessionDeletionResult,
     SessionDeletionStore,
 )
-from .tool_runtime import (
-    BeforeToolSession,
-    ToolRuntimeBuilder,
-    ToolRuntimePort,
-    ToolRuntimeSources,
-    ToolSessionCallback,
-    ToolSessionFactory,
-)
 from .transcript import (
     TranscriptLifecyclePort,
     TranscriptActor,
@@ -164,24 +131,14 @@ from .transcript import (
     TranscriptSink,
 )
 from .turns import (
-    TurnExecutionRuntimePort,
     TurnStartResultPort,
     RootTurnSessionPort,
     TurnSessionContextPort,
     TurnSessionStatePort,
     TurnCleanupPort,
     TurnInputEventHandler,
-    TurnOperation,
     TurnResultPort,
     TurnResultValue,
-)
-from .workspace import (
-    CodingFactory,
-    CodingRuntime,
-    WorkspaceRoot,
-    WorkspaceCodingPort,
-    WorkspaceRuntime,
-    WorkspaceRuntimeFactory,
 )
 
 __all__ = (
@@ -189,11 +146,6 @@ __all__ = (
     "ApprovalReviewStarted",
     "ApprovalCoordinatorPort",
     "ApprovalOutcomePort",
-    "EffectIntent",
-    "EffectJournal",
-    "EffectJournalDecision",
-    "EffectJournalFactory",
-    "LocalEffectReconciliationRequired",
     "RecoveryResolution",
     "ConversationHistoryPort",
     "CapabilityError",
@@ -201,12 +153,7 @@ __all__ = (
     "FilesystemCapability",
     "ToolServiceCapability",
     "ToolServiceState",
-    "McpCapability",
     "ModelCapabilityError",
-    "ProcessCapability",
-    "ProcessHandle",
-    "ProcessSpec",
-    "SandboxMode",
     "RunPersistence",
     "RunPersistenceConflict",
     "RunRecoveryDetail",
@@ -215,32 +162,16 @@ __all__ = (
     "RunSnapshot",
     "RootConversationPort",
     "AgentIdentity",
-    "McpSessionPort",
-    "NetworkBlockedHandler",
-    "NetworkBlockedHandlerFactory",
-    "NetworkPolicyPort",
-    "InteractiveProcessCapability",
-    "InteractiveProcessHandle",
-    "InteractiveProcessSpec",
     "ProcessLifecyclePort",
     "ProcessResourcePort",
-    "WorkspaceProcessPort",
-    "BeforeToolSession",
-    "ToolRuntimeBuilder",
-    "ToolRuntimePort",
-    "ToolRuntimeSources",
-    "ToolSessionCallback",
-    "ToolSessionFactory",
     "McpConfigReader",
     "McpRuntime",
     "TurnInputEventHandler",
-    "TurnExecutionRuntimePort",
     "TurnStartResultPort",
     "RootTurnSessionPort",
     "TurnSessionContextPort",
     "TurnSessionStatePort",
     "TurnCleanupPort",
-    "TurnOperation",
     "TurnResultPort",
     "TurnResultValue",
     "TranscriptLifecyclePort",
@@ -284,7 +215,6 @@ __all__ = (
     "SurfaceTurnStarted",
     "TerminalWaitCompleted",
     "TerminalWaitStarted",
-    "TerminalSize",
     "ToolActivityKind",
     "ToolInteractionActivityPort",
     "ToolBatchCompleted",
@@ -306,12 +236,6 @@ __all__ = (
     "FrontendActivityPort",
     "FrontendPort",
     "TurnCompletionPresenterPort",
-    "CodingFactory",
-    "CodingRuntime",
-    "WorkspaceRoot",
-    "WorkspaceCodingPort",
-    "WorkspaceRuntime",
-    "WorkspaceRuntimeFactory",
     "RunExecution",
     "SessionRuntime",
     "SessionRuntimeFactory",

@@ -14,7 +14,6 @@ from agent.adapters.protocol.native_terminals import NativeTerminals
 from agent.application import RuntimeServices
 from agent.application.approvals.coordinator import ApprovalCoordinator
 from agent.application.approvals.legacy import DomainApprovalCoordinator
-from agent.application.approvals.network import NetworkApprovalService
 from agent.application.approvals.presenter import ApprovalPresenterPort
 from agent.application.config.settings import (
     AgentSettings,
@@ -25,7 +24,6 @@ from agent.application.config.skills import (
     SkillSpec,
 )
 from agent.application.turns.foreground import ApplicationTurnForegroundLifecycle
-from agent.domain.approvals import ManagedNetworkRule
 from agent.domain.hooks import HookDefinitionConfig
 from agent.protocol.json_value import ThawedJsonValue
 from agent.domain.policies import PermissionSettings
@@ -49,7 +47,6 @@ from agent.ports.environment import (
 )
 from agent.ports.presentation import ApplicationView
 from agent.stores.agents.graph import HistoricalAgentIndex
-from agent.stores.effects.journal import LocalEffectJournal
 from agent.stores.runs.store import SQLiteRunStore
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
 from agent.stores.approvals.grants import InMemorySessionGrantStore
@@ -73,6 +70,7 @@ from infrastructure.config.runtime_paths import (
 )
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.settings_session import SettingsSession
+from infrastructure.errors import AppError
 from infrastructure.mcp.errors import redact_external_text
 from infrastructure.mcp.settings import (
     McpSettings,
@@ -80,9 +78,9 @@ from infrastructure.mcp.settings import (
 )
 from infrastructure.persistence.conversation_history import LocalConversationHistory
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
-from infrastructure.platform.network import StaticNetworkPolicy
 from infrastructure.services.runtime_owner import ServiceRuntimeOwner
 from infrastructure.services.configuration_host import ConfigServiceRuntime
+from infrastructure.services.tool_credentials import issue_tool_token
 from infrastructure.services.turn_environment import capture_turn_environment
 from infrastructure.sidecars.sky import SkyRuntime
 from infrastructure.update.kernel import kernel_resolver
@@ -137,11 +135,7 @@ def _session_stores(
         history=store,
         graphs=HistoricalAgentIndex(agent_graph_db_path()),
         runs=SQLiteRunStore(agent_runtime_db_path()),
-        effects=LocalEffectJournal(
-            effect_journal_db_path(),
-            cid="cid_delete_00000000",
-            sid="sid_delete_0_000000",
-        ),
+        effects_path=effect_journal_db_path(),
         approvals=SQLiteApprovalFactStore(approval_fact_db_path()),
         transcripts=transcripts,
     )
@@ -235,58 +229,9 @@ class ApplicationHost:
             grant_store=grants,
         )
 
-        network_policy = StaticNetworkPolicy()
-        network_service_holder: dict[str, NetworkApprovalService] = {}
-
-        def network_blocked_handler_factory(
-            session_id: str,
-            run_id: str,
-            environment_id: str,
-            execution_id: str,
-        ):
-            """为受管进程创建绑定审批服务的网络阻断回调。"""
-            service = network_service_holder.get("service")
-            if service is None:
-                return None
-            try:
-                return service.handler(
-                    session_id=session_id,
-                    run_id=run_id,
-                    environment_id=environment_id,
-                    execution_id=execution_id,
-                )
-            except ValueError:
-                return None
-
-        async def persist_network_rule(rule: ManagedNetworkRule) -> None:
-            """将网络授权写入当前工作区对应的规则文件。"""
-            self.workspace_runtime.network_rules.persist_network_rule(rule)
-
-        workspace_runtime_factory = runtime_services.create_workspace_runtime
-        if workspace_runtime_factory is None:
-            raise TypeError("workspace runtime factory is required")
-        self.workspace_runtime = workspace_runtime_factory(
-            self.history_workspace,
-            application_layout=self.application_layout,
-            process_capability=runtime_services.process_capability,
-            interactive_process_capability=(
-                runtime_services.interactive_process_capability
-            ),
-            network_access=self.settings.permissions.network_access,
-            network_policy=network_policy,
-            network_blocked_handler_factory=network_blocked_handler_factory,
-        )
-        network_service_holder["service"] = NetworkApprovalService(
-            self.approval_coordinator,
-            network_policy,
-            rule_sink=persist_network_rule,
-        )
-        self.network_approval_service = network_service_holder["service"]
-
         self.execution = ExecutionResources(
-            tool_runtime_builder=runtime_services.create_tool_runtime,
             mcp_config=McpSettings(self.settings.config),
-            await_cleanup=self.lifecycle.await_cleanup,
+            issue_token=issue_tool_token,
         )
 
         root = application_layout.root if application_layout else Path(__file__).resolve().parent
@@ -298,6 +243,7 @@ class ApplicationHost:
                 resolver=kernel_resolver(application_layout),
                 extension_settings=self._extension_settings,
                 mcp_menu=lambda: self.execution.external_mcp,
+                service_token=self._local_service_token,
                 skill_settings=lambda: self.settings.config.load().get("skills"),
                 service_settings=lambda: self.settings.config.load().get("services"),
                 desktop_available=lambda: sky.desktop_ready and self.features.js_repl and self.features.computer,
@@ -313,11 +259,10 @@ class ApplicationHost:
         )
 
         async def close_session(cid: str, sid: str) -> None:
-            """结束内核会话时一并撤销该会话的宿主执行与联网授权。"""
+            """结束内核会话时清空对应的宿主交互授权。"""
             try:
                 await self.local_sessions.close_session(cid, sid)
             finally:
-                network_policy.clear_session(sid)
                 await grants.clear(sid)
 
         self.conversation = RootConversationSession(
@@ -348,7 +293,6 @@ class ApplicationHost:
         self.resources: ProcessResourcePort = ProcessResourceOwner(
             cancel_service_startup=self.service_runtime.cancel_startup,
             close_approvals=self.approval_coordinator.close,
-            close_workspace=self.workspace_runtime.close,
             close_execution=self._close_execution,
             close_service=self._close_services,
             observe_failure=_observe_resource_close_failure,
@@ -360,6 +304,18 @@ class ApplicationHost:
             workspace=self.history_workspace,
             animate=self.activity.enabled,
         )
+
+    async def _local_service_token(self) -> str | None:
+        """每个已链接的本地轮次先核实服务身份，失败时不向内核交付凭据。"""
+        if not self.execution.is_service_linked():
+            return None
+        manager = self.service_runtime.manager
+        try:
+            if manager is None or await manager.verified_instance() is None:
+                raise RuntimeError("Local tool service is unavailable. Reconnect it and try again.")
+            return self.execution.service_token()
+        except AppError as error:
+            raise RuntimeError(str(error.message)) from None
 
     async def _activate_environment(self, choice: EnvironmentChoice, *, restore: bool) -> None:
         """装配独立运行目标，只有显式切换成功才写入用户选择。"""
@@ -456,10 +412,9 @@ class ApplicationHost:
         return self.hooks.approved(workspace, resolution), effective_servers(resolution.config)
 
     def set_history_workspace(self, workspace: str | Path) -> str:
-        """原子替换后续 Turn 使用的工作区能力。"""
+        """切换后续会话的工作区并清空上个目录的临时选择。"""
         normalized = normalize_workspace(workspace)
         if normalized and normalized != self.history_workspace:
-            self.workspace_runtime.replace(normalized)
             self.history_workspace = normalized
             self.execution.external_mcp.reset()
             observe("workspace.changed", workspace=self.history_workspace)
@@ -486,7 +441,7 @@ class ApplicationHost:
             observe_exception("skills.discovery.failed", error, level="WARNING")
             return ()
 
-    async def prepare_workspace(
+    def prepare_workspace(
         self, workspace: Path, resolution: ConfigResolution,
     ) -> WorkspaceChange:
         """组合目标配置及工具依赖，交由 Harness 在根会话边界提交。"""
@@ -494,9 +449,7 @@ class ApplicationHost:
         settings = self.settings.prepare_workspace(workspace, resolution)
         features = FeatureSettings.from_config(resolution.config)
         agents = AgentSettings.from_config(resolution.config)
-        resources = self.workspace_runtime.prepare(
-            normalized, network_access=settings.permissions.network_access,
-        )
+
         def publish() -> None:
             """同步发布组合阶段已验证的工作区绑定。"""
             settings.commit()
@@ -505,12 +458,7 @@ class ApplicationHost:
             self.agent_settings = agents
             self.hook_startup_warnings = resolution.hook_warnings
 
-        return WorkspaceChange(
-            self.workspace_runtime,
-            resources,
-            publish=publish,
-            external_mcp=self.execution.external_mcp,
-        )
+        return WorkspaceChange(publish=publish, external_mcp=self.execution.external_mcp)
 
 
 if __name__ == '__main__':

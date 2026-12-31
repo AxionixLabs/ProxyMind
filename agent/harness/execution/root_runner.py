@@ -13,12 +13,10 @@ from agent.application.turns.foreground import run_foreground_turn
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.transcript import build_turn_input_payload
 from agent.domain.policies import PermissionSettings
-from agent.harness.execution.turn_runner import execute_turn
 from agent.ports import (
     ApprovalCoordinatorPort,
     TurnSessionContextPort,
     TurnSessionStatePort,
-    TurnExecutionRuntimePort,
     RootTurnSessionPort,
     TurnForegroundLifecyclePort,
     TurnCleanupPort,
@@ -27,9 +25,6 @@ from agent.ports import (
 from agent.ports import OutputSessionFactory
 from agent.ports.turns import ExecutionKernel
 from agent.protocol.commands import GoalRun
-
-if typing.TYPE_CHECKING:
-    from agent.ports import McpSessionPort
 
 
 async def prepare_root_turn(
@@ -107,10 +102,8 @@ async def run_root_turn(
     *,
     message: str,
     kernel: ExecutionKernel[RunResult],
-    use_host_tools: bool = True,
     goal: GoalRun | None = None,
     approval_coordinator: ApprovalCoordinatorPort | None = None,
-    execution_runtime: TurnExecutionRuntimePort,
     lifecycle: TurnForegroundLifecyclePort | None = None,
     session_factory: OutputSessionFactory | None = None,
     transcript_factory: TranscriptFactory | None = None,
@@ -159,20 +152,11 @@ async def run_root_turn(
         session_context=session_context,
         session_state=session_state,
     )
-    async def execute_prepared_turn(
-        prepared: TurnExecution, session: "McpSessionPort | None",
-        tools: list[dict[str, typing.Any]],
-    ) -> RunResult:
-        """只通过已注入的执行内核运行冻结输入，不创建远端模型流。"""
-        if lifecycle is None:
-            raise RuntimeError("本地执行需要前台生命周期")
-        return await run_foreground_turn(
-            lifecycle, kernel.run, prepared, pref_config, session, tools, kwargs, session_factory,
-        )
-
-    if kernel.review or not use_host_tools:
-        return await execute_prepared_turn(execution, None, [])
-    return await execute_turn(execution_runtime, pref_config, execution, execute_prepared_turn)
+    if lifecycle is None:
+        raise RuntimeError("执行需要前台生命周期")
+    return await run_foreground_turn(
+        lifecycle, kernel.run, execution, pref_config, kwargs, session_factory,
+    )
 
 
 if __name__ == '__main__':

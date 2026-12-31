@@ -1,27 +1,24 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
-from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+)
 
 import pytest
 from agent.harness.process_lifecycle import ProcessLifecycle
-from agent.ports.process_tools import ProcessSessionSnapshot
+from agent.ports.process_tools import KernelTerminal
 from prompt_toolkit.utils import get_cwidth
 
 from frontends.tui.core.process_status import TuiProcessStatus
 from frontends.tui.core.models import FragmentBlock
 from frontends.tui.core.render import fragments_text
 from frontends.tui.core.runtime import TuiRuntime
-from frontends.tui.features.context import (
-    exec_status_display_label,
-)
-from frontends.tui.features.processes import monitor_exec_status
-from frontends.tui.features.summary import (
-    CommandSummary,
-    command_summary_text,
-    command_summary_title_parts,
+from frontends.tui.features.processes import (
+    monitor_exec_status,
+    terminal_status,
 )
 
 
@@ -92,43 +89,10 @@ def test_process_status_is_inline_when_activity_is_visible() -> None:
     )
 
 
-def test_background_shell_slot_switches_between_manual_and_all_sessions() -> None:
-    runtime = TuiRuntime()
-    runtime.screen.set_activity_renderable(
-        FragmentBlock((("class:status", "• Thinking"),)),
-    )
-    runtime.set_user_shell_status_label(
-        "1 background terminal running · /ps to view · /stop to close"
-    )
-    runtime.set_background_shell_status_label(
-        "2 background terminals running · /ps to view · /stop to close"
-    )
-
-    assert runtime.screen._status_fragments() == [
-        ("class:status", "• Thinking"),
-    ]
-    assert fragments_text(runtime.screen._process_status_fragments()) == (
-        "• 1 background terminal running · /ps to view · /stop to close"
-    )
-    assert runtime.screen._process_status_height() == 1
-
-    runtime.screen.clear_activity_renderable()
-
-    assert fragments_text(runtime.screen._process_status_fragments()) == (
-        "• 2 background terminals running · /ps to view · /stop to close"
-    )
-
-
-def test_exec_status_display_label_uses_actual_terminal_count() -> None:
-    assert exec_status_display_label({
-        "items": [{"origin": "tui_shell"}],
-    }) == "1 background terminal running · /ps to view · /stop to close"
-    assert exec_status_display_label({
-        "items": [
-            {"origin": "tui_shell"},
-            {"origin": "tui_shell"},
-        ],
-    }) == "2 background terminals running · /ps to view · /stop to close"
+def test_terminal_status_uses_actual_terminal_count() -> None:
+    assert terminal_status(0) == ""
+    assert terminal_status(1) == "1 background terminal running · /ps to view · /stop to close"
+    assert terminal_status(2) == "2 background terminals running · /ps to view · /stop to close"
 
 
 def test_process_status_footer_is_static_dim() -> None:
@@ -156,13 +120,7 @@ def test_process_status_footer_is_static_dim() -> None:
 
 
 def test_process_status_summary_respects_terminal_display_width() -> None:
-    label = exec_status_display_label(
-        {
-            "count": 2,
-            "items": [{"command": "测试测试测试测试测试 command"}],
-        },
-        line_width=20,
-    )
+    label = terminal_status(2)
 
     status = TuiRuntime().screen.process_status
     status._get_width = lambda: 20
@@ -223,313 +181,28 @@ def test_process_status_filters_controls_before_clipping() -> None:
     assert get_cwidth(rendered) <= 30
 
 
-def test_process_completion_status_precedes_running_status_until_acknowledged(
-) -> None:
-    runtime = TuiRuntime()
-    runtime.set_process_status_label("other task")
-    runtime.retain_process_completion(
-        {
-            "session_id": "exec_complete",
-            "command": "long task",
-            "status": "exited",
-            "exit_code": 0,
-        },
-        label="long task completed",
-    )
-
-    runtime.set_process_status_label("new running task")
-
-    assert runtime.screen.process_status.label == "long task completed"
-    snapshots = runtime.process_completion_snapshots()
-    assert snapshots[0]["session_id"] == "exec_complete"
-
-    runtime.acknowledge_process_completion("exec_complete")
-
-    assert runtime.screen.process_status.label == "new running task"
-    assert runtime.process_completion_snapshots() == ()
-
-
-def test_command_summary_bolds_action_but_not_command() -> None:
-    parts = command_summary_title_parts(CommandSummary(
-        kind="Started",
-        command="adb logcat",
-    ))
-
-    assert any("bold" in style and text == "Started" for text, style in parts)
-    assert any("bold" not in style and text == "adb logcat" for text, style in parts)
-
-
-def test_command_summary_uses_actual_tree_prefix_width() -> None:
-    block = command_summary_text(
-        CommandSummary(
-            kind="Shell",
-            command="echo ready",
-            lines=("first " * 20, "second " * 20),
-        ),
-        terminal_width=20,
-        first_line_prefix="  └ ",
-        line_prefix="    ",
-    )
-    lines = fragments_text(block.fragments).splitlines()
-
-    assert all(get_cwidth(line) <= 20 for line in lines)
-    assert lines[1].startswith("  └ ")
-    assert lines[2].startswith("    ")
-
-
 @pytest.mark.anyio
-async def test_kernel_process_status_waits_for_foreground_handoff_and_refreshes_immediately():
+async def test_terminal_monitor_skips_foreground_and_refreshes_when_turn_ends():
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
-    waiting = asyncio.Event()
     lifecycle = ProcessLifecycle()
-
-    async def wait_for_change(**_kwargs):
-        waiting.set()
-        await lifecycle.stop_event.wait()
-
-    async def read_terminals():
-        lifecycle.stop_event.set()
-        return ()
-
-    host = SimpleNamespace(
-        terminals=SimpleNamespace(running=AsyncMock(side_effect=read_terminals)),
-        lifecycle=lifecycle,
-        workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
-            running_exec_sessions=AsyncMock(return_value={"revision": 1, "items": []}),
-            exec_session_snapshots=AsyncMock(return_value=()),
-            wait_exec_sessions_update=wait_for_change,
-        )),
-    )
+    terminals = SimpleNamespace(running=AsyncMock(return_value=(
+        KernelTerminal("call", "12", "pytest", "/work"),
+    )))
+    host = SimpleNamespace(terminals=terminals, lifecycle=lifecycle)
     monitor = asyncio.create_task(monitor_exec_status(runtime, host))
     try:
-        await asyncio.wait_for(waiting.wait(), timeout=1)
-        host.terminals.running.assert_not_awaited()
+        await asyncio.sleep(0)
+        terminals.running.assert_not_awaited()
         runtime.set_execution_active(False)
-        await asyncio.wait_for(monitor, timeout=1)
-        host.terminals.running.assert_awaited_once()
-        assert not runtime._turn_finished_callbacks
+        async with asyncio.timeout(2):
+            while not runtime.screen.process_status.label:
+                await asyncio.sleep(0)
+        assert runtime.screen.process_status.label == terminal_status(1)
+        terminals.running.assert_awaited_once()
     finally:
         lifecycle.stop_event.set()
-        await monitor
+        await asyncio.wait_for(monitor, timeout=1)
+        assert not runtime.screen.process_status.label
+        assert not runtime._turn_finished_callbacks
         await runtime.close()
-
-
-@pytest.mark.anyio
-async def test_process_status_monitor_updates_and_clears_runtime() -> None:
-    runtime = TuiRuntime()
-    host = SimpleNamespace(
-        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
-        lifecycle=ProcessLifecycle(),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(
-                exec_session_snapshots=AsyncMock(return_value=()),
-                running_exec_sessions=AsyncMock(return_value={
-                    "count": 1,
-                    "items": [{"command": "pytest -q"}],
-                }),
-                wait_exec_sessions_update=AsyncMock(
-                    side_effect=asyncio.CancelledError(),
-                ),
-            ),
-        ),
-    )
-
-    with (
-        patch.object(
-            runtime,
-            "set_process_status_label",
-            wraps=runtime.set_process_status_label,
-        ) as set_label,
-    ):
-        with pytest.raises(asyncio.CancelledError):
-            await monitor_exec_status(runtime, host)
-
-    coding = host.workspace_runtime.coding
-    coding.running_exec_sessions.assert_awaited_once()
-    coding.wait_exec_sessions_update.assert_awaited_once_with(
-        revision=-1,
-        timeout_sec=3.0,
-    )
-    assert [call.args[0] for call in set_label.call_args_list] == [
-        "1 background terminal running · /ps to view · /stop to close",
-        "",
-    ]
-    assert runtime.screen.process_status.label == ""
-
-
-@pytest.mark.anyio
-async def test_process_status_monitor_splits_model_and_user_shell_sources() -> None:
-    runtime = TuiRuntime()
-    host = SimpleNamespace(
-        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
-        lifecycle=ProcessLifecycle(),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(
-                exec_session_snapshots=AsyncMock(return_value=()),
-                running_exec_sessions=AsyncMock(return_value={
-                    "count": 2,
-                    "items": [
-                        {"origin": "tool", "session_id": "exec_model"},
-                        {"origin": "tui_shell", "session_id": "shell_user"},
-                    ],
-                }),
-                wait_exec_sessions_update=AsyncMock(
-                    side_effect=asyncio.CancelledError(),
-                ),
-            ),
-        ),
-    )
-
-    with (
-        patch.object(
-            runtime,
-            "set_process_status_label",
-            wraps=runtime.set_process_status_label,
-        ) as set_process,
-        patch.object(
-            runtime,
-            "set_user_shell_status_label",
-            wraps=runtime.set_user_shell_status_label,
-        ) as set_user_shell,
-        patch.object(
-            runtime,
-            "set_background_shell_status_label",
-            wraps=runtime.set_background_shell_status_label,
-        ) as set_background_shell,
-    ):
-        with pytest.raises(asyncio.CancelledError):
-            await monitor_exec_status(runtime, host)
-
-    assert [call.args[0] for call in set_process.call_args_list] == [
-        "1 background terminal running · /ps to view · /stop to close",
-        "",
-    ]
-    assert [call.args[0] for call in set_user_shell.call_args_list] == [
-        "1 background terminal running · /ps to view · /stop to close",
-        "",
-    ]
-    assert [call.args[0] for call in set_background_shell.call_args_list] == [
-        "2 background terminals running · /ps to view · /stop to close",
-        "",
-    ]
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("exit_code", (0, 3))
-async def test_process_completion_projects_once_without_tool_polling(exit_code) -> None:
-    runtime = TuiRuntime()
-    lifecycle = ProcessLifecycle()
-    execution = ProcessSessionSnapshot(
-        session_id="exec-original", cid="cid", sid="sid", turn_id="turn-old",
-        call_id="call-original", command="print first and last", cwd=".",
-        revision=1, output_lines=("first", "last"), dropped_lines=0,
-        exit_code=exit_code, completed=True, elapsed_ms=100,
-    )
-    foreign = replace(execution, session_id="exec-foreign", sid="another-session")
-    executions = AsyncMock(side_effect=[
-        (replace(execution, completed=False, exit_code=None),),
-        (execution, foreign),
-        (execution, foreign),
-    ])
-    async def changed(**_kwargs):
-        if executions.await_count == 3:
-            lifecycle.stop_event.set()
-        return {"changed": True, "revision": executions.await_count}
-
-    wait_update = AsyncMock(side_effect=changed)
-    host = SimpleNamespace(
-        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
-        lifecycle=lifecycle,
-        conversation=SimpleNamespace(cid="cid", sid="sid"),
-        workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
-            running_exec_sessions=AsyncMock(return_value={"revision": 0, "items": []}),
-            exec_session_snapshots=executions,
-            wait_exec_sessions_update=wait_update,
-        )),
-    )
-    with patch.object(runtime, "append_history_block", wraps=runtime.append_history_block) as append:
-        await asyncio.wait_for(monitor_exec_status(runtime, host), timeout=2)
-    append.assert_called_once()
-    entry = append.call_args
-    assert "Ran" in fragments_text(entry.args[0].fragments)
-    assert "first" in entry.kwargs["raw_text"]
-    assert "last" in entry.kwargs["raw_text"]
-    assert entry.kwargs["source"].call_id == "call-original"
-    assert entry.kwargs["source"].ok is (exit_code == 0)
-    assert wait_update.await_args_list[0].kwargs["revision"] == 0
-
-
-@pytest.mark.anyio
-async def test_stopped_process_completion_is_not_rendered_as_command_result() -> None:
-    runtime = TuiRuntime()
-    runtime.suppress_process_completion("exec-stopped")
-    lifecycle = ProcessLifecycle()
-    execution = ProcessSessionSnapshot(
-        session_id="exec-stopped", cid="cid", sid="sid", turn_id="turn",
-        call_id="call", command="long task", cwd=".", revision=1,
-        output_lines=("partial",), dropped_lines=0, exit_code=-15,
-        completed=True, elapsed_ms=100,
-    )
-    host = SimpleNamespace(
-        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
-        lifecycle=lifecycle,
-        conversation=SimpleNamespace(cid="cid", sid="sid"),
-        workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
-            running_exec_sessions=AsyncMock(return_value={"revision": 0, "items": []}),
-            exec_session_snapshots=AsyncMock(return_value=(execution,)),
-            wait_exec_sessions_update=AsyncMock(side_effect=lambda **_kwargs: (
-                lifecycle.stop_event.set() or {"changed": True, "revision": 1}
-            )),
-        )),
-    )
-
-    with patch.object(runtime, "append_history_block") as append:
-        await monitor_exec_status(runtime, host)
-
-    append.assert_not_called()
-    assert runtime.process_completion_snapshots() == ()
-
-
-@pytest.mark.anyio
-async def test_process_status_excludes_inline_shell_and_shows_background(
-) -> None:
-    runtime = TuiRuntime()
-    process = runtime.begin_inline_process(
-        "exec_current",
-        FragmentBlock((("", "• Shell current"),)),
-    )
-    host = SimpleNamespace(
-        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
-        lifecycle=ProcessLifecycle(),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(
-                exec_session_snapshots=AsyncMock(return_value=()),
-                running_exec_sessions=AsyncMock(return_value={
-                    "count": 2,
-                    "items": [
-                        {
-                            "session_id": "exec_background",
-                            "command": "ping -t 8.8.8.8",
-                        },
-                        {
-                            "session_id": "exec_current",
-                            "command": "adb devices",
-                        },
-                    ],
-                }),
-                wait_exec_sessions_update=AsyncMock(
-                    side_effect=asyncio.CancelledError(),
-                ),
-            ),
-        ),
-    )
-
-    with pytest.raises(asyncio.CancelledError):
-        await monitor_exec_status(runtime, host)
-
-    assert runtime.screen.process_status.label == ""
-
-    runtime.resolve_inline_process("detach", session_id="exec_current")
-    assert await process == "detach"
-    runtime.dismiss_inline_process("exec_current")

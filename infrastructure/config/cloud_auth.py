@@ -4,15 +4,16 @@
 import asyncio
 import contextlib
 import hashlib
-import os
-import stat
-import tempfile
 import time
 import typing
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from infrastructure.config.private_state import (
+    check_private_state,
+    write_private_state,
+)
 from infrastructure.platform.browser import open_browser_url
 from infrastructure.platform.file_lock import FileLease
 from metadata import const
@@ -28,42 +29,15 @@ from protocol.client.cloud_auth import (
 )
 
 
-def _private(path: Path, *, directory: bool = False) -> None:
-    """限制凭据只保存在用户私有目录，拒绝链接和非普通文件。"""
-    info = path.lstat()
-    if not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode):
-        raise CloudAuthError("Sign-in storage must not use symbolic links.")
-    if os.name == "nt":
-        if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise CloudAuthError("Sign-in storage must not use links or junctions.")
-    elif info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise CloudAuthError("Sign-in storage must be private to the current user.")
-
-
 def _read(path: Path) -> Credentials | None:
     """只读取指定来源的受限凭据文件。"""
     try:
-        _private(path)
+        check_private_state(path)
         return Credentials.model_validate_json(path.read_bytes())
     except FileNotFoundError:
         return None
     except ValidationError:
         raise CloudAuthError("Saved sign-in data is invalid. Remove it and sign in again.") from None
-
-
-def write_private_state(path: Path, data: str) -> None:
-    """同目录私有文件关闭后再原子替换，兼容 Windows 的文件共享限制。"""
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
-            temporary = Path(output.name)
-            output.write(data.encode(const.CHARSET))
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 class CloudAuth:
@@ -79,7 +53,7 @@ class CloudAuth:
         path = self.directory / (hashlib.sha256(origin.encode(const.CHARSET)).hexdigest() + ".json")
         try:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            _private(self.directory, directory=True)
+            check_private_state(self.directory, directory=True)
             deadline = time.monotonic() + 15
             while True:
                 try:

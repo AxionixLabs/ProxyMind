@@ -131,7 +131,6 @@ class NativeConnection:
     tid: str | None = None
     initial_binding: ThreadBinding | None = None
     host: HostCallbacks | None = None
-    tools: list[Payload] = field(default_factory=list)
     reusable: bool = False
     skill_rules: Payload = field(default_factory=dict)
     notifications: asyncio.Task[None] | None = None
@@ -441,7 +440,6 @@ async def connect_thread(
         "skillRoots": [str(root) for root in runtime.skill_roots()],
         "configTime": path.stat().st_mtime_ns if path.is_file() else None,
     }
-    specs = [] if config.cloud else list(host.tools.values())
     connection = previous or NativeConnection(config, settings)
     connection.reusable = False
     connection.host = host
@@ -498,7 +496,7 @@ async def connect_thread(
             if tid:
                 thread = await resume_thread(client, tid, config, params, overrides)
             else:
-                start: Payload = {} if config.cloud else {**params, "config": overrides, "dynamicTools": specs}
+                start: Payload = {} if config.cloud else {**params, "config": overrides}
                 if config.standard_form_input and not config.cloud:
                     start["threadSource"] = "user"
                 thread = await client.thread_start(start)
@@ -507,8 +505,6 @@ async def connect_thread(
             connection.verify_permissions(thread, restoring=False)
             if not config.cloud and sandbox.type == "readOnly" and sandbox.network_access != network:
                 await client.update_settings(tid, {"sandboxPolicy": {"type": "readOnly", "networkAccess": network}})
-            if not creating and not config.cloud:
-                await client.replace_tools(tid, specs)
             if creating:
                 messages = [] if config.cloud else [
                     {"role": str(entry.actor), "content": str(entry.payload["content"])}
@@ -522,11 +518,8 @@ async def connect_thread(
                     connection.initial_binding = binding
             connection.tid = tid
             connection.notifications = asyncio.create_task(connection.observe(runtime, tid))
-        elif tid and not config.cloud and connection.tools != specs:
-            await connection.client.replace_tools(tid, specs)
         if connection.host is not host:
             raise RuntimeError("内核会话已关闭")
-        connection.tools = specs
         yield connection
     finally:
         connection.initial_binding = None

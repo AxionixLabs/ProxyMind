@@ -910,12 +910,8 @@ class TuiCommandDispatcher(object):
         render_permissions_status(self.application, effective)
 
     async def _show_tools(self) -> None:
-        """刷新偏好快照并展示当前可用工具。"""
-        await self.state.refresh_preferences(self.host, ttl_sec=0.0)
-        await print_available_tools(
-            self.host,
-            pref_config=self.state.pref_config,
-        )
+        """只展示当前内核已经公布的服务与工具。"""
+        print_available_tools(self.host)
 
     async def _open_preferences(self) -> None:
         """在系统浏览器中打开偏好配置页面。"""

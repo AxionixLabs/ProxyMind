@@ -2,10 +2,7 @@
 # Notes: ==== Runtime ====
 
 import typing
-from dataclasses import (
-    dataclass,
-    replace,
-)
+from dataclasses import dataclass
 
 from agent.domain.policies import PermissionSettings
 from agent.ports import (
@@ -19,7 +16,6 @@ from protocol.schema.identifiers import (
     normalize_turn_id,
     short_uid,
 )
-from protocol.schema.stream_events import ExecutionEffect
 
 ROOT_AGENT_ID = "root"
 ROOT_AGENT_TYPE = "root"
@@ -242,28 +238,6 @@ class TurnContext:
                 else ""
             ),
         )
-
-
-@dataclass(frozen=True, slots=True)
-class ToolInvocation:
-    """描述一次工具调用及其所属模型轮次。"""
-    turn: TurnContext
-    call_id: str
-    name: str
-    arguments: dict[str, typing.Any]
-    meta: dict[str, typing.Any] | None = None
-    effect: ExecutionEffect | None = None
-    reason: str = ""
-
-    def __post_init__(self) -> None:
-        """复制可变输入，避免调用建立后被外部修改。"""
-        object.__setattr__(self, "arguments", dict(self.arguments))
-        if self.meta is not None:
-            object.__setattr__(self, "meta", dict(self.meta))
-
-    def with_arguments(self, arguments: dict[str, typing.Any]) -> "ToolInvocation":
-        """返回替换工具参数后的调用快照。"""
-        return replace(self, arguments=dict(arguments))
 
 
 def _validate_task_name(value: str) -> None:

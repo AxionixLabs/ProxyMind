@@ -38,8 +38,6 @@ from agent.adapters.protocol.native import (
 from agent.adapters.protocol.native_agents import NativeAgents
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
-    host_catalog,
-    host_tools,
 )
 from agent.adapters.protocol.native_compaction import NativeCompaction
 from agent.adapters.protocol.native_config import NativeRuntime
@@ -332,20 +330,7 @@ def test_native_thread_binding_never_replaces_or_crosses_workspaces(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
-    tools = host_tools([
-        {"name": "exec_command", "inputSchema": {}},
-        {"name": "cua_repl_js", "inputSchema": {}, "meta": {"external": True}},
-        {"name": "cua_repl_js_reset", "inputSchema": {}, "meta": {"service": True}},
-        {"name": "computer", "inputSchema": {}, "meta": {"client_builtin": True}},
-        {"name": "lookup", "inputSchema": {}, "meta": {"service": True}},
-    ])
-    assert set(tools) == {"lookup"}
-    assert tools["lookup"]["type"] == "function"
-    runner = Mock(tools=[{"name": "lookup", "meta": {"service": True}}])
-    runner.execute = AsyncMock(return_value=SimpleNamespace(
-        result=SimpleNamespace(text="ok", fields={}, ok=True), additional_context=("hook",),
-    ))
+async def test_host_callbacks_preserve_user_choice():
     coordinator = AsyncMock()
     coordinator.request_outcome.return_value = SimpleNamespace(decision="decline")
     context = SimpleNamespace(
@@ -354,16 +339,7 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     )
     dialog = AsyncMock()
     dialog.request_elicitation.return_value = ElicitationResponse("accept", (("q", "yes"),))
-    host = HostCallbacks(context, tools, {}, dialog, runner)
-    call = {"tool": "exec_command", "arguments": {}, "callId": "call"}
-    assert not (await host.answer("item/tool/call", call))["success"]
-    runner.execute.assert_not_awaited()
-    assert not (await host.answer("item/tool/call", {**call, "tool": "lookup", "callId": " "}))["success"]
-    runner.execute.assert_not_awaited()
-    result = await host.answer("item/tool/call", {**call, "tool": "lookup"})
-    assert result == {"success": True, "contentItems": [{"type": "inputText", "text": "ok\nhook"}]}
-    runner.execute.assert_awaited_once()
-    assert runner.execute.await_args.args[0].meta == {"service": True}
+    host = HostCallbacks(context, {}, dialog)
     method = "item/commandExecution/requestApproval"
     assert await host.answer(method, {
         "itemId": "i", "command": "ls", "availableDecisions": ["accept", "decline"],
@@ -372,31 +348,6 @@ async def test_host_callbacks_restrict_tool_scope_and_preserve_user_choice():
     assert await host.answer("item/tool/requestUserInput", {
         "itemId": "ask", "questions": [{"id": "q", "question": "Continue?"}],
     }) == {"answers": {"q": {"answers": ["user_note: yes"]}}}
-
-
-@pytest.mark.anyio
-async def test_external_functions_validate_the_wire_name_and_preserve_original_identity():
-    name = "product__sample__" + "查询" * 60
-    tool = {"name": name, "meta": {"service": True}, "inputSchema": {}}
-    catalog = host_tools([tool])
-    function = catalog[name]["name"]
-    assert function.isascii() and len(function) <= 64 and function.startswith("product__sample__")
-    runner = Mock(tools=[tool])
-    runner.execute = AsyncMock(return_value=SimpleNamespace(
-        result=SimpleNamespace(text="result", fields={"attachments": [{"data_url": "data:image/png;base64,AA=="}]}, ok=True),
-        additional_context=(),
-    ))
-    host = HostCallbacks(Mock(), catalog, {}, None, runner)
-    params = {"tool": name, "arguments": {}, "callId": "call"}
-    assert not (await host.answer("item/tool/call", params))["success"]
-    result = await host.answer("item/tool/call", {**params, "tool": function})
-    assert result["contentItems"][-1] == {"type": "inputImage", "imageUrl": "data:image/png;base64,AA=="}
-    assert host.display_name(function) == name
-    runner.execute.assert_awaited_once()
-    invocation = runner.execute.await_args.args[0]
-    assert invocation.name == name and invocation.meta == tool["meta"]
-    with pytest.raises(ValueError, match="冲突"):
-        HostCallbacks(Mock(), host_tools([tool, {**tool, "name": function}]), {}, None)
 
 
 @pytest.mark.anyio
@@ -431,7 +382,7 @@ async def test_native_permission_request_only_returns_displayed_entries(tmp_path
         approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
         sid="session", turn_id="turn", cwd=str(tmp_path),
     )
-    host = HostCallbacks(context, {}, {}, None)
+    host = HostCallbacks(context, {}, None)
     method = "item/permissions/requestApproval"
     entry = {"path": {"type": "path", "path": str(tmp_path)}, "access": "read"}
     params = {"itemId": "p", "permissions": {
@@ -502,7 +453,8 @@ async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
         assert "AGENT_MODEL_KEY" not in shell.env
         assert 'model_provider="host"' in shell.config_overrides
         assert not any("env_key" in field or "test-key" in field for field in shell.config_overrides)
-        assert "thread/tools/replace" in shell.required_capabilities
+        assert shell.required_capabilities == ("approvals",)
+        assert shell.tool_capabilities["dynamicTools"] is False
         assert "AGENT_EXEC_SERVER_URL" not in config.env
         assert 'model_providers.host.wire_api="chat"' in config.config_overrides
         assert config.server_bin == str(runtime.binary)
@@ -1021,7 +973,7 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
             transcript_path=str(path), transcript_factory=TranscriptWriter,
         )
         execution = TurnExecution(context, text, system_message="session-note", additional_context=("hook-note",))
-        return await kernel.run(execution, profile, None, [], {}, output)
+        return await kernel.run(execution, profile, {}, output)
 
     start = native_api.EidosClient.turn_start
     completed = []
@@ -1107,39 +1059,6 @@ async def test_desktop_skill_follows_current_workspace_capabilities(repository_r
     skill = (base / "desktop" / "computer-use" / "SKILL.md").read_text(encoding="utf-8")
     assert "name: computer-use" in skill and "computer.listWindows()" in skill
     assert "host.tool(" not in skill and "target.verify(" in skill
-
-
-def test_service_tools_cannot_replace_disabled_local_capabilities():
-    tools = [
-        {"name": name, "inputSchema": {}, "meta": {"service": True}}
-        for name in ("computer", "cua_repl_js", "cua_repl_js_reset", "exec_command", "shell_command",
-                     "write_stdin", "view_image", "thread/shellCommand", "command/exec", "apply_patch", " lookup ")
-    ]
-    assert host_tools(tools) == {}
-    assert host_catalog(tools, {"cua_repl_js": {}}) == []
-
-
-def test_only_business_service_tools_reach_host():
-    service = {"name": "device_info", "inputSchema": {}, "meta": {"service": True}}
-    tools = [service, {"name": "cua_repl_js", "inputSchema": {}, "meta": {"client_builtin": True}}]
-    assert host_catalog(tools, host_tools(tools)) == [service]
-
-
-@pytest.mark.anyio
-async def test_computer_cannot_be_dispatched_as_a_top_level_function():
-    tools = [
-        {"name": name, "inputSchema": {}, "meta": {"client_builtin": True}}
-        for name in ("cua_repl_js", "computer")
-    ]
-    runner = Mock(tools=tools, execute=AsyncMock())
-    host = HostCallbacks(Mock(), host_tools(tools), {}, None, runner)
-    reply = await host.answer("item/tool/call", {
-        "tool": "computer", "arguments": {"action": "list_windows"}, "callId": "forged",
-    })
-    assert reply["success"] is False
-    runner.execute.assert_not_awaited()
-    with pytest.raises(ValueError):
-        HostCallbacks(Mock(), {"other": {"name": "computer"}}, {}, None, runner)
 
 
 requires_desktop_cli = pytest.mark.skipif(
@@ -1301,7 +1220,7 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
                 cwd=str(tmp_path), cid="client", sid="session", session_state=None, turn_id="question",
                 source="tui", agent=SimpleNamespace(agent_id="root", depth=0), permissions=PermissionSettings("read-only", "never"),
             )
-            host = HostCallbacks(context, {}, {"primary": {
+            host = HostCallbacks(context, {"primary": {
                 "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
                 "model": "mock", "route": "chat_completions",
             }}, dialog)
@@ -1988,7 +1907,7 @@ async def _verify_goal(runtime, sessions, history, preferences, cwd, cid, sid, r
     )
     before = len(requests)
     for _ in range(2):
-        host = HostCallbacks(context, {}, preferences, None)
+        host = HostCallbacks(context, preferences, None)
         sink = NativeOutput(
             SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
             {}, {}, AsyncMock(), set(), host=host,
@@ -2010,7 +1929,7 @@ async def _verify_goal(runtime, sessions, history, preferences, cwd, cid, sid, r
 
     context.turn_id = "goal-interrupt"
     execution.goal = GoalRun("Test interrupt", 2000)
-    host = HostCallbacks(context, {}, preferences, None)
+    host = HostCallbacks(context, preferences, None)
     sink = NativeOutput(
         SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
         {}, {}, AsyncMock(), set(), host=host,
@@ -2038,7 +1957,7 @@ async def _verify_connection_lifecycle(runtime, sessions, history, preferences, 
             cwd=cwd, cid=cid, sid=sid, session_state=None, turn_id=key,
             permissions=PermissionSettings(mode, policy, approvals_reviewer=reviewer, network_access=network),
         )
-        host = HostCallbacks(context, {}, preferences, None)
+        host = HostCallbacks(context, preferences, None)
         sink = NativeOutput(
             SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
             {}, {}, AsyncMock(), set(), host=host,
@@ -2099,7 +2018,7 @@ async def test_replacing_connection_reserves_session_until_shutdown(tmp_path):
     sessions.connections[scope] = old
 
     def borrow():
-        host = HostCallbacks(ctx, {}, {}, None)
+        host = HostCallbacks(ctx, {}, None)
         return connect_thread(runtime, sessions, host, Mock(), {}, {}, sessions.history, review=False)
 
     async def on_close():

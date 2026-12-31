@@ -5,7 +5,6 @@ from agent.ports import (
     CapabilityError,
     ToolServiceState,
 )
-from infrastructure.platform.ports import terminate_port_process
 from infrastructure.services.server_manager import ServerManage
 
 __all__ = ("ManagedToolServiceCapability",)
@@ -77,7 +76,7 @@ class ManagedToolServiceCapability:
         if self._state == "closed":
             raise CapabilityError("tool_service_closed", "Tool service capability is closed")
         try:
-            await terminate_port_process(self._manager.port)
+            await self._manager.stop()
         except Exception as error:
             self._state = "failed"
             raise CapabilityError(

@@ -93,7 +93,7 @@ class EidosClient:
         self.config = config
         self.receipts = config.receipts or ReceiptStore()
         self.events = Events()
-        self.interactions = ServerRequests(handler, self.receipts, config.callback_timeout)
+        self.interactions = ServerRequests(handler, config.callback_timeout)
         self.connection = Connection(self._incoming, self._disconnect)
         self.closing: set[asyncio.Task[None]] = set()
         self.initialized = False
@@ -155,7 +155,7 @@ class EidosClient:
         tools = dict(self.config.tool_capabilities or {})
         if self.interactions.handler:
             tools.setdefault("approvals", True)
-        elif any(tools.get(k) for k in ("userInput", "dynamicTools", "approvals")):
+        elif any(tools.get(k) for k in ("userInput", "approvals")):
             raise EidosError("缺少宿主交互处理器")
         extensions: JsonObject = {"agent/tools": tools}
         if self.config.standard_form_input:
@@ -300,10 +300,6 @@ class EidosClient:
     async def thread_compact(self, thread_id: str) -> None:
         """启动压缩，结果经事件返回。"""
         await self.request("thread/compact/start", {"threadId": thread_id}, response_model=eidos.ThreadCompactStartResponse)
-
-    async def replace_tools(self, thread_id: str, tools: list[JsonObject]) -> None:
-        """按本次授权替换动态工具。"""
-        await self.request("thread/tools/replace", {"threadId": thread_id, "dynamicTools": tools}, response_model=eidos.Record)
 
     async def update_settings(self, thread_id: str, settings: JsonObject) -> None:
         """更新可热切换的线程设置。"""

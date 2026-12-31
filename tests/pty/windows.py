@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Runtime ====
+"""仅限终端验收使用的 Windows 伪终端适配器。"""
 
 import ctypes
 import shutil
@@ -8,8 +8,10 @@ import typing
 from ctypes import wintypes
 from pathlib import Path
 
-from agent.ports.interactive_process import TerminalSize
-from infrastructure.platform.pty.contract import PtyEndOfFile
+from .native import (
+    PtyEndOfFile,
+    TerminalSize,
+)
 
 
 _CREATE_UNICODE_ENVIRONMENT = 0x00000400

@@ -116,7 +116,8 @@ python -m pytest tests/infrastructure/platform/test_kernel_sandbox.py --import-m
 
 | 能力 | 验收入口 |
 |---|---|
-| 模型映射、技能索引、追加输入、中断、宿主工具和授权 | `tests/integration/test_native_kernel.py` |
+| 模型映射、技能索引、追加输入、中断与内核审批 | `tests/integration/test_native_kernel.py` |
+| 本机工具服务握手、执行、范围切换、解绑和停服 | `tests/integration/test_local_service_mcp.py` |
 | 真实 MCP 进程、Shell 输出、续聊、手动压缩及删除 | `tests/integration/test_native_kernel.py::test_installed_runtime_mcp_resume_compact_delete` |
 | 会话恢复、未知回执与执行门禁 | `tests/agent/stores/runs/test_agent_run_store.py`、`tests/integration/test_turn_fault_injection.py` |
 | 只读审查、任务队列和重启 | `tests/agent/harness/execution/test_review_runner.py`、`tests/agent/harness/sessions/test_review_run_lifecycle.py` |
@@ -148,7 +149,7 @@ python -m pytest tests/infrastructure/platform/test_kernel_sandbox.py --import-m
 | Session、Run、Turn 身份隔离 | `tests/agent/application/turns/test_execution_context.py::test_root_agent_and_turn_context_share_session_identity`    | `tests/integration/test_native_kernel.py::test_native_thread_binding_never_replaces_or_crosses_workspaces`                 |
 | 幂等键和请求身份            | `tests/integration/test_native_kernel.py::test_unknown_receipt_does_not_resubmit`        | `tests/integration/test_native_kernel.py::test_fork_replays_edits_once_and_restores_selected_input`              |
 | 权威终态和输入门            | `tests/integration/test_turn_fault_injection.py::test_durable_gate_waits_for_terminal_then_dispatches_fifo` | `tests/integration/test_turn_fault_injection.py::test_production_interrupt_matrix_preserves_gate_and_input_ownership`         |
-| 工具副作用恰好一次          | `tests/agent/stores/effects/test_durable_local_effects.py::test_effect_journal_never_replays_uncertain_manual_effect` | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_tool_approval_effect_and_shell_states_converge_in_place`      |
+| 内核提交幂等与未知结果 | `tests/agent/adapters/protocol/test_eidos_client.py::test_two_connections_cannot_claim_the_same_submission` | `tests/integration/test_native_kernel.py::test_unknown_receipt_does_not_resubmit` |
 | 审批裁决归属和过期          | `tests/agent/domain/approvals/test_approval_domain_contract.py::test_amendment_must_match_the_action_fingerprint`     | `tests/frontends/tui/acceptance/test_pty_tui_interaction.py::test_approval_key_matrix_is_modal_and_exactly_once`              |
 | 旧事件与终端展示 | `tests/integration/test_turn_fault_injection.py` | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py` |
 | 资源关闭                    | `tests/agent/harness/execution/test_execution_resources.py::test_execution_resources_close_owned_runtime_resources`   | `tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_terminal_modes_restore_after_render_failure`                  |
@@ -168,7 +169,7 @@ python -m pytest -q --cov=agent --cov=protocol --cov=frontends --cov=infrastruct
 风险覆盖按上一节的 node id 和 `runtime_p0`、`runtime_fault`、`runtime_frame`、`runtime_stateful`
 证据判断，不把 marker 数量折算为百分比。定向 mutation 只考虑
 `protocol/schema/stream_events.py`、`agent/adapters/protocol/native.py`、
-`agent/domain/approvals/rules.py` 和 `agent/stores/effects/journal.py`。mutation 工具暂不进入默认依赖
+`agent/domain/approvals/rules.py` 和 `protocol/eidos/receipts.py`。mutation 工具暂不进入默认依赖
 或日常验证；先审阅 branch gap，再以单模块试点验证 survivor 是否对应真实风险缺口。
 
 ## 确定性与隔离

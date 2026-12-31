@@ -183,7 +183,8 @@ def forbidden_module_imports(
     package_root = PROJECT_ROOT / package
     violations: list[str] = []
 
-    for path in package_root.rglob("*.py"):
+    sources = all_python_sources() if package_root == PROJECT_ROOT else package_root.rglob("*.py")
+    for path in sources:
         tree = parsed_source(path)
         for node in ast.walk(tree):
             imported: tuple[str, ...] = ()

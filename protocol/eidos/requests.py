@@ -2,12 +2,10 @@
 # Notes: ==== Runtime ====
 
 import asyncio
-import json
 import typing
 from collections import deque
 from dataclasses import dataclass
 
-from protocol.eidos.receipts import ReceiptStore
 from protocol.schema.json_value import JsonObject
 from protocol.eidos.errors import (
     EidosError,
@@ -29,7 +27,6 @@ CAPABILITY = {
     "item/commandExecution/requestApproval": "approvals",
     "item/fileChange/requestApproval": "approvals",
     "item/permissions/requestApproval": "approvals",
-    "item/tool/call": "dynamicTools",
     "item/tool/requestUserInput": "userInput",
     "mcpServer/elicitation/request": "approvals",
 }
@@ -38,10 +35,9 @@ CAPABILITY = {
 class ServerRequests:
     """每个反向请求独立等待宿主，撤销和发送结果互斥。"""
 
-    def __init__(self, handler: Handler | None, receipts: ReceiptStore, timeout: float) -> None:
+    def __init__(self, handler: Handler | None, timeout: float) -> None:
         """能力协商成功后才接收已授权的请求。"""
         self.handler = handler
-        self.receipts = receipts
         self.timeout = timeout
         self.enabled: set[str] = set()
         self.tasks: dict[int | str, tuple[JsonObject, asyncio.Task[None]]] = {}
@@ -65,15 +61,6 @@ class ServerRequests:
         try:
             if not self.handler or CAPABILITY.get(method) not in self.enabled:
                 raise EidosError("未授权的交互")
-            key = None
-            turn = params.get("turnId")
-            if method == "item/tool/call":
-                thread, call = params.get("threadId"), params.get("callId")
-                if not isinstance(thread, str) or not isinstance(turn, str) or not isinstance(call, str) or not turn or not call:
-                    raise ValueError("缺少工具标识")
-                key = ("tool", thread, json.dumps([turn, call]))
-                if self.receipts.claim(key, params):
-                    raise EidosError("重复调用")
             async with asyncio.timeout_at(expires) as deadline:
                 result = await self.handler(method, params)
             if rid not in self.tasks:
@@ -84,10 +71,6 @@ class ServerRequests:
                 if method != "item/tool/requestUserInput":
                     raise ValueError("该请求不支持写入通知")
                 on_sent, result = result.on_sent, result.result
-            if key is not None and isinstance(turn, str):
-                if not isinstance(result.get("success"), bool) or not isinstance(result.get("contentItems"), list):
-                    raise ValueError("工具回执无效")
-                self.receipts.record(key, "succeeded" if result["success"] else "failed", turn, result)
             reply["result"] = result
         except Exception:
             # 不向服务端转发可能包含本机路径或凭据的异常内容。

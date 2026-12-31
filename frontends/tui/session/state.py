@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import asyncio
 import time
 import typing
 from copy import deepcopy
@@ -20,9 +19,7 @@ from ..core.runtime import (
 )
 from ..features.context import (
     WORKSPACE_LABEL_REFRESH,
-    exec_status_display_label,
     normalize_reasoning_effort,
-    split_exec_snapshot_by_origin,
     primary_model_from_config,
     primary_model_prompt_label,
     workspace_display_label
@@ -230,16 +227,14 @@ class TuiSessionState(object):
 
 
 async def preload_tui_prompt_context(host: "ResumeApplicationHost", *, resuming: bool = False) -> None:
-    """在主画布显示前加载输入上下文和后台进程状态。"""
+    """在主画布显示前加载输入上下文，终端状态由当前线程的监视器刷新。"""
     runtime = require_tui_runtime(host.frontend.runtime)
     runtime.bind_context_usage(host.conversation.context_usage, pending=resuming)
     runtime.input_model.file_search.bind(host.file_search)
+    runtime.set_process_status_label("")
     if host.environment.remote:
         runtime.input_model.set_skills(())
         runtime.set_prompt_context(PromptContext(model="", remote=True))
-        runtime.set_process_status_label("")
-        runtime.set_user_shell_status_label("")
-        runtime.set_background_shell_status_label("")
         if runtime.directory_trust_active:
             await runtime.finish_directory_trust()
         return
@@ -248,34 +243,13 @@ async def preload_tui_prompt_context(host: "ResumeApplicationHost", *, resuming:
     runtime.input_model.set_skills(selection.selected(await host.skill_catalog()))
     runtime.input_model.set_workspace_root(host.history_workspace)
 
-    pref_result, exec_result = await asyncio.gather(
-        host.settings.fresh_preferences(ttl_sec=0.0),
-        host.workspace_runtime.coding.running_exec_sessions(),
-        return_exceptions=True,
-    )
-
-    pref_config = pref_result if isinstance(pref_result, dict) else {}
-
+    pref_config = await host.settings.fresh_preferences(ttl_sec=0.0)
     runtime_workspace_root = Path(host.history_workspace)
-    exec_snapshot = exec_result if isinstance(exec_result, dict) else {}
 
     runtime.set_prompt_context(PromptContext(
         model=primary_model_prompt_label(pref_config),
         workspace_label=workspace_display_label(runtime_workspace_root),
         permissions_label=permission_label(host.settings.permissions),
-    ))
-    model_snapshot, user_shell_snapshot = split_exec_snapshot_by_origin(
-        exec_snapshot,
-    )
-    runtime.set_process_status_label(exec_status_display_label(
-        model_snapshot,
-        line_width=runtime.terminal_width,
-    ))
-    runtime.set_user_shell_status_label(exec_status_display_label(
-        user_shell_snapshot,
-    ))
-    runtime.set_background_shell_status_label(exec_status_display_label(
-        exec_snapshot,
     ))
 
     if runtime.directory_trust_active:

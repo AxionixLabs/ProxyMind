@@ -322,8 +322,6 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
         if isinstance(item.arguments, dict):
             arguments = thaw_object(freeze_json(item.arguments, field_name="arguments"), field_name="arguments")
         if isinstance(item, DynamicToolCallThreadItem):
-            if sink.host is not None:
-                name = sink.host.display_name(name)
             parts = item.content_items or ()
             text = "\n".join(
                 part.root.text for part in parts

@@ -128,7 +128,7 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path, hoste
     dialog.request_elicitation.return_value = ElicitationResponse("accept", (choice,))
     ctx = SimpleNamespace(sid="local", turn_id="turn", agent=SimpleNamespace(agent_id="root"),
                           permissions=preset_permissions("auto"))
-    host = HostCallbacks(ctx, {}, {}, dialog)
+    host = HostCallbacks(ctx, {}, dialog)
     if hosted:
         host.bind_sky(config)
     host.active_turn = ("thread", "turn")

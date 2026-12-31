@@ -30,13 +30,15 @@ def run_service(log_level: str, key: bytes) -> None:
     from fastapi.staticfiles import StaticFiles
     from loguru import logger
     from mcp.server.auth.settings import AuthSettings
-    from mcp.server.fastmcp import FastMCP
     from pydantic import AnyHttpUrl
 
     from sidecars.helix.mcp_hub.hub_manage import DeviceManage
     from sidecars.helix.middlewares import register_middlewares
     from sidecars.helix.middlewares.mid_auth import ServiceTokenVerifier
-    from sidecars.helix.register import register_all_tools
+    from sidecars.helix.register import (
+        ProfiledMCP,
+        register_all_tools,
+    )
     from sidecars.helix.routers import register_routers
     from sidecars.helix.utilities.paths import resource_path
     from sidecars.helix.utilities.runtime import (
@@ -45,18 +47,19 @@ def run_service(log_level: str, key: bytes) -> None:
         app_ctx,
     )
 
-    mcp = FastMCP(
+    verifier = ServiceTokenVerifier(key)
+    mcp = ProfiledMCP(
         name=const.MCP_SERVER_NAME,
         website_url=const.APP_URL,
         host="127.0.0.1",
         port=3333,
         log_level=log_level,
         json_response=True,
-        token_verifier=ServiceTokenVerifier(key),
+        token_verifier=verifier,
         auth=AuthSettings(
             issuer_url=AnyHttpUrl(const.ISSUER),
             resource_server_url=AnyHttpUrl(const.RS_URL),
-            required_scopes=["user"]
+            required_scopes=["profiled"]
         )
     )
 
@@ -69,6 +72,8 @@ def run_service(log_level: str, key: bytes) -> None:
         web_app.mount(
             path=const.MCP_MOUNT, app=mcp.streamable_http_app()
         )
+        # 异常退出或凭据到期后客户端可能无法发送 DELETE，回收遗留会话。
+        mcp.session_manager.session_idle_timeout = 3600
         directory = resource_path("web", "static")
         web_app.mount(
             path="/static", app=StaticFiles(directory=directory)
@@ -94,6 +99,7 @@ def run_service(log_level: str, key: bytes) -> None:
     logger.info("tools registered, web app starting")
 
     app: FastAPI = FastAPI(lifespan=lifespan)
+    app.state.identity = verifier
     register_middlewares(app)
     register_routers(app)
 

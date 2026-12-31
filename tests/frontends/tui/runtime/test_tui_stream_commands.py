@@ -9,6 +9,7 @@ import pytest
 from agent.adapters.protocol.activity_events import TurnActivityProjector
 from agent.application.turns.run_result import RunResult
 from agent.ports.conversation import LocalSessionsPort
+from agent.ports.process_tools import KernelTerminal
 from agent.ports import (
     OutputSurfaceContext,
 )
@@ -354,37 +355,13 @@ async def test_long_tool_keeps_ps_and_stop_available_during_turn() -> None:
     )
     assert "Thinking" in fragments_text(runtime.screen._status_fragments())
 
-    process = {
-        "session_id": "exec_long",
-        "command": "python -m pytest",
-        "origin": "tool",
-        "status": "running",
-    }
-    listing = {"count": 1, "items": [process]}
-    stopped = {
-        "ok": True,
-        "requested": 1,
-        "stopped": 1,
-        "failed": 0,
-        "items": [process],
-        "failures": [],
-    }
-    coding = SimpleNamespace(
-        running_exec_sessions=AsyncMock(return_value=listing),
-        exec_session_output_snapshot=AsyncMock(return_value={
-            **process,
-            "ok": True,
-            "output_lines": ["collecting tests"],
-        }),
-        stop_exec_sessions=AsyncMock(return_value=stopped),
-    )
+    terminal = KernelTerminal("exec_long", "42", "python -m pytest", "/work")
     views = []
     host = SimpleNamespace(
         frontend=SimpleNamespace(
             application=SimpleNamespace(emit=views.append),
         ),
-        workspace_runtime=SimpleNamespace(coding=coding),
-        terminals=SimpleNamespace(running=AsyncMock(return_value=()), stop_all=AsyncMock(return_value=())),
+        terminals=SimpleNamespace(running=AsyncMock(return_value=(terminal,)), stop_all=AsyncMock()),
     )
     foreground = barriers.TuiForegroundTasks(runtime, host)
     dispatcher = dispatch.TuiCommandDispatcher(
@@ -410,18 +387,18 @@ async def test_long_tool_keeps_ps_and_stop_available_during_turn() -> None:
     await ps_task
     transcript = fragments_text(runtime.document.fragments(width=100))
     assert "/ps\n\nBackground terminals" in transcript
-    assert "python -m pytest\n    ↳ collecting tests" in transcript
+    assert "python -m pytest\n    ↳ Process 42 · /work" in transcript
 
     stop_started = asyncio.Event()
     release_stop = asyncio.Event()
 
-    async def delayed_stop(*, session_ids):
+    async def delayed_stop():
         stop_started.set()
         await release_stop.wait()
-        coding.running_exec_sessions.return_value = {"count": 0, "items": []}
-        return stopped
+        host.terminals.running.return_value = ()
+        return ()
 
-    coding.stop_exec_sessions.side_effect = delayed_stop
+    host.terminals.stop_all.side_effect = delayed_stop
     assert dispatcher.handle_stream_command("/stop", Mock(return_value=None))
     stop_task = dispatcher._local_tasks["stop"]
     await asyncio.wait_for(stop_started.wait(), timeout=2)
@@ -435,9 +412,7 @@ async def test_long_tool_keeps_ps_and_stop_available_during_turn() -> None:
     await asyncio.gather(stop_task, snapshot_task)
     assert "No background terminals running" in fragments_text(runtime.document.fragments(width=100))
 
-    coding.stop_exec_sessions.assert_awaited_once_with(
-        session_ids=("exec_long",),
-    )
+    host.terminals.stop_all.assert_awaited_once_with()
     assert runtime.screen.process_status.label == ""
     assert "Thinking" in fragments_text(runtime.screen._status_fragments())
     assert any(view.type == "tui.exec.stopping" for view in views)
@@ -518,9 +493,6 @@ async def test_tool_service_link_stream_command_blocks_only_the_next_model_turn(
             application=SimpleNamespace(emit=Mock()),
         ),
         attach=_attachments(),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(),
-        ),
         execution=SimpleNamespace(
             is_service_linked=lambda: False,
             external_mcp=SimpleNamespace(current=None),
@@ -628,7 +600,6 @@ async def test_only_rejected_input_restores_editable_text_and_frozen_files(
             runtime=runtime, interaction=runtime, application=SimpleNamespace(emit=Mock()),
         ),
         attach=state,
-        workspace_runtime=SimpleNamespace(coding=SimpleNamespace()),
         execution=SimpleNamespace(external_mcp=SimpleNamespace(current=None)),
     )
 
@@ -705,9 +676,6 @@ async def test_stream_settings_settle_before_queued_model_turn(
             application=SimpleNamespace(emit=Mock()),
         ),
         attach=_attachments(),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(),
-        ),
         execution=SimpleNamespace(
             external_mcp=SimpleNamespace(current=None),
         ),
@@ -800,9 +768,6 @@ async def test_stream_interactive_panel_closes_before_queued_model_turn(
             application=SimpleNamespace(emit=Mock()),
         ),
         attach=_attachments(),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(),
-        ),
         execution=SimpleNamespace(
             external_mcp=SimpleNamespace(current=None),
         ),
@@ -892,9 +857,6 @@ async def test_quit_during_stream_barrier_cancels_background_startup(
             runtime=runtime,
             interaction=runtime,
             application=SimpleNamespace(emit=Mock()),
-        ),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(),
         ),
         execution=SimpleNamespace(
             is_service_linked=lambda: False,
@@ -986,9 +948,6 @@ async def test_idle_mcp_start_commits_result_before_next_query(
             runtime=runtime,
             interaction=runtime,
             application=SimpleNamespace(emit=Mock()),
-        ),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(),
         ),
         execution=SimpleNamespace(
             external_mcp=SimpleNamespace(current=None, snapshot=McpRuntimeSnapshot("instance", "/workspace", ())),
@@ -1084,9 +1043,6 @@ async def test_ctrl_c_cancels_tool_service_foreground_task_without_exiting(
             runtime=runtime,
             interaction=runtime,
             application=SimpleNamespace(emit=views.append),
-        ),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(),
         ),
         set_history_workspace=Mock(),
     )

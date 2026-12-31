@@ -208,7 +208,7 @@ async def test_invalid_selected_directory_preserves_session_and_transcript(tmp_p
         frontend=SimpleNamespace(runtime=runtime), history_workspace=str(tmp_path),
         settings=SimpleNamespace(config=config),
         conversation=SimpleNamespace(cid=None, sid=None, resume=AsyncMock()),
-        prepare_workspace=AsyncMock(),
+        prepare_workspace=Mock(),
     )
     runtime.replace_transcript = Mock()
     with pytest.raises(ValueError, match="unavailable"):
@@ -216,7 +216,7 @@ async def test_invalid_selected_directory_preserves_session_and_transcript(tmp_p
             "cid": "cid_test_12345678", "sid": "sid_test_1_abcdef", "workspace": str(tmp_path / "missing"),
         })
     host.conversation.resume.assert_not_awaited()
-    host.prepare_workspace.assert_not_awaited()
+    host.prepare_workspace.assert_not_called()
     runtime.replace_transcript.assert_not_called()
 
 

@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -8,85 +7,9 @@ import pytest
 from agent.capabilities import (
     InMemoryFilesystemCapability,
     InMemoryToolServiceCapability,
-    InMemoryMcpCapability,
-    InMemoryProcessCapability,
     LocalFilesystemCapability,
-    LocalProcessCapability,
 )
-from agent.ports import CapabilityError, ProcessSpec
-from agent.protocol import McpToolDefinition, McpToolResult
-
-
-@pytest.mark.anyio
-async def test_in_memory_mcp_discovers_calls_and_closes() -> None:
-    seen: list[dict[str, object]] = []
-
-    def echo(arguments):
-        seen.append(dict(arguments))
-        return McpToolResult(
-            ok=True,
-            text="echoed",
-            data={"value": arguments.get("value")},
-        )
-
-    capability = InMemoryMcpCapability(
-        [McpToolDefinition(name="echo", description="Echo input")],
-        {"echo": echo},
-    )
-
-    tools = await capability.list_tools()
-    result = await capability.call_tool(
-        "echo",
-        arguments={"value": "hello"},
-        call_id="call-1",
-    )
-
-    assert [tool.to_dict() for tool in tools] == [{
-        "name": "echo",
-        "description": "Echo input",
-        "inputSchema": {},
-        "meta": {},
-    }]
-    assert result.to_dict() == {
-        "ok": True,
-        "text": "echoed",
-        "data": {"value": "hello"},
-    }
-    assert seen == [{"value": "hello"}]
-
-    await capability.aclose()
-    with pytest.raises(CapabilityError) as captured:
-        await capability.list_tools()
-    assert captured.value.code == "mcp_closed"
-
-
-@pytest.mark.anyio
-async def test_in_memory_mcp_normalizes_missing_and_failed_tools() -> None:
-    async def fail(_arguments):
-        raise RuntimeError("backend unavailable")
-
-    capability = InMemoryMcpCapability(
-        [
-            McpToolDefinition(name="fail"),
-            McpToolDefinition(name="no_handler"),
-        ],
-        {"fail": fail},
-    )
-
-    with pytest.raises(CapabilityError) as missing:
-        await capability.call_tool("unknown")
-    assert missing.value.code == "mcp_tool_not_found"
-
-    with pytest.raises(CapabilityError) as unavailable:
-        await capability.call_tool("no_handler")
-    assert unavailable.value.code == "mcp_tool_unavailable"
-
-    with pytest.raises(CapabilityError) as failed:
-        await capability.call_tool("fail")
-    assert failed.value.code == "mcp_tool_failed"
-    assert failed.value.details == {"exception_type": "RuntimeError"}
-
-    await capability.aclose()
+from agent.ports import CapabilityError
 
 
 @pytest.mark.anyio
@@ -197,80 +120,6 @@ async def test_in_memory_filesystem_preserves_root_and_error_semantics() -> None
     assert closed.value.code == "filesystem_closed"
 
 
-@pytest.mark.anyio
-async def test_local_process_reads_writes_and_reclaims_process(tmp_path: Path) -> None:
-    source = (
-        "import sys; "
-        "value = sys.stdin.read(); "
-        "print(value.upper(), end=''); "
-        "print('diagnostic', file=sys.stderr)"
-    )
-    capability = LocalProcessCapability()
-    handle = await capability.spawn(ProcessSpec(
-        argv=(sys.executable, "-c", source),
-        cwd=tmp_path,
-        stdin_open=True,
-    ))
-
-    await handle.write("hello", eof=True)
-    stdout = "".join([chunk async for chunk in handle.read_stdout()])
-    stderr = "".join([chunk async for chunk in handle.read_stderr()])
-    exit_code = await handle.wait()
-
-    assert stdout == "HELLO"
-    assert stderr.replace("\r\n", "\n") == "diagnostic\n"
-    assert exit_code == 0
-    assert handle.returncode == 0
-
-    await handle.aclose()
-    await capability.aclose()
-
-
-@pytest.mark.anyio
-async def test_local_process_requires_explicit_sandbox_launcher(tmp_path: Path) -> None:
-    capability = LocalProcessCapability()
-    with pytest.raises(CapabilityError) as captured:
-        await capability.spawn(ProcessSpec(
-            argv=(sys.executable, "-c", "pass"),
-            cwd=tmp_path,
-            sandbox_mode="workspace-read",
-        ))
-    assert captured.value.code == "process_sandbox_unavailable"
-    await capability.aclose()
-
-
-@pytest.mark.anyio
-async def test_in_memory_process_exposes_input_output_and_close_semantics(
-    tmp_path: Path,
-) -> None:
-    capability = InMemoryProcessCapability(
-        stdout="ready\n",
-        stderr="warning\n",
-        returncode=3,
-    )
-    spec = ProcessSpec(
-        argv=("fake",),
-        cwd=tmp_path,
-        sandbox_mode="workspace-write",
-        sandbox_permissions="with_additional_permissions",
-        additional_permissions={"network": False},
-    )
-    handle = await capability.spawn(spec)
-
-    await handle.write("input", eof=True)
-    assert handle.inputs == ("input",)
-    assert handle.stdin_closed is True
-    assert "".join([chunk async for chunk in handle.read_stdout()]) == "ready\n"
-    assert "".join([chunk async for chunk in handle.read_stderr()]) == "warning\n"
-    assert await handle.wait() == 3
-
-    await handle.aclose()
-    with pytest.raises(CapabilityError) as closed:
-        await handle.wait()
-    assert closed.value.code == "process_closed"
-    await capability.aclose()
-
-
 def test_capability_error_is_stable_and_copyable() -> None:
     details = {"attempt": 2, "nested": {"ok": True}}
     error = CapabilityError(
@@ -290,26 +139,3 @@ def test_capability_error_is_stable_and_copyable() -> None:
     }
     snapshot["details"]["attempt"] = 7
     assert error.details["attempt"] == 2
-
-
-def test_process_spec_requires_structured_permission_payload() -> None:
-    with pytest.raises(ValueError, match="additional_permissions"):
-        ProcessSpec(
-            argv=("fake",),
-            cwd=".",
-            sandbox_permissions="with_additional_permissions",
-        )
-
-    with pytest.raises(ValueError, match="additional_permissions"):
-        ProcessSpec(
-            argv=("fake",),
-            cwd=".",
-            sandbox_permissions="use_default",
-            additional_permissions={"network": False},
-        )
-
-    with pytest.raises(TypeError, match="argv"):
-        ProcessSpec(argv="python", cwd=".")
-
-    with pytest.raises(TypeError, match="env values"):
-        ProcessSpec(argv=("python",), cwd=".", env={"COUNT": 1})

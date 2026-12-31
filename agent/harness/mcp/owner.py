@@ -39,6 +39,16 @@ class McpRuntimeOwner:
         self._observed.clear()
 
     @property
+    def observed_services(self) -> tuple[McpServiceSnapshot, ...]:
+        """返回内核已发现的全部服务，包含仅用于展示的内置连接。"""
+        return tuple(entry for entry in self._observed.values() if isinstance(entry, McpServiceSnapshot))
+
+    def invalidate_service(self, name: str) -> None:
+        """取消链接或切换授权范围时丢弃旧目录，忽略仍在途的状态响应。"""
+        self._observed.pop(name, None)
+        self._connection_revision = uuid.uuid4().hex
+
+    @property
     def connection_revision(self) -> str:
         """拒绝旧工作区或重启前连接发来的状态。"""
         return self._connection_revision

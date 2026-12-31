@@ -2,16 +2,12 @@
 # Notes: ==== Runtime ====
 
 import typing
-from collections.abc import (
-    Awaitable,
-    Callable,
-)
+from collections.abc import Awaitable
 
 from agent.domain.policies import PermissionSettings
 from agent.protocol.context_usage import SessionTokenUsageRecord
 from protocol.schema.stream_events import StreamEvent
 from protocol.schema.turn_inputs import TurnInput
-from .mcp_session import McpSessionPort
 
 if typing.TYPE_CHECKING:
     from agent.application.turns.execution import TurnExecution
@@ -22,10 +18,8 @@ __all__ = (
     "ExecutionKernel",
     "TurnInputEventHandler",
     "TurnCleanupPort",
-    "TurnExecutionRuntimePort",
     "TurnStartResultPort",
     "RootTurnSessionPort",
-    "TurnOperation",
     "TurnSessionContextPort",
     "TurnSessionStatePort",
     "TurnResultPort",
@@ -50,32 +44,18 @@ TurnResultValue = typing.TypeVar(
 
 
 class ExecutionKernel(typing.Protocol[TurnResultValue]):
-    """执行一次已冻结的任务，宿主持有工具和输出会话，内核负责进程和提交回执。"""
+    """执行一次已冻结的任务，宿主持有输出会话，内核负责工具、进程和提交回执。"""
 
     @property
     def review(self) -> bool:
-        """只读审查跳过宿主工具会话的创建和注册。"""
+        """标识只读审查轮次。"""
         ...
 
     async def run(
         self, execution: "TurnExecution", preferences: dict[str, "ThawedJsonValue"],
-        session: McpSessionPort | None, tools: list[dict[str, "ThawedJsonValue"]],
         options: typing.Mapping[str, "ThawedJsonValue"], factory: "OutputSessionFactory | None",
     ) -> TurnResultValue:
         """等待终态或取消清理，不把未确认的调用交给其他执行器重试。"""
-        ...
-
-
-class TurnOperation(typing.Protocol[TurnResultValue]):
-    """定义在工具会话中执行单个模型轮次的操作端口。"""
-
-    async def __call__(
-        self,
-        execution: "TurnExecution",
-        session: McpSessionPort,
-        tools: list[dict[str, typing.Any]],
-    ) -> TurnResultValue:
-        """执行模型轮次并返回稳定结果。"""
         ...
 
 
@@ -93,33 +73,6 @@ class TurnCleanupPort(typing.Protocol):
 
     async def await_cleanup(self, awaitable: Awaitable[None]) -> None:
         """等待清理协程完成并保留取消态收束语义。"""
-        ...
-
-
-TurnSessionCallback: typing.TypeAlias = Callable[
-    [McpSessionPort, list[dict[str, typing.Any]]],
-    Awaitable[typing.Any],
-]
-
-
-class TurnExecutionRuntimePort(typing.Protocol):
-    """定义执行器访问工具会话生命周期的运行时端口。"""
-
-
-    async def with_mcp_session(
-        self,
-        pref_config: dict[str, typing.Any],
-        callback: TurnSessionCallback,
-    ) -> typing.Any:
-        """在已建立的 MCP 会话中执行一次轮次回调。"""
-        ...
-
-    def tool_profile_for_turn(self) -> str | None:
-        """返回当前轮次的工具过滤档位。"""
-        ...
-
-    async def await_cleanup(self, awaitable: Awaitable[typing.Any]) -> typing.Any:
-        """等待轮次资源清理并保留取消态收束语义。"""
         ...
 
 

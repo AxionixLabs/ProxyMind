@@ -34,7 +34,6 @@ class ProcessResourceOwner:
         *,
         cancel_service_startup: AsyncClose,
         close_approvals: AsyncClose,
-        close_workspace: AsyncClose,
         close_execution: AsyncClose,
         close_service: AsyncClose,
         observe_failure: CloseFailureObserver,
@@ -44,7 +43,6 @@ class ProcessResourceOwner:
         self._pending: tuple[_CloseStep, ...] = (
             _CloseStep("service_startup", cancel_service_startup),
             _CloseStep("approvals", close_approvals),
-            _CloseStep("workspace", close_workspace),
             _CloseStep("execution", close_execution),
             _CloseStep("service", close_service),
         )

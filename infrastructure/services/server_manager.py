@@ -3,12 +3,13 @@
 
 import asyncio
 import contextlib
-import json
+import hmac
 import os
+import re
+import secrets
 import subprocess
 import sys
 import time
-import typing
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -16,16 +17,18 @@ import httpx
 from mcp import types as mcp_types
 
 from infrastructure.errors import AppError
-from infrastructure.platform.ports import terminate_port_process
 from infrastructure.services.runtime_context import ServiceRuntimeSpec
+from infrastructure.services.tool_credentials import (
+    issue_tool_token,
+    signing_key,
+)
 from infrastructure.update.zyra import runtime_environment
 from metadata import const
 from observability import (
     observe,
-    observe_exception
+    observe_exception,
 )
 from protocol.transport import config
-from protocol.transport.auth import manufacture_token
 
 
 class ServerManage(object):
@@ -51,55 +54,47 @@ class ServerManage(object):
 
         self._lifecycle_lock: asyncio.Lock = asyncio.Lock()
 
-    async def probe_healthz(self) -> bool:
-        """检查本地服务健康端点是否返回有效状态。"""
-        headers = {"accept": "application/json"}
-
+    async def verified_instance(self) -> str | None:
+        """只信任能证明用户密钥归属的服务，拒绝旧版本和未知的端口占用者。"""
+        challenge = secrets.token_hex(16)
         try:
-            resp = await self._client.request("GET", "/healthz", headers=headers)
+            response = await self._client.get("/healthz", params={"challenge": challenge})
+            response.raise_for_status()
+            data = response.json()
+        except httpx.ConnectError:
+            return None
+        except (httpx.HTTPError, ValueError):
+            raise AppError(f"Cannot verify tool service on port {self.port}") from None
 
-        except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as e:
-            observe_exception("health.probe.failed", e, level="WARNING", reason="timeout")
-            return False
-        except httpx.ConnectError as e:
-            observe_exception("health.probe.failed", e, level="WARNING", reason="connect")
-            return False
-        except httpx.RemoteProtocolError as e:
-            observe_exception("health.probe.failed", e, level="WARNING", reason="protocol")
-            return False
-        except httpx.HTTPError as e:
-            observe_exception("health.probe.failed", e, level="WARNING", reason="http")
-            return False
-
-        if resp.status_code >= 400:
-            observe("health.probe.failed", level="WARNING", reason="status", status=resp.status_code)
-            return False
-
-        ct = (resp.headers.get("content-type") or "").lower()
-        if "application/json" not in ct:
-            observe("health.probe.failed", level="WARNING", reason="content_type", content_type=ct)
-            return False
-
-        try:
-            data = resp.json()
-        except (json.JSONDecodeError, ValueError) as e:
-            observe_exception("health.probe.failed", e, level="WARNING", reason="decode")
-            return False
-
-        ok = bool(data.get("ok")) and (data.get("service") == config.MCP_SERVER_NAME)
-        observe("health.probe.complete", ok=ok, status=resp.status_code)
-        return ok
+        if not (
+            response.status_code == 200
+            and isinstance(data, dict)
+            and data.get("ok") is True
+            and data.get("service") == config.MCP_SERVER_NAME
+            and data.get("transport") == "streamable-http"
+            and data.get("mcp_profiles") == ["app", "api"]
+        ):
+            raise AppError(f"Incompatible tool service on port {self.port}. Update or stop it first.")
+        instance, proof = data.get("instance"), data.get("proof")
+        if (
+            not isinstance(instance, str) or not re.fullmatch("[0-9a-f]{32}", instance)
+            or not isinstance(proof, str) or not proof.isascii()
+        ):
+            raise AppError(f"Missing tool service identity on port {self.port}")
+        message = f"health:{instance}:{challenge}".encode("ascii")
+        expected = hmac.digest(signing_key(), message, "sha256").hex()
+        if not hmac.compare_digest(proof, expected):
+            raise AppError(f"Untrusted tool service on port {self.port}")
+        return instance
 
     async def probe_mcp_bootstrap(self) -> bool:
-        """用最小 MCP 握手验证执行面是否真的可用。"""
+        """用仅限探测的短期身份验证 MCP 握手，不读取或调用工具。"""
         protocol_version = str(mcp_types.LATEST_PROTOCOL_VERSION)
-
-        session_id: typing.Optional[str] = None
-
+        session_id = ""
         headers = {
-            "accept": "application/json",
+            "accept": "application/json, text/event-stream",
             "content-type": "application/json",
-            "authorization": f"Bearer {manufacture_token()}"
+            "authorization": f"Bearer {issue_tool_token('probe', ttl_sec=30)}",
         }
         initialize_payload = {
             "jsonrpc": "2.0",
@@ -114,13 +109,6 @@ class ServerManage(object):
                 }
             }
         }
-        list_tools_payload = {
-            "jsonrpc": "2.0",
-            "id": "bootstrap-tools",
-            "method": "tools/list",
-            "params": {}
-        }
-
         try:
             init_resp = await self._client.request(
                 "POST",
@@ -129,70 +117,33 @@ class ServerManage(object):
                 json=initialize_payload,
                 timeout=3.0
             )
-            if init_resp.status_code >= 400:
-                observe(
-                    "mcp.probe.failed",
-                    level="WARNING",
-                    phase="initialize",
-                    reason="status",
-                    status=init_resp.status_code,
-                )
+            if init_resp.status_code != 200:
+                observe("mcp.probe.failed", level="WARNING", reason="status", status=init_resp.status_code)
                 return False
-
-            session_id = str(init_resp.headers.get("mcp-session-id") or "").strip() or None
-            if not session_id:
-                observe(
-                    "mcp.probe.failed",
-                    level="WARNING",
-                    phase="initialize",
-                    reason="missing_session",
-                )
+            value = init_resp.headers.get("mcp-session-id", "")
+            if not value or not all("!" <= char <= "~" for char in value):
+                observe("mcp.probe.failed", level="WARNING", reason="missing_session")
                 return False
-
-            list_resp = await self._client.request(
-                "POST",
-                config.MCP_ED,
-                headers={
-                    **headers,
-                    "mcp-session-id": session_id,
-                    "mcp-protocol-version": protocol_version
-                },
-                json=list_tools_payload,
-                timeout=3.0
-            )
-            if list_resp.status_code >= 400:
-                observe(
-                    "mcp.probe.failed",
-                    level="WARNING",
-                    phase="tools_list",
-                    reason="status",
-                    status=list_resp.status_code,
-                )
-                return False
-
+            session_id = value
             try:
-                payload = list_resp.json()
-            except (json.JSONDecodeError, ValueError) as e:
-                observe_exception(
-                    "mcp.probe.failed",
-                    e,
-                    level="WARNING",
-                    phase="tools_list",
-                    reason="decode",
-                )
+                payload = init_resp.json()
+                if (
+                    not isinstance(payload, dict)
+                    or payload.get("jsonrpc") != "2.0"
+                    or payload.get("id") != initialize_payload["id"]
+                    or "error" in payload
+                ):
+                    return False
+                result = mcp_types.InitializeResult.model_validate(payload.get("result"))
+            except ValueError:
+                observe("mcp.probe.failed", level="WARNING", reason="invalid_handshake")
                 return False
-
-            result = payload.get("result") if isinstance(payload, dict) else None
-            tools = result.get("tools") if isinstance(result, dict) else None
-            ok = isinstance(tools, list)
-
-            observe(
-                "mcp.probe.complete",
-                ok=ok,
-                session=True,
-                tool_count=len(tools) if isinstance(tools, list) else 0,
+            ok = (
+                result.serverInfo.name == config.MCP_SERVER_NAME
+                and result.protocolVersion == protocol_version
+                and result.capabilities.tools is not None
             )
-
+            observe("mcp.probe.complete", ok=ok, session=True)
             return ok
 
         except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as e:
@@ -210,15 +161,14 @@ class ServerManage(object):
 
         finally:
             if session_id:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(httpx.HTTPError):
                     await self._client.request(
                         "DELETE",
                         config.MCP_ED,
                         headers={
-                            "accept": "application/json",
-                            "authorization": f"Bearer {manufacture_token()}",
+                            **headers,
                             "mcp-session-id": session_id,
-                            "mcp-protocol-version": str(mcp_types.LATEST_PROTOCOL_VERSION)
+                            "mcp-protocol-version": protocol_version,
                         },
                         timeout=1.5
                     )
@@ -229,7 +179,7 @@ class ServerManage(object):
         while time.monotonic() < deadline:
             await asyncio.sleep(interval)
 
-            if not await self.probe_healthz():
+            if await self.verified_instance() is None:
                 continue
             if not await self.probe_mcp_bootstrap():
                 continue
@@ -239,34 +189,51 @@ class ServerManage(object):
 
         return False
 
-    async def restart_unlocked(self) -> None:
-        """重启本地后台服务；调用方负责持有生命周期锁。"""
-        observe("server.restart", port=self.port)
-        with contextlib.suppress(Exception):
-            await terminate_port_process(self.port)
-        await asyncio.sleep(0.2)
-        await self.spawn()
+    async def _stop_unlocked(self) -> None:
+        """请已验证的实例自行退出，不向端口占用者发送系统信号。"""
+        instance = await self.verified_instance()
+        if instance is None:
+            return
+        message = f"shutdown:{instance}".encode("ascii")
+        signature = hmac.digest(signing_key(), message, "sha256").hex()
+        try:
+            response = await self._client.post("/shutdown", headers={"authorization": f"Bearer {signature}"})
+        except httpx.ConnectError:
+            return
+        except httpx.HTTPError:
+            raise AppError("Tool service shutdown failed") from None
+        if response.status_code != 202:
+            raise AppError("Tool service refused shutdown")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+            if await self.verified_instance() != instance:
+                return
+        raise AppError("Tool service shutdown timed out")
+
+    async def stop(self) -> None:
+        """串行请求当前用户共享的本地服务退出。"""
+        async with self._lifecycle_lock:
+            await self._stop_unlocked()
 
     async def restart(self) -> None:
         """串行重启本地后台服务。"""
         async with self._lifecycle_lock:
-            await self.restart_unlocked()
+            observe("server.restart", port=self.port)
+            await self._stop_unlocked()
+            await self.spawn()
 
     async def ensure_running_unlocked(self, wait_sec: float = 10.0, interval: float = 0.3) -> None:
         """确保本地后台服务可用；调用方负责持有生命周期锁。"""
-        if await self.probe_healthz() and await self.probe_mcp_bootstrap():
-            return None
+        if await self.verified_instance() is not None:
+            if await self.probe_mcp_bootstrap():
+                return
+            raise AppError("Tool service refused the authenticated MCP handshake")
 
         await self.spawn()
 
         if await self.wait_until_ready(wait_sec, interval):
-            return None
-
-        observe("server.restart.forced", level="WARNING", reason="bootstrap_probe")
-        await self.restart_unlocked()
-
-        if await self.wait_until_ready(wait_sec, interval):
-            return None
+            return
 
         raise AppError("MCP not ready (bootstrap timeout)")
 
@@ -288,13 +255,14 @@ class ServerManage(object):
 
         windows = sys.platform == "win32"
         command = self._spec.launch_command
+        credential = signing_key().decode("ascii")
         try:
             process = await asyncio.create_subprocess_exec(
                 *command,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
-                env={**runtime_environment({**os.environ, **self.env}), "HELIX_MCP_AUTH_KEY": config.MASTER},
+                env={**runtime_environment({**os.environ, **self.env}), "HELIX_MCP_AUTH_KEY": credential},
                 cwd=cwd,
                 creationflags=subprocess.CREATE_NO_WINDOW if windows else 0,
                 start_new_session=not windows,

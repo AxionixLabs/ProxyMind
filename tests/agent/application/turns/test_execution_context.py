@@ -6,7 +6,6 @@ from agent.application.turns.context import (
     ROOT_AGENT_ID,
     ROOT_AGENT_TYPE,
     AgentContext,
-    ToolInvocation,
     TurnContext,
 )
 from agent.domain.policies import preset_permissions
@@ -177,31 +176,3 @@ def test_child_agent_rejects_reserved_root_type() -> None:
             "root_task",
             agent_id="agent_child",
         )
-
-
-def test_tool_invocation_replaces_arguments_without_losing_context() -> None:
-    turn = TurnContext.create(
-        agent=AgentContext.root("sid_test"),
-        cid="cid_test",
-        sid="sid_test",
-        source="test",
-        pref_config={},
-        cwd=".",
-        permissions=preset_permissions("auto"),
-        session_start_reason="ignored",
-    )
-    invocation = ToolInvocation(
-        turn=turn,
-        call_id="call_test",
-        name="shell_command",
-        arguments={"command": "rg TODO"},
-    )
-
-    updated = invocation.with_arguments({"command": "rg FIXME"})
-
-    assert updated is not invocation
-    assert updated.turn is turn
-    assert updated.call_id == invocation.call_id
-    assert updated.arguments == {"command": "rg FIXME"}
-    assert turn.session_started is False
-    assert turn.session_start_reason == ""

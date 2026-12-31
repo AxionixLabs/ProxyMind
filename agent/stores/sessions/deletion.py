@@ -4,6 +4,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 from agent.application.config.session_identity import derive_local_session_id
 from agent.ports.session_deletion import (
@@ -16,7 +17,6 @@ from agent.ports.session_deletion import (
 )
 from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
-from agent.stores.effects.journal import LocalEffectJournal
 from agent.stores.runs.store import SQLiteRunStore
 from agent.stores.sessions.history import ConversationHistoryStore
 from protocol.schema.identifiers import (
@@ -40,14 +40,14 @@ class SQLiteSessionDeletionStore:
 
     def __init__(
         self, *, history: ConversationHistoryStore, graphs: HistoricalAgentIndex,
-        runs: SQLiteRunStore, effects: LocalEffectJournal, approvals: SQLiteApprovalFactStore,
+        runs: SQLiteRunStore, effects_path: Path, approvals: SQLiteApprovalFactStore,
         transcripts: TranscriptDeletionStore,
     ) -> None:
         """绑定同一状态目录下的持久化所有者，不创建长期数据库连接。"""
         self.history = history
         self.graphs = graphs
         self.runs = runs
-        self.effects = effects
+        self.effects_path = effects_path
         self.approvals = approvals
         self.transcripts = transcripts
 
@@ -71,7 +71,7 @@ class SQLiteSessionDeletionStore:
         with self.transcripts.lock_sessions(tuple(target.sid for target in normalized.targets)) as lease:
             lease.retire()
             # Effect 旧归属错误必须在清理关联索引前暴露；各 Store 自己提交停写和删除事务。
-            self.effects.delete_sessions(normalized.targets)
+            self._delete_historical_results(normalized.targets)
             self.approvals.delete_sessions(normalized.targets)
             self.runs.delete_sessions(normalized.targets)
             lease.delete()
@@ -136,13 +136,47 @@ class SQLiteSessionDeletionStore:
                     return LocalDeletionRecord(plan, bool(row[2]))
         return None
 
+    def _delete_historical_results(self, targets: tuple[LocalDeletionTarget, ...]) -> None:
+        """仅在删除会话时清理已有工具记录，不为新用户创建执行账本。"""
+        if not self.effects_path.exists():
+            return
+        uri = self.effects_path.resolve().as_uri() + "?mode=rw"
+        with closing(sqlite3.connect(uri, uri=True)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA user_version").fetchone()[0] > 3:
+                raise SessionDeletionConflict("unknown historical tool storage version")
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            owners = {(target.cid, target.sid) for target in targets}
+            if "local_effects" in tables:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(local_effects)")}
+                scoped = {"cid", "sid"} <= columns
+                query = "SELECT effect_id, result_payload FROM local_effects"
+                if scoped:
+                    query += " WHERE cid IS NULL OR sid IS NULL"
+                unscoped = []
+                for key, payload in db.execute(query):
+                    record = json.loads(payload) if payload else None
+                    result = record.get("reconciliation_result_payload") if isinstance(record, dict) else None
+                    if not isinstance(result, dict):
+                        raise SessionDeletionConflict("legacy effect ownership is unresolved")
+                    cid, sid = result.get("cid"), result.get("sid")
+                    if not isinstance(cid, str) or not isinstance(sid, str) or not valid_session_ids(cid, sid):
+                        raise SessionDeletionConflict("legacy effect ownership is unresolved")
+                    if (cid, sid) in owners:
+                        unscoped.append((key,))
+                db.executemany("DELETE FROM local_effects WHERE effect_id = ?", unscoped)
+                if scoped:
+                    db.executemany("DELETE FROM local_effects WHERE cid = ? AND sid = ?", owners)
+            if "local_tool_results" in tables:
+                db.executemany("DELETE FROM local_tool_results WHERE cid = ? AND sid = ?", owners)
+
     def _layout(self, plan: LocalDeletionPlan) -> str:
         """保存参与清理的实际存储位置，拒绝切换目录后错误地报告旧目录已清理。"""
         return json.dumps({
             "history": str(self.history.db_path.resolve()),
             "graphs": str(self.graphs.db_path.resolve()),
             "runs": str(self.runs.db_path.resolve()),
-            "effects": str(self.effects.db_path.resolve()),
+            "effects": str(self.effects_path.resolve()),
             "approvals": str(self.approvals.db_path.resolve()),
             "transcripts": self.transcripts.deletion_identity(tuple(target.sid for target in plan.targets)),
         }, sort_keys=True, separators=(",", ":"))

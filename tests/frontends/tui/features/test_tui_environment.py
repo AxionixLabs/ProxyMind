@@ -50,7 +50,6 @@ def _dispatcher(remote=False):
         ),
         history_workspace=".",
         skill_catalog=AsyncMock(return_value=()),
-        workspace_runtime=SimpleNamespace(coding=SimpleNamespace(running_exec_sessions=AsyncMock(return_value={}))),
         file_search=Mock(),
         attach=Mock(),
         conversation=SimpleNamespace(context_usage=ContextUsageProjection(), reset=AsyncMock()),
@@ -135,7 +134,6 @@ async def test_first_sign_in_uses_transient_menu_and_resets_only_after_success(m
         host.conversation.reset.assert_not_awaited()
         host.settings.fresh_preferences.assert_not_awaited()
         host.skill_catalog.assert_not_awaited()
-        host.workspace_runtime.coding.running_exec_sessions.assert_not_awaited()
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -272,5 +270,4 @@ async def test_cloud_skips_local_settings_and_blocks_local_actions_including_dur
     host.terminals = SimpleNamespace(stop_all=AsyncMock(return_value=()))
     await stop_all_exec_sessions(runtime, host)
     host.terminals.stop_all.assert_awaited_once()
-    host.workspace_runtime.coding.running_exec_sessions.assert_not_awaited()
     await runtime.close()

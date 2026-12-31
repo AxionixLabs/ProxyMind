@@ -20,8 +20,6 @@ from agent.adapters.protocol.activity_events import (
 from agent.adapters.protocol.native_callbacks import (
     HostCallbacks,
     Payload,
-    host_tools,
-    host_catalog,
 )
 from agent.adapters.protocol.native_compaction import compaction_latency
 from agent.adapters.protocol.native_config import NativeRuntime
@@ -55,7 +53,6 @@ from agent.application.config.settings import (
     AgentSettings,
     FeatureSettings,
 )
-from agent.application.tools.execution import ToolExecutionAdapter
 from agent.application.turns.execution import TurnExecution
 from agent.application.turns.lifecycle import handle_lifecycle_event
 from agent.application.turns.run_result import RunResult
@@ -75,10 +72,7 @@ from agent.application.views.hooks import (
     HookRunView,
 )
 from agent.application.views.plan import PlanUpdateView
-from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports import (
-    EffectJournalFactory,
-    McpSessionPort,
     OutputSession,
     OutputSessionFactory,
     TurnInputEventHandler,
@@ -544,8 +538,6 @@ class NativeKernel:
     features: FeatureSettings = FeatureSettings()
     agents: AgentSettings = AgentSettings()
     sessions: NativeSessions | None = None
-    tool_execution: ToolExecutionAdapter | None = None
-    effect_journal: EffectJournalFactory | None = None
     terminals: KernelTerminalPort | None = None
 
     async def _background_commands(self, sink: NativeOutput) -> tuple[str, ...]:
@@ -569,8 +561,8 @@ class NativeKernel:
         return self.review_request is not None
 
     async def run(
-        self, execution: TurnExecution, preferences: Payload, session: McpSessionPort | None,
-        tools: list[Payload], options: typing.Mapping[str, ThawedJsonValue],
+        self, execution: TurnExecution, preferences: Payload,
+        options: typing.Mapping[str, ThawedJsonValue],
         factory: OutputSessionFactory | None,
     ) -> RunResult:
         """沿用当前轮次的输出、转录和取消生命周期。"""
@@ -599,18 +591,8 @@ class NativeKernel:
                 cloud_host = self.runtime.cloud_host
                 if self.review and cloud_host:
                     raise RuntimeError("Local Git review is unavailable in Cloud. Switch to Local with /env.")
-                exported = {} if self.review or self.user_shell or cloud_host else host_tools(tools)
-                callbacks = HostCallbacks(ctx, exported, preferences, self.elicitation, cloud_host=cloud_host)
+                callbacks = HostCallbacks(ctx, preferences, self.elicitation, cloud_host=cloud_host)
                 sink.host = callbacks
-                if exported:
-                    if session is None or self.tool_execution is None or self.effect_journal is None:
-                        raise RuntimeError("缺少本轮宿主工具执行端口")
-                    callbacks.runner = ClientToolCallRunner(
-                        session=session, presentation=output.presentation,
-                        tools=host_catalog(tools, exported), pref_config=preferences,
-                        tool_execution=self.tool_execution,
-                        activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),
-                    )
                 result = await self._execute(execution, callbacks, sink)
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result = RunResult(status="failed", error=str(exc))
@@ -670,7 +652,11 @@ class NativeKernel:
         )
         if not self.review and not self.user_shell:
             extensions.update(self.runtime.service_config(config))
-        config = with_mcp_environment(config, extensions)
+        token = self.runtime.service_token
+        config = with_mcp_environment(
+            config, extensions,
+            service_token=await token() if token and not config.server_url and not self.review and not self.user_shell else None,
+        )
         params = {} if config.cloud else local_thread_options(execution)
         try:
             async with connect_thread(

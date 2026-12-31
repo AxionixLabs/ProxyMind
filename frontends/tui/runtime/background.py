@@ -53,12 +53,11 @@ class DeferredBlockBuffer(Sequence[DeferredBlock]):
 
 
 class BackgroundTaskManager(object):
-    """拥有 TUI 后台任务，负责会话去重、异常回报和关闭清理。"""
+    """拥有 TUI 后台任务，负责异常回报和关闭清理。"""
 
     def __init__(self, report_failure: BackgroundFailureHandler) -> None:
         self._report_failure = report_failure
         self._tasks: set[asyncio.Task[None]] = set()
-        self._session_tasks: dict[str, asyncio.Task[None]] = {}
 
     def __bool__(self) -> bool:
         return bool(self._tasks)
@@ -67,11 +66,8 @@ class BackgroundTaskManager(object):
         return iter(tuple(self._tasks))
 
     def _task_done(self, task: asyncio.Task[None]) -> None:
-        """回收完成任务及其会话索引，并上报非取消异常。"""
+        """回收已完成的任务并上报非取消异常。"""
         self._tasks.discard(task)
-        for session_id, session_task in tuple(self._session_tasks.items()):
-            if session_task is task:
-                self._session_tasks.pop(session_id, None)
 
         if task.cancelled():
             return None
@@ -92,32 +88,10 @@ class BackgroundTaskManager(object):
         task.add_done_callback(self._task_done)
         return task
 
-    def start_session(
-        self,
-        session_id: str,
-        coroutine: typing.Coroutine[typing.Any, typing.Any, None],
-    ) -> asyncio.Task[None]:
-        """为标准化会话标识替换并启动唯一后台任务。"""
-        sid = str(session_id or "").strip()
-        self.cancel_session(sid)
-        task = self.start(coroutine, name=f"process background {sid}")
-        self._session_tasks[sid] = task
-        return task
-
-    def cancel_session(self, session_id: str) -> None:
-        """取消指定会话仍在运行的后台任务。"""
-        task = self._session_tasks.pop(
-            str(session_id or "").strip(),
-            None,
-        )
-        if task is not None and not task.done():
-            task.cancel()
-
     async def close(self) -> None:
         """取消并等待当前管理器拥有的全部后台任务。"""
         tasks = tuple(self._tasks)
         self._tasks.clear()
-        self._session_tasks.clear()
 
         for task in tasks:
             task.cancel()

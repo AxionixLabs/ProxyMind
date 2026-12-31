@@ -24,6 +24,7 @@ on:
       - 'pytest.ini'
       - 'setup.py'
       - 'main.py'
+      - 'composition.py'
       - '!infrastructure/services/configuration_host/assets/**'
       - '!tests/infrastructure/services/test_awareness_browser.py'
       - '!tests/infrastructure/services/test_awareness_geometry.mjs'
@@ -68,7 +69,10 @@ jobs:
         run: >-
           python -m pytest -p tools.eidos_ci -q -rs
           tests/agent/adapters/protocol
-          tests/infrastructure/platform/test_sandbox_client.py
+          tests/infrastructure/services/test_server_manage.py
+          tests/infrastructure/services/test_tool_credentials.py
+          tests/integration/test_local_service_mcp.py
+          sidecars/helix/tests
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
@@ -101,7 +105,7 @@ jobs:
           tests/frontends/tui/runtime/test_tui_frame_contract.py
           tests/frontends/tui/runtime/test_tui_stream_commands.py
           tests/frontends/tui/runtime/test_tui_turn_surface.py
-          tests/frontends/tui/features/test_shell_rendering.py
+          tests/frontends/tui/features/test_tui_tools.py
           tests/frontends/tui/features/test_tui_shell.py
           tests/frontends/tui/features/test_tui_process_status.py
           tests/frontends/tui/rendering/test_tool_call_presentation.py
@@ -114,8 +118,8 @@ jobs:
           tests/frontends/tui/core/test_tui_completion_layout.py
           tests/frontends/tui/core/test_tui_queued.py
           tests/frontends/tui/rendering/test_tui_transcript_overlay.py
-          tests/infrastructure/platform/test_process_completion.py
-          tests/infrastructure/platform/test_shell_runtime.py
+          tests/agent/harness/execution/test_execution_resources.py
+          tests/integration/test_mcp_approval_gate.py
       - name: Syntax and architecture checks
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -127,6 +131,7 @@ jobs:
         run: >-
           python -m pytest --import-mode=importlib -q
           tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_tool_approval_effect_and_shell_states_converge_in_place
+          tests/frontends/tui/acceptance/test_pty_tui_rendering.py::test_background_terminal_status_and_ps_follow_kernel_snapshot
           tests/frontends/tui/acceptance/test_pty_tui_colors.py::test_real_tui_color_matrix_preserves_screen_and_business_facts
       - name: Cinematic interaction evidence
         run: >-

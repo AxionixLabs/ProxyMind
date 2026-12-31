@@ -1,58 +1,31 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import asyncio
 import typing
-from collections import defaultdict
 
 from prompt_toolkit.utils import get_cwidth
 
-from agent.application.views.tool_display import tool_display_spec
-from agent.ports import McpSessionPort
-from agent.domain.mcp_authorization import McpAuthorizationStatus
-from agent.ports.mcp_runtime import (
-    McpAllServices,
-    McpControlRequest,
-    McpServiceSnapshot,
+from agent.ports.mcp_runtime import McpServiceSnapshot
+from agent.ports.presentation import (
+    ApplicationSink,
+    ApplicationView,
+    TextSpan,
+    TextStyle,
 )
 from frontends.terminal.mcp_authorization import authorization_fields
 from frontends.terminal.text import sanitize_terminal_line
 from frontends.terminal.text_layout import layout_styled_line
-from agent.ports.presentation import (
-    ApplicationSink,
-    ApplicationView
-)
-from agent.ports.presentation import (
-    TextSpan,
-    TextStyle
-)
-from metadata import const
 from ..core.styles import (
     COMMAND_STYLE,
-    FAILURE_STYLE,
-    fragment_block
+    fragment_block,
 )
-
-GROUP_DISPLAY_LIMIT = 64
-DEFAULT_TERMINAL_WIDTH = 120
-TOOLS_COMMAND_STYLE = COMMAND_STYLE
-TOOLS_HEADING_STYLE = TextStyle(bold=True)
-TOOLS_SECONDARY_STYLE = TextStyle(dim=True)
-TOOLS_TEXT_STYLE = TextStyle()
-TOOLS_EMPTY_STYLE = TextStyle(italic=True)
-BUILTIN_TOOL_LABEL = f"{const.APP_DESC} Native"
 
 if typing.TYPE_CHECKING:
     from ..application import TuiApplicationHost
 
 
-def _terminal_width(
-    terminal_width: int,
-) -> int:
-    """返回工具摘要使用的有效终端宽度。"""
-    if isinstance(terminal_width, int) and terminal_width > 0:
-        return terminal_width
-    return DEFAULT_TERMINAL_WIDTH
+GROUP_DISPLAY_LIMIT = 64
+TOOLS_TEXT_STYLE = TextStyle()
 
 
 def _tool_name_lines(
@@ -95,187 +68,56 @@ def _tool_name_lines(
     return lines
 
 
-def summarize_tool_groups(
-    tools: list[dict[str, typing.Any]]
-) -> list[dict[str, typing.Any]]:
-    """按工具来源和提供者汇总工具列表。"""
-    grouped: dict[tuple[str, str, str], list[str]] = defaultdict(list)
-
-    auth_by_group: dict[tuple[str, str, str], str] = {}
-
-    for tool in tools:
-        name = str(tool.get("name") or "").strip() if isinstance(tool, dict) else ""
-        if not name:
-            continue
-
-        meta = tool.get("meta") if isinstance(tool.get("meta"), dict) else {}
-        if bool(meta.get("external")):
-            label = str(meta.get("server") or "external").strip() or "external"
-            transport = str(meta.get("transport") or "external").strip() or "external"
-            key = ("external", label, transport)
-
-        elif bool(meta.get("client_builtin")):
-            name = tool_display_spec(name).display_name or name
-            key = ("builtin", BUILTIN_TOOL_LABEL, "in-process")
-            auth_by_group[key] = "N/A"
-
-        else:
-            key = ("builtin", "Local MCP", "local")
-            auth_by_group[key] = "Managed"
-
-        grouped[key].append(name)
-
-    result: list[dict[str, typing.Any]] = []
-
-    for (source, label, detail), names in grouped.items():
-        result.append({
-            "source": source,
-            "label": label,
-            "detail": detail,
-            "auth": auth_by_group.get((source, label, detail), "Unknown"),
-            "tools": sorted(names)
-        })
-
-    return sorted(
-        result,
-        key=lambda item: (
-            0 if item["source"] == "builtin" else 1,
-            0 if item["label"] == BUILTIN_TOOL_LABEL else 1,
-            str(item["label"]),
-            str(item["detail"])
-        )
-    )
-
-
 def render_tools_summary(
     *,
     application: ApplicationSink,
-    tools: list[dict[str, typing.Any]],
+    services: tuple[McpServiceSnapshot, ...],
     terminal_width: int,
     limit: int = GROUP_DISPLAY_LIMIT,
-    services: tuple[McpServiceSnapshot, ...] = (),
 ) -> None:
-    """展示宿主与 MCP 目录，内核内建工具由内核按轮次决定。"""
-    groups = summarize_tool_groups(tools)
-    services_by_alias = {service.tool_prefix[5:-2]: service for service in services}
-    displayed = {group["label"] for group in groups if group["source"] == "external"}
-    groups.extend({
-        "source": "external", "label": alias, "detail": service.transport, "auth": "unknown", "tools": list(service.tools),
-    } for alias, service in services_by_alias.items() if alias not in displayed)
-    width = _terminal_width(terminal_width)
-
+    """展示内核最近发现的 MCP 服务及其原始工具名称。"""
+    width = max(1, terminal_width)
     parts = [
-        TextSpan("/tools", TOOLS_COMMAND_STYLE),
+        TextSpan("/tools", COMMAND_STYLE),
         TextSpan("\n\n", TOOLS_TEXT_STYLE),
-        TextSpan("🔌  Host and MCP tools", TOOLS_HEADING_STYLE),
-        TextSpan("\n\n", TOOLS_TEXT_STYLE),
+        TextSpan("🔌  MCP tools", TextStyle(bold=True)),
     ]
-
-    if not groups:
-        parts.append(TextSpan(
-            "  • No host or MCP tools.",
-            TOOLS_EMPTY_STYLE,
+    if not services:
+        parts.extend(layout_styled_line(
+            [TextSpan("Tools appear after the kernel discovers MCP services.", TextStyle(italic=True))],
+            first_prefix=TextSpan("\n\n  • ", TOOLS_TEXT_STYLE),
+            continuation_prefix=TextSpan("    ", TOOLS_TEXT_STYLE), terminal_width=width,
         ))
-    else:
-        for index, group in enumerate(groups):
-            if index:
-                parts.append(TextSpan("\n\n", TOOLS_TEXT_STYLE))
-
-            names = group["tools"]
-            label = group["label"]
-            detail = group["detail"]
-            auth = group["auth"]
-            service = services_by_alias.get(label) if group["source"] == "external" else None
-            fields = (
-                authorization_fields(
-                    service.authorization if service is not None else McpAuthorizationStatus(),
-                    service.config_key if service is not None else label,
-                    service.state if service is not None else None,
-                )
-                if group["source"] == "external" else (("Auth", auth),)
-            )
+    for service in services:
+        parts.append(TextSpan("\n\n", TOOLS_TEXT_STYLE))
+        parts.extend(layout_styled_line(
+            [TextSpan(sanitize_terminal_line(service.config_key), TOOLS_TEXT_STYLE)],
+            first_prefix=TextSpan("  • ", TOOLS_TEXT_STYLE),
+            continuation_prefix=TextSpan("    ", TOOLS_TEXT_STYLE), terminal_width=width,
+        ))
+        fields = authorization_fields(service.authorization, service.config_key, service.state)
+        for field, value in (("Connection", service.state), *fields, ("Transport", service.transport)):
+            parts.append(TextSpan("\n", TOOLS_TEXT_STYLE))
             parts.extend(layout_styled_line(
-                [TextSpan(sanitize_terminal_line(service.config_key if service is not None else label), TOOLS_TEXT_STYLE)],
-                first_prefix=TextSpan("  • ", TOOLS_TEXT_STYLE),
-                continuation_prefix=TextSpan("    ", TOOLS_TEXT_STYLE), terminal_width=width,
+                [TextSpan(sanitize_terminal_line(value), TOOLS_TEXT_STYLE)],
+                first_prefix=TextSpan(f"    • {field}: ", TOOLS_TEXT_STYLE),
+                continuation_prefix=TextSpan("      ", TOOLS_TEXT_STYLE), terminal_width=width,
             ))
-            if service is not None:
-                fields = (("Connection", service.state), *fields)
-            for field, value in (*fields, ("Transport", detail)):
-                parts.append(TextSpan("\n", TOOLS_TEXT_STYLE))
-                parts.extend(layout_styled_line(
-                    [TextSpan(sanitize_terminal_line(value), TOOLS_TEXT_STYLE)],
-                    first_prefix=TextSpan(f"    • {field}: ", TOOLS_TEXT_STYLE),
-                    continuation_prefix=TextSpan("      ", TOOLS_TEXT_STYLE), terminal_width=width,
-                ))
+        names = sorted(sanitize_terminal_line(name) for name in service.tools)
+        for line in _tool_name_lines(names, terminal_width=width, limit=limit):
+            parts.append(TextSpan("\n" + line, TOOLS_TEXT_STYLE))
 
-            for line in _tool_name_lines(
-                names,
-                terminal_width=width,
-                limit=limit,
-            ):
-                parts.extend([
-                    TextSpan("\n", TOOLS_TEXT_STYLE),
-                    TextSpan(line, TOOLS_TEXT_STYLE),
-                ])
-
-    application.emit(ApplicationView(
-        type="tui.tools.summary",
-        renderable=fragment_block(*parts),
-    ))
+    application.emit(ApplicationView(type="tui.tools.summary", renderable=fragment_block(*parts)))
     application.emit(ApplicationView(type="tui.gap"))
-    return None
 
 
-async def print_available_tools(
-    host: "TuiApplicationHost",
-    *,
-    pref_config: dict[str, typing.Any]
-) -> None:
-    """建立一次 MCP 会话并打印当前模式可见工具。"""
-
-    async def render_tools_with_session(
-        session: McpSessionPort,
-        tools: list[dict[str, typing.Any]]
-    ) -> None:
-        owner = host.execution.external_mcp
-        snapshot = owner.snapshot
-        await owner.control(McpControlRequest(snapshot.runtime_id, snapshot.workspace, "status", McpAllServices()))
-        render_tools_summary(
-            application=host.frontend.application,
-            tools=tools,
-            terminal_width=host.frontend.application.viewport.width,
-            services=owner.snapshot.services,
-        )
-
-    try:
-        await host.execution.with_mcp_session(
-            pref_config,
-            render_tools_with_session,
-        )
-    except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
-        raise
-    except BaseException as tool_error:
-        message = str(tool_error).strip()
-
-        error = (
-            f"{type(tool_error).__name__}: {message}"
-            if message
-            else type(tool_error).__name__
-        )
-
-        application = host.frontend.application
-
-        application.emit(ApplicationView(
-            type="tui.command",
-            renderable=fragment_block(
-                TextSpan("/tools", TOOLS_COMMAND_STYLE),
-                TextSpan(" · ", TOOLS_SECONDARY_STYLE),
-                TextSpan(f"Failed: {error}", FAILURE_STYLE),
-            ),
-        ))
-
-        application.emit(ApplicationView(type="tui.gap"))
+def print_available_tools(host: "TuiApplicationHost") -> None:
+    """只读取内核已公布的目录，不建立会话或触发服务连接。"""
+    render_tools_summary(
+        application=host.frontend.application,
+        terminal_width=host.frontend.application.viewport.width,
+        services=host.execution.external_mcp.observed_services,
+    )
 
 
 if __name__ == '__main__':

@@ -2,15 +2,17 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+)
 
 import pytest
 
 from infrastructure.errors import AppError
-from infrastructure.services import tool_service_capability
-from infrastructure.services.tool_service_capability import ManagedToolServiceCapability
 from infrastructure.services import runtime_owner
 from infrastructure.services.runtime_owner import ServiceRuntimeOwner
+from infrastructure.services.tool_service_capability import ManagedToolServiceCapability
 
 
 @pytest.mark.anyio
@@ -60,26 +62,18 @@ async def test_service_runtime_owner_cancels_active_startup_and_can_retry() -> N
 
 
 @pytest.mark.anyio
-async def test_service_runtime_owner_stop_preserves_bound_manager(
-    monkeypatch,
-) -> None:
-    terminated = []
+async def test_service_runtime_owner_stop_preserves_bound_manager() -> None:
     manager = SimpleNamespace(
-        port=9123,
+        stop=AsyncMock(),
         close=AsyncMock(),
     )
     owner = ServiceRuntimeOwner()
     owner.bind(manager, SimpleNamespace())
 
-    async def terminate(port: int) -> None:
-        terminated.append(port)
-
-    monkeypatch.setattr(runtime_owner, "terminate_port_process", terminate)
-
     await owner.stop()
 
     assert owner.manager is manager
-    assert terminated == [9123]
+    manager.stop.assert_awaited_once_with()
     manager.close.assert_not_awaited()
 
 
@@ -131,44 +125,38 @@ async def test_service_runtime_owner_closes_keepalive_before_manager(
     async def close_manager() -> None:
         timeline.append("manager")
 
-    async def terminate(port: int) -> None:
-        timeline.append(("terminate", port))
+    async def stop() -> None:
+        timeline.append("stop")
 
     manager = SimpleNamespace(
-        port=9123,
+        stop=stop,
         close=close_manager,
     )
     owner = ServiceRuntimeOwner()
     owner.bind(manager, SimpleNamespace())
     owner.request_termination_on_close()
     monkeypatch.setattr(runtime_owner, "run_keepalive", keepalive)
-    monkeypatch.setattr(runtime_owner, "terminate_port_process", terminate)
 
     owner.start_keepalive()
     await keepalive_started.wait()
     await owner.close()
 
-    assert timeline == ["keepalive", "manager", ("terminate", 9123)]
+    assert timeline == ["keepalive", "stop", "manager"]
     assert owner.manager is None
     with pytest.raises(AppError, match="context is not bound"):
         owner.require_context()
 
 
 @pytest.mark.anyio
-async def test_server_manage_tool_service_capability_owns_lifecycle_port(monkeypatch) -> None:
-    terminated: list[int] = []
+async def test_server_manage_tool_service_capability_owns_lifecycle_port() -> None:
     manager = SimpleNamespace(
-        port=9123,
+        stop=AsyncMock(),
         ensure_running=AsyncMock(),
         restart=AsyncMock(),
         wait_until_ready=AsyncMock(return_value=True),
         close=AsyncMock(),
     )
 
-    async def terminate(port: int) -> None:
-        terminated.append(port)
-
-    monkeypatch.setattr(tool_service_capability, "terminate_port_process", terminate)
     capability = ManagedToolServiceCapability(manager)
 
     await capability.ensure_ready(wait_sec=2.0)
@@ -181,7 +169,7 @@ async def test_server_manage_tool_service_capability_owns_lifecycle_port(monkeyp
     manager.restart.assert_awaited_once_with()
     manager.wait_until_ready.assert_awaited_once_with(2.0, 0.3)
     manager.close.assert_awaited_once_with()
-    assert terminated == [9123]
+    manager.stop.assert_awaited_once_with()
     assert capability.state == "closed"
 
 

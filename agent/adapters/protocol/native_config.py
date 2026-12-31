@@ -29,7 +29,6 @@ from agent.application.config.skills import (
     SkillSelection,
     SkillSpec,
 )
-from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_TIMEOUT_SEC
 from metadata import const
 from protocol.schema.model_config import parse_model_options
 
@@ -44,8 +43,8 @@ if typing.TYPE_CHECKING:
     from agent.protocol.json_value import ThawedJsonValue
 
 
-# 除嵌套命令的执行时间外，为首次准备运行库和等待交互留出余量。
-HOST_CALLBACK_TIMEOUT_SEC = EXEC_COMMAND_DEFAULT_TIMEOUT_SEC + 300
+# 交互截止后，给撤销表单和发送拒绝答复保留独立的清理窗口。
+HOST_CALLBACK_TIMEOUT_SEC = 35 * 60
 _CALLBACK_CLEANUP_SEC = 30
 
 
@@ -69,6 +68,7 @@ class NativeRuntime:
 
     service_settings: typing.Callable[[], ThawedJsonValue] | None = None
 
+    service_token: typing.Callable[[], typing.Awaitable[str | None]] | None = field(default=None, repr=False)
     server_url: str | None = None
     token_provider: typing.Callable[[str | None], typing.Awaitable[str]] | None = field(default=None, repr=False)
 
@@ -168,6 +168,7 @@ class NativeRuntime:
         desktop_available: typing.Callable[[], bool] | None = None,
         sky_server: typing.Callable[[], typing.Awaitable[dict[str, ThawedJsonValue] | None]] | None = None,
         service_settings: typing.Callable[[], ThawedJsonValue] | None = None,
+        service_token: typing.Callable[[], typing.Awaitable[str | None]] | None = None,
     ) -> NativeRuntime:
         """组合根提供安装器时只使用其验证的程序，源码开发可指定绝对路径。"""
         configured = os.environ.get("EIDOS_SERVER_BIN") if resolver is None else None
@@ -178,6 +179,7 @@ class NativeRuntime:
         return cls(
             binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
             skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available, sky_server, service_settings,
+            service_token=service_token,
         )
 
     def service_config(self, config: EidosConfig) -> dict[str, ThawedJsonValue]:
@@ -344,13 +346,11 @@ class NativeRuntime:
         is_turn = operation in {"turn", "shell"}
         can_ask = is_turn and user_input
         required = ("approvals",) if is_turn else ()
-        if is_turn and self.token_provider is None:
-            required += ("dynamicTools", "thread/tools/replace")
         if can_ask:
             required += ("userInput",)
         config = EidosConfig(
             required_capabilities=required,
-            tool_capabilities={"dynamicTools": self.token_provider is None, "userInput": can_ask, "approvals": True} if is_turn else None,
+            tool_capabilities={"dynamicTools": False, "userInput": can_ask, "approvals": True} if is_turn else None,
             callback_timeout=HOST_CALLBACK_TIMEOUT_SEC + _CALLBACK_CLEANUP_SEC, receipts=receipts,
         )
         if self.server_url:

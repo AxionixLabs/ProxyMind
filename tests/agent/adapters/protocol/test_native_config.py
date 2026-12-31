@@ -19,7 +19,6 @@ from agent.application.turns.context import (
     TurnContext,
 )
 from agent.domain.policies import PermissionSettings
-from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_TIMEOUT_SEC
 from metadata import const
 from protocol.eidos import client as native_api
 from protocol.eidos.connection import Connection
@@ -51,12 +50,13 @@ async def test_server_config_does_not_forward_process_options_or_service_credent
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("missing", [None, "approvals", "dynamicTools", "thread/tools/replace", "userInput", "protocol"])
+@pytest.mark.parametrize("missing", [None, "approvals", "userInput", "protocol"])
 async def test_remote_compatibility_uses_negotiated_protocol_and_enabled_tools(tmp_path, missing):
     runtime = NativeRuntime(None, tmp_path, server_url="wss://host.invalid")
     config = await runtime.configure(str(tmp_path), {}, None, user_input=True)
     assert config.expected_version is None
-    tools = ["approvals", "dynamicTools", "thread/tools/replace", "userInput"]
+    assert config.tool_capabilities["dynamicTools"] is False
+    tools = ["approvals", "userInput"]
     protocol = const.KERNEL_PROTOCOL_VERSION
     client = native_api.EidosClient(config, handler=AsyncMock())
     client.connection.request = AsyncMock(return_value={
@@ -100,7 +100,7 @@ async def test_kernel_capabilities_follow_frontend_and_allow_callback_cleanup(tm
         assert config.tool_capabilities["userInput"] is interactive
         assert ("userInput" in config.required_capabilities) is interactive
         assert ("features.default_mode_request_user_input=true" in config.config_overrides) is interactive
-        assert config.callback_timeout > HOST_CALLBACK_TIMEOUT_SEC >= EXEC_COMMAND_DEFAULT_TIMEOUT_SEC + 210
+        assert config.callback_timeout > HOST_CALLBACK_TIMEOUT_SEC > 0
     management = await runtime.configure(str(tmp_path), {}, None, operation="management", user_input=True)
     assert management.tool_capabilities is None
     assert "userInput" not in management.required_capabilities
@@ -120,7 +120,7 @@ async def test_standard_form_negotiation_is_limited_to_local_interactive_roots(t
         cwd=str(tmp_path), pref_config={}, permissions=permissions,
     )
     prefs = {"primary": {"enabled": True, "model": "test", "base_url": "http://127.0.0.1:1/v1"}}
-    host = HostCallbacks(ctx, {}, prefs, None if mode == "no_presenter" else AsyncMock())
+    host = HostCallbacks(ctx, prefs, None if mode == "no_presenter" else AsyncMock())
     config = await runtime.configure(
         ctx.cwd, prefs, None, operation="shell" if mode == "shell" else "turn", user_input=mode != "shell",
     )

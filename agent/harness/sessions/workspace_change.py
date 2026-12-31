@@ -1,56 +1,32 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import asyncio
 from collections.abc import Callable
 
 from agent.harness.mcp.owner import McpRuntimeOwner
-from agent.ports.workspace import (
-    WorkspaceResources,
-    WorkspaceRuntime,
-)
 
 
 class WorkspaceChange:
-    """持有一次准备、提交和收尾；会话结束前不替换活动能力。"""
+    """持有待发布的配置，原会话结束后一次性切换工作区。"""
 
     def __init__(
         self,
-        owner: WorkspaceRuntime,
-        resources: WorkspaceResources,
         *,
         publish: Callable[[], None],
         external_mcp: McpRuntimeOwner,
     ) -> None:
-        """接收已校验的资源和只执行赋值的组合回调。"""
-        self._owner = owner
-        self._resources = resources
+        """保存已校验的配置发布回调与扩展选择。"""
         self._publish = publish
         self._external_mcp = external_mcp
         self._committed = False
-        self._finished = False
 
     def commit(self) -> None:
-        """在同一个同步步骤中替换资源并发布已准备的配置依赖。"""
-        if self._committed or self._finished:
+        """同步发布配置并清空旧工作区的服务选择。"""
+        if self._committed:
             raise RuntimeError("workspace change is no longer pending")
-        self._resources = self._owner.activate(self._resources)
         self._publish()
         self._external_mcp.reset()
         self._committed = True
-
-    async def finish(self) -> tuple[str, ...]:
-        """等待资源收敛，成功提交后的清理错误作为警告返回。"""
-        if self._finished:
-            return ()
-        self._finished = True
-        operations = [self._resources.coding.close()]
-        results = await asyncio.gather(*operations, return_exceptions=True)
-        errors = [str(result) for result in results if isinstance(result, Exception)]
-        for result in results:
-            if isinstance(result, BaseException) and not isinstance(result, Exception):
-                raise result
-        return tuple(errors)
 
 
 if __name__ == '__main__':

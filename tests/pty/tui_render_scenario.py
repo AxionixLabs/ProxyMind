@@ -42,12 +42,12 @@ from frontends.tui.contracts.text import FragmentBlock
 from frontends.tui.core.queued import TuiSubmission
 from frontends.tui.core.interrupt import InterruptDisposition
 from frontends.tui.core.runtime import TuiRuntime
-from frontends.tui.features.processes import monitor_exec_status
-from frontends.tui.features.permissions import choose_permissions_mode
-from infrastructure.platform.process_sessions import (
-    ProcessSessionManager,
-    ProcessSessionSpec,
+from agent.ports.process_tools import KernelTerminal
+from frontends.tui.features.processes import (
+    manage_exec_sessions,
+    monitor_exec_status,
 )
+from frontends.tui.features.permissions import choose_permissions_mode
 from observability import reset_sinks
 from tests.pty.tui_scenario import ScenarioFacts
 
@@ -159,51 +159,30 @@ def _patch_payload() -> dict[str, ThawedJsonValue]:
     }
 
 
-async def _run_process_completion(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
-    """通过真实子进程和后台观察器验证等待与独立完成上屏。"""
-    manager = ProcessSessionManager()
+async def _run_terminal_status(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
+    """用内核终端快照验证状态行与清单的呈现及轮次切换。"""
     lifecycle = ProcessLifecycle()
-    host = SimpleNamespace(
-        lifecycle=lifecycle,
-        terminals=SimpleNamespace(running=AsyncMock(return_value=())),
-        conversation=SimpleNamespace(cid=_SURFACE.cid, sid=_SURFACE.sid),
-        workspace_runtime=SimpleNamespace(coding=SimpleNamespace(
-            running_exec_sessions=manager.running_snapshot,
-            exec_session_snapshots=manager.execution_snapshots,
-            wait_exec_sessions_update=manager.wait_for_change,
-        )),
-    )
+    listing = AsyncMock(return_value=(
+        KernelTerminal("item-1", "42", "PTY background command", "/work", os_pid=320),
+    ))
+    host = SimpleNamespace(lifecycle=lifecycle, terminals=SimpleNamespace(running=listing))
     monitor = asyncio.create_task(monitor_exec_status(runtime, host))
     try:
-        session = await manager.start(ProcessSessionSpec(
-            command="PTY background command",
-            args=(
-                sys.executable, "-u", "-c",
-                "import sys; print('PTY OUTPUT first', flush=True); "
-                "sys.stdin.readline(); print('PTY OUTPUT last', flush=True)",
-            ),
-            cwd=str(facts.path.parent), display_cwd=str(facts.path.parent),
-            runtime={}, origin="tool", timeout_sec=30, idle_timeout_sec=30,
-            owner_cid=_SURFACE.cid, owner_sid=_SURFACE.sid,
-            owner_turn_id=_SURFACE.turn_id, call_id="exec-pty-original",
-        ))
         await _wait_until(
             lambda: "background terminal" in runtime.screen.process_status.label,
-            "background process status",
+            "background terminal status",
         )
-        await _checkpoint(facts, "process_running")
-        await manager.drain(session)
-        await manager.apply(session, input_text="\n")
-        await _wait_until(
-            lambda: "PTY OUTPUT last" in _document_text(runtime),
-            "independent process completion",
-        )
+        await _checkpoint(facts, "terminal_running")
+        await manage_exec_sessions(runtime, host)
+        runtime.set_execution_active(True)
+        listing.return_value = ()
+        runtime.set_execution_active(False)
+        await _wait_until(lambda: not runtime.screen.process_status.label, "cleared terminal status")
         _record_document(facts, runtime)
-        await _checkpoint(facts, "process_completed")
+        await _checkpoint(facts, "terminal_finished")
     finally:
         lifecycle.stop_event.set()
         await monitor
-        await manager.close()
 
 
 async def _run_first_frame(
@@ -949,8 +928,8 @@ async def _run(scenario: str, facts_path: Path) -> None:
             await _run_tool_calls(runtime, facts, animate=scenario == "tool_calls")
         elif scenario in {"computer", "computer_static"}:
             await _run_computer(runtime, facts, animate=scenario == "computer")
-        elif scenario == "process_completion":
-            await _run_process_completion(runtime, facts)
+        elif scenario == "terminal_status":
+            await _run_terminal_status(runtime, facts)
         elif scenario == "first_frame":
             await _run_first_frame(runtime, facts)
         elif scenario == "layout":

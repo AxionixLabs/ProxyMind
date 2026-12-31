@@ -7,7 +7,6 @@ import typing
 
 from agent.ports import ToolServiceCapability
 from infrastructure.errors import AppError
-from infrastructure.platform.ports import terminate_port_process
 from infrastructure.services.runtime_context import ServiceRuntimeContext
 from infrastructure.services.server_manager import ServerManage
 from observability import (
@@ -182,7 +181,7 @@ class ServiceRuntimeOwner(object):
         if capability is not None:
             await capability.stop()
         else:
-            await terminate_port_process(manager.port)
+            await manager.stop()
         observe("tool_service.stop.complete")
 
     async def close(self) -> None:
@@ -202,14 +201,13 @@ class ServiceRuntimeOwner(object):
             return None
 
         try:
+            if terminate_on_close:
+                await manager.stop()
+        finally:
             if capability is not None:
                 await capability.aclose()
             else:
                 await manager.close()
-        finally:
-            if terminate_on_close:
-                with contextlib.suppress(Exception):
-                    await terminate_port_process(manager.port)
 
     @staticmethod
     def _keepalive_task_done(task: asyncio.Task[None]) -> None:

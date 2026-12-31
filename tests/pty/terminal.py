@@ -505,8 +505,10 @@ class TerminalScreen:
         self,
         expected: str,
         timeout: float = 5.0,
+        *,
+        hidden: str | None = None,
     ) -> TerminalSnapshot:
-        """等待可见区或 scrollback 出现目标文本后再取快照。"""
+        """等待目标文本出现，并确保同一帧的可见区已清除指定旧状态。"""
         deadline = time.monotonic() + timeout
         with self._condition:
             while True:
@@ -516,12 +518,12 @@ class TerminalScreen:
                     or expected in snapshot.scrollback_text
                     or expected in "".join(snapshot.visible_lines)
                     or expected in "".join(snapshot.scrollback_lines)
-                ):
+                ) and (hidden is None or hidden not in snapshot.visible_text):
                     return snapshot
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError(
-                        f"timed out waiting for terminal screen text: {expected!r}; "
+                        f"timed out waiting for terminal screen text: {expected!r}, hidden={hidden!r}; "
                         f"visible={snapshot.visible_text!r}; "
                         f"scrollback={snapshot.scrollback_text!r}"
                     )
@@ -682,10 +684,12 @@ class TerminalHarness:
         self,
         expected: str,
         timeout: float = 5.0,
+        *,
+        hidden: str | None = None,
     ) -> TerminalSnapshot:
         """等待稳定 Screen 条件并传播 monitor 失败。"""
         try:
-            return self.screen.wait_for_text(expected, timeout)
+            return self.screen.wait_for_text(expected, timeout, hidden=hidden)
         except TimeoutError:
             with self._condition:
                 self._raise_monitor_error()

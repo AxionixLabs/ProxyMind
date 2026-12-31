@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# Notes: ==== Runtime ====
+"""仅限终端验收使用的 POSIX 伪终端适配器。"""
 
 import ctypes
 import ctypes.util
@@ -10,8 +10,10 @@ import sys
 import typing
 from pathlib import Path
 
-from agent.ports.interactive_process import TerminalSize
-from infrastructure.platform.pty.contract import PtyEndOfFile
+from .native import (
+    PtyEndOfFile,
+    TerminalSize,
+)
 
 
 _MACOS_PROCESS_BATCH_SIZE = 16

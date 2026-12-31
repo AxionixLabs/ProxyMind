@@ -96,7 +96,6 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
         elicitation=None,
         conversation=conversation,
         approval_coordinator=object(),
-        workspace_runtime=SimpleNamespace(coding=Mock()),
         execution=object(),
         turn_foreground_lifecycle=lifecycle,
         frontend=SimpleNamespace(session_factory=Mock()),
@@ -119,8 +118,6 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
     kwargs = run_review_turn.await_args.kwargs
     assert kwargs["kernel"].review
     assert kwargs["kernel"].review_request is command.request
-    assert kwargs["kernel"].tool_execution is None
-    assert kwargs["kernel"].effect_journal is None
     assert kwargs["kernel"].runtime is controller.local_sessions.runtime
     assert kwargs["kernel"].terminals is controller.terminals
     assert kwargs["permissions"].sandbox_mode == "read-only"
@@ -128,7 +125,5 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
     assert kwargs["turn_id"] == command.request.turn_id
     assert "current changes" in kwargs["message"]
     assert "protocol_client" not in kwargs
-    assert run_review_turn.await_args.kwargs["execution_runtime"] is (
-        controller.execution
-    )
+    assert "execution_runtime" not in kwargs
     assert run_review_turn.await_args.kwargs["lifecycle"] is lifecycle

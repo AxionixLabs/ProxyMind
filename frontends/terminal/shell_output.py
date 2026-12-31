@@ -420,41 +420,5 @@ def evidence_preview_lines(
     )
 
 
-def project_output_row_parts(
-    line: str,
-    rows: tuple[str, ...],
-    *,
-    output_format: ShellOutputFormat,
-    theme: SyntaxTheme,
-    base_style: TextStyle,
-) -> tuple[tuple[TextSpan, ...], ...]:
-    """将逻辑行样式投影到已有物理行；裁剪替换字符时安全降级。"""
-    parts = shell_output_line_parts(
-        line, output_format=output_format, theme=theme, base_style=base_style,
-    )
-    if len(parts) == 1 and parts[0].style == base_style:
-        return tuple((TextSpan(row, base_style),) for row in rows)
-    if not line.startswith("".join(rows)):
-        return tuple((TextSpan(row, base_style),) for row in rows)
-    result: list[tuple[TextSpan, ...]] = []
-    index = 0
-    offset = 0
-    for row in rows:
-        remaining = len(row)
-        visible: list[TextSpan] = []
-        while remaining and index < len(parts):
-            part = parts[index]
-            take = min(remaining, len(part.text) - offset)
-            if take:
-                visible.append(TextSpan(part.text[offset:offset + take], part.style))
-            offset += take
-            remaining -= take
-            if offset == len(part.text):
-                index += 1
-                offset = 0
-        result.append(tuple(visible) or (TextSpan(row, base_style),))
-    return tuple(result)
-
-
 if __name__ == '__main__':
     pass

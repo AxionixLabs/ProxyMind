@@ -6,10 +6,7 @@ import contextlib
 import math
 import typing
 from collections import deque
-from dataclasses import (
-    dataclass,
-    replace,
-)
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -139,7 +136,6 @@ from ..runtime.startup import (
 from ..runtime.state import (
     ActivityHandoffState,
     CommandLayoutState,
-    ProcessCompletionStore
 )
 from ..runtime.static_pager import StaticPagerCoordinator
 from ..runtime.transcript import (
@@ -150,17 +146,6 @@ from ..runtime.transcript import (
 ModalResult = typing.TypeVar("ModalResult")
 _QUESTION_GRACE_SEC = 60
 _QUESTION_COUNTDOWN_SEC = 60
-
-
-@dataclass(slots=True)
-class _InlineProcessState(object):
-    """保存单个手动 Shell 的等待、稳定块和后台归属状态。"""
-    session_id: str
-    future: asyncio.Future[typing.Any]
-    settled: asyncio.Event
-    stable_id: str
-    target: TranscriptBlock | None = None
-    detached: bool = False
 
 
 class TuiRuntime(object):
@@ -203,19 +188,6 @@ class TuiRuntime(object):
         self._background_blocks = DeferredBlockBuffer()
         self._menu_actions: deque[MenuAction] = deque()
         self._menu_action_scheduled: bool = False
-        self._running_process_status_label: str = ""
-        self._running_user_shell_status_label: str = ""
-        self._running_background_shell_status_label: str = ""
-        self._inline_process_session_id: str = ""
-        self._inline_process_future: asyncio.Future[typing.Any] | None = None
-        self._inline_process_settled: asyncio.Event | None = None
-        self._inline_process_states: dict[str, _InlineProcessState] = {}
-        self._inline_process_start_lock: asyncio.Lock = asyncio.Lock()
-        self._background_process_session_ids: set[str] = set()
-        self._process_completions = ProcessCompletionStore()
-        self._suppressed_process_completions: set[str] = set()
-        self._process_routing_settled: asyncio.Event = asyncio.Event()
-        self._process_routing_settled.set()
         self._activity_handoff: ActivityHandoffState = ActivityHandoffState()
         self._command_layout: CommandLayoutState = CommandLayoutState()
         self._open_callbacks: list[typing.Callable[[], None]] = []
@@ -351,7 +323,6 @@ class TuiRuntime(object):
                 self.screen.prepare_terminal_suspend,
                 self.screen.restore_terminal_suspend,
             )
-        self.input_model.bind_interrupt(self._handle_input_interrupt)
 
         self.input_model.bind_history_backtrack(
             self._can_backtrack_history,
@@ -479,29 +450,6 @@ class TuiRuntime(object):
     def has_pending_attachments(self) -> bool:
         """返回当前是否存在可随空消息发送的附件。"""
         return self.submissions.has_pending_attachments
-
-    @property
-    def inline_process_session_id(self) -> str:
-        """返回当前在正文中展示的进程会话标识。"""
-        return (
-            self._inline_process_session_id
-            if self._inline_process_future is not None
-            else ""
-        )
-
-    @property
-    def inline_process_session_ids(self) -> tuple[str, ...]:
-        """返回仍由 UserShell watcher 管理的全部会话标识。"""
-        return tuple(
-            state.session_id
-            for state in self._inline_process_states.values()
-            if not state.detached
-        )
-
-    @property
-    def background_process_session_ids(self) -> frozenset[str]:
-        """返回已由 UserShell watcher 转入后台的会话标识。"""
-        return frozenset(self._background_process_session_ids)
 
     @property
     def command_layout_pending(self) -> bool:
@@ -688,33 +636,6 @@ class TuiRuntime(object):
             "No previous message to edit."
         ))
 
-    def _refresh_process_status(self) -> None:
-        """按完成通知优先级刷新专用进程状态行。"""
-        self.screen.process_status.set_label(
-            self._process_completions.latest_label(
-                self._running_process_status_label,
-            ),
-        )
-        self.screen.user_shell_status.set_label(
-            self._running_user_shell_status_label,
-        )
-        self.screen.background_shell_status.set_label(
-            self._running_background_shell_status_label,
-        )
-
-    def _handle_input_interrupt(self) -> InterruptDisposition:
-        """按当前前台交互状态分派输入中断。"""
-        if (
-            self._inline_process_future is not None
-            and not self._inline_process_future.done()
-        ):
-            if self.submissions.discard_input_draft():
-                return InterruptDisposition.DRAFT_DISCARDED
-            self.resolve_inline_process("interrupt")
-            return InterruptDisposition.CONSUMED
-
-        return self.submissions.interrupt_input()
-
     def _drain_menu_actions(self) -> None:
         """执行当前批次菜单动作并隔离同步异常。"""
         self._menu_action_scheduled = False
@@ -811,74 +732,6 @@ class TuiRuntime(object):
             self.screen.transcript_overlay.content_changed()
             self.viewport.content_appended()
         return appended
-
-    def _handoff_inline_process(self) -> None:
-        """把当前活动 Shell 固定为稳定块并让下一个 Shell 接管活动位。"""
-        session_id = self._inline_process_session_id
-        state = self._inline_process_states.get(session_id)
-        active_block = self.document.active_block
-
-        if state is not None and active_block is not None:
-            state.target = self.commit_active_renderable(
-                active_block,
-                transcript_block=(
-                    self.document.active_transcript_block
-                    or active_block
-                ),
-                stable_id=state.stable_id,
-            )
-
-        self._clear_active_inline_process()
-
-    def update_inline_process(
-        self,
-        block: FragmentBlock,
-        *,
-        session_id: str | None = None,
-        transcript_block: FragmentBlock | None = None,
-        gap_before: int | None = None,
-    ) -> None:
-        """更新正文中的 Shell 执行单元。"""
-        normalized = str(
-            session_id or self._inline_process_session_id or ""
-        ).strip()
-        state = self._inline_process_states.get(normalized)
-        if state is None:
-            return None
-
-        if (
-            normalized == self._inline_process_session_id
-            and self._inline_process_future is state.future
-        ):
-            self.set_active_renderable(
-                block,
-                kind="operation",
-                transcript_block=transcript_block,
-                gap_before=gap_before,
-            )
-            return None
-
-        if state.target is not None:
-            self.replace_stable_renderable(
-                state.target,
-                block,
-                transcript_block=transcript_block,
-            )
-
-    def resolve_inline_process(
-        self,
-        value: typing.Any = None,
-        *,
-        session_id: str | None = None,
-    ) -> None:
-        """提交 Shell 执行单元的动作结果。"""
-        normalized = str(
-            session_id or self._inline_process_session_id or ""
-        ).strip()
-        state = self._inline_process_states.get(normalized)
-        future = state.future if state is not None else None
-        if future is not None and not future.done():
-            future.set_result(value)
 
     def configure_keymap(self, keymap: TuiRuntimeKeymap) -> None:
         """在 Application 启动前替换运行时按键映射。"""
@@ -988,63 +841,8 @@ class TuiRuntime(object):
         self.screen.set_context_usage_label(label)
 
     def set_process_status_label(self, label: str) -> None:
-        """更新动画区域下方的后台进程摘要。"""
-        self._running_process_status_label = str(label or "")
-        self._refresh_process_status()
-
-    def set_user_shell_status_label(self, label: str) -> None:
-        """更新手动 Shell 后台动画摘要。"""
-        self._running_user_shell_status_label = str(label or "")
-        self._refresh_process_status()
-
-    def set_background_shell_status_label(self, label: str) -> None:
-        """更新全部后台 Shell 的动画摘要。"""
-        self._running_background_shell_status_label = str(label or "")
-        self._refresh_process_status()
-
-    def retain_process_completion(
-        self,
-        snapshot: dict[str, typing.Any],
-        *,
-        label: str
-    ) -> None:
-        """保存一项需要通过进程面板确认的完成快照。"""
-        session_id = str(snapshot.get("session_id") or "").strip()
-        if session_id in self._suppressed_process_completions:
-            self._suppressed_process_completions.discard(session_id)
-            self._process_completions.acknowledge(session_id)
-            return None
-        if self._process_completions.retain(
-            snapshot,
-            label=label,
-        ):
-            self._refresh_process_status()
-
-    def process_completion_snapshots(self) -> tuple[dict[str, typing.Any], ...]:
-        """返回尚未确认的后台进程完成快照。"""
-        return self._process_completions.snapshots()
-
-    def acknowledge_process_completion(self, session_id: typing.Any) -> None:
-        """移除一项已经查看的后台进程完成状态。"""
-        if self._process_completions.acknowledge(session_id):
-            self._refresh_process_status()
-
-    def suppress_process_completion(self, session_id: str) -> None:
-        """登记用户主动停止的会话并移除已经到达的完成摘要。"""
-        normalized = str(session_id or "").strip()
-        if not normalized:
-            return None
-        self._suppressed_process_completions.add(normalized)
-        if self._process_completions.acknowledge(normalized):
-            self._refresh_process_status()
-
-    def consume_suppressed_process_completion(self, session_id: str) -> bool:
-        """消费已经完成的主动停止会话抑制标识。"""
-        normalized = str(session_id or "").strip()
-        if not normalized or normalized not in self._suppressed_process_completions:
-            return False
-        self._suppressed_process_completions.discard(normalized)
-        return True
+        """展示当前内核线程的后台终端数量。"""
+        self.screen.process_status.set_label(label)
 
     def begin_terminal_progress(self) -> None:
         """启动终端窗口的不确定进度。"""
@@ -1174,138 +972,6 @@ class TuiRuntime(object):
         """显示目录信任状态保存失败信息。"""
         self.screen.directory_trust.show_error(message)
 
-    def begin_inline_process(
-        self,
-        session_id: str,
-        block: FragmentBlock,
-        *,
-        transcript_block: FragmentBlock | None = None,
-        gap_before: int | None = None,
-    ) -> asyncio.Future[typing.Any]:
-        """在正文中创建一个可持续更新的 Shell 执行单元。"""
-        normalized = str(session_id or "").strip()
-        if not normalized:
-            raise ValueError("inline process session_id is required")
-
-        if self._inline_process_future is not None:
-            self._handoff_inline_process()
-
-        if normalized in self._inline_process_states:
-            raise RuntimeError("inline process session is already active")
-
-        future = asyncio.get_running_loop().create_future()
-        settled = asyncio.Event()
-        self._inline_process_session_id = normalized
-        self._inline_process_future = future
-        self._inline_process_settled = settled
-        self._inline_process_states[normalized] = _InlineProcessState(
-            session_id=normalized,
-            future=future,
-            settled=settled,
-            stable_id=f"inline-process:{normalized}",
-        )
-        self.discard_pending_submission()
-        self.set_active_renderable(
-            block,
-            kind="operation",
-            transcript_block=transcript_block,
-            gap_before=gap_before,
-        )
-        return future
-
-    async def handoff_inline_process(self) -> None:
-        """提交当前 Shell 并等待其稳定正文进入终端滚屏区。"""
-        if self._inline_process_future is None:
-            return None
-
-        self._handoff_inline_process()
-        await self.viewport.settle_scrollback()
-
-    async def start_inline_process(
-        self,
-        session_id: str,
-        block: FragmentBlock,
-        *,
-        transcript_block: FragmentBlock | None = None,
-        gap_before: int | None = None,
-    ) -> asyncio.Future[typing.Any]:
-        """按顺序完成前一 Shell 的交接并创建新的正文执行单元。"""
-        async with self._inline_process_start_lock:
-            self.viewport.reset_view()
-            await self.handoff_inline_process()
-            return self.begin_inline_process(
-                session_id,
-                block,
-                transcript_block=transcript_block,
-                gap_before=gap_before,
-            )
-
-    async def wait_inline_process_settled(
-        self,
-        session_id: str | None = None,
-    ) -> None:
-        """等待正文中的 Shell 执行单元完成收束。"""
-        normalized = str(
-            session_id or self._inline_process_session_id or ""
-        ).strip()
-        state = self._inline_process_states.get(normalized)
-        settled = (
-            state.settled
-            if state is not None
-            else self._inline_process_settled
-        )
-        if settled is not None:
-            await settled.wait()
-
-    def commit_inline_process(
-        self,
-        block: FragmentBlock,
-        *,
-        session_id: str | None = None,
-        transcript_block: FragmentBlock | None = None,
-        retain_for_background: bool = False,
-        display_renderer: WidthBlockRenderer | None = None,
-        display_render_width: int | None = None,
-    ) -> None:
-        """把 Shell 执行单元及其宽度重排入口原位提交为稳定正文。"""
-        normalized = str(
-            session_id or self._inline_process_session_id or ""
-        ).strip()
-        state = self._inline_process_states.get(normalized)
-        if state is None:
-            return None
-
-        if (
-            normalized == self._inline_process_session_id
-            and self._inline_process_future is state.future
-        ):
-            if self.document.active_kind != "operation":
-                raise RuntimeError(
-                    "cannot commit an inline process without active output"
-                )
-            state.target = self.commit_active_renderable(
-                block,
-                transcript_block=transcript_block,
-                stable_id=state.stable_id,
-                display_renderer=display_renderer,
-                display_render_width=display_render_width,
-            )
-            self._clear_active_inline_process()
-        elif state.target is not None:
-            self.replace_stable_renderable(
-                state.target,
-                block,
-                transcript_block=transcript_block,
-                display_renderer=display_renderer,
-                display_render_width=display_render_width,
-            )
-
-        if retain_for_background:
-            if not state.settled.is_set():
-                state.settled.set()
-            return None
-        self._settle_inline_process(normalized)
-
     def replace_stable_renderable(
         self,
         target: TranscriptBlock,
@@ -1359,15 +1025,6 @@ class TuiRuntime(object):
         """把应用层审批快照投影到当前 TUI 表面。"""
         self.screen.approval.snapshot_changed(snapshot)
 
-    def mark_inline_process_background(self, session_id: str) -> None:
-        """把已切后台的 UserShell 标记为后台终端。"""
-        normalized = str(session_id or "").strip()
-        state = self._inline_process_states.get(normalized)
-        if state is not None:
-            state.detached = True
-        if normalized:
-            self._background_process_session_ids.add(normalized)
-
     def append_history_block(
         self,
         block: FragmentBlock,
@@ -1394,71 +1051,6 @@ class TuiRuntime(object):
             self.viewport.stable_content_changed()
             self._flush_background_blocks()
 
-    def settle_detached_inline_process(self, session_id: str) -> None:
-        """释放已完成后台 Shell 的状态而保留其历史块。"""
-        normalized = str(session_id or "").strip()
-        if normalized:
-            self._settle_inline_process(normalized)
-
-    def dismiss_inline_process(self, session_id: str | None = None) -> None:
-        """清理未提交的 Shell 执行单元。"""
-        normalized = str(
-            session_id or self._inline_process_session_id or ""
-        ).strip()
-        state = self._inline_process_states.get(normalized)
-        if state is None:
-            return None
-
-        if normalized == self._inline_process_session_id:
-            if self.document.active_kind == "operation":
-                self.clear_active_renderable()
-            self._clear_active_inline_process()
-        elif state.target is not None:
-            with self.screen.visual_update():
-                removed = self.document.remove_stable_block(state.target)
-                if removed:
-                    self.screen.transcript_overlay.content_changed()
-                    self.viewport.stable_content_changed()
-
-        self._settle_inline_process(normalized)
-
-    def _clear_active_inline_process(self) -> None:
-        """清除当前活动 Shell 别名而不结束其独立 watcher 状态。"""
-        self._inline_process_session_id = ""
-        self._inline_process_future = None
-        self._inline_process_settled = None
-
-    def _settle_inline_process(self, session_id: str) -> None:
-        """释放正文 Shell 执行单元的生命周期状态。"""
-        state = self._inline_process_states.pop(session_id, None)
-        if state is not None:
-            self._background_process_session_ids.discard(session_id)
-            if not state.settled.is_set():
-                state.settled.set()
-
-        if self._inline_process_session_id == session_id:
-            self._clear_active_inline_process()
-
-    def commit_process_result(
-        self,
-        block: FragmentBlock,
-        *,
-        transcript_block: FragmentBlock | None = None
-    ) -> None:
-        """用稳定进程摘要替换刚提交的命令输入。"""
-        self.discard_pending_submission()
-
-        self.document.set_active(
-            block,
-            kind="operation",
-            transcript_block=transcript_block,
-        )
-
-        self.document.commit_active(block, transcript_block=transcript_block)
-        self.screen.transcript_overlay.content_changed()
-        self.viewport.stable_content_changed()
-        self._flush_background_blocks()
-
     def start_background_task(
         self,
         coroutine: typing.Coroutine[typing.Any, typing.Any, None],
@@ -1467,18 +1059,6 @@ class TuiRuntime(object):
     ) -> asyncio.Task[None]:
         """启动由 TUI 生命周期管理的后台任务。"""
         return self._background_tasks.start(coroutine, name=name)
-
-    def start_background_session_task(
-        self,
-        session_id: str,
-        coroutine: typing.Coroutine[typing.Any, typing.Any, None],
-    ) -> None:
-        """为指定进程会话启动唯一的后台监视任务。"""
-        self._background_tasks.start_session(session_id, coroutine)
-
-    def cancel_background_session_task(self, session_id: str) -> None:
-        """取消指定进程会话的后台监视任务。"""
-        self._background_tasks.cancel_session(session_id)
 
     def queue_background_block(
         self,
@@ -1565,12 +1145,10 @@ class TuiRuntime(object):
     def begin_command_layout(self) -> None:
         """标记命令结果开始接管当前活动区域。"""
         self._command_layout.begin()
-        self._process_routing_settled.clear()
 
     def cancel_command_layout(self) -> None:
         """取消当前命令结果的业务交接标记。"""
         self._command_layout.cancel()
-        self._process_routing_settled.set()
 
     def finish_command_layout(self, *, force: bool = False) -> None:
         """结束命令结果交接并请求一次当前帧重绘。"""
@@ -2445,13 +2023,6 @@ class TuiRuntime(object):
         elif already_presented:
             self._cancel_submission_wait()
 
-        try:
-            await self.detach_inline_process()
-        except BaseException:
-            if model_submission:
-                self.set_turn_start_pending(False)
-            raise
-
         self.viewport.reset_view()
 
         if (
@@ -2568,22 +2139,12 @@ class TuiRuntime(object):
 
         self.task_state.clear()
         self._pending_input_turn = None
-        self._running_process_status_label = ""
-        self._running_user_shell_status_label = ""
-        self._running_background_shell_status_label = ""
-        self._process_completions.clear()
-        self._suppressed_process_completions.clear()
         self.screen.process_status.clear()
-        self.screen.user_shell_status.clear()
-        self.screen.background_shell_status.clear()
 
         await self.screen.menu.close()
         # Future.set_result 会在当前事件循环的下一次调度中恢复等待方。
         # 关闭协议返回前让这些调用方完成 finally，避免留下悬挂的菜单协程。
         await asyncio.sleep(0)
-        inline_session_id = self._inline_process_session_id
-        self.resolve_inline_process("detach", session_id=inline_session_id)
-        await self.wait_inline_process_settled(session_id=inline_session_id)
         if self.document.active_kind == "operation":
             self.document.clear_active()
 
@@ -2649,31 +2210,9 @@ class TuiRuntime(object):
             return None
         await self.finish_startup_gate()
 
-    async def detach_inline_process(self) -> None:
-        """在提交新输入前把当前手动 Shell 切换到后台。"""
-        if self._inline_process_future is not None:
-            inline_session_id = self._inline_process_session_id
-            self.resolve_inline_process(
-                "detach",
-                session_id=inline_session_id,
-            )
-            await self.wait_inline_process_settled(
-                session_id=inline_session_id,
-            )
-            return None
-
     async def wait_directory_trust(self) -> bool:
         """等待目录信任界面的下一次选择。"""
         return await self.screen.directory_trust.wait() == "trust"
-
-    async def wait_for_process_routing_boundary(self) -> None:
-        """等待当前命令和临时交互结束后再决定进程结果落点。"""
-        while (
-            self.command_layout_pending
-            or self.screen.bottom_pane.transient_active
-        ):
-            self._process_routing_settled.clear()
-            await self._process_routing_settled.wait()
 
     async def wait_for_application_failure(self) -> BaseException:
         """等待输入应用异常停止并返回原始错误。"""
@@ -2705,11 +2244,9 @@ class TuiRuntime(object):
         self.discard_pending_submission()
         if not self.screen.menu.active:
             await self.viewport.settle_scrollback()
-        self._process_routing_settled.clear()
         try:
             return await self.screen.menu.request(request)
         finally:
-            self._process_routing_settled.set()
             self.viewport.schedule_scrollback_flush()
             if not self.screen.menu.active:
                 self._flush_background_blocks()

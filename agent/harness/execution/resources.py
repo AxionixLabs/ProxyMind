@@ -2,33 +2,16 @@
 # Notes: ==== Runtime ====
 
 import copy
+import time
 import typing
-from collections.abc import (
-    Awaitable,
-    Callable,
-)
+from collections.abc import Callable
 
 from agent.domain.tool_policy import ToolFilterMode
 from agent.harness.mcp.owner import McpRuntimeOwner
-from agent.ports import (
-    BeforeToolSession,
-    McpConfigReader,
-    McpSessionPort,
-    ToolRuntimeBuilder,
-    ToolRuntimePort,
-    ToolRuntimeSources,
-)
+from agent.ports import McpConfigReader
 from observability import observe
 
 __all__ = ("ExecutionResources",)
-
-
-SessionResult = typing.TypeVar("SessionResult")
-CleanupResult = typing.TypeVar("CleanupResult")
-CleanupWaiter: typing.TypeAlias = Callable[
-    [Awaitable[CleanupResult]],
-    Awaitable[CleanupResult],
-]
 
 
 def _normalize_tool_profile(value: str) -> ToolFilterMode:
@@ -41,37 +24,19 @@ def _normalize_tool_profile(value: str) -> ToolFilterMode:
 
 
 class ExecutionResources:
-    """持有 Turn 执行依赖的动态工具、MCP 和事件报告资源。
-
-    本对象在应用宿主生命周期内唯一存在。工具注册表只在一次 Turn 建立工具会话时
-    读取，工作区切换可以原子替换后续 Turn 使用的客户端注册表；已经运行的 Turn
-    继续使用自己的会话快照。具体注册表和 MCP 实现必须由组合根注入。
-    """
+    """持有本地服务授权范围及内核投影的 MCP 菜单状态。"""
 
     def __init__(
-        self,
-        *,
-        tool_runtime_builder: ToolRuntimeBuilder,
-        mcp_config: McpConfigReader | None = None,
-        await_cleanup: CleanupWaiter,
+        self, *, mcp_config: McpConfigReader | None = None,
+        issue_token: Callable[[ToolFilterMode], str] | None = None,
     ) -> None:
-        """绑定工具运行时和资源清理工厂。"""
-        if not callable(tool_runtime_builder):
-            raise TypeError("tool runtime factory is required")
-        if not callable(await_cleanup):
-            raise TypeError("cleanup waiter is required")
-
+        """不创建工具连接，服务链接仅对后续本地轮次生效。"""
         self.external_mcp = McpRuntimeOwner(mcp_config)
-        self._service_linked = False
+        self._issue_token = issue_token
+        self._token: str | None = None
+        self._issued_at = 0.0
         self._service_tool_profile: ToolFilterMode | None = None
         self._service_exec_env: dict[str, typing.Any] | None = None
-        self._await_cleanup = await_cleanup
-
-        self._tool_runtime: ToolRuntimePort = tool_runtime_builder(
-            ToolRuntimeSources(
-                service_linked=self.is_service_linked,
-            )
-        )
 
     def link_service(
         self,
@@ -81,8 +46,7 @@ class ExecutionResources:
     ) -> None:
         """把已就绪的本地服务链接到后续工具会话。"""
         normalized = _normalize_tool_profile(tool_profile)
-        self._service_linked = True
-        self._service_tool_profile = normalized
+        self._select_profile(normalized)
         self._service_exec_env = (
             copy.deepcopy(exec_env)
             if isinstance(exec_env, dict)
@@ -96,33 +60,48 @@ class ExecutionResources:
 
     def set_service_tool_profile(self, tool_profile: ToolFilterMode) -> None:
         """切换已经链接的本地服务工具档位。"""
-        if not self._service_linked:
+        if not self.is_service_linked():
             raise RuntimeError("Local MCP is not linked")
         normalized = _normalize_tool_profile(tool_profile)
-        self._service_tool_profile = normalized
+        if normalized != self._service_tool_profile:
+            self._select_profile(normalized)
         observe("tool_service.tool_profile.changed", tool_profile=normalized)
 
     def unlink_service(self) -> None:
         """解除本地服务与工具会话的链接，但不停止服务进程。"""
-        was_linked = self._service_linked
-        self._service_linked = False
-        self._service_tool_profile = None
+        was_linked = self.is_service_linked()
+        if was_linked:
+            self._select_profile(None)
         self._service_exec_env = None
         if was_linked:
             observe("tool_service.unlinked")
 
+    def _select_profile(self, profile: ToolFilterMode | None) -> None:
+        """变更链接时废弃上次凭据与工具目录，活动轮次保留自己的快照。"""
+        self._service_tool_profile = profile
+        self._token = None
+        self.external_mcp.invalidate_service("helix")
+
+    def service_token(self) -> str | None:
+        """按本次链接复用一小时凭据，在新轮次开始前预留半小时工具执行窗口。"""
+        profile = self._service_tool_profile
+        if profile is None:
+            return None
+        now = time.time()
+        if not self._token or not 0 <= now - self._issued_at < 1800:
+            if self._issue_token is None:
+                raise RuntimeError("缺少本地工具服务认证")
+            self._token = self._issue_token(profile)
+            self._issued_at = now
+        return self._token
+
     def is_service_linked(self) -> bool:
         """返回本地服务是否已链接到工具会话。"""
-        return self._service_linked
+        return self._service_tool_profile is not None
 
     def tool_profile_for_turn(self) -> ToolFilterMode | None:
         """返回后续 Turn 使用的本地服务工具档位。"""
-        if not self._service_linked:
-            return None
-        profile = self._service_tool_profile
-        if profile is None:
-            raise RuntimeError("local tool profile is not selected")
-        return profile
+        return self._service_tool_profile
 
     def service_exec_env_snapshot(self) -> dict[str, typing.Any] | None:
         """返回本地服务执行环境的独立快照。"""
@@ -130,29 +109,6 @@ class ExecutionResources:
         if environment is None:
             return None
         return copy.deepcopy(environment)
-
-    async def with_mcp_session(
-        self,
-        pref_config: dict[str, typing.Any],
-        function: Callable[
-            [McpSessionPort, list[dict[str, typing.Any]]],
-            Awaitable[SessionResult],
-        ],
-        before_user_flow: BeforeToolSession | None = None,
-    ) -> SessionResult:
-        """建立包含当前动态工具快照的 MCP 会话并执行回调。"""
-        return await self._tool_runtime.with_session(
-            pref_config,
-            function,
-            before_user_flow=before_user_flow,
-        )
-
-    async def await_cleanup(
-        self,
-        awaitable: Awaitable[CleanupResult],
-    ) -> CleanupResult:
-        """在取消态下等待执行资源完成清理。"""
-        return await self._await_cleanup(awaitable)
 
     async def close(self) -> None:
         """清除菜单状态，并清除非持久服务链接状态。"""

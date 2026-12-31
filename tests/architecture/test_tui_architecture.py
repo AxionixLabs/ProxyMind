@@ -122,6 +122,12 @@ def test_process_feature_uses_capability_port(repository_root: Path) -> None:
                 violations.append("relative core.runtime import")
 
     assert not violations, f"process feature imports concrete runtime: {violations}"
+    terminal_calls = {
+        node.func.attr for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and ast.unparse(node.func.value) == "host.terminals"
+    }
+    assert terminal_calls == {"running", "stop_all"}
     assert any(
         isinstance(node, ast.ImportFrom)
         and _resolved_import(

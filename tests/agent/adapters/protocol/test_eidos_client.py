@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
-import json
 import sys
 from unittest.mock import (
     AsyncMock,
@@ -112,7 +111,7 @@ async def test_pending_events_precede_start_ack_and_are_consumed_once():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("mode", ["timeout", "disconnect", "resolved", "complete", "success"])
-async def test_tool_identity_is_durable_and_late_replies_are_ignored(tmp_path, mode):
+async def test_approval_is_answered_once_and_late_replies_are_ignored(tmp_path, mode):
     path = tmp_path / "receipts.sqlite3"
     entered = asyncio.Event()
     done = asyncio.Event()
@@ -125,18 +124,18 @@ async def test_tool_identity_is_durable_and_late_replies_are_ignored(tmp_path, m
         try:
             if mode != "success":
                 await asyncio.Future()
-            return {"success": True, "contentItems": [{"text": "private-output"}]}
+            return {"decision": "accept"}
         finally:
             done.set()
 
     async with asyncio.timeout(4):
         with ReceiptStore(str(path)) as store:
             client = EidosClient(EidosConfig(sys.executable, ".", receipts=store, callback_timeout=.2), handler=invoke)
-            client.interactions.enabled.add("dynamicTools")
+            client.interactions.enabled.add("approvals")
             send = AsyncMock()
             client.connection.send = send
-            client._incoming("item/tool/call", params, 7)
-            client._incoming("item/tool/call", params, 7)
+            client._incoming("item/commandExecution/requestApproval", params, 7)
+            client._incoming("item/commandExecution/requestApproval", params, 7)
             await entered.wait()
             if mode == "resolved":
                 client._incoming("serverRequest/resolved", {"requestId": 7}, None)
@@ -153,12 +152,23 @@ async def test_tool_identity_is_durable_and_late_replies_are_ignored(tmp_path, m
                 assert ("error" in send.await_args.args[0]) == (mode == "timeout")
             else:
                 send.assert_not_awaited()
-        with ReceiptStore(str(path)) as store:
-            assert store.claim(("tool", "t", json.dumps(["u", "c"])), params).state == (
-                "succeeded" if mode == "success" else "unknown"
-            )
-        assert attempts == ["item/tool/call"]
+        assert attempts == ["item/commandExecution/requestApproval"]
         assert b"private-input" not in path.read_bytes() and b"private-output" not in path.read_bytes()
+
+
+@pytest.mark.anyio
+async def test_unsolicited_tool_request_never_reaches_host_or_receipts():
+    invoke = AsyncMock()
+    client = EidosClient(EidosConfig(sys.executable, "."), handler=invoke)
+    client.interactions.enabled.add("approvals")
+    client.connection.send = AsyncMock()
+    try:
+        client._incoming("item/tool/call", {"callId": "c", "threadId": "t", "turnId": "u"}, 1)
+        await client.interactions.tasks[1][1]
+        invoke.assert_not_awaited()
+        assert "error" in client.connection.send.await_args.args[0]
+    finally:
+        await client.close()
 
 
 def test_two_connections_cannot_claim_the_same_submission(tmp_path):

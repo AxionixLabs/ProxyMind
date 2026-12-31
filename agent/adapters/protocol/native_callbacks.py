@@ -4,9 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
-import re
 import typing
 import uuid
 from dataclasses import (
@@ -24,11 +22,7 @@ from agent.application.mcp.elicitation import (
     elicitation_form,
     elicitation_text,
 )
-from agent.application.tools.catalog import meta_for_tool
-from agent.application.turns.context import (
-    ToolInvocation,
-    TurnContext,
-)
+from agent.application.turns.context import TurnContext
 from agent.domain.identifiers import derive_stable_id
 from agent.domain.mcp_elicitation import (
     ELICITATION_TEXT_LIMIT,
@@ -36,10 +30,6 @@ from agent.domain.mcp_elicitation import (
     ElicitationRequest,
     McpInvocation,
 )
-from agent.domain.tool_policy import (
-    RESERVED_HOST_TOOLS,
-)
-from agent.harness.tools.client_calls import ClientToolCallRunner
 from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.protocol.json_value import ThawedJsonValue
 from observability import observe
@@ -50,57 +40,6 @@ if typing.TYPE_CHECKING:
     from protocol.schema.eidos import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
-
-
-def _exposure(name: str, tool: Payload) -> bool:
-    """在本轮过滤后的目录上确定调用入口，服务不能覆盖本地保留名。"""
-    meta = tool.get("meta")
-    if (
-        not name or name in RESERVED_HOST_TOOLS or name != name.strip() or name.startswith("mcp__")
-        or not isinstance(tool.get("inputSchema"), dict) or not isinstance(meta, dict)
-        or meta.get("hidden") or meta.get("external")
-    ):
-        return False
-    return meta.get("service") is True and not meta.get("client_builtin")
-
-
-def _function_name(name: str) -> str:
-    """避开内核 MCP 保留名，并满足兼容模型的函数名字符及长度限制。"""
-    value = name
-    if value != "mcp" and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value):
-        return value
-    prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", value)[:47]
-    return f"{prefix}_{hashlib.sha256(name.encode('utf-8')).hexdigest()[:16]}"
-
-
-def host_tools(tools: typing.Iterable[Payload]) -> dict[str, Payload]:
-    """只导出业务服务的动态工具。"""
-    result: dict[str, Payload] = {}
-    for tool in tools:
-        name = tool.get("name")
-        if not isinstance(name, str):
-            continue
-        if not _exposure(name, tool):
-            continue
-        if name in result:
-            raise ValueError(f"重复的宿主工具 {name}")
-        result[name] = {
-            "type": "function", "name": _function_name(name),
-            "description": str(tool.get("description") or name), "inputSchema": tool["inputSchema"],
-        }
-    return result
-
-
-def host_catalog(tools: list[Payload], exported: dict[str, Payload]) -> list[Payload]:
-    """只保留核验过的宿主工具。"""
-    allowed: list[Payload] = []
-    for tool in tools:
-        name = tool.get("name")
-        if not isinstance(name, str) or name not in exported:
-            continue
-        if _exposure(name, tool):
-            allowed.append(tool)
-    return allowed
 
 
 def _permission_profiles(raw: ThawedJsonValue, *, cloud: bool) -> tuple[Payload, Payload] | None:
@@ -319,17 +258,14 @@ def _question_field(question: ThawedJsonValue) -> ElicitationField:
 
 @dataclass(slots=True)
 class HostCallbacks:
-    """绑定单轮工具快照和交互端口，拒绝未声明的请求。"""
+    """绑定单轮审批和交互端口，拒绝未声明的请求。"""
 
     context: TurnContext
-    tools: dict[str, Payload]
     preferences: Payload
     elicitation: McpElicitationHandler | None
-    runner: ClientToolCallRunner | None = None
     cloud_host: str = ""
     active_turn: tuple[str, str] | None = field(default=None, init=False)
     source: dict[str, str] = field(default_factory=dict, init=False)
-    _names: dict[str, str] = field(default_factory=dict, init=False)
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
     _sky: SkyAuthorization | None = field(default=None, init=False)
@@ -345,19 +281,6 @@ class HostCallbacks:
         enabled = surfaces.split(",")
         server["env"] = {**env, "SKY_AUTHORIZATION": "host-v1"}
         self._sky = SkyAuthorization("computer" in enabled, "browser" in enabled)
-
-    def __post_init__(self) -> None:
-        """冻结本轮唯一映射，拒绝别名冲突和未实际登记的名称。"""
-        for name, spec in self.tools.items():
-            function = spec.get("name")
-            if (not isinstance(function, str) or not function or function in self._names
-                    or name in RESERVED_HOST_TOOLS or function in RESERVED_HOST_TOOLS):
-                raise ValueError(f"宿主工具函数名无效或冲突 {name}")
-            self._names[function] = name
-
-    def display_name(self, function: str) -> str:
-        """仅将当前轮次已发布的动态函数还原为宿主工具名。"""
-        return self._names.get(function, function)
 
     def _approval_environment(self, params: Payload) -> tuple[str, str, str]:
         """分隔宿主和云端授权，保留云端内核区分的工作区身份。"""
@@ -423,10 +346,6 @@ class HostCallbacks:
             if not deadline.expired():
                 raise
         observe("kernel.callback.timeout", level="WARNING", method=method)
-        if method == "item/tool/call":
-            return {"success": False, "contentItems": [{
-                "type": "inputText", "text": "Host tool timed out. Verify the outcome before retrying.",
-            }]}
         if method == "item/tool/requestUserInput":
             return {"answers": {}}
         if method == "mcpServer/elicitation/request":
@@ -439,9 +358,7 @@ class HostCallbacks:
         return {"decision": "cancel"}
 
     async def _dispatch(self, method: str, params: Payload) -> Payload | ServerReply:
-        """在当前事件循环等待工具、用户输入和最小范围的一次性审批。"""
-        if method == "item/tool/call":
-            return await self._call(params)
+        """在当前事件循环等待用户输入和最小范围的一次性审批。"""
         if method == "item/tool/requestUserInput":
             return await self.ask(params)
         if method == "mcpServer/elicitation/request":
@@ -660,30 +577,6 @@ class HostCallbacks:
         from protocol.eidos.requests import ServerReply
 
         return ServerReply(result, response.on_sent)
-
-    async def _call(self, params: Payload) -> Payload:
-        """按本轮清单和现有审批策略执行一次动态工具调用。"""
-        function, args, call = params.get("tool"), params.get("arguments"), params.get("callId")
-        denied: Payload = {"success": False, "contentItems": [{"type": "inputText", "text": "Tool call denied"}]}
-        if self.runner is None or not isinstance(function, str):
-            return denied
-        name = self._names.get(function)
-        if name is None or not isinstance(args, dict) or not isinstance(call, str) or not call.strip():
-            return denied
-        invocation = ToolInvocation(
-            turn=self.context, call_id=call, name=name, arguments=args,
-            meta=meta_for_tool(self.runner.tools, name),
-        )
-        outcome = await self.runner.execute(invocation)
-        result_text = "\n".join((outcome.result.text, *outcome.additional_context))
-        content: list[ThawedJsonValue] = [{"type": "inputText", "text": result_text}]
-        attachments = outcome.result.fields.get("attachments")
-        if isinstance(attachments, list):
-            for attachment in attachments:
-                url = attachment.get("data_url") if isinstance(attachment, dict) else None
-                if isinstance(url, str) and url.lower().startswith("data:image/") and ";base64," in url:
-                    content.append({"type": "inputImage", "imageUrl": url})
-        return {"success": outcome.result.ok, "contentItems": content}
 
 
 if __name__ == '__main__':

@@ -40,10 +40,6 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "application/config/settings.py",
         "application/config/skills.py",
         "application/hooks/catalog.py",
-        "application/tools/__init__.py",
-        "application/tools/authorization.py",
-        "application/tools/catalog.py",
-        "application/tools/execution.py",
         "application/turns/commands.py",
         "application/turns/compact_result.py",
         "application/turns/context.py",
@@ -61,7 +57,8 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "application/views/builders/run.py",
         "application/views/builders/tools.py",
         "application/views/commands.py",
-        "application/views/tool_execution.py",
+        "application/views/tool_display.py",
+        "application/views/tools.py",
         "domain/identifiers.py",
         "domain/transcripts.py",
         "domain/permission_profiles.py",
@@ -74,8 +71,10 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "harness/execution/actor.py",
         "harness/process_lifecycle.py",
         "harness/process_resources.py",
-        "harness/tools/__init__.py",
-        "harness/tools/client_calls.py",
+        "harness/execution/root_runner.py",
+        "harness/execution/resources.py",
+        "harness/mcp/owner.py",
+        "harness/sessions/workspace_change.py",
         "harness/sessions/conversation.py",
         "harness/sessions/loop.py",
         "harness/sessions/owner.py",
@@ -83,7 +82,7 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "stores/agents/graph.py",
         "stores/approvals/facts.py",
         "stores/approvals/grants.py",
-        "stores/effects/journal.py",
+        "stores/sessions/deletion.py",
         "stores/sessions/__init__.py",
         "stores/sessions/history.py",
         "stores/runs/records.py",
@@ -93,6 +92,10 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "adapters/protocol/native_callbacks.py",
         "adapters/protocol/native_sessions.py",
         "adapters/protocol/native_config.py",
+        "adapters/protocol/native_tools.py",
+        "adapters/protocol/native_terminals.py",
+        "adapters/protocol/native_tasks.py",
+        "adapters/protocol/native_sky.py",
         "adapters/protocol/turn_setup.py",
         "ports/conversation.py",
     }
@@ -115,7 +118,6 @@ def test_agent_responsibility_packages_are_physical() -> None:
             "__init__.py",
             "process_lifecycle.py",
             "process_resources.py",
-            "workspace_runtime.py",
         }
     assert {
         path.name
@@ -190,6 +192,10 @@ def test_session_history_store_is_owned_by_stores() -> None:
     assert "ConversationHistoryStore" in classes
 
     legacy_files = (
+        "application/views/tool_execution.py",
+        "capabilities/mcp.py",
+        "capabilities/process.py",
+        "harness/execution/turn_runner.py",
         "application/agent_thread.py",
         "application/agent_messages.py",
         "application/agent_views.py",
@@ -286,7 +292,11 @@ def test_runtime_services_keep_model_control_wiring_explicit() -> None:
         if isinstance(node, ast.AnnAssign)
         and isinstance(node.target, ast.Name)
     }
-    assert not {"model_capability", "review_capability", "turn_observer", "protocol_client"} & service_fields.keys()
+    assert not {
+        "model_capability", "review_capability", "turn_observer", "protocol_client",
+        "tool_execution", "create_tool_runtime", "create_workspace_runtime",
+        "create_effect_journal", "process_capability", "interactive_process_capability",
+    } & service_fields.keys()
     factory = (PROJECT_ROOT / "agent" / "composition.py").read_text(encoding="utf-8-sig")
     factory_body = factory.split("def create_runtime_services(", 1)[1]
     assert "RuntimeProtocolClient" not in factory_body

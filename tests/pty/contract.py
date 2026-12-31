@@ -6,10 +6,12 @@ import types
 from enum import Enum
 from pathlib import Path
 
-from agent.ports.interactive_process import TerminalSize
-from infrastructure.platform.pty.contract import NativePtyBackend
-from infrastructure.platform.pty.contract import PtyEndOfFile
-from infrastructure.platform.pty.factory import spawn_native_pty
+from .native import (
+    NativePtyBackend,
+    PtyEndOfFile,
+    TerminalSize,
+    spawn_native_pty,
+)
 
 
 class PtyKey(Enum):

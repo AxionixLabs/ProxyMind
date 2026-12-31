@@ -9,7 +9,6 @@ from frontends.terminal.shell_output import (
     ShellOutputFormat,
     detect_shell_output,
     evidence_preview_lines,
-    project_output_row_parts,
     shell_output_line_parts,
 )
 from frontends.terminal.traces.native import render_tool_result_preview
@@ -67,29 +66,8 @@ def test_json_key_number_and_string_have_distinct_roles() -> None:
     assert styles["12"].foreground != styles['"value"'].foreground
 
 
-def test_wrapped_projection_keeps_text_and_style_across_physical_rows() -> None:
-    line = '[ERROR] message'
-    rows = ("[ERR", "OR] ", "message")
-    parts = project_output_row_parts(
-        line, rows, output_format=ShellOutputFormat.TEXT,
-        theme=SyntaxTheme.ANSI, base_style=BASE,
-    )
-    assert tuple("".join(p.text for p in row) for row in parts) == rows
-    assert parts[0][0].style == parts[1][0].style
-    assert parts[0][0].style.foreground == "ansired"
-
-
-def test_over_budget_and_clipped_text_fall_back_safely() -> None:
+def test_output_over_budget_falls_back_to_text() -> None:
     assert detect_shell_output(["{}"] * 2001) is ShellOutputFormat.TEXT
-    line = "+星" * 3
-    rows = ("…",)
-    parts = project_output_row_parts(
-        line, rows, output_format=ShellOutputFormat.DIFF,
-        theme=SyntaxTheme.ANSI, base_style=BASE,
-    )
-    assert parts[0][0].text == "…"
-    assert parts[0][0].style == BASE
-
 
 
 def test_evidence_fold_retains_hidden_failure_in_original_order() -> None:

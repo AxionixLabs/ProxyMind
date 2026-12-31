@@ -5,19 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from agent.adapters.protocol.native_callbacks import (
-    HostCallbacks,
-    host_tools,
-)
-
-
-def test_external_mcp_cannot_be_registered_as_dynamic_tools():
-    tools = [
-        {"name": "lookup", "meta": {"external": True}},
-        {"name": "mcp__docs__lookup", "meta": {"service": True}},
-        {"name": "lookup", "meta": {"external": True, "service": True}},
-    ]
-    assert host_tools([{**tool, "inputSchema": {}} for tool in tools]) == {}
+from agent.adapters.protocol.native_callbacks import HostCallbacks
 
 
 @pytest.mark.anyio
@@ -30,7 +18,7 @@ async def test_native_mcp_approval_is_explicit_and_bound_to_current_thread(decis
         sid="session", turn_id="local", permissions=SimpleNamespace(approval_policy="on-request"),
         approval_coordinator=SimpleNamespace(request_outcome=ask),
     )
-    host = HostCallbacks(context, {}, {}, None)
+    host = HostCallbacks(context, {}, None)
     host.active_turn = ("thread", "turn")
     request = {
         "mode": "form", "threadId": "thread", "turnId": "turn", "serverName": "docs",

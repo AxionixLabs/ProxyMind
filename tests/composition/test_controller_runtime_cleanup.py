@@ -7,6 +7,7 @@ from unittest.mock import (
     AsyncMock,
     Mock,
     call,
+    patch,
 )
 
 import pytest
@@ -27,7 +28,7 @@ from agent.protocol.context_usage import (
 )
 from agent.stores.sessions import normalize_workspace
 from infrastructure.persistence.conversation_history import LocalConversationHistory
-from agent.harness.workspace_runtime import WorkspaceRuntimeOwner
+from agent.harness.sessions.workspace_change import WorkspaceChange
 from agent.harness.mcp.owner import McpRuntimeOwner
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.settings_session import SettingsSession
@@ -146,12 +147,11 @@ async def test_root_context_usage_survives_turn_and_restores_only_target_session
     assert len(views) == count
 
 
-def test_controller_rebuilds_workspace_tools_after_runtime_replacement(
+def test_controller_resets_extension_selections_only_when_workspace_changes(
     tmp_path,
 ) -> None:
     controller = ApplicationHost.__new__(ApplicationHost)
     controller.history_workspace = str(tmp_path / "previous")
-    controller.workspace_runtime = SimpleNamespace(replace=Mock())
     controller.execution = SimpleNamespace(
         external_mcp=SimpleNamespace(reset=Mock()),
     )
@@ -161,7 +161,8 @@ def test_controller_rebuilds_workspace_tools_after_runtime_replacement(
         tmp_path / "current",
     )
 
-    normalized = controller.workspace_runtime.replace.call_args.args[0]
+    normalized = normalize_workspace(tmp_path / "current")
+    assert controller.set_history_workspace(normalized) == workspace
     assert workspace == normalized
     assert controller.history_workspace == normalized
     controller.execution.external_mcp.reset.assert_called_once_with()
@@ -242,66 +243,43 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     host.execution = SimpleNamespace(
         external_mcp=McpRuntimeOwner(None),
     )
-    codings = []
-
-    def create_coding(**kwargs):
-        if fail_preparation and codings:
-            raise ValueError("bad workspace")
-        coding = SimpleNamespace(
-            root=kwargs["root"], user_shell=SimpleNamespace(), close=AsyncMock(),
-            running_exec_sessions=AsyncMock(return_value={"items": []}),
-        )
-        codings.append(coding)
-        return coding
-
-    host.workspace_runtime = WorkspaceRuntimeOwner(
-        launch, application_layout=None, coding_factory=create_coding,
-        network_rules_factory=lambda **kw: SimpleNamespace(root=kw["workspace_root"]),
-    )
     conversation, root_resources = _root_session(ConversationState(
         cid="cid_test_12345678", sid="sid_test_1_abcdef",
     ))
     conversation._workspace = lambda: host.history_workspace
     host.conversation = conversation
 
-    async def await_cleanup(operation):
-        return await operation
-
-    host.lifecycle = SimpleNamespace(await_cleanup=await_cleanup, request_stop=Mock())
+    host.lifecycle = SimpleNamespace(request_stop=Mock())
     runtime = TuiRuntime()
     runtime.select_menu = AsyncMock(return_value="session")
     runtime.replace_transcript = Mock(wraps=runtime.replace_transcript)
     host.frontend = SimpleNamespace(runtime=runtime)
     record = {"cid": "cid_next_12345678", "sid": "sid_next_1_abcdef", "workspace": str(target)}
-    try:
-        if fail_preparation:
-            with pytest.raises(ValueError, match="bad workspace"):
-                await resume_history_session(host, record)
-            assert host.history_workspace == normalize_workspace(launch)
-            catalog.assert_not_awaited()
-            assert config.workspace == launch
-            assert conversation.sid == "sid_test_1_abcdef"
-            root_resources.event_close.assert_not_awaited()
-            runtime.replace_transcript.assert_not_called()
-            assert len(codings) == 1
-            codings[0].close.assert_not_awaited()
-        else:
-            assert await resume_history_session(host, record)
-            assert host.history_workspace == normalize_workspace(target)
-            catalog.assert_awaited_once_with(str(host.history_workspace))
-            assert config.workspace == target
-            assert config.launch_directory == launch
-            assert host.settings.permissions.approval_policy == "never"
-            assert host.features.subagents
-            assert host.workspace_runtime.coding is codings[1]
-            assert host.agent_settings.max_depth == 3
-            root_resources.event_close.assert_awaited_once()
-            assert root_resources.store.touch_session.call_args.kwargs["workspace"] == normalize_workspace(target)
-            runtime.replace_transcript.assert_called_once()
-            codings[0].close.assert_awaited_once()
-            assert runtime.input_model.workspace_root == target
-    finally:
-        await host.workspace_runtime.close()
+    if fail_preparation:
+        with (
+            patch.object(SettingsSession, "prepare_workspace", side_effect=ValueError("bad workspace")),
+            pytest.raises(ValueError, match="bad workspace"),
+        ):
+            await resume_history_session(host, record)
+        assert host.history_workspace == normalize_workspace(launch)
+        catalog.assert_not_awaited()
+        assert config.workspace == launch
+        assert conversation.sid == "sid_test_1_abcdef"
+        root_resources.event_close.assert_not_awaited()
+        runtime.replace_transcript.assert_not_called()
+    else:
+        assert await resume_history_session(host, record)
+        assert host.history_workspace == normalize_workspace(target)
+        catalog.assert_awaited_once_with(str(host.history_workspace))
+        assert config.workspace == target
+        assert config.launch_directory == launch
+        assert host.settings.permissions.approval_policy == "never"
+        assert host.features.subagents
+        assert host.agent_settings.max_depth == 3
+        root_resources.event_close.assert_awaited_once()
+        assert root_resources.store.touch_session.call_args.kwargs["workspace"] == normalize_workspace(target)
+        runtime.replace_transcript.assert_called_once()
+        assert runtime.input_model.workspace_root == target
 
 
 def test_root_session_applies_title_only_to_current_coordinates() -> None:
@@ -335,21 +313,16 @@ def test_root_session_applies_title_only_to_current_coordinates() -> None:
     )
 
 
-def test_controller_keeps_workspace_when_runtime_replacement_fails(
-    tmp_path,
-) -> None:
-    controller = ApplicationHost.__new__(ApplicationHost)
-    previous = str(tmp_path / "previous")
-    controller.history_workspace = previous
-    controller.workspace_runtime = SimpleNamespace(
-        replace=Mock(side_effect=RuntimeError("replace failed")),
-    )
-    controller.execution = SimpleNamespace()
-
-    with pytest.raises(RuntimeError, match="replace failed"):
-        ApplicationHost.set_history_workspace(controller, tmp_path / "current")
-
-    assert controller.history_workspace == previous
+def test_prepared_workspace_publishes_settings_and_resets_extensions_only_once():
+    publish, menu = Mock(), Mock()
+    change = WorkspaceChange(publish=publish, external_mcp=menu)
+    publish.assert_not_called()
+    menu.reset.assert_not_called()
+    change.commit()
+    with pytest.raises(RuntimeError, match="no longer pending"):
+        change.commit()
+    publish.assert_called_once_with()
+    menu.reset.assert_called_once_with()
 
 
 @pytest.mark.anyio
@@ -361,7 +334,6 @@ async def test_controller_closes_shared_resources_in_order() -> None:
     resources = ProcessResourceOwner(
         cancel_service_startup=lambda: step("service_startup"),
         close_approvals=lambda: step("approvals"),
-        close_workspace=lambda: step("workspace_runtime"),
         close_execution=lambda: step("execution"),
         close_service=lambda: step("service_runtime"),
         observe_failure=Mock(),
@@ -372,7 +344,6 @@ async def test_controller_closes_shared_resources_in_order() -> None:
     assert timeline == [
         "service_startup",
         "approvals",
-        "workspace_runtime",
         "execution",
         "service_runtime",
     ]
@@ -383,19 +354,18 @@ async def test_process_resources_finish_cleanup_then_retry_only_failed_steps() -
     timeline = []
     observe_failure = Mock()
     startup_error = RuntimeError("startup cleanup failed")
-    workspace_error = OSError("workspace cleanup failed")
+    execution_error = OSError("execution cleanup failed")
 
     async def step(name):
         timeline.append(name)
         if name == "service_startup" and timeline.count(name) == 1:
             raise startup_error
-        if name == "workspace_runtime" and timeline.count(name) <= 2:
-            raise workspace_error
+        if name == "execution" and timeline.count(name) <= 2:
+            raise execution_error
 
     resources = ProcessResourceOwner(
         cancel_service_startup=lambda: step("service_startup"),
         close_approvals=lambda: step("approvals"),
-        close_workspace=lambda: step("workspace_runtime"),
         close_execution=lambda: step("execution"),
         close_service=lambda: step("service_runtime"),
         observe_failure=observe_failure,
@@ -403,42 +373,40 @@ async def test_process_resources_finish_cleanup_then_retry_only_failed_steps() -
 
     with pytest.raises(ExceptionGroup) as caught:
         await resources.close()
-    assert caught.value.exceptions == (startup_error, workspace_error)
+    assert caught.value.exceptions == (startup_error, execution_error)
     assert observe_failure.call_args_list == [
         call("service_startup", startup_error),
-        call("workspace", workspace_error),
+        call("execution", execution_error),
     ]
     assert timeline == [
         "service_startup",
         "approvals",
-        "workspace_runtime",
         "execution",
         "service_runtime",
     ]
 
     timeline_before_retry = timeline.copy()
-    with pytest.raises(OSError, match="workspace cleanup failed"):
+    with pytest.raises(OSError, match="execution cleanup failed"):
         await resources.close()
     await resources.close()
     await resources.close()
-    assert timeline == [*timeline_before_retry, "service_startup", "workspace_runtime", "workspace_runtime"]
+    assert timeline == [*timeline_before_retry, "service_startup", "execution", "execution"]
 
 
 @pytest.mark.anyio
 async def test_cancelled_resource_close_finishes_later_steps_before_propagating() -> None:
     started = asyncio.Event()
 
-    async def stop_workspace_close():
+    async def stop_approval_close():
         started.set()
         await asyncio.Future()
 
-    workspace_close = AsyncMock(side_effect=stop_workspace_close)
+    approvals = AsyncMock(side_effect=stop_approval_close)
     execution = AsyncMock()
     service = AsyncMock()
     resources = ProcessResourceOwner(
         cancel_service_startup=AsyncMock(),
-        close_approvals=AsyncMock(),
-        close_workspace=workspace_close,
+        close_approvals=approvals,
         close_execution=execution,
         close_service=service,
         observe_failure=Mock(),
@@ -450,9 +418,9 @@ async def test_cancelled_resource_close_finishes_later_steps_before_propagating(
         await closing
     execution.assert_awaited_once()
     service.assert_awaited_once()
-    workspace_close.side_effect = None
+    approvals.side_effect = None
     await asyncio.gather(resources.close(), resources.close())
-    assert workspace_close.await_count == 2
+    assert approvals.await_count == 2
     execution.assert_awaited_once()
     service.assert_awaited_once()
 

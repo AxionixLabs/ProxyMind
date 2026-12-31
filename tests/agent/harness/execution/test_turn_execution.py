@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 
-import asyncio
 import main as application_composition
-from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import (
     AsyncMock,
@@ -22,33 +20,8 @@ from agent.application.turns.context import (
 from agent.application.turns.execution import TurnExecution
 from agent.harness.sessions.conversation import ConversationTurn
 from agent.harness.execution import root_runner as root_turns
-from agent.application.turns.transcript import build_turn_input_payload
-from agent.harness.execution.turn_runner import execute_turn
 from agent.harness.process_lifecycle import ProcessLifecycle
-from infrastructure.persistence.transcripts import (
-    ConversationTranscriptStore,
-    TranscriptReader,
-)
 from agent.domain.policies import preset_permissions
-
-
-class _ExecutionController(object):
-    def __init__(self) -> None:
-        self.sessions = []
-
-    async def with_mcp_session(self, pref_config, function):
-        self.sessions.append(pref_config)
-        return await function(
-            "session",
-            [{"name": "tool", "meta": {"domain": "coding"}}],
-        )
-
-    @staticmethod
-    async def await_cleanup(awaitable) -> None:
-        await awaitable
-
-    def tool_profile_for_turn(self):
-        return None
 
 
 @pytest.mark.anyio
@@ -68,13 +41,9 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
         terminals=Mock(),
         features=application_composition.FeatureSettings(),
         agent_settings=application_composition.AgentSettings(),
-        runtime_services=SimpleNamespace(tool_execution=Mock(), create_effect_journal=Mock()),
         elicitation=None,
         conversation=conversation,
         approval_coordinator=object(),
-        workspace_runtime=SimpleNamespace(
-            coding=SimpleNamespace(),
-        ),
         execution=object(),
         turn_foreground_lifecycle=object(),
         frontend=SimpleNamespace(
@@ -88,15 +57,13 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     await runner(controller, local, message="inspect", permissions=preset_permissions("full-access"))
 
     assert run_root_turn.await_args.args == (conversation, {} if remote else local)
-    assert run_root_turn.await_args.kwargs["use_host_tools"] is not remote
+    assert "use_host_tools" not in run_root_turn.await_args.kwargs
     permissions = run_root_turn.await_args.kwargs["permissions"]
     assert permissions.approval_policy == ("on-request" if remote else "never")
     kernel = run_root_turn.await_args.kwargs["kernel"]
     assert kernel.runtime is controller.local_sessions.runtime
     assert kernel.terminals is controller.terminals
-    assert kernel.tool_execution is (None if remote else controller.runtime_services.tool_execution)
-    assert kernel.effect_journal is (None if remote else controller.runtime_services.create_effect_journal)
-    controller.runtime_services.create_effect_journal.assert_not_called()
+    assert "execution_runtime" not in run_root_turn.await_args.kwargs
     assert "protocol_client" not in run_root_turn.await_args.kwargs
 
 
@@ -120,25 +87,6 @@ def _child_execution() -> TurnExecution:
         context=context,
         message="inspect workspace",
         metadata={"origin": "test"},
-    )
-
-
-def _root_execution() -> TurnExecution:
-    child = _child_execution()
-    context = TurnContext.create(
-        agent=AgentContext.root(child.context.sid),
-        cid=child.context.cid,
-        sid=child.context.sid,
-        source="tui",
-        pref_config={},
-        cwd=child.context.cwd,
-        permissions=child.context.permissions,
-        turn_id=child.context.turn_id,
-    )
-    return TurnExecution(
-        context=context,
-        message=child.message,
-        metadata=child.metadata,
     )
 
 
@@ -196,296 +144,6 @@ def test_turn_execution_normalizes_additional_context() -> None:
 
 
 @pytest.mark.anyio
-async def test_execute_turn_does_not_require_root_conversation_or_frontend() -> None:
-    host = _ExecutionController()
-    execution = _root_execution()
-    received = []
-
-    async def operation(prepared, session, tools):
-        received.append((prepared, session, tools))
-        return RunResult(status="completed", assistant_text="done")
-
-    result = await execute_turn(
-        host,
-        {"primary": {"model": "test-model"}},
-        execution,
-        operation,
-    )
-
-    assert result.status == "completed"
-    assert host.sessions == [{"primary": {"model": "test-model"}}]
-    assert received == [(
-        execution,
-        "session",
-        [{"name": "tool", "meta": {"domain": "coding"}}],
-    )]
-    assert not hasattr(host, "conversation")
-    assert not hasattr(host, "frontend")
-
-
-@pytest.mark.anyio
-async def test_execute_turn_applies_explicit_tool_filter_policy() -> None:
-    host = _ExecutionController()
-    received = []
-
-    async def with_mcp_session(_pref_config, function):
-        return await function("session", [
-            {
-                "name": "shell_command",
-                "meta": {"client_builtin": True, "domain": "coding"},
-            },
-            {"name": "device_info", "meta": {"domain": "device"}},
-            {
-                "name": "nexus_http_request",
-                "meta": {"domain": "bench", "class": "nexus"},
-            },
-            {
-                "name": "computer",
-                "meta": {
-                    "client_builtin": True,
-                    "domain": "client",
-                    "class": "action",
-                },
-            },
-            {"name": "external_tool", "meta": {"external": True}},
-        ])
-
-    async def operation(_prepared, _session, tools):
-        received.extend(tools)
-        return RunResult(status="completed")
-
-    host.with_mcp_session = with_mcp_session
-
-    await execute_turn(
-        host,
-        {},
-        _root_execution(),
-        operation,
-        tool_filter_mode="api",
-    )
-
-    assert received == [
-        {
-            "name": "shell_command",
-            "meta": {"client_builtin": True, "domain": "coding"},
-        },
-        {
-            "name": "nexus_http_request",
-            "meta": {"domain": "bench", "class": "nexus"},
-        },
-        {
-            "name": "computer",
-            "meta": {
-                "client_builtin": True,
-                "domain": "client",
-                "class": "action",
-            },
-        },
-        {"name": "external_tool", "meta": {"external": True}},
-    ]
-
-
-@pytest.mark.anyio
-async def test_execute_turn_preserves_explicit_unfiltered_snapshot() -> None:
-    host = _ExecutionController()
-    host.tool_profile_for_turn = Mock(return_value="api")
-    received = []
-    tools = [
-        {"name": "device_info", "meta": {"domain": "device"}},
-        {
-            "name": "nexus_http_request",
-            "meta": {"domain": "bench", "class": "nexus"},
-        },
-    ]
-
-    async def with_mcp_session(_pref_config, function):
-        return await function("session", tools)
-
-    async def operation(_prepared, _session, visible):
-        received.extend(visible)
-        return RunResult(status="completed")
-
-    host.with_mcp_session = with_mcp_session
-
-    await execute_turn(
-        host,
-        {},
-        _root_execution(),
-        operation,
-        tool_filter_mode=None,
-    )
-
-    assert received == tools
-    host.tool_profile_for_turn.assert_not_called()
-
-
-@pytest.mark.anyio
-async def test_execute_turn_uses_linked_tool_service_profile() -> None:
-    host = _ExecutionController()
-    host.tool_profile_for_turn = Mock(return_value="app")
-    received = []
-
-    async def with_mcp_session(_pref_config, function):
-        return await function("session", [
-            {"name": "device_info", "meta": {"domain": "device"}},
-            {
-                "name": "nexus_http_request",
-                "meta": {"domain": "bench", "class": "nexus"},
-            },
-            {
-                "name": "computer",
-                "meta": {
-                    "client_builtin": True,
-                    "domain": "client",
-                    "class": "action",
-                },
-            },
-        ])
-
-    async def operation(_prepared, _session, tools):
-        received.extend(tools)
-        return RunResult(status="completed")
-
-    host.with_mcp_session = with_mcp_session
-
-    await execute_turn(
-        host,
-        {},
-        _root_execution(),
-        operation,
-    )
-
-    assert [tool["name"] for tool in received] == [
-        "device_info",
-        "computer",
-    ]
-    host.tool_profile_for_turn.assert_called_once_with()
-
-
-@pytest.mark.anyio
-async def test_concurrent_turn_executions_keep_contexts_isolated() -> None:
-    host = _ExecutionController()
-    first = _child_execution()
-    second_context = TurnContext.create(
-        agent=AgentContext.root("sid_root").child(
-            "review",
-            "review",
-            agent_id="agent_review",
-        ),
-        cid="cid_review",
-        sid="sid_review",
-        source="subagent",
-        pref_config={},
-        cwd=".",
-        permissions=preset_permissions("auto"),
-        turn_id="turn_review",
-    )
-    second = TurnExecution(
-        context=second_context,
-        message="review workspace",
-        metadata={"origin": "review"},
-    )
-    started = []
-    release = asyncio.Event()
-    captured = []
-
-    async def operation(prepared, _session, _tools):
-        started.append(prepared.context.turn_id)
-        if len(started) == 2:
-            release.set()
-        await release.wait()
-        captured.append((
-            prepared.context.agent.agent_id,
-            dict(prepared.metadata),
-        ))
-        return RunResult(status="completed")
-
-    results = await asyncio.gather(
-        execute_turn(host, {}, first, operation),
-        execute_turn(host, {}, second, operation),
-    )
-
-    assert [result.status for result in results] == ["completed", "completed"]
-    assert set(agent_id for agent_id, _metadata in captured) == {
-        "agent_child",
-        "agent_review",
-    }
-    assert {metadata["sid"] for _agent_id, metadata in captured} == {
-        "sid_child",
-        "sid_review",
-    }
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("failure", "terminal_event", "terminal_status"),
-    [
-        (RuntimeError("session failed"), "turn.failed", "failed"),
-        (asyncio.CancelledError(), "turn.interrupted", "interrupted"),
-    ],
-)
-async def test_execute_turn_records_input_when_session_setup_stops(
-    tmp_path,
-    failure,
-    terminal_event,
-    terminal_status,
-) -> None:
-    path = tmp_path / "session.jsonl"
-    prepared = _root_execution()
-    context = replace(
-        prepared.context,
-        transcript_path=str(path),
-        transcript_factory=ConversationTranscriptStore.writer,
-        session_started=True,
-        session_start_reason="initial",
-    )
-    execution = TurnExecution(
-        context=context,
-        message="inspect workspace",
-        input_payload=build_turn_input_payload(
-            "inspect workspace",
-            attachments=[{"filename": "screen.png", "kind": "image"}],
-            extras={"selection": {"x": 10, "y": 20}},
-        ),
-    )
-    operation_calls = []
-
-    class Controller(_ExecutionController):
-        transcripts = ConversationTranscriptStore
-
-        async def with_mcp_session(self, _pref_config, _function):
-            raise failure
-
-    async def operation(*args):
-        operation_calls.append(args)
-        return RunResult(status="completed")
-
-    with pytest.raises(type(failure)):
-        await execute_turn(
-            Controller(),
-            {},
-            execution,
-            operation,
-        )
-
-    entries = TranscriptReader(path).read()
-
-    assert not operation_calls
-    assert [entry.event for entry in entries] == [
-        "session.started",
-        "turn.started",
-        "message.created",
-        terminal_event,
-    ]
-    assert entries[2].payload == {
-        "content": "inspect workspace",
-        "attachments": [{"filename": "screen.png", "kind": "image"}],
-        "extras": {"selection": {"x": 10, "y": 20}},
-    }
-    assert entries[3].payload["status"] == terminal_status
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize("review", [False, True])
 async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     monkeypatch, review,
@@ -497,18 +155,11 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     )
     captured = []
 
-    async def stream_turn(execution, _prefs, _session, _tools, options, _factory):
-        assert _session == (None if review else "session")
-        assert _tools == []
+    async def stream_turn(execution, _prefs, options, _factory):
         captured.append({"turn_execution": execution, **options})
         return RunResult(status="completed", assistant_text="done")
 
     kernel = SimpleNamespace(run=stream_turn, review=review)
-
-    async def with_mcp_session(_pref_config, function):
-        assert not review, "read-only reviews must not connect to MCP servers"
-        return await function("session", [])
-
 
     host = SimpleNamespace(
         permissions=permissions,
@@ -531,9 +182,7 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
             additional_context=("queued context",),
             system_message="queued system",
         )),
-        with_mcp_session=with_mcp_session,
         frontend=SimpleNamespace(runtime=runtime, application=Mock()),
-        tool_profile_for_turn=Mock(return_value=None),
     )
 
     activity = SimpleNamespace(
@@ -548,7 +197,6 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
         message="hello",
         metadata={"origin": "test"},
         kernel=kernel,
-        execution_runtime=host,
         lifecycle=ApplicationTurnForegroundLifecycle(
             host.frontend,
             activity,

@@ -26,7 +26,7 @@ from protocol.schema import eidos as api
 @pytest.fixture
 def kernel_form():
     context = SimpleNamespace(sid="s", turn_id="host-turn", agent=SimpleNamespace(agent_id="root"))
-    host = HostCallbacks(context, {}, {}, AsyncMock())
+    host = HostCallbacks(context, {}, AsyncMock())
     host.active_turn = ("thread", "kernel-turn")
     params = {
         "mode": "form", "serverName": "docs", "threadId": "thread", "turnId": "kernel-turn",
@@ -250,7 +250,6 @@ async def test_question_timeout_withdraws_presentation_and_releases_queue(kernel
     ("item/commandExecution/requestApproval", {"decision": "cancel"}),
     ("item/fileChange/requestApproval", {"decision": "cancel"}),
     ("mcpServer/elicitation/request", {"action": "cancel", "content": None, "_meta": None}),
-    ("item/tool/call", {"success": False}),
 ])
 async def test_callback_deadline_cannot_publish_late_success(kernel_form, method, denied):
     host, _ = kernel_form
@@ -268,8 +267,6 @@ async def test_callback_deadline_cannot_publish_late_success(kernel_form, method
     ):
         result = await host.answer(method, {})
     assert all(result[key] == value for key, value in denied.items())
-    if method == "item/tool/call":
-        assert "timed out" in result["contentItems"][0]["text"]
 
 
 @pytest.mark.anyio
@@ -405,7 +402,7 @@ async def test_file_approval_joins_only_the_matching_live_change():
     host = HostCallbacks(SimpleNamespace(
         approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
         sid="session", turn_id="key", cwd="/work",
-    ), {}, {}, None)
+    ), {}, None)
     item = api.FileChangeThreadItem.model_validate({
         "type": "fileChange", "id": "op", "status": "inProgress", "changes": [
             {"path": "new.txt", "kind": {"type": "add"}, "diff": "new text\n"},
@@ -446,7 +443,7 @@ def kernel_approval():
         "threadId": "thread", "turnId": "kernel-turn", "itemId": "op", "startedAtMs": 10,
         "kind": "command", "command": "echo ok", "cwd": "/work", "environmentId": "local",
     }
-    return HostCallbacks(context, {}, {}, None), ui.request_outcome, params
+    return HostCallbacks(context, {}, None), ui.request_outcome, params
 
 
 @pytest.mark.anyio

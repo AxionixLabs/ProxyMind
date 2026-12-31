@@ -180,17 +180,13 @@ async def resume_history_session(
             if resolution is None:
                 host.lifecycle.request_stop()
                 return False
-            change = await host.prepare_workspace(target, resolution)
-    try:
-        if change is None:
-            resumed = await host.conversation.resume(record, source="tui:resume")
-        else:
-            resumed = await host.conversation.resume(record, source="tui:resume", workspace_change=change)
-        if resumed is None:
-            raise ValueError("Session could not be resumed.")
-    finally:
-        if change is not None:
-            warnings += await host.lifecycle.await_cleanup(change.finish())
+            change = host.prepare_workspace(target, resolution)
+    if change is None:
+        resumed = await host.conversation.resume(record, source="tui:resume")
+    else:
+        resumed = await host.conversation.resume(record, source="tui:resume", workspace_change=change)
+    if resumed is None:
+        raise ValueError("Session could not be resumed.")
 
     replay_blocks = await asyncio.to_thread(
         load_history_transcript, host, sid,

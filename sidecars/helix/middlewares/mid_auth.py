@@ -4,13 +4,14 @@
 import base64
 import hashlib
 import hmac
+import secrets
 import time
-import typing
 
 import jwt
 from jwt.exceptions import InvalidTokenError
 from mcp.server.auth.provider import (
-    TokenVerifier, AccessToken
+    AccessToken,
+    TokenVerifier,
 )
 
 from sidecars.helix.utilities import const
@@ -36,45 +37,54 @@ class ServiceTokenVerifier(TokenVerifier):
         if not key.strip():
             raise ValueError("Missing local tool service authentication key")
         self._key = key
+        self.instance = secrets.token_hex(16)
 
-    async def verify_token(self, token: str) -> typing.Optional[AccessToken]:
-        """
-        允许三个时间窗口：当前/上一窗口/下一窗口（各 5 分钟一档）
-        目的：容忍客户端与服务端的轻微时钟偏差，避免刚切桶时校验失败
-        """
-        now, step_sec = int(time.time()), 300
+    def health_proof(self, challenge: str) -> str:
+        """将本次探测的随机数和服务实例一起签名，避免重放旧探测结果。"""
+        message = f"health:{self.instance}:{challenge}".encode("ascii")
+        return hmac.digest(self._key, message, "sha256").hex()
 
-        for ts in (now := int(time.time()), now - step_sec, now + step_sec):
-            # 基于 master secret + 时间桶(bucket)派生出本窗口的临时 HS256 secret
-            secret = derive_hs256_secret(self._key, ts=ts)
+    def allow_shutdown(self, authorization: str) -> bool:
+        """只接受针对本实例的停服签名，任何 MCP 访问令牌都没有停服权限。"""
+        message = f"shutdown:{self.instance}".encode("ascii")
+        signature = hmac.digest(self._key, message, "sha256").hex()
+        return authorization.isascii() and hmac.compare_digest(authorization, f"Bearer {signature}")
 
-            try:
-                # 校验 JWT 签名(HS256) + issuer/audience + exp/iss/aud 必须存在
-                claims = jwt.decode(
-                    token,
-                    secret,
-                    algorithms=["HS256"],
-                    issuer=const.ISSUER,
-                    audience=const.AUDIENCE,
-                    options={"require": ["exp", "iss", "aud"]},
-                )
-
-                """
-                将 token 映射为 MCP 的 AccessToken
-                    - token: 原始 Bearer token（用于审计/透传）
-                    - client_id: 你的调用方标识（自定义）
-                    - scopes: 用于 required_scopes 校验
-                """
-                return AccessToken(
-                    token=token,
-                    client_id=const.CLIENT_ID,
-                    scopes=claims.get("scope", "").split()
-                )
-
-            except InvalidTokenError:
-                continue  # 当前窗口校验失败：继续尝试其它窗口（上一/下一）
-
-        return None  # 三个窗口都无法校验通过：判定 token 无效
+    async def verify_token(self, token: str) -> AccessToken | None:
+        """核对签发时间、有效期与工具范围，将会话绑定到本次授权。"""
+        try:
+            # 标头只选择候选时间桶，验签后仍核对签发时间，跨桶不缩短有效期。
+            bucket = jwt.get_unverified_header(token).get("kid")
+            if not isinstance(bucket, str) or not 1 <= len(bucket) <= 12 or not bucket.isdecimal():
+                return None
+            claims = jwt.decode(
+                token,
+                derive_hs256_secret(self._key, ts=int(bucket) * 300),
+                algorithms=["HS256"],
+                issuer=const.ISSUER,
+                audience=const.AUDIENCE,
+                options={"require": ["exp", "iss", "aud", "iat", "sub", "scope", "profile", "jti"]},
+            )
+        except (InvalidTokenError, TypeError, OverflowError):
+            return None
+        issued, expires = claims["iat"], claims["exp"]
+        profile, grant = claims["profile"], claims["jti"]
+        if (
+            type(issued) is not int or type(expires) is not int
+            or str(issued // 300) != bucket or not 0 < expires - issued <= 3600
+            or claims["sub"] != "local-user" or claims["scope"] != "profiled"
+            or profile not in ("app", "api", "probe")
+            or not isinstance(grant, str) or not grant.strip()
+        ):
+            return None
+        return AccessToken(
+            token=token,
+            client_id=const.CLIENT_ID,
+            scopes=["profiled"],
+            subject=f"local-user:{profile}:{grant}",
+            expires_at=expires,
+            claims={"iss": const.ISSUER, "profile": profile},
+        )
 
 
 if __name__ == '__main__':

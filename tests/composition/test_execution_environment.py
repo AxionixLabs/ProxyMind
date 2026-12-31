@@ -148,7 +148,7 @@ async def test_failed_save_preserves_previous_choice_and_runtime(host, monkeypat
     assert await env.switch_cloud(ORIGIN, None, Mock())
     previous = host.local_sessions.runtime
     settings = host._environment_settings
-    monkeypatch.setattr("infrastructure.config.cloud_auth.os.replace", Mock(side_effect=PermissionError))
+    monkeypatch.setattr("infrastructure.config.private_state.os.replace", Mock(side_effect=PermissionError))
     with pytest.raises(EnvironmentSwitchError, match="Cannot save"):
         await env.switch_local()
     assert settings.load() == EnvironmentChoice(True, ORIGIN)

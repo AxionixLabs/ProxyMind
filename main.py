@@ -21,27 +21,15 @@ from agent.application.turns.compact_result import CompactResult
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.observation import TurnObservationCallbacks
 from agent.composition import create_runtime_services
-from agent.domain.policies import (
-    NetworkAccess,
-    PermissionSettings,
-)
+from agent.domain.policies import PermissionSettings
 from agent.harness.execution.compaction import compact_conversation
 from agent.harness.execution.root_runner import run_root_turn
 from agent.harness.hooks.registry import HookRegistry
 from agent.harness.process_lifecycle import ProcessLifecycle
-from agent.harness.workspace_runtime import WorkspaceRuntimeOwner
 from agent.ports import (
     CompactProgress,
     FrontendPort,
     HookRegistryPort,
-    InteractiveProcessCapability,
-    ProcessCapability,
-    ToolRuntimePort,
-    ToolRuntimeSources,
-)
-from agent.ports.network import (
-    NetworkBlockedHandlerFactory,
-    NetworkPolicyPort,
 )
 from agent.protocol import ReviewIntent
 from agent.protocol.json_value import ThawedJsonValue
@@ -54,33 +42,18 @@ from frontends.runtime import (
 )
 from frontends.terminal.worked import emit_worked_footer
 from frontends.tui.features.conversation import ConversationCompactor
-from infrastructure.config.network_rules import NetworkRuleStore
 from infrastructure.config.paths import ApplicationLayout
-from infrastructure.config.paths import resolve_application_layout
 from infrastructure.config.preferences import Preferences
-from infrastructure.config.runtime_paths import (
-    effect_journal_db_path,
-    state_home,
-)
+from infrastructure.config.runtime_paths import state_home
 from infrastructure.config.session import ConfigSession
-from infrastructure.mcp.tool_execution import McpToolExecutionAdapter
-from infrastructure.mcp.tool_runtime import CompositeToolRuntime
 from infrastructure.platform.animation import AsyncAnimManager
 from infrastructure.platform.browser import open_browser_url
-from infrastructure.platform.process_sessions import ProcessSessionManager
-from infrastructure.platform.pty import LocalInteractiveProcessCapability
-from infrastructure.platform.sandbox import SandboxClient
-from infrastructure.platform.network import (
-    ManagedNetworkProxy,
-    StaticNetworkPolicy,
-)
 from infrastructure.services.turn_environment import (
     capture_active_turn_environment,
     capture_turn_environment,
 )
 from infrastructure.services.configuration_host import ConfigServiceRuntime
 from infrastructure.update.kernel import kernel_resolver
-from infrastructure.workspace.runtime import WorkspaceCoding
 from observability.reporting import RunReport
 
 
@@ -109,7 +82,6 @@ class BoundRootTurnRunner:
     ) -> RunResult:
         """执行绑定进程级能力的根轮次。"""
         remote = controller.local_sessions.remote
-        host_tools = not (remote or native_review)
         if remote:
             # 仅供宿主呈现内核的审批请求。本机的免确认选项不影响云端，也不覆盖服务端策略。
             kwargs["permissions"] = PermissionSettings("read-only", "on-request")
@@ -117,20 +89,16 @@ class BoundRootTurnRunner:
             controller.conversation,
             {} if remote else pref_config,
             message=message,
-            use_host_tools=host_tools,
             kernel=NativeKernel(
                 controller.local_sessions.runtime, controller.conversation.history, controller.elicitation,
                 review_request=native_review,
                 user_shell=native_shell,
                 features=controller.features,
                 agents=controller.agent_settings,
-                tool_execution=controller.runtime_services.tool_execution if host_tools else None,
-                effect_journal=controller.runtime_services.create_effect_journal if host_tools else None,
                 sessions=controller.local_sessions,
                 terminals=controller.terminals,
             ),
             approval_coordinator=controller.approval_coordinator,
-            execution_runtime=controller.execution,
             lifecycle=controller.turn_foreground_lifecycle,
             session_factory=controller.frontend.session_factory,
             transcript_factory=controller.conversation.transcript_factory,
@@ -251,102 +219,9 @@ def create_mcp_oauth_service(config_root: Path) -> McpOAuthService:
     )
 
 
-def create_tool_runtime(sources: ToolRuntimeSources) -> ToolRuntimePort:
-    """在进程组合根创建绑定动态工具来源的组合运行时。"""
-    return CompositeToolRuntime(sources)
-
-
-def create_workspace_coding(
-    *,
-    root: str | os.PathLike[str],
-    application_layout: ApplicationLayout | None,
-    process_capability: ProcessCapability | None = None,
-    interactive_process_capability: InteractiveProcessCapability | None = None,
-    network_proxy: ManagedNetworkProxy | None = None,
-    network_access: NetworkAccess = "restricted",
-    network_policy: NetworkPolicyPort | None = None,
-    network_blocked_handler_factory: NetworkBlockedHandlerFactory | None = None,
-) -> WorkspaceCoding:
-    """在进程组合根创建绑定工作区的平台执行资源。"""
-    if (
-        application_layout is not None
-        and not isinstance(application_layout, ApplicationLayout)
-    ):
-        raise TypeError("application_layout must be ApplicationLayout")
-
-    def create_host_sandbox() -> SandboxClient:
-        """仅在工作区工具首次请求受限进程时解析宿主沙箱。"""
-        layout = application_layout or resolve_application_layout(
-            entry_file=Path(__file__),
-            argv0=Path(__file__).name,
-        )
-        return SandboxClient(
-            workspace_root=root,
-            executable=NativeRuntime.discover(
-                layout.root, state_home(), resolver=kernel_resolver(layout),
-            ).resolve_binary,
-            platform=layout.platform,
-        )
-
-    effective_network_proxy = network_proxy
-    if effective_network_proxy is None and network_access == "restricted":
-        effective_network_proxy = ManagedNetworkProxy(
-            network_policy or StaticNetworkPolicy(),
-        )
-    process_sessions = ProcessSessionManager(
-        sandbox_factory=create_host_sandbox,
-        process_capability=process_capability,
-        interactive_process_capability=interactive_process_capability,
-        network_proxy=effective_network_proxy,
-        network_blocked_handler_factory=network_blocked_handler_factory,
-    )
-    return WorkspaceCoding(
-        root=root,
-        process_sessions=process_sessions,
-    )
-
-
-def create_workspace_runtime(
-    workspace_root: str | os.PathLike[str],
-    *,
-    application_layout: ApplicationLayout | None = None,
-    process_capability: ProcessCapability | None = None,
-    interactive_process_capability: InteractiveProcessCapability | None = None,
-    network_access: NetworkAccess = "restricted",
-    network_policy: NetworkPolicyPort | None = None,
-    network_blocked_handler_factory: NetworkBlockedHandlerFactory | None = None,
-) -> WorkspaceRuntimeOwner:
-    """在唯一进程组合根装配本机工作区运行时。"""
-
-    def create_network_rules(*, workspace_root: str | os.PathLike[str]) -> NetworkRuleStore:
-        """仅为宿主受管代理恢复已批准的网络规则。"""
-        store = NetworkRuleStore(workspace_root)
-        if network_policy is not None:
-            for rule in store.rules:
-                network_policy.install_rule(rule)
-        return store
-
-    return WorkspaceRuntimeOwner(
-        workspace_root,
-        application_layout=application_layout,
-        coding_factory=create_workspace_coding,
-        network_rules_factory=create_network_rules,
-        process_capability=process_capability,
-        interactive_process_capability=interactive_process_capability,
-        network_access=network_access,
-        network_policy=network_policy,
-        network_blocked_handler_factory=network_blocked_handler_factory,
-    )
-
-
 if __name__ == "__main__":
     process_runtime_services = create_runtime_services(
-        effect_journal_path=effect_journal_db_path(),
         create_hook_registry=create_hook_registry,
-        create_tool_runtime=create_tool_runtime,
-        tool_execution=McpToolExecutionAdapter(),
-        create_workspace_runtime=create_workspace_runtime,
-        interactive_process_capability=LocalInteractiveProcessCapability(),
     )
     root_turn_runner = BoundRootTurnRunner()
     raise SystemExit(run(
