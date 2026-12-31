@@ -82,6 +82,8 @@ async def test_browser_one_shot_loopback_and_pkce(auth, post, approve):
             response = await browser.get(callback, params=query)
             assert "private-" not in response.text
             assert "<script" not in response.text and "<link" not in response.text
+            assert '<svg class="wave"' in response.text
+            assert "href=" not in response.text and "src=" not in response.text
             assert "default-src 'none'" in response.headers["content-security-policy"]
             assert response.headers["referrer-policy"] == "no-referrer"
             assert ('class="complete"' in response.text) == approve

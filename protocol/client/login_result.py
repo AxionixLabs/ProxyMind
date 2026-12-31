@@ -7,12 +7,15 @@ from metadata import const
 
 _STYLE = """
 :root{color-scheme:dark;background:#01090e;--ease:cubic-bezier(.22,.72,.26,1)}
-body{margin:0;background:radial-gradient(ellipse 66% 58% at 46% 35%,#064643,#052d30 31%,transparent 74%),
- radial-gradient(ellipse 64% 81% at 100% 44%,#082c36,transparent 75%),
- radial-gradient(ellipse 98% 45% at 14% 98%,#04282c,transparent 75%);height:100vh;height:100dvh}
+body{margin:0;background:radial-gradient(ellipse 49% 40% at 25% 28%, #04f3c522, transparent),
+ radial-gradient(ellipse 50% 44% at 91% 39.5%, #1885ca20, transparent),
+ radial-gradient(ellipse 62% 38% at 43% 96%, #098f9019, transparent),
+ radial-gradient(ellipse 76% 66% at 25% 26%, #053139, transparent 76%),
+ radial-gradient(ellipse 61% 76% at 90% 30%, #072235, transparent 77%),
+ radial-gradient(ellipse 64% 42% at 64% 107%, #032629, transparent 85%), #01080f;height:100vh;height:100dvh}
 .wave,.veil{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
-.wave{fill:none;stroke:#44ffd6;stroke-width:.72;transform-origin:50% 59%;animation:gather 1.4s var(--ease) both}
-.veil{background:radial-gradient(ellipse max(270px,27vw) max(160px,23vh) at 50% 59%,#020d12ae,#020e128a 38%,transparent)}
+.wave{fill:none}
+.veil{background:radial-gradient(ellipse max(334px,25vw) max(130px,19vh) at 50% 59%, #020c11df 32%, transparent)}
 main{position:fixed;inset-inline:0;margin:auto;top:calc(59vh - 30px);top:round(nearest,calc(59dvh - 30px),1px);
  box-sizing:border-box;width:min(348px,100vw - 48px);height:60px;padding:0 10px 0 23px;display:grid;
  grid-template-columns:20px 1fr 40px;align-items:center;gap:20px;color:#9dffe4;border-radius:40px;
@@ -35,11 +38,9 @@ span{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;co
 .failed span{--tint:#ffdfd5f5,#ff8974dc;
  --halo:#ff907a3b}
 span path{stroke-dasharray:24;animation:write 320ms 90ms var(--ease) both}
-@keyframes gather{from{opacity:.82;transform:scale(1.035)}}
 @keyframes write{from{stroke-dashoffset:24}}
 @keyframes settle{from{transform:scale(.45,4);opacity:.18}60%{transform:scale(1,1.1);opacity:.94}}
 @media(hover:none),(any-pointer:coarse){main{padding-left:47px;gap:9px}}
-@media(max-width:540px){.veil{background:radial-gradient(ellipse 77% 24% at 50% 59%,#031215cb 10%,#010e14a8 47%,transparent)}}
 @media(max-height:420px){main{top:calc(55vh - 30px);top:round(nearest,calc(55dvh - 30px),1px)}}
 @media(prefers-reduced-transparency:reduce){main{background-color:#0b2026}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
@@ -47,21 +48,40 @@ span path{stroke-dasharray:24;animation:write 320ms 90ms var(--ease) both}
 
 
 def _wave() -> str:
-    """用相邻曲线插值绘制光带，回环页保持纯静态文档。"""
+    """按静止声纹的中心、半宽和弯曲量生成无脚本交接帧。"""
+    # 在 1440 × 900 画布上等距采样，层次从远景到主光带。
+    bands = (
+        (15, 0.07, (886, 779, 656, 643, 731, 800, 881, 891, 833, 765, 735),
+         (-24, 8, 34, 32, 1, -34, -45, -19, 26, 56, 45), (33, 30, -22, -38, 8, 40, 8, -38, -22, 30, 33)),
+        (19, 0.10, (474, 313, 209, 209, 256, 267, 290, 294, 267, 240, 201),
+         (87, -6, -73, -50, 28, 78, 78, 13, -65, -67, 14), (-17, -33, -29, -7, 19, 34, 28, 5, -21, -34, -26)),
+        (18, 0.12, (569, 582, 421, 212, 112, 190, 307, 423, 454, 419, 406),
+         (50, -11, -59, -46, 7, 42, 40, -6, -58, -53, 5), (2, -15, -22, -16, 0, 16, 22, 15, -2, -17, -22)),
+        (44, 0.23, (491, 450, 321, 186, 145, 220, 305, 392, 398, 354, 333),
+         (-83, -74, -9, 58, 68, 32, -25, -79, -75, -8, 69), (-34, -32, -21, -4, 29, 46, 22, -14, -28, -31, -27)),
+    )
     lines: list[str] = []
-    for index in range(45):
-        lines.append(
-            f'<path d="M-40 {510-index*6}C220 {475-index*13} 245 {50+index*10} 460 {185+index*3}'
-            f'S730 {575-index*8} 926 {280-index*4}S1140 {160+index*9} 1480 {370+index*4}"/>'
-        )
-    band = "".join(lines)
+    for count, alpha, rail, span, curl in bands:
+        for index in range(count):
+            position = 2 * index / (count - 1) - 1
+            q = position * (0.70 + 0.30 * position * position)
+            ys = [c + w * q + b * (1 - q * q) for c, w, b in zip(rail, span, curl, strict=True)]
+            # 相邻三次曲线在采样点共用切线，避免光带上出现折角。
+            path = [f'M0 {round(ys[0])}C48 {round(ys[0] + (ys[1] - ys[0]) / 3)}']
+            for i in range(1, len(ys)):
+                right = ys[i] - (ys[min(i + 1, 10)] - ys[i - 1]) / 6
+                path.append(f'{144 * i - 48} {round(right)} {144 * i} {round(ys[i])}')
+            curve = f"{path[0]} {path[1]}S{' '.join(path[2:])}"
+            opacity = alpha * (1 - 0.85 * q * q)
+            lines.append(f'<path d="{curve}" stroke-opacity="{opacity:.2f}"/>')
+            if index == count // 2:
+                lines.append(f'<path d="{curve}" stroke-width="10" stroke-opacity="{alpha / 6:.2f}"/>')
     return (
         '<svg class="wave" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden="true">'
-        f'<g id="ribbon" stroke-opacity=".34">{band}</g>'
-        '<use href="#ribbon" opacity=".34" transform="translate(1440 1050) scale(-1 -.92)"/>'
-        '<use href="#ribbon" opacity=".24" transform="translate(0 -205)"/>'
-        '<use href="#ribbon" opacity=".4" stroke="#47ceff" transform="translate(1440 70) scale(-1 1)"/>'
-        '</svg>'
+        '<defs><linearGradient id="silk"><stop stop-color="#19efca"/>'
+        '<stop offset=".48" stop-color="#98fff9"/><stop offset="1" stop-color="#17c4ff"/>'
+        '</linearGradient></defs><g stroke="url(#silk)" stroke-width="1.6">'
+        + "".join(lines) + '</g></svg>'
     )
 
 
