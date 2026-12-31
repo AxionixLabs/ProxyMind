@@ -66,6 +66,20 @@ if typing.TYPE_CHECKING:
 Callback = typing.Callable[..., typing.Any]
 
 
+def local_thread_options(execution: TurnExecution) -> dict[str, ThawedJsonValue]:
+    """只为本机内核组装工作区、权限与宿主附加指令。"""
+    ctx = execution.context
+    params: dict[str, ThawedJsonValue] = {
+        "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
+        "approvalPolicy": ctx.permissions.approval_policy,
+        "approvalsReviewer": ctx.permissions.approvals_reviewer,
+    }
+    instructions = "\n".join(filter(None, (execution.system_message, *execution.additional_context)))
+    if instructions:
+        params["developerInstructions"] = instructions
+    return params
+
+
 def review_target(request: ReviewIntent) -> dict[str, ThawedJsonValue]:
     """把审查意图转换为内核的目标类型，优先使用冻结的分支基线。"""
     target = parse_review_target(request.to_dict()["target"])
@@ -79,15 +93,16 @@ def review_target(request: ReviewIntent) -> dict[str, ThawedJsonValue]:
 
 
 def turn_inputs(
-    message: str, attachments: typing.Iterable[typing.Mapping[str, JsonValue]],
+    message: str, attachments: typing.Iterable[typing.Mapping[str, JsonValue]], *, cloud: bool = False,
 ) -> list[dict[str, ThawedJsonValue]]:
     """将冻结的用户内容、图片和文本文件转换为内核输入。"""
     items: list[dict[str, ThawedJsonValue]] = [{"type": "text", "text": message}] if message else []
     for file in attachments:
+        filename = "attachment" if cloud else file.get("filename") or "attachment"
         data = file.get("data_url")
         text = file.get("text")
         if file.get("kind") == "file" and isinstance(text, str) and text:
-            items.append({"type": "text", "text": f"{file.get('filename') or 'attachment'}\n{text}"})
+            items.append({"type": "text", "text": f"{filename}\n{text}"})
             continue
         if not isinstance(data, str) or ";base64," not in data:
             raise ValueError("无效的附件")
@@ -98,7 +113,7 @@ def turn_inputs(
                 text = base64.b64decode(data.split(",", 1)[1], validate=True).decode("utf-8")
             except ValueError as exc:
                 raise ValueError("请使用图片或 UTF-8 文本附件") from exc
-            items.append({"type": "text", "text": f"{file.get('filename')}\n{text}"})
+            items.append({"type": "text", "text": f"{filename}\n{text}"})
     return items
 
 
@@ -109,8 +124,8 @@ async def bound_inputs(
     """使用当前连接的目录绑定同名技能，路径只取自内核发现的启用项。"""
     from protocol.eidos.client import EidosError
 
-    items = turn_inputs(message, attachments)
-    if not has_plain_skill_reference(message):
+    items = turn_inputs(message, attachments, cloud=bool(runtime.server_url))
+    if runtime.server_url or not has_plain_skill_reference(message):
         return items
     try:
         catalog = await runtime.skill_catalog(client, ctx.cwd)

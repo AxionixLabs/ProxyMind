@@ -47,6 +47,7 @@ from agent.adapters.protocol.native_tools import (
 from agent.adapters.protocol.turn_setup import (
     TurnInputReceipts,
     bind_turn_input,
+    local_thread_options,
     prepare_stream_turn,
     submit_input,
 )
@@ -595,8 +596,11 @@ class NativeKernel:
                 client_message_id=ctx.turn_id if execution.goal is None and not self.review and not self.user_shell else None,
             )
             try:
-                exported = {} if self.review or self.user_shell else host_tools(tools)
-                callbacks = HostCallbacks(ctx, exported, preferences, self.elicitation)
+                cloud_host = self.runtime.cloud_host
+                if self.review and cloud_host:
+                    raise RuntimeError("Local Git review is unavailable in Cloud. Switch to Local with /env.")
+                exported = {} if self.review or self.user_shell or cloud_host else host_tools(tools)
+                callbacks = HostCallbacks(ctx, exported, preferences, self.elicitation, cloud_host=cloud_host)
                 sink.host = callbacks
                 if exported:
                     if session is None or self.tool_execution is None or self.effect_journal is None:
@@ -667,14 +671,7 @@ class NativeKernel:
         if not self.review and not self.user_shell:
             extensions.update(self.runtime.service_config(config))
         config = with_mcp_environment(config, extensions)
-        params: Payload = {
-            "cwd": ctx.cwd, "sandbox": ctx.permissions.sandbox_mode,
-            "approvalPolicy": ctx.permissions.approval_policy,
-            "approvalsReviewer": ctx.permissions.approvals_reviewer,
-        }
-        instructions = "\n".join(filter(None, (execution.system_message, *execution.additional_context)))
-        if instructions:
-            params["developerInstructions"] = instructions
+        params = {} if config.cloud else local_thread_options(execution)
         try:
             async with connect_thread(
                 self.runtime, self.sessions, host, config, params, extensions, self.history, review=self.review,
@@ -752,6 +749,7 @@ class NativeKernel:
             sink.host.active_turn = (tid, turn_id)
         try:
             previous: TurnInputReceipts | None = None
+            retry_after = 0.0
             while True:
                 try:
                     with bind_turn_input(
@@ -767,12 +765,16 @@ class NativeKernel:
                         return await sink.stream(client, turn_id)
                 except TransportClosedError:
                     connection = sink.connection
-                    if previous or self.review or not connection or not connection.config.server_url or not sink.active_input:
+                    if self.review or not connection or not connection.config.server_url or not sink.active_input:
+                        raise
+                    # 云端连接有固定租期，允许长轮次跨多次续期，但连续断线须停止恢复。
+                    if previous and (not connection.config.cloud or asyncio.get_running_loop().time() < retry_after):
                         raise
                     previous = sink.active_input
                     client.unregister_turn_notifications(turn_id)
                     await sink.project_progress(turn_id, "Eidos", "Connection lost. Resuming the current turn.")
                     await connection.reconnect(self.runtime, tid, turn_id)
+                    retry_after = asyncio.get_running_loop().time() + 30
                     client = connection.client
                     sink.source_thread = (tid, client)
         except asyncio.CancelledError:

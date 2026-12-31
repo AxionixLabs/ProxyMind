@@ -13,6 +13,7 @@ import pytest
 from prompt_toolkit.utils import get_cwidth
 
 from agent.ports.process_tools import KernelTerminal
+from frontends.interaction import PromptContext
 from infrastructure.workspace.runtime import WorkspaceCoding
 from infrastructure.platform.process_sessions import ProcessSessionManager
 from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
@@ -379,6 +380,7 @@ async def test_stop_all_stops_immediately_and_cancels_background_watchers() -> N
     status_labels = []
 
     runtime = SimpleNamespace(
+        context=PromptContext(model=""),
         cancel_background_session_task=cancelled.append,
         suppress_process_completion=lambda _session_id: None,
         consume_suppressed_process_completion=lambda _session_id: False,
@@ -426,6 +428,7 @@ async def test_stop_all_without_background_terminals_keeps_stopping_message() ->
         stop_exec_sessions=AsyncMock(),
     )
     runtime = SimpleNamespace(
+        context=PromptContext(model=""),
         process_completion_snapshots=lambda: (),
         set_process_status_label=lambda _label: None,
         set_user_shell_status_label=lambda _label: None,
@@ -539,6 +542,7 @@ async def test_ps_appends_snapshot_without_opening_viewer() -> None:
 async def test_ps_excludes_inline_cell_but_keeps_detached_exec() -> None:
     blocks: list[FragmentBlock] = []
     runtime = SimpleNamespace(
+        context=PromptContext(model=""),
         terminal_width=80,
         inline_process_session_id="exec_current",
         inline_process_session_ids=("exec_current",),

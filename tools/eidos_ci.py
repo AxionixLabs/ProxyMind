@@ -27,8 +27,6 @@ def pytest_configure(config: pytest.Config) -> None:
     binary = Path(os.environ.get("EIDOS_SERVER_BIN", ""))
     if not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
         raise pytest.UsageError("EIDOS_SERVER_BIN 必须指向可执行的原生内核绝对路径")
-    if os.environ.get("EIDOS_SERVER_URL"):
-        raise pytest.UsageError("本机联调不能设置 EIDOS_SERVER_URL")
     config.pluginmanager.register(RequireExecution())
 
 

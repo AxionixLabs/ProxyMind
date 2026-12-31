@@ -23,6 +23,7 @@ from agent.ports import (
     WorkspaceRuntime,
 )
 from agent.ports.conversation import ThreadTasksPort
+from agent.ports.environment import ExecutionEnvironment
 from agent.ports.mcp_runtime import (
     McpControlRequest,
     McpControlResult,
@@ -200,6 +201,7 @@ class ResumeApplicationHost(typing.Protocol):
     """定义恢复会话所需的配置及工作区准备边界，由组合根实现并由 Harness 提交。"""
 
     conversation: RootConversationPort
+    environment: ExecutionEnvironment
     frontend: Frontend
     history_workspace: str
     lifecycle: ProcessLifecyclePort

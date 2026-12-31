@@ -160,26 +160,27 @@ async def resume_history_session(
         raise ValueError("Session could not be resumed: invalid session cursor.")
     if host.conversation.cid == cid and host.conversation.sid == sid:
         return False
-    recorded_workspace = record.get("workspace")
-    target, warnings = await choose_resume_directory(
-        runtime, host.settings.config,
-        current=Path(host.history_workspace),
-        history_directory=recorded_workspace if isinstance(recorded_workspace, str) else "",
-    )
-    if target is None:
-        host.lifecycle.request_stop()
-        return False
-    target = target.expanduser().resolve()
-    if not target.is_dir():
-        raise ValueError(f"Working directory is unavailable: {target}")
-
     change: WorkspaceChangePort | None = None
-    if workspace_identity(target) != workspace_identity(host.history_workspace):
-        resolution = await _resolve_target_config(runtime, host.settings.config, target)
-        if resolution is None:
+    warnings: tuple[str, ...] = ()
+    if not runtime.context.remote:
+        recorded_workspace = record.get("workspace")
+        target, warnings = await choose_resume_directory(
+            runtime, host.settings.config,
+            current=Path(host.history_workspace),
+            history_directory=recorded_workspace if isinstance(recorded_workspace, str) else "",
+        )
+        if target is None:
             host.lifecycle.request_stop()
             return False
-        change = await host.prepare_workspace(target, resolution)
+        target = target.expanduser().resolve()
+        if not target.is_dir():
+            raise ValueError(f"Working directory is unavailable: {target}")
+        if workspace_identity(target) != workspace_identity(host.history_workspace):
+            resolution = await _resolve_target_config(runtime, host.settings.config, target)
+            if resolution is None:
+                host.lifecycle.request_stop()
+                return False
+            change = await host.prepare_workspace(target, resolution)
     try:
         if change is None:
             resumed = await host.conversation.resume(record, source="tui:resume")

@@ -87,8 +87,11 @@ async def monitor_exec_status(
     try:
         while not host.lifecycle.stop_event.is_set():
             turn_finished.clear()
-            snapshot = await host.workspace_runtime.coding.running_exec_sessions()
-            executions = await host.workspace_runtime.coding.exec_session_snapshots()
+            remote = runtime.context.remote
+            snapshot = {} if remote else await host.workspace_runtime.coding.running_exec_sessions()
+            executions = () if remote else await host.workspace_runtime.coding.exec_session_snapshots()
+            if remote != runtime.context.remote:
+                continue
             completed_sessions.intersection_update(
                 execution.session_id for execution in executions
             )
@@ -120,6 +123,8 @@ async def monitor_exec_status(
                     terminals = await host.terminals.running()
                 except RuntimeError:
                     terminals = ()
+                if remote != runtime.context.remote:
+                    continue
                 if not runtime.execution_active and not turn_finished.is_set():
                     filtered["items"].extend(_kernel_snapshot(item) for item in terminals)
             model_snapshot, user_shell_snapshot = split_exec_snapshot_by_origin(filtered)
@@ -129,7 +134,8 @@ async def monitor_exec_status(
             revision = int(snapshot.get("revision", revision))
 
             change_task = asyncio.create_task(
-                host.workspace_runtime.coding.wait_exec_sessions_update(
+                asyncio.sleep(PROCESS_STATUS_EVENT_WAIT_SEC) if remote
+                else host.workspace_runtime.coding.wait_exec_sessions_update(
                     revision=revision,
                     timeout_sec=PROCESS_STATUS_EVENT_WAIT_SEC,
                 ),
@@ -361,7 +367,10 @@ async def stop_all_exec_sessions(
             return _inline_text(error)
         return f"Kernel terminals not stopped: {', '.join(failures)}" if failures else ""
 
-    results = await asyncio.gather(stop_kernel(), _stop_host_sessions(runtime, host))
+    results = (
+        (await stop_kernel(),) if runtime.context.remote
+        else await asyncio.gather(stop_kernel(), _stop_host_sessions(runtime, host))
+    )
     for detail in results:
         if detail:
             application.emit(ApplicationView(
@@ -448,7 +457,7 @@ async def _append_exec_snapshot(
         except RuntimeError as error:
             kernel = [{"origin": "kernel", "command": "Listing failed", "ok": False, "reason": str(error)}]
         try:
-            listing = await host.workspace_runtime.coding.running_exec_sessions()
+            listing = {} if runtime.context.remote else await host.workspace_runtime.coding.running_exec_sessions()
         except (OSError, RuntimeError):
             listing = {"items": []}
             kernel.append({"origin": "host", "command": "Listing failed", "ok": False,

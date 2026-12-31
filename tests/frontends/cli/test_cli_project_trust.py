@@ -537,6 +537,7 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
     )[1])
     controller = SimpleNamespace(
         local_sessions=Mock(),
+        environment=SimpleNamespace(restore=AsyncMock(), remote=False),
         frontend=frontend,
         history_workspace=str(tmp_path),
         hooks=SimpleNamespace(inspect=inspect_hooks),
@@ -614,6 +615,7 @@ async def test_tui_review_reveals_main_canvas_before_mcp_startup(
     )
     controller = SimpleNamespace(
         local_sessions=Mock(),
+        environment=SimpleNamespace(restore=AsyncMock(), remote=False),
         frontend=frontend,
         history_workspace=str(tmp_path),
         service_runtime=SimpleNamespace(bind=Mock()),

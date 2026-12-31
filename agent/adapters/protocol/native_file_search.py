@@ -179,6 +179,8 @@ class NativeFileSearch:
     @contextlib.asynccontextmanager
     async def open(self, root: Path, publish: FileSearchUpdate) -> typing.AsyncIterator[FileSearchQuery]:
         """每个菜单只创建一个搜索索引，后续按键仅更新查询。"""
+        if self.runtime.server_url:
+            raise RuntimeError("Local file search is unavailable in Cloud.")
         from protocol.eidos.client import (
             EidosError,
             EidosClient,

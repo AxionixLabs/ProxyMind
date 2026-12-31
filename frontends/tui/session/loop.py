@@ -590,13 +590,13 @@ async def _run_tui_loop(
                 "tui",
                 session,
             )
-        environment_snapshot = capture_active_turn_environment(host)
+        environment_snapshot = None if state.remote else capture_active_turn_environment(host)
         submit_command = SubmitTurnCommand.create(
             session_id=resolved_local_session_id,
             message=prompt_text,
             attachments=attachment_snapshot,
             environment_snapshot=environment_snapshot,
-            pref_config=state.pref_config,
+            pref_config=None if state.remote else state.pref_config,
             extras=prompt_extras,
             coordinates=(
                 TurnCoordinates(session["cid"], session["sid"], turn_id)

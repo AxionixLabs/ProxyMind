@@ -22,6 +22,7 @@ from prompt_toolkit.document import Document
 from infrastructure.errors import AppError
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
+from frontends.interaction import PromptContext
 from frontends.terminal.capabilities import DEGRADED_TERMINAL_CAPABILITIES
 from agent.application.config.skills import SkillSpec
 from metadata import const
@@ -74,6 +75,8 @@ from frontends.tui.session.dispatch import (
 
 def TuiCommandDispatcher(*args, **kwargs) -> _TuiCommandDispatcher:
     """构造显式绑定协议命令端口的 TUI 命令分派器。"""
+    if len(args) > 1 and isinstance(args[1], SimpleNamespace):
+        args[1].context = PromptContext(model="")
     kwargs["protocol_client"] = Mock(spec=LocalSessionsPort)
     return _TuiCommandDispatcher(*args, **kwargs)
 
@@ -127,6 +130,7 @@ def test_root_command_completion_order_is_stable() -> None:
         "/archive",
         "/delete",
         "/fork",
+        "/env",
         "/permissions",
         "/model",
         "/provider",
@@ -504,6 +508,7 @@ def test_command_matching_distinguishes_empty_and_argument_states() -> None:
 @pytest.mark.parametrize(
     "value",
     [
+        "/env",
         "/permissions",
         "/provider",
         "/effort",
@@ -566,6 +571,7 @@ def test_command_catalog_preserves_dispatch_and_input_policies() -> None:
         ("/archive", "reject"),
         ("/delete", "reject"),
         ("/fork", "reject"),
+        ("/env", "reject"),
         ("/compact", "reject"),
         ("/review", "reject"),
         ("/review focus on auth", "reject"),

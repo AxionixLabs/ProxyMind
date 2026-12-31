@@ -12,6 +12,7 @@ from dataclasses import (
 from pathlib import Path
 
 from agent.ports.conversation import LocalSessionsPort
+from agent.ports.environment import EnvironmentSwitchError
 from agent.ports.session_deletion import SessionDeletionResult
 from agent.ports.presentation import (
     ApplicationView,
@@ -35,7 +36,10 @@ from protocol.schema.identifiers import (
     normalize_request_id,
 )
 from .barriers import TuiForegroundTasks
-from .state import TuiSessionState
+from .state import (
+    TuiSessionState,
+    preload_tui_prompt_context,
+)
 from frontends.tui.features.resume import resume_history_session
 from ..core.interrupt import InterruptDisposition
 from ..core.models import FragmentBlock
@@ -68,6 +72,7 @@ from ..features.conversation import (
     render_fork_result
 )
 from ..features.diff import show_workspace_diff
+from ..features.environment import choose_environment
 from ..features.tool_service import (
     choose_tool_service_profile,
     confirm_runtime_download,
@@ -528,6 +533,47 @@ class TuiCommandDispatcher(object):
         self.state.clear_pending_prompt_extras()
         self.host.attach.clear_pending_attachments()
 
+    async def _switch_environment(self) -> None:
+        """仅在切换成功后清理旧环境的会话输入，单纯重连保留当前对话。"""
+        submissions = self.runtime.submissions
+        if (
+            self.runtime.execution_active or submissions.queued_messages.active
+            or submissions.pending_steers.active or submissions.rejected_steers.active
+            or not submissions.message_queue.empty()
+        ):
+            self._present(failure_text_block("Finish the active task and queued messages before switching."))
+            return
+        environment = self.host.environment
+        previous = environment.remote, environment.server_url
+        try:
+            if not await choose_environment(self.runtime, environment):
+                return
+        except EnvironmentSwitchError as error:
+            self._present(failure_text_block(sanitize_terminal_line(str(error))))
+            return
+
+        if previous[0] != environment.remote or (environment.remote and previous[1] != environment.server_url):
+            self._clear_prompt_draft()
+            self.runtime.input_model.reset_for_environment()
+            self.runtime.screen.input.buffer.reset()
+            self.runtime.replace_transcript(())
+            self.state.remote = environment.remote
+            self.state.pref_config = {}
+            self.state.recovery_retryable = True
+            self.state.reasoning_effort_override = None
+            self.state.invalidate_workspace()
+        await preload_tui_prompt_context(self.host)
+        await self.state.refresh_preferences(self.host, ttl_sec=0.0)
+        self.state.permissions = self.host.settings.permissions
+        self.state.workspace_label = self.runtime.context.workspace_label
+        self.state.apply_prompt_context(self.runtime)
+        self._present(fragment_block(
+            TextSpan("• ", BODY_STYLE),
+            TextSpan("Cloud" if environment.remote else "Local", BRIGHT_STYLE),
+            TextSpan(f" · {environment.server_url}" if environment.remote else "", BODY_STYLE),
+        ))
+        self._present()
+
     def _start_local_action(
         self,
         action: StreamLocalAction,
@@ -573,6 +619,8 @@ class TuiCommandDispatcher(object):
         direction: ReasoningEffortDirection,
     ) -> None:
         """应用一次不持久化的推理强度快捷调整。"""
+        if self.runtime.context.remote:
+            return
         primary = self.state.pref_config.get("primary")
         current = primary if isinstance(primary, dict) else {}
         current_effort = str(current.get("reasoning_effort") or "")
@@ -686,6 +734,9 @@ class TuiCommandDispatcher(object):
 
         if policy in {None, "reject"} or command is None:
             return False
+        if command.local_only and self.runtime.context.remote:
+            self._present(failure_text_block(f"{command.command} is available only in Local."))
+            return True
 
         if policy == "interrupt":
             return self.foreground_tasks.handle_stream_command(
@@ -957,7 +1008,7 @@ class TuiCommandDispatcher(object):
         selected = await choose_history_session(
             self.runtime,
             records,
-            filter_workspace=self.host.history_workspace,
+            filter_workspace=None if self.runtime.context.remote else self.host.history_workspace,
             preview_loader=HistoryResumePreviewLoader(
                 self.host,
                 terminal_capabilities=self.runtime.terminal_capabilities,
@@ -1172,6 +1223,12 @@ class TuiCommandDispatcher(object):
             return DispatchAction.EXIT
 
         resolved = resolve_tui_command(command)
+        if resolved is not None and resolved.local_only and self.runtime.context.remote:
+            self._present(failure_text_block(f"{resolved.command} is available only in Local."))
+            return DispatchAction.HANDLED
+        if matches_command(command, "env"):
+            await self._switch_environment()
+            return DispatchAction.HANDLED
         if resolved is not None and resolved.key == "delete":
             argument = self._command_argument(prompt_text)
             if not argument:

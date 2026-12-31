@@ -7,6 +7,7 @@ import typing
 
 from agent.ports.frontend import ActivityStatusKind
 from agent.application.views.contracts import PresentationView
+from frontends.interaction import PromptContext
 from frontends.terminal.capabilities import TerminalCapabilities
 from frontends.tui.contracts.menu import MenuRequest
 from frontends.tui.contracts.pager import StaticPagerRequest
@@ -327,6 +328,8 @@ class ForegroundRuntimePort(typing.Protocol):
 
 class ProcessRuntimePort(typing.Protocol):
     """描述进程 feature 在一个 TUI 会话内可使用的最小运行时能力。"""
+
+    context: PromptContext
 
     @property
     def execution_active(self) -> bool:

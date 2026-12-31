@@ -11,6 +11,7 @@ import tomllib
 import typing
 from dataclasses import (
     dataclass,
+    field,
     replace,
 )
 from pathlib import Path
@@ -69,6 +70,42 @@ class NativeRuntime:
     service_settings: typing.Callable[[], ThawedJsonValue] | None = None
 
     server_url: str | None = None
+    token_provider: typing.Callable[[str | None], typing.Awaitable[str]] | None = field(default=None, repr=False)
+
+    @property
+    def cloud_host(self) -> str:
+        """审批使用已选服务的地址，不以远端消息中的声明判断执行环境。"""
+        return urlsplit(self.server_url).netloc if self.server_url and self.token_provider is not None else ""
+
+    def thread_scope(self, cwd: str) -> str:
+        """云端由服务端绑定工作区，更换本机启动目录时仍须定位原线程。"""
+        return self.cloud_host or cwd
+
+    def cloud(self, origin: str, token: typing.Callable[[str | None], typing.Awaitable[str]]) -> NativeRuntime:
+        """仅继承本机存储根，在独立目录记录远端线程与回执。"""
+        address = urlsplit(origin)
+        if not address.hostname or address.username is not None or origin != f"https://{address.netloc}":
+            raise ValueError("Cloud requires an HTTPS origin.")
+        return NativeRuntime(
+            None, self.home / "connections" / hashlib.sha256(origin.encode()).hexdigest(),
+            server_url=f"wss://{address.netloc}/v1/eidos/ws", token_provider=token,
+        )
+
+    async def probe(self) -> None:
+        """切换前完成远端握手与协议协商，不创建线程或执行模型请求。"""
+        from protocol.eidos.client import (
+            EidosClient,
+            EidosError,
+        )
+
+        if self.token_provider is None or not self.server_url:
+            raise RuntimeError("Cloud is not configured.")
+        config = await self.configure("", {}, None, operation="management")
+        try:
+            async with EidosClient(config) as client:
+                await client.initialize()
+        except (EidosError, OSError, ValueError) as error:
+            raise RuntimeError("Cloud connection failed. Check the server and sign in again.") from error
 
     def skill_roots(self) -> tuple[Path, ...]:
         """按当前工作区的能力选择随附技能目录，技能发现和正文加载交给内核。"""
@@ -138,12 +175,9 @@ class NativeRuntime:
             raise ValueError("EIDOS_SERVER_BIN 必须是绝对路径")
         binary = Path(configured) if configured else None
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
-        url = os.environ.get("EIDOS_SERVER_URL")
-        if url:
-            home = home / "connections" / hashlib.sha256(url.encode()).hexdigest()
         return cls(
             binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
-            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available, sky_server, service_settings, url,
+            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available, sky_server, service_settings,
         )
 
     def service_config(self, config: EidosConfig) -> dict[str, ThawedJsonValue]:
@@ -219,7 +253,7 @@ class NativeRuntime:
 
     async def list_skills(self, cwd: str) -> tuple[SkillSpec, ...]:
         """为选择界面读取内核技能，无需发起模型请求或携带供应商凭据。"""
-        if not self.server_url and not self.resolver and (not self.binary or not self.binary.is_file()):
+        if self.server_url or (not self.resolver and (not self.binary or not self.binary.is_file())):
             return ()
         from protocol.eidos.client import (
             EidosError,
@@ -239,6 +273,8 @@ class NativeRuntime:
 
     async def skill_catalog(self, client: EidosClient, cwd: str) -> tuple[SkillSpec, ...]:
         """统一首次加载和目录变化时的工作区优先级与同名去重规则。"""
+        if self.server_url:
+            return ()
         catalog = await self._catalog(client, cwd)
         priority = {"project": 0, "user": 1, "bundled": 2}
         unique: dict[str, SkillSpec] = {}
@@ -253,6 +289,8 @@ class NativeRuntime:
 
     async def current_skill_rules(self, client: EidosClient, cwd: str) -> dict[str, ThawedJsonValue]:
         """提交前核对内核发现的新路径，避免复用连接时新增技能越过名称筛选。"""
+        if self.server_url:
+            return {}
         selection = SkillSelection.parse(self.skill_settings() if self.skill_settings else None)
         if not selection.enabled and not selection.disabled:
             return {}
@@ -305,16 +343,18 @@ class NativeRuntime:
 
         is_turn = operation in {"turn", "shell"}
         can_ask = is_turn and user_input
-        required = ("approvals", "dynamicTools", "thread/tools/replace") if is_turn else ()
+        required = ("approvals",) if is_turn else ()
+        if is_turn and self.token_provider is None:
+            required += ("dynamicTools", "thread/tools/replace")
         if can_ask:
             required += ("userInput",)
         config = EidosConfig(
             required_capabilities=required,
-            tool_capabilities={"dynamicTools": True, "userInput": can_ask, "approvals": True} if is_turn else None,
+            tool_capabilities={"dynamicTools": self.token_provider is None, "userInput": can_ask, "approvals": True} if is_turn else None,
             callback_timeout=HOST_CALLBACK_TIMEOUT_SEC + _CALLBACK_CLEANUP_SEC, receipts=receipts,
         )
         if self.server_url:
-            return replace(config, server_url=self.server_url, server_token=os.environ.get("EIDOS_SERVER_TOKEN"))
+            return replace(config, server_url=self.server_url, token_provider=self.token_provider)
         env = {
             key: value for key, value in os.environ.items()
             if key.upper() in {
