@@ -20,6 +20,18 @@ from tests.pty import spawn_terminal
 pytestmark = pytest.mark.pty_acceptance
 
 
+def test_alternate_buffer_restores_selection_without_repainting():
+    screen = TerminalScreen(TerminalSize(rows=7, columns=20))
+    screen.feed(b"selected\x1b[?104")
+    screen.feed(b"9hdetails")
+    assert "selected" not in screen.snapshot().visible_text
+    assert "details" in screen.snapshot().visible_text
+    screen.resize(TerminalSize(rows=8, columns=22))
+    screen.feed(b"\x1b[?1049l!")
+    assert "selected!" in screen.snapshot().visible_text
+    assert "details" not in screen.snapshot().visible_text
+
+
 def test_screen_waits_for_split_synchronized_redraw():
     screen = TerminalScreen(TerminalSize(rows=4, columns=40))
     screen.feed(b"old\r\x1b[?2026h\x1b[K")

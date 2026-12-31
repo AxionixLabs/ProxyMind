@@ -28,11 +28,12 @@ from frontends.output.jsonl import (
     JsonContentSink,
     JsonOutputState,
 )
+from protocol.eidos import client as native_api
+from protocol.schema import eidos as api
 
 
 @pytest.mark.anyio
 async def test_kernel_retries_interrupted_model_stream_and_replaces_only_partial_text(tmp_path, repository_root):
-    sdk = pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -72,7 +73,7 @@ async def test_kernel_retries_interrupted_model_stream_and_replaces_only_partial
         ResponseIdentity(scope.turn_id, 1, 1, 1), {}, {}, TurnActivityProjector(scope, activity), set(),
     )
     await sink.finish_item("earlier", "settled")
-    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model, sdk.ReceiptStore() as store:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model, native_api.ReceiptStore() as store:
         worker = threading.Thread(target=model.serve_forever, daemon=True)
         worker.start()
         try:
@@ -80,11 +81,11 @@ async def test_kernel_retries_interrupted_model_stream_and_replaces_only_partial
                 "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
                 "model": "test", "route": "responses",
             }}, store)
-            async with asyncio.timeout(30), sdk.AsyncAgentRuntimeClient(config, approval_handler=AsyncMock()) as client:
+            async with asyncio.timeout(30), native_api.EidosClient(config, handler=AsyncMock()) as client:
                 await client.initialize()
                 thread = await client.thread_start({"cwd": str(tmp_path), "sandbox": "read-only"})
                 sink.source_thread = (thread.thread.id, client)
-                turn = await client.turn_start(thread.thread.id, "test")
+                turn = await client.turn_start(thread.thread.id, [{"type": "text", "text": "test"}])
                 result = await sink.stream(client, turn.turn.id)
         finally:
             model.shutdown()
@@ -104,7 +105,6 @@ async def test_kernel_retries_interrupted_model_stream_and_replaces_only_partial
 
 @pytest.mark.anyio
 async def test_only_retryable_errors_from_current_thread_and_turn_change_presentation():
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     identity = ResponseIdentity("turn", 1, 1, 1)
     activity = AsyncMock()
     sink = NativeOutput(AsyncMock(), Mock(), identity, {}, {}, activity, set(), source_thread=("thread", Mock()))

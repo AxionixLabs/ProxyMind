@@ -34,7 +34,7 @@ from agent.ports.conversation import (
 from protocol.schema.stream_events import MarkerEvent
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import AsyncAgentRuntimeClient
+    from protocol.eidos.client import EidosClient
     from agent.adapters.protocol.native import NativeOutput
 
 
@@ -67,11 +67,11 @@ class NativeTasks:
     sessions: NativeSessions
 
     @contextlib.asynccontextmanager
-    async def _thread(self, cid: str, sid: str) -> typing.AsyncIterator[tuple[AsyncAgentRuntimeClient, str]]:
+    async def _thread(self, cid: str, sid: str) -> typing.AsyncIterator[tuple[EidosClient, str]]:
         """按当前工作区和持久会话坐标定位线程，禁止把操作发给相邻会话。"""
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
+        from protocol.eidos.client import (
+            EidosError,
+            EidosClient,
         )
 
         runtime = self.sessions.runtime
@@ -88,17 +88,17 @@ class NativeTasks:
                     yield connection.client, tid
             else:
                 config = await runtime.configure(cwd, {}, None, operation="management")
-                async with asyncio.timeout(8), AsyncAgentRuntimeClient(config) as client:
+                async with asyncio.timeout(8), EidosClient(config) as client:
                     await client.initialize()
                     yield client, tid
-        except (AgentRuntimeError, OSError, ValueError) as error:
+        except (EidosError, OSError, ValueError) as error:
             raise RuntimeError("内核未确认任务操作，请查询当前状态") from error
 
     async def goal(
         self, cid: str, sid: str, action: typing.Literal["get", "pause", "clear"],
     ) -> GoalSnapshot | None:
         """目标的启动必须经过根轮次和审批回调，菜单只能读、暂停和清除。"""
-        from agent_runtime.generated.v2_all import (
+        from protocol.schema.eidos import (
             ThreadGoalClearResponse,
             ThreadGoalSetResponse,
         )
@@ -123,7 +123,7 @@ class NativeTasks:
 
     async def queued(self, cid: str, sid: str) -> tuple[str, ...]:
         """分页读取内核队列，只返回文本摘要，不消费或重发已排队输入。"""
-        from agent_runtime.generated.v2_all import (
+        from protocol.schema.eidos import (
             QueuedSubmission,
             TextUserInput,
         )
@@ -172,11 +172,11 @@ def _goal_result(result: RunResult, state: str) -> RunResult:
 
 
 async def run_user_shell(
-    client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution, sink: NativeOutput,
+    client: EidosClient, tid: str, execution: TurnExecution, sink: NativeOutput,
 ) -> RunResult:
     """只提交用户在交互终端显式输入的命令，沿用内核事件与去重回执。"""
-    from agent_runtime import AgentRuntimeError
-    from agent_runtime.generated.v2_all import (
+    from protocol.eidos.client import EidosError
+    from protocol.schema.eidos import (
         ThreadShellCommandResponse,
         TurnStartedNotification,
     )
@@ -187,7 +187,7 @@ async def run_user_shell(
         raise ValueError("仅交互终端允许显式运行用户命令")
     token = ("turn", tid, ctx.turn_id)
     params = {"threadId": tid, "command": command}
-    # 此 RPC 只确认接收，不返回轮次 ID。先订阅 SDK 的线程事件队列，避免快速命令先于回执完成。
+    # 此 RPC 只确认接收，不返回轮次 ID。先订阅协议客户端的线程事件队列，避免快速命令先于回执完成。
     route = client.register_goal_operation(tid)
     current = ""
     try:
@@ -209,25 +209,23 @@ async def run_user_shell(
                 client.receipts.record(token, "complete", current, {"turnId": current})
                 return result
     except asyncio.CancelledError:
-        active = current or route.current_turn()
+        active = current or route.active
         if active:
-            with contextlib.suppress(AgentRuntimeError, OSError, ValueError):
+            with contextlib.suppress(EidosError, OSError, ValueError):
                 async with asyncio.timeout(3):
                     await client.turn_interrupt(tid, active)
         raise
     finally:
         client.unregister_goal_operation(route)
-        route.finish()
-        route.wake_notification_reader()
 
 
 async def run_goal(
-    client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution,
+    client: EidosClient, tid: str, execution: TurnExecution,
     sink: NativeOutput, sessions: NativeSessions | None,
 ) -> RunResult:
     """以一次提交驱动多轮目标，逐轮记录进度，最后核对目标与轮次的共同终态。"""
-    from agent_runtime import AgentRuntimeError
-    from agent_runtime.generated.v2_all import (
+    from protocol.eidos.client import EidosError
+    from protocol.schema.eidos import (
         ThreadGoalClearedNotification,
         ThreadGoalSetResponse,
         ThreadGoalUpdatedNotification,
@@ -239,7 +237,7 @@ async def run_goal(
         raise ValueError("缺少目标")
     ctx = execution.context
     token = ("turn", tid, ctx.turn_id)
-    # SDK 的 start_goal_operation 会先清除旧目标，且不能传入用户授权来源和令牌预算。
+    # 显式传入授权来源和预算，禁止覆盖现有目标。
     params = {
         "threadId": tid, "origin": "user", "objective": goal.objective,
         "tokenBudget": goal.budget, "status": "active",
@@ -266,7 +264,7 @@ async def run_goal(
             sessions.active_threads[ctx.sid] = active
         if sink.input_event:
             sink.input_event(MarkerEvent(type="turn.started", cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id))
-        # SDK 可能已预读后续轮次，按事件队列的顺序绑定审批和回执。
+        # 协议客户端可能已预读后续轮次，按事件队列的顺序绑定审批和回执。
         while True:
             async with asyncio.timeout(None if current else 30):
                 event = (await client.next_goal_notification(route)).payload
@@ -304,11 +302,11 @@ async def run_goal(
             del sessions.active_threads[ctx.sid]
         try:
             if pending:
-                with contextlib.suppress(AgentRuntimeError, OSError, ValueError):
+                with contextlib.suppress(EidosError, OSError, ValueError):
                     async with asyncio.timeout(3):
                         await client.cancel_goal_operation(route)
                         # 取消请求只代表意图。等到内核同时确认目标和最后的物理轮次再解除门禁。
-                        while route.turn_for_interrupt() and not route.is_finished():
+                        while route.active and not route.is_finished():
                             await asyncio.sleep(0.05)
                         last = route.completed_turn
                         state = route.status.value if route.status is not None else "active"
@@ -319,8 +317,6 @@ async def run_goal(
                             sink.submission_result = _goal_result(await sink.finish(last), state)
         finally:
             client.unregister_goal_operation(route)
-            route.finish()
-            route.wake_notification_reader()
 
 
 if __name__ == '__main__':

@@ -8,7 +8,6 @@ from agent.adapters.protocol.native_terminals import NativeTerminals
 
 @pytest.fixture
 def terminals():
-    pytest.importorskip("agent_runtime")
     client = SimpleNamespace(request=AsyncMock())
     connection = SimpleNamespace(tid="thread", client=client)
     sessions = SimpleNamespace(connections={("c", "s"): connection})

@@ -20,17 +20,17 @@ from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.application.agents.views import AgentSnapshot
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import AsyncAgentRuntimeClient
-    from agent_runtime.generated.v2_all import Turn
+    from protocol.eidos.client import EidosClient
+    from protocol.schema.eidos import Turn
 
 
 async def verified_child_reply(
-    source_thread: tuple[str, AsyncAgentRuntimeClient] | None,
+    source_thread: tuple[str, EidosClient] | None,
     target: str,
     agent_turn_id: str | None,
 ) -> str:
     """核对直属子线程与完成事件指定的子轮次，只读取该轮次的回复。"""
-    from agent_runtime import AgentRuntimeError
+    from protocol.eidos.client import EidosError
 
     if source_thread is None or not agent_turn_id:
         return ""
@@ -52,7 +52,7 @@ async def verified_child_reply(
                     return reply[1] if reply else ""
         except ValueError:
             return ""
-        except (AgentRuntimeError, OSError, TimeoutError):
+        except (EidosError, OSError, TimeoutError):
             if attempt:
                 return ""
         if not attempt:
@@ -120,7 +120,7 @@ class NativeAgents:
 
     async def _read(self, sid: str, target: str, *, detail: bool = False) -> tuple[Turn, ...]:
         """向内核核对线程及直接父级，拒绝跨会话控制。"""
-        from agent_runtime import AgentRuntimeError
+        from protocol.eidos.client import EidosError
 
         active = self.sessions.active_threads.get(sid)
         if active is None:
@@ -138,7 +138,7 @@ class NativeAgents:
                 if len(recent) >= (2 if detail else 1):
                     break
             return tuple(reversed(recent))
-        except (AgentRuntimeError, OSError, TimeoutError) as error:
+        except (EidosError, OSError, TimeoutError) as error:
             raise RuntimeError("无法读取子线程状态") from error
 
     async def get(self, root_session_id: str, target: str) -> AgentSnapshot:
@@ -149,7 +149,7 @@ class NativeAgents:
             raise ValueError("未找到该子线程")
         if root_session_id not in self.sessions.active_threads or snapshot.parent_agent_id:
             return snapshot
-        from agent_runtime.generated.v2_all import (
+        from protocol.schema.eidos import (
             AgentMessageThreadItem,
             CommandExecutionThreadItem,
         )
@@ -166,7 +166,7 @@ class NativeAgents:
 
     async def interrupt(self, root_session_id: str, target: str) -> None:
         """只中断当前连接核实过的活动子轮次，终态以随后的内核事件为准。"""
-        from agent_runtime import AgentRuntimeError
+        from protocol.eidos.client import EidosError
 
         active = self.sessions.active_threads.get(root_session_id)
         if active is None:
@@ -178,7 +178,7 @@ class NativeAgents:
             raise ValueError("当前轮次已切换")
         try:
             await active[1].turn_interrupt(target, turns[-1].id)
-        except (AgentRuntimeError, OSError, TimeoutError) as error:
+        except (EidosError, OSError, TimeoutError) as error:
             raise RuntimeError("内核未确认中断请求") from error
 
 

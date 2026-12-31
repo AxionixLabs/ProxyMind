@@ -50,7 +50,7 @@ def test_production_needs_public_base(base):
 
 @pytest.mark.parametrize(("ops", "machine"), [("win32", "AMD64"), ("darwin", "arm64")])
 def test_default_build_produces_complete_manual_release(tmp_path, ops, machine):
-    kernel = build.KernelSource(tmp_path / "kernel", Mock())
+    kernel = build.KernelSource(tmp_path / "kernel", Mock(version=const.KERNEL_VERSION))
     installer = tmp_path / "zyra"
     runtime = release.Runtime(installer, ())
     with (
@@ -147,7 +147,7 @@ def test_real_workspace_pack_uses_verified_binaries(tmp_path, repository_root, o
     host = tmp_path / "Eidos"
     dist = host / "dist"
     files = {}
-    for name in [*build.kernel_assets(ops), "sdk/agent_runtime_sdk-1.0.0-py3-none-any.whl"]:
+    for name in build.kernel_assets(ops):
         path = dist / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(name.encode())
@@ -197,25 +197,23 @@ def test_real_workspace_pack_uses_verified_binaries(tmp_path, repository_root, o
 
 
 @pytest.mark.parametrize("ops", ["darwin", "win32"])
-def test_source_build_uses_platform_sdk_and_verified_manifest(tmp_path, ops):
+def test_source_build_uses_native_group_and_verified_manifest(tmp_path, ops):
     source = tmp_path / "source"
     stage = tmp_path / "stage"
     (source / "tools").mkdir(parents=True)
-    (source / "tools/host_bundle.py").touch()
+    (source / "tools/build-runtime.mjs").touch()
     for name in ("NOTICE", "LICENSE"):
         (source / name).write_bytes(b"license")
 
     def execute(cwd, *args, **kwargs):
         if args[0] == "git":
             return "a" * 40
-        if args[1] == "tools/host_bundle.py":
-            for path in build.kernel_assets(ops):
-                if "/" in path:
-                    (stage / path).parent.mkdir(parents=True, exist_ok=True)
-                    (stage / path).write_bytes(b"executable")
-        if "wheel" in args:
-            (stage / "sdk").mkdir()
-            (stage / "sdk/agent_runtime_sdk-1.2.3-py3-none-any.whl").write_bytes(b"sdk")
+        if args[1] == "tools/build-runtime.mjs":
+            kernel = source / "dist" / "kernel"
+            kernel.mkdir(parents=True)
+            for name in build.kernel_programs(ops):
+                (kernel / name).write_bytes(b"executable")
+        assert "pip" not in args
         if "--version" in args:
             return "eidos-server 1.2.3"
         return ""
@@ -225,16 +223,16 @@ def test_source_build_uses_platform_sdk_and_verified_manifest(tmp_path, ops):
     assert bundle.version == "1.2.3"
     assert ("node", "tools/build-runtime.mjs", "kernel", "--release") in [call.args[1:] for call in run.call_args_list]
     assert build.parse_kernel_manifest((stage / "manifest.json").read_bytes()) == bundle
-    assert set(bundle.files) == {*build.kernel_assets(ops), "sdk/" + bundle.wheel}
+    assert set(bundle.files) == set(build.kernel_assets(ops))
 
 
 @pytest.mark.parametrize("ops", ["win32", "darwin"])
-def test_kernel_archive_must_match_group_from_sdk_batch(tmp_path, ops):
+def test_kernel_archive_must_match_group_from_release(tmp_path, ops):
     stage = tmp_path / "kernel"
     stage.mkdir()
     files = {
         path: {"bytes": 2, "sha256": "a" * 64}
-        for path in [*build.kernel_assets(ops), "sdk/agent_runtime_sdk-1.2.3-py3-none-any.whl"]
+        for path in build.kernel_assets(ops)
     }
     raw = json.dumps({"protocolVersion": 1, "revision": "c" * 40, "files": files, "version": "1.2.3"}).encode()
     (stage / "manifest.json").write_bytes(raw)

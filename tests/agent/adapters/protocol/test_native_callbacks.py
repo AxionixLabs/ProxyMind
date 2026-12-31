@@ -18,6 +18,8 @@ from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.stores.approvals.facts import InMemoryApprovalFactStore
 from agent.stores.approvals.grants import InMemorySessionGrantStore
 from tests.agent.application.approvals.test_elicitation_queue import InputInteraction
+from protocol.eidos import client as native_api
+from protocol.schema import eidos as api
 
 
 @pytest.fixture
@@ -291,14 +293,13 @@ async def test_kernel_mcp_form_discards_late_response(kernel_form):
 
 @pytest.mark.anyio
 async def test_file_approval_joins_only_the_matching_live_change():
-    sdk = pytest.importorskip("agent_runtime.generated.v2_all")
     coordinator = AsyncMock()
     coordinator.request_outcome.return_value = SimpleNamespace(decision="accept")
     host = HostCallbacks(SimpleNamespace(
         approval_coordinator=coordinator, permissions=SimpleNamespace(approval_policy="on-request"),
         sid="session", turn_id="key", cwd="/work",
     ), {}, {}, None)
-    item = sdk.FileChangeThreadItem.model_validate({
+    item = api.FileChangeThreadItem.model_validate({
         "type": "fileChange", "id": "op", "status": "inProgress", "changes": [
             {"path": "new.txt", "kind": {"type": "add"}, "diff": "new text\n"},
             {"path": "old.txt", "kind": {"type": "delete"}, "diff": "old text\n"},
@@ -343,13 +344,12 @@ def kernel_approval():
 
 @pytest.mark.anyio
 async def test_native_child_approval_checks_parent_and_live_turn(kernel_approval):
-    sdk = pytest.importorskip("agent_runtime")
     from agent.adapters.protocol.native_sessions import NativeConnection
 
     host, prompt, params = kernel_approval
     host.active_turn = ("parent", "parent-turn")
     params["availableDecisions"] = ["accept", "decline"]
-    connection = NativeConnection(sdk.AgentRuntimeConfig(), {}, host=host)
+    connection = NativeConnection(native_api.EidosConfig(), {}, host=host)
     connection.client = AsyncMock()
     child = SimpleNamespace(id="thread", parent_thread_id="other", agent_nickname="Test", agent_role=None)
     connection.client.thread_read.return_value = SimpleNamespace(thread=child)

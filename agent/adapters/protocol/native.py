@@ -102,9 +102,9 @@ from agent.protocol.json_value import ThawedJsonValue
 from protocol.schema.stream_events import ContextCompactionEvent
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import AsyncAgentRuntimeClient
-    from agent_runtime.models import NotificationPayload
-    from agent_runtime.generated.v2_all import (
+    from protocol.eidos.client import EidosClient
+    from protocol.schema.eidos import Record
+    from protocol.schema.eidos import (
         HookRunSummary,
         ThreadItem,
         Turn,
@@ -140,7 +140,7 @@ class NativeOutput:
     review_summary: tuple[str, str] | None = None
     connection: NativeConnection | None = None
     reviews: dict[str, bool] = field(default_factory=dict)
-    source_thread: tuple[str, AsyncAgentRuntimeClient] | None = None
+    source_thread: tuple[str, EidosClient] | None = None
     hook_runs: dict[str, bool] = field(default_factory=dict)
     phases: dict[str, AssistantTextPhase] = field(default_factory=dict)
     progress: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict)
@@ -259,7 +259,7 @@ class NativeOutput:
 
     async def project_item(self, event: ThreadItem, *, completed: bool) -> None:
         """按内核条目标识向前端和转录投影压缩进度及工具结果。"""
-        from agent_runtime.generated.v2_all import (
+        from protocol.schema.eidos import (
             ContextCompactionThreadItem,
             ExitedReviewModeThreadItem,
             PlanThreadItem,
@@ -317,15 +317,15 @@ class NativeOutput:
 
     async def finish(self, turn: Turn | None) -> RunResult:
         """只采纳已确认的终态，未知结果留待对账。"""
-        from agent_runtime.generated.v2_all import (
+        from protocol.schema.eidos import (
             AgentMessageThreadItem,
             CollabAgentToolCallThreadItem,
             CommandExecutionThreadItem,
             DynamicToolCallThreadItem,
             ExitedReviewModeThreadItem,
             FileChangeThreadItem,
-            FileIdThreadItem,
-            ResultThreadItem,
+            ImageGenerationThreadItemFileIdThreadItem,
+            ImageGenerationThreadItemResultThreadItem,
             ImageViewThreadItem,
             McpToolCallThreadItem,
             PlanThreadItem,
@@ -347,7 +347,7 @@ class NativeOutput:
                 await self.finish_item(item.root.id, item.root.text)
             elif isinstance(item.root, (
                 PlanThreadItem, SubAgentActivityThreadItem, ExitedReviewModeThreadItem,
-                WebSearchThreadItem, ImageViewThreadItem, FileIdThreadItem, ResultThreadItem,
+                WebSearchThreadItem, ImageViewThreadItem, ImageGenerationThreadItemFileIdThreadItem, ImageGenerationThreadItemResultThreadItem,
             )):
                 await self.project_item(item, completed=True)
             elif isinstance(item.root, (
@@ -382,7 +382,7 @@ class NativeOutput:
             ))
             self.buffered.discard(item_id)
 
-    async def stream(self, client: AsyncAgentRuntimeClient, turn_id: str) -> RunResult:
+    async def stream(self, client: EidosClient, turn_id: str) -> RunResult:
         """订阅当前轮次的增量和完成事件。"""
         while True:
             event = (await client.next_turn_notification(turn_id)).payload
@@ -390,9 +390,9 @@ class NativeOutput:
             if result is not None:
                 return result
 
-    async def consume(self, event: NotificationPayload, turn_id: str) -> RunResult | None:
+    async def consume(self, event: Record, turn_id: str) -> RunResult | None:
         """统一投影普通轮次和目标内各轮的事件，只有轮次完成才产生结果。"""
-        from agent_runtime.generated.v2_all import (
+        from protocol.schema.eidos import (
             AgentMessageDeltaNotification,
             AgentMessageThreadItem,
             CommandExecutionOutputDeltaNotification,
@@ -608,8 +608,6 @@ class NativeKernel:
                         activity=activity, effect_journal=self.effect_journal(cid=ctx.cid, sid=ctx.sid),
                     )
                 result = await self._execute(execution, callbacks, sink)
-            except ImportError as exc:
-                result = RunResult(status="failed", error=f"请安装内核交付包中的本地执行 SDK (agent-runtime-sdk) · {exc}")
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result = RunResult(status="failed", error=str(exc))
             finally:
@@ -654,7 +652,7 @@ class NativeKernel:
         self, execution: TurnExecution, host: HostCallbacks, sink: NativeOutput,
     ) -> RunResult:
         """仅在执行边界一致时复用连接，提交开始后禁止自动重试。"""
-        from agent_runtime import AgentRuntimeError
+        from protocol.eidos.client import EidosError
 
         ctx = execution.context
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -696,15 +694,15 @@ class NativeKernel:
                 if connection.reusable and "mcp_servers" in extensions:
                     connection.refresh_servers(self.runtime, tid)
                 return result
-        except (AgentRuntimeError, OSError, TimeoutError) as exc:
+        except (EidosError, OSError, TimeoutError) as exc:
             return RunResult(status="failed", error=str(exc))
 
     async def _submit(
-        self, client: AsyncAgentRuntimeClient, tid: str,
+        self, client: EidosClient, tid: str,
         execution: TurnExecution, sink: NativeOutput,
     ) -> RunResult:
         """在发送前原子占用幂等键，重复请求只读历史，不重放副作用。"""
-        from agent_runtime import AgentRuntimeError
+        from protocol.eidos.client import EidosError
 
         key = execution.context.turn_id
         ctx = execution.context
@@ -729,7 +727,7 @@ class NativeKernel:
             else:
                 sink.submission_result = await self._stream_turn(client, tid, submission.turn_id, execution, sink)
             return sink.submission_result
-        except (AgentRuntimeError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+        except (EidosError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             if not client.receipts.turn(tid, key):
                 sink.submission_result = RunResult(status="failed", error=str(exc))
             elif sink.submission_result.status == "reconciliation_required":
@@ -742,12 +740,12 @@ class NativeKernel:
                 state.observe_kernel_turn(ctx.cid, ctx.sid, key, terminal=True)
 
     async def _stream_turn(
-        self, client: AsyncAgentRuntimeClient, tid: str, turn_id: str,
+        self, client: EidosClient, tid: str, turn_id: str,
         execution: TurnExecution, sink: NativeOutput,
     ) -> RunResult:
         """绑定活动轮次控制并在取消时核验内核结果。"""
-        from agent_runtime import AgentRuntimeError
-        from agent_runtime.errors import (
+        from protocol.eidos.client import EidosError
+        from protocol.eidos.errors import (
             InvalidRequestError,
             TransportClosedError,
         )
@@ -782,7 +780,7 @@ class NativeKernel:
         except asyncio.CancelledError:
             if sink.host is not None:
                 sink.host.active_turn = None
-            with contextlib.suppress(AgentRuntimeError, OSError, ValueError):
+            with contextlib.suppress(EidosError, OSError, ValueError):
                 async with asyncio.timeout(3):
                     # Esc 与终态可能交错，内核已无活动轮次时仍核验本次消息的实际归属。
                     with contextlib.suppress(InvalidRequestError):

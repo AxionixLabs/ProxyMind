@@ -15,11 +15,11 @@ from agent.adapters.protocol.native_sessions import NativeConnection
 from composition import ApplicationHost
 from frontends.tui.core.input import TuiInputModel
 from frontends.tui.core.runtime import TuiRuntime
+from protocol.schema import eidos as api
 
 
 @pytest.mark.anyio
 async def test_kernel_delivers_warning_and_live_skill_change(tmp_path: Path, repository_root: Path) -> None:
-    pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if not binary or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -79,7 +79,6 @@ async def test_kernel_delivers_warning_and_live_skill_change(tmp_path: Path, rep
 
 @pytest.mark.anyio
 async def test_warning_is_scoped_redacted_and_not_repeated(tmp_path: Path) -> None:
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     app = Mock()
     host = SimpleNamespace(history_workspace=str(tmp_path), frontend=SimpleNamespace(application=app))
     runtime = NativeRuntime(
@@ -122,7 +121,6 @@ async def test_warning_is_scoped_redacted_and_not_repeated(tmp_path: Path) -> No
 @pytest.mark.anyio
 @pytest.mark.parametrize("retired", ["close", "revision", "thread", "owner", "current"])
 async def test_mcp_inventory_does_not_block_or_publish_on_old_connection(tmp_path: Path, retired: str) -> None:
-    pytest.importorskip("agent_runtime")
     menu = Mock(connection_revision="initial")
     owner = Mock(return_value=menu)
     runtime = NativeRuntime(None, tmp_path, mcp_menu=owner)

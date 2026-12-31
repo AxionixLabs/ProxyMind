@@ -1,16 +1,12 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""按 SDK 版本核验本地程序组，发行客户端委托受信安装器管理内核。"""
+"""按发行清单版本核验本地程序组，发行客户端委托受信安装器管理内核。"""
 
 import asyncio
 import os
 import sys
 from dataclasses import dataclass
-from importlib.metadata import (
-    PackageNotFoundError,
-    version,
-)
 from pathlib import Path
 
 from infrastructure.config.paths import ApplicationLayout
@@ -61,12 +57,12 @@ def _validate_executables(entry: Path, target: str) -> None:
             raise ValueError("Quarantined kernel executable")
 
 
-def _local_entry(directory: Path, sdk_version: str) -> Path:
+def _local_entry(directory: Path, kernel_version: str) -> Path:
     """核验构建时固定的本地程序组，全程不启动安装器。"""
     try:
         bundle = parse_kernel_manifest(read_manifest(directory))
-        if bundle.version != sdk_version:
-            raise ValueError("本地执行内核与 SDK 版本不一致")
+        if bundle.version != kernel_version:
+            raise ValueError("本地执行内核与发行清单版本不一致")
         entry = verify_local_group(directory, sys.platform, bundle)
         _validate_executables(entry, native_target())
         return entry
@@ -79,23 +75,15 @@ class KernelResolver:
     """固定本次进程的内核来源，首次使用时校验本地文件或调用安装器。"""
 
     installer: Path
-    packaged: bool
     local: Path | None = None
 
-    async def __call__(self, sdk_version: str) -> Path:
-        """只交付受当前 SDK 支持的入口，候选更新不改变已启动进程的路径。"""
-        if self.packaged:
-            try:
-                installed = version("agent-runtime-sdk")
-            except PackageNotFoundError as error:
-                raise ValueError("缺少执行内核 SDK 版本信息") from error
-            if installed != sdk_version:
-                raise ValueError("执行内核 SDK 版本不一致")
+    async def __call__(self, kernel_version: str) -> Path:
+        """只交付受当前发行清单支持的入口，候选更新不改变已启动进程的路径。"""
         if self.local is not None:
-            return await asyncio.to_thread(_local_entry, self.local, sdk_version)
+            return await asyncio.to_thread(_local_entry, self.local, kernel_version)
         target = native_target()
         source = RuntimeSource(
-            self.installer, "kernel", target, runtimes_dir() / "kernel" / target, expected_version=sdk_version,
+            self.installer, "kernel", target, runtimes_dir() / "kernel" / target, expected_version=kernel_version,
         )
         try:
             async with asyncio.timeout(60):
@@ -107,7 +95,7 @@ class KernelResolver:
                 receipt = source.parse_receipt(data)
             await asyncio.to_thread(_validate_kernel, receipt)
         except (OSError, ValueError) as error:
-            raise ValueError(f"无法安装或验证本地执行内核 {sdk_version}") from error
+            raise ValueError(f"无法安装或验证本地执行内核 {kernel_version}") from error
         if data is not None:
             source.schedule(receipt, _validate_kernel)
         return Path(receipt.entry)
@@ -118,17 +106,17 @@ def kernel_resolver(layout: ApplicationLayout | None) -> KernelResolver | None:
     compiled = packaged_process()
     if compiled or (layout and layout.packaged):
         installer = installer_path(None) if compiled or layout is None else layout.root / INSTALLER
-        return KernelResolver(installer, True)
+        return KernelResolver(installer)
     if os.environ.get("EIDOS_SERVER_BIN"):
         return None
     root = layout.root if layout else Path(__file__).resolve().parents[2]
     installer = installer_path(root)
     if os.environ.get("ZYRA_BIN") or installer.exists() or installer.is_symlink():
-        return KernelResolver(installer, False)
+        return KernelResolver(installer)
     dist = root.parent / "Eidos" / "dist"
     manifest = dist / "manifest.json"
     local = dist if manifest.exists() or manifest.is_symlink() else local_kernel_cache(root, sys.platform)
-    return KernelResolver(installer, False, local)
+    return KernelResolver(installer, local)
 
 
 if __name__ == '__main__':

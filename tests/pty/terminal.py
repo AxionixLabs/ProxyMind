@@ -356,6 +356,31 @@ class _ReportingScreen(pyte.HistoryScreen):
     def __init__(self, columns: int, lines: int, history: int) -> None:
         self.cursor_reports: list[bytes] = []
         super().__init__(columns, lines, history=history)
+        self.primary: pyte.HistoryScreen | None = None
+
+    def _swap_screen(self, other: pyte.HistoryScreen) -> None:
+        """交换两套画布及各自的滚屏历史，保留同一解析器和终端输入通道。"""
+        self.buffer, other.buffer = other.buffer, self.buffer
+        self.cursor, other.cursor = other.cursor, self.cursor
+        self.history, other.history = other.history, self.history
+        self.margins, other.margins = other.margins, self.margins
+        self.savepoints, other.savepoints = other.savepoints, self.savepoints
+        self.dirty.update(range(self.lines))
+
+    def set_mode(self, *modes: int, private: bool = False) -> None:
+        """补足终端模拟器缺少的 DEC 1049 备用屏幕切换。"""
+        if private and 1049 in modes and self.primary is None:
+            self.primary = pyte.HistoryScreen(self.columns, self.lines)
+            self._swap_screen(self.primary)
+        super().set_mode(*modes, private=private)
+
+    def reset_mode(self, *modes: int, private: bool = False) -> None:
+        """详情页退出后恢复进入前的内容，支持全屏期间改变窗口尺寸。"""
+        super().reset_mode(*modes, private=private)
+        if private and 1049 in modes and self.primary is not None:
+            self.primary.resize(lines=self.lines, columns=self.columns)
+            self._swap_screen(self.primary)
+            self.primary = None
 
     def write_process_input(self, data: str) -> None:
         if data.endswith("R"):

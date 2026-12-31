@@ -69,7 +69,7 @@ class NativeTerminals:
 
     async def _list(self, connection: NativeConnection, tid: str) -> tuple[KernelTerminal, ...]:
         """按线程读取完整清单，拒绝重复进程和循环游标。"""
-        from agent_runtime import AgentRuntimeError
+        from protocol.eidos.client import EidosError
 
         async def fetch(cursor: str | None) -> _Page:
             """请求前后都核对原连接，拒绝中途切换过的会话。"""
@@ -93,7 +93,7 @@ class NativeTerminals:
                             os_pid=row.os_pid, cpu_percent=row.cpu_percent, rss_kb=row.rss_kb,
                         )
                 return tuple(rows.values())
-        except (AgentRuntimeError, OSError, TimeoutError, ValidationError) as error:
+        except (EidosError, OSError, TimeoutError, ValidationError) as error:
             raise RuntimeError("Unable to read kernel background terminals") from error
 
     async def running(self) -> tuple[KernelTerminal, ...]:
@@ -108,7 +108,7 @@ class NativeTerminals:
         connection = self._connection()
         if connection is None or not connection.tid:
             return ()
-        from agent_runtime import AgentRuntimeError
+        from protocol.eidos.client import EidosError
 
         tid = connection.tid
         initial = await self._list(connection, tid)
@@ -133,7 +133,7 @@ class NativeTerminals:
                     )
                 if not result.terminated:
                     failures.append(pid)
-            except (AgentRuntimeError, OSError, TimeoutError, ValidationError):
+            except (EidosError, OSError, TimeoutError, ValidationError):
                 failures.append(pid)
             self._check(connection, tid)
         return tuple(failures)

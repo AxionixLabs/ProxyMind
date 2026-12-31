@@ -31,7 +31,7 @@ from agent.protocol.json_value import (
 )
 
 if typing.TYPE_CHECKING:
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         ItemGuardianApprovalReviewCompletedNotification,
         ItemGuardianApprovalReviewStartedNotification,
         ThreadItem,
@@ -98,7 +98,7 @@ class CommandPreview:
 
 def _web_search(item: WebSearchThreadItem) -> tuple[Payload, str]:
     """仅提取内核公开的搜索动作和目标，结果载荷不进入工具记录。"""
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         FindInPageWebSearchAction,
         OpenPageWebSearchAction,
         SearchWebSearchAction,
@@ -127,7 +127,7 @@ async def project_review(
     sink: NativeOutput, event: ItemGuardianApprovalReviewStartedNotification | ItemGuardianApprovalReviewCompletedNotification,
 ) -> None:
     """依据评审标识合并开始和终态，缺失裁决字段时不推断授权。"""
-    from agent_runtime.generated.v2_all import ItemGuardianApprovalReviewCompletedNotification
+    from protocol.schema.eidos import ItemGuardianApprovalReviewCompletedNotification
     from pydantic.alias_generators import to_snake
 
     rid = event.review_id
@@ -172,8 +172,8 @@ async def project_review(
 
 async def _reconsider(sink: NativeOutput, event: ItemGuardianApprovalReviewCompletedNotification, action: Payload) -> None:
     """仅在用户明确复核后把原始拒绝决定反馈给所属线程，禁止重放操作。"""
-    from agent_runtime import AgentRuntimeError
-    from agent_runtime.generated.v2_all import ThreadApproveGuardianDeniedActionResponse
+    from protocol.eidos.client import EidosError
+    from protocol.schema.eidos import ThreadApproveGuardianDeniedActionResponse
 
     host = sink.host
     active = (event.thread_id, event.turn_id)
@@ -199,14 +199,14 @@ async def _reconsider(sink: NativeOutput, event: ItemGuardianApprovalReviewCompl
     payload = {
         "id": rid, "turn_id": event.turn_id, "target_item_id": event.target_item_id,
         "started_at_ms": event.started_at_ms, "completed_at_ms": event.completed_at_ms,
-        "decision_source": event.decision_source.root, **event.review.model_dump(mode="json"), "action": action,
+        "decision_source": event.decision_source.value, **event.review.model_dump(mode="json"), "action": action,
     }
     try:
         await sink.source_thread[1].request(
             "thread/approveGuardianDeniedAction", {"threadId": event.thread_id, "event": payload},
             response_model=ThreadApproveGuardianDeniedActionResponse,
         )
-    except (AgentRuntimeError, OSError):
+    except (EidosError, OSError):
         await sink.project_progress(rid, "Guardian", "内核未确认人工复核，未重试")
     else:
         await sink.project_progress(rid, "Guardian", "人工复核已写回，未重跑操作")
@@ -214,14 +214,14 @@ async def _reconsider(sink: NativeOutput, event: ItemGuardianApprovalReviewCompl
 
 async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool) -> None:
     """按调用身份配对内核工具条目，实时通知与轮末缺失补写共用同一次提交。"""
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         CollabAgentToolCallThreadItem,
         CommandExecutionSource,
         CommandExecutionThreadItem,
         DynamicToolCallThreadItem,
         FileChangeThreadItem,
-        FileIdThreadItem,
-        ResultThreadItem,
+        ImageGenerationThreadItemFileIdThreadItem,
+        ImageGenerationThreadItemResultThreadItem,
         ImageViewThreadItem,
         InputTextDynamicToolCallOutputContentItem,
         McpToolCallThreadItem,
@@ -254,14 +254,14 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
     elif isinstance(item, WebSearchThreadItem):
         name = "web_search"
         arguments, text = _web_search(item)
-    elif isinstance(item, (FileIdThreadItem, ResultThreadItem)):
+    elif isinstance(item, (ImageGenerationThreadItemFileIdThreadItem, ImageGenerationThreadItemResultThreadItem)):
         name = "image_generation"
         # 只展示内核确认的文件引用，不把图片字节或输入图写进转录。
         if item.saved_path:
             text = item.saved_path.root
             data["path"] = text
             arguments = {"path": text}
-        elif isinstance(item, FileIdThreadItem):
+        elif isinstance(item, ImageGenerationThreadItemFileIdThreadItem):
             text = item.file_id
             arguments = {"file_id": text}
         else:
@@ -352,7 +352,7 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
     sink.tool_results.add(item.id)
     status = (
         "completed" if isinstance(item, (SubAgentActivityThreadItem, WebSearchThreadItem, ImageViewThreadItem))
-        else item.status if isinstance(item, (FileIdThreadItem, ResultThreadItem)) else item.status.value
+        else item.status if isinstance(item, (ImageGenerationThreadItemFileIdThreadItem, ImageGenerationThreadItemResultThreadItem)) else item.status.value
     )
     ok = status == "completed"
     if isinstance(item, DynamicToolCallThreadItem) and item.success is False:

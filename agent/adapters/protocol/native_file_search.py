@@ -11,6 +11,7 @@ import uuid
 from dataclasses import (
     dataclass,
     field,
+    replace,
 )
 from pathlib import Path
 
@@ -25,8 +26,8 @@ from agent.ports.workspace import (
 )
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import AsyncAgentRuntimeClient
-    from agent_runtime.generated.v2_all import FuzzyFileSearchResult
+    from protocol.eidos.client import EidosClient
+    from protocol.schema.eidos import FuzzyFileSearchResult
 
 _SEARCH_PAGE_SIZE = 50
 _SEARCH_TIMEOUT = 5.0
@@ -51,7 +52,7 @@ def _match(root: Path, item: FuzzyFileSearchResult) -> FileSearchMatch | None:
     if any(part.casefold() == ".git" for part in path.parts):
         return None
     relative = path.as_posix()
-    hits = {index.root for index in item.indices or ()}
+    hits = set(item.indices or ())
     indices: list[int] = []
     offset = 0
     for position, cluster in enumerate(iter_graphemes(relative)):
@@ -69,7 +70,7 @@ class _Acknowledgement(BaseModel):
 class _SearchSession:
     """每个菜单只消费一条通知流，索引构建和用户输入可同时推进。"""
 
-    client: AsyncAgentRuntimeClient
+    client: EidosClient
     root: Path
     publish: FileSearchUpdate
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
@@ -128,8 +129,8 @@ class _SearchSession:
 
     async def observe(self) -> None:
         """仅处理同一会话的快照。完成通知不含查询词，不能作为某次查询的结束标记。"""
-        from agent_runtime import AgentRuntimeError
-        from agent_runtime.generated.v2_all import (
+        from protocol.eidos.client import EidosError
+        from protocol.schema.eidos import (
             FuzzyFileSearchSessionCompletedNotification,
             FuzzyFileSearchSessionUpdatedNotification,
         )
@@ -158,7 +159,7 @@ class _SearchSession:
                             not supplement and len(event.files) >= _SEARCH_PAGE_SIZE and len(matches) < len(event.files)
                         )
                         await self._flush()
-        except (AgentRuntimeError, OSError, ValueError):
+        except (EidosError, OSError, ValueError):
             self.failed = True
             self.stop_waiting()
             if self.text:
@@ -174,19 +175,18 @@ class NativeFileSearch:
     @contextlib.asynccontextmanager
     async def open(self, root: Path, publish: FileSearchUpdate) -> typing.AsyncIterator[FileSearchQuery]:
         """每个菜单只创建一个搜索索引，后续按键仅更新查询。"""
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
+        from protocol.eidos.client import (
+            EidosError,
+            EidosClient,
             ReceiptStore,
         )
 
         with ReceiptStore() as receipts:
             async with asyncio.timeout(_SEARCH_TIMEOUT):
                 config = await self.runtime.configure(str(root), {}, receipts, operation="management")
-            config.request_timeout = _SEARCH_TIMEOUT
-            config.experimental_api = True
+            config = replace(config, request_timeout=_SEARCH_TIMEOUT)
             try:
-                async with AsyncAgentRuntimeClient(config) as client:
+                async with EidosClient(config) as client:
                     await client.initialize()
                     session = _SearchSession(client, root, publish)
                     await client.request(
@@ -207,7 +207,7 @@ class NativeFileSearch:
                         finally:
                             with contextlib.suppress(asyncio.CancelledError):
                                 await observer
-            except AgentRuntimeError as error:
+            except EidosError as error:
                 raise RuntimeError("工作区文件搜索失败") from error
 
 

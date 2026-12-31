@@ -58,6 +58,8 @@ from tests.external_mcp.fixtures import (
     read_facts,
     remote_fixture,
 )
+from protocol.eidos import client as native_api
+from protocol.schema import eidos as api
 
 
 @pytest.mark.anyio
@@ -85,7 +87,6 @@ async def test_menu_controls_only_next_turn_and_rejects_stale_workspace(tmp_path
 
 @pytest.mark.anyio
 async def test_mcp_startup_status_is_scoped_and_restart_expires_on_workspace_switch(tmp_path):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     servers = {"docs": {"url": "https://example.test/mcp"}}
     config = SimpleNamespace(workspace=tmp_path, load=lambda: {"mcp_servers": servers})
     menu = McpRuntimeOwner(config)
@@ -118,7 +119,6 @@ async def test_mcp_startup_status_is_scoped_and_restart_expires_on_workspace_swi
 @pytest.mark.anyio
 @pytest.mark.parametrize("change", ["reset", "restart"])
 async def test_pending_mcp_snapshot_cannot_overwrite_newer_connection(tmp_path, change):
-    pytest.importorskip("agent_runtime")
     servers = {"docs": {"command": "runner"}}
     menu = McpRuntimeOwner(SimpleNamespace(workspace=tmp_path, load=lambda: {"mcp_servers": servers}))
     first = menu.snapshot
@@ -138,7 +138,6 @@ async def test_pending_mcp_snapshot_cannot_overwrite_newer_connection(tmp_path, 
 @pytest.mark.anyio
 @pytest.mark.parametrize("last_cursor", [None, "first"])
 async def test_mcp_snapshot_requires_complete_pages_without_cursor_cycles(last_cursor):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     menu = Mock(connection_revision="active")
     service = {
         "name": "docs", "runtimeStatus": "connected", "authStatus": "unsupported",
@@ -177,7 +176,6 @@ def test_disabled_mcp_does_not_validate_unused_oauth_parameters():
 
 @pytest.mark.anyio
 async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_thread(tmp_path, repository_root):
-    pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -284,7 +282,6 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
 
 @pytest.mark.anyio
 async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_root):
-    sdk = pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -297,11 +294,11 @@ async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_roo
     extensions = hook_config(resolve_hook_definitions(hooks, source_scope="user", source_path=tmp_path / "config.toml"))
     assert len(extensions["hooks"]["state"]) == len(HOOK_EVENT_NAMES) + 1
     assert [item["hooks"][0]["additionalContextLimit"] for item in extensions["hooks"]["SubagentStart"]] == [100, 200]
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         config = await runtime.configure(str(tmp_path), {"primary": {
             "enabled": True, "base_url": "http://127.0.0.1:9/v1", "model": "test", "route": "responses",
         }}, store)
-        async with sdk.AsyncAgentRuntimeClient(config, approval_handler=AsyncMock()) as client:
+        async with native_api.EidosClient(config, handler=AsyncMock()) as client:
             await client.initialize()
             thread = await client.thread_start({"cwd": str(tmp_path), "config": extensions})
             await verify_hooks(client, thread.thread.id, extensions)
@@ -309,7 +306,6 @@ async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_roo
 
 @pytest.mark.anyio
 async def test_native_subagent_hooks_and_verified_final_reply(tmp_path, repository_root):
-    pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -392,7 +388,6 @@ async def test_native_subagent_hooks_and_verified_final_reply(tmp_path, reposito
 
 @pytest.mark.anyio
 async def test_missing_hook_confirmation_aborts_before_user_input(tmp_path):
-    pytest.importorskip("agent_runtime")
     definitions = resolve_hook_definitions(
         {"PreToolUse": [{"matcher": "exec_command", "hooks": [{"type": "command", "command": "echo checked"}]}]},
         source_scope="user", source_path=tmp_path / "config.toml",
@@ -405,9 +400,8 @@ async def test_missing_hook_confirmation_aborts_before_user_input(tmp_path):
 
 
 def test_server_environment_is_explicit_and_missing_credentials_do_not_fall_back(tmp_path):
-    sdk = pytest.importorskip("agent_runtime")
-    with sdk.ReceiptStore() as store:
-        config = sdk.AgentRuntimeConfig(server_bin=sys.executable, home=str(tmp_path), receipts=store)
+    with native_api.ReceiptStore() as store:
+        config = native_api.EidosConfig(server_bin=sys.executable, home=str(tmp_path), receipts=store)
         server = {"url": "https://example.test/mcp", "bearer_token_env_var": "UNSET_MCP_EXAMPLE_410"}
         with pytest.raises(ValueError, match="认证环境变量"):
             with_mcp_environment(config, mcp_config({"docs": server}, {}))
@@ -419,7 +413,6 @@ def test_server_environment_is_explicit_and_missing_credentials_do_not_fall_back
 @pytest.mark.parametrize("policy", ["approve", "accept", "decline", "cancel", "hook", "http"])
 @pytest.mark.parametrize("route", ["responses", "chat_completions", "messages"])
 async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, policy, route):
-    sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime.discover(repository_root, tmp_path)
     if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -429,7 +422,7 @@ async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, p
         transport_config = {"url": remote.url} if remote else {
             "command": sys.executable, "args": list(fixture.arguments()), "cwd": str(repository_root),
         }
-        await _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy, route)
+        await _run_native_extension_case(native_api, runtime, tmp_path, fixture, transport_config, policy, route)
 
 
 def _compatible_events(route, call):
@@ -454,7 +447,7 @@ def _compatible_events(route, call):
     yield {"type": "message_stop"}
 
 
-async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_config, policy, route):
+async def _run_native_extension_case(native_api, runtime, tmp_path, fixture, transport_config, policy, route):
     servers = {"sample": {
         **transport_config,
         "required": True, "enabled_tools": ["ping"],
@@ -503,7 +496,7 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
             ):
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model, sdk.ReceiptStore() as store:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model, native_api.ReceiptStore() as store:
         worker = threading.Thread(target=model.serve_forever, daemon=True)
         worker.start()
         try:
@@ -521,12 +514,12 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
             )
             host = HostCallbacks(context, {}, {}, None)
             callback = AsyncMock(side_effect=host.answer)
-            async with asyncio.timeout(40), sdk.AsyncAgentRuntimeClient(config, approval_handler=callback) as client:
+            async with asyncio.timeout(40), native_api.EidosClient(config, handler=callback) as client:
                 await client.initialize()
                 thread = await client.thread_start({"cwd": cwd, "config": extensions, "sandbox": "read-only"})
                 tid = thread.thread.id
                 await verify_hooks(client, tid, extensions)
-                turn = await client.turn_start(tid, "call ping")
+                turn = await client.turn_start(tid, [{"type": "text", "text": "call ping"}])
                 host.active_turn = (tid, turn.turn.id)
                 await client.wait_for_turn_completed(turn.turn.id)
                 await project_servers(client, tid, menu)
@@ -567,15 +560,14 @@ async def _run_native_extension_case(sdk, runtime, tmp_path, fixture, transport_
 
 @pytest.mark.anyio
 async def test_oauth_login_correlates_completion_and_keeps_headers_out_of_arguments(tmp_path):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime = NativeRuntime(Path(sys.executable), tmp_path / "kernel")
     presenter = Mock()
     login = NativeMcpLogin(runtime, tmp_path, AsyncMock(return_value=False))
     request = McpOAuthLoginRequest(
         McpOAuthTarget("docs", "https://example.test/mcp"), headers=(("X-Key", "private-header"),),
     )
-    with patch("agent_runtime.AsyncAgentRuntimeClient") as sdk:
-        client = sdk.return_value.__aenter__.return_value
+    with patch("protocol.eidos.client.EidosClient") as native_api:
+        client = native_api.return_value.__aenter__.return_value
         client.initialize = AsyncMock()
         client.request = AsyncMock(return_value=SimpleNamespace(
             login_id="current", authorization_url="https://example.test/authorize",
@@ -586,7 +578,7 @@ async def test_oauth_login_correlates_completion_and_keeps_headers_out_of_argume
             )) for identity, success in [("old", False), ("current", True)]
         ])
         await login.login(request, presenter)
-        config = sdk.call_args.args[0]
+        config = native_api.call_args.args[0]
         assert "private-header" not in str(config.config_overrides)
         assert "private-header" in config.env.values()
         assert client.request.await_args.args[0] == "mcpServer/oauth/login"
@@ -596,7 +588,6 @@ async def test_oauth_login_correlates_completion_and_keeps_headers_out_of_argume
 
 @pytest.mark.anyio
 async def test_manual_login_and_logout_use_native_credential_store(tmp_path, repository_root):
-    pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -660,7 +651,6 @@ async def test_manual_login_and_logout_use_native_credential_store(tmp_path, rep
 
 @pytest.mark.anyio
 async def test_manual_login_stops_reader_when_browser_wins(tmp_path):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     reader_started = asyncio.Event()
     stopped = asyncio.Event()
 

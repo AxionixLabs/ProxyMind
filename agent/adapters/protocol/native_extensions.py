@@ -31,11 +31,11 @@ from agent.protocol.json_value import (
 )
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import (
-        AgentRuntimeConfig,
-        AsyncAgentRuntimeClient,
+    from protocol.eidos.client import (
+        EidosConfig,
+        EidosClient,
     )
-    from agent_runtime.generated.v2_all import McpServerStatusUpdatedNotification
+    from protocol.schema.eidos import McpServerStatusUpdatedNotification
 
 Payload = dict[str, ThawedJsonValue]
 
@@ -82,12 +82,12 @@ def hook_config(approved: tuple[HookDefinitionConfig, ...]) -> Payload:
     return {"hooks": {**groups, "state": state}}
 
 
-async def verify_hooks(client: AsyncAgentRuntimeClient, tid: str, config: Payload) -> None:
+async def verify_hooks(client: EidosClient, tid: str, config: Payload) -> None:
     """在提交输入前核对内核实际加载的声明，避免静默跳过审批或阻断规则。"""
     hooks = config.get("hooks")
     if not isinstance(hooks, dict) or not isinstance(expected := hooks.get("state"), dict):
         return
-    from agent_runtime.generated.v2_all import HooksListResponse
+    from protocol.schema.eidos import HooksListResponse
 
     result = await client.request("hooks/list", {"threadId": tid}, response_model=HooksListResponse)
     actual = {
@@ -122,7 +122,7 @@ def mcp_config(raw: ThawedJsonValue, selections: dict[str, bool]) -> Payload:
     return {"mcp_servers": thaw_json(freeze_json(servers, field_name="mcp_servers"))}
 
 
-def with_mcp_environment(config: AgentRuntimeConfig, extensions: Payload) -> AgentRuntimeConfig:
+def with_mcp_environment(config: EidosConfig, extensions: Payload) -> EidosConfig:
     """仅向内核子进程传递启用服务显式引用的变量，禁止在启动参数里放置密钥。"""
     servers = extensions.get("mcp_servers")
     if not isinstance(servers, dict):
@@ -155,12 +155,12 @@ def project_server_status(event: McpServerStatusUpdatedNotification, menu: McpRu
 
 
 async def project_servers(
-    client: AsyncAgentRuntimeClient, tid: str, menu: McpRuntime, *,
+    client: EidosClient, tid: str, menu: McpRuntime, *,
     current: typing.Callable[[], bool] | None = None,
 ) -> None:
     """按线程分页读取连接和工具快照，状态查询失败不改变任务终态。"""
-    from agent_runtime import AgentRuntimeError
-    from agent_runtime.generated.v2_all import ListMcpServerStatusResponse
+    from protocol.eidos.client import EidosError
+    from protocol.schema.eidos import ListMcpServerStatusResponse
 
     revision = menu.connection_revision
     params: Payload = {"threadId": tid, "detail": "toolsAndAuthOnly"}
@@ -191,7 +191,7 @@ async def project_servers(
                         "streamable_http" if item.http_origin else "stdio",
                         tools=tuple(sorted(item.tools)), discovered=len(item.tools), authorization=auth,
                     )
-    except (AgentRuntimeError, TimeoutError, OSError, ValueError):
+    except (EidosError, TimeoutError, OSError, ValueError):
         return
     if menu.connection_revision == revision and (current is None or current()):
         menu.observe(observed)

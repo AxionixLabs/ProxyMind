@@ -42,7 +42,7 @@ from observability import observe
 from protocol.schema.turn_inputs import MAX_USER_INPUT_TEXT_CHARS
 
 if typing.TYPE_CHECKING:
-    from agent_runtime.generated.v2_all import FileChangeThreadItem
+    from protocol.schema.eidos import FileChangeThreadItem
 
 Payload = dict[str, ThawedJsonValue]
 
@@ -377,7 +377,7 @@ class HostCallbacks:
         return {"files": paths, "patch": "\n".join(lines)} if paths else None
 
     async def answer(self, method: str, params: Payload) -> Payload:
-        """在 SDK 截止前撤下未完成的交互，超时按各自正式契约收束。"""
+        """在协议客户端截止前撤下未完成的交互，超时按各自正式契约收束。"""
         deadline = asyncio.timeout(HOST_CALLBACK_TIMEOUT_SEC)
         try:
             async with deadline:

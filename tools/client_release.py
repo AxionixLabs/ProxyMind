@@ -70,24 +70,33 @@ def digest(path: Path) -> str:
 
 
 def prepare_host(ops: str, source: Path, stage: Path) -> KernelManifest:
-    """在临时目录从同级源码构建本机内核和 SDK。"""
+    """在临时目录从同级源码构建本机内核。"""
     assets = kernel_assets(ops)
-    if not (source / "tools/host_bundle.py").is_file():
+    if not (source / "tools/build-runtime.mjs").is_file():
         raise AppError(f"Expected host distribution or source checkout under {source}")
     revision = run(source, "git", "rev-parse", "HEAD", capture=True)
     run(source, "node", "tools/build-runtime.mjs", "kernel", "--release")
-    run(source, sys.executable, "tools/host_bundle.py", "stage", TARGETS[ops], "--output", str(stage))
-    sdk = stage / "sdk"
-    run(source, sys.executable, "-m", "pip", "wheel", "--no-deps", "./sdk/python", "--wheel-dir", str(sdk))
-    wheels = list(sdk.glob("agent_runtime_sdk-*.whl"))
-    match = re.fullmatch(r"agent_runtime_sdk-(\d+\.\d+\.\d+)-py3-none-any\.whl", wheels[0].name) if len(wheels) == 1 else None
+    built = source / "dist" / "kernel"
+    names = kernel_programs(ops)
+    if (built.is_symlink() or built.parent.is_symlink() or not built.is_dir()
+            or set(names) != {item.name for item in built.iterdir()}):
+        raise AppError("Unexpected native group")
+    target = stage / TARGETS[ops]
+    target.mkdir(parents=True, exist_ok=False)
+    for name in names:
+        executable = built / name
+        if executable.is_symlink() or not executable.is_file() or not executable.stat().st_size:
+            raise AppError(f"Invalid native executable {name}")
+        shutil.copy2(executable, target / name)
+    version = run(stage, str(target / names[0]), "--version", capture=True)
+    match = re.fullmatch(r"eidos-server (\d+\.\d+\.\d+)", version)
     if not match or run(source, "git", "rev-parse", "HEAD", capture=True) != revision:
-        raise AppError("Invalid SDK wheel or changed kernel checkout")
+        raise AppError("Invalid native version or changed kernel checkout")
     for name in ("LICENSE", "NOTICE"):
         shutil.copy2(source / name, stage / name)
     files = {
         name: {"sha256": digest(stage / name), "bytes": (stage / name).stat().st_size}
-        for name in [*assets, "sdk/" + wheels[0].name]
+        for name in assets
     }
     manifest = stage / "manifest.json"
     manifest.write_text(json.dumps({
@@ -97,10 +106,10 @@ def prepare_host(ops: str, source: Path, stage: Path) -> KernelManifest:
 
 
 def check_server(ops: str, stage: Path, version: str) -> None:
-    """在制包前核对同批次原生入口与配套 SDK 的精确版本。"""
+    """在制包前核对同批次原生入口与清单的精确版本。"""
     executable = stage / TARGETS[ops] / kernel_programs(ops)[0]
     if run(stage, str(executable), "--version", capture=True) != f"eidos-server {version}":
-        raise AppError("SDK and native server versions differ")
+        raise AppError("Manifest and native server versions differ")
 
 
 def prepare_script(stage: Path, prebuilt: str | None) -> Path:
@@ -291,6 +300,8 @@ def release(ops: str, machine: str) -> None:
     run(ROOT / "npm", "npm", "run", "sync:product")
     run(ROOT / "npm", "npm", "run", "check")
     kernel = prepare_kernel(ROOT)
+    if kernel.bundle.version != const.KERNEL_VERSION:
+        raise AppError(f"Expected Eidos {const.KERNEL_VERSION}, got {kernel.bundle.version}")
     check_server(ops, kernel.source, kernel.bundle.version)
     with tempfile.TemporaryDirectory(prefix="pika-release-") as stage:
         inputs = {

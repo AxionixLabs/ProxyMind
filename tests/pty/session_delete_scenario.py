@@ -1,4 +1,4 @@
-"""以真实 TUI、Harness、SQLite、文件和 HTTP SDK 驱动隔离删除故障验收。"""
+"""以真实 TUI、Harness、SQLite、文件和原生会话端口 驱动隔离删除故障验收。"""
 
 import argparse
 import asyncio
@@ -113,8 +113,6 @@ async def run(directory: Path, mode: str) -> int:
         preference_config=lambda: {"primary": {"model": "isolated-test"}}, fresh_preferences=preferences,
         output_record_path="",
         transcript_factory=transcripts.writer, transcript_path_for=transcripts.path_for_session,
-        javascript_session_cleanup=cleanup,
-        desktop_session_cleanup=cleanup,
         event_session_close=cleanup,
         await_cleanup=lifecycle.await_cleanup,
         session_deletion_store=backend, thread_deletion=DeletionScenario(directory, sessions),
