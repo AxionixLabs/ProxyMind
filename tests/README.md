@@ -7,7 +7,7 @@
 这些期望值独立于生产代码，避免两边同时漂移时测试仍通过。
 
 `integration/test_native_kernel.py` 中启动真实 CLI 或 `mcp-server` 的用例要求 macOS 或 Windows
-及已安装的内核和 SDK。其他平台仍运行协议、回执和状态恢复测试，跳过的用例不计入实机验收。
+及已安装的内核。其他平台仍运行协议、回执和状态恢复测试，跳过的用例不计入实机验收。
 
 测试集使用 pytest 作为执行内核，目录按 `ARCHITECTURE.md` 中的稳定责任所有者组织，marker
 只表达跨目录的风险门禁或环境要求。本文是测试归属、测试设施和执行方式的唯一长期说明。
@@ -60,7 +60,7 @@
 轮次场景使用调用方提供的固定 seed，失败时输出执行轨迹。内核集成测试使用隔离目录和回环模型服务。
 PTY 资源由上下文管理器关闭。场景优先使用事件同步，真实进程和终端时序允许带截止时间的轮询。
 
-运行 `python -m pytest tests/integration/test_native_extensions.py -q` 验证扩展接入。设置 `EIDOS_SERVER_BIN` 并安装配套 SDK 后，真实内核将连接回环 Responses 模型、stdio 与 Streamable HTTP 服务，检查 Hook 次数、工具目录、批准与拒绝。OAuth 用例模拟 SDK 完成通知，真实账号需要单独验收。
+运行 `python -m pytest tests/integration/test_native_extensions.py -q` 验证扩展接入。设置 `EIDOS_SERVER_BIN`  后，真实内核将连接回环 Responses 模型、stdio 与 Streamable HTTP 服务，检查 Hook 次数、工具目录、批准与拒绝。OAuth 用例模拟协议完成通知，真实账号需要单独验收。
 
 ## 结构守护
 
@@ -108,7 +108,7 @@ python -m pytest tests/infrastructure/platform/test_kernel_sandbox.py --import-m
 
 ## 本地分层验证
 
-本地执行使用 `tests/integration/test_native_kernel.py` 和真实内核验证。使用仓库虚拟环境并按维护者指南安装 SDK 和原生程序。
+本地执行使用 `tests/integration/test_native_kernel.py` 和真实内核验证。使用仓库虚拟环境并按维护者指南准备原生程序。
 下列检查互相补充，不能用纯模拟测试代替实机进程验收。
 
 | 能力 | 验收入口 |

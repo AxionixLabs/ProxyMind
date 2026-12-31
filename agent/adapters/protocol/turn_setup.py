@@ -49,12 +49,12 @@ from protocol.schema.stream_events import (
 )
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import (
-        AsyncAgentRuntimeClient,
+    from protocol.eidos.client import (
+        EidosClient,
         TurnSubmission,
     )
-    from agent_runtime.errors import JsonRpcError
-    from agent_runtime.generated.v2_all import (
+    from protocol.eidos.errors import JsonRpcError
+    from protocol.schema.eidos import (
         ThreadItem,
         Turn,
     )
@@ -99,18 +99,18 @@ def turn_inputs(
 
 
 async def bound_inputs(
-    runtime: NativeRuntime, client: AsyncAgentRuntimeClient, ctx: TurnContext,
+    runtime: NativeRuntime, client: EidosClient, ctx: TurnContext,
     message: str, attachments: typing.Iterable[typing.Mapping[str, JsonValue]],
 ) -> list[dict[str, ThawedJsonValue]]:
     """使用当前连接的目录绑定同名技能，路径只取自内核发现的启用项。"""
-    from agent_runtime import AgentRuntimeError
+    from protocol.eidos.client import EidosError
 
     items = turn_inputs(message, attachments)
     if not has_plain_skill_reference(message):
         return items
     try:
         catalog = await runtime.skill_catalog(client, ctx.cwd)
-    except (AgentRuntimeError, OSError, ValueError) as error:
+    except (EidosError, OSError, ValueError) as error:
         raise ValueError("无法核对当前工作区的技能，请稍后重试。") from error
     selection = SkillSelection.parse(runtime.skill_settings() if runtime.skill_settings else None)
     for skill in selection.mentioned(message, catalog):
@@ -124,11 +124,11 @@ def _input_rejected(error: JsonRpcError) -> bool:
 
 
 async def submit_input(
-    runtime: NativeRuntime, client: AsyncAgentRuntimeClient, tid: str, execution: TurnExecution,
+    runtime: NativeRuntime, client: EidosClient, tid: str, execution: TurnExecution,
     review: ReviewIntent | None,
 ) -> TurnSubmission | RunResult:
     """按轮次身份提交一次，只有普通输入明确被拒收时才返回本地失败结果。"""
-    from agent_runtime.errors import JsonRpcError
+    from protocol.eidos.errors import JsonRpcError
 
     key = execution.context.turn_id
     if review is not None:
@@ -153,7 +153,7 @@ async def submit_input(
 class TurnInputReceipts:
     """按本轮追加消息标识分开记录排队结果和已进入上下文的消息。"""
 
-    client: AsyncAgentRuntimeClient
+    client: EidosClient
     tid: str
     turn_id: str
     key: str
@@ -164,7 +164,7 @@ class TurnInputReceipts:
 
     def observe(self, item: ThreadItem) -> None:
         """匹配已发出的追加输入，重复的开始、完成或回放只记一次。"""
-        from agent_runtime.generated.v2_all import UserMessageThreadItem
+        from protocol.schema.eidos import UserMessageThreadItem
 
         message = item.root
         if not isinstance(message, UserMessageThreadItem) or not message.client_id:
@@ -186,8 +186,8 @@ class TurnInputReceipts:
 
     async def settle(self, turn: Turn) -> None:
         """只在历史完整且归属清晰时恢复已排队但被中断丢弃的输入。"""
-        from agent_runtime import AgentRuntimeError
-        from agent_runtime.generated.v2_all import (
+        from protocol.eidos.client import EidosError
+        from protocol.schema.eidos import (
             TurnItemsView,
             TurnStatus,
             UserMessageThreadItem,
@@ -203,7 +203,7 @@ class TurnInputReceipts:
             try:
                 async with asyncio.timeout(2):
                     turn = await load_turn_items(self.client, self.tid, turn)
-            except (AgentRuntimeError, OSError, ValueError):
+            except (EidosError, OSError, ValueError):
                 return
         ids = Counter(
             item.root.client_id for item in turn.items if isinstance(item.root, UserMessageThreadItem)
@@ -225,13 +225,13 @@ class TurnInputReceipts:
 
 @contextmanager
 def bind_turn_input(
-    sessions: NativeSessions | None, client: AsyncAgentRuntimeClient, tid: str, turn_id: str,
+    sessions: NativeSessions | None, client: EidosClient, tid: str, turn_id: str,
     execution: TurnExecution, transcript: TranscriptSink, input_event: TurnInputEventHandler | None,
 ) -> typing.Iterator[TurnInputReceipts]:
     """在物理轮次存续期间绑定追加输入，仅在内核确认后写入本地消息。"""
-    from agent_runtime import AgentRuntimeError
-    from agent_runtime.errors import JsonRpcError
-    from agent_runtime.generated.v2_all import TurnSteerResponse
+    from protocol.eidos.client import EidosError
+    from protocol.eidos.errors import JsonRpcError
+    from protocol.schema.eidos import TurnSteerResponse
 
     ctx = execution.context
     receipts = TurnInputReceipts(client, tid, turn_id, ctx.turn_id, transcript, input_event)
@@ -263,7 +263,7 @@ def bind_turn_input(
                 outcomes[message_id] = (value, False)
                 return False
             return None
-        except (AgentRuntimeError, OSError, ValueError):
+        except (EidosError, OSError, ValueError):
             return None
         if response.turn_id != turn_id:
             return None

@@ -22,7 +22,7 @@ from agent.adapters.protocol.native_sessions import (
 from agent.application.turns.compact_result import CompactEvent
 
 if typing.TYPE_CHECKING:
-    from agent_runtime.generated.v2_all import ContextCompactionThreadItem
+    from protocol.schema.eidos import ContextCompactionThreadItem
 
 
 def compaction_latency(item: ContextCompactionThreadItem) -> int | None:
@@ -50,13 +50,13 @@ class NativeCompaction:
         if not tid:
             yield CompactEvent("failed", error_type="empty_history")
             return
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
+        from protocol.eidos.client import (
+            EidosError,
+            EidosClient,
             ReceiptStore,
         )
-        from agent_runtime.errors import JsonRpcError
-        from agent_runtime.generated.v2_all import (
+        from protocol.eidos.errors import JsonRpcError
+        from protocol.schema.eidos import (
             ContextCompactionThreadItem,
             ThreadStatusChangedNotification,
         )
@@ -70,7 +70,7 @@ class NativeCompaction:
             with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
                 config = await self.runtime.configure(self.cwd, pref_config, store, operation="compact")
                 extensions = self.runtime.extensions(self.cwd)
-                async with AsyncAgentRuntimeClient(with_mcp_environment(config, extensions)) as client:
+                async with EidosClient(with_mcp_environment(config, extensions)) as client:
                     await client.initialize()
                     await resume_thread(
                         client, tid, config, {"sandbox": "read-only", "approvalPolicy": "never"}, extensions,
@@ -83,7 +83,7 @@ class NativeCompaction:
                     except JsonRpcError:
                         attempted = False
                         raise
-                    # SDK 将轮次事件隔离在专用队列，压缩接口只返回空回执。
+                    # 协议客户端将轮次事件隔离在专用队列，压缩接口只返回空回执。
                     active = False
                     async with asyncio.timeout(180):
                         while True:
@@ -101,7 +101,7 @@ class NativeCompaction:
                             history.append(current)
                             if any(isinstance(i.root, ContextCompactionThreadItem) for i in current.items):
                                 break
-        except (AgentRuntimeError, OSError, ValueError, RuntimeError) as exc:
+        except (EidosError, OSError, ValueError, RuntimeError) as exc:
             if history is None:
                 if attempted:
                     yield CompactEvent("unknown", cid=cid, sid=sid, message="压缩结果待确认")

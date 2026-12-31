@@ -29,11 +29,11 @@ from tests.pty import (
     PtyKey,
     TerminalSize,
 )
+from protocol.schema import eidos as api
 
 
 @pytest.fixture
 def file_search(repository_root: Path, tmp_path: Path) -> NativeFileSearch:
-    pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -71,7 +71,6 @@ async def _snapshots(backend: NativeFileSearch, root: Path):
 async def test_search_owns_one_index_and_ignores_out_of_order_events(
     root: Path, tmp_path: Path, cancel_during_walk: bool,
 ) -> None:
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     queue = asyncio.Queue()
     started = asyncio.Event()
     client = AsyncMock()
@@ -99,7 +98,7 @@ async def test_search_owns_one_index_and_ignores_out_of_order_events(
 
     client.request.side_effect = request
     backend = NativeFileSearch(NativeRuntime(Path(sys.executable), tmp_path / "home"))
-    with patch("agent_runtime.AsyncAgentRuntimeClient") as create:
+    with patch("protocol.eidos.client.EidosClient") as create:
         create.return_value.__aenter__.return_value = client
         if cancel_during_walk:
             model = TuiInputModel(workspace_root=root)
@@ -111,7 +110,7 @@ async def test_search_owns_one_index_and_ignores_out_of_order_events(
             async with _snapshots(backend, root) as search:
                 for query in ("a", "ab", "a"):
                     assert [match.relative for match in await search(query)] == [query]
-        assert create.call_args.args[0].experimental_api
+        assert create.call_args.args[0].request_timeout > 0
     calls = client.request.await_args_list
     assert len({call.args[1]["sessionId"] for call in calls}) == 1
     assert [call.args[0] for call in calls] == [
@@ -123,7 +122,6 @@ async def test_search_owns_one_index_and_ignores_out_of_order_events(
 
 @pytest.mark.anyio
 async def test_menu_receives_partial_snapshots_and_replaces_query_during_walk(root, tmp_path):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     notifications = asyncio.Queue()
     queries = asyncio.Queue()
     refreshed = asyncio.Event()
@@ -147,7 +145,7 @@ async def test_menu_receives_partial_snapshots_and_replaces_query_during_walk(ro
     model = TuiInputModel(workspace_root=root)
     model.file_search.bind(NativeFileSearch(NativeRuntime(Path(sys.executable), tmp_path / "home")))
     model.bind_file_search_refresh(refreshed.set)
-    with patch("agent_runtime.AsyncAgentRuntimeClient") as create:
+    with patch("protocol.eidos.client.EidosClient") as create:
         create.return_value.__aenter__.return_value = client
         try:
             async with asyncio.timeout(3):

@@ -6,8 +6,8 @@ from __future__ import annotations
 import typing
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import AsyncAgentRuntimeClient
-    from agent_runtime.generated.v2_all import ThreadGoal
+    from protocol.eidos.client import EidosClient
+    from protocol.schema.eidos import ThreadGoal
 
 
 class _CursorPage(typing.Protocol):
@@ -36,9 +36,9 @@ async def query_pages(
         seen.add(cursor)
 
 
-async def read_goal(client: AsyncAgentRuntimeClient, tid: str) -> ThreadGoal | None:
+async def read_goal(client: EidosClient, tid: str) -> ThreadGoal | None:
     """只读线程目标，由菜单、启动预检和回执对账分别判定目标状态。"""
-    from agent_runtime.generated.v2_all import ThreadGoalGetResponse
+    from protocol.schema.eidos import ThreadGoalGetResponse
 
     result = await client.request("thread/goal/get", {"threadId": tid}, response_model=ThreadGoalGetResponse)
     return result.goal

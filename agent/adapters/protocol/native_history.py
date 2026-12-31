@@ -12,11 +12,11 @@ from agent.adapters.protocol.native_queries import (
 from agent.protocol.items import select_reply
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import (
-        AsyncAgentRuntimeClient,
+    from protocol.eidos.client import (
+        EidosClient,
         ReceiptStore,
     )
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         ThreadItemEntry,
         Turn,
     )
@@ -24,7 +24,7 @@ if typing.TYPE_CHECKING:
 
 def final_reply_item(turn: Turn) -> tuple[str, str] | None:
     """从已核实的内核轮次恢复审查摘要或最终答复。"""
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         AgentMessageThreadItem,
         ExitedReviewModeThreadItem,
     )
@@ -38,10 +38,10 @@ def final_reply_item(turn: Turn) -> tuple[str, str] | None:
 
 
 async def recent_turns(
-    client: AsyncAgentRuntimeClient, tid: str, *, limit: int = 16, full: bool = False,
+    client: EidosClient, tid: str, *, limit: int = 16, full: bool = False,
 ) -> typing.AsyncIterator[Turn]:
     """从最新轮次向前翻页，调用方找到目标后即可停止。"""
-    from agent_runtime.generated.v2_all import ThreadTurnsListResponse
+    from protocol.schema.eidos import ThreadTurnsListResponse
 
     async for page in query_pages(
         lambda cursor: client.request("thread/turns/list", {
@@ -57,10 +57,10 @@ async def recent_turns(
 
 
 async def _items(
-    client: AsyncAgentRuntimeClient, tid: str, turn_id: str | None,
+    client: EidosClient, tid: str, turn_id: str | None,
 ) -> typing.AsyncIterator[ThreadItemEntry]:
     """按时间顺序读取同一线程的条目，限定轮次时逐条核对归属。"""
-    from agent_runtime.generated.v2_all import ThreadItemsListResponse
+    from protocol.schema.eidos import ThreadItemsListResponse
 
     async for page in query_pages(
         lambda cursor: client.request("thread/items/list", {
@@ -75,17 +75,17 @@ async def _items(
             yield entry
 
 
-async def load_turn_items(client: AsyncAgentRuntimeClient, tid: str, turn: Turn) -> Turn:
+async def load_turn_items(client: EidosClient, tid: str, turn: Turn) -> Turn:
     """按轮次读取已验证归属的完整条目。"""
-    from agent_runtime.generated.v2_all import TurnItemsView
+    from protocol.schema.eidos import TurnItemsView
 
     items = [entry.item async for entry in _items(client, tid, turn.id)]
     return turn.model_copy(update={"items": items, "items_view": TurnItemsView.full})
 
 
-async def _unique_input_turn(client: AsyncAgentRuntimeClient, tid: str, message_id: str) -> str | None:
+async def _unique_input_turn(client: EidosClient, tid: str, message_id: str) -> str | None:
     """内核允许重复消息标识，读完所有页后仅采纳唯一归属。"""
-    from agent_runtime.generated.v2_all import UserMessageThreadItem
+    from protocol.schema.eidos import UserMessageThreadItem
 
     found = None
     async for entry in _items(client, tid, None):
@@ -98,11 +98,11 @@ async def _unique_input_turn(client: AsyncAgentRuntimeClient, tid: str, message_
 
 
 async def recorded_turn(
-    client: AsyncAgentRuntimeClient, receipts: ReceiptStore, tid: str, key: str,
+    client: EidosClient, receipts: ReceiptStore, tid: str, key: str,
     *, client_message_id: str | None = None,
 ) -> Turn | None:
     """按回执定位单轮，持续目标还需核对目标终态，禁止把中间轮次当成成功。"""
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         TurnStatus,
         UserMessageThreadItem,
     )

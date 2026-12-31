@@ -34,14 +34,15 @@ from infrastructure.platform.process_sessions import (
 from main import create_workspace_coding
 from main import create_workspace_runtime
 from tests.fixtures import public_identifiers as published
+from protocol.eidos import client as native_api
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("writable", [False, True])
 async def test_windows_command_scratch_scope_and_terminal_error(tmp_path, writable):
-    sdk = pytest.importorskip("agent_runtime")
-    errors = pytest.importorskip("agent_runtime.errors")
-    runtime = Mock()
+    from protocol.eidos import errors
+    from unittest.mock import AsyncMock
+    runtime = AsyncMock()
     runtime.next_notification.side_effect = errors.TransportClosedError()
     observed = []
 
@@ -65,8 +66,8 @@ async def test_windows_command_scratch_scope_and_terminal_error(tmp_path, writab
     runtime.request.side_effect = request
     client = SandboxClient(workspace_root=tmp_path, executable=Path(__file__), platform="win32")
     with (
-        patch.object(sdk, "__version__", "1.2.3"),
-        patch.object(sdk, "AgentRuntimeClient", return_value=runtime) as connect,
+        patch.object(native_api, "KERNEL_VERSION", "1.2.3"),
+        patch.object(native_api, "EidosClient", return_value=runtime) as connect,
     ):
         try:
             process = await client.spawn(

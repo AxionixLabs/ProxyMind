@@ -69,6 +69,8 @@ from agent.protocol.commands import (
 )
 from infrastructure.config.paths import STATE_HOME_ENV
 from metadata import const
+from protocol.eidos import client as native_api
+from protocol.schema import eidos as api
 
 
 @pytest.mark.parametrize(("target", "wire"), [
@@ -81,7 +83,6 @@ from metadata import const
     ({"type": "custom", "instructions": "  Check changes  "}, {"type": "custom", "instructions": "Check changes"}),
 ])
 def test_review_targets_follow_kernel_contract(target, wire):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     payload = review_target(ReviewIntent("cid", "sid", "turn", target, "existing"))
     assert payload == wire
     api.ReviewTarget.model_validate(payload)
@@ -95,7 +96,6 @@ def test_review_targets_follow_kernel_contract(target, wire):
     (("final_answer", None), "0"),
 ])
 async def test_final_reply_preserves_display_phases_without_joining_progress(phases, expected):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     from agent.adapters.protocol.native_history import final_reply_item
 
     turn = api.Turn.model_validate({
@@ -116,7 +116,6 @@ async def test_final_reply_preserves_display_phases_without_joining_progress(pha
 @pytest.mark.anyio
 @pytest.mark.parametrize("name", ["spawn_agent", "list_agents", "followup_task", "send_message"])
 async def test_child_control_requires_current_parent_and_live_turn(tmp_path, name):
-    pytest.importorskip("agent_runtime")
     history = Mock()
     data = {"agents": {
         "child": {"path": "/root/check", "status": "running"},
@@ -153,8 +152,6 @@ async def test_child_control_requires_current_parent_and_live_turn(tmp_path, nam
 @pytest.mark.anyio
 @pytest.mark.parametrize(("cancel", "confirmed"), [(False, True), (True, True), (True, False)])
 async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_path, cancel, confirmed):
-    sdk = pytest.importorskip("agent_runtime")
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     sessions = NativeSessions(runtime, Mock(), lambda: str(tmp_path), Mock(), Mock())
     kernel = NativeKernel(runtime, Mock(), sessions=sessions)
@@ -164,7 +161,7 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
     client.receipts = Mock()
     client.receipts.turn.return_value = None
     client.unregister_turn_notifications = Mock()
-    client.submit_once.return_value = sdk.TurnSubmission("native-turn", True)
+    client.submit_once.return_value = native_api.TurnSubmission("native-turn", True)
     client.request.return_value = api.TurnSteerResponse(turn_id="native-turn")
     sink = Mock()
     events = []
@@ -217,7 +214,6 @@ async def test_local_input_registered_after_acceptance_and_released_on_exit(tmp_
 
 @pytest.mark.anyio
 async def test_fork_unknown_result_is_never_resubmitted(tmp_path):
-    sdk = pytest.importorskip("agent_runtime")
     history, writer = Mock(), Mock()
     history.read_transcript.return_value = ()
     sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), history, str, writer, str)
@@ -226,7 +222,7 @@ async def test_fork_unknown_result_is_never_resubmitted(tmp_path):
     client = AsyncMock()
     client.initialize.side_effect = [TimeoutError("before submission"), None]
     client.thread_fork.side_effect = TimeoutError("after submission")
-    with patch.object(NativeRuntime, "configure"), patch.object(sdk, "AsyncAgentRuntimeClient") as create:
+    with patch.object(NativeRuntime, "configure"), patch.object(native_api, "EidosClient") as create:
         create.return_value.__aenter__.return_value = client
         with pytest.raises(TimeoutError, match="before submission"):
             await sessions.fork_session(**args)
@@ -365,10 +361,9 @@ async def test_external_functions_validate_the_wire_name_and_preserve_original_i
 
 @pytest.mark.anyio
 async def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path):
-    sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     primary = {"provider": "local-main", "enabled": False, "route": "chat_completions"}
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         with pytest.raises(ValueError, match=r"\[model_providers.local-main\].*model.*base_url"):
             await runtime.configure(str(tmp_path), {"primary": primary}, store)
         primary["base_url"] = "http://127.0.0.1:1234/v1"
@@ -423,7 +418,6 @@ async def test_native_permission_request_only_returns_displayed_entries(tmp_path
 
 @pytest.mark.anyio
 async def test_durable_preferences_resolve_credentials_only_for_the_selected_profile(tmp_path):
-    sdk = pytest.importorskip("agent_runtime")
     primary = {
         "provider": "profile", "kind": "openai_compatible", "enabled": True,
         "apikey": "credential-sentinel", "route": "chat_completions", "model": "local",
@@ -434,7 +428,7 @@ async def test_durable_preferences_resolve_credentials_only_for_the_selected_pro
     assert "credential-sentinel" not in json.dumps(command.to_dict())
     runtime = NativeRuntime(Path(sys.executable), tmp_path, lambda: preferences)
     snapshot = command.pref_config_value()
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         config = await runtime.configure(str(tmp_path), snapshot, store)
         assert config.env["AGENT_MODEL_KEY"] == "credential-sentinel"
         for field, changed in (("provider", "other"), ("base_url", "http://127.0.0.1:1234/v1")):
@@ -445,9 +439,8 @@ async def test_durable_preferences_resolve_credentials_only_for_the_selected_pro
 
 @pytest.mark.anyio
 async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
-    sdk = pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         primary = {"enabled": True, "apikey": "test-key", "route": "chat_completions", "model": "local"}
         with pytest.raises(ValueError, match="地址"):
             await runtime.configure(str(tmp_path), {"primary": primary}, store)
@@ -467,16 +460,17 @@ async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
         assert management.tool_capabilities is None
         shell = await runtime.configure(str(tmp_path), {"primary": primary}, store, operation="shell")
         assert "AGENT_MODEL_KEY" not in shell.env
+        assert 'model_provider="host"' in shell.config_overrides
+        assert not any("env_key" in field or "test-key" in field for field in shell.config_overrides)
         assert "thread/tools/replace" in shell.required_capabilities
         assert "AGENT_EXEC_SERVER_URL" not in config.env
         assert 'model_providers.host.wire_api="chat"' in config.config_overrides
-        assert config.server_url is None
+        assert config.server_bin == str(runtime.binary)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("ok", [True, False])
 async def test_sky_native_mcp_events_render_title_without_forwarding_images(ok):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     args = {"title": "检查费用", "code": "check()"}
     text = "54" if ok else "execution failed"
     expected = {"output" if ok else "error": text}
@@ -504,7 +498,6 @@ async def test_sky_native_mcp_events_render_title_without_forwarding_images(ok):
 @pytest.mark.anyio
 @pytest.mark.parametrize("case", ["command", "declined", "dynamic", "files"])
 async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_path, case):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     payload = {
         "command": {
             "type": "commandExecution", "command": "exit 7", "commandActions": [], "cwd": str(tmp_path),
@@ -545,7 +538,6 @@ async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_
 
 @pytest.mark.anyio
 async def test_kernel_hooks_only_project_current_turn_once_without_model_context():
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     output = SimpleNamespace(presentation=AsyncMock())
     transcript, client = Mock(), AsyncMock()
     sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set(), source_thread=("root", client))
@@ -581,7 +573,6 @@ async def test_kernel_hooks_only_project_current_turn_once_without_model_context
 @pytest.mark.anyio
 @pytest.mark.parametrize("status", ["completed", "failed", "interrupted"])
 async def test_kernel_plan_and_collaboration_survive_duplicate_notifications_and_replay(status):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     output = SimpleNamespace(presentation=AsyncMock())
     transcript = Mock()
     activity = AsyncMock()
@@ -628,7 +619,6 @@ async def test_kernel_plan_and_collaboration_survive_duplicate_notifications_and
     ("interacted", "interacted"), ("interrupted", "interrupted"),
 ])
 async def test_v2_activity_is_distinct_from_tool_completion_and_not_replayed_twice(kind, status):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     output = SimpleNamespace(presentation=AsyncMock(), context=SimpleNamespace(cid="c", sid="s", turn_id="t"))
     transcript = Mock()
     sink = NativeOutput(output, transcript, Mock(), {}, {}, AsyncMock(), set())
@@ -648,7 +638,6 @@ async def test_v2_activity_is_distinct_from_tool_completion_and_not_replayed_twi
 
 @pytest.mark.anyio
 async def test_native_progress_is_bounded_scoped_and_never_an_assistant_reply():
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     client = AsyncMock()
     output = SimpleNamespace(presentation=AsyncMock())
     sink = NativeOutput(output, Mock(), Mock(), {}, {}, AsyncMock(), set(), source_thread=("root", client))
@@ -679,7 +668,6 @@ async def test_native_progress_is_bounded_scoped_and_never_an_assistant_reply():
     "retry", "failed", "missing", "duplicate", "commentary", "partial_answer",
 ])
 async def test_completed_child_reads_only_verified_reply_once(case):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     client = AsyncMock()
     transcript = Mock()
     sink = NativeOutput(SimpleNamespace(presentation=AsyncMock()), transcript, Mock(), {}, {}, AsyncMock(), set())
@@ -733,7 +721,6 @@ async def test_completed_child_reads_only_verified_reply_once(case):
 
 @pytest.mark.anyio
 async def test_native_compaction_records_only_one_confirmed_completion():
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     output = SimpleNamespace(presentation=AsyncMock(), context=SimpleNamespace(cid="c", sid="s", turn_id="t"))
     transcript = Mock()
     activity = AsyncMock()
@@ -768,9 +755,7 @@ async def test_native_compaction_records_only_one_confirmed_completion():
     ("__aexit__", "completed"),
 ])
 async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypatch, stage, expected):
-    sdk = pytest.importorskip("agent_runtime")
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
-    from agent_runtime.errors import (
+    from protocol.eidos.errors import (
         InvalidParamsError,
         TransportClosedError,
     )
@@ -780,7 +765,7 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
     ThreadBinding(tmp_path, cwd, "c", "s").resolve("thread")
     client = AsyncMock()
     client.__aenter__.return_value = client
-    monkeypatch.setattr(sdk, "AsyncAgentRuntimeClient", Mock(return_value=client))
+    monkeypatch.setattr(native_api, "EidosClient", Mock(return_value=client))
     item = api.ThreadItem.model_validate({
         "id": "compact", "type": "contextCompaction", "startedAtMs": 10, "completedAtMs": 117,
     })
@@ -825,8 +810,6 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
 @pytest.mark.anyio
 @pytest.mark.parametrize("case", ["complete", "cancel", "lost", "spoof"])
 async def test_user_shell_only_submits_explicit_tui_input_once(tmp_path, case):
-    sdk = pytest.importorskip("agent_runtime")
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock(), user_shell=True)
     ctx = SimpleNamespace(source="mcp" if case == "spoof" else "tui", cid="c", sid="s",
                           turn_id="local", session_state=Mock())
@@ -848,7 +831,7 @@ async def test_user_shell_only_submits_explicit_tui_input_once(tmp_path, case):
         SimpleNamespace(payload=start),
         asyncio.CancelledError() if case == "cancel" else SimpleNamespace(payload=end),
     ])
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         client.receipts = store
         if case == "spoof":
             assert (await kernel._submit(client, "tid", execution, sink)).status == "failed"
@@ -878,7 +861,6 @@ async def test_user_shell_only_submits_explicit_tui_input_once(tmp_path, case):
 
 @pytest.mark.anyio
 async def test_goal_preflight_failure_can_retry_but_unknown_result_cannot(tmp_path):
-    sdk = pytest.importorskip("agent_runtime")
     kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
     context = SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock())
     execution = SimpleNamespace(context=context, goal=GoalRun("Test", 10))
@@ -890,11 +872,11 @@ async def test_goal_preflight_failure_can_retry_but_unknown_result_cannot(tmp_pa
         TimeoutError(),
     ]
     route = Mock()
-    route.turn_for_interrupt.return_value = None
+    route.active = None
     route.is_finished.return_value = False
     client.register_goal_operation.side_effect = [RuntimeError("busy"), route, route]
     sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set())
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         client.receipts = store
         refused = await kernel._submit(client, "tid", execution, sink)
         assert refused.status == "failed" and refused.error and "已有目标" in refused.error
@@ -917,8 +899,7 @@ async def test_goal_preflight_failure_can_retry_but_unknown_result_cannot(tmp_pa
 
 @pytest.mark.anyio
 async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_path, repository_root):
-    sdk = pytest.importorskip("agent_runtime")
-    from agent_runtime.errors import TransportClosedError
+    from protocol.eidos.errors import TransportClosedError
     from agent.application.turns.context import (
         AgentContext,
         TurnContext,
@@ -971,12 +952,12 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
         execution = TurnExecution(context, text, system_message="session-note", additional_context=("hook-note",))
         return await kernel.run(execution, profile, None, [], {}, output)
 
-    start = sdk.AgentRuntimeClient.turn_start
+    start = native_api.EidosClient.turn_start
     completed = []
 
-    def lose_response(client, *args, **kwargs):
-        started = start(client, *args, **kwargs)
-        completed.append(client.wait_for_turn_completed(started.turn.id).turn.id)
+    async def lose_response(client, *args, **kwargs):
+        started = await start(client, *args, **kwargs)
+        completed.append((await client.wait_for_turn_completed(started.turn.id)).turn.id)
         raise TransportClosedError("lost start acknowledgement")
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
@@ -991,7 +972,7 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
                 rejected = await run("first", "x" * 1_048_577)
                 assert rejected.status == "failed" and rejected.reason == "input_rejected"
                 assert binding.resolve() is None and not requests
-                with patch.object(sdk.AgentRuntimeClient, "turn_start", lose_response):
+                with patch.object(native_api.EidosClient, "turn_start", lose_response):
                     assert (await run("second", "corrected")).status == "reconciliation_required"
                 tid = binding.resolve()
                 assert tid and len(completed) == 1
@@ -1002,7 +983,7 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
                 assert confirmed and confirmed.status == "completed" and confirmed.recovered_reply == "confirmed"
                 again = await sessions.reconcile_turn(coordinates)
                 assert again and not again.recovered_reply
-                with sdk.ReceiptStore(str(runtime.home / "receipts.sqlite3")) as store:
+                with native_api.ReceiptStore(str(runtime.home / "receipts.sqlite3")) as store:
                     assert store.turn(tid, "second").state == "unknown"
                     assert sessions._boundary(store, tid, "second") == completed[0]
                 assert (await run("third", "x" * 1_048_577)).status == "failed"
@@ -1020,7 +1001,6 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
 
 @pytest.mark.anyio
 async def test_unknown_receipt_does_not_resubmit(tmp_path):
-    sdk = pytest.importorskip("agent_runtime")
     kernel = NativeKernel(NativeRuntime(Path(sys.executable), tmp_path), Mock())
     execution = SimpleNamespace(context=SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock()), message="hello", input_payload={}, goal=None)
     client = AsyncMock()
@@ -1028,7 +1008,7 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
     client.receipts.turn.return_value = None
     sink = AsyncMock()
     sink.finish.return_value = RunResult(status="reconciliation_required")
-    client.submit_once.return_value = sdk.TurnSubmission(None, False)
+    client.submit_once.return_value = native_api.TurnSubmission(None, False)
     await kernel._submit(client, "tid", execution, sink)
     client.submit_once.assert_awaited_once_with(
         "tid", "key", [{"type": "text", "text": "hello"}], {"clientUserMessageId": "key"},
@@ -1042,7 +1022,6 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
 
 @pytest.mark.anyio
 async def test_desktop_skill_follows_current_workspace_capabilities(repository_root, tmp_path):
-    pytest.importorskip("agent_runtime")
     available = Mock(return_value=False)
     runtime = NativeRuntime.discover(repository_root, tmp_path, desktop_available=available)
     client = Mock(request=AsyncMock())
@@ -1114,7 +1093,6 @@ def _send_chat_reply(handler: BaseHTTPRequestHandler, model: str, reply: dict) -
 @pytest.mark.anyio
 @pytest.mark.parametrize("interactive", [False, True])
 async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repository_root, interactive):
-    pytest.importorskip("agent_runtime")
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if binary is None or not binary.is_file():
         pytest.skip("Requires EIDOS_SERVER_BIN")
@@ -1204,7 +1182,6 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
     runtime = NativeRuntime.discover(repository_root, tmp_path)
     if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
-    pytest.importorskip("agent_runtime")
     observed = []
     catalogs = []
     outputs = []
@@ -1351,7 +1328,6 @@ async def test_kernel_skill_catalog_is_scoped_to_workspace(tmp_path, repository_
     runtime = NativeRuntime.discover(repository_root, tmp_path)
     if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
-    pytest.importorskip("agent_runtime")
     workspace = tmp_path.resolve() / "workspace"
     bundled = tmp_path.resolve() / "bundled"
     other = tmp_path.resolve() / "other"
@@ -1384,7 +1360,6 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
     runtime = NativeRuntime.discover(repository_root, tmp_path)
     if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
-    pytest.importorskip("agent_runtime")
     requests = []
     # 拒绝信息也可能包含原始命令。随机文件内容只会在命令实际执行时返回。
     marker = "启动输出-local-execution-ok-" + secrets.token_hex(6)
@@ -1473,8 +1448,8 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                     assert "reply-2" in json.dumps(requests[2])
                 with sqlite3.connect(runtime.home / "threads.sqlite3") as db:
                     [(cwd, cid)] = db.execute("SELECT cwd,cid FROM threads WHERE sid=?", (sid,)).fetchall()
-                from agent_runtime import (
-                    AsyncAgentRuntimeClient,
+                from protocol.eidos.client import (
+                    EidosClient,
                     ReceiptStore,
                 )
 
@@ -1502,7 +1477,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                 assert child and child != source and fork.prompt.message == "second"
                 with ReceiptStore(str(runtime.home / "receipts.sqlite3")) as store:
                     config = await runtime.configure(cwd, preferences, store, operation="fork")
-                    async with AsyncAgentRuntimeClient(config) as kernel:
+                    async with EidosClient(config) as kernel:
                         await kernel.initialize()
                         turns = (await kernel.thread_read(child, include_turns=True)).thread.turns
                         assert [turn.id for turn in turns] == [first_turn]
@@ -1554,7 +1529,6 @@ def _native_terminal(tmp_path, repository_root, handler, *, model, route, mcp_se
     runtime = NativeRuntime.discover(repository_root, root)
     if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")
-    pytest.importorskip("agent_runtime")
     env = {k: v for k, v in os.environ.items() if k.upper() in {
         "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
     }}
@@ -1869,22 +1843,22 @@ async def _verify_connection_lifecycle(runtime, sessions, history, preferences, 
     updated = await execute("hot-settings", "never")
     assert updated is second
     current = (await updated.client.thread_read(updated.tid)).thread
-    assert current.model == "local-test-2" and current.reasoning_effort.value == "high"
+    assert current.model == "local-test-2" and current.reasoning_effort.root == "high"
     preferences["primary"] = {**preferences["primary"], "model": "local-test", "reasoning_effort": "low"}
     changed = await execute("changed", "on-request")
     assert changed is not second and changed.tid == second.tid
     current = (await changed.client.thread_read(changed.tid)).thread
-    assert current.model == "local-test" and current.reasoning_effort.value == "low"
+    assert current.model == "local-test" and current.reasoning_effort.root == "low"
     preferences["primary"].update(model="local-test-3", model_context_window=500000, reasoning_effort="medium")
     resized = await execute("changed-window", "on-request")
     assert resized is not changed and resized.tid == changed.tid
     current = (await resized.client.thread_read(resized.tid)).thread
-    assert current.model == "local-test-3" and current.reasoning_effort.value == "medium"
+    assert current.model == "local-test-3" and current.reasoning_effort.root == "medium"
     await resized.client.close()
     recovered = await execute("recovered", "on-request")
     assert recovered is not resized and recovered.tid == resized.tid
     current = (await recovered.client.thread_read(recovered.tid)).thread
-    assert current.model == "local-test-3" and current.reasoning_effort.value == "medium"
+    assert current.model == "local-test-3" and current.reasoning_effort.root == "medium"
     reviewer = await execute("reviewer", "on-request", reviewer="auto_review")
     assert reviewer is not recovered and reviewer.tid == recovered.tid
     online = await execute("network", "on-request", reviewer="auto_review", network="enabled")
@@ -1896,7 +1870,6 @@ async def _verify_connection_lifecycle(runtime, sessions, history, preferences, 
 
 @pytest.mark.anyio
 async def test_replacing_connection_reserves_session_until_shutdown(tmp_path):
-    pytest.importorskip("agent_runtime")
     runtime = NativeRuntime(tmp_path / "runtime", tmp_path)
     sessions = NativeSessions(runtime, Mock(), str, Mock(), str)
     ctx = SimpleNamespace(cwd=str(tmp_path), cid="cid", sid="sid", permissions=PermissionSettings("read-only", "never"))

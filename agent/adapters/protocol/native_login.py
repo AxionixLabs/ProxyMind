@@ -28,7 +28,7 @@ from agent.ports.mcp_oauth import McpOAuthPresenter
 from agent.protocol.json_value import ThawedJsonValue
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import AgentRuntimeConfig, AsyncAgentRuntimeClient, ReceiptStore
+    from protocol.eidos.client import EidosConfig, EidosClient, ReceiptStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,7 +39,7 @@ class NativeMcpLogin:
     cwd: Path
     open_browser: typing.Callable[[str], typing.Awaitable[bool]]
 
-    async def _configure(self, request: McpOAuthLoginRequest, store: ReceiptStore) -> AgentRuntimeConfig:
+    async def _configure(self, request: McpOAuthLoginRequest, store: ReceiptStore) -> EidosConfig:
         """只向管理连接提供当前服务和必要的环境变量。"""
         name = request.target.config_key
         url = request.target.server_url
@@ -66,13 +66,13 @@ class NativeMcpLogin:
 
     async def logout(self, target: McpOAuthTarget) -> bool:
         """删除内核保存的本地凭据，保留服务端授权和显式请求头。"""
-        from agent_runtime import AgentRuntimeError, AsyncAgentRuntimeClient, ReceiptStore
-        from agent_runtime.generated.v2_all import McpServerOauthLogoutResponse
+        from protocol.eidos.client import EidosError, EidosClient, ReceiptStore
+        from protocol.schema.eidos import McpServerOauthLogoutResponse
 
         try:
             with ReceiptStore() as store:
                 config = await self._configure(McpOAuthLoginRequest(target), store)
-                async with asyncio.timeout(30), AsyncAgentRuntimeClient(config) as client:
+                async with asyncio.timeout(30), EidosClient(config) as client:
                     await client.initialize()
                     result = await client.request(
                         "mcpServer/oauth/logout", {"name": target.config_key},
@@ -81,12 +81,12 @@ class NativeMcpLogin:
                     return result.removed
         except TimeoutError:
             raise McpOAuthError("timeout") from None
-        except (AgentRuntimeError, OSError, ValueError):
+        except (EidosError, OSError, ValueError):
             raise McpOAuthError("oauth_unavailable") from None
 
-    async def _completion(self, client: AsyncAgentRuntimeClient, name: str, login_id: str) -> None:
+    async def _completion(self, client: EidosClient, name: str, login_id: str) -> None:
         """只接收与当前服务和登录标识匹配的完成通知。"""
-        from agent_runtime.generated.v2_all import McpServerOauthLoginCompletedNotification
+        from protocol.schema.eidos import McpServerOauthLoginCompletedNotification
 
         while True:
             event = (await client.next_notification()).payload
@@ -97,10 +97,10 @@ class NativeMcpLogin:
                     return
 
     async def _manual(
-        self, client: AsyncAgentRuntimeClient, name: str, login_id: str, presenter: McpOAuthPresenter,
+        self, client: EidosClient, name: str, login_id: str, presenter: McpOAuthPresenter,
     ) -> None:
         """回环请求和粘贴共用同一次登录，任一终态都释放终端。"""
-        from agent_runtime.generated.v2_all import McpServerOauthCallbackResponse
+        from protocol.schema.eidos import McpServerOauthCallbackResponse
 
         completion = asyncio.create_task(self._completion(client, name, login_id))
         reader = asyncio.create_task(presenter.read_callback())
@@ -121,8 +121,8 @@ class NativeMcpLogin:
         self, request: McpOAuthLoginRequest, presenter: McpOAuthPresenter, *, manual: bool = False,
     ) -> None:
         """选择浏览器或隐藏粘贴方式，凭据交换由内核完成。"""
-        from agent_runtime import AgentRuntimeError, AsyncAgentRuntimeClient, ReceiptStore
-        from agent_runtime.generated.v2_all import McpServerOauthLoginResponse
+        from protocol.eidos.client import EidosError, EidosClient, ReceiptStore
+        from protocol.schema.eidos import McpServerOauthLoginResponse
 
         name = request.target.config_key
         with ReceiptStore() as store:
@@ -131,7 +131,7 @@ class NativeMcpLogin:
             if request.scopes is not None:
                 params["scopes"] = list(request.scopes)
             try:
-                async with asyncio.timeout(request.timeout_sec), AsyncAgentRuntimeClient(config) as client:
+                async with asyncio.timeout(request.timeout_sec), EidosClient(config) as client:
                     await client.initialize()
                     reply = await client.request("mcpServer/oauth/login", params, response_model=McpServerOauthLoginResponse)
                     target = urlsplit(reply.authorization_url)
@@ -146,7 +146,7 @@ class NativeMcpLogin:
                     await self._completion(client, name, reply.login_id)
             except TimeoutError:
                 raise McpOAuthError("timeout") from None
-            except (AgentRuntimeError, OSError, ValueError):
+            except (EidosError, OSError, ValueError):
                 raise McpOAuthError("oauth_unavailable") from None
 
 

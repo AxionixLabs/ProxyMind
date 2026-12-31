@@ -22,11 +22,6 @@ class KernelManifest(typing.NamedTuple):
     files: dict[str, KernelFile]
     revision: str
 
-    @property
-    def wheel(self) -> str:
-        """仅选择与本次交付内核同版本的 SDK。"""
-        return f"agent_runtime_sdk-{self.version}-py3-none-any.whl"
-
 
 def kernel_platform(ops: str) -> str:
     """将宿主系统映射到内核交付目录。"""
@@ -54,7 +49,7 @@ def kernel_programs(ops: str) -> tuple[str, ...]:
 
 
 def parse_kernel_manifest(manifest: bytes) -> KernelManifest:
-    """校验交付清单，提交号用于追溯，版本用于选择配套 SDK。"""
+    """校验交付清单，提交号用于追溯，版本用于核对程序组。"""
     try:
         index = json.loads(manifest)
     except (ValueError, UnicodeError) as error:
@@ -77,10 +72,7 @@ def parse_kernel_manifest(manifest: bytes) -> KernelManifest:
         if type(size) is not int or size <= 0 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise AppError(f"Invalid runtime manifest entry {name}")
         files[name] = KernelFile(size, digest)
-    bundle = KernelManifest(version, files, revision)
-    if "sdk/" + bundle.wheel not in files:
-        raise AppError(f"Missing agent-runtime-sdk wheel for {version}")
-    return bundle
+    return KernelManifest(version, files, revision)
 
 
 def verify_kernel_files(bundle: KernelManifest, directory: Path, assets: dict[str, str]) -> None:

@@ -83,7 +83,6 @@ def _execution(*, session_context=None) -> TurnExecution:
 
 @pytest.mark.anyio
 async def test_input_binds_only_enabled_plain_skill_references(tmp_path):
-    pytest.importorskip("agent_runtime")
     runtime = Mock()
     runtime.skill_catalog = AsyncMock(return_value=tuple(
         SkillSpec(name, "example", "project", tmp_path / name, tmp_path / name / "SKILL.md")

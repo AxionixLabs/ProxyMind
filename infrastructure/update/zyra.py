@@ -186,7 +186,7 @@ class RuntimeSource:
         args = ["--candidate", candidate] if candidate else []
         if self.component == "kernel" and action != "check":
             if not self.expected_version or self.expected_version == "0+unknown":
-                raise ValueError("Missing SDK version")
+                raise ValueError("Missing kernel version")
             args.extend(("--expected-version", self.expected_version))
             if action != "verify":
                 args.append("--require-dynamic-tools")
@@ -229,7 +229,7 @@ class RuntimeSource:
         """确保离线和联网返回的安装版本都与宿主约束一致。"""
         receipt = Receipt.parse(data, self.component, self.target)
         if self.expected_version is not None and receipt.version != self.expected_version:
-            raise ValueError("Runtime version does not match SDK")
+            raise ValueError("Runtime version does not match pinned version")
         return receipt
 
     async def upgrade(

@@ -29,9 +29,9 @@ from metadata import const
 from protocol.schema.model_config import parse_model_context_config
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import (
-        AgentRuntimeConfig,
-        AsyncAgentRuntimeClient,
+    from protocol.eidos.client import (
+        EidosConfig,
+        EidosClient,
         ReceiptStore,
     )
     from agent.domain.hooks import HookDefinitionConfig
@@ -129,16 +129,16 @@ class NativeRuntime:
             skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available, sky_server,
         )
 
-    async def resolve_binary(self, sdk_version: str) -> Path:
-        """为这次连接取得与 SDK 配对的本机入口，不在进程搜索路径中查找。"""
-        binary = await self.resolver(sdk_version) if self.resolver else self.binary
+    async def resolve_binary(self, kernel_version: str) -> Path:
+        """为这次连接取得版本匹配的本机入口，不在进程搜索路径中查找。"""
+        binary = await self.resolver(kernel_version) if self.resolver else self.binary
         if binary is None or not binary.is_absolute() or not binary.is_file():
             raise FileNotFoundError("缺少本地执行内核")
         return binary
 
-    async def _register_skills(self, client: AsyncAgentRuntimeClient) -> None:
+    async def _register_skills(self, client: EidosClient) -> None:
         """为当前内核进程登记产品随附的技能目录。"""
-        from agent_runtime.generated.v2_all import SkillsExtraRootsSetResponse
+        from protocol.schema.eidos import SkillsExtraRootsSetResponse
 
         roots = self.skill_roots()
         if roots:
@@ -147,9 +147,9 @@ class NativeRuntime:
                 response_model=SkillsExtraRootsSetResponse,
             )
 
-    async def _catalog(self, client: AsyncAgentRuntimeClient, cwd: str) -> tuple[SkillSpec, ...]:
+    async def _catalog(self, client: EidosClient, cwd: str) -> tuple[SkillSpec, ...]:
         """从指定工作区的内核目录读取本地技能，保留内核禁用状态。"""
-        from agent_runtime.generated.v2_all import SkillsListResponse
+        from protocol.schema.eidos import SkillsListResponse
 
         catalog = await client.request(
             "skills/list", {"cwds": [cwd], "forceReload": True}, response_model=SkillsListResponse,
@@ -172,23 +172,23 @@ class NativeRuntime:
         """为选择界面读取内核技能，无需发起模型请求或携带供应商凭据。"""
         if not self.resolver and (not self.binary or not self.binary.is_file()):
             return ()
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
+        from protocol.eidos.client import (
+            EidosError,
+            EidosClient,
             ReceiptStore,
         )
 
         with ReceiptStore() as store:
             config = await self.configure(cwd, {}, store, operation="management")
             try:
-                async with AsyncAgentRuntimeClient(config) as client:
+                async with EidosClient(config) as client:
                     await client.initialize()
                     await self._register_skills(client)
                     return await self.skill_catalog(client, cwd)
-            except AgentRuntimeError as error:
+            except EidosError as error:
                 raise RuntimeError("无法读取内核技能目录") from error
 
-    async def skill_catalog(self, client: AsyncAgentRuntimeClient, cwd: str) -> tuple[SkillSpec, ...]:
+    async def skill_catalog(self, client: EidosClient, cwd: str) -> tuple[SkillSpec, ...]:
         """统一首次加载和目录变化时的工作区优先级与同名去重规则。"""
         catalog = await self._catalog(client, cwd)
         priority = {"project": 0, "user": 1, "bundled": 2}
@@ -197,12 +197,12 @@ class NativeRuntime:
             unique.setdefault(skill.name.strip().casefold(), skill)
         return tuple(unique.values())
 
-    async def skills_config(self, client: AsyncAgentRuntimeClient, cwd: str) -> dict[str, ThawedJsonValue]:
+    async def skills_config(self, client: EidosClient, cwd: str) -> dict[str, ThawedJsonValue]:
         """按内核实际发现的路径应用用户选择，正文及索引由内核加载。"""
         await self._register_skills(client)
         return await self.current_skill_rules(client, cwd)
 
-    async def current_skill_rules(self, client: AsyncAgentRuntimeClient, cwd: str) -> dict[str, ThawedJsonValue]:
+    async def current_skill_rules(self, client: EidosClient, cwd: str) -> dict[str, ThawedJsonValue]:
         """提交前核对内核发现的新路径，避免复用连接时新增技能越过名称筛选。"""
         selection = SkillSelection.parse(self.skill_settings() if self.skill_settings else None)
         if not selection.enabled and not selection.disabled:
@@ -247,11 +247,11 @@ class NativeRuntime:
         user_input: bool = False,
         features: FeatureSettings = FeatureSettings(),
         agents: AgentSettings = AgentSettings(),
-    ) -> AgentRuntimeConfig:
+    ) -> EidosConfig:
         """按轮冻结模型配置，模型密钥仅通过子进程环境传递。"""
-        from agent_runtime import (
-            AgentRuntimeConfig,
-            __version__ as sdk_version,
+        from protocol.eidos.client import (
+            EidosConfig,
+            KERNEL_VERSION,
         )
 
         env = {
@@ -289,7 +289,8 @@ class NativeRuntime:
         needs_model = operation not in {"management", "shell"}
         if needs_model and (endpoint or primary.get("apikey")) and not model:
             raise ValueError(f"请在客户端 config.toml 的 {section} 中填写 model")
-        if needs_model and primary.get("enabled"):
+        # 用户命令也经由线程创建，需要提供模型服务声明，但不允许传入密钥。
+        if (needs_model or operation == "shell" and endpoint) and primary.get("enabled"):
             if model:
                 overrides.append("model=" + json.dumps(model, ensure_ascii=False))
             if endpoint:
@@ -321,8 +322,8 @@ class NativeRuntime:
                     overrides.append(prefix + f"models={{ {slug} = {{ {', '.join(capabilities)} }} }}")
                 if "model_auto_compact_token_limit" in limits:
                     overrides.append(f"model_auto_compact_token_limit={limits['model_auto_compact_token_limit']}")
-                key = primary.get("apikey")
-                if not key and provider and self.active_preferences is not None:
+                key = primary.get("apikey") if needs_model else None
+                if needs_model and not key and provider and self.active_preferences is not None:
                     current = self.active_preferences().get("primary")
                     if isinstance(current, dict) and current.get("enabled") and all(
                         current.get(field) == primary.get(field)
@@ -343,13 +344,13 @@ class NativeRuntime:
                 raise ValueError(f"请在客户端 config.toml 的 {section} 中填写 {fields}，运行 doctor 可查看配置路径")
             if key := os.environ.get("AGENT_MODEL_KEY"):
                 env["AGENT_MODEL_KEY"] = key
-        binary = await self.resolve_binary(sdk_version)
+        binary = await self.resolve_binary(KERNEL_VERSION)
         required = ("approvals", "thread/tools/replace") if is_turn else ()
         if can_ask:
             required += ("userInput",)
-        return AgentRuntimeConfig(
+        return EidosConfig(
             server_bin=str(binary), home=str(self.home), cwd=cwd,
-            config_overrides=tuple(overrides), env=env, expected_version=sdk_version,
+            config_overrides=tuple(overrides), env=env, expected_version=KERNEL_VERSION,
             required_capabilities=required,
             tool_capabilities={"dynamicTools": True, "userInput": can_ask, "approvals": True} if is_turn else None,
             callback_timeout=HOST_CALLBACK_TIMEOUT_SEC + _CALLBACK_CLEANUP_SEC,

@@ -30,6 +30,7 @@ from tests.frontends.tui.rendering.frame_scenarios import (
     document_text,
     transcript_text,
 )
+from protocol.schema import eidos as api
 
 
 @pytest.fixture
@@ -54,7 +55,6 @@ async def native_screen():
 
 @pytest.mark.anyio
 async def test_command_burst_refreshes_the_latest_line_and_stops_at_completion(native_screen, tmp_path):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime, sink = native_screen
     item = api.ThreadItem.model_validate({
         "type": "commandExecution", "id": "command", "command": "pytest",
@@ -87,7 +87,6 @@ async def test_command_burst_refreshes_the_latest_line_and_stops_at_completion(n
 
 @pytest.mark.anyio
 async def test_pending_command_previews_do_not_survive_turn_completion():
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set())
     for key in ("first", "second"):
         for delta in ("start\n", "next\n"):
@@ -105,7 +104,6 @@ async def test_pending_command_previews_do_not_survive_turn_completion():
 @pytest.mark.anyio
 @pytest.mark.parametrize("live", [False, True])
 async def test_native_search_and_image_view_have_one_visible_record_per_call(native_screen, live):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime, sink = native_screen
     items = [
         api.ThreadItem.model_validate({
@@ -143,7 +141,6 @@ async def test_native_search_and_image_view_have_one_visible_record_per_call(nat
     ({"type": "findInPage"}, "Searched page"),
 ])
 async def test_native_web_navigation_preserves_the_action_and_target(native_screen, action, label):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime, sink = native_screen
     item = api.ThreadItem.model_validate({"type": "webSearch", "id": "web", "action": action, "query": ""})
     await sink.project_item(item, completed=True)
@@ -153,7 +150,6 @@ async def test_native_web_navigation_preserves_the_action_and_target(native_scre
 
 @pytest.mark.anyio
 async def test_public_summary_title_is_scoped_transient_and_never_uses_raw_reasoning(native_screen):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime, sink = native_screen
     item = api.ThreadItem.model_validate({"type": "reasoning", "id": "r", "content": ["**raw**"]})
     scope = {"thread_id": "thread", "turn_id": "turn"}
@@ -202,7 +198,6 @@ def _usage(api, count: int):
 @pytest.mark.anyio
 @pytest.mark.parametrize("confirmed", [True, False])
 async def test_native_usage_previews_only_the_active_turn_and_commits_once(record, confirmed):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     session, resources = await resumed(record)
     runtime = TuiRuntime()
     runtime.bind_context_usage(session.context_usage)
@@ -290,7 +285,6 @@ async def test_manual_compaction_does_not_invalidate_a_fresh_usage_event(record)
 
 @pytest.mark.anyio
 async def test_native_terminal_poll_is_scoped_coalesced_and_hides_stdin():
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     sink = NativeOutput(
         AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(),
         source_thread=("thread", AsyncMock()), pending_commands={"command": "123"},
@@ -323,7 +317,6 @@ async def test_native_terminal_poll_is_scoped_coalesced_and_hides_stdin():
 
 @pytest.mark.anyio
 async def test_native_terminal_wait_leaves_tui_on_input_and_command_completion(tmp_path):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
     context = OutputSurfaceContext(surface_id="surface", cid="c", sid="s", turn_id="logical", agent_id="root")

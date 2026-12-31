@@ -24,7 +24,7 @@ from agent.protocol.json_value import (
 )
 
 if typing.TYPE_CHECKING:
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         ThreadItem,
         WebSearchThreadItem,
     )
@@ -89,7 +89,7 @@ class CommandPreview:
 
 def _web_search(item: WebSearchThreadItem) -> tuple[Payload, str]:
     """仅提取内核公开的搜索动作和目标，结果载荷不进入工具记录。"""
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         FindInPageWebSearchAction,
         OpenPageWebSearchAction,
         SearchWebSearchAction,
@@ -116,7 +116,7 @@ def _web_search(item: WebSearchThreadItem) -> tuple[Payload, str]:
 
 async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool) -> None:
     """按调用身份配对内核工具条目，实时通知与轮末缺失补写共用同一次提交。"""
-    from agent_runtime.generated.v2_all import (
+    from protocol.schema.eidos import (
         CollabAgentToolCallThreadItem,
         CommandExecutionSource,
         CommandExecutionThreadItem,

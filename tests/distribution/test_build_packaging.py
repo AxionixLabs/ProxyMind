@@ -20,13 +20,12 @@ from tests.fixtures import public_identifiers as published
 from tools import client_release
 
 
-def _write_bundle(source, ops, version, revision, wheel_data=b"sdk"):
-    wheel = f"agent_runtime_sdk-{version}-py3-none-any.whl"
+def _write_bundle(source, ops, version, revision):
     files = {}
-    for name in (*build.kernel_assets(ops), "sdk/" + wheel):
+    for name in build.kernel_assets(ops):
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = wheel_data if name == "sdk/" + wheel else name.encode()
+        data = name.encode()
         path.write_bytes(data)
         files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
     manifest = json.dumps({
@@ -35,10 +34,6 @@ def _write_bundle(source, ops, version, revision, wheel_data=b"sdk"):
     }).encode()
     (source / "manifest.json").write_bytes(manifest)
     return manifest
-
-
-def _sdk_origin(wheel: bytes) -> str:
-    return json.dumps({"archive_info": {"hashes": {"sha256": hashlib.sha256(wheel).hexdigest()}}})
 
 
 def _catalog(ops: str, bundle: build.KernelManifest) -> dict:
@@ -60,7 +55,7 @@ def _catalog(ops: str, bundle: build.KernelManifest) -> dict:
     ("darwin", "7a57de2c35e7684028ecb330a2df8b19e92713091b89c4e64b72f87455bc4c3f"),
     ("win32", "6183b99da0ccb71e866011a489e40c3c0ed95501586fccfe14d78784cea33c78"),
 ])
-def test_verified_delivery_installs_only_validated_sdk(tmp_path, ops, expected):
+def test_verified_delivery_requires_only_native_files(tmp_path, ops, expected):
     source = tmp_path / "dist"
     root = tmp_path / "client"
     manifest = _write_bundle(source, ops, "1.2.3", "a" * 40)
@@ -68,23 +63,10 @@ def test_verified_delivery_installs_only_validated_sdk(tmp_path, ops, expected):
     assert build.kernel_digest(ops, bundle) == expected
     with (
         patch.object(build, "sys", SimpleNamespace(platform=ops, executable="python")),
-        patch.object(build.importlib.metadata, "distribution") as distribution,
         patch.object(build.subprocess, "run") as install,
     ):
-        sdk = distribution.return_value
-        sdk.version = bundle.version
-        sdk.read_text.return_value = "{}"
-
-        def pip(command, *, check):
-            assert check and "--no-index" in command and "--no-deps" in command
-            staged = Path(command[-1])
-            assert staged.name == bundle.wheel
-            assert list(staged.parent.iterdir()) == [staged]
-            sdk.read_text.return_value = _sdk_origin(staged.read_bytes())
-
-        install.side_effect = pip
         environment = {"EIDOS_BUILD_DIST": str(source)}
-        for name in (*build.kernel_assets(ops), "sdk/" + bundle.wheel):
+        for name in build.kernel_assets(ops):
             asset = source / name
             original = asset.read_bytes()
             asset.write_bytes(b"broken")
@@ -94,14 +76,8 @@ def test_verified_delivery_installs_only_validated_sdk(tmp_path, ops, expected):
         install.assert_not_called()
         build.prepare_kernel(root, environment=environment)
         build.prepare_kernel(root, environment=environment)
-        install.assert_called_once()
+        install.assert_not_called()
         assert not (root / "schematic").exists()
-        sdk.read_text.return_value = _sdk_origin(b"other")
-        with pytest.raises(build.AppError, match="wheel does not match"):
-            build.validate_sdk(bundle)
-        sdk.version = "0.2.0"
-        with pytest.raises(build.AppError, match="agent-runtime-sdk"):
-            build.validate_sdk(bundle)
 
 
 @pytest.mark.parametrize("ops", ["win32", "darwin"])
@@ -112,31 +88,19 @@ def test_prepare_kernel_matches_selected_distribution_and_ignores_ambient_instal
     installer.write_bytes(b"verified installer")
     environment = {"ZYRA_BIN": str(installer)}
     bundle = build.parse_kernel_manifest(_write_bundle(source, ops, "1.2.3", "b" * 40))
-    pip_calls = []
 
     with (
         patch.object(build, "sys", SimpleNamespace(platform=ops, executable="python")),
-        patch.object(build.importlib.metadata, "distribution") as distribution,
         patch.object(build.subprocess, "run") as run,
     ):
-        sdk = distribution.return_value
-        sdk.version = bundle.version
-        sdk.read_text.return_value = "{}"
-
-        def execute(command, **options):
-            assert command[0] == "python"
-            pip_calls.append(command)
-            sdk.read_text.return_value = _sdk_origin(Path(command[-1]).read_bytes())
-
-        run.side_effect = execute
         assert build.prepare_kernel(root, environment=environment).source == source
         build.prepare_kernel(root, environment=environment)
-        assert len(pip_calls) == 1
+        run.assert_not_called()
         stage = tmp_path / "stage"
-        _write_bundle(stage, ops, "1.2.3", "c" * 40, b"new sdk")
+        _write_bundle(stage, ops, "1.2.3", "c" * 40)
         environment["EIDOS_BUILD_DIST"] = str(stage)
         assert build.prepare_kernel(root, environment=environment).source == stage
-        assert len(pip_calls) == 2
+        run.assert_not_called()
         assert not (root / "schematic").exists()
         (stage / "NOTICE").write_bytes(b"corrupt")
         with pytest.raises(build.AppError, match="integrity"):
@@ -144,7 +108,7 @@ def test_prepare_kernel_matches_selected_distribution_and_ignores_ambient_instal
         (stage / "manifest.json").unlink()
         with pytest.raises(build.AppError, match="manifest"):
             build.prepare_kernel(root, environment=environment)
-        assert len(pip_calls) == 2
+        run.assert_not_called()
 
 
 def test_prepare_kernel_explains_missing_bundle_and_install(tmp_path):
@@ -160,7 +124,7 @@ def test_prepare_kernel_explains_missing_bundle_and_install(tmp_path):
 def test_local_build_automatically_stages_then_reuses_same_revision(tmp_path, ops):
     source = tmp_path / "Eidos"
     (source / "tools").mkdir(parents=True)
-    (source / "tools/host_bundle.py").touch()
+    (source / "tools/build-runtime.mjs").touch()
     (source / ".git").mkdir()
     root = tmp_path / "client"
     cache = build.local_kernel_cache(root, ops)
@@ -173,14 +137,12 @@ def test_local_build_automatically_stages_then_reuses_same_revision(tmp_path, op
         patch.object(build, "sys", SimpleNamespace(platform=ops)),
         patch.object(client_release, "prepare_host", side_effect=stage) as prepare,
         patch.object(client_release, "run", return_value="a" * 40) as revision,
-        patch.object(build, "prepare_sdk") as sdk,
         patch.object(build, "verify_installer") as installer,
     ):
         first = build.prepare_kernel(root, environment={})
         assert first.source == cache
         assert build.prepare_kernel(root, environment={}) == first
         prepare.assert_called_once()
-        sdk.assert_called_with(cache, first.bundle)
         installer.assert_not_called()
         revision.return_value = "b" * 40
         prepare.side_effect = build.AppError("build failed")
@@ -190,13 +152,12 @@ def test_local_build_automatically_stages_then_reuses_same_revision(tmp_path, op
 
 
 @pytest.mark.parametrize("ops", ["darwin", "win32"])
-def test_local_build_checks_all_files_before_installing_sdk(tmp_path, ops):
+def test_local_build_checks_all_files_before_staging(tmp_path, ops):
     source = tmp_path / "Eidos/dist"
     root = tmp_path / "client"
     _write_bundle(source, ops, "1.0.0", "c" * 40)
     with (
         patch.object(build, "sys", SimpleNamespace(platform=ops)),
-        patch.object(build, "prepare_sdk") as sdk,
         patch.object(client_release, "prepare_host") as prepare,
     ):
         result = build.prepare_kernel(root, environment={})
@@ -210,7 +171,6 @@ def test_local_build_checks_all_files_before_installing_sdk(tmp_path, ops):
         (directory / build.kernel_programs(ops)[1]).write_bytes(b"corrupt")
         with pytest.raises(build.AppError, match="integrity"):
             build.prepare_kernel(root, environment={})
-        sdk.assert_called_once()
         prepare.assert_not_called()
 
 
@@ -240,12 +200,11 @@ def test_prepare_kernel_rejects_redirected_cache_before_pip(tmp_path):
     ({"revision": "abc1234"}, "revision"),
     ({"revision": None}, "revision"),
     ({"version": "../1.2.3"}, "version"),
-    ({"version": "1.2.4"}, "wheel"),
 ])
 def test_invalid_kernel_manifest_fails_before_install(tmp_path, change, error):
     manifest = json.dumps({
         "protocolVersion": 1, "version": "1.2.3", "revision": "a" * 40,
-        "files": {"sdk/agent_runtime_sdk-1.2.3-py3-none-any.whl": {"bytes": 1, "sha256": "0" * 64}},
+        "files": {"NOTICE": {"bytes": 1, "sha256": "0" * 64}},
         **change,
     }).encode()
     (tmp_path / "manifest.json").write_bytes(manifest)

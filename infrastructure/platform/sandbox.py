@@ -6,21 +6,19 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import functools
 import os
 import sys
 import tempfile
 import typing
 import uuid
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from agent.ports.interactive_process import TerminalSize
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import AgentRuntimeClient
-    from agent_runtime.models import (
+    from protocol.eidos.client import EidosClient
+    from protocol.schema.json_value import (
         JsonObject,
         JsonValue,
     )
@@ -182,14 +180,14 @@ class SandboxProcess:
         assert self.returncode is not None
         return self.returncode
 
-    async def read_output(self, connection: AgentRuntimeClient, pool: ThreadPoolExecutor) -> None:
-        """按 SDK 投递顺序消费当前命令的字节流，直至连接关闭。"""
-        from agent_runtime.errors import TransportClosedError
-        from agent_runtime.generated.v2_all import CommandExecOutputDeltaNotification
+    async def read_output(self, connection: EidosClient) -> None:
+        """按 协议客户端 投递顺序消费当前命令的字节流，直至连接关闭。"""
+        from protocol.eidos.errors import TransportClosedError
+        from protocol.schema.eidos import CommandExecOutputDeltaNotification
 
         try:
             while True:
-                event = await asyncio.get_running_loop().run_in_executor(pool, connection.next_notification)
+                event = await connection.next_notification()
                 if event.method != "command/exec/outputDelta":
                     continue
                 delta = event.payload
@@ -212,7 +210,7 @@ class SandboxClient:
         self.workspace_root = Path(workspace_root).resolve()
         self.executable = executable
         self.platform = platform
-        self._connections: dict[str, tuple[AgentRuntimeClient, SandboxProcess, float]] = {}
+        self._connections: dict[str, tuple[EidosClient, SandboxProcess, float]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._closed = False
 
@@ -289,15 +287,15 @@ class SandboxClient:
         code = -1
         unknown = True
         try:
-            from agent_runtime import (
-                AgentRuntimeConfig,
-                AgentRuntimeClient,
-                __version__ as sdk_version,
+            from protocol.eidos.client import (
+                EidosConfig,
+                EidosClient,
+                KERNEL_VERSION,
             )
-            from agent_runtime.errors import InternalRpcError
-            from agent_runtime.generated.v2_all import CommandExecResponse
+            from protocol.eidos.errors import InternalRpcError
+            from protocol.schema.eidos import CommandExecResponse
 
-            executable = self.executable if isinstance(self.executable, Path) else await self.executable(sdk_version)
+            executable = self.executable if isinstance(self.executable, Path) else await self.executable(KERNEL_VERSION)
             overrides = ('windows.sandbox="unelevated"',) if self.platform == "win32" else ()
             environment = _command_environment(os.environ)
             with contextlib.ExitStack() as directories:
@@ -314,34 +312,23 @@ class SandboxClient:
                             **{k: v for k, v in command_env.items() if k.upper() not in {"TEMP", "TMP", "TMPDIR"}},
                             "TEMP": scratch, "TMP": scratch, "TMPDIR": scratch,
                         }
-                config = AgentRuntimeConfig(
+                config = EidosConfig(
                     server_bin=str(executable), home=home, cwd=str(self.workspace_root),
-                    env=environment, expected_version=sdk_version, request_timeout=timeout_ms / 1000 + 10,
+                    env=environment, expected_version=KERNEL_VERSION, request_timeout=timeout_ms / 1000 + 10,
                     config_overrides=overrides + ("analytics.enabled=false", "check_for_update_on_startup=false"),
                 )
-                connection = AgentRuntimeClient(config)
-                # 请求和输出订阅都可能阻塞到命令结束，不占用负责中断、关闭的默认线程池。
-                pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="command")
+                connection = EidosClient(config)
                 reader = None
                 try:
                     loop = asyncio.get_running_loop()
-                    startup = loop.run_in_executor(pool, connection.start)
-                    try:
-                        await asyncio.shield(startup)
-                    except asyncio.CancelledError:
-                        await startup
-                        raise
-                    await loop.run_in_executor(pool, connection.initialize)
+                    await connection.start()
+                    await connection.initialize()
                     deadline = loop.time() + timeout_ms / 1000
                     self._connections[process.pid] = (connection, process, deadline)
-                    request = functools.partial(
-                        connection.request, "command/exec", params, response_model=CommandExecResponse,
-                    )
-                    response = loop.run_in_executor(pool, request)
-                    reader = asyncio.create_task(process.read_output(connection, pool))
+                    reader = asyncio.create_task(process.read_output(connection))
                     ready.set_result(None)
                     try:
-                        result = await response
+                        result = await connection.request("command/exec", params, response_model=CommandExecResponse)
                     except InternalRpcError as error:
                         # Windows 受限命令以 RPC 错误返回超时，连接丢失仍是结果未知。
                         if self.platform != "win32" or error.message != "exec failed: sandbox error: command timed out":
@@ -358,12 +345,9 @@ class SandboxClient:
                     unknown = False
                 finally:
                     self._connections.pop(process.pid, None)
-                    try:
-                        await asyncio.to_thread(connection.close)
-                        if reader is not None:
-                            await reader
-                    finally:
-                        pool.shutdown(wait=False)
+                    await connection.close()
+                    if reader is not None:
+                        await reader
         except Exception as error:
             if not ready.done():
                 ready.set_exception(SandboxUnavailable(str(error), stage="handshake"))
@@ -378,11 +362,11 @@ class SandboxClient:
         self, process_id: str, action: str, *, tty: bool, data: bytes = b"", size: TerminalSize | None = None,
     ) -> None:
         """只向原连接发送控制请求，TTY 中断和 EOF 使用终端控制字节。"""
-        from agent_runtime.errors import (
-            AgentRuntimeError,
+        from protocol.eidos.errors import (
+            EidosError,
             TransportClosedError,
         )
-        from agent_runtime.generated.v2_all import (
+        from protocol.schema.eidos import (
             CommandExecResizeResponse,
             CommandExecTerminateResponse,
             CommandExecWriteResponse,
@@ -406,20 +390,20 @@ class SandboxClient:
                     await process.wait()
                     return
                 if action in {"terminate", "kill"} or (action == "interrupt" and not tty):
-                    await asyncio.to_thread(connection.request, "command/exec/terminate", params, response_model=CommandExecTerminateResponse)
+                    await connection.request("command/exec/terminate", params, response_model=CommandExecTerminateResponse)
                 elif action == "resize" and size is not None:
                     params["size"] = {"rows": size.rows, "cols": size.columns}
-                    await asyncio.to_thread(connection.request, "command/exec/resize", params, response_model=CommandExecResizeResponse)
+                    await connection.request("command/exec/resize", params, response_model=CommandExecResizeResponse)
                 else:
                     if action == "eof" and not tty:
                         params["closeStdin"] = True
                     else:
                         payload = {"interrupt": b"\x03", "eof": b"\x04"}.get(action, data)
                         params["deltaBase64"] = base64.b64encode(payload).decode("ascii")
-                    await asyncio.to_thread(connection.request, "command/exec/write", params, response_model=CommandExecWriteResponse)
+                    await connection.request("command/exec/write", params, response_model=CommandExecWriteResponse)
         except (TimeoutError, TransportClosedError, OSError) as error:
             raise SandboxOutcomeUnknown(str(error), stage="control") from error
-        except AgentRuntimeError as error:
+        except EidosError as error:
             raise SandboxProtocolError("command_control_failed", str(error), stage="control") from error
 
     async def close(self) -> None:

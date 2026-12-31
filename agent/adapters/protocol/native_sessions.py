@@ -54,12 +54,12 @@ from protocol.schema.identifiers import (
 
 
 if typing.TYPE_CHECKING:
-    from agent_runtime import (
-        AgentRuntimeConfig,
-        AsyncAgentRuntimeClient,
+    from protocol.eidos.client import (
+        EidosConfig,
+        EidosClient,
         ReceiptStore,
     )
-    from agent_runtime.generated.v2_all import ThreadResumeResponse
+    from protocol.schema.eidos import ThreadResumeResponse
     from agent.adapters.protocol.native_callbacks import (
         HostCallbacks,
         Payload,
@@ -118,10 +118,10 @@ def _history_messages(history: ConversationHistoryPort, sid: str) -> typing.Iter
 class NativeConnection:
     """由会话适配器独占进程和回执库，空闲时不持有前端或审批回调。"""
 
-    config: AgentRuntimeConfig
+    config: EidosConfig
     settings: Payload
     resources: contextlib.AsyncExitStack = field(default_factory=contextlib.AsyncExitStack)
-    client: AsyncAgentRuntimeClient = field(init=False)
+    client: EidosClient = field(init=False)
     tid: str | None = None
     initial_binding: ThreadBinding | None = None
     host: HostCallbacks | None = None
@@ -155,14 +155,14 @@ class NativeConnection:
 
     async def _refresh_skills(self, runtime: NativeRuntime, tid: str, cwd: str) -> None:
         """合并同时写入的技能变化，目录失效时保留上次可用快照。"""
-        from agent_runtime import AgentRuntimeError
+        from protocol.eidos.client import EidosError
 
         while self.skills_dirty and runtime.on_skills is not None:
             self.skills_dirty = False
             try:
                 async with asyncio.timeout(5):
                     catalog = await runtime.skill_catalog(self.client, cwd)
-            except (AgentRuntimeError, OSError, ValueError):
+            except (EidosError, OSError, ValueError):
                 if runtime.on_warning and self.skills_refresh is asyncio.current_task():
                     runtime.on_warning(cwd, "技能目录刷新失败，已保留上次结果。")
                 continue
@@ -174,8 +174,8 @@ class NativeConnection:
 
     async def observe(self, runtime: NativeRuntime, tid: str) -> None:
         """独占连接级通知，轮次流和独立管理操作各自使用专用订阅。"""
-        from agent_runtime import AgentRuntimeError
-        from agent_runtime.generated.v2_all import (
+        from protocol.eidos.client import EidosError
+        from protocol.schema.eidos import (
             ConfigWarningNotification,
             GuardianWarningNotification,
             McpServerStatusUpdatedNotification,
@@ -217,19 +217,19 @@ class NativeConnection:
                         continue
                     if event.thread_id is None or event.thread_id == tid:
                         runtime.on_warning(cwd, event.message)
-        except (AgentRuntimeError, OSError):
+        except (EidosError, OSError):
             self.reusable = False
 
     async def open(self, home: Path) -> None:
         """先打开持久回执，再启动进程，退出时按相反顺序关闭。"""
-        from agent_runtime import (
-            AsyncAgentRuntimeClient,
+        from protocol.eidos.client import (
+            EidosClient,
             ReceiptStore,
         )
 
         store = self.resources.enter_context(ReceiptStore(str(home / "receipts.sqlite3")))
         self.client = await self.resources.enter_async_context(
-            AsyncAgentRuntimeClient(replace(self.config, receipts=store), approval_handler=self.answer)
+            EidosClient(replace(self.config, receipts=store), handler=self.answer)
         )
         await self.client.initialize()
 
@@ -261,7 +261,7 @@ class NativeConnection:
                     await task
 
 
-def _settings_delta(previous: AgentRuntimeConfig, current: AgentRuntimeConfig) -> Payload | None:
+def _settings_delta(previous: EidosConfig, current: EidosConfig) -> Payload | None:
     """仅允许在凭据、模型能力、工作区和其余进程参数不变时热切换模型及推理强度。"""
     if previous == current:
         return {}
@@ -282,7 +282,7 @@ def _settings_delta(previous: AgentRuntimeConfig, current: AgentRuntimeConfig) -
 
 
 async def resume_thread(
-    client: AsyncAgentRuntimeClient, tid: str, config: AgentRuntimeConfig,
+    client: EidosClient, tid: str, config: EidosConfig,
     params: Payload, extensions: Payload,
 ) -> ThreadResumeResponse:
     """恢复时只请求线程元数据，按当前模型配置覆盖并核对内核持久设置。"""
@@ -305,7 +305,7 @@ async def resume_thread(
         (isinstance(model, str) and thread.model != model)
         or (isinstance(provider, str) and thread.model_provider != provider)
         or (isinstance(effort, str) and (
-            thread.reasoning_effort is None or thread.reasoning_effort.value != effort
+            thread.reasoning_effort is None or thread.reasoning_effort.root != effort
         ))
     ):
         raise RuntimeError("内核未确认当前模型或推理强度，已停止提交")
@@ -315,11 +315,11 @@ async def resume_thread(
 @contextlib.asynccontextmanager
 async def connect_thread(
     runtime: NativeRuntime, sessions: NativeSessions | None, host: HostCallbacks,
-    config: AgentRuntimeConfig, params: Payload, extensions: Payload,
+    config: EidosConfig, params: Payload, extensions: Payload,
     history: ConversationHistoryPort, *, review: bool,
 ) -> typing.AsyncIterator[NativeConnection]:
     """在会话范围借用独占连接，配置变更或异常退出时释放进程。"""
-    from agent_runtime import AgentRuntimeError
+    from protocol.eidos.client import EidosError
 
     ctx = host.context
     binding = ThreadBinding(runtime.home, ctx.cwd, ctx.cid, ctx.sid)
@@ -360,13 +360,13 @@ async def connect_thread(
                 effort = current.thread.reasoning_effort
                 if (
                     ("model" in delta and current.thread.model != delta["model"])
-                    or ("effort" in delta and (effort is None or effort.value != delta["effort"]))
+                    or ("effort" in delta and (effort is None or effort.root != delta["effort"]))
                     or await runtime.current_skill_rules(connection.client, ctx.cwd) != previous.skill_rules
                 ):
                     connection = NativeConnection(config, settings, host=host)
                 else:
                     connection.config = config
-            except (AgentRuntimeError, OSError, TimeoutError):
+            except (EidosError, OSError, TimeoutError):
                 connection = NativeConnection(config, settings, host=host)
         elif previous is not None:
             connection = NativeConnection(config, settings, host=host)
@@ -449,7 +449,7 @@ class NativeSessions:
     workspace: typing.Callable[[], str]
     writer: TranscriptFactory
     path: typing.Callable[[str], str]
-    active_threads: dict[str, tuple[str, AsyncAgentRuntimeClient]] = field(default_factory=dict)
+    active_threads: dict[str, tuple[str, EidosClient]] = field(default_factory=dict)
     controls: dict[tuple[str, str, str], typing.Callable[[SteerTurnInput], typing.Awaitable[bool | None]]] = field(default_factory=dict)
 
     connections: dict[tuple[str, str], NativeConnection] = field(default_factory=dict, repr=False)
@@ -508,9 +508,9 @@ class NativeSessions:
             return confirmed
         if not (self.runtime.home / "threads.sqlite3").is_file():
             return None
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
+        from protocol.eidos.client import (
+            EidosError,
+            EidosClient,
             ReceiptStore,
         )
         cwd = self.workspace()
@@ -528,12 +528,12 @@ class NativeSessions:
                 return None
             config = await self.runtime.configure(cwd, {}, store, operation="management")
             try:
-                async with AsyncAgentRuntimeClient(config) as client:
+                async with EidosClient(config) as client:
                     await client.initialize()
                     turn = await recorded_turn(
                         client, store, tid, turn_id, client_message_id=turn_id if recover_input else None,
                     )
-            except (AgentRuntimeError, OSError, ValueError):
+            except (EidosError, OSError, ValueError):
                 return None
         if turn is None or not turn.id or turn.status.value not in {"completed", "failed", "interrupted"}:
             return None
@@ -551,7 +551,7 @@ class NativeSessions:
             if confirmed is not None:
                 return confirmed
             if recover_input:
-                # SDK 的原始回执可能迟到，不用无条件写入覆盖它。
+                # 协议客户端的原始回执可能迟到，不用无条件写入覆盖它。
                 with ReceiptStore(receipts) as current:
                     if current.turn(tid, turn_id) != receipt or not self._has_input_marker(coordinates):
                         return None
@@ -621,9 +621,9 @@ class NativeSessions:
         self, cwd: str, tid: str, before: str | None, reserve: typing.Callable[[], None],
     ) -> str:
         """仅让内核复制线程上下文和工具调用，不在分支时触发推理。"""
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
+        from protocol.eidos.client import (
+            EidosError,
+            EidosClient,
             ReceiptStore,
         )
 
@@ -640,11 +640,11 @@ class NativeSessions:
             if before:
                 params["beforeTurnId"] = self._boundary(store, tid, before)
             try:
-                async with AsyncAgentRuntimeClient(config) as client:
+                async with EidosClient(config) as client:
                     await client.initialize()
                     reserve()
                     return (await client.thread_fork(tid, params)).thread.id
-            except AgentRuntimeError as error:
+            except EidosError as error:
                 raise RuntimeError(f"内核分支未确认 · {error}") from error
 
     async def fork_session(
@@ -773,20 +773,20 @@ class NativeSessions:
 
     async def _delete_thread(self, tid: str) -> None:
         """向本地进程提交已知线程标识，无需配置模型。"""
-        from agent_runtime import (
-            AgentRuntimeError,
-            AsyncAgentRuntimeClient,
+        from protocol.eidos.client import (
+            EidosError,
+            EidosClient,
             ReceiptStore,
         )
-        from agent_runtime.generated.v2_all import ThreadDeleteResponse
+        from protocol.schema.eidos import ThreadDeleteResponse
 
         with ReceiptStore() as store:
             config = await self.runtime.configure(self.workspace(), {}, store, operation="management")
             try:
-                async with AsyncAgentRuntimeClient(config) as client:
+                async with EidosClient(config) as client:
                     await client.initialize()
                     await client.request("thread/delete", {"threadId": tid}, response_model=ThreadDeleteResponse)
-            except AgentRuntimeError as exc:
+            except EidosError as exc:
                 raise ThreadDeletionError(outcome="unknown", code="thread_delete_failed") from exc
 
     async def recover(self, request: ThreadDeletionRequest) -> ThreadDeletionReceipt:

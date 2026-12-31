@@ -84,8 +84,7 @@ async def test_packaged_clients_never_follow_foreign_install_roots(tmp_path: Pat
 
 
 @pytest.mark.anyio
-async def test_managed_kernel_is_lazy_sdk_pinned_and_cannot_use_environment_overrides(tmp_path: Path) -> None:
-    sdk = pytest.importorskip("agent_runtime")
+async def test_managed_kernel_is_lazy_release_pinned_and_cannot_use_environment_overrides(tmp_path: Path) -> None:
     active = _group(tmp_path)
     layout = ApplicationLayout("packaged", sys.platform, tmp_path / published.COMMAND, tmp_path)
     installer = layout.root / zyra.INSTALLER
@@ -94,8 +93,6 @@ async def test_managed_kernel_is_lazy_sdk_pinned_and_cannot_use_environment_over
     with (
         _runtime_environment({"EIDOS_SERVER_BIN": "ignored", "ZYRA_BIN": "ignored"}),
         patch.object(kernel, "runtimes_dir", return_value=tmp_path / "runtimes"),
-        patch.object(sdk, "__version__", active.version),
-        patch.object(kernel, "version", return_value=active.version),
         patch.object(zyra.RuntimeSource, "schedule") as updates,
         patch.object(asyncio, "create_subprocess_exec", side_effect=[
             _process(None), _process(active), _process(active),
@@ -118,7 +115,7 @@ async def test_managed_kernel_is_lazy_sdk_pinned_and_cannot_use_environment_over
 
 
 @pytest.mark.anyio
-async def test_background_kernel_checks_sdk_before_preparing_and_activating(tmp_path: Path) -> None:
+async def test_background_kernel_checks_release_before_preparing_and_activating(tmp_path: Path) -> None:
     active, candidate = _group(tmp_path), _group(tmp_path, "b" * 64)
     installer = tmp_path / zyra.INSTALLER
     installer.write_bytes(b"installer")
@@ -147,7 +144,7 @@ async def test_background_kernel_checks_sdk_before_preparing_and_activating(tmp_
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("fault", ["sdk", "version", "entry", "target", "digest", "missing", "extra"])
+@pytest.mark.parametrize("fault", ["version", "entry", "target", "digest", "missing", "extra"])
 async def test_untrusted_or_unmatched_kernel_never_launches(tmp_path: Path, fault: str) -> None:
     active = _group(tmp_path)
     root = Path(active.root)
@@ -160,15 +157,14 @@ async def test_untrusted_or_unmatched_kernel_never_launches(tmp_path: Path, faul
         "target": {"target": "foreign"}, "digest": {"manifestSha256": "b" * 64},
     }.get(fault, {})
     data = active.model_copy(update=values).model_dump_json().encode()
-    resolve = kernel.KernelResolver(tmp_path / zyra.INSTALLER, True)
+    resolve = kernel.KernelResolver(tmp_path / zyra.INSTALLER)
     with (
-        patch.object(kernel, "version", return_value="9.9.9" if fault == "sdk" else active.version),
         patch.object(zyra.RuntimeSource, "invoke", return_value=data) as invoke,
         patch.object(zyra.RuntimeSource, "schedule") as updates,
     ):
         with pytest.raises(ValueError):
             await resolve(active.version)
-        assert invoke.await_count == (0 if fault == "sdk" else 1)
+        assert invoke.await_count == 1
         updates.assert_not_called()
 
 
@@ -188,13 +184,11 @@ def _local_group(root: Path, ops: str) -> Path:
     group = root / folder
     group.mkdir(parents=True)
     files = {}
-    for name in (*kernel_programs(ops), "agent_runtime_sdk-0.1.0-py3-none-any.whl"):
+    for name in kernel_programs(ops):
         content = name.encode()
-        directory = "sdk" if name.endswith(".whl") else folder
-        files[f"{directory}/{name}"] = {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
-        if directory == folder:
-            (group / name).write_bytes(content)
-            (group / name).chmod(0o700)
+        files[f"{folder}/{name}"] = {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+        (group / name).write_bytes(content)
+        (group / name).chmod(0o700)
     (root / "manifest.json").write_text(json.dumps({
         "protocolVersion": 1, "version": "0.1.0", "revision": "a" * 40, "files": files,
     }))
@@ -216,7 +210,6 @@ async def test_offline_kernel_is_bound_to_application_and_rechecked(tmp_path, op
         patch.object(kernel, "sys", SimpleNamespace(platform=ops)),
         patch.object(zyra, "sys", SimpleNamespace(platform=ops, modules=sys.modules, executable=sys.executable)),
         _runtime_environment({}),
-        patch.object(kernel, "version", return_value="0.1.0"),
         patch.object(kernel, "native_target", return_value="darwin-arm64" if ops == "darwin" else "win32-x64"),
         patch.object(kernel, "macos_path_has_quarantine", return_value=False),
         patch.object(zyra.RuntimeSource, "invoke") as invoke,
@@ -263,7 +256,6 @@ async def test_managed_installation_failure_never_selects_a_local_group(tmp_path
     if present:
         (tmp_path / zyra.INSTALLER).touch()
     with (
-        patch.object(kernel, "version", return_value="0.1.0"),
         patch.object(kernel, "_local_entry") as local,
         pytest.raises(ValueError),
     ):

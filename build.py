@@ -4,7 +4,6 @@
 import asyncio
 import errno
 import hashlib
-import importlib.metadata
 import json
 import os
 import plistlib
@@ -365,7 +364,7 @@ def macos_bundle_executables(target: Path, launcher: Path) -> tuple[Path, ...]:
 
 
 class KernelSource(typing.NamedTuple):
-    """经过完整性校验的本机内核与配套 SDK。"""
+    """经过完整性校验的本机内核及许可。"""
 
     source: Path
     bundle: KernelManifest
@@ -444,48 +443,11 @@ def kernel_digest(ops: str, bundle: KernelManifest) -> str:
     return hashlib.sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
 
 
-def validate_sdk(bundle: KernelManifest) -> None:
-    """核对实际安装的宿主 SDK 版本和 pip 记录的 wheel 摘要。"""
-    wheel_hash = bundle.files["sdk/" + bundle.wheel].sha256
-    try:
-        sdk = importlib.metadata.distribution("agent-runtime-sdk")
-    except importlib.metadata.PackageNotFoundError as exc:
-        raise AppError("Install the local agent-runtime-sdk wheel before building") from exc
-    if sdk.version != bundle.version:
-        raise AppError(f"Expected agent-runtime-sdk {bundle.version}")
-    try:
-        origin = json.loads(sdk.read_text("direct_url.json") or "{}")
-    except ValueError as error:
-        raise AppError("Invalid agent-runtime-sdk installation metadata") from error
-    archive = origin.get("archive_info") if isinstance(origin, dict) else None
-    hashes = archive.get("hashes") if isinstance(archive, dict) else None
-    if not isinstance(hashes, dict) or hashes.get("sha256") != wheel_hash:
-        raise AppError("Installed agent-runtime-sdk wheel does not match the kernel manifest")
-
-
-def prepare_sdk(source: Path, bundle: KernelManifest) -> None:
-    """仅当已安装的 SDK 不一致时才从复核后的本地副本安装。"""
-    try:
-        validate_sdk(bundle)
-    except AppError:
-        with tempfile.TemporaryDirectory() as temporary:
-            stage = Path(temporary)
-            wheel = bundle.wheel
-            shutil.copyfile(source / "sdk" / wheel, stage / wheel)
-            verify_kernel_files(bundle, stage, {"sdk/" + wheel: wheel})
-            subprocess.run([
-                sys.executable, "-m", "pip", "install", "--no-index", "--no-deps",
-                "--force-reinstall", str(stage / wheel),
-            ], check=True)
-        validate_sdk(bundle)
-
-
 def read_kernel(source: Path) -> KernelManifest:
-    """依次校验原生程序组、SDK 和许可，禁止把未核验的内核交给安装器。"""
+    """依次校验原生程序组和许可，禁止把未核验的内核交给安装器。"""
     bundle = parse_kernel_manifest(read_manifest(source))
     verify_local_group(source, sys.platform, bundle)
-    paths = [*KERNEL_NOTICES, "sdk/" + bundle.wheel]
-    verify_kernel_files(bundle, source, {name: name for name in paths})
+    verify_kernel_files(bundle, source, {name: name for name in KERNEL_NOTICES})
     return bundle
 
 
@@ -506,7 +468,7 @@ def verify_installer(ops: str, bundle: KernelManifest, installer: Path) -> str:
         raise AppError("Unexpected embedded kernel catalog target")
     release = catalog.releases[0]
     if release.version != bundle.version or release.manifestSha256 != kernel_digest(ops, bundle):
-        raise AppError("Embedded kernel catalog and SDK distribution disagree")
+        raise AppError("Embedded kernel catalog and native distribution disagree")
     return digest
 
 
@@ -525,7 +487,7 @@ def prepare_local_cache(root: Path, ops: str) -> Path:
         current = parse_kernel_manifest(read_manifest(cache))
         if (source / ".git").exists() and run(source, "git", "rev-parse", "HEAD", capture=True) == current.revision:
             return cache
-    if not (source / "tools/host_bundle.py").is_file():
+    if not (source / "tools/build-runtime.mjs").is_file():
         raise AppError(
             f"未找到 {source / 'dist/manifest.json'}。请将 Eidos 放到项目同级目录。"
         )
@@ -547,7 +509,7 @@ def prepare_local_cache(root: Path, ops: str) -> Path:
 
 
 def prepare_kernel(root: Path, *, environment: typing.Mapping[str, str] | None = None) -> KernelSource:
-    """准备运行库的内核输入和宿主 SDK，未提供交付包时按源码版本复用构建缓存。"""
+    """准备运行库的内核输入，未提供交付包时按源码版本复用构建缓存。"""
     env = os.environ if environment is None else environment
     configured = env.get("EIDOS_BUILD_DIST")
     source = Path(configured) if configured is not None else root.parent / "Eidos" / "dist"
@@ -557,7 +519,6 @@ def prepare_kernel(root: Path, *, environment: typing.Mapping[str, str] | None =
     if configured is None and not manifest.exists() and not manifest.is_symlink():
         source = prepare_local_cache(root, sys.platform)
     bundle = read_kernel(source)
-    prepare_sdk(source, bundle)
     compile_log(f"已核验执行内核 {bundle.version} ({bundle.revision[:8]}) {source}")
     return KernelSource(source, bundle)
 
@@ -667,10 +628,6 @@ async def packaging() -> tuple[
         "--nofollow-import-to=botocore",
         "--nofollow-import-to=s3transfer",
         f"--include-package=pygments",
-        "--include-package=agent_runtime",
-        # 生成的协议类型集中在一个大型模块中，逐条优化会显著拖慢构建。
-        "--noinclude-custom-mode=agent_runtime.generated.v2_all:bytecode",
-        "--include-distribution-metadata=agent-runtime-sdk",
         f"--include-data-dir=infrastructure/services/configuration_host/assets=web",
         f"--output-folder-name={const.APP_NAME}",
         f"--output-filename={const.APP_NAME}",

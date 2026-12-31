@@ -46,6 +46,8 @@ from agent.ports.conversation import (
     ConfirmedTurn,
     LocalSessionsPort,
 )
+from protocol.eidos import client as native_api
+from protocol.schema import eidos as api
 
 
 class _Attachments:
@@ -244,8 +246,7 @@ async def test_durable_gate_waits_for_terminal_then_dispatches_fifo(
 
 @pytest.mark.anyio
 async def test_interrupt_after_completion_still_verifies_pending_steer(tmp_path):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
-    errors = pytest.importorskip("agent_runtime.errors")
+    from protocol.eidos import errors
     sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), Mock(), str, Mock(), str)
     kernel = NativeKernel(sessions.runtime, sessions.history, sessions=sessions)
     client = Mock()
@@ -275,7 +276,6 @@ async def test_interrupt_after_completion_still_verifies_pending_steer(tmp_path)
 @pytest.mark.anyio
 @pytest.mark.parametrize("case", ["echo", "lost", "discarded", "ambiguous", "unreadable", "unknown"])
 async def test_steer_only_commits_after_echo_or_verified_history(tmp_path, case):
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     sessions = NativeSessions(NativeRuntime(tmp_path / "runtime", tmp_path), Mock(), str, Mock(), str)
     runtime = TuiRuntime()
     client = Mock()
@@ -350,8 +350,7 @@ async def test_steer_only_commits_after_echo_or_verified_history(tmp_path, case)
     ("no_turn", False), ("busy", False), ("lost", None), ("internal", None), ("foreign", None),
 ])
 async def test_steer_checks_explicit_rejection_and_response_identity(tmp_path, case, expected):
-    errors = pytest.importorskip("agent_runtime.errors")
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
+    from protocol.eidos import errors
     runtime = NativeRuntime(tmp_path / "runtime", tmp_path)
     sessions = NativeSessions(runtime, Mock(), str, Mock(), str)
     kernel = NativeKernel(runtime, sessions.history, sessions=sessions)
@@ -385,16 +384,15 @@ async def test_steer_checks_explicit_rejection_and_response_identity(tmp_path, c
 
 @pytest.mark.anyio
 async def test_rejection_during_stream_does_not_undo_an_accepted_turn(tmp_path):
-    sdk = pytest.importorskip("agent_runtime")
-    errors = pytest.importorskip("agent_runtime.errors")
+    from protocol.eidos import errors
     kernel = NativeKernel(NativeRuntime(tmp_path / "runtime", tmp_path), Mock())
     context = SimpleNamespace(turn_id="key", cid="c", sid="s", session_state=Mock())
     execution = SimpleNamespace(context=context, goal=None, message="hello", input_payload={})
     client = Mock()
-    client.submit_once = AsyncMock(return_value=sdk.TurnSubmission("physical", True))
+    client.submit_once = AsyncMock(return_value=native_api.TurnSubmission("physical", True))
     sink = Mock()
     sink.stream = AsyncMock(side_effect=errors.InvalidParamsError(-32602, "later request failed"))
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         token = ("turn", "tid", "key")
         store.claim(token, {})
         store.record(token, "accepted", "physical", {})
@@ -407,8 +405,6 @@ async def test_rejection_during_stream_does_not_undo_an_accepted_turn(tmp_path):
 @pytest.mark.anyio
 @pytest.mark.parametrize("case", ["unique", "missing", "duplicate", "changed", "legacy", "active"])
 async def test_unknown_start_requires_unique_input_across_all_pages(case):
-    sdk = pytest.importorskip("agent_runtime")
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     client = AsyncMock()
 
     def page(turn, message_id, cursor=None):
@@ -428,7 +424,7 @@ async def test_unknown_start_requires_unique_input_across_all_pages(case):
         ]}),
         page("physical", "different" if case == "changed" else "logical"),
     ]
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         store.claim(("turn", "tid", "logical"), {})
         original = store.turn("tid", "logical")
         result = await recorded_turn(
@@ -455,8 +451,6 @@ async def test_unknown_start_requires_unique_input_across_all_pages(case):
     ("accepted", None, "other", "completed"),
 ])
 async def test_receipt_checks_last_goal_turn_and_pages_only_the_matched_items(stored, current, latest, expected):
-    sdk = pytest.importorskip("agent_runtime")
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     client = AsyncMock()
     pages = []
     if current:
@@ -466,7 +460,7 @@ async def test_receipt_checks_last_goal_turn_and_pages_only_the_matched_items(st
         pages.append(SimpleNamespace(data=[turn], next_cursor="next" if identity != "physical" else None))
     pages.append(SimpleNamespace(data=[], next_cursor=None))
     client.request.side_effect = pages
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         key = ("turn", "tid", "logical")
         store.claim(key, {})
         store.record(key, stored, "physical", {})
@@ -478,8 +472,6 @@ async def test_receipt_checks_last_goal_turn_and_pages_only_the_matched_items(st
 
 @pytest.mark.anyio
 async def test_matching_turn_on_a_looping_history_page_is_not_confirmed():
-    sdk = pytest.importorskip("agent_runtime")
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     client = AsyncMock()
     client.request.side_effect = [
         api.ThreadTurnsListResponse.model_validate({
@@ -487,7 +479,7 @@ async def test_matching_turn_on_a_looping_history_page_is_not_confirmed():
         })
         for turn in ("other", "physical")
     ]
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         key = ("turn", "tid", "logical")
         store.claim(key, {})
         store.record(key, "accepted", "physical", {})
@@ -498,10 +490,9 @@ async def test_matching_turn_on_a_looping_history_page_is_not_confirmed():
 
 @pytest.mark.anyio
 async def test_foreign_goal_cannot_unlock_a_pending_turn():
-    sdk = pytest.importorskip("agent_runtime")
     client = AsyncMock()
     client.request.return_value = SimpleNamespace(goal=SimpleNamespace(thread_id="other"))
-    with sdk.ReceiptStore() as store:
+    with native_api.ReceiptStore() as store:
         key = ("turn", "tid", "logical")
         store.claim(key, {})
         store.record(key, "active", "physical", {})
@@ -513,15 +504,13 @@ async def test_foreign_goal_cannot_unlock_a_pending_turn():
 @pytest.mark.anyio
 @pytest.mark.parametrize("already_written", [False, True])
 async def test_disconnect_recovers_one_final_answer_before_unlocking(tmp_path, already_written):
-    sdk = pytest.importorskip("agent_runtime")
-    api = pytest.importorskip("agent_runtime.generated.v2_all")
     application = open_turn_application(tmp_path / "runtime.db")
     command = _durable_command(session_id="session", run_id="run", turn_id="turn")
     coordinates = command.coordinates
     assert coordinates is not None
     tid = "native-thread"
     ThreadBinding(tmp_path, "", coordinates.cid, coordinates.sid).resolve(tid)
-    with sdk.ReceiptStore(str(tmp_path / "receipts.sqlite3")) as store:
+    with native_api.ReceiptStore(str(tmp_path / "receipts.sqlite3")) as store:
         key = ("turn", tid, coordinates.turn_id)
         store.claim(key, {})
         store.record(key, "accepted", "native-turn", {})
@@ -548,7 +537,7 @@ async def test_disconnect_recovers_one_final_answer_before_unlocking(tmp_path, a
 
     try:
         await application.submit(command, disconnect)
-        with patch.object(NativeRuntime, "configure"), patch.object(sdk, "AsyncAgentRuntimeClient") as create:
+        with patch.object(NativeRuntime, "configure"), patch.object(native_api, "EidosClient") as create:
             create.return_value.__aenter__.return_value = client
             page = SimpleNamespace(data=[turn.model_copy(update={"id": "different"})], next_cursor=None)
             items = SimpleNamespace(
