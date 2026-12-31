@@ -38,9 +38,9 @@ sandbox_cloud = true
    只申请所需组，不混入 `tasks.*` 权限。
 2. 仅把响应的 `key_id` 提供给运营方。运营方须单独授权压测项目和模板、沙箱及联网范围。
    未开通时 `/mcp` 返回 403。撤销时由设备持有者调用 `DELETE /v1/agent/keys/{key_id}`。
-3. 将返回的 `token` 通过环境变量 `PIKA_CLOUD_TOKEN` 注入启动 Pika 的进程。
+3. 将返回的 `token` 通过环境变量 `PIKA_CLOUD_TOKEN` 注入启动客户端的进程。
    设备主密钥、订阅凭据和模型密钥均不能代替云工具子密钥。不要把令牌写入 TOML 或链接。
-4. 启动 Pika，在 `/mcp` 检查 `cloud` 服务。启用工具组时请勿手动注册同名服务。
+4. 启动客户端，在 `/mcp` 检查 `cloud` 服务。启用工具组时请勿手动注册同名服务。
    Eidos 通过 Streamable HTTP 直连该服务源的 `/mcp`，无需保持监听。
 
 | 开关 | 可见工具 |

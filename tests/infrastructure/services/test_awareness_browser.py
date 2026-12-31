@@ -72,7 +72,7 @@ def choose_option(page, field, value):
 
 def _bind_browser_socket(sock: socket.socket) -> None:
     """在动态端口段绑定测试服务，避开系统自动分配的浏览器受限端口。"""
-    ports = random.sample(range(49_152, 65_536), k=16)
+    ports = random.Random(0).sample(range(49_152, 65_536), k=16)
     for port in ports:
         try:
             sock.bind(("127.0.0.1", port))
@@ -121,9 +121,14 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             page.locator(".thought-tools").click()
             playwright.expect(page.locator("#tools")).to_be_visible()
             tool = page.locator("#hosted-tools-perf-engine")
+            sandbox = page.locator("#hosted-tools-sandbox-cloud")
             initial = tool.is_checked()
-            page.locator(".capability").first.click()
+            assert not initial and not sandbox.is_checked()
+            page.locator(".capability").filter(has=tool).click()
             assert tool.is_checked() != initial
+            assert not sandbox.is_checked()
+            page.locator(".capability").filter(has=sandbox).click()
+            assert sandbox.is_checked() and tool.is_checked()
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-tools-dirty", "true")
             page.locator(".thought-tools").click()
             playwright.expect(page.locator("#tools")).to_be_hidden()
@@ -132,6 +137,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-dirty", "false")
             response = page.request.get(awareness_url + "/api/pref").json()
             assert response["data"]["hosted_tools"]["groups"]["perf_engine"] != initial
+            assert response["data"]["hosted_tools"]["groups"]["sandbox_cloud"] is True
             page.locator(".thought-service").click()
             playwright.expect(page.locator("#service")).to_be_visible()
             fill_property(page, "service-domain", "not-a-domain")
