@@ -60,6 +60,7 @@ class EidosConfig:
     receipts: ReceiptStore | None = None
     server_url: str | None = None
     server_token: str | None = field(default=None, repr=False)
+    standard_form_input: bool = False
 
 
 class Handshake(BaseModel):
@@ -128,10 +129,15 @@ class EidosClient:
             tools.setdefault("approvals", True)
         elif any(tools.get(k) for k in ("userInput", "dynamicTools", "approvals")):
             raise EidosError("缺少宿主交互处理器")
+        extensions: JsonObject = {"agent/tools": tools}
+        if self.config.standard_form_input:
+            if self.config.server_url is not None or tools.get("userInput") is not True or tools.get("approvals") is not True:
+                raise EidosError("标准表单需要本地交互与审批能力")
+            extensions["openai/standard-form-input"] = {}
         try:
             reply = await self.request("initialize", {
                 "clientInfo": {"name": const.APP_NAME, "title": const.APP_DESC, "version": const.APP_VERSION},
-                "capabilities": {"experimentalApi": True, "extensions": {"agent/tools": tools}},
+                "capabilities": {"experimentalApi": True, "extensions": extensions},
             }, response_model=Handshake)
         except ValidationError as exc:
             raise EidosError("内核初始化响应无效") from exc

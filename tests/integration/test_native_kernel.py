@@ -1280,7 +1280,7 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
         try:
             context = SimpleNamespace(
                 cwd=str(tmp_path), cid="client", sid="session", session_state=None, turn_id="question",
-                agent=SimpleNamespace(agent_id="root"), permissions=PermissionSettings("read-only", "never"),
+                source="tui", agent=SimpleNamespace(agent_id="root", depth=0), permissions=PermissionSettings("read-only", "never"),
             )
             host = HostCallbacks(context, {}, {"primary": {
                 "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",

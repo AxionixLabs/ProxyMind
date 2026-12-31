@@ -656,7 +656,7 @@ class NativeKernel:
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         extensions = (
             self.runtime.extensions(ctx.cwd, include_mcp=False) if self.review or self.user_shell
-            else await self.runtime.turn_extensions(ctx.cwd)
+            else await self.runtime.turn_extensions(ctx.cwd, bind_sky=host.bind_sky)
         )
         config = await self.runtime.configure(
             ctx.cwd, host.preferences, None,

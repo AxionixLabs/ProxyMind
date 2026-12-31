@@ -16,6 +16,7 @@ from dataclasses import (
 from pathlib import Path
 
 from agent.adapters.protocol.native_config import HOST_CALLBACK_TIMEOUT_SEC
+from agent.adapters.protocol.native_sky import SkyAuthorization
 from agent.application.mcp.elicitation import (
     elicitation_form,
     elicitation_text,
@@ -324,6 +325,19 @@ class HostCallbacks:
     _names: dict[str, str] = field(default_factory=dict, init=False)
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
+    _sky: SkyAuthorization | None = field(default=None, init=False)
+
+    def bind_sky(self, server: Payload) -> None:
+        """仅在本地内置运行库经核验并通过重名检查后启用宿主授权。"""
+        env = server.get("env", {})
+        if not isinstance(env, dict):
+            raise ValueError("Invalid Sky environment")
+        surfaces = env.get("SKY_SURFACES", "")
+        if not isinstance(surfaces, str):
+            raise ValueError("Invalid Sky surfaces")
+        enabled = surfaces.split(",")
+        server["env"] = {**env, "SKY_AUTHORIZATION": "host-v1"}
+        self._sky = SkyAuthorization("computer" in enabled, "browser" in enabled)
 
     def __post_init__(self) -> None:
         """冻结本轮唯一映射，拒绝别名冲突和未实际登记的名称。"""
@@ -517,6 +531,20 @@ class HostCallbacks:
             ctx = self.context
             identity = f"mcp-input-{uuid.uuid4().hex}"
             meta = params.get("_meta")
+            if isinstance(meta, dict) and "sky/authorization" in meta:
+                info = meta["sky/authorization"]
+                if (self._sky is None or server != "cua_repl" or environment is not None
+                        or not isinstance(info, dict) or len(meta) != 1):
+                    return declined
+                invocation = McpInvocation(ctx.sid, ctx.turn_id, identity, ctx.agent.agent_id)
+                if (schema.get("type") != "object" or schema.get("required") != ["allow"]
+                        or schema.get("properties") != {"allow": {"type": "boolean"}}):
+                    return declined
+                decision = await self._sky.decide(
+                    active, lambda: self.active_turn is active, info,
+                    elicitation_text(params.get("message"), limit=65536), invocation, ctx.permissions, self.elicitation,
+                )
+                return {"action": decision, "content": {"allow": True} if decision == "accept" else None, "_meta": None}
             if meta:
                 if not isinstance(meta, dict) or meta.get("agent_runtime_approval_kind") != "mcp_tool_call":
                     return declined

@@ -404,6 +404,13 @@ async def connect_thread(
     from protocol.eidos.client import EidosError
 
     ctx = host.context
+    # 完全访问模式只向明确支持表单的用户根线程转发非空输入请求。
+    if (
+        not review and host.elicitation is not None and not host.source
+        and config.server_url is None and (config.tool_capabilities or {}).get("userInput") is True
+        and ctx.source == "tui" and ctx.agent.depth == 0
+    ):
+        config = replace(config, standard_form_input=True)
     binding = ThreadBinding(runtime.home, ctx.cwd, ctx.cid, ctx.sid)
     tid = binding.resolve()
     scope = (ctx.cid, ctx.sid)
@@ -478,7 +485,10 @@ async def connect_thread(
             if tid:
                 thread = await resume_thread(client, tid, config, params, overrides)
             else:
-                thread = await client.thread_start({**params, "config": overrides, "dynamicTools": specs})
+                start: Payload = {**params, "config": overrides, "dynamicTools": specs}
+                if config.standard_form_input:
+                    start["threadSource"] = "user"
+                thread = await client.thread_start(start)
                 tid = thread.thread.id
             sandbox = thread.sandbox.root
             connection.verify_permissions(thread, restoring=False)

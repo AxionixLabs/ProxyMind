@@ -323,7 +323,7 @@ def test_native_mcp_remember_scope_and_details_on_small_screen(tmp_path, reposit
 @pytest.mark.parametrize(("decision", "expected", "status"), [
     (PtyKey.ENTER, "21", "Completed"),
     (PtyKey.ESCAPE, "Execution cancelled", "Cancelled"),
-    ("4", "Execution declined", "Denied"),
+    ("5", "Execution declined", "Denied"),
 ])
 def test_builtin_sky_confirms_once_and_preserves_draft(tmp_path, repository_root, decision, expected, status):
     if not os.environ.get("ZYRA_INSTALL_ROOT") or not os.environ.get("ZYRA_BIN"):
@@ -333,14 +333,15 @@ def test_builtin_sky_confirms_once_and_preserves_draft(tmp_path, repository_root
                      ready, release, replies)
     with _native_terminal(
         tmp_path, repository_root, handler, model="tty-check", route="chat_completions",
-        features={"js_repl": True, "computer": True},
+        features={"js_repl": True, "computer": True}, arguments=("-s", "workspace-write"),
     ) as term:
         _start(term, ready, release)
-        labels = ("1. Allow", "2. Allow scripts for this turn", "3. Allow scripts and window listing for this turn", "4. Deny")
+        labels = ("1. Allow", "2. Allow scripts for this turn", "3. Allow scripts and window listing for this turn",
+                  "4. Allow scripts and computer use for this turn", "5. Deny")
         screen = _visible(term, "Sky · Approval required", "Allow Sky to run this script?", *labels,
                           "enter to submit | esc to cancel")
         assert "Submit" not in screen and "nodeRepl.write(12+9)" in screen
-        if decision == "4":
+        if decision == "5":
             term.resize(TerminalSize(columns=32, rows=10))
             term.send_key(PtyKey.CTRL_N)
             _visible(term, "› 2. Allow scripts for this", "turn")
