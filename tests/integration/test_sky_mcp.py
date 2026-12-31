@@ -16,13 +16,17 @@ from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.domain.policies import preset_permissions
 from infrastructure.sidecars import sky
 from infrastructure.update.sky_manifest import ENTRY, NODE, verify_sky_manifest
-from infrastructure.update.zyra import native_target
+from infrastructure.update.zyra import (
+    Receipt,
+    native_target,
+)
+from tests.fixtures.sky import sky_receipt
 
 
 @pytest.mark.anyio
 async def test_sky_connection_requires_verified_runtime_and_explicit_surfaces(tmp_path):
     runtime = sky.SkyRuntime(tmp_path)
-    bundle = sky.SkyBundle(tmp_path / NODE, tmp_path / ENTRY)
+    bundle = sky.SkyBundle(tmp_path / NODE, tmp_path / ENTRY, isolated_browser=False)
     driver = tmp_path / "driver"
     with (
         patch.object(sky, "installer_available", return_value=False) as available,
@@ -61,6 +65,34 @@ async def test_sky_connection_requires_verified_runtime_and_explicit_surfaces(tm
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("launch", [None, "default", "isolated"])
+async def test_browser_requires_explicit_capability_and_survives_missing_native_driver(tmp_path, launch):
+    runtime = sky.SkyRuntime(tmp_path)
+    receipt = Receipt.model_validate(sky_receipt(tmp_path, browser_launch=launch))
+    runtime.bundle = sky.SkyBundle.from_verified(receipt)
+    driver = tmp_path / "driver"
+    with (
+        patch.object(sky, "installer_available", return_value=True),
+        patch.object(sky, "sys", SimpleNamespace(platform="darwin")),
+        patch.object(sky, "DesktopRuntimeInstaller") as installer,
+    ):
+        installer.return_value.ensure = AsyncMock(side_effect=[driver, ValueError()])
+        combined = await runtime.server(enabled=True, computer=True)
+        env = {"SKY_DESKTOP_DRIVER": str(driver), "SKY_SURFACES": "computer"}
+        if launch == "isolated":
+            env.update(SKY_SURFACES="computer,browser", SKY_BROWSER_LAUNCH="isolated")
+        assert combined["env"] == env
+        fallback = await runtime.server(enabled=True, computer=True)
+        assert fallback["env"] == (
+            {"SKY_SURFACES": "browser", "SKY_BROWSER_LAUNCH": "isolated"} if launch == "isolated" else {}
+        )
+        assert runtime.desktop_ready == (launch == "isolated")
+        assert (await runtime.server(enabled=True, computer=False))["env"] == {}
+        assert not runtime.desktop_ready
+        assert await runtime.server(enabled=False, computer=True) is None
+
+
+@pytest.mark.anyio
 async def test_merge_keeps_external_servers_and_fails_closed_on_conflict(tmp_path):
     servers = {"docs": {"command": "docs"}}
     warning = Mock()
@@ -86,9 +118,9 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path, hoste
     if not os.environ.get("SKY_TEST_ROOT"):
         pytest.skip("Set SKY_TEST_ROOT to the staged Sky cua_node directory")
     root = Path(os.environ["SKY_TEST_ROOT"]).resolve()
-    verify_sky_manifest(root, native_target())
+    manifest = verify_sky_manifest(root, native_target())
     sky_runtime = sky.SkyRuntime(tmp_path)
-    sky_runtime.bundle = sky.SkyBundle(root / NODE, root / ENTRY)
+    sky_runtime.bundle = sky.SkyBundle(root / NODE, root / ENTRY, manifest.isolated_browser)
     with patch.object(sky, "installer_available", return_value=True):
         config = await sky_runtime.server(enabled=True, computer=False)
     dialog = AsyncMock()

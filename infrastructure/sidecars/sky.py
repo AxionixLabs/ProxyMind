@@ -35,6 +35,7 @@ class SkyBundle:
 
     node: Path
     entry: Path
+    isolated_browser: bool
 
     @classmethod
     def from_verified(cls, receipt: Receipt) -> "SkyBundle":
@@ -51,7 +52,7 @@ class SkyBundle:
         manifest = verify_sky_manifest(root, receipt.target)
         if manifest.version != receipt.version or manifest.sha256 != receipt.manifestSha256:
             raise ValueError("Sky manifest does not match the installation receipt")
-        return cls(node, entry)
+        return cls(node, entry, manifest.isolated_browser)
 
 
 def _validate_server(receipt: Receipt) -> None:
@@ -114,6 +115,7 @@ class SkyRuntime:
         if self.bundle is None:
             self.bundle = await resolve_bundle(self.installer, install=True)
         env: dict[str, ThawedJsonValue] = {}
+        surfaces: list[str] = []
         if computer and sys.platform in {"win32", "darwin"}:
             try:
                 if self.driver is None:
@@ -125,10 +127,16 @@ class SkyRuntime:
                     raise ValueError("Expected absolute Sky driver path")
             except (AppError, OSError, ValueError):
                 if on_warning:
-                    on_warning("Could not install or verify the desktop driver. Only Sky scripts are available for this turn.")
+                    on_warning("Could not install or verify the desktop driver. Native app controls are unavailable this turn.")
             else:
-                env = {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(path)}
-                self.desktop_ready = True
+                env["SKY_DESKTOP_DRIVER"] = str(path)
+                surfaces.append("computer")
+        if computer and self.bundle.isolated_browser:
+            env["SKY_BROWSER_LAUNCH"] = "isolated"
+            surfaces.append("browser")
+        if surfaces:
+            env["SKY_SURFACES"] = ",".join(surfaces)
+            self.desktop_ready = True
         return {
             "command": str(self.bundle.node), "args": [str(self.bundle.entry), "--stdio"],
             "env": env, "enabled_tools": ["js", "js_reset"], "tool_timeout_sec": 600,

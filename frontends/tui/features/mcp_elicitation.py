@@ -464,15 +464,26 @@ async def _single_choice(
         )
     else:
         values = {f"choice:{index}": value for index, (value, _) in enumerate(question.choices)}
-        options = tuple(MenuOption(key, label) for key, (_, label) in zip(values, question.choices, strict=True))
+        summaries = dict(question.choice_descriptions) if sky else {}
+        options = tuple(
+            MenuOption(key, label, compact_label=summaries.get(value, ""))
+            for key, (value, label) in zip(values, question.choices, strict=True)
+        )
     if not sky or question.kind != "boolean":
         options += (MenuOption("decline", "Deny" if sky else "Decline"),)
     selected = next((index for index, value in enumerate(values.values()) if value == question.default), 0)
     title = "Sky · Approval required" if sky else f"MCP · {request.server} · {question.title}"
+    compact_title = f"Sky · {question.title}" if sky and question.title else title
     source = f"Agent {request.invocation.agent_id}"
-    body = tuple(line for line in (source, request.message, question.description) if line)
+    lines: tuple[str, ...]
+    if sky:
+        heading = f"{source} · {question.description}" if question.description else source
+        lines = (heading, *request.message.splitlines())
+    else:
+        lines = (source, request.message, question.description)
+    body = tuple(line for line in lines if line)
     decision = await select(MenuRequest(
-        title=title, compact_title=title, body=body, body_wrap=True, compact_body=request.message,
+        title=title, compact_title=compact_title, body=body, body_wrap=True, compact_body=request.message,
         options=options, selected=selected, footer_hint=_SUBMIT_FOOTER, footer_tone=MenuFooterTone.KEY_EMPHASIS,
     ))
     if decision == "decline":

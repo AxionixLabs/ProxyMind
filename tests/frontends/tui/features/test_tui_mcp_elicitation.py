@@ -233,7 +233,8 @@ async def test_desktop_scope_is_a_single_explicit_choice(decision, action, conte
     select.assert_awaited_once()
     menu = select.await_args.args[0]
     assert menu.selected == 0
-    assert menu.title == menu.compact_title == "Sky · Approval required"
+    assert menu.title == "Sky · Approval required"
+    assert menu.compact_title == "Sky · Window access"
     assert [option.label for option in menu.options] == ["Allow", "Allow window listing for this turn", "Deny"]
     assert response.action == action
     assert dict(response.content) == content

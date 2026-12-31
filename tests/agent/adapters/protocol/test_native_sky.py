@@ -46,6 +46,25 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", *
     assert result == {"action": expected, "content": {"allow": True} if expected == "accept" else None, "_meta": None}
 
 
+async def test_system_permission_recheck_remains_interactive_with_a_turn_grant():
+    host = setup_host("computer", "settings", "recheck")
+    await ask(host)
+    await ask(host, "list_windows", 1)
+    for choice in ("settings", "recheck"):
+        result = await host.answer("mcpServer/elicitation/request", {
+            "mode": "form", "threadId": "thread", "turnId": "turn", "serverName": "cua_repl",
+            "message": "Accessibility\nEnable access for the app shown by macOS.",
+            "requestedSchema": {
+                "type": "object", "required": ["scope"], "properties": {"scope": {
+                    "type": "string", "title": "System permission",
+                    "oneOf": [{"const": "recheck", "title": "Recheck"}, {"const": "settings", "title": "Settings…"}],
+                }},
+            },
+        })
+        assert result == {"action": "accept", "content": {"scope": choice}, "_meta": None}
+    assert host.elicitation.request_elicitation.await_count == 3
+
+
 async def test_one_interaction_covers_multiple_cells_only_in_the_first_window():
     host = setup_host("computer", "cancel")
     await ask(host)

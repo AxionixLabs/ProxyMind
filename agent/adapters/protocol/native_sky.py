@@ -172,20 +172,26 @@ class SkyAuthorization:
         if dialog is None:
             return "decline"
         choices = [("once", "Allow")]
+        summaries: list[tuple[str, str]] = []
+        notice = ""
         if action == "script":
             choices.append(("scripts", "Allow scripts for this turn"))
-            notice = "Allow Sky to run this script? Scripts can access the network."
+            summaries.append(("scripts", "Scripts/turn"))
+            notice = "Allow Sky to run this script?"
+            message += "\nScripts can access the network."
             if self.computer:
-                notice += " Window listing includes app lookup, titles, positions, and process IDs."
+                message += " Window listing includes app lookup, titles, positions, and process IDs."
                 if sys.platform == "darwin":
-                    notice += " macOS may request Accessibility for all apps."
+                    message += " macOS may request Accessibility for all apps."
                 choices.append(("list", "Allow scripts and window listing for this turn"))
+                summaries.append(("list", "List + JS/turn"))
                 if not read_only:
-                    notice += " Computer use includes listing windows, reading, capturing and controlling the first window used."
+                    message += " Computer use includes listing windows, reading, capturing and controlling the first window used."
                     choices.append(("computer", "Allow scripts and computer use for this turn"))
-            message = notice + "\n" + message
+                    summaries.append(("computer", "Control + JS/turn"))
         elif action in {"list_windows", "find_app"}:
             choices.append(("list", "Allow app lookup and window listing for this turn"))
+            summaries.append(("list", "Apps + windows/turn"))
         elif target and not sensitive:
             if action in {"observe", "screenshot"}:
                 choices.append(("capture", "Allow reading and capturing this window for this turn")
@@ -194,7 +200,10 @@ class SkyAuthorization:
                 choices.append(("control", "Allow reading, capturing and controlling this window for this turn"))
         request = ElicitationRequest(
             invocation.call_id, "cua_repl", invocation, elicitation_text(message, limit=65536),
-            fields=(ElicitationField("scope", "Approval required", "", "string", True, choices=tuple(choices)),),
+            fields=(ElicitationField(
+                "scope", action.replace("_", " ").capitalize(), notice, "string", True,
+                choices=tuple(choices), choice_descriptions=tuple(summaries),
+            ),),
         )
         try:
             async with asyncio.timeout(_APPROVAL_TIMEOUT):

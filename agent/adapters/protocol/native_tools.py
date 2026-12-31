@@ -362,6 +362,10 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
     javascript = isinstance(item, McpToolCallThreadItem) and name == CUA_REPL_JS_TOOL
     if javascript:
         data = {"output" if ok else "error": text}
+        if not ok and item.result and isinstance(item.result.structured_content, dict):
+            permission = item.result.structured_content.get("permissionRequired")
+            if isinstance(permission, str) and permission in {"accessibility", "capture", "post", "listen"}:
+                data["permission_required"] = permission
     payload.update({
         "ok": ok, "status": status, "duration_ms": duration,
         "result": {"ok": ok, "text": text, "data": data, "attachments": []},

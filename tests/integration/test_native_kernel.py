@@ -548,6 +548,25 @@ async def test_sky_native_mcp_events_render_title_without_forwarding_images(ok):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("permission", ["capture", "accessibility", "post", "listen", "unknown", {"bad": True}])
+async def test_sky_forward_only_recognized_permission_codes_from_failed_tool(permission):
+    output = SimpleNamespace(presentation=AsyncMock())
+    sink = NativeOutput(output, Mock(), Mock(), {}, {}, AsyncMock(), set())
+    item = api.ThreadItem.model_validate({
+        "type": "mcpToolCall", "server": "cua_repl", "tool": "js", "arguments": {}, "id": "check",
+        "status": "failed", "result": {
+            "content": [{"type": "text", "text": "Grant access"}],
+            "structuredContent": {"permissionRequired": permission, "private": "not for display"},
+        },
+    })
+    await sink.project_item(item, completed=True)
+    expected = {"error": "Grant access"}
+    if permission in ("capture", "accessibility", "post", "listen"):
+        expected["permission_required"] = permission
+    assert output.presentation.emit.await_args.args[0].data == expected
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("case", ["command", "declined", "dynamic", "files"])
 async def test_native_tool_history_matches_frontend_and_deduplicates_events(tmp_path, case):
     payload = {

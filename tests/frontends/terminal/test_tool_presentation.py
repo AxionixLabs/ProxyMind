@@ -1685,6 +1685,11 @@ def test_javascript_title_falls_back_without_deriving_a_label_from_source(title)
     ("Desktop action cancelled. Do not replay. Variables cleared.", "Cancelled"),
     ("Desktop action approval timed out. Do not replay. Variables cleared.", "Approval timed out"),
     ("Desktop action driver failed. Do not replay. Variables cleared.", "Driver error"),
+    ("Browser action declined. Do not replay. Variables cleared.", "Denied"),
+    ("Browser action approval timed out. Do not replay. Variables cleared.", "Approval timed out"),
+    ("Desktop action requires a desktop driver update. Do not replay. Variables cleared.", "Driver update required"),
+    ("TypeError: Browser action declined. Do not replay. Variables cleared.", "Failed"),
+    ("Desktop action application match is ambiguous. Do not replay. Variables cleared.", "Multiple matches"),
     ("Desktop action delivery uncertain. Do not replay. Variables cleared.", "Delivery unconfirmed"),
     ("Error: Execution declined", "Failed"),
 ])
@@ -1694,6 +1699,15 @@ def test_javascript_approval_outcomes_in_title_and_transcript(error, status):
                                              data={"output" if ok else "error": error}, text=error)
         for render in (render_javascript_result_view, render_javascript_result_transcript_view):
             assert render(view).plain_text.splitlines()[0] == f"• 查看窗口 · {expected}"
+
+
+def test_permission_hint_uses_the_driver_status_even_when_the_explanation_changes() -> None:
+    view = build_native_tool_result_view(
+        "cua_repl_js", {"title": "列出窗口"}, ok=False,
+        data={"error": "请授权辅助功能。", "permission_required": "accessibility"},
+    )
+    for render in (render_javascript_result_view, render_javascript_result_transcript_view):
+        assert render(view).plain_text.splitlines()[0] == "• 列出窗口 · Permission required"
 
 
 @pytest.mark.parametrize("ok", [True, False])

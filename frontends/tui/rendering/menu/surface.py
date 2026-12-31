@@ -439,7 +439,7 @@ def _option_row_groups(
         row_request = compact_request
         if (
             compact and active and request.page is None and request.row_display is MenuRowDisplay.WRAPPED
-            and not option.compact_label and not option.detail and not option.selected_detail and not option.columns
+            and not option.detail and not option.selected_detail and not option.columns
             and row_budget is not None and available < get_cwidth(option.label) <= available * row_budget
         ):
             row_request = request

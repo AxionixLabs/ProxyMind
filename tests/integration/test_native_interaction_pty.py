@@ -342,6 +342,10 @@ def test_builtin_sky_confirms_once_and_preserves_draft(tmp_path, repository_root
                           "enter to submit | esc to cancel")
         assert "Submit" not in screen and "nodeRepl.write(12+9)" in screen
         if decision == "5":
+            term.resize(TerminalSize(columns=32, rows=14))
+            _visible(term, "nodeRepl.write(12+9)", "Scripts/turn", "List + JS/turn", "Control + JS/turn")
+            term.resize(TerminalSize(columns=20, rows=10))
+            _visible(term, "Sky · Script", "nodeRepl.write")
             term.resize(TerminalSize(columns=32, rows=10))
             term.send_key(PtyKey.CTRL_N)
             _visible(term, "› 2. Allow scripts for this", "turn")

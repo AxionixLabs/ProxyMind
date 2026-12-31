@@ -28,10 +28,11 @@ class MissingStandaloneMcp(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class SkyManifest:
-    """从同一份已核验清单取得版本和完整摘要，供回执与发行目录比对。"""
+    """从同一份已核验清单取得版本、完整摘要和独立启动能力。"""
 
     version: str
     sha256: str
+    isolated_browser: bool
 
 
 def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
@@ -74,7 +75,11 @@ def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
         with (root / member).open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != files[member]:
                 raise ValueError("Sky worker or MCP entry integrity check failed: invalid digest")
-    return SkyManifest(version, hashlib.sha256(raw).hexdigest())
+    browser = manifest.get("browser")
+    return SkyManifest(
+        version, hashlib.sha256(raw).hexdigest(),
+        isolated_browser=isinstance(browser, dict) and browser.get("launch") == "isolated",
+    )
 
 
 if __name__ == '__main__':

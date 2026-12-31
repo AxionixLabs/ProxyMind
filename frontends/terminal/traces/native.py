@@ -264,26 +264,37 @@ def render_tool_result_entries(
     )]
 
 
-def _script_status(ok: bool, error: JsonValue) -> str:
+def _script_status(ok: bool, error: JsonValue, permission: JsonValue) -> str:
     """只解释运行时的完整错误回执，脚本输出和普通异常不改变授权状态。"""
     if ok:
         return "Completed"
+    if isinstance(permission, str):
+        return "Permission required"
     if not isinstance(error, str):
         return "Failed"
+    device, separator, detail = error.partition(" action ")
+    suffix = ". Do not replay. Variables cleared."
+    if separator and device in {"Browser", "Desktop"} and detail.endswith(suffix):
+        reason = detail.removesuffix(suffix)
+        return {
+            "cancelled": "Cancelled",
+            "declined": "Denied",
+            "approval timed out": "Approval timed out",
+            "approval unavailable": "Approval unavailable",
+            "stale target": "Target changed",
+            "permission denied": "Permission denied",
+            "input busy": "Input busy",
+            "desktop busy": "Desktop busy",
+            "delivery uncertain": "Delivery unconfirmed",
+            "driver failed": "Driver error",
+            "requires a desktop driver update": "Driver update required",
+            "application match is ambiguous": "Multiple matches",
+            "application failed to open": "Launch failed",
+        }.get(reason, "Failed")
     return {
         "Execution cancelled": "Cancelled",
         "Execution declined": "Denied",
         "Script approval timed out. No script was run.": "Approval timed out",
-        "Desktop action cancelled. Do not replay. Variables cleared.": "Cancelled",
-        "Desktop action declined. Do not replay. Variables cleared.": "Denied",
-        "Desktop action approval timed out. Do not replay. Variables cleared.": "Approval timed out",
-        "Desktop action approval unavailable. Do not replay. Variables cleared.": "Approval unavailable",
-        "Desktop action stale target. Do not replay. Variables cleared.": "Target changed",
-        "Desktop action permission denied. Do not replay. Variables cleared.": "Permission denied",
-        "Desktop action input busy. Do not replay. Variables cleared.": "Input busy",
-        "Desktop action desktop busy. Do not replay. Variables cleared.": "Desktop busy",
-        "Desktop action delivery uncertain. Do not replay. Variables cleared.": "Delivery unconfirmed",
-        "Desktop action driver failed. Do not replay. Variables cleared.": "Driver error",
     }.get(error, "Failed")
 
 
@@ -305,7 +316,8 @@ def render_tool_trace(
     spec = tool_display_spec(name)
     if spec.kind is ToolDisplayKind.JAVASCRIPT:
         return _javascript_title(
-            args.get("title"), spec.display_name or name, _script_status(ok, payload.get("error")),
+            args.get("title"), spec.display_name or name,
+            _script_status(ok, payload.get("error"), payload.get("permission_required")),
             terminal_width=terminal_width, measure_width=measure_width,
         )
     if spec.display_name:
