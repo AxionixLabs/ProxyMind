@@ -11,6 +11,7 @@ from pathlib import Path
 
 from infrastructure.update.zyra import (
     MAX_METADATA,
+    Receipt,
     is_link_or_reparse_point,
     parse_metadata,
 )
@@ -23,7 +24,7 @@ MAX_WORKER_BYTES = 64 << 20
 
 
 class MissingStandaloneMcp(ValueError):
-    """旧版运行库仍提供工作进程，但不能独立承接内核的 MCP 会话。"""
+    """旧版运行库不能通过独立 MCP 连接向宿主逐步申请授权。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +36,7 @@ class SkyManifest:
     isolated_browser: bool
 
 
-def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
+def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = None) -> SkyManifest:
     """只接受固定的本机入口和协议，按清单核对服务和工作进程。"""
     path = root / "manifest.json"
     if not path.is_file() or is_link_or_reparse_point(path):
@@ -47,13 +48,9 @@ def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
     mcp = manifest.get("standalone_mcp")
     files = manifest.get("files")
     version = manifest.get("version")
-    if "standalone_mcp" not in manifest and api == {"protocol": 1, "worker": WORKER}:
-        raise MissingStandaloneMcp("Sky manifest is missing standalone_mcp")
     if (
         type(manifest.get("protocol")) is not int or manifest["protocol"] != 1
         or not isinstance(api, dict) or type(api.get("protocol")) is not int
-        or not isinstance(mcp, dict) or any(type(n) is not int for n in mcp.values())
-        or mcp != {"protocol": 1, "driver": 1}
         or api != {"protocol": 1, "worker": WORKER}
         or not isinstance(version, str) or not version
         or f"{manifest.get('platform')}-{manifest.get('arch')}" != target
@@ -61,6 +58,9 @@ def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
         or manifest.get("mcp_entry") != ENTRY or not isinstance(files, dict)
     ):
         raise ValueError("Expected Sky Node REPL protocol 1")
+    sha256 = hashlib.sha256(raw).hexdigest()
+    if receipt is not None and (version != receipt.version or sha256 != receipt.manifestSha256):
+        raise ValueError("Sky manifest does not match the installation receipt")
     for member in (NODE, ENTRY, WORKER):
         file = root / member
         digest = files.get(member)
@@ -75,9 +75,17 @@ def verify_sky_manifest(root: Path, target: str) -> SkyManifest:
         with (root / member).open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != files[member]:
                 raise ValueError("Sky worker or MCP entry integrity check failed: invalid digest")
+    if "standalone_mcp" not in manifest:
+        raise MissingStandaloneMcp("Sky manifest is missing standalone_mcp")
+    if not isinstance(mcp, dict) or type(mcp.get("protocol")) is not int or type(mcp.get("driver")) is not int:
+        raise ValueError("Expected Sky standalone_mcp protocol 1")
+    if mcp == {"protocol": 1, "driver": 1}:
+        raise MissingStandaloneMcp("Sky standalone_mcp is missing host-v1 authorization")
+    if mcp != {"protocol": 1, "driver": 1, "authorization": "host-v1"}:
+        raise ValueError("Expected Sky standalone_mcp protocol 1 with host-v1 authorization")
     browser = manifest.get("browser")
     return SkyManifest(
-        version, hashlib.sha256(raw).hexdigest(),
+        version, sha256,
         isolated_browser=isinstance(browser, dict) and browser.get("launch") == "isolated",
     )
 

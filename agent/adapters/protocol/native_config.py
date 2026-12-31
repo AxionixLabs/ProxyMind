@@ -138,7 +138,7 @@ class NativeRuntime:
         }
 
     async def turn_extensions(
-        self, cwd: str, *, bind_sky: typing.Callable[[dict[str, ThawedJsonValue]], None] | None = None,
+        self, cwd: str, *, bind_sky: typing.Callable[[dict[str, ThawedJsonValue]], None],
     ) -> dict[str, ThawedJsonValue]:
         """合并本轮可用的独立 Sky 连接，保留用户配置和内核的工具发现。"""
         extensions = self.extensions(cwd)
@@ -154,9 +154,8 @@ class NativeRuntime:
             servers = extensions.setdefault("mcp_servers", {})
             if not isinstance(servers, dict) or "cua_repl" in servers:
                 raise ValueError("The MCP server name cua_repl conflicts with the built-in Sky connection.")
-            if bind_sky is not None:
-                server = dict(server)
-                bind_sky(server)
+            server = dict(server)
+            bind_sky(server)
             servers["cua_repl"] = server
         return extensions
 

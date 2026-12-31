@@ -132,6 +132,9 @@ def test_worker_entry_must_be_pinned_before_packing(tmp_path):
         invalid = sky_receipt(tmp_path, extra_worker_field=True)
         with pytest.raises(AppError, match="protocol"):
             release.prepare_object(installer, Path(invalid["root"]), tmp_path, publisher, channel)
+        legacy = sky_receipt(tmp_path, authorization=None)
+        with pytest.raises(AppError, match="host-v1"):
+            release.prepare_object(installer, Path(legacy["root"]), tmp_path, publisher, channel)
         assert pack.call_count == 1
 
 

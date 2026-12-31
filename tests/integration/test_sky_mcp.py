@@ -100,41 +100,48 @@ async def test_merge_keeps_external_servers_and_fails_closed_on_conflict(tmp_pat
     runtime = NativeRuntime.discover(
         tmp_path, tmp_path, extension_settings=lambda _: ((), servers), sky_server=resolver, on_warning=warning,
     )
-    extensions = await runtime.turn_extensions("project")
-    assert extensions["mcp_servers"] == {**servers, "cua_repl": {"command": "verified"}}
+    host = HostCallbacks(SimpleNamespace(), {}, None)
+    extensions = await runtime.turn_extensions("project", bind_sky=host.bind_sky)
+    assert extensions["mcp_servers"] == {
+        **servers, "cua_repl": {"command": "verified", "env": {"SKY_AUTHORIZATION": "host-v1"}},
+    }
+    assert resolver.return_value == {"command": "verified"}
     assert "cua_repl" not in servers
     resolver.side_effect = RuntimeError("private diagnostics")
-    assert (await runtime.turn_extensions("project"))["mcp_servers"] == servers
+    assert (await runtime.turn_extensions("project", bind_sky=host.bind_sky))["mcp_servers"] == servers
     assert "private" not in warning.call_args.args[1]
     resolver.side_effect = None
     servers["cua_repl"] = {"command": "conflict"}
     with pytest.raises(ValueError, match="cua_repl"):
-        await runtime.turn_extensions("project")
+        await runtime.turn_extensions("project", bind_sky=host.bind_sky)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("hosted", [False, True])
-async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path, hosted):
+async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
     if not os.environ.get("SKY_TEST_ROOT"):
         pytest.skip("Set SKY_TEST_ROOT to the staged Sky cua_node directory")
     root = Path(os.environ["SKY_TEST_ROOT"]).resolve()
     manifest = verify_sky_manifest(root, native_target())
     sky_runtime = sky.SkyRuntime(tmp_path)
     sky_runtime.bundle = sky.SkyBundle(root / NODE, root / ENTRY, manifest.isolated_browser)
-    with patch.object(sky, "installer_available", return_value=True):
-        config = await sky_runtime.server(enabled=True, computer=False)
+    with (
+        patch.object(sky, "installer_available", return_value=True),
+        patch.object(sky, "DesktopRuntimeInstaller") as installer,
+    ):
+        installer.return_value.ensure = AsyncMock(side_effect=ValueError("no desktop"))
+        config = await sky_runtime.server(enabled=True, computer=True)
     dialog = AsyncMock()
-    choice = ("scope", "scripts") if hosted else ("allow", True)
-    dialog.request_elicitation.return_value = ElicitationResponse("accept", (choice,))
+    dialog.request_elicitation.return_value = ElicitationResponse("accept", (("scope", "scripts"),))
     ctx = SimpleNamespace(sid="local", turn_id="turn", agent=SimpleNamespace(agent_id="root"),
                           permissions=preset_permissions("auto"))
     host = HostCallbacks(ctx, {}, dialog)
-    if hosted:
-        host.bind_sky(config)
+    host.bind_sky(config)
     host.active_turn = ("thread", "turn")
+    actions = []
 
     async def elicit(context, params):
         form = params.model_dump(mode="json", by_alias=True, exclude_none=True)
+        actions.append(form["_meta"]["sky/authorization"]["action"])
         answer = await host.answer("mcpServer/elicitation/request", {
             **form, "serverName": "cua_repl", "threadId": "thread", "turnId": "turn",
         })
@@ -150,17 +157,27 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path, hoste
             reply = await client.call_tool("js", {"code": code}, meta={**meta, "callId": str(index)})
             assert not reply.isError, reply.content
         assert reply.content[0].text == "42"
-        if hosted:
-            dialog.request_elicitation.assert_awaited_once()
-            reset = await client.call_tool("js_reset", {}, meta={**meta, "callId": "reset"})
-            assert not reset.isError
-            after = await client.call_tool("js", {"code": "typeof value"}, meta={**meta, "callId": "after"})
-            assert not after.isError and "undefined" in after.content[0].text
+        dialog.request_elicitation.assert_awaited_once()
+        reset = await client.call_tool("js_reset", {}, meta={**meta, "callId": "reset"})
+        assert not reset.isError
+        after = await client.call_tool("js", {"code": "typeof value"}, meta={**meta, "callId": "after"})
+        assert not after.isError and "undefined" in after.content[0].text
         assert dialog.request_elicitation.await_count == 2
+        assert actions == ["script", "script", "script"]
+        if manifest.isolated_browser:
+            dialog.request_elicitation.return_value = ElicitationResponse("decline")
+            opened = await client.call_tool(
+                "js", {"code": "try { await browser.newTab() } catch {}"}, meta={**meta, "callId": "open"},
+            )
+            assert opened.isError and "Browser action declined" in opened.content[0].text
+            assert actions[-2:] == ["script", "browser"]
+            blocked = await client.call_tool("js", {"code": "2 + 2"}, meta={**meta, "callId": "blocked"})
+            assert blocked.isError and actions[-1] == "script"
+            assert dialog.request_elicitation.await_count == 3
         host.active_turn = None
         denied = await client.call_tool("js", {"code": "100"}, meta={**meta, "callId": "late"})
         assert denied.isError and "declined" in denied.content[0].text
-        assert dialog.request_elicitation.await_count == 2
+        assert dialog.request_elicitation.await_count == (3 if manifest.isolated_browser else 2)
 
 
 if __name__ == '__main__':

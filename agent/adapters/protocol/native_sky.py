@@ -4,6 +4,7 @@
 """宿主只在当前本地轮次内记住用户明确授予的脚本和设备范围。"""
 
 import asyncio
+import ipaddress
 import re
 import sys
 import typing
@@ -11,11 +12,13 @@ from dataclasses import (
     dataclass,
     field,
 )
+from urllib.parse import urlsplit
 
 from agent.application.mcp.elicitation import elicitation_text
 from agent.domain.mcp_elicitation import (
     ElicitationField,
     ElicitationRequest,
+    ElicitationResponse,
     McpInvocation,
 )
 from agent.domain.policies import PermissionSettings
@@ -29,11 +32,17 @@ _WINDOW = frozenset({
     "activate", "observe", "screenshot", "invoke", "set_value", "type_text",
     "press_key", "click", "move", "drag", "scroll",
 })
-_DESKTOP = frozenset({"list_windows", "reset", "find_app", "launch_app", "request_input"})
+_PERMISSIONS = frozenset({"permission_settings", "permission_recheck"})
+_DESKTOP = _PERMISSIONS | {"list_windows", "reset", "find_app", "launch_app", "request_input"}
+_SITE = frozenset({"origin", "upload", "download", "page_script"})
+_ENVELOPE = frozenset({"version", "threadId", "turnId", "callId", "session", "step", "action"})
+_READ_ONLY_DENIED = _WINDOW - {"observe", "screenshot"} | {
+    "request_input", "launch_app", "upload", "download", "page_script",
+}
 _SENSITIVE = re.compile(
     r"\b(send|submit|purchase|buy|pay|transfer|delete|erase|remove|publish|sign in|password|"
-    r"confirm|authorize|upload|install|share|allow|grant|checkout|order)\b|"
-    r"发送|提交|购买|付款|支付|转账|删除|清空|移除|发布|登录|密码|确认|授权|上传|安装|分享|允许|下单",
+    r"confirm|authorize|upload|download|install|share|allow|grant|checkout|order)\b|"
+    r"发送|提交|购买|付款|支付|转账|删除|清空|移除|发布|登录|密码|确认|授权|上传|下载|安装|分享|允许|下单",
     re.IGNORECASE,
 )
 
@@ -45,19 +54,85 @@ def _identifier(value: ThawedJsonValue) -> str:
     return value
 
 
+def _origin(value: ThawedJsonValue) -> str:
+    """只接受由协议、规范主机名和非默认端口组成的网页来源。"""
+    origin = _identifier(value)
+    url = urlsplit(origin)
+    host = url.hostname
+    if url.scheme not in {"http", "https"} or not host:
+        raise ValueError("Invalid Sky origin")
+    if ":" in host:
+        host = f"[{ipaddress.IPv6Address(host).compressed}]"
+        if "%" in host:
+            raise ValueError("Invalid Sky host")
+    elif re.fullmatch(r"[0-9]+|0x[a-f0-9]*", host.removesuffix(".").rsplit(".", 1)[-1]):
+        host = str(ipaddress.IPv4Address(host))
+    elif not re.fullmatch(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?", host):
+        raise ValueError("Invalid Sky host")
+    port = url.port
+    suffix = "" if port in (None, 443 if url.scheme == "https" else 80) else f":{port}"
+    if origin != f"{url.scheme}://{host}{suffix}":
+        raise ValueError("Expected a canonical Sky origin")
+    return origin
+
+
 def _requires_confirmation(action: str, info: Payload) -> bool:
     """无法从原生控件判断用途的输入和可能提交或外发的操作不沿用窗口授权。"""
-    if action in {"click", "drag", "type_text", "page_script", "request_input", "launch_app"}:
+    if action in _PERMISSIONS or action in {
+        "click", "drag", "type_text", "page_script", "upload", "download", "request_input", "launch_app",
+    }:
         return True
     if action == "press_key":
         keys = info.get("keys")
-        return not isinstance(keys, list) or len(keys) != 1 or keys[0] not in (
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 4 or not all(
+            isinstance(key, str) and re.fullmatch("[A-Z0-9_]{1,16}", key) for key in keys
+        ):
+            raise ValueError("Invalid Sky keys")
+        return len(keys) != 1 or keys[0] not in (
             "LEFT", "RIGHT", "UP", "DOWN", "TAB", "HOME", "END", "PAGEUP", "PAGEDOWN",
         )
     if action in {"invoke", "set_value"}:
-        label = info.get("control")
-        return not isinstance(label, str) or not label.strip() or bool(_SENSITIVE.search(label))
+        label = elicitation_text(info.get("control", ""), limit=1024)
+        return not label.strip() or bool(_SENSITIVE.search(label))
     return False
+
+
+@dataclass(frozen=True, slots=True)
+class _Operation:
+    """已验证的单步操作，窗口身份仅对所属的运行中应用有效。"""
+
+    action: str
+    app: str = ""
+    target: str = ""
+    origin: str = ""
+    sensitive: bool = False
+
+    @classmethod
+    def parse(cls, info: Payload, computer: bool, browser: bool) -> "_Operation":
+        """校验每种动作允许的字段，禁止将缺失的应用或站点身份降级为通用授权。"""
+        action = _identifier(info.get("action"))
+        details = info.keys() - _ENVELOPE
+        app = target = origin = ""
+        if computer and action in _WINDOW:
+            app = _identifier(info.get("appId"))
+            target = _identifier(info.get("target"))
+            details -= {"appId", "target"}
+            if action in {"invoke", "set_value"}:
+                details.discard("control")
+            if action == "press_key":
+                details.discard("keys")
+        elif computer and action in _DESKTOP:
+            if action == "launch_app":
+                app = _identifier(info.get("appId"))
+                details.discard("appId")
+        elif browser and action in _SITE:
+            origin = _origin(info.get("origin"))
+            details.discard("origin")
+        elif action != "script" and not (browser and action == "browser"):
+            raise ValueError("Unsupported Sky capability")
+        if details:
+            raise ValueError("Invalid Sky operation fields")
+        return cls(action, app, target, origin, _requires_confirmation(action, info))
 
 
 @dataclass(slots=True)
@@ -77,23 +152,34 @@ class SkyAuthorization:
     _scripts: bool = False
     _list: bool = False
     _first_window: bool = False
-    _window: str = ""
-    _access: str = ""
+    _access: dict[tuple[str, str], str] = field(default_factory=dict)
+    _origins: set[str] = field(default_factory=set)
 
     def _reset_desktop(self) -> None:
         """撤销窗口和列举权限，不影响当前脚本的执行状态。"""
         self._list = self._first_window = False
-        self._window = self._access = ""
+        self._access.clear()
 
-    def _admit(self, active: tuple[str, str], info: Payload) -> tuple[str, str]:
+    def _clear(self) -> None:
+        """释放当前进程代次的全部授权。"""
+        self._scripts = False
+        self._origins.clear()
+        self._reset_desktop()
+
+    def revoke(self, active: tuple[str, str]) -> None:
+        """拒绝本轮后续操作以及已撤销请求的迟到回执。"""
+        self._turn = active
+        self._blocked = True
+        self._clear()
+
+    def _admit(self, active: tuple[str, str], info: Payload) -> _Operation:
         """核对内外层身份、工作进程代次和单个脚本内的严格操作顺序。"""
         if (type(info.get("version")) is not int or info.get("version") != 1
-                or (info.get("threadId"), info.get("turnId")) != active
-                or info.keys() - {"version", "threadId", "turnId", "callId", "session", "step",
-                                  "action", "target", "control", "keys"}):
+                or (info.get("threadId"), info.get("turnId")) != active):
             raise ValueError("Invalid Sky authorization envelope")
         call, session = _identifier(info.get("callId")), _identifier(info.get("session"))
-        action, step = _identifier(info.get("action")), info.get("step")
+        operation = _Operation.parse(info, self.computer, self.browser)
+        step = info.get("step")
         if type(step) is not int:
             raise ValueError("Missing Sky step")
         if self._turn is not active:
@@ -103,77 +189,92 @@ class SkyAuthorization:
             self._blocked = False
         if self._blocked or session in self._retired:
             raise ValueError("Revoked Sky session")
-        if action == "script":
+        if operation.action == "script":
             if step != 0 or call in self._calls:
                 raise ValueError("Repeated Sky script")
             if self._session != session:
                 self._retired.add(self._session)
-                self._session, self._scripts = session, False
-                self._reset_desktop()
+                self._session = session
+                self._clear()
             self._calls.add(call)
             self._call, self._step = call, 0
         elif session != self._session or call != self._call or step != self._step + 1:
             raise ValueError("Stale Sky step")
         self._step = step
-        if action in _WINDOW and self.computer:
-            return action, _identifier(info.get("target"))
-        if (action == "script" or (self.computer and action in _DESKTOP)
-                or (self.browser and action in {"browser", "page_script"})):
-            return action, ""
-        raise ValueError("Unsupported Sky capability")
+        return operation
 
     async def decide(
         self, active: tuple[str, str], current: typing.Callable[[], bool], info: Payload, message: str,
         invocation: McpInvocation, permissions: PermissionSettings, dialog: McpElicitationHandler | None,
     ) -> Verdict:
         """只有当前轮次仍有效且收到明确同意时才扩大授权，拒绝和超时终止后续请求。"""
-        if self._pending or not current():
+        if not current():
+            return "cancel"
+        if self._pending:
+            self.revoke(active)
             return "cancel"
         self._pending = True
         result: Verdict = "decline"
         try:
-            action, target = self._admit(active, info)
-            if action == "reset":
+            operation = self._admit(active, info)
+            if operation.action == "reset":
                 self._reset_desktop()
                 result = "accept"
             else:
                 result = await self._authorize(
-                    action, target, info, message, invocation, permissions, dialog, current,
+                    operation, message, invocation, permissions, dialog, current,
                 )
             return result
         finally:
             self._pending = False
             if result != "accept":
-                self._blocked = True
-                self._scripts = False
-                self._reset_desktop()
+                self.revoke(active)
+
+    def _covered(self, operation: _Operation) -> bool:
+        """按运行实例和窗口分别匹配权限，站点授权不覆盖文件传输和页面脚本。"""
+        action = operation.action
+        if operation.target and self._first_window:
+            self._first_window = False
+            self._access[operation.app, operation.target] = "control"
+        if operation.sensitive:
+            return False
+        if action == "script":
+            return self._scripts
+        if action in {"list_windows", "find_app"}:
+            return self._list
+        if action == "origin":
+            return operation.origin in self._origins
+        if operation.target:
+            for target in (operation.target, ""):
+                grant = self._access.get((operation.app, target))
+                if grant == "control" or grant == "capture" and action in {"observe", "screenshot"}:
+                    return True
+                if grant == "read" and action == "observe":
+                    return True
+        return False
 
     async def _authorize(
-        self, action: str, target: str, info: Payload, message: str, invocation: McpInvocation,
+        self, operation: _Operation, message: str, invocation: McpInvocation,
         permissions: PermissionSettings, dialog: McpElicitationHandler | None, current: typing.Callable[[], bool],
     ) -> Verdict:
         """按实际动作匹配能力，敏感动作只接受单次确认，窗口授权不可转移。"""
-        sensitive = _requires_confirmation(action, info)
+        action = operation.action
         read_only = permissions.sandbox_mode == "read-only"
-        if read_only and (action in _WINDOW - {"observe", "screenshot"} or action in {"launch_app", "request_input"}):
+        if read_only and action in _READ_ONLY_DENIED:
             return "decline"
         if permissions.approval_policy == "never":
-            return "accept" if permissions.preset == "full-access" and not sensitive else "decline"
-        if target and self._first_window:
-            self._first_window = False
-            self._window, self._access = target, "control"
-        if not sensitive and (
-            action == "script" and self._scripts or action in {"list_windows", "find_app"} and self._list
-            or target and self._window == target and (
-                self._access == "control" or action == "observe" or self._access == "capture" and action == "screenshot"
-            )
-        ):
+            return "accept" if permissions.preset == "full-access" and not operation.sensitive else "decline"
+        if self._covered(operation):
             return "accept"
         if dialog is None:
             return "decline"
         choices = [("once", "Allow")]
         summaries: list[tuple[str, str]] = []
         notice = ""
+        if operation.origin:
+            message = f"{action.replace('_', ' ').capitalize()} · {operation.origin}\n{message}"
+        if operation.app:
+            message = f"Application · {operation.app}\n{message}"
         if action == "script":
             choices.append(("scripts", "Allow scripts for this turn"))
             summaries.append(("scripts", "Scripts/turn"))
@@ -192,12 +293,27 @@ class SkyAuthorization:
         elif action in {"list_windows", "find_app"}:
             choices.append(("list", "Allow app lookup and window listing for this turn"))
             summaries.append(("list", "Apps + windows/turn"))
-        elif target and not sensitive:
+        elif action == "origin":
+            choices.append(("origin", "Allow this site for this turn"))
+            message += "\nOther sites, uploads, downloads and page scripts need separate approval."
+        elif action == "permission_settings":
+            choices[0] = ("once", "Open System Settings")
+            message = "Open the macOS privacy settings? You decide whether to grant access.\n" + message
+        elif action == "permission_recheck":
+            choices[0] = ("once", "Recheck permissions")
+            message = "Recheck macOS permissions after you finish changing the settings?\n" + message
+        elif operation.target and not operation.sensitive:
             if action in {"observe", "screenshot"}:
-                choices.append(("capture", "Allow reading and capturing this window for this turn")
-                               if action == "screenshot" else ("read", "Allow reading this window for this turn"))
+                scope, label = ("capture", "reading and capturing") if action == "screenshot" else ("read", "reading")
+                choices.append((scope, f"Allow {label} this window for this turn"))
+                choices.append((f"app_{scope}", f"Allow {label} all windows of this running app for this turn"))
+                summaries.extend(((scope, f"Window {scope}/turn"), (f"app_{scope}", f"App {scope}/turn")))
             if not read_only:
                 choices.append(("control", "Allow reading, capturing and controlling this window for this turn"))
+                choices.append((
+                    "app_control", "Allow reading, capturing and controlling all windows of this running app for this turn",
+                ))
+                summaries.extend((("control", "Window control/turn"), ("app_control", "App control/turn")))
         request = ElicitationRequest(
             invocation.call_id, "cua_repl", invocation, elicitation_text(message, limit=65536),
             fields=(ElicitationField(
@@ -206,13 +322,18 @@ class SkyAuthorization:
             ),),
         )
         try:
-            async with asyncio.timeout(_APPROVAL_TIMEOUT):
+            async with asyncio.timeout(_APPROVAL_TIMEOUT) as deadline:
                 answer = await dialog.request_elicitation(request)
-        except TimeoutError:
+        except (TimeoutError, OSError, RuntimeError):
             return "cancel"
-        if not current():
+        if deadline.expired() or not current() or self._blocked:
             return "cancel"
-        request.validate_response(answer)
+        if not isinstance(answer, ElicitationResponse) or answer.action not in ("accept", "cancel", "decline"):
+            return "decline"
+        try:
+            request.validate_response(answer)
+        except (TypeError, ValueError):
+            return "decline"
         if answer.action != "accept":
             return answer.action
         choice = dict(answer.content)["scope"]
@@ -221,8 +342,11 @@ class SkyAuthorization:
         if choice in ("list", "computer"):
             self._list = True
             self._first_window = choice == "computer"
-        if isinstance(choice, str) and choice in ("read", "capture", "control"):
-            self._window, self._access = target, choice
+        if choice == "origin":
+            self._origins.add(operation.origin)
+        if isinstance(choice, str) and operation.target and choice != "once":
+            target = "" if choice.startswith("app_") else operation.target
+            self._access[operation.app, target] = choice.removeprefix("app_")
         return "accept"
 
 

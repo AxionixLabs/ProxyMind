@@ -54,12 +54,13 @@ async def test_only_first_use_can_install_and_bad_receipts_do_not_trigger_instal
 @pytest.mark.anyio
 @pytest.mark.parametrize("installed", [True, False])
 @pytest.mark.parametrize("compatible", [True, False])
-async def test_legacy_sky_requires_verified_standalone_candidate(tmp_path, installed, compatible):
+@pytest.mark.parametrize("legacy", [{"standalone": False}, {"authorization": None}])
+async def test_legacy_sky_requires_verified_standalone_candidate(tmp_path, installed, compatible, legacy):
     installer = tmp_path / zyra.INSTALLER
     installer.touch(mode=0o700)
     installer.write_bytes(b"test installer")
-    previous = json.dumps(sky_receipt(tmp_path, standalone=False)).encode()
-    candidate = sky_receipt(tmp_path, standalone=compatible)
+    previous = json.dumps(sky_receipt(tmp_path, **legacy)).encode()
+    candidate = sky_receipt(tmp_path, **({} if compatible else legacy))
     payload = json.dumps(candidate).encode()
     replies = [previous] if installed else [None, previous]
     replies.append(payload)
@@ -75,6 +76,37 @@ async def test_legacy_sky_requires_verified_standalone_candidate(tmp_path, insta
                 await bundle.resolve_bundle(installer, install=True)
             assert isinstance(failure.value.__cause__, sky_manifest.MissingStandaloneMcp)
             assert invoke.await_args == call("prepare", candidate=None, progress=None)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fault", ["probe", "receipt", "integrity", "unknown"])
+async def test_only_known_verified_legacy_packages_can_trigger_upgrade(tmp_path, fault):
+    installer = tmp_path / zyra.INSTALLER
+    installer.touch(mode=0o700)
+    installer.write_bytes(b"test installer")
+    receipt = sky_receipt(tmp_path, authorization="host-v2" if fault == "unknown" else None)
+    if fault == "receipt":
+        receipt["manifestSha256"] = receipt["manifestSha256"][:16] + "0" * 48
+    if fault == "integrity":
+        Path(receipt["entry"]).write_bytes(b"changed")
+    with patch.object(zyra.RuntimeSource, "invoke", return_value=json.dumps(receipt).encode()) as invoke:
+        with pytest.raises(RuntimeError):
+            await bundle.resolve_bundle(installer, install=fault != "probe")
+        invoke.assert_awaited_once_with("verify")
+
+
+@pytest.mark.anyio
+async def test_legacy_package_cannot_be_selected_after_candidate_validation(tmp_path):
+    installer = tmp_path / zyra.INSTALLER
+    installer.touch(mode=0o700)
+    installer.write_bytes(b"test installer")
+    previous = json.dumps(sky_receipt(tmp_path, authorization=None)).encode()
+    candidate = sky_receipt(tmp_path)
+    with patch.object(zyra.RuntimeSource, "invoke", side_effect=[previous, json.dumps(candidate).encode(), previous]) as invoke:
+        with pytest.raises(RuntimeError) as failure:
+            await bundle.resolve_bundle(installer, install=True)
+        assert "differs from candidate" in str(failure.value.__cause__)
+        assert invoke.await_args == call("activate", candidate=candidate["manifestSha256"], progress=None)
 
 
 @pytest.mark.anyio
@@ -140,7 +172,7 @@ def test_runtime_receipt_pins_manifest_platform_and_entrypoints(tmp_path: Path, 
 
 @pytest.mark.parametrize("invalid", [
     {"protocol": True}, {"protocol": 2}, {"worker_protocol": True},
-    {"worker_protocol": 2}, {"extra_worker_field": True},
+    {"worker_protocol": 2}, {"extra_worker_field": True}, {"authorization": "host-v2"}, {"authorization": True},
 ])
 def test_sky_rejects_incompatible_manifest_even_when_digest_matches(tmp_path, invalid):
     receipt = sky_receipt(tmp_path, **invalid)

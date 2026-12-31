@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -36,7 +37,7 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", *
     thread, turn = host.active_turn
     info = {
         "version": 1, "threadId": thread, "turnId": turn, "callId": "call", "session": "session",
-        "action": action, "step": step, **extra,
+        "action": action, "step": step, **({"appId": "editor"} if "target" in extra else {}), **extra,
     }
     result = await host.answer("mcpServer/elicitation/request", {
         "mode": "form", "threadId": thread, "turnId": turn, "serverName": "cua_repl",
@@ -47,22 +48,16 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", *
 
 
 async def test_system_permission_recheck_remains_interactive_with_a_turn_grant():
-    host = setup_host("computer", "settings", "recheck")
+    host = setup_host("computer", "once", "once", "decline")
     await ask(host)
     await ask(host, "list_windows", 1)
-    for choice in ("settings", "recheck"):
-        result = await host.answer("mcpServer/elicitation/request", {
-            "mode": "form", "threadId": "thread", "turnId": "turn", "serverName": "cua_repl",
-            "message": "Accessibility\nEnable access for the app shown by macOS.",
-            "requestedSchema": {
-                "type": "object", "required": ["scope"], "properties": {"scope": {
-                    "type": "string", "title": "System permission",
-                    "oneOf": [{"const": "recheck", "title": "Recheck"}, {"const": "settings", "title": "Settings…"}],
-                }},
-            },
-        })
-        assert result == {"action": "accept", "content": {"scope": choice}, "_meta": None}
-    assert host.elicitation.request_elicitation.await_count == 3
+    for step, action in enumerate(("permission_settings", "permission_recheck"), start=2):
+        await ask(host, action, step, outer={"message": "Accessibility"})
+        request = host.elicitation.request_elicitation.await_args.args[0]
+        assert "macOS" in request.message and "Accessibility" in request.message
+        assert list(dict(request.fields[0].choices)) == ["once"]
+    await ask(host, "permission_recheck", 4, expected="decline")
+    assert host.elicitation.request_elicitation.await_count == 4
 
 
 async def test_one_interaction_covers_multiple_cells_only_in_the_first_window():
@@ -167,7 +162,7 @@ async def test_read_only_does_not_offer_input_or_authorize_it():
     await ask(host, "observe", 1, target="one")
     await ask(host, "invoke", 2, target="one", control="Next", expected="decline")
     for call in host.elicitation.request_elicitation.await_args_list:
-        assert not {"computer", "control"}.intersection(dict(call.args[0].fields[0].choices))
+        assert not {"computer", "control", "app_control"}.intersection(dict(call.args[0].fields[0].choices))
 
 
 async def test_listing_does_not_authorize_launch_system_changes_or_browser_execution():
@@ -175,8 +170,163 @@ async def test_listing_does_not_authorize_launch_system_changes_or_browser_execu
     host.bind_sky({"env": {"SKY_SURFACES": "computer,browser"}})
     await ask(host)
     await ask(host, "find_app", 1)
-    await ask(host, "launch_app", 2)
+    await ask(host, "launch_app", 2, appId="editor")
     await ask(host, "request_input", 3)
     await ask(host, "browser", 4)
-    await ask(host, "page_script", 5, expected="decline")
+    await ask(host, "page_script", 5, origin="https://example.org", expected="decline")
     assert host.elicitation.request_elicitation.await_count == 5
+
+
+def browser_host(*choices, preset="auto"):
+    host = setup_host(*choices, preset=preset, registered=False)
+    host.bind_sky({"env": {"SKY_SURFACES": "computer,browser"}})
+    return host
+
+
+@pytest.mark.parametrize("outer", [
+    {"_meta": None}, {"_meta": {}}, {"_meta": {"other": 1}},
+    {"_meta": {"agent_runtime_approval_kind": "mcp_tool_call", "tool_name": "js"}},
+    {"mode": "url"}, {"message": " "},
+    {"requestedSchema": {
+        "type": "object", "required": ["allow"], "properties": {"allow": {"type": "boolean"}}, "unexpected": True,
+    }},
+])
+async def test_bound_server_never_falls_back_to_plain_mcp_or_tool_approval(outer):
+    host = setup_host("computer")
+    await ask(host)
+    await ask(host, "list_windows", 1, outer=outer, expected="decline")
+    await ask(host, callId="next", expected="decline")
+    host.elicitation.request_elicitation.assert_awaited_once()
+
+
+@pytest.mark.parametrize("action, fields", [
+    ("launch_app", {}), ("launch_app", {"appId": "  "}),
+    ("observe", {"target": "win", "appId": None}), ("observe", {"target": "win", "appId": "x\nhidden"}),
+    ("activate", {"target": "win", "appId": "a" * 513}), ("press_key", {"target": "win"}),
+    ("press_key", {"target": "win", "keys": ["UP", True]}), ("move", {"target": "win", "control": "X"}),
+    ("invoke", {"target": "win", "control": False}), ("list_windows", {"appId": "editor"}),
+    ("origin", {}), ("download", {}), ("upload", {}), ("page_script", {}), ("page_script", {"origin": "about:blank"}),
+    ("permission_settings", {"origin": "https://example.org"}), ("unknown", {}),
+])
+async def test_missing_identity_or_unexpected_operation_fields_revoke_cached_grants(action, fields):
+    host = browser_host("computer")
+    await ask(host)
+    await ask(host, action, 1, expected="decline", **fields)
+    await ask(host, callId="next", expected="decline")
+    host.elicitation.request_elicitation.assert_awaited_once()
+
+
+@pytest.mark.parametrize("origin", [
+    "file:///tmp", "about:blank", "data:text/plain,hello", "https://example.org/",
+    "https://example.org:443", "http://example.org:80", "https://user@example.org",
+    "https://example.org:66000", "https://example.org?", "https://example.org#",
+    "https://example.org\\evil", "https://Example.org", "https://example.org\n", "https://%65xample.org",
+    "https://127.1", "https://0x7f000001", "https://127.000.000.001",
+])
+async def test_only_exact_canonical_web_origins_are_admitted(origin):
+    host = browser_host(preset="full-access")
+    await ask(host)
+    await ask(host, "origin", 1, origin=origin, expected="decline")
+    host.elicitation.request_elicitation.assert_not_awaited()
+
+
+async def test_site_grants_match_scheme_host_and_port_for_one_worker_only():
+    host = browser_host("scripts", "origin", "origin", "once", "origin", "origin", "scripts", "decline")
+    await ask(host)
+    site = "https://example.org"
+    await ask(host, "origin", 1, origin=site)
+    assert site in host.elicitation.request_elicitation.await_args.args[0].message
+    await ask(host, "origin", 2, origin="http://example.org")
+    await ask(host, "origin", 3, origin="https://example.org:8443")
+    await ask(host, "origin", 4, origin="https://example.org:8443")
+    await ask(host, "origin", 5, origin="https://sub.example.org")
+    await ask(host, callId="two")
+    await ask(host, "origin", 1, callId="two", origin=site)
+    await ask(host, "origin", 2, callId="two", origin="https://example.org:8443")
+    assert host.elicitation.request_elicitation.await_count == 6
+    await ask(host, callId="three", session="new")
+    await ask(host, "origin", 1, callId="three", session="new", origin=site, expected="decline")
+    assert host.elicitation.request_elicitation.await_count == 8
+
+
+@pytest.mark.parametrize("action", ["upload", "download", "page_script"])
+async def test_site_never_confers_transfer_or_script_grants(action):
+    host = browser_host("scripts", "origin", "once", "decline")
+    await ask(host)
+    site = "https://[::1]:8443"
+    await ask(host, "origin", 1, origin=site)
+    await ask(host, action, 2, origin=site)
+    await ask(host, action, 3, origin=site, expected="decline")
+    await ask(host, "origin", 4, origin=site, expected="decline")
+    assert host.elicitation.request_elicitation.await_count == 4
+    last = host.elicitation.request_elicitation.await_args.args[0]
+    assert site in last.message and last.fields[0].choices == (("once", "Allow"),)
+
+
+async def test_app_scope_needs_explicit_consent_and_is_bound_to_the_running_instance():
+    host = setup_host("scripts", "read", "app_read", "app_capture", "app_control", "once", "once", "decline")
+    await ask(host)
+    await ask(host, "observe", 1, target="first")
+    await ask(host, "observe", 2, target="second")
+    assert "editor" in host.elicitation.request_elicitation.await_args.args[0].message
+    await ask(host, "observe", 3, target="third")
+    await ask(host, "screenshot", 4, target="first")
+    await ask(host, "screenshot", 5, target="second")
+    await ask(host, "activate", 6, target="second")
+    await ask(host, "invoke", 7, target="first", control="Next")
+    assert host.elicitation.request_elicitation.await_count == 5
+    await ask(host, "click", 8, target="third")
+    await ask(host, "launch_app", 9, appId="editor")
+    await ask(host, "observe", 10, target="first", appId="restarted", expected="decline")
+    assert host.elicitation.request_elicitation.await_count == 8
+
+
+async def test_reset_clears_app_grants_but_not_unrelated_site_grants():
+    host = browser_host("scripts", "app_control", "origin", "decline")
+    await ask(host)
+    await ask(host, "observe", 1, target="win")
+    await ask(host, "origin", 2, origin="https://example.org")
+    await ask(host, "reset", 3)
+    await ask(host, "origin", 4, origin="https://example.org")
+    await ask(host, "observe", 5, target="win", expected="decline")
+    assert host.elicitation.request_elicitation.await_count == 4
+
+
+@pytest.mark.parametrize("action", ["upload", "download", "page_script"])
+@pytest.mark.parametrize("preset", ["read-only", "full-access"])
+async def test_site_transfer_and_page_script_cannot_run_without_explicit_approval(action, preset):
+    host = browser_host("scripts", preset=preset)
+    await ask(host)
+    await ask(host, action, 1, origin="https://example.org", expected="decline")
+    assert host.elicitation.request_elicitation.await_count == (1 if preset == "read-only" else 0)
+
+
+@pytest.mark.parametrize("failure, expected", [
+    (TimeoutError(), "cancel"), (RuntimeError(), "cancel"), (None, "decline"), (approval("unknown"), "decline"),
+])
+async def test_unavailable_or_malformed_confirmation_blocks_further_scripts(failure, expected):
+    host = setup_host()
+    host.elicitation.request_elicitation.side_effect = [failure]
+    await ask(host, expected=expected)
+    await ask(host, callId="next", expected="decline")
+    host.elicitation.request_elicitation.assert_awaited_once()
+
+
+async def test_concurrent_malformed_request_invalidates_pending_answer():
+    host = setup_host()
+    ready = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def pending(_):
+        ready.set()
+        await resume.wait()
+        return approval("computer")
+
+    host.elicitation.request_elicitation.side_effect = pending
+    task = asyncio.create_task(ask(host, expected="cancel"))
+    await ready.wait()
+    await ask(host, callId="concurrent", outer={"_meta": None}, expected="decline")
+    resume.set()
+    await task
+    await ask(host, callId="next", expected="decline")
+    host.elicitation.request_elicitation.assert_awaited_once()

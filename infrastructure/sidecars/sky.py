@@ -49,9 +49,7 @@ class SkyBundle:
             or not os.access(node, os.X_OK)
         ):
             raise ValueError("Invalid Sky runtime paths")
-        manifest = verify_sky_manifest(root, receipt.target)
-        if manifest.version != receipt.version or manifest.sha256 != receipt.manifestSha256:
-            raise ValueError("Sky manifest does not match the installation receipt")
+        manifest = verify_sky_manifest(root, receipt.target, receipt=receipt)
         return cls(node, entry, manifest.isolated_browser)
 
 
@@ -78,11 +76,10 @@ async def resolve_bundle(installer: Path, *, install: bool) -> SkyBundle:
             receipt = source.parse_receipt(data)
         try:
             bundle = await asyncio.to_thread(SkyBundle.from_verified, receipt)
-        except ValueError as error:
-            # ensure 在更新不可用时也可能返回已验签的旧包。
-            if not install or (data is None and not isinstance(error, MissingStandaloneMcp)):
+        except MissingStandaloneMcp:
+            # verify 和 ensure 都可能返回已验签的旧包。只在替代版本通过宿主授权核验后切换。
+            if not install:
                 raise
-            # 已验签的旧版可能没有独立 MCP。只在候选版本通过完整核验后切换。
             async with asyncio.timeout(180):
                 updated = await source.upgrade(_validate_server)
             return await asyncio.to_thread(SkyBundle.from_verified, updated)

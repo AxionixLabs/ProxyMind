@@ -276,7 +276,7 @@ class HostCallbacks:
         if not isinstance(env, dict):
             raise ValueError("Invalid Sky environment")
         surfaces = env.get("SKY_SURFACES", "")
-        if not isinstance(surfaces, str):
+        if not isinstance(surfaces, str) or surfaces not in ("", "computer", "browser", "computer,browser"):
             raise ValueError("Invalid Sky surfaces")
         enabled = surfaces.split(",")
         server["env"] = {**env, "SKY_AUTHORIZATION": "host-v1"}
@@ -445,16 +445,13 @@ class HostCallbacks:
         declined: Payload = {"action": "decline", "content": None, "_meta": None}
         active = self.active_turn
         schema = params.get("requestedSchema")
-        if (
-            active is None
-            or active != (params.get("threadId"), params.get("turnId"))
-            or params.get("mode") != "form" or not isinstance(schema, dict)
-            or params.get("task") is not None
-        ):
+        if active is None or active != (params.get("threadId"), params.get("turnId")):
             return declined
+        sky = self._sky if params.get("serverName") == "cua_repl" else None
         try:
-            if len(json.dumps(params, ensure_ascii=False).encode("utf-8")) > 65536:
-                return declined
+            if (params.get("mode") != "form" or not isinstance(schema, dict) or params.get("task") is not None
+                    or len(json.dumps(params, ensure_ascii=False).encode("utf-8")) > 65536):
+                raise ValueError("Invalid MCP form")
             server = elicitation_text(params.get("serverName"), limit=256)
             if not server.strip() or not server.isprintable():
                 return declined
@@ -469,22 +466,25 @@ class HostCallbacks:
             ctx = self.context
             identity = f"mcp-input-{uuid.uuid4().hex}"
             meta = params.get("_meta")
-            if isinstance(meta, dict) and "sky/authorization" in meta:
-                info = meta["sky/authorization"]
-                if (self._sky is None or server != "cua_repl" or environment is not None
-                        or not isinstance(info, dict) or len(meta) != 1):
-                    return declined
+            if sky is not None:
+                info = meta.get("sky/authorization") if isinstance(meta, dict) else None
+                if (self.cloud_host or environment is not None or not isinstance(meta, dict) or len(meta) != 1
+                        or not isinstance(info, dict) or schema != {
+                            "type": "object", "required": ["allow"], "properties": {"allow": {"type": "boolean"}},
+                        }):
+                    raise ValueError("Invalid Sky authorization form")
+                message = elicitation_text(params.get("message"), limit=65536)
+                if not message.strip():
+                    raise ValueError("Missing Sky authorization message")
                 invocation = McpInvocation(ctx.sid, ctx.turn_id, identity, ctx.agent.agent_id)
-                if (schema.get("type") != "object" or schema.get("required") != ["allow"]
-                        or schema.get("properties") != {"allow": {"type": "boolean"}}):
-                    return declined
-                decision = await self._sky.decide(
-                    active, lambda: self.active_turn is active, info,
-                    elicitation_text(params.get("message"), limit=65536), invocation, ctx.permissions, self.elicitation,
+                decision = await sky.decide(
+                    active, lambda: self.active_turn is active and self._sky is sky, info,
+                    message, invocation, ctx.permissions, self.elicitation,
                 )
                 return {"action": decision, "content": {"allow": True} if decision == "accept" else None, "_meta": None}
             if meta:
-                if not isinstance(meta, dict) or meta.get("agent_runtime_approval_kind") != "mcp_tool_call":
+                if (not isinstance(meta, dict) or "sky/authorization" in meta
+                        or meta.get("agent_runtime_approval_kind") != "mcp_tool_call"):
                     return declined
                 tool = meta.get("tool_name")
                 arguments = meta.get("tool_params", {})
@@ -531,7 +531,9 @@ class HostCallbacks:
             if self.active_turn is not active:
                 return {"action": "cancel", "content": None, "_meta": None}
             request.validate_response(response)
-        except ValueError:
+        except (ValueError, RecursionError):
+            if sky is not None:
+                sky.revoke(active)
             return declined
         if response.action != "accept":
             return {**declined, "action": response.action}
