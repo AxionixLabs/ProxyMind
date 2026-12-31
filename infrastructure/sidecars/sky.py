@@ -132,7 +132,7 @@ class SkyRuntime:
         return {
             "command": str(self.bundle.node), "args": [str(self.bundle.entry), "--stdio"],
             "env": env, "enabled_tools": ["js", "js_reset"], "tool_timeout_sec": 600,
-            # 内置直连入口自行请求脚本和设备授权，重置只撤权，不重复询问工具调用。
+            # 内置连接由宿主按实际动作核验，不额外询问外层工具，重置只撤权。
             "tools": {"js": {"approval_mode": "approve"}, "js_reset": {"approval_mode": "approve"}},
         }
 

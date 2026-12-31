@@ -104,7 +104,7 @@ Eidos 通过标准输入输出直连 Sky MCP，工具名由内核提供。运行
 模型按需读取 `computer-use`，通过 `cua_repl.js` 查找窗口、观察并操作。每次调用可填写简短的
 `title`。同一轮可以复用变量，`cua_repl.js_reset` 清空变量，已产生的外部效果不会撤销。
 
-请核对脚本和目标后逐次批准。没有交互审批时拒绝执行。拒绝或中断后不会自动重试。
+请先核对脚本和目标。`Allow` 只执行当前脚本。`Allow scripts and computer use for this turn` 可在本轮复用首个窗口的授权，敏感动作仍单独确认。拒绝或中断后不会自动重试。
 脚本可通过 `nodeRepl.write` 输出文本，截图由 MCP 自动回传。Shell 与业务工具由模型单独调用。
 详见[原生桌面 Sidecar](desktop-sidecar.md#在客户端中启用)。
 

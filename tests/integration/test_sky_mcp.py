@@ -13,6 +13,7 @@ from mcp.client.stdio import stdio_client
 from agent.adapters.protocol.native_callbacks import HostCallbacks
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.domain.mcp_elicitation import ElicitationResponse
+from agent.domain.policies import preset_permissions
 from infrastructure.sidecars import sky
 from infrastructure.update.sky_manifest import ENTRY, NODE, verify_sky_manifest
 from infrastructure.update.zyra import native_target
@@ -80,7 +81,8 @@ async def test_merge_keeps_external_servers_and_fails_closed_on_conflict(tmp_pat
 
 
 @pytest.mark.anyio
-async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
+@pytest.mark.parametrize("hosted", [False, True])
+async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path, hosted):
     if not os.environ.get("SKY_TEST_ROOT"):
         pytest.skip("Set SKY_TEST_ROOT to the staged Sky cua_node directory")
     root = Path(os.environ["SKY_TEST_ROOT"]).resolve()
@@ -90,8 +92,13 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
     with patch.object(sky, "installer_available", return_value=True):
         config = await sky_runtime.server(enabled=True, computer=False)
     dialog = AsyncMock()
-    dialog.request_elicitation.return_value = ElicitationResponse("accept", (("allow", True),))
-    host = HostCallbacks(SimpleNamespace(sid="local", turn_id="turn", agent=SimpleNamespace(agent_id="root")), {}, {}, dialog)
+    choice = ("scope", "scripts") if hosted else ("allow", True)
+    dialog.request_elicitation.return_value = ElicitationResponse("accept", (choice,))
+    ctx = SimpleNamespace(sid="local", turn_id="turn", agent=SimpleNamespace(agent_id="root"),
+                          permissions=preset_permissions("auto"))
+    host = HostCallbacks(ctx, {}, {}, dialog)
+    if hosted:
+        host.bind_sky(config)
     host.active_turn = ("thread", "turn")
 
     async def elicit(context, params):
@@ -111,6 +118,12 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
             reply = await client.call_tool("js", {"code": code}, meta={**meta, "callId": str(index)})
             assert not reply.isError, reply.content
         assert reply.content[0].text == "42"
+        if hosted:
+            dialog.request_elicitation.assert_awaited_once()
+            reset = await client.call_tool("js_reset", {}, meta={**meta, "callId": "reset"})
+            assert not reset.isError
+            after = await client.call_tool("js", {"code": "typeof value"}, meta={**meta, "callId": "after"})
+            assert not after.isError and "undefined" in after.content[0].text
         assert dialog.request_elicitation.await_count == 2
         host.active_turn = None
         denied = await client.call_tool("js", {"code": "100"}, meta={**meta, "callId": "late"})
