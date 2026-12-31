@@ -10,6 +10,7 @@ import typing
 from pathlib import Path
 
 from infrastructure.errors import AppError
+from metadata import const
 
 
 class KernelFile(typing.NamedTuple):
@@ -56,7 +57,7 @@ def parse_kernel_manifest(manifest: bytes) -> KernelManifest:
         raise AppError("Invalid runtime manifest") from error
     if not isinstance(index, dict) or not isinstance(index.get("files"), dict):
         raise AppError("Invalid runtime manifest")
-    if type(index.get("protocolVersion")) is not int or index["protocolVersion"] != 1:
+    if type(index.get("protocolVersion")) is not int or index["protocolVersion"] != const.KERNEL_PROTOCOL_VERSION:
         raise AppError("Unsupported runtime protocol")
     version = index.get("version")
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):

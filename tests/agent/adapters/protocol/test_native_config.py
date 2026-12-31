@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -10,6 +11,7 @@ from agent.adapters.protocol.native_config import (
 from agent.ports.process_tools import EXEC_COMMAND_DEFAULT_TIMEOUT_SEC
 from metadata import const
 from protocol.eidos import client as native_api
+from protocol.eidos.errors import EidosError
 
 
 @pytest.mark.anyio
@@ -34,6 +36,35 @@ async def test_server_config_does_not_forward_process_options_or_service_credent
     assert not (config.home or config.cwd or config.env or config.server_bin or config.config_overrides)
     assert remote.service_config(config) == {}
     assert "userInput" in config.required_capabilities
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("missing", [None, "approvals", "dynamicTools", "thread/tools/replace", "userInput", "protocol"])
+async def test_remote_compatibility_uses_negotiated_protocol_and_enabled_tools(tmp_path, missing):
+    runtime = NativeRuntime(None, tmp_path, server_url="wss://host.invalid")
+    config = await runtime.configure(str(tmp_path), {}, None, user_input=True)
+    assert config.expected_version is None
+    tools = ["approvals", "dynamicTools", "thread/tools/replace", "userInput"]
+    protocol = const.KERNEL_PROTOCOL_VERSION
+    client = native_api.EidosClient(config, handler=AsyncMock())
+    client.connection.request = AsyncMock(return_value={
+        "homeDirectory": "/remote", "userAgent": "remote/9.8.7", "serverInfo": {"version": "9.8.7"},
+        "protocolVersion": protocol + 1, "minProtocolVersion": protocol + (missing == "protocol"),
+        "supportedCapabilities": tools, "enabledCapabilities": [tool for tool in tools if tool != missing],
+    })
+    client.connection.send = AsyncMock()
+    try:
+        if missing:
+            with pytest.raises(EidosError):
+                await client.initialize()
+            client.connection.send.assert_not_awaited()
+            assert not client.initialized and not client.interactions.enabled
+        else:
+            await client.initialize()
+            client.connection.send.assert_awaited_once_with({"method": "initialized"})
+            assert client.initialized
+    finally:
+        await client.close()
 
 
 def test_conversation_defaults_preserve_local_instructions(tmp_path):

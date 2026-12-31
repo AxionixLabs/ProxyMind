@@ -14,7 +14,11 @@ from dataclasses import (
 )
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+)
 
 from metadata import const
 from protocol.eidos.events import (
@@ -62,8 +66,8 @@ class Handshake(BaseModel):
     """初始化回执同时约束协议、程序版本和已启用能力。"""
 
     homeDirectory: str
-    protocolVersion: int
-    minProtocolVersion: int
+    protocolVersion: int = Field(strict=True, gt=0)
+    minProtocolVersion: int = Field(strict=True, gt=0)
     supportedCapabilities: list[str]
     enabledCapabilities: list[str]
     userAgent: str
@@ -124,20 +128,25 @@ class EidosClient:
             tools.setdefault("approvals", True)
         elif any(tools.get(k) for k in ("userInput", "dynamicTools", "approvals")):
             raise EidosError("缺少宿主交互处理器")
-        reply = await self.request("initialize", {
-            "clientInfo": {"name": const.APP_NAME, "title": const.APP_DESC, "version": const.APP_VERSION},
-            "capabilities": {"experimentalApi": True, "extensions": {"agent/tools": tools}},
-        }, response_model=Handshake)
+        try:
+            reply = await self.request("initialize", {
+                "clientInfo": {"name": const.APP_NAME, "title": const.APP_DESC, "version": const.APP_VERSION},
+                "capabilities": {"experimentalApi": True, "extensions": {"agent/tools": tools}},
+            }, response_model=Handshake)
+        except ValidationError as exc:
+            raise EidosError("内核初始化响应无效") from exc
         enabled = set(reply.enabledCapabilities)
-        if not reply.minProtocolVersion <= 1 <= reply.protocolVersion or not enabled.issubset(reply.supportedCapabilities):
+        compatible = reply.minProtocolVersion <= const.KERNEL_PROTOCOL_VERSION <= reply.protocolVersion
+        if not compatible or not enabled.issubset(reply.supportedCapabilities):
             raise EidosError("内核协议不兼容")
         if self.config.server_url is None and Path(reply.homeDirectory).resolve() != Path(self.config.home).resolve():
             raise EidosError("内核状态目录不匹配")
         if missing := set(self.config.required_capabilities) - enabled:
             raise EidosError(f"未协商必需能力 {sorted(missing)}")
-        version = (reply.serverInfo or {}).get("version") or reply.userAgent.partition("/")[2].split(" ")[0]
-        if self.config.expected_version and version != self.config.expected_version:
-            raise EidosError(f"内核版本不匹配 {version}")
+        if self.config.expected_version:
+            version = (reply.serverInfo or {}).get("version") or reply.userAgent.partition("/")[2].split(" ")[0]
+            if version != self.config.expected_version:
+                raise EidosError(f"内核版本不匹配 {version}")
         self.interactions.enabled = {name for name in enabled if tools.get(name) is True}
         await self.connection.send({"method": "initialized"})
         self.initialized = True

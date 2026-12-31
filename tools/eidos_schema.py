@@ -10,7 +10,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "crates/eidos-protocol/schema/json/agent_runtime_eidos_protocol.v2.schemas.json"
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from metadata import const
 
 # 仅列出宿主消费的顶层响应与事件，字段引用和联合分支从协议递归展开。
 ROOTS = """
@@ -140,10 +143,10 @@ class Generator:
         return "\n\n\n".join([HEADER, *self.blocks, "\n".join(methods), "if __name__ == '__main__':\n    pass"]) + "\n"
 
 
-HEADER = '''# -*- coding: utf-8 -*-
+HEADER = f'''# -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""由 tools/eidos_schema.py 从 Eidos v2 JSON Schema 生成，请勿手改。"""
+"""由 tools/eidos_schema.py 从 Eidos v{const.KERNEL_PROTOCOL_VERSION} JSON Schema 生成，请勿手改。"""
 
 from __future__ import annotations
 
@@ -165,4 +168,6 @@ class Record(BaseModel):
 
 if __name__ == "__main__":
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "Eidos"
-    print(Generator(json.loads((source / SCHEMA).read_bytes())["definitions"]).generate(), end="")
+    exports = json.loads((source / "package.json").read_bytes())["exports"]
+    schema = source / exports[f"./v{const.KERNEL_PROTOCOL_VERSION}.schema.json"]
+    print(Generator(json.loads(schema.read_bytes())["definitions"]).generate(), end="")

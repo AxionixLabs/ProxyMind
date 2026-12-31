@@ -12,6 +12,10 @@ from protocol.eidos.errors import (
 )
 
 
+_PROGRESS_CAPACITY = 8192
+_CallKey = tuple[str, str, str]
+
+
 @dataclass(frozen=True, slots=True)
 class Notification:
     """经过方法与参数校验的服务端通知。"""
@@ -20,25 +24,52 @@ class Notification:
     payload: eidos.Record
 
 
+class _PendingProgress:
+    """各订阅独立合并未读进度，首条更新占位，后续更新不改变事件顺序。"""
+
+    def __init__(self) -> None:
+        """仅为有未读进度的调用保留最新通知。"""
+        self.latest: dict[_CallKey, Notification] = {}
+
+    def offer(self, event: Notification) -> Notification | _CallKey | None:
+        """进度容量用满时仍可刷新已有调用，其他通知始终按序入队。"""
+        data = event.payload
+        if not isinstance(data, eidos.McpToolCallProgressNotification):
+            return event
+        key = (data.thread_id, data.turn_id, data.item_id)
+        if key in self.latest:
+            self.latest[key] = event
+            return None
+        if len(self.latest) >= _PROGRESS_CAPACITY:
+            return None
+        self.latest[key] = event
+        return key
+
+    def take(self, entry: Notification | _CallKey) -> Notification:
+        """读取后释放进度名额，同一调用后续更新重新排队。"""
+        return entry if isinstance(entry, Notification) else self.latest.pop(entry)
+
+
 class Inbox:
     """单消费者队列，关闭时先排空已收到的消息。"""
 
     def __init__(self) -> None:
-        """按需分配队列，限制未消费的事件数量。"""
-        self.queue: asyncio.Queue[Notification | None] = asyncio.Queue(8192)
+        """进度独立限额，消息正文和终态不得占用进度名额或阻塞响应。"""
+        self.queue: asyncio.Queue[Notification | _CallKey | None] = asyncio.Queue()
+        self.progress = _PendingProgress()
         self.closed = False
 
     def put(self, event: Notification) -> None:
-        """同步投递，溢出时由连接统一处理。"""
-        if not self.closed:
-            self.queue.put_nowait(event)
+        """同步投递或合并未读进度。"""
+        if not self.closed and (entry := self.progress.offer(event)) is not None:
+            self.queue.put_nowait(entry)
 
     async def get(self) -> Notification:
         """等待下一条通知或断线。"""
         if not self.closed or not self.queue.empty():
             event = await self.queue.get()
             if event is not None:
-                return event
+                return self.progress.take(event)
         raise TransportClosedError("事件流已结束")
 
     def close(self) -> None:
@@ -81,6 +112,20 @@ class ThreadStream(Inbox):
         )
 
 
+class _Starting:
+    """启动回执到达前轮次尚未确定，同一线程共用进度限额。"""
+
+    def __init__(self) -> None:
+        """按接收顺序暂存带轮次标识的通知。"""
+        self.progress = _PendingProgress()
+        self.entries: list[tuple[str, Notification | _CallKey]] = []
+
+    def put(self, turn: str, event: Notification) -> None:
+        """只缓存待转交的通知或进度占位。"""
+        if (entry := self.progress.offer(event)) is not None:
+            self.entries.append((turn, entry))
+
+
 class Events:
     """全局、线程和单轮事件各有唯一去向，禁止重复积压。"""
 
@@ -89,7 +134,7 @@ class Events:
         self.general = Inbox()
         self.threads: dict[str, ThreadStream] = {}
         self.turns: dict[str, tuple[str, Inbox]] = {}
-        self.starting: dict[str, list[tuple[str, Notification]]] = {}
+        self.starting: dict[str, _Starting] = {}
 
     def check_available(self, thread: str) -> None:
         """同一线程最多只能由一个订阅者消费。"""
@@ -101,16 +146,17 @@ class Events:
     def reserve(self, thread: str) -> None:
         """暂存早于启动回执到达的通知。"""
         self.check_available(thread)
-        self.starting[thread] = []
+        self.starting[thread] = _Starting()
 
     def bind(self, thread: str, turn: str) -> None:
         """将缓冲中属于本次启动的事件按原顺序转交。"""
         if not turn or turn in self.turns:
             raise EidosError("无效或重复的轮次标识")
         inbox = Inbox()
-        for uid, event in self.starting.pop(thread):
+        pending = self.starting.pop(thread)
+        for uid, entry in pending.entries:
             if uid == turn:
-                inbox.put(event)
+                inbox.put(pending.progress.take(entry))
         if self.general.closed:
             inbox.close()
         self.turns[turn] = (thread, inbox)
@@ -134,9 +180,7 @@ class Events:
             if thread == owner:
                 channel.put(event)
         elif isinstance(thread, str) and thread in self.starting and isinstance(turn, str):
-            if len(self.starting[thread]) >= 8192:
-                raise EidosError("启动期间未消费的通知过多")
-            self.starting[thread].append((turn, event))
+            self.starting[thread].put(turn, event)
         else:
             self.general.put(event)
 

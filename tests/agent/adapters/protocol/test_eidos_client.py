@@ -2,8 +2,6 @@
 
 import asyncio
 import json
-import os
-import re
 import sys
 from unittest.mock import (
     AsyncMock,
@@ -176,6 +174,7 @@ def test_two_connections_cannot_claim_the_same_submission(tmp_path):
 @pytest.mark.anyio
 @pytest.mark.parametrize("invalid", [
     {"minProtocolVersion": 2}, {"protocolVersion": 0}, {"supportedCapabilities": []},
+    {"minProtocolVersion": 0}, {"protocolVersion": True}, {"minProtocolVersion": "1"},
     {"enabledCapabilities": []}, {"userAgent": "other/2"}, {"homeDirectory": "unrelated"},
 ])
 async def test_reject_mismatched_handshake_before_enabling_interactions(tmp_path, invalid):
@@ -230,42 +229,3 @@ async def test_remote_rejects_unsafe_address_and_local_process_options(url):
     with pytest.raises(EidosError):
         async with EidosClient(EidosConfig(server_url="wss://host", env={"AGENT_MODEL_KEY": "private"})):
             pytest.fail("不应转发本地凭据")
-
-
-@pytest.mark.anyio
-async def test_websocket_native_server_authentication_and_reconnect(tmp_path):
-    binary = os.environ.get("EIDOS_SERVER_BIN")
-    if not binary:
-        pytest.skip("Requires EIDOS_SERVER_BIN")
-    token = tmp_path / "ws.token"
-    token.write_text("local-test-credential", encoding="ascii")
-    token.chmod(0o600)
-    env = {name: value for name, value in os.environ.items() if name in {"PATH", "SYSTEMROOT", "TEMP", "TMPDIR"}}
-    env.update(HOME=str(tmp_path), AGENT_HOME=str(tmp_path), USERPROFILE=str(tmp_path))
-    proc = await asyncio.create_subprocess_exec(
-        binary, "--listen", "ws://127.0.0.1:0", "--ws-auth", "capability-token", "--ws-token-file", str(token),
-        cwd=tmp_path, env=env, stderr=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
-    )
-    try:
-        async with asyncio.timeout(15):
-            while line := await proc.stderr.readline():
-                if match := re.search(rb"ws://127\.0\.0\.1:\d+", line):
-                    url = match[0].decode()
-                    break
-            else:
-                pytest.fail("未收到原生服务监听地址")
-            with pytest.raises(TransportClosedError):
-                async with EidosClient(EidosConfig(server_url=url, server_token="invalid")) as rejected:
-                    await rejected.initialize()
-            config = EidosConfig(server_url=url, server_token=token.read_text())
-            assert token.read_text() not in repr(config)
-            for _ in range(2):
-                async with EidosClient(config) as client:
-                    await client.initialize()
-                    client.register_turn_notifications("thread", "turn")
-                    client.unregister_turn_notifications("turn")
-                    assert not client.events.turns
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-        await proc.wait()

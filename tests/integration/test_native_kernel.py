@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -1142,6 +1143,97 @@ def _send_chat_reply(handler: BaseHTTPRequestHandler, model: str, reply: dict) -
 
 
 @pytest.mark.anyio
+async def test_websocket_native_server_authentication_and_reconnect(tmp_path, repository_root):
+    from dataclasses import replace
+
+    from agent.adapters.protocol.native_history import recorded_turn
+    from protocol.eidos.errors import TransportClosedError
+
+    local = NativeRuntime.discover(repository_root, tmp_path)
+    if not local.binary or not local.binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    cwd = str(tmp_path.resolve())
+    token = tmp_path / "ws.token"
+    token.write_text(secrets.token_urlsafe(), encoding="ascii")
+    token.chmod(0o600)
+    env = {name: value for name, value in os.environ.items() if name in {"PATH", "SYSTEMROOT", "TEMP", "TMPDIR"}}
+    env.update(HOME=cwd, AGENT_HOME=cwd, USERPROFILE=cwd)
+    started, release = threading.Event(), threading.Event()
+    requests = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(body["model"])
+            started.set()
+            if release.wait(20):
+                _send_chat_reply(self, body["model"], {"role": "assistant", "content": "confirmed"})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        profile = {"primary": {
+            "enabled": True, "provider": "local", "model": "local", "route": "chat_completions",
+            "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+        }}
+        startup = await local.configure(cwd, profile, None)
+        options = [part for override in startup.config_overrides for part in ("-c", override)]
+        proc = await asyncio.create_subprocess_exec(
+            startup.server_bin, *options, "--listen", "ws://127.0.0.1:0", "--ws-auth", "capability-token",
+            "--ws-token-file", str(token), cwd=tmp_path, env=env, stderr=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+        )
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            async with asyncio.timeout(30):
+                while line := await proc.stderr.readline():
+                    if match := re.search(rb"ws://127\.0\.0\.1:\d+", line):
+                        url = match[0].decode()
+                        break
+                else:
+                    pytest.fail("未收到原生服务监听地址")
+                with pytest.raises(TransportClosedError):
+                    async with native_api.EidosClient(native_api.EidosConfig(server_url=url, server_token="invalid")) as rejected:
+                        await rejected.initialize()
+                runtime = NativeRuntime(None, tmp_path, server_url=url)
+                config = replace(await runtime.configure(cwd, {}, None), server_token=token.read_text())
+                assert token.read_text() not in repr(config)
+                settings = {"cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "approvalsReviewer": "user"}
+                connection = NativeConnection(config, {**settings, "network": False})
+                try:
+                    await connection.open(tmp_path)
+                    client = connection.client
+                    tid = connection.tid = (await client.thread_start(settings)).thread.id
+                    items = [{"type": "text", "text": "once"}]
+                    start = await client.submit_once(tid, "key", items, {})
+                    assert start.submitted and start.turn_id
+                    assert await asyncio.to_thread(started.wait, 10)
+                    connection.host = SimpleNamespace(active_turn=(tid, start.turn_id))
+                    # 切断真实传输，模型继续等待，订阅原轮次后才允许它完成。
+                    await client.connection.socket.close()
+                    with pytest.raises(TransportClosedError):
+                        await client.wait_for_turn_completed(start.turn_id)
+                    await connection.reconnect(runtime, tid, start.turn_id)
+                    fresh = connection.client
+                    active = await recorded_turn(fresh, fresh.receipts, tid, "key", include_active=True)
+                    assert active.id == start.turn_id and active.status.value == "inProgress"
+                    release.set()
+                    done = await fresh.wait_for_turn_completed(start.turn_id)
+                    assert done.turn.id == start.turn_id and done.turn.status.value == "completed"
+                    repeated = await fresh.submit_once(tid, "key", items, {})
+                    assert not repeated.submitted and repeated.turn_id == start.turn_id
+                    assert requests == ["local"] and not fresh.events.turns
+                finally:
+                    await connection.close()
+        finally:
+            release.set()
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+            server.shutdown()
+            worker.join()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("interactive", [False, True])
 async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repository_root, interactive):
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
@@ -1220,7 +1312,9 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
 
 
 @requires_desktop_cli
-@pytest.mark.parametrize("scenario", ["chat", "javascript", "collaboration", "mcp"])
+@pytest.mark.parametrize("scenario", [
+    "chat", pytest.param("javascript", marks=pytest.mark.sky_runtime), "collaboration", "mcp",
+])
 def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, scenario):
     import tomlkit
 

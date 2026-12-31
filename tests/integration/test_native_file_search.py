@@ -20,6 +20,7 @@ from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_file_search import NativeFileSearch
 from agent.ports.workspace import FileSearchMatch
 from frontends.tui.core.input import TuiInputModel
+from protocol.eidos.client import EidosConfig
 from tests.integration.test_native_kernel import (
     _native_terminal,
     _send_chat_reply,
@@ -110,7 +111,7 @@ async def test_search_owns_one_index_and_ignores_out_of_order_events(
             async with _snapshots(backend, root) as search:
                 for query in ("a", "ab", "a"):
                     assert [match.relative for match in await search(query)] == [query]
-        assert create.call_args.args[0].request_timeout > 0
+        assert create.call_args.args[0].request_timeout == EidosConfig().request_timeout
     calls = client.request.await_args_list
     assert len({call.args[1]["sessionId"] for call in calls}) == 1
     assert [call.args[0] for call in calls] == [
@@ -118,6 +119,27 @@ async def test_search_owns_one_index_and_ignores_out_of_order_events(
         *(["fuzzyFileSearch/sessionUpdate"] * (1 if cancel_during_walk else 3)),
         "fuzzyFileSearch/sessionStop",
     ]
+
+
+@pytest.mark.anyio
+async def test_search_timeout_stops_the_session_after_a_stalled_update(root, tmp_path):
+    client = AsyncMock()
+    client.next_notification.side_effect = asyncio.Queue().get
+
+    async def request(method, params, *, response_model):
+        if method == "fuzzyFileSearch/sessionUpdate":
+            await asyncio.Future()
+        return response_model()
+
+    client.request.side_effect = request
+    backend = NativeFileSearch(NativeRuntime(Path(sys.executable), tmp_path / "home"))
+    with patch("protocol.eidos.client.EidosClient") as create:
+        create.return_value.__aenter__.return_value = client
+        async with asyncio.timeout(2), backend.open(root, lambda *_: None) as search:
+            with patch("agent.adapters.protocol.native_file_search._SEARCH_TIMEOUT", 0):
+                with pytest.raises(TimeoutError):
+                    await search("pending")
+        assert client.request.await_args.args[0] == "fuzzyFileSearch/sessionStop"
 
 
 @pytest.mark.anyio

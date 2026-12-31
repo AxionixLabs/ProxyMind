@@ -16,6 +16,7 @@ PROJECT_MARKERS = frozenset({
     "runtime_frame",
     "runtime_p0",
     "runtime_stateful",
+    "sky_runtime",
 })
 
 

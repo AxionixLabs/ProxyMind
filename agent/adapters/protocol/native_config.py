@@ -300,11 +300,11 @@ class NativeRuntime:
 
         is_turn = operation in {"turn", "shell"}
         can_ask = is_turn and user_input
-        required = ("approvals", "thread/tools/replace") if is_turn else ()
+        required = ("approvals", "dynamicTools", "thread/tools/replace") if is_turn else ()
         if can_ask:
             required += ("userInput",)
         config = EidosConfig(
-            expected_version=KERNEL_VERSION, required_capabilities=required,
+            required_capabilities=required,
             tool_capabilities={"dynamicTools": True, "userInput": can_ask, "approvals": True} if is_turn else None,
             callback_timeout=HOST_CALLBACK_TIMEOUT_SEC + _CALLBACK_CLEANUP_SEC, receipts=receipts,
         )
@@ -398,7 +398,8 @@ class NativeRuntime:
                 env["AGENT_MODEL_KEY"] = key
         binary = await self.resolve_binary(KERNEL_VERSION)
         return replace(
-            config, server_bin=str(binary), home=str(self.home), cwd=cwd, config_overrides=tuple(overrides), env=env,
+            config, expected_version=KERNEL_VERSION, server_bin=str(binary), home=str(self.home),
+            cwd=cwd, config_overrides=tuple(overrides), env=env,
         )
 
 

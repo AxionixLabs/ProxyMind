@@ -96,6 +96,9 @@ python -m pytest tests/test_package_architecture.py tests/architecture -q
 `-m runtime_frame`，固定 seed 的状态长序列使用 `-m runtime_stateful`。平台测试必须在对应平台
 执行，缺少平台不能视为该门禁通过。
 
+签名安装器和脚本运行库就绪后，使用 `-m sky_runtime` 单独验证 JavaScript。仅有原生内核时，
+按[无 SDK 原生联调](../docs/maintainer-guide.md#无-sdk-原生联调)分开验证协议、内核交互和文件搜索。
+
 设置 `EIDOS_SERVER_BIN` 后，`tests/integration/test_native_extensions.py` 使用本地模型协议夹具和真实内核，覆盖三种模型路由、MCP 审批、Hook、OAuth 手动授权与注销。隐藏输入和终端恢复由 `tests/frontends/terminal/test_oauth_input.py` 验证。浏览器授权与真实服务验收见 [OAuth 验收指南](../docs/mcp-oauth-acceptance.md)。
 
 Sandbox 父终端隔离验收使用以下命令；`importlib` 模式避免 `tests/pty` 遮蔽 POSIX 标准库
@@ -119,7 +122,7 @@ python -m pytest tests/infrastructure/platform/test_kernel_sandbox.py --import-m
 | 只读审查、任务队列和重启 | `tests/agent/harness/execution/test_review_runner.py`、`tests/agent/harness/sessions/test_review_run_lifecycle.py` |
 | 子任务投递 | `tests/agent/harness/agents/test_subagent_delivery.py` |
 
-仓库不配置自动化测试 CI。维护者按改动风险在本地执行以下层级，责任目录与执行属性保持正交：
+客户端 CI 验证离线协议和终端体验，内核仓库验证跨仓库契约与原生联调。维护者按改动风险在本地执行以下层级：
 
 | 层级       | 选择                                                     | 执行时机                 | 职责                       |
 |------------|----------------------------------------------------------|--------------------------|----------------------------|

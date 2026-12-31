@@ -11,7 +11,6 @@ import uuid
 from dataclasses import (
     dataclass,
     field,
-    replace,
 )
 from pathlib import Path
 
@@ -28,6 +27,7 @@ from agent.ports.workspace import (
 if typing.TYPE_CHECKING:
     from protocol.eidos.client import EidosClient
     from protocol.schema.eidos import FuzzyFileSearchResult
+    from protocol.schema.json_value import JsonValue
 
 _SEARCH_PAGE_SIZE = 50
 _SEARCH_TIMEOUT = 5.0
@@ -89,13 +89,17 @@ class _SearchSession:
             self.waiting.cancel()
             self.waiting = None
 
+    async def request(self, method: str, **params: JsonValue) -> None:
+        """搜索操作限制确认时间，内核启动与握手沿用管理连接的超时。"""
+        async with asyncio.timeout(_SEARCH_TIMEOUT):
+            await self.client.request(
+                method, {"sessionId": self.session_id, **params}, response_model=_Acknowledgement,
+            )
+
     async def _send(self, query: str) -> None:
         """只等待查询登记，不等待文件遍历或排序。"""
         self.query = query
-        await self.client.request(
-            "fuzzyFileSearch/sessionUpdate", {"sessionId": self.session_id, "query": query},
-            response_model=_Acknowledgement,
-        )
+        await self.request("fuzzyFileSearch/sessionUpdate", query=query)
 
     async def search(self, text: str) -> None:
         """替换当前查询，旧词的补查也不能覆盖新输入。"""
@@ -184,15 +188,11 @@ class NativeFileSearch:
         with ReceiptStore() as receipts:
             async with asyncio.timeout(_SEARCH_TIMEOUT):
                 config = await self.runtime.configure(str(root), {}, receipts, operation="management")
-            config = replace(config, request_timeout=_SEARCH_TIMEOUT)
             try:
                 async with EidosClient(config) as client:
                     await client.initialize()
                     session = _SearchSession(client, root, publish)
-                    await client.request(
-                        "fuzzyFileSearch/sessionStart", {"sessionId": session.session_id, "roots": [str(root)]},
-                        response_model=_Acknowledgement,
-                    )
+                    await session.request("fuzzyFileSearch/sessionStart", roots=[str(root)])
                     observer = asyncio.create_task(session.observe(), name="file-search-notifications")
                     try:
                         yield session.search
@@ -200,10 +200,7 @@ class NativeFileSearch:
                         session.stop_waiting()
                         observer.cancel()
                         try:
-                            await client.request(
-                                "fuzzyFileSearch/sessionStop", {"sessionId": session.session_id},
-                                response_model=_Acknowledgement,
-                            )
+                            await session.request("fuzzyFileSearch/sessionStop")
                         finally:
                             with contextlib.suppress(asyncio.CancelledError):
                                 await observer

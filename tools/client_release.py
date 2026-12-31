@@ -100,7 +100,7 @@ def prepare_host(ops: str, source: Path, stage: Path) -> KernelManifest:
     }
     manifest = stage / "manifest.json"
     manifest.write_text(json.dumps({
-        "protocolVersion": 1, "version": match.group(1), "revision": revision, "files": files,
+        "protocolVersion": const.KERNEL_PROTOCOL_VERSION, "version": match.group(1), "revision": revision, "files": files,
     }), encoding="utf-8")
     return parse_kernel_manifest(manifest.read_bytes())
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-"""由 tools/eidos_schema.py 从 Eidos v2 JSON Schema 生成，请勿手改。"""
+"""由 tools/eidos_schema.py 从 Eidos v1 JSON Schema 生成，请勿手改。"""
 
 from __future__ import annotations
 
