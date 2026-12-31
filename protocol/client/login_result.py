@@ -12,25 +12,36 @@ body{margin:0;background:radial-gradient(ellipse 66% 58% at 46% 35%,#064643,#052
  radial-gradient(ellipse 98% 45% at 14% 98%,#04282c,transparent 75%);height:100vh;height:100dvh}
 .wave,.veil{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 .wave{fill:none;stroke:#44ffd6;stroke-width:.72;transform-origin:50% 59%;animation:gather 1.4s var(--ease) both}
-.veil{background:radial-gradient(ellipse max(270px,27vw) max(160px,23vh) at 50% 59%,#020d12ec,#020e12c9 38%,transparent)}
+.veil{background:radial-gradient(ellipse max(270px,27vw) max(160px,23vh) at 50% 59%,#020d12ae,#020e128a 38%,transparent)}
 main{position:fixed;inset-inline:0;margin:auto;top:calc(59vh - 30px);top:round(nearest,calc(59dvh - 30px),1px);
  box-sizing:border-box;width:min(348px,100vw - 48px);height:60px;padding:0 10px 0 23px;display:grid;
  grid-template-columns:20px 1fr 40px;align-items:center;gap:20px;color:#9dffe4;border-radius:40px;
- background:radial-gradient(ellipse 75% 140% at 30% -42%,#a4f8f426,transparent 81%),
- linear-gradient(115deg,#153338ed,#092027f5 63%,#0d292eed);box-shadow:0 14px 38px #0006,0 0 36px #36efda0e}
+ background:radial-gradient(ellipse 27% 1.6px at 50% 0,#d5fffa85,transparent),
+ radial-gradient(ellipse 24% 1.8px at 50% 100%,#7deede48,transparent),
+ radial-gradient(ellipse 55% 95% at 50% -26%,#acfff32b,transparent),
+ linear-gradient(173deg,#32565caa,#102c35a6 42%,#0c252eb8 70%,#25454b96);
+ box-shadow:0 9px 26px #0004,inset 0 5px 10px -6px #b6fcff38,inset 0 -4px 8px -5px #72efec24}
 main svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 i{height:2px;background:linear-gradient(90deg,transparent,currentColor,transparent);opacity:.72;animation:settle 520ms var(--ease) both}
 span{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;color:#062320;
- background:linear-gradient(145deg,#ccfff0,#82f7d6);box-shadow:0 0 16px #4efed61c}
+ --tint:#a4ffe3ed,#51cdbabf;
+ --halo:#59edcc29;
+ background:
+ radial-gradient(ellipse 56% 33% at 38% 9%,#ffffffc4,transparent),
+ radial-gradient(ellipse 67% 38% at 57% 105%,#e2ffffad,transparent),
+ linear-gradient(155deg,var(--tint));
+ box-shadow:inset 0 1px 2px #ffffffa3,inset 0 -2px 4px #08272924,0 2px 14px var(--halo)}
 .failed{color:#ffb4a8}
-.failed span{background:linear-gradient(145deg,#ffded4,#ff9987);box-shadow:0 0 25px #ff907a48}
+.failed span{--tint:#ffdfd5f5,#ff8974dc;
+ --halo:#ff907a3b}
 span path{stroke-dasharray:24;animation:write 320ms 90ms var(--ease) both}
 @keyframes gather{from{opacity:.82;transform:scale(1.035)}}
 @keyframes write{from{stroke-dashoffset:24}}
 @keyframes settle{from{transform:scale(.45,4);opacity:.18}60%{transform:scale(1,1.1);opacity:.94}}
 @media(hover:none),(any-pointer:coarse){main{padding-left:47px;gap:9px}}
-@media(max-width:540px){.veil{background:radial-gradient(ellipse 77% 24% at 50% 59%,#031215f5 10%,#010e14cf 47%,transparent)}}
+@media(max-width:540px){.veil{background:radial-gradient(ellipse 77% 24% at 50% 59%,#031215cb 10%,#010e14a8 47%,transparent)}}
 @media(max-height:420px){main{top:calc(55vh - 30px);top:round(nearest,calc(55dvh - 30px),1px)}}
+@media(prefers-reduced-transparency:reduce){main{background-color:#0b2026}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 """
 
