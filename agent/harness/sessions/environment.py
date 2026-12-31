@@ -55,6 +55,7 @@ class EnvironmentSession:
             origin = await self._access.authorize(server_url, method, on_prompt)
             if origin is None:
                 return False
+            on_prompt(None)
             choice = EnvironmentChoice(True, origin)
             try:
                 await self._activate(choice, restore=False)

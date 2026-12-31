@@ -26,7 +26,7 @@ class EnvironmentChoice:
 
 
 LoginMethod = typing.Literal["browser", "device"]
-ShowPrompt = typing.Callable[[SignInPrompt], None]
+ShowPrompt = typing.Callable[[SignInPrompt | None], None]
 
 
 class EnvironmentAccess(typing.Protocol):
@@ -71,7 +71,7 @@ class ExecutionEnvironment(typing.Protocol):
         ...
 
     async def switch_cloud(self, server_url: str, method: LoginMethod | None, on_prompt: ShowPrompt) -> bool:
-        """返回假表示需要交互登录，切换完成前保留原有环境。"""
+        """回调空值表示授权就绪、等待内核。返回假表示需要交互登录。"""
         ...
 
     async def sign_out(self) -> None:

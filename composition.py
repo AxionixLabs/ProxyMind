@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import asyncio
 import typing
 from pathlib import Path
 
@@ -320,8 +319,7 @@ class ApplicationHost:
             runtime = runtime.cloud(origin, lambda rejected: self._environment_settings.token(origin, rejected))
             if not restore:
                 try:
-                    async with asyncio.timeout(15):
-                        await runtime.probe()
+                    await runtime.probe()
                 except EnvironmentSwitchError:
                     raise
                 except (RuntimeError, OSError, ValueError):

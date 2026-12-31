@@ -45,16 +45,21 @@ async def _edit_server(runtime: "MenuSelectionPort", current: str | None) -> str
     ))
 
 
-def _waiting_menu(prompt: SignInPrompt | None) -> MenuRequest:
+def _waiting_menu(prompt: SignInPrompt | None, *, starting: bool = False) -> MenuRequest:
     """只在临时菜单内显示链接与设备码，关闭后不写入会话转录。"""
     body: tuple[str, ...] = ("Checking your connection and sign-in status.",)
-    if prompt is not None:
+    title = "Connecting to Cloud…"
+    if starting:
+        title = "Starting cloud environment…"
+        body = ("Waiting for the server to become ready. Retrying automatically for up to 90 seconds.",)
+    elif prompt is not None:
+        title = "Waiting for sign-in"
         if prompt.code:
             body = ("Open this link and enter the code.", prompt.url, f"Code: {prompt.code}")
         else:
             body = ("If your browser didn't open, visit:", prompt.url)
     return MenuRequest(
-        title="Waiting for sign-in" if prompt else "Connecting to Cloud…",
+        title=title,
         view_id="env:waiting",
         empty_accept_action=MenuEmptyAcceptAction.IGNORE,
         body=body,
@@ -73,19 +78,23 @@ async def _connect(
     method: LoginMethod | None,
 ) -> bool | None:
     """并行等待连接与取消，返回空值表示用户关闭了临时菜单。"""
-    prompt: asyncio.Future[SignInPrompt] = asyncio.get_running_loop().create_future()
+    updates: asyncio.Queue[SignInPrompt | None] = asyncio.Queue()
     connection = asyncio.create_task(
-        environment.switch_cloud(server_url, method, prompt.set_result),
+        environment.switch_cloud(server_url, method, updates.put_nowait),
         name="cloud sign-in",
     )
     menu = asyncio.create_task(runtime.select_menu(_waiting_menu(None)))
+    prompt = asyncio.create_task(updates.get())
     try:
-        await asyncio.wait((connection, menu, prompt), return_when=asyncio.FIRST_COMPLETED)
-        if prompt.done() and not menu.done() and not connection.done():
+        while not connection.done() and not menu.done():
+            await asyncio.wait((connection, menu, prompt), return_when=asyncio.FIRST_COMPLETED)
+            if connection.done() or menu.done():
+                break
+            item = prompt.result()
             menu.cancel()
             await asyncio.gather(menu, return_exceptions=True)
-            menu = asyncio.create_task(runtime.select_menu(_waiting_menu(prompt.result())))
-            await asyncio.wait((connection, menu), return_when=asyncio.FIRST_COMPLETED)
+            menu = asyncio.create_task(runtime.select_menu(_waiting_menu(item, starting=item is None)))
+            prompt = asyncio.create_task(updates.get())
         if not connection.done():
             menu.result()
             connection.cancel()
@@ -96,7 +105,8 @@ async def _connect(
     finally:
         menu.cancel()
         connection.cancel()
-        await asyncio.gather(menu, connection, return_exceptions=True)
+        prompt.cancel()
+        await asyncio.gather(menu, connection, prompt, return_exceptions=True)
 
 
 async def _cloud_menu(

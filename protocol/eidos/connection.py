@@ -26,6 +26,8 @@ from protocol.eidos.errors import (
     rpc_error,
 )
 
+_CLOUD_WAIT_SECONDS = 90
+
 
 class DirectConnection(connect):
     """禁止自动重定向，认证及会话只能绑定用户配置的端点。"""
@@ -33,6 +35,17 @@ class DirectConnection(connect):
     def process_redirect(self, exc: Exception) -> Exception:
         """始终保留原始握手错误。"""
         return exc
+
+
+def _retry_delay(error: InvalidStatus) -> int:
+    """读取网关给出的秒数，缺失或格式不合法时采用协议默认值。"""
+    values = error.response.headers.get_all("Retry-After")
+    if len(values) == 1:
+        raw = values[0].strip()
+        if raw.isascii() and raw.isdecimal():
+            raw = raw.lstrip("0") or "0"
+            return max(1, int(raw)) if len(raw) <= 3 else _CLOUD_WAIT_SECONDS
+    return 2
 
 
 class Connection:
@@ -68,7 +81,7 @@ class Connection:
     async def connect(
         self, url: str, token_provider: typing.Callable[[str | None], typing.Awaitable[str]], timeout: float,
     ) -> None:
-        """验证云端地址后取票，只在首次升级请求返回 401 时允许换票重试。"""
+        """仅在协议升级前等待云端就绪，所有尝试共用一个可取消的等待窗口。"""
         if self.closed or self.process or self.socket:
             raise EidosError("无效的内核连接状态")
         try:
@@ -82,28 +95,49 @@ class Connection:
             valid = False
         if not valid:
             raise ValueError("Invalid Cloud connection settings.")
+        deadline = asyncio.get_running_loop().time() + _CLOUD_WAIT_SECONDS
+        try:
+            async with asyncio.timeout_at(deadline):
+                self.socket = await self._handshake(url, token_provider, timeout, deadline)
+        except TimeoutError:
+            raise TransportClosedError("Cloud did not become ready in time. Please retry.") from None
+        self.reader = asyncio.create_task(self._receive(self.socket.recv), name="eidos-ws")
+
+    async def _handshake(
+        self, url: str, token_provider: typing.Callable[[str | None], typing.Awaitable[str]], timeout: float, deadline: float,
+    ) -> ClientConnection:
+        """只重试临时连接故障和服务未就绪，整次握手最多因拒绝换票一次。"""
         rejected = None
+        refreshed = False
         while True:
             token = await token_provider(rejected)
+            rejected = None
             if not token:
                 raise UnauthorizedError("Sign in to Cloud with /env.")
             if not token.isascii() or not token.isprintable() or " " in token:
                 raise ValueError("内核访问令牌无效")
             try:
-                self.socket = await DirectConnection(
+                return await DirectConnection(
                     url, additional_headers={"Authorization": f"Bearer {token}"},
                     proxy=None, compression=None, open_timeout=timeout, close_timeout=2, max_size=64 * 1024 * 1024,
                 )
-                break
             except InvalidStatus as error:
-                if error.response.status_code != 401:
+                if error.response.status_code == 401:
+                    if refreshed:
+                        raise UnauthorizedError("Cloud sign-in expired. Sign in again with /env.") from None
+                    refreshed = True
+                    rejected = token
+                    continue
+                if error.response.status_code != 503:
                     raise TransportClosedError("Cloud connection rejected.") from None
-                if rejected is not None:
-                    raise UnauthorizedError("Cloud sign-in expired. Sign in again with /env.") from None
-                rejected = token
+                delay = _retry_delay(error)
+            except (ConnectionError, TimeoutError):
+                delay = 2
             except (OSError, WebSocketException, ValueError):
                 raise TransportClosedError("无法连接指定的执行内核") from None
-        self.reader = asyncio.create_task(self._receive(self.socket.recv), name="eidos-ws")
+            if asyncio.get_running_loop().time() + delay >= deadline:
+                raise TransportClosedError("Cloud did not become ready in time. Please retry.")
+            await asyncio.sleep(delay)
 
     async def send(self, message: JsonObject) -> None:
         """将一帧完整写入缓冲区，再等待背压解除。"""

@@ -98,7 +98,7 @@ async def test_probe_refreshes_once_only_on_unauthorized(tmp_path):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("status,attempts", [(401, 2), (403, 1), (302, 1), (503, 1)])
+@pytest.mark.parametrize("status,attempts", [(401, 2), (403, 1), (302, 1), (404, 1)])
 async def test_failed_handshake_never_follows_redirects_or_exposes_secrets(tmp_path, status, attempts):
     provider = AsyncMock(return_value="private-access-token")
     runtime = NativeRuntime(None, tmp_path).cloud("https://internal.example", provider)
@@ -110,6 +110,41 @@ async def test_failed_handshake_never_follows_redirects_or_exposes_secrets(tmp_p
     assert ws.await_count == provider.await_count == attempts
     assert isinstance(caught.value.__cause__, TransportClosedError)
     assert "private" not in str(caught.value) + str(caught.value.__cause__)
+
+
+@pytest.mark.anyio
+async def test_cloud_wake_refresh_and_reconnect_share_one_handshake_budget(tmp_path):
+    provider = AsyncMock(side_effect=["old", "old", "new", "new", "new"])
+    runtime = NativeRuntime(None, tmp_path).cloud("https://private.example", provider)
+    frames = []
+    busy = _rejection(503)
+    busy.response.headers["Retry-After"] = "4"
+    ws = AsyncMock(side_effect=[busy, _rejection(401), _rejection(503), ConnectionResetError(), Peer(frames)])
+    with (
+        patch("protocol.eidos.connection.DirectConnection", ws),
+        patch("protocol.eidos.connection.asyncio.sleep", AsyncMock()) as sleep,
+    ):
+        await runtime.probe()
+    assert sleep.await_args_list == [call(4), call(2), call(2)]
+    assert provider.await_args_list == [call(None), call(None), call("old"), call(None), call(None)]
+    assert [method for method, _ in frames] == ["initialize", "initialized"]
+    assert all(attempt.args[0] == "wss://private.example/v1/eidos/ws" for attempt in ws.await_args_list)
+
+
+@pytest.mark.anyio
+async def test_wake_cancellation_and_delay_beyond_deadline_do_not_retry(tmp_path):
+    runtime = NativeRuntime(None, tmp_path).cloud("https://private.example", AsyncMock(return_value="access"))
+    busy = _rejection(503)
+    with patch("protocol.eidos.connection.DirectConnection", AsyncMock(side_effect=busy)) as ws:
+        with patch("protocol.eidos.connection.asyncio.sleep", AsyncMock(side_effect=asyncio.CancelledError)):
+            with pytest.raises(asyncio.CancelledError):
+                await runtime.probe()
+        ws.assert_awaited_once()
+        busy.response.headers["Retry-After"] = "3600"
+        with pytest.raises(RuntimeError) as caught:
+            await runtime.probe()
+        assert isinstance(caught.value.__cause__, TransportClosedError)
+        assert ws.await_count == 2
 
 
 @pytest.mark.anyio
@@ -178,10 +213,13 @@ async def test_cloud_passes_only_explicit_input_and_reuses_thread_without_replay
                 if first:
                     host.active_turn = ("t", "turn")
                     previous_socket = connection.client.connection.socket
-                    await connection.reconnect(runtime, "t", "turn")
+                    busy = _rejection(503)
+                    busy.response.headers["Retry-After"] = "1"
+                    with patch("protocol.eidos.connection.DirectConnection", AsyncMock(side_effect=[busy, Peer(frames)])):
+                        await connection.reconnect(runtime, "t", "turn")
                     previous_socket.close.assert_awaited_once()
         assert await sessions._fork_thread("/local", "t", None, Mock()) == "fork"
-    assert provider.await_args_list == [call(None)] * 4
+    assert provider.await_args_list == [call(None)] * 5
     history.read_transcript.assert_not_called()
     for callback in (local.skill_settings, local.sky_server, local.resolver, local.extension_settings, local.active_preferences, local.service_settings):
         callback.assert_not_called()

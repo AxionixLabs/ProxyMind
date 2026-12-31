@@ -141,19 +141,23 @@ async def test_first_sign_in_uses_transient_menu_and_resets_only_after_success(m
 
 
 @pytest.mark.anyio
-async def test_escape_cancels_pending_login_and_preserves_local_draft():
+@pytest.mark.parametrize("starting", [False, True])
+async def test_escape_cancels_pending_login_and_preserves_local_draft(starting):
     dispatcher = _dispatcher()
     runtime, host = dispatcher.runtime, dispatcher.host
     host.environment.server_url = SERVER
     runtime.replace_transcript = Mock()
     dispatcher.state.replace_pending_prompt_extras({"draft": "keep"})
     cancelled = asyncio.Event()
+    authorized = asyncio.Event()
 
     async def connect(url, method, show):
         if method is None:
             return False
         show(SignInPrompt(LINK))
         try:
+            await authorized.wait()
+            show(None)
             await asyncio.Event().wait()
         finally:
             cancelled.set()
@@ -166,6 +170,11 @@ async def test_escape_cancels_pending_login_and_preserves_local_draft():
         await _menu(runtime, "env:cloud")
         runtime.screen.menu.finish("browser")
         await _menu(runtime, "env:waiting", LINK)
+        if starting:
+            authorized.set()
+            waiting = await _menu(runtime, "env:waiting", "Retrying automatically")
+            assert waiting.title == "Starting cloud environment…"
+            assert LINK not in str(waiting.body)
         _press(runtime, Keys.Escape)
         assert await asyncio.wait_for(task, 2) is DispatchAction.HANDLED
         assert cancelled.is_set()

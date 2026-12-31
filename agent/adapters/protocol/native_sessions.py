@@ -269,10 +269,10 @@ class NativeConnection:
             with contextlib.suppress(asyncio.CancelledError):
                 await self.notifications
         config = replace(self.config, receipts=self.client.receipts)
+        # 握手有独立的唤醒期限。恢复预算从协议连接建立后开始计算。
+        await self.transport.aclose()
+        fresh = await self.transport.enter_async_context(EidosClient(config, handler=self.answer))
         async with asyncio.timeout(12):
-            # 一轮可跨多次连接续期，仅保留当前连接及同一回执库。
-            await self.transport.aclose()
-            fresh = await self.transport.enter_async_context(EidosClient(config, handler=self.answer))
             await fresh.initialize()
             fresh.register_turn_notifications(tid, turn_id)
             response = await fresh.thread_resume(tid, {"excludeTurns": True})

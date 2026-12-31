@@ -72,7 +72,9 @@ async def test_environment_switch_separates_history_and_preserves_session_ports(
     connection = SimpleNamespace(close=AsyncMock())
     sessions.connections[local["cid"], local["sid"]] = connection
 
-    assert await env.switch_cloud("https://AGENT.example/", "browser", Mock())
+    progress = Mock()
+    assert await env.switch_cloud("https://AGENT.example/", "browser", progress)
+    progress.assert_called_once_with(None)
     connection.close.assert_awaited_once()
     assert sessions is host.local_sessions and sessions.remote and env.remote
     assert conversation.history is sessions.history and not sessions.history.recent()
