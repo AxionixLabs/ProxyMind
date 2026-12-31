@@ -33,8 +33,6 @@ from agent.domain.approvals import (
     CommandApprovalAction,
     ExecutionIdentity,
     McpApprovalAction,
-    McpApprovalMode,
-    McpApprovalPolicy,
     McpToolAnnotations,
     McpToolDescriptor,
     NetworkApprovalAction,
@@ -46,76 +44,43 @@ from agent.domain.approvals import (
 from agent.ports.approval_core import (
     ApprovalFactStore,
     ApprovalPresentationPort,
-    SessionGrantStore,
 )
 
 __all__ = ("DomainApprovalCoordinator", "domain_action_from_request")
 
 
-class _LegacyPresentation(ApprovalPresentationPort):
-    """把类型化动作委托给现有前端 coordinator 展示。"""
+class _RequestPresentation(ApprovalPresentationPort):
+    """每个审批请求持有自己的展示载荷，不允许并发请求覆盖。"""
 
-    def __init__(
-        self,
-        coordinator: ApprovalCoordinator,
-    ) -> None:
-        """绑定旧展示队列并创建按身份索引的请求快照。"""
+    def __init__(self, coordinator: ApprovalCoordinator, request: ApprovalRequest) -> None:
+        """绑定已规范化的请求和共享展示队列。"""
         self._coordinator = coordinator
-        self._payloads: dict[ApprovalIdentity, dict[str, typing.Any]] = {}
-        self._outcomes: dict[ApprovalIdentity, LegacyOutcome] = {}
+        self._request = request
 
-    def register(
-        self,
-        action: ApprovalAction,
-        payload: dict[str, typing.Any],
-    ) -> None:
-        """登记动作对应的旧协议展示载荷。"""
-        self._payloads[action.identity] = dict(payload)
-
-    def unregister(self, identity: ApprovalIdentity) -> None:
-        """释放已收束动作的展示载荷和旧终态缓存。"""
-        self._payloads.pop(identity, None)
-        self._outcomes.pop(identity, None)
-
-    def take_outcome(self, identity: ApprovalIdentity) -> LegacyOutcome | None:
-        """取出旧 coordinator 的来源和原因，保持既有行为。"""
-        return self._outcomes.pop(identity, None)
-
-    def clear(self) -> None:
-        """清理展示适配器持有的临时载荷。"""
-        self._payloads.clear()
-        self._outcomes.clear()
-
-    async def present(self, action: ApprovalAction) -> ApprovalDecision:
-        """调用旧展示队列并转换为类型化决定。"""
-        payload = self._payloads.get(action.identity)
-        if payload is None:
-            raise ValueError("legacy approval payload is unavailable")
-        outcome = await self._coordinator.request_outcome(payload)
-        decision = _domain_decision(action, outcome.decision)
-        self._outcomes[action.identity] = outcome
-        return decision
+    async def present(
+        self, action: ApprovalAction,
+    ) -> tuple[ApprovalDecision, ApprovalDecisionSource, ApprovalResolutionReason]:
+        """将前端的决定、来源和原因交给事实存储。"""
+        outcome = await self._coordinator.request_outcome(self._request)
+        return (
+            _domain_decision(action, outcome.decision),
+            ApprovalDecisionSource(outcome.source),
+            ApprovalResolutionReason(outcome.reason),
+        )
 
 
 class DomainApprovalCoordinator:
-    """将前端审批端口接入审批事实及宿主会话授权。"""
+    """向前端展示内核请求，并按请求身份保存审批事实。"""
 
     def __init__(
         self,
         legacy: ApprovalCoordinator,
         *,
         fact_store: "ApprovalFactStore",
-        grant_store: "SessionGrantStore",
     ) -> None:
-        """绑定旧展示队列和新核心状态存储。"""
+        """复用前端串行展示队列，按请求身份单独记录审批。"""
         self._legacy = legacy
-        self._presentation = _LegacyPresentation(legacy)
-        self._core = ApprovalCore(
-            fact_store,
-            grant_store,
-            # 现有协调器负责串行展示，外层互斥锁会让并发审批在入队前阻塞。
-            presentation=self._presentation,
-        )
+        self._core = ApprovalCore(fact_store)
 
     @property
     def snapshot(self):
@@ -133,16 +98,9 @@ class DomainApprovalCoordinator:
             else build_approval_request(approval)
         )
         action = domain_action_from_request(request)
-        payload = request.payload.as_dict()
-        self._presentation.register(action, payload)
-        try:
-            fact = await self._core.request(action, kernel_approval=payload.get("kernel_approval") is True)
-            legacy_outcome = self._presentation.take_outcome(action.identity)
-            if legacy_outcome is not None:
-                return legacy_outcome
-            return _legacy_outcome(fact)
-        finally:
-            self._presentation.unregister(action.identity)
+        presentation = _RequestPresentation(self._legacy, request)
+        fact = await self._core.request(action, presentation)
+        return _legacy_outcome(fact)
 
     async def resolve(
         self,
@@ -158,7 +116,6 @@ class DomainApprovalCoordinator:
         """按先核心后展示顺序关闭审批资源。"""
         await self._core.close()
         await self._legacy.close()
-        self._presentation.clear()
 
 
 def domain_action_from_request(request: ApprovalRequest) -> ApprovalAction:
@@ -247,7 +204,6 @@ def domain_action_from_request(request: ApprovalRequest) -> ApprovalAction:
                     _text(payload.get("schema_fingerprint")) or fingerprint.value
                 ),
                 annotations=_mcp_annotations(payload.get("annotations")),
-                policy=McpApprovalPolicy(McpApprovalMode.PROMPT),
                 title=_optional_text(payload.get("tool_title")),
                 description=_optional_text(payload.get("tool_description")),
                 connector_id=_optional_text(payload.get("connector_id")),
@@ -420,6 +376,12 @@ def _legacy_outcome(fact: ApprovalFact) -> LegacyOutcome:
         reason = "user"
     elif outcome.reason is ApprovalResolutionReason.CALLER_CANCELLED:
         reason = "caller_cancelled"
+    elif outcome.reason is ApprovalResolutionReason.BATCH_CANCELLED:
+        reason = "batch_cancelled"
+    elif outcome.reason is ApprovalResolutionReason.OVERLOADED:
+        reason = "overloaded"
+    elif outcome.reason is ApprovalResolutionReason.IDENTITY_CONFLICT:
+        reason = "identity_conflict"
     elif outcome.reason is ApprovalResolutionReason.CLOSED:
         reason = "closed"
     elif outcome.reason is ApprovalResolutionReason.PRESENTATION_FAILED:

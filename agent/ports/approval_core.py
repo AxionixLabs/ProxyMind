@@ -8,16 +8,13 @@ from agent.domain.approvals import (
     ApprovalDecision,
     ApprovalDecisionSource,
     ApprovalFact,
-    ApprovalGrantKeyValue,
     ApprovalIdentity,
     ApprovalResolutionReason,
-    SessionGrant,
 )
 
 __all__ = (
     "ApprovalFactStore",
     "ApprovalPresentationPort",
-    "SessionGrantStore",
 )
 
 
@@ -56,30 +53,14 @@ class ApprovalFactStore(typing.Protocol):
         ...
 
 
-class SessionGrantStore(typing.Protocol):
-    """定义 Session 内临时授权端口，关闭 Session 后授权必须丢弃。"""
-
-    async def find(self, key: ApprovalGrantKeyValue) -> SessionGrant | None:
-        """读取精确 Session、环境、动作和指纹范围内的授权。"""
-        ...
-
-    async def remember(self, grant: SessionGrant) -> None:
-        """保存已经通过校验的会话授权。"""
-        ...
-
-    async def clear(self, session_id: str) -> None:
-        """清除指定 Session 的全部临时授权。"""
-        ...
-
-
 class ApprovalPresentationPort(typing.Protocol):
-    """定义中立审批展示端口，不能拥有策略、grant 或 Effect 状态。"""
+    """只负责展示待决审批，不持有授权或执行策略。"""
 
     async def present(
         self,
         action: ApprovalAction,
-    ) -> ApprovalDecision:
-        """展示动作并返回已校验边界的前端决定。"""
+    ) -> tuple[ApprovalDecision, ApprovalDecisionSource, ApprovalResolutionReason]:
+        """展示动作并返回决定及其真实来源和原因。"""
         ...
 
 

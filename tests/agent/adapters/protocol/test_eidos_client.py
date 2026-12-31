@@ -17,6 +17,7 @@ from protocol.eidos.client import (
 from protocol.eidos.errors import (
     EidosError,
     TransportClosedError,
+    UnauthorizedError,
 )
 from protocol.eidos.receipts import ReceiptStore
 from protocol.eidos.requests import ServerReply
@@ -179,8 +180,32 @@ def test_two_connections_cannot_claim_the_same_submission(tmp_path):
         assert b.claim(key, {"input": "one"}).state == "unknown"
         with pytest.raises(EidosError):
             b.claim(key, {"input": "two"})
-        a.record(key, "accepted", "t", {"turnId": "t"})
+        a.record(key, "accepted", "t")
         assert b.turn("thread", "token").turn_id == "t"
+
+
+def test_receipts_preserve_existing_records_without_writing_result_digests(tmp_path):
+    path = str(tmp_path / "receipts.sqlite3")
+    key = ("turn", "thread", "original")
+    with ReceiptStore(path) as initial:
+        assert "result" not in {row[1] for row in initial.db.execute("PRAGMA table_info(receipts)")}
+        initial.db.execute("ALTER TABLE receipts ADD COLUMN result TEXT")
+        initial.claim(key, {"input": "one"})
+        initial.db.execute("UPDATE receipts SET result='historical'")
+
+    with ReceiptStore(path) as store:
+        assert store.claim(key, {"input": "one"}).state == "unknown"
+        store.record(key, "accepted", "first")
+        second = ("turn", "thread", "second")
+        with pytest.raises(EidosError, match="未登记"):
+            store.record(second, "accepted", "second")
+        assert store.claim(second, {"input": "two"}) is None
+        store.record(second, "accepted", "second")
+        assert store.db.execute("SELECT turn, result FROM receipts ORDER BY turn").fetchall() == [
+            ("first", "historical"), ("second", None),
+        ]
+        with pytest.raises(EidosError, match="不一致"):
+            store.claim(key, {"input": "changed"})
 
 
 @pytest.mark.anyio
@@ -281,11 +306,36 @@ async def test_cancelled_approval_cannot_respond_after_cleanup():
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("url", ["ws://server.invalid", "wss://u:p@host", "wss://host/?token=x", "wss://host#x"])
-async def test_remote_rejects_unsafe_address_and_local_process_options(url):
+@pytest.mark.parametrize("url", [
+    "ws://server.invalid/v1/eidos/ws", "ws://127.0.0.1/v1/eidos/ws", "ws://localhost/v1/eidos/ws",
+    "wss://u:p@host/v1/eidos/ws", "wss://host/v1/eidos/ws?token=x", "wss://host/v1/eidos/ws#x",
+    "wss://host/other", "wss:///v1/eidos/ws", "wss://host:65536/v1/eidos/ws",
+])
+async def test_remote_rejects_unsafe_address_before_login(url):
+    provider = AsyncMock(return_value="access")
     with pytest.raises(ValueError):
-        async with EidosClient(EidosConfig(server_url=url)):
+        async with EidosClient(EidosConfig(server_url=url, token_provider=provider)):
             pytest.fail("不应建立连接")
-    with pytest.raises(EidosError):
-        async with EidosClient(EidosConfig(server_url="wss://host", env={"AGENT_MODEL_KEY": "private"})):
-            pytest.fail("不应转发本地凭据")
+    provider.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_remote_requires_login_and_rejects_local_options_before_connecting():
+    endpoint = "wss://host.invalid/v1/eidos/ws"
+    provider = AsyncMock(return_value="")
+    with patch("protocol.eidos.connection.DirectConnection") as ws:
+        for login in (None, provider):
+            with pytest.raises(UnauthorizedError, match="/env"):
+                async with EidosClient(EidosConfig(server_url=endpoint, token_provider=login)):
+                    pytest.fail("未登录时不应建立连接")
+        provider.assert_awaited_once_with(None)
+        provider.reset_mock()
+        with pytest.raises(EidosError, match="远端连接禁止携带本地启动配置"):
+            config = EidosConfig(server_url=endpoint, token_provider=provider, env={"AGENT_MODEL_KEY": "private"})
+            async with EidosClient(config):
+                pytest.fail("不应转发本地凭据")
+        with pytest.raises(EidosError, match="禁止携带远端令牌"):
+            async with EidosClient(EidosConfig(sys.executable, ".", token_provider=provider)):
+                pytest.fail("不应把云端凭据传入本地进程")
+        provider.assert_not_awaited()
+        ws.assert_not_called()

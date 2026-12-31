@@ -357,7 +357,7 @@ def test_mcp_gateway_approval_keeps_operation_arguments_when_description_is_coll
             "tool_description": "Detailed gateway documentation. " * 80,
             "arguments": {"name": "find_releases", "arguments": {}},
             "annotations": {"destructive_hint": True},
-            "_local_mcp_approval": True,
+            "kernel_approval": True,
             "available_decisions": decisions,
         },
         width=76,
@@ -376,7 +376,7 @@ def test_mcp_approval_codex_layout_and_three_parameter_limit() -> None:
     decisions = ["accept", "acceptForSession", "acceptAndRemember", "cancel"]
     approval = {
         "kind": "mcp_tool_call", "server": "docs", "tool_name": "publish",
-        "_local_mcp_approval": True, "available_decisions": decisions,
+        "kernel_approval": True, "available_decisions": decisions,
         "arguments": {"d": "hidden", "b": "line\n next", "a": 1, "c": {"enabled": True}},
     }
     lines = tui_approval_content_lines(decisions, approval=approval, width=100)
@@ -1149,7 +1149,7 @@ async def test_local_mcp_persistent_shortcut_returns_declared_decision() -> None
         "server": "docs",
         "tool_name": "publish",
         "arguments": {"value": 1},
-        "_local_mcp_approval": True,
+        "kernel_approval": True,
         "available_decisions": [
             "accept",
             "acceptForSession",
@@ -1176,7 +1176,7 @@ async def test_mcp_pending_card_accepts_only_the_first_submission() -> None:
         "server": "docs",
         "tool_name": "publish",
         "arguments": {"value": 1},
-        "_local_mcp_approval": True,
+        "kernel_approval": True,
         "available_decisions": ["accept", "decline"],
     })
     state = approval.state

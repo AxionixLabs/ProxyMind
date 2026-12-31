@@ -199,14 +199,14 @@ async def run_user_shell(
                 event = (await client.next_goal_notification(route)).payload
                 if isinstance(event, TurnStartedNotification) and event.thread_id == tid:
                     current = event.turn.id
-        client.receipts.record(token, "accepted", current, {"turnId": current})
+        client.receipts.record(token, "accepted", current)
         if sink.input_event:
             sink.input_event(MarkerEvent(type="turn.started", cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id))
         while True:
             event = (await client.next_goal_notification(route)).payload
             result = await sink.consume(event, current)
             if result is not None:
-                client.receipts.record(token, "complete", current, {"turnId": current})
+                client.receipts.record(token, "complete", current)
                 return result
     except asyncio.CancelledError:
         active = current or route.active
@@ -274,7 +274,7 @@ async def run_goal(
                 status = "cleared"
             elif isinstance(event, TurnStartedNotification):
                 current = event.turn.id
-                client.receipts.record(token, "active", current, {"turnId": current})
+                client.receipts.record(token, "active", current)
                 if completed is not None:
                     sink.segments.clear()
                     sink.buffered.clear()
@@ -293,7 +293,7 @@ async def run_goal(
             if current or completed is None or (completed.ok and status == "active"):
                 continue
             pending = status == "active"
-            client.receipts.record(token, status, completed.response_id, {"turnId": completed.response_id})
+            client.receipts.record(token, status, completed.response_id)
             return _goal_result(completed, status)
     finally:
         if sink.host:
@@ -313,7 +313,7 @@ async def run_goal(
                         if route.cleared:
                             state = "cleared"
                         if route.is_finished() and last is not None and state != "active":
-                            client.receipts.record(token, state, last.id, {"turnId": last.id})
+                            client.receipts.record(token, state, last.id)
                             sink.submission_result = _goal_result(await sink.finish(last), state)
         finally:
             client.unregister_goal_operation(route)

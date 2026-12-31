@@ -65,26 +65,44 @@ class Connection:
         assert self.process.stdout is not None
         self.reader = asyncio.create_task(self._receive(self.process.stdout.readline), name="eidos-stdio")
 
-    async def connect(self, url: str, token: str | None, timeout: float) -> None:
-        """显式远端连接仅允许加密或回环地址，不把令牌交给代理或重定向目标。"""
-        address = urlsplit(url)
-        local = address.hostname in {"localhost", "127.0.0.1", "::1"}
-        if (self.closed or self.process or self.socket or not address.hostname or address.username is not None
-                or "?" in url or "#" in url or address.scheme not in ({"wss", "ws"} if local else {"wss"})):
-            raise ValueError("内核地址必须使用 wss 或本机 ws，且不含凭据和查询参数")
-        if token is not None and (not token or not token.isascii() or not token.isprintable() or " " in token):
-            raise ValueError("内核访问令牌无效")
+    async def connect(
+        self, url: str, token_provider: typing.Callable[[str | None], typing.Awaitable[str]], timeout: float,
+    ) -> None:
+        """验证云端地址后取票，只在首次升级请求返回 401 时允许换票重试。"""
+        if self.closed or self.process or self.socket:
+            raise EidosError("无效的内核连接状态")
         try:
-            self.socket = await DirectConnection(
-                url, additional_headers={"Authorization": f"Bearer {token}"} if token else None,
-                proxy=None, compression=None, open_timeout=timeout, close_timeout=2, max_size=64 * 1024 * 1024,
+            address = urlsplit(url)
+            valid = (
+                address.hostname and address.username is None and address.port != 0
+                and not address.netloc.endswith(":") and "\\" not in address.netloc
+                and url == f"wss://{address.netloc}/v1/eidos/ws"
             )
-        except InvalidStatus as error:
-            if error.response.status_code == 401:
-                raise UnauthorizedError("Cloud sign-in expired. Sign in again with /env.") from None
-            raise TransportClosedError("Cloud connection rejected.") from None
-        except (OSError, WebSocketException, ValueError):
-            raise TransportClosedError("无法连接指定的执行内核") from None
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("Invalid Cloud connection settings.")
+        rejected = None
+        while True:
+            token = await token_provider(rejected)
+            if not token:
+                raise UnauthorizedError("Sign in to Cloud with /env.")
+            if not token.isascii() or not token.isprintable() or " " in token:
+                raise ValueError("内核访问令牌无效")
+            try:
+                self.socket = await DirectConnection(
+                    url, additional_headers={"Authorization": f"Bearer {token}"},
+                    proxy=None, compression=None, open_timeout=timeout, close_timeout=2, max_size=64 * 1024 * 1024,
+                )
+                break
+            except InvalidStatus as error:
+                if error.response.status_code != 401:
+                    raise TransportClosedError("Cloud connection rejected.") from None
+                if rejected is not None:
+                    raise UnauthorizedError("Cloud sign-in expired. Sign in again with /env.") from None
+                rejected = token
+            except (OSError, WebSocketException, ValueError):
+                raise TransportClosedError("无法连接指定的执行内核") from None
         self.reader = asyncio.create_task(self._receive(self.socket.recv), name="eidos-ws")
 
     async def send(self, message: JsonObject) -> None:

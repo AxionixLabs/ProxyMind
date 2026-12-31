@@ -94,11 +94,6 @@ def approval_action_fingerprint(
             for field_name in field_names
         },
     }
-    if "nested_scope" in payload:
-        fields["nested_scope"] = payload["nested_scope"]
-        fields["available_decisions"] = payload.get("available_decisions")
-        if normalized_kind == "write_stdin":
-            fields["arguments"] = payload.get("arguments")
     if payload.get("kernel_approval") is True:
         fields["request_id"] = payload.get("request_id")
         fields["available_decisions"] = payload.get("available_decisions")

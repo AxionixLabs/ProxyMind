@@ -751,10 +751,10 @@ class NativeKernel:
                         return await sink.stream(client, turn_id)
                 except TransportClosedError:
                     connection = sink.connection
-                    if self.review or not connection or not connection.config.server_url or not sink.active_input:
+                    if self.review or not connection or not connection.config.cloud or not sink.active_input:
                         raise
                     # 云端连接有固定租期，允许长轮次跨多次续期，但连续断线须停止恢复。
-                    if previous and (not connection.config.cloud or asyncio.get_running_loop().time() < retry_after):
+                    if previous and asyncio.get_running_loop().time() < retry_after:
                         raise
                     previous = sink.active_input
                     client.unregister_turn_notifications(turn_id)

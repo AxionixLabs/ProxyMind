@@ -72,10 +72,7 @@ def approval_decisions(
         )
         if allowed_for_kind is None:
             raise ValueError(f"unsupported approval kind: {kind}")
-        local_mcp = (
-            kind == "mcp_tool_call"
-            and (approval.get("_local_mcp_approval") is True or approval.get("kernel_approval") is True)
-        )
+        kernel_mcp = kind == "mcp_tool_call" and approval.get("kernel_approval") is True
 
         for raw_decision in raw_decisions:
             decision = str(raw_decision or "").strip()
@@ -95,13 +92,13 @@ def approval_decisions(
                 continue
             if (
                 decision not in TOOL_APPROVAL_DECISIONS
-                and not (local_mcp and decision == "acceptAndRemember")
+                and not (kernel_mcp and decision == "acceptAndRemember")
             ):
                 raise ValueError(f"unsupported approval decision: {decision}")
             if (
                 decision not in allowed_for_kind
                 and not (
-                    local_mcp
+                    kernel_mcp
                     and decision in {"acceptForSession", "acceptAndRemember"}
                 )
             ):

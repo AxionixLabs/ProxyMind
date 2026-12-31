@@ -72,10 +72,15 @@ class NativeRuntime:
     server_url: str | None = None
     token_provider: typing.Callable[[str | None], typing.Awaitable[str]] | None = field(default=None, repr=False)
 
+    def __post_init__(self) -> None:
+        """云端地址与取票入口必须成对提供，避免错误配置落入本地执行。"""
+        if self.server_url == "" or (self.server_url is None) != (self.token_provider is None):
+            raise ValueError("Cloud requires a server address and sign-in provider.")
+
     @property
     def cloud_host(self) -> str:
         """审批使用已选服务的地址，不以远端消息中的声明判断执行环境。"""
-        return urlsplit(self.server_url).netloc if self.server_url and self.token_provider is not None else ""
+        return urlsplit(self.server_url).netloc if self.server_url else ""
 
     def thread_scope(self, cwd: str) -> str:
         """云端由服务端绑定工作区，更换本机启动目录时仍须定位原线程。"""
@@ -98,7 +103,7 @@ class NativeRuntime:
             EidosError,
         )
 
-        if self.token_provider is None or not self.server_url:
+        if not self.server_url:
             raise RuntimeError("Cloud is not configured.")
         config = await self.configure("", {}, None, operation="management")
         try:

@@ -41,7 +41,7 @@ async def test_server_config_does_not_forward_process_options_or_service_credent
         alias = options[f"services.{name}"]
         assert secret not in str(options)
         assert config.env[options[f"model_providers.{alias}.env_key"]] == secret
-    remote = NativeRuntime(None, tmp_path, service_settings=lambda: routes, server_url="wss://host.invalid")
+    remote = local.cloud("https://host.invalid", AsyncMock())
     config = await remote.configure(str(tmp_path), {}, None, user_input=True)
     assert config.server_url == remote.server_url
     assert not (config.home or config.cwd or config.env or config.server_bin or config.config_overrides)
@@ -52,7 +52,7 @@ async def test_server_config_does_not_forward_process_options_or_service_credent
 @pytest.mark.anyio
 @pytest.mark.parametrize("missing", [None, "approvals", "userInput", "protocol"])
 async def test_remote_compatibility_uses_negotiated_protocol_and_enabled_tools(tmp_path, missing):
-    runtime = NativeRuntime(None, tmp_path, server_url="wss://host.invalid")
+    runtime = NativeRuntime(None, tmp_path).cloud("https://host.invalid", AsyncMock())
     config = await runtime.configure(str(tmp_path), {}, None, user_input=True)
     assert config.expected_version is None
     assert config.tool_capabilities["dynamicTools"] is False
@@ -110,7 +110,10 @@ async def test_kernel_capabilities_follow_frontend_and_allow_callback_cleanup(tm
 @pytest.mark.anyio
 @pytest.mark.parametrize("mode", ["tui", "child", "background", "no_presenter", "shell", "review", "remote"])
 async def test_standard_form_negotiation_is_limited_to_local_interactive_roots(tmp_path, mode):
-    runtime = NativeRuntime(Path(sys.executable), tmp_path, server_url="wss://host.invalid" if mode == "remote" else None)
+    runtime = NativeRuntime(Path(sys.executable), tmp_path)
+    if mode == "remote":
+        runtime = runtime.cloud("https://host.invalid", AsyncMock())
+        runtime.home.mkdir(parents=True)
     permissions = PermissionSettings("danger-full-access", "never")
     agent = AgentContext.root("sid")
     if mode == "child":
@@ -145,7 +148,17 @@ async def test_standard_form_negotiation_is_limited_to_local_interactive_roots(t
     extensions = init.args[1]["capabilities"]["extensions"]
     assert ("openai/standard-form-input" in extensions) is (mode == "tui")
     assert create.args[1].get("threadSource") == ("user" if mode == "tui" else None)
-    assert create.args[1]["sandbox"] == "danger-full-access" and create.args[1]["approvalPolicy"] == "never"
+    if mode == "remote":
+        assert create.args[1] == {}
+    else:
+        assert create.args[1]["sandbox"] == "danger-full-access" and create.args[1]["approvalPolicy"] == "never"
+
+
+def test_cloud_endpoint_and_login_must_be_configured_together(tmp_path):
+    with pytest.raises(ValueError, match="Cloud"):
+        NativeRuntime(None, tmp_path, server_url="wss://host.invalid/v1/eidos/ws")
+    with pytest.raises(ValueError, match="Cloud"):
+        NativeRuntime(Path(sys.executable), tmp_path, token_provider=AsyncMock())
 
 
 @pytest.mark.anyio

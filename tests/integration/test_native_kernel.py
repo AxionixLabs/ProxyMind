@@ -154,7 +154,7 @@ async def test_server_stream_restores_only_original_turn_without_replaying(tmp_p
     from protocol.eidos.errors import TransportClosedError
     from protocol.schema.eidos import Turn
 
-    runtime = NativeRuntime(None, tmp_path, server_url="wss://example.invalid")
+    runtime = NativeRuntime(None, tmp_path).cloud("https://example.invalid", AsyncMock())
     sessions = NativeSessions(runtime, Mock(), lambda: str(tmp_path), Mock(), Mock())
     kernel = NativeKernel(runtime, Mock(), sessions=sessions)
     ctx = SimpleNamespace(cid="c", sid="s", turn_id="t", session_state=Mock())
@@ -167,7 +167,7 @@ async def test_server_stream_restores_only_original_turn_without_replaying(tmp_p
     events = []
     sink = Mock(input_event=events.append, project_progress=AsyncMock())
     sink.connection = SimpleNamespace(
-        client=fresh, config=native_api.EidosConfig(server_url=runtime.server_url), reconnect=AsyncMock(),
+        client=fresh, config=await runtime.configure("", {}, None), reconnect=AsyncMock(),
     )
     sink.stream = AsyncMock(side_effect=[TransportClosedError("test"), RunResult(status="completed")])
     sink.finish = AsyncMock(return_value=RunResult(status="reconciliation_required" if state == "missing" else "completed"))
@@ -1081,10 +1081,11 @@ def _send_chat_reply(handler: BaseHTTPRequestHandler, model: str, reply: dict) -
 
 
 @pytest.mark.anyio
-async def test_websocket_native_server_authentication_and_reconnect(tmp_path, repository_root):
-    from dataclasses import replace
+async def test_websocket_native_server_authentication_and_reconnect(tmp_path, repository_root, monkeypatch):
+    from unittest.mock import call
 
     from agent.adapters.protocol.native_history import recorded_turn
+    from protocol.eidos.connection import DirectConnection
     from protocol.eidos.errors import TransportClosedError
 
     local = NativeRuntime.discover(repository_root, tmp_path)
@@ -1129,18 +1130,27 @@ async def test_websocket_native_server_authentication_and_reconnect(tmp_path, re
                         break
                 else:
                     pytest.fail("未收到原生服务监听地址")
-                with pytest.raises(TransportClosedError):
-                    async with native_api.EidosClient(native_api.EidosConfig(server_url=url, server_token="invalid")) as rejected:
-                        await rejected.initialize()
-                runtime = NativeRuntime(None, tmp_path, server_url=url)
-                config = replace(await runtime.configure(cwd, {}, None), server_token=token.read_text())
-                assert token.read_text() not in repr(config)
-                settings = {"cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "approvalsReviewer": "user"}
-                connection = NativeConnection(config, {**settings, "network": False})
+
+                # 原生服务仅监听回环 WS。测试只替换 TLS 终结点，鉴权、协议和断线均走真实内核。
+                def connect_to_kernel(endpoint, **options):
+                    assert endpoint == "wss://kernel.invalid/v1/eidos/ws"
+                    return DirectConnection(f"{url}/v1/eidos/ws", **options)
+
+                monkeypatch.setattr("protocol.eidos.connection.DirectConnection", connect_to_kernel)
+                secret = token.read_text(encoding="ascii")
+                provider = AsyncMock(side_effect=["invalid", secret, secret])
+                runtime = local.cloud("https://kernel.invalid", provider)
+                runtime.home.mkdir(parents=True)
+                config = await runtime.configure(cwd, {}, None)
+                assert secret not in repr(config)
+                connection = NativeConnection(config, {"cwd": cwd})
                 try:
-                    await connection.open(tmp_path)
+                    await connection.open(runtime.home)
+                    assert provider.await_args_list == [call(None), call("invalid")]
                     client = connection.client
-                    tid = connection.tid = (await client.thread_start(settings)).thread.id
+                    thread = await client.thread_start({})
+                    connection.verify_permissions(thread, restoring=False)
+                    tid = connection.tid = thread.thread.id
                     items = [{"type": "text", "text": "once"}]
                     start = await client.submit_once(tid, "key", items, {})
                     assert start.submitted and start.turn_id
@@ -1151,6 +1161,7 @@ async def test_websocket_native_server_authentication_and_reconnect(tmp_path, re
                     with pytest.raises(TransportClosedError):
                         await client.wait_for_turn_completed(start.turn_id)
                     await connection.reconnect(runtime, tid, start.turn_id)
+                    assert provider.await_args_list == [call(None), call("invalid"), call(None)]
                     fresh = connection.client
                     active = await recorded_turn(fresh, fresh.receipts, tid, "key", include_active=True)
                     assert active.id == start.turn_id and active.status.value == "inProgress"

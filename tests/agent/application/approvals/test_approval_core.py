@@ -6,11 +6,11 @@ import pytest
 
 from agent.application.approvals.core import (
     ApprovalCore,
-    PresentationArbiter,
     RunApprovalRegistry,
 )
 from agent.domain.approvals import (
     ActionFingerprint,
+    ApprovalAction,
     ApprovalDecision,
     ApprovalDecisionKind,
     ApprovalDecisionSource,
@@ -19,8 +19,6 @@ from agent.domain.approvals import (
     CommandApprovalAction,
     ExecutionIdentity,
     McpApprovalAction,
-    McpApprovalMode,
-    McpApprovalPolicy,
     McpToolAnnotations,
     McpToolDescriptor,
     ApprovalResolutionReason,
@@ -29,7 +27,6 @@ from agent.stores.approvals.facts import (
     InMemoryApprovalFactStore,
     SQLiteApprovalFactStore,
 )
-from agent.stores.approvals.grants import InMemorySessionGrantStore
 
 
 def _action(suffix: str = "one") -> CommandApprovalAction:
@@ -56,11 +53,14 @@ class _Presentation:
         self.decision = decision
         self.calls = 0
 
-    async def present(self, action: CommandApprovalAction) -> ApprovalDecision:
+    async def present(
+        self, action: ApprovalAction,
+    ) -> tuple[ApprovalDecision, ApprovalDecisionSource, ApprovalResolutionReason]:
         self.calls += 1
-        return ApprovalDecision(
-            kind=self.decision,
-            action_fingerprint=action.fingerprint,
+        return (
+            ApprovalDecision(kind=self.decision, action_fingerprint=action.fingerprint),
+            ApprovalDecisionSource.USER,
+            ApprovalResolutionReason.USER,
         )
 
 
@@ -137,7 +137,6 @@ async def test_registry_shares_identical_mcp_actions_with_distinct_call_ids() ->
         tool_name="lookup",
         schema_fingerprint=ActionFingerprint("schema"),
         annotations=McpToolAnnotations(read_only_hint=False),
-        policy=McpApprovalPolicy(McpApprovalMode.PROMPT),
     )
 
     def action(call_id: str) -> McpApprovalAction:
@@ -182,37 +181,18 @@ async def test_registry_shares_identical_mcp_actions_with_distinct_call_ids() ->
 
 
 @pytest.mark.anyio
-async def test_session_grant_is_reused_for_later_run() -> None:
+async def test_session_decision_is_only_replayed_for_the_exact_request() -> None:
     presentation = _Presentation(ApprovalDecisionKind.ALLOW_FOR_SESSION)
-    grants = InMemorySessionGrantStore()
-    core = ApprovalCore(
-        InMemoryApprovalFactStore(),
-        grants,
-        presentation=PresentationArbiter(presentation),
-        clock=lambda: 20.0,
-    )
-
-    first = await core.request(_action("first"))
-    second = await core.request(_action("second"))
+    core = ApprovalCore(InMemoryApprovalFactStore())
+    first = await core.request(_action("first"), presentation)
+    presentation.decision = ApprovalDecisionKind.DECLINE
+    assert await core.request(_action("first"), presentation) == first
+    second = await core.request(_action("second"), presentation)
 
     assert first.outcome is not None and second.outcome is not None
     assert first.outcome.decision.kind is ApprovalDecisionKind.ALLOW_FOR_SESSION
-    assert second.outcome.decision.kind is ApprovalDecisionKind.ALLOW_FOR_SESSION
-    assert presentation.calls == 1
-
-
-class _McpPresentation:
-    """记录 MCP 核心展示次数并返回会话决定。"""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def present(self, action: McpApprovalAction) -> ApprovalDecision:
-        self.calls += 1
-        return ApprovalDecision(
-            kind=ApprovalDecisionKind.ALLOW_FOR_SESSION,
-            action_fingerprint=action.fingerprint,
-        )
+    assert second.outcome.decision.kind is ApprovalDecisionKind.DECLINE
+    assert presentation.calls == 2
 
 
 def _mcp_action(
@@ -228,7 +208,6 @@ def _mcp_action(
         tool_name="lookup",
         schema_fingerprint=ActionFingerprint("schema"),
         annotations=McpToolAnnotations(read_only_hint=False),
-        policy=McpApprovalPolicy(McpApprovalMode.PROMPT),
         connector_id=connector_id,
     )
     return McpApprovalAction(
@@ -250,35 +229,21 @@ def _mcp_action(
 
 
 @pytest.mark.anyio
-async def test_mcp_session_grant_ignores_arguments_but_keeps_scope_isolated() -> None:
-    presentation = _McpPresentation()
-    core = ApprovalCore(
-        InMemoryApprovalFactStore(),
-        InMemorySessionGrantStore(),
-        presentation=PresentationArbiter(presentation),
-    )
-
-    first = await core.request(_mcp_action("first"))
-    same_scope = await core.request(_mcp_action("other-arguments"))
-    other_environment = await core.request(_mcp_action(
-        "other-environment",
-        environment_id="full-access",
-    ))
-    other_connector = await core.request(_mcp_action(
-        "other-connector",
-        connector_id="other",
-    ))
-    other_session = await core.request(_mcp_action(
-        "other-session",
-        session_id="session-other",
-    ))
-
-    assert first.outcome is not None and same_scope.outcome is not None
-    assert same_scope.outcome.source is ApprovalDecisionSource.POLICY
-    assert other_environment.outcome is not None
-    assert other_connector.outcome is not None
-    assert other_session.outcome is not None
-    assert presentation.calls == 4
+async def test_mcp_callback_never_reuses_session_decision_for_other_actions() -> None:
+    presentation = _Presentation(ApprovalDecisionKind.ALLOW_FOR_SESSION)
+    core = ApprovalCore(InMemoryApprovalFactStore())
+    for action in (
+        _mcp_action("first"),
+        _mcp_action("other-arguments"),
+        _mcp_action("other-environment", environment_id="full-access"),
+        _mcp_action("other-connector", connector_id="other"),
+        _mcp_action("other-session", session_id="session-other"),
+    ):
+        fact = await core.request(action, presentation)
+        assert fact.outcome is not None
+        assert fact.outcome.source is ApprovalDecisionSource.USER
+        assert fact.outcome.decision.kind is ApprovalDecisionKind.ALLOW_FOR_SESSION
+    assert presentation.calls == 5
 
 
 @pytest.mark.anyio

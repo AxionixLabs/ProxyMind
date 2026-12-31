@@ -51,6 +51,10 @@ class ApprovalResolutionReason(enum.StrEnum):
     USER = "user"
     AUTO_REVIEW = "auto_review"
     CALLER_CANCELLED = "caller_cancelled"
+    EXTERNAL = "external"
+    BATCH_CANCELLED = "batch_cancelled"
+    OVERLOADED = "overloaded"
+    IDENTITY_CONFLICT = "identity_conflict"
     CLOSED = "closed"
     PRESENTATION_FAILED = "presentation_failed"
     TIMEOUT = "timeout"
@@ -80,15 +84,6 @@ class NetworkProtocol(enum.StrEnum):
     HTTPS = "https"
     SOCKS5_TCP = "socks5_tcp"
     SOCKS5_UDP = "socks5_udp"
-
-
-class McpApprovalMode(enum.StrEnum):
-    """列出 MCP 工具配置支持的审批模式。"""
-
-    AUTO = "auto"
-    PROMPT = "prompt"
-    WRITES = "writes"
-    APPROVE = "approve"
 
 
 class McpApprovalRisk(enum.StrEnum):
@@ -227,24 +222,6 @@ class McpToolAnnotations:
 
 
 @dataclass(frozen=True, slots=True)
-class McpApprovalPolicy:
-    """描述单个 MCP 工具调用采用的审批和授权能力。"""
-
-    mode: McpApprovalMode
-    allow_session_remember: bool = True
-    allow_persistent_approval: bool = True
-
-    def __post_init__(self) -> None:
-        """校验策略模式和授权开关是明确值。"""
-        if not isinstance(self.mode, McpApprovalMode):
-            raise ValueError("mode must be an McpApprovalMode")
-        if not isinstance(self.allow_session_remember, bool):
-            raise ValueError("allow_session_remember must be boolean")
-        if not isinstance(self.allow_persistent_approval, bool):
-            raise ValueError("allow_persistent_approval must be boolean")
-
-
-@dataclass(frozen=True, slots=True)
 class McpToolDescriptor:
     """描述外部 MCP 工具在一次目录快照中的稳定审批元数据。"""
 
@@ -253,7 +230,6 @@ class McpToolDescriptor:
     tool_name: str
     schema_fingerprint: ActionFingerprint
     annotations: McpToolAnnotations
-    policy: McpApprovalPolicy
     title: str | None = None
     description: str | None = None
     connector_id: str | None = None
@@ -276,8 +252,6 @@ class McpToolDescriptor:
             raise ValueError("schema_fingerprint must be an ActionFingerprint")
         if not isinstance(self.annotations, McpToolAnnotations):
             raise ValueError("annotations must be McpToolAnnotations")
-        if not isinstance(self.policy, McpApprovalPolicy):
-            raise ValueError("policy must be McpApprovalPolicy")
         for name, value in (
             ("title", self.title),
             ("description", self.description),
@@ -289,41 +263,6 @@ class McpToolDescriptor:
         ):
             if value is not None:
                 _require_text(name, value)
-
-
-@dataclass(frozen=True, slots=True)
-class McpApprovalGrantKey:
-    """标识 MCP 工具在一个 Session 和环境中的授权范围。"""
-
-    session_id: str
-    environment_id: str
-    server: str
-    tool_name: str
-    connector_id: str | None = None
-
-    def __post_init__(self) -> None:
-        """校验授权不能跨越未定义的 Session、环境或工具。"""
-        for name, value in (
-            ("session_id", self.session_id),
-            ("environment_id", self.environment_id),
-            ("server", self.server),
-            ("tool_name", self.tool_name),
-        ):
-            _require_text(name, value)
-        if self.connector_id is not None:
-            _require_text("connector_id", self.connector_id)
-
-    @classmethod
-    def from_action(cls, action: "McpApprovalAction") -> "McpApprovalGrantKey":
-        """从 MCP 动作构造不包含参数的一致授权范围。"""
-        descriptor = action.descriptor
-        return cls(
-            session_id=action.identity.session_id,
-            environment_id=action.execution.environment_id,
-            server=descriptor.server,
-            tool_name=descriptor.tool_name,
-            connector_id=descriptor.connector_id,
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -621,65 +560,6 @@ class ApprovalFact:
             and decision.amendment.action_fingerprint != self.action_fingerprint
         ):
             raise ValueError("approval amendment does not match action fingerprint")
-
-
-@dataclass(frozen=True, slots=True)
-class ApprovalGrantKey:
-    """标识一个只在当前 Session 和环境内有效的授权范围。"""
-
-    session_id: str
-    environment_id: str
-    action_kind: ApprovalActionKind
-    action_fingerprint: ActionFingerprint
-
-    def __post_init__(self) -> None:
-        """校验 grant 作用域不缺少本地身份。"""
-        _require_text("session_id", self.session_id)
-        _require_text("environment_id", self.environment_id)
-        if not isinstance(self.action_kind, ApprovalActionKind):
-            raise ValueError("action_kind must be an ApprovalActionKind")
-        if not isinstance(self.action_fingerprint, ActionFingerprint):
-            raise ValueError("action_fingerprint must be an ActionFingerprint")
-
-    @classmethod
-    def from_action(cls, action: ApprovalAction) -> "ApprovalGrantKey":
-        """从动作构造精确的会话授权键。"""
-        return cls(
-            session_id=action.identity.session_id,
-            environment_id=action.execution.environment_id,
-            action_kind=action.kind,
-            action_fingerprint=action.fingerprint,
-        )
-
-
-ApprovalGrantKeyValue: typing.TypeAlias = ApprovalGrantKey | McpApprovalGrantKey
-
-
-def approval_grant_key(action: ApprovalAction) -> ApprovalGrantKeyValue:
-    """按动作类别返回不会越过领域授权范围的 grant key。"""
-    if isinstance(action, McpApprovalAction):
-        return McpApprovalGrantKey.from_action(action)
-    return ApprovalGrantKey.from_action(action)
-
-
-@dataclass(frozen=True, slots=True)
-class SessionGrant:
-    """保存一个只允许当前 Session 使用的授权。"""
-
-    key: ApprovalGrantKeyValue
-    decision: ApprovalDecision
-    granted_at: float
-
-    def __post_init__(self) -> None:
-        """确保会话授权只能由 allow-for-session 决定创建。"""
-        if self.decision.kind is not ApprovalDecisionKind.ALLOW_FOR_SESSION:
-            raise ValueError("session grant requires allow_for_session")
-        if (
-            isinstance(self.key, ApprovalGrantKey)
-            and self.decision.action_fingerprint != self.key.action_fingerprint
-        ):
-            raise ValueError("session grant does not match action fingerprint")
-        _require_timestamp("granted_at", self.granted_at)
 
 
 if __name__ == '__main__':

@@ -303,7 +303,7 @@ def test_mcp_presentation_projects_each_risk_level(
     assert presentation.risk == risk
 
 
-def test_local_mcp_remember_decisions_do_not_expand_wire_contract() -> None:
+def test_kernel_mcp_remember_decisions_do_not_expand_wire_contract() -> None:
     payload = {
         "kind": "mcp_tool_call",
         "id": "approval-mcp-local",
@@ -323,7 +323,7 @@ def test_local_mcp_remember_decisions_do_not_expand_wire_contract() -> None:
 
     request = build_approval_request({
         **payload,
-        "_local_mcp_approval": True,
+        "kernel_approval": True,
     })
     assert request.decisions == (
         "accept",
@@ -416,7 +416,7 @@ def test_approval_trace_uses_codex_session_wording() -> None:
     )
 
 
-def test_local_mcp_persistent_approval_trace_uses_tool_scope() -> None:
+def test_kernel_mcp_persistent_approval_trace_uses_tool_scope() -> None:
     block = render_approval_view(build_approval_view(
         {
             "kind": "mcp_tool_call",

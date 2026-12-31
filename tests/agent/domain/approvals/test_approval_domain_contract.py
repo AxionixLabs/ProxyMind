@@ -14,14 +14,10 @@ from agent.domain.approvals import (
     ApprovalDecisionSource,
     ApprovalFact,
     ApprovalFactState,
-    ApprovalGrantKey,
     ApprovalIdentity,
     ApprovalResolutionReason,
     CommandApprovalAction,
     ExecutionIdentity,
-    McpApprovalGrantKey,
-    McpApprovalMode,
-    McpApprovalPolicy,
     McpApprovalRisk,
     McpToolAnnotations,
     McpToolDescriptor,
@@ -30,7 +26,6 @@ from agent.domain.approvals import (
     NetworkTarget,
     PatchApprovalAction,
     PermissionApprovalAction,
-    SessionGrant,
     allowed_decisions,
     is_terminal_decision,
     validate_decision,
@@ -75,11 +70,10 @@ def test_action_value_objects_are_immutable_and_scoped() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
         setattr(action, "cwd", "D:/other")
 
-    key = ApprovalGrantKey.from_action(action)
-    assert key.session_id == "session-1"
-    assert key.environment_id == "environment-1"
-    assert key.action_kind is ApprovalActionKind.COMMAND
-    assert key.action_fingerprint == action.fingerprint
+    assert action.identity.session_id == "session-1"
+    assert action.execution.environment_id == "environment-1"
+    assert action.kind is ApprovalActionKind.COMMAND
+    assert action.fingerprint == _fingerprint("1")
 
 
 def test_action_specific_decisions_are_explicit() -> None:
@@ -199,7 +193,7 @@ def test_abandoned_fact_cannot_be_reopened_or_granted() -> None:
     assert abandoned.outcome.decision.kind is ApprovalDecisionKind.ABANDONED
 
 
-def test_session_grant_requires_matching_session_scope() -> None:
+def test_session_decision_requires_matching_action_fingerprint() -> None:
     action = PatchApprovalAction(
         identity=_identity("patch"),
         execution=_execution("patch"),
@@ -207,25 +201,13 @@ def test_session_grant_requires_matching_session_scope() -> None:
         files=("README.md",),
         summary="更新文档",
     )
-    key = ApprovalGrantKey.from_action(action)
     decision = ApprovalDecision(
         kind=ApprovalDecisionKind.ALLOW_FOR_SESSION,
         action_fingerprint=action.fingerprint,
     )
-    grant = SessionGrant(key=key, decision=decision, granted_at=300.0)
-
-    assert grant.key == key
-    assert grant.decision.kind is ApprovalDecisionKind.ALLOW_FOR_SESSION
-
-    with pytest.raises(ValueError, match="session grant"):
-        SessionGrant(
-            key=key,
-            decision=ApprovalDecision(
-                kind=ApprovalDecisionKind.ALLOW_ONCE,
-                action_fingerprint=action.fingerprint,
-            ),
-            granted_at=301.0,
-        )
+    validate_decision(action, decision)
+    with pytest.raises(ValueError, match="action fingerprint"):
+        validate_decision(action, dataclasses.replace(decision, action_fingerprint=_fingerprint("other")))
 
 
 def test_identity_and_network_target_reject_ambiguous_values() -> None:
@@ -266,7 +248,6 @@ def test_identity_and_network_target_reject_ambiguous_values() -> None:
 
 
 def _mcp_descriptor(
-    mode: McpApprovalMode,
     *,
     read_only: bool | None = None,
     destructive: bool | None = None,
@@ -282,29 +263,17 @@ def _mcp_descriptor(
             destructive_hint=destructive,
             open_world_hint=open_world,
         ),
-        policy=McpApprovalPolicy(mode),
         title="Create issue",
         connector_id="github",
         transport="streamable_http",
     )
 
 
-def test_mcp_risk_and_grant_scope_keep_connector_identity() -> None:
-    descriptor = _mcp_descriptor(
-        McpApprovalMode.AUTO,
-        destructive=True,
-    )
-    key = McpApprovalGrantKey(
-        session_id="session-1",
-        environment_id="workspace-write",
-        server=descriptor.server,
-        connector_id=descriptor.connector_id,
-        tool_name=descriptor.tool_name,
-    )
-
+def test_mcp_risk_and_connector_identity_are_preserved() -> None:
+    descriptor = _mcp_descriptor(destructive=True)
     assert mcp_approval_risk(descriptor.annotations) is McpApprovalRisk.DESTRUCTIVE
-    assert key.connector_id == "github"
-    assert key.tool_name == "create_issue"
+    assert descriptor.connector_id == "github"
+    assert descriptor.tool_name == "create_issue"
 
 
 def test_mcp_descriptor_rejects_untyped_annotations() -> None:
@@ -315,5 +284,4 @@ def test_mcp_descriptor_rejects_untyped_annotations() -> None:
             tool_name="create_issue",
             schema_fingerprint=ActionFingerprint("schema"),
             annotations={"read_only_hint": True},
-            policy=McpApprovalPolicy(McpApprovalMode.AUTO),
         )

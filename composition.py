@@ -49,7 +49,6 @@ from agent.ports.presentation import ApplicationView
 from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.runs.store import SQLiteRunStore
 from agent.stores.approvals.facts import SQLiteApprovalFactStore
-from agent.stores.approvals.grants import InMemorySessionGrantStore
 from agent.stores.sessions import (
     ConversationHistoryStore,
     normalize_workspace,
@@ -222,11 +221,9 @@ class ApplicationHost:
             snapshot_error_handler=_observe_approval_snapshot_failure,
         )
         self.elicitation = legacy_approval_coordinator if legacy_approval_coordinator.elicitation_supported else None
-        grants = InMemorySessionGrantStore()
         self.approval_coordinator = DomainApprovalCoordinator(
             legacy_approval_coordinator,
             fact_store=SQLiteApprovalFactStore(approval_fact_db_path()),
-            grant_store=grants,
         )
 
         self.execution = ExecutionResources(
@@ -258,13 +255,6 @@ class ApplicationHost:
             transcripts.writer, transcripts.path_for_session,
         )
 
-        async def close_session(cid: str, sid: str) -> None:
-            """结束内核会话时清空对应的宿主交互授权。"""
-            try:
-                await self.local_sessions.close_session(cid, sid)
-            finally:
-                await grants.clear(sid)
-
         self.conversation = RootConversationSession(
             history,
             workspace=lambda: self.history_workspace,
@@ -276,7 +266,7 @@ class ApplicationHost:
             output_record_path=str(self.report.output_record_path or ""),
             transcript_factory=transcripts.writer,
             transcript_path_for=transcripts.path_for_session,
-            event_session_close=close_session,
+            event_session_close=self.local_sessions.close_session,
             await_cleanup=self.lifecycle.await_cleanup,
             session_deletion_store=deletion_store,
             thread_deletion=self.local_sessions,

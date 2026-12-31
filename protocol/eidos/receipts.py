@@ -43,7 +43,7 @@ class ReceiptStore:
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS receipts (kind TEXT NOT NULL, thread TEXT NOT NULL, "
             "token TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL, turn TEXT, "
-            "result TEXT, PRIMARY KEY(kind, thread, token))"
+            "PRIMARY KEY(kind, thread, token))"
         )
 
     def __enter__(self) -> typing.Self:
@@ -76,11 +76,11 @@ class ReceiptStore:
             raise EidosError("提交内容与原回执不一致")
         return Receipt(saved[1], saved[2])
 
-    def record(self, key: tuple[str, str, str], state: str, turn_id: str, result: JsonObject) -> None:
-        """只更新已登记请求，保留结果摘要。"""
+    def record(self, key: tuple[str, str, str], state: str, turn_id: str) -> None:
+        """为已登记的提交保存状态及对账所需的内核轮次标识。"""
         if self.db.execute(
-            "UPDATE receipts SET state=?,turn=?,result=? WHERE kind=? AND thread=? AND token=?",
-            (state, turn_id, digest(result), *key),
+            "UPDATE receipts SET state=?,turn=? WHERE kind=? AND thread=? AND token=?",
+            (state, turn_id, *key),
         ).rowcount != 1:
             raise EidosError("未登记的提交")
 

@@ -390,10 +390,7 @@ class ApprovalCoordinator:
                             continue
                         single_mcp_call = (
                             current.request.key.kind == "mcp_tool_call"
-                            and (
-                                current.request.payload.get("kernel_approval") is True
-                                or current.request.payload.get("_local_mcp_approval") is True
-                            )
+                            and current.request.payload.get("kernel_approval") is True
                         )
                         if decision == "cancel" and not single_mcp_call:
                             self._settle_batch_cancel(current)

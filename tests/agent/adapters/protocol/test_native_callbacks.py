@@ -15,9 +15,9 @@ from agent.application.approvals.legacy import (
     DomainApprovalCoordinator,
     domain_action_from_request,
 )
+from agent.application.approvals.models import ApprovalOutcome
 from agent.domain.mcp_elicitation import ElicitationResponse
 from agent.stores.approvals.facts import InMemoryApprovalFactStore
-from agent.stores.approvals.grants import InMemorySessionGrantStore
 from tests.agent.application.approvals.test_elicitation_queue import InputInteraction
 from protocol.eidos import client as native_api
 from protocol.schema import eidos as api
@@ -433,7 +433,7 @@ async def test_file_approval_joins_only_the_matching_live_change():
 def kernel_approval():
     ui = AsyncMock()
     coordinator = DomainApprovalCoordinator(
-        ui, fact_store=InMemoryApprovalFactStore(), grant_store=InMemorySessionGrantStore(),
+        ui, fact_store=InMemoryApprovalFactStore(),
     )
     context = SimpleNamespace(
         sid="session", turn_id="local-turn", cwd="/work", approval_coordinator=coordinator,
@@ -469,10 +469,10 @@ async def test_native_child_approval_checks_parent_and_live_turn(kernel_approval
     with pytest.raises(RuntimeError):
         await connection.answer("item/tool/call", params)
     prompt.assert_not_awaited()
-    prompt.return_value = SimpleNamespace(decision="decline")
+    prompt.return_value = ApprovalOutcome.create("decline", source="user", reason="user")
     assert await connection.answer(method, params) == {"decision": "decline"}
-    assert prompt.await_args.args[0]["agent_id"] == child.id
-    assert prompt.await_args.args[0]["agent_type"] == "Test"
+    assert prompt.await_args.args[0].payload.get("agent_id") == child.id
+    assert prompt.await_args.args[0].payload.get("agent_type") == "Test"
     assert host.active_turn == ("parent", "parent-turn")
 
 
@@ -480,14 +480,17 @@ async def test_native_child_approval_checks_parent_and_live_turn(kernel_approval
 async def test_same_operation_prompted_per_callback_and_only_kernel_reuses_grants(kernel_approval):
     host, prompt, params = kernel_approval
     params["availableDecisions"] = ["accept", "acceptForSession", "decline"]
-    prompt.side_effect = [SimpleNamespace(decision="acceptForSession"), SimpleNamespace(decision="decline")]
+    prompt.side_effect = [
+        ApprovalOutcome.create("acceptForSession", source="user", reason="user"),
+        ApprovalOutcome.create("decline", source="user", reason="user"),
+    ]
     method = "item/commandExecution/requestApproval"
     assert await host.answer(method, params) == {"decision": "acceptForSession"}
     assert await host.answer(method, params) == {"decision": "acceptForSession"}
     retry = {**params, "approvalId": "retry"}
     assert await host.answer(method, retry) == {"decision": "decline"}
     assert prompt.await_count == 2
-    first, second = [build_approval_request(call.args[0]) for call in prompt.await_args_list]
+    first, second = [call.args[0] for call in prompt.await_args_list]
     assert first.key.request_id != second.key.request_id
     assert first.key.approval_id == first.key.call_id == second.key.call_id == "op"
     identity = domain_action_from_request(second).identity
@@ -505,10 +508,10 @@ async def test_same_operation_prompted_per_callback_and_only_kernel_reuses_grant
 ])
 async def test_kernel_command_decisions_never_widen(kernel_approval, params_delta, kind, decisions):
     host, prompt, params = kernel_approval
-    prompt.return_value = SimpleNamespace(decision="acceptForSession")
+    prompt.return_value = ApprovalOutcome.create("acceptForSession", source="user", reason="user")
     result = await host.answer("item/commandExecution/requestApproval", {**params, **params_delta})
     assert result == {"decision": "decline" if "decline" in decisions else "cancel"}
-    request = build_approval_request(prompt.await_args.args[0])
+    request = prompt.await_args.args[0]
     assert request.key.kind == kind
     assert request.decisions == decisions
     if "additionalPermissions" in params_delta:
@@ -525,9 +528,9 @@ async def test_kernel_execpolicy_amendment_round_trip(kernel_approval, from_avai
         params["availableDecisions"] = ["accept", rule, "cancel"]
     else:
         params["proposedExecpolicyAmendment"] = ["echo", "ok"]
-    prompt.return_value = SimpleNamespace(decision=decision)
+    prompt.return_value = ApprovalOutcome.create(decision, source="user", reason="user")
     assert await host.answer("item/commandExecution/requestApproval", params) == {"decision": rule}
-    request = build_approval_request(prompt.await_args.args[0])
+    request = prompt.await_args.args[0]
     assert request.presentation.amendment.command_prefix == ("echo", "ok")
     assert request.decisions == ("accept", decision, "cancel")
 
@@ -541,11 +544,11 @@ async def test_kernel_network_amendment_shows_exact_target(kernel_approval):
         networkApprovalContext={"host": "docs.test", "protocol": "socks5Tcp"},
         proposedNetworkPolicyAmendments=[{**rule, "action": "deny"}, rule],
     )
-    prompt.return_value = SimpleNamespace(decision=decision)
+    prompt.return_value = ApprovalOutcome.create(decision, source="user", reason="user")
     assert await host.answer("item/commandExecution/requestApproval", params) == {
         "decision": {decision: {"network_policy_amendment": rule}},
     }
-    request = build_approval_request(prompt.await_args.args[0])
+    request = prompt.await_args.args[0]
     assert request.presentation.network_target == "socks5_tcp://docs.test"
     assert request.decisions == ("accept", "acceptForSession", decision, "cancel")
 
@@ -562,12 +565,12 @@ async def test_kernel_network_deny_keeps_wire_shape_and_replays_as_deny(kernel_a
         networkApprovalContext={"host": "docs.test", "protocol": "https"},
         availableDecisions=["accept", *options, "cancel"],
     )
-    prompt.return_value = SimpleNamespace(decision="denyWithNetworkPolicyAmendment")
+    prompt.return_value = ApprovalOutcome.create("denyWithNetworkPolicyAmendment", source="user", reason="user")
     for _ in range(2):
         result = await host.answer("item/commandExecution/requestApproval", params)
         assert result == {"decision": options[1]}
     prompt.assert_awaited_once()
-    request = build_approval_request(prompt.await_args.args[0])
+    request = prompt.await_args.args[0]
     assert request.decisions == ("accept", name, "denyWithNetworkPolicyAmendment", "cancel")
 
 

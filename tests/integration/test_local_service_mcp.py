@@ -59,7 +59,10 @@ def test_local_service_only_binds_a_scoped_child_environment():
     assert servers["helix"]["bearer_token_env_var"] == "HELIX_MCP_TOKEN"
     assert "test-secret" not in repr((bound, extensions))
     with pytest.raises(ValueError):
-        with_mcp_environment(EidosConfig(server_url="wss://example.org"), {}, service_token="test-secret")
+        with_mcp_environment(
+            EidosConfig(server_url="wss://example.org/v1/eidos/ws", token_provider=AsyncMock()), {},
+            service_token="test-secret",
+        )
 
 
 @pytest.mark.parametrize("external", [
@@ -100,10 +103,9 @@ async def test_recheck_service_before_reusing_cached_grant():
 @pytest.mark.parametrize("mode", ["cloud", "review", "shell"])
 async def test_non_agent_paths_never_acquire_local_grant(tmp_path, mode):
     grant = AsyncMock(return_value="test-secret")
-    runtime = NativeRuntime(
-        Path(sys.executable), tmp_path, service_token=grant,
-        server_url="wss://example.org" if mode == "cloud" else None,
-    )
+    runtime = NativeRuntime(Path(sys.executable), tmp_path, service_token=grant)
+    if mode == "cloud":
+        runtime = runtime.cloud("https://example.org", AsyncMock())
     kernel = NativeKernel(
         runtime, Mock(), review_request=Mock() if mode == "review" else None, user_shell=mode == "shell",
     )

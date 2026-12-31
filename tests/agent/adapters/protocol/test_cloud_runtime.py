@@ -25,15 +25,20 @@ from agent.adapters.protocol.native_sessions import (
 )
 from agent.adapters.protocol.turn_setup import submit_input
 from metadata import const
-from protocol.eidos.errors import TransportClosedError
+from protocol.eidos.client import EidosClient
+from protocol.eidos.errors import (
+    JsonRpcError,
+    TransportClosedError,
+)
 
 
 class Peer:
     """仅替代加密套接字，保留请求、事件队列、协议校验与持久回执。"""
 
-    def __init__(self, frames, sandbox="readOnly"):
+    def __init__(self, frames, sandbox="readOnly", *, turn_error=None):
         self.frames = frames
         self.sandbox = sandbox
+        self.turn_error = turn_error
         self.responses = asyncio.Queue()
         self.recv = self.responses.get
         self.close = AsyncMock()
@@ -63,6 +68,9 @@ class Peer:
                 },
             }
         elif method == "turn/start":
+            if self.turn_error:
+                self.responses.put_nowait(json.dumps({"id": frame["id"], "error": self.turn_error}))
+                return
             result = {"turn": {"id": "turn", "status": "inProgress", "items": []}}
         else:
             pytest.fail(f"Unexpected Cloud message {method}")
@@ -102,6 +110,27 @@ async def test_failed_handshake_never_follows_redirects_or_exposes_secrets(tmp_p
     assert ws.await_count == provider.await_count == attempts
     assert isinstance(caught.value.__cause__, TransportClosedError)
     assert "private" not in str(caught.value) + str(caught.value.__cause__)
+
+
+@pytest.mark.anyio
+async def test_rpc_401_after_upgrade_never_refreshes_or_replays_input(tmp_path):
+    provider = AsyncMock(return_value="access")
+    runtime = NativeRuntime(None, tmp_path).cloud("https://private.example", provider)
+    config = await runtime.configure("", {}, None)
+    frames = []
+    peer = Peer(frames, turn_error={"code": 401, "message": "denied"})
+    items = [{"type": "text", "text": "once"}]
+    with patch("protocol.eidos.connection.DirectConnection", AsyncMock(return_value=peer)) as ws:
+        async with EidosClient(config, handler=AsyncMock()) as client:
+            await client.initialize()
+            with pytest.raises(JsonRpcError) as caught:
+                await client.submit_once("t", "key", items, {})
+            assert caught.value.code == 401
+            repeated = await client.submit_once("t", "key", items, {})
+            assert not repeated.submitted and repeated.turn_id is None
+    assert [method for method, _ in frames] == ["initialize", "initialized", "turn/start"]
+    provider.assert_awaited_once_with(None)
+    ws.assert_awaited_once()
 
 
 @pytest.mark.anyio

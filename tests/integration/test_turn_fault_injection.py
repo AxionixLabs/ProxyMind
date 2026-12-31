@@ -395,7 +395,7 @@ async def test_rejection_during_stream_does_not_undo_an_accepted_turn(tmp_path):
     with native_api.ReceiptStore() as store:
         token = ("turn", "tid", "key")
         store.claim(token, {})
-        store.record(token, "accepted", "physical", {})
+        store.record(token, "accepted", "physical")
         client.receipts = store
         result = await kernel._submit(client, "tid", execution, sink)
         assert result.status == "reconciliation_required"
@@ -463,7 +463,7 @@ async def test_receipt_checks_last_goal_turn_and_pages_only_the_matched_items(st
     with native_api.ReceiptStore() as store:
         key = ("turn", "tid", "logical")
         store.claim(key, {})
-        store.record(key, stored, "physical", {})
+        store.record(key, stored, "physical")
         result = await recorded_turn(client, store, "tid", "logical")
     assert (result.status.value if result else None) == expected
     item_requests = [call.args[1]["turnId"] for call in client.request.await_args_list if call.args[0] == "thread/items/list"]
@@ -482,7 +482,7 @@ async def test_matching_turn_on_a_looping_history_page_is_not_confirmed():
     with native_api.ReceiptStore() as store:
         key = ("turn", "tid", "logical")
         store.claim(key, {})
-        store.record(key, "accepted", "physical", {})
+        store.record(key, "accepted", "physical")
         with pytest.raises(ValueError, match="重复历史游标"):
             await recorded_turn(client, store, "tid", "logical")
     assert client.request.await_count == 2
@@ -495,7 +495,7 @@ async def test_foreign_goal_cannot_unlock_a_pending_turn():
     with native_api.ReceiptStore() as store:
         key = ("turn", "tid", "logical")
         store.claim(key, {})
-        store.record(key, "active", "physical", {})
+        store.record(key, "active", "physical")
         assert await recorded_turn(client, store, "tid", "logical") is None
     client.request.assert_awaited_once()
     assert client.request.await_args.args == ("thread/goal/get", {"threadId": "tid"})
@@ -513,7 +513,7 @@ async def test_disconnect_recovers_one_final_answer_before_unlocking(tmp_path, a
     with native_api.ReceiptStore(str(tmp_path / "receipts.sqlite3")) as store:
         key = ("turn", tid, coordinates.turn_id)
         store.claim(key, {})
-        store.record(key, "accepted", "native-turn", {})
+        store.record(key, "accepted", "native-turn")
     path = tmp_path / "session.jsonl"
     writer = TranscriptWriter(path, session_id=coordinates.sid, turn_id=coordinates.turn_id)
     writer.open()

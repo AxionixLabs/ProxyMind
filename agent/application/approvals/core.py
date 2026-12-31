@@ -12,43 +12,21 @@ from dataclasses import dataclass
 from agent.domain.approvals import (
     ApprovalAction,
     ApprovalActionKind,
-    ApprovalDecision,
-    ApprovalDecisionKind,
     ApprovalDecisionSource,
     ApprovalFact,
     ApprovalFactState,
     ApprovalResolutionReason,
-    SessionGrant,
-    approval_grant_key,
     validate_decision,
 )
 from agent.ports.approval_core import (
     ApprovalFactStore,
     ApprovalPresentationPort,
-    SessionGrantStore,
 )
 
 __all__ = (
     "ApprovalCore",
-    "PresentationArbiter",
     "RunApprovalRegistry",
 )
-
-
-class PresentationArbiter:
-    """串行化审批展示，展示锁与事实决定等待相互独立。"""
-
-    def __init__(self, presentation: ApprovalPresentationPort) -> None:
-        """绑定只负责 UI 或交互的展示端口。"""
-        self._presentation = presentation
-        self._lock = asyncio.Lock()
-
-    async def present(self, action: ApprovalAction) -> ApprovalDecision:
-        """按 FIFO 锁顺序展示一项动作并等待决定。"""
-        async with self._lock:
-            decision = await self._presentation.present(action)
-        validate_decision(action, decision)
-        return decision
 
 
 @dataclass(slots=True)
@@ -156,79 +134,38 @@ class RunApprovalRegistry:
 
 
 class ApprovalCore:
-    """协调审批展示、决定去重、事实存储和宿主会话授权。"""
+    """仅对同一请求去重并记录审批事实，后续授权由内核判定。"""
 
     def __init__(
         self,
         fact_store: ApprovalFactStore,
-        grant_store: SessionGrantStore,
         *,
-        presentation: ApprovalPresentationPort | None = None,
         registry: RunApprovalRegistry | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        """绑定审批事实、授权和交互端口。"""
+        """绑定审批事实与运行期请求注册表。"""
         self._facts = fact_store
-        self._grants = grant_store
-        self._presentation = presentation
         self._registry = registry or RunApprovalRegistry()
         self._clock = clock
 
-    async def request(self, action: ApprovalAction, *, kernel_approval: bool = False) -> ApprovalFact:
-        """按请求身份去重，内核回调不读写宿主的可复用授权。"""
-        return await self._registry.run(
-            action,
-            lambda: self._request_once(action, kernel_approval=kernel_approval),
-        )
+    async def request(self, action: ApprovalAction, presentation: ApprovalPresentationPort) -> ApprovalFact:
+        """共享正在等待同一决定的请求，仅首个请求的展示载荷能够进入队列。"""
+        return await self._registry.run(action, lambda: self._request_once(action, presentation))
 
     async def close(self) -> None:
         """关闭运行期审批任务。"""
         await self._registry.close()
 
-    async def _request_once(self, action: ApprovalAction, *, kernel_approval: bool) -> ApprovalFact:
-        """处理一次已经按身份去重的审批请求。"""
-        current = await self._facts.find(action.identity)
-        if current is not None:
-            if (
-                current.action_kind is not action.kind
-                or current.action_fingerprint != action.fingerprint
-            ):
-                raise ValueError("approval identity conflicts with persisted action")
-            if current.state is not ApprovalFactState.REQUESTED:
-                return current
-
+    async def _request_once(self, action: ApprovalAction, presentation: ApprovalPresentationPort) -> ApprovalFact:
+        """原子登记并核对已有动作，终态只按原请求身份回放。"""
         current = await self._facts.record_requested(action)
+        if current.action_kind is not action.kind or current.action_fingerprint != action.fingerprint:
+            raise ValueError("approval identity conflicts with persisted action")
         if current.state is not ApprovalFactState.REQUESTED:
             return current
 
-        grant = None if kernel_approval else await self._grants.find(approval_grant_key(action))
-        if grant is not None:
-            return await self._resolve(
-                action,
-                current,
-                ApprovalDecision(
-                    kind=ApprovalDecisionKind.ALLOW_FOR_SESSION,
-                    action_fingerprint=action.fingerprint,
-                ),
-                source=ApprovalDecisionSource.POLICY,
-                reason=ApprovalResolutionReason.POLICY,
-            )
-
-        presentation = self._presentation
-        if presentation is None:
-            return await self._facts.resolve(
-                current.identity,
-                ApprovalDecision(
-                    kind=ApprovalDecisionKind.UNAVAILABLE,
-                    action_fingerprint=action.fingerprint,
-                ),
-                source=ApprovalDecisionSource.POLICY,
-                reason=ApprovalResolutionReason.UNAVAILABLE,
-                resolved_at=self._clock(),
-            )
-
         try:
-            decision = await presentation.present(action)
+            decision, source, reason = await presentation.present(action)
         except asyncio.CancelledError:
             return await self._facts.abandon(
                 current.identity,
@@ -236,54 +173,14 @@ class ApprovalCore:
                 reason=ApprovalResolutionReason.CLOSED,
                 resolved_at=self._clock(),
             )
-        return await self._resolve(
-            action,
-            current,
-            decision,
-            source=ApprovalDecisionSource.USER,
-            reason=ApprovalResolutionReason.USER,
-            kernel_approval=kernel_approval,
-        )
-
-    async def _resolve(
-        self,
-        action: ApprovalAction,
-        current: ApprovalFact,
-        decision: ApprovalDecision,
-        *,
-        source: ApprovalDecisionSource,
-        reason: ApprovalResolutionReason,
-        kernel_approval: bool = False,
-    ) -> ApprovalFact:
-        """校验并提交决定，成功的 Session grant 才进入 grant store。"""
         validate_decision(action, decision)
-        resolved = await self._facts.resolve(
+        return await self._facts.resolve(
             current.identity,
             decision,
             source=source,
             reason=reason,
             resolved_at=self._clock(),
         )
-        remember_for_session = (
-            decision.kind is ApprovalDecisionKind.ALLOW_FOR_SESSION
-            or (
-                action.kind is ApprovalActionKind.MCP
-                and decision.kind is ApprovalDecisionKind.APPLY_AMENDMENT
-            )
-        )
-        if remember_for_session and not kernel_approval:
-            grant_decision = ApprovalDecision(
-                kind=ApprovalDecisionKind.ALLOW_FOR_SESSION,
-                action_fingerprint=action.fingerprint,
-            )
-            await self._grants.remember(
-                SessionGrant(
-                    key=approval_grant_key(action),
-                    decision=grant_decision,
-                    granted_at=self._clock(),
-                )
-            )
-        return resolved
 
 
 if __name__ == '__main__':
