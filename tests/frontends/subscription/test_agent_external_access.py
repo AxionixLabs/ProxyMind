@@ -76,6 +76,19 @@ def test_websocket_address_does_not_accept_brand_parameters(open_session_data):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("key", "value"), [
+    ("ws_url", "wss://other.test/v1/agents/ws"),
+    ("ws_url", "ws://example.test/v1/agents/ws"),
+    ("web_url", "https://other.test/chat"),
+])
+async def test_subscription_keeps_tickets_and_web_access_on_the_configured_origin(open_session_data, key, value):
+    client = AgentClient(base_url="https://example.test")
+    client._request = AsyncMock(return_value={"ok": True, "data": {**open_session_data, key: value}})
+    with pytest.raises(ValueError, match="origin mismatch"):
+        await client.open_session(device_id="device", agent_id="agent", client_version="1", platform="linux", arch="x64")
+
+
+@pytest.mark.anyio
 async def test_agent_access_sync_bypasses_proxy_environment(monkeypatch) -> None:
     response = SimpleNamespace(raise_for_status=Mock())
     put = AsyncMock(return_value=response)

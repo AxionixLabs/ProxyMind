@@ -123,6 +123,7 @@ class NativeOutput:
     activity: TurnActivityProjector
     buffered: set[str]
     input_event: TurnInputEventHandler | None = None
+    on_progress: typing.Callable[[str, str, str], None] | None = None
     active_input: TurnInputReceipts | None = None
     compactions: dict[str, bool] = field(default_factory=dict)
     compaction_seq: int = 0
@@ -477,6 +478,8 @@ class NativeOutput:
             else:
                 await self.project_progress(event.item_id, "plan", event.delta)
         elif isinstance(event, AgentMessageDeltaNotification):
+            if self.on_progress and event.delta:
+                self.on_progress("text.delta", event.delta, event.item_id)
             await self.buffer(event.item_id)
             await self.output.content.emit(AssistantTextDelta(
                 event.delta, self.identity, item_id=event.item_id, phase=self.phases.get(event.item_id),
@@ -580,7 +583,8 @@ class NativeKernel:
         transcript = ctx.transcript_factory(ctx.transcript_path, session_id=ctx.sid, turn_id=ctx.turn_id)
         result = RunResult(status="interrupted")
         activity = TurnActivityProjector(output.context, output.activity)
-        sink = NativeOutput(output, transcript, ResponseIdentity(ctx.turn_id, 1, 1, 1), {}, {}, activity, set())
+        sink = NativeOutput(output, transcript, ResponseIdentity(ctx.turn_id, 1, 1, 1), {}, {}, activity, set(),
+                            input_event=prepared.callbacks.input_event, on_progress=prepared.callbacks.progress)
         transcript.open()
         try:
             await output.open()
@@ -593,7 +597,6 @@ class NativeKernel:
                 transcript, execution,
                 client_message_id=ctx.turn_id if execution.goal is None and not self.review and not self.user_shell else None,
             )
-            sink.input_event = prepared.callbacks.input_event
             try:
                 exported = {} if self.review or self.user_shell else host_tools(tools)
                 callbacks = HostCallbacks(ctx, exported, preferences, self.elicitation)
@@ -648,9 +651,7 @@ class NativeKernel:
                 await output.close(blink=result.status != "interrupted")
         return result
 
-    async def _execute(
-        self, execution: TurnExecution, host: HostCallbacks, sink: NativeOutput,
-    ) -> RunResult:
+    async def _execute(self, execution: TurnExecution, host: HostCallbacks, sink: NativeOutput) -> RunResult:
         """仅在执行边界一致时复用连接，提交开始后禁止自动重试。"""
         from protocol.eidos.client import EidosError
 

@@ -9,6 +9,7 @@ from agent.application.approvals.models import (
     ApprovalQueueSnapshot,
     ApprovalDecisionSource,
     ApprovalRequest,
+    ElicitationQueueRequest,
 )
 from protocol.schema.json_value import JsonValue
 
@@ -44,18 +45,31 @@ def _approval_snapshot(request: ApprovalRequest, *, compact: bool = False) -> di
 
 
 def interaction_payload(call_id: str, control: ApprovalControl | None, *,
-                        since: float = 0, clear: bool = False) -> dict[str, JsonValue]:
+                        since: float = 0, clear: bool = False,
+                        scope: tuple[str, str] | None = None) -> dict[str, JsonValue]:
     """将已脱敏的审批展示对象投影为浏览器卡片。"""
     if control is None:
         return {"call_id": call_id, "approval": None, "local_required": False, "resolved": []}
     snapshot = control.snapshot
+
+    def matches(request: ApprovalRequest | ElicitationQueueRequest) -> bool:
+        """过滤本机交互与其他会话的审批，未标注来源的请求只允许本地处理。"""
+        if scope is None:
+            return True
+        if isinstance(request, ElicitationQueueRequest):
+            origin = request.elicitation.invocation
+            return (origin.session_id, origin.turn_id) == scope
+        return (request.payload.get("sid"), request.payload.get("turn_id")) == scope
+
     resolved: list[JsonValue] = []
     for record in snapshot.resolved:
-        if record.outcome.resolved_at >= since:
+        if record.outcome.resolved_at >= since and matches(record.request):
             resolved.append({"approval": _approval_snapshot(record.request, compact=True),
                              "decision": record.outcome.decision, "source": record.outcome.source,
                              "resolved_at": record.outcome.resolved_at})
     current = None if clear else snapshot.current
+    if current is not None and not matches(current):
+        current = None
     if not isinstance(current, ApprovalRequest):
         return {"call_id": call_id, "revision": snapshot.revision, "approval": None,
                 "local_required": current is not None, "resolved": resolved}

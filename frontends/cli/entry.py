@@ -197,7 +197,7 @@ async def main(
     if isinstance(command, AgentListenCommand) and (
         runtime_services is None or runtime_services.create_subscription_runtime is None
     ):
-        raise AppError("本地执行模式未启用云端订阅")
+        raise AppError("缺少订阅运行时配置")
 
     if isinstance(command, McpServerCommand):
         if runtime_services is None:

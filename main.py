@@ -38,6 +38,7 @@ from agent.protocol.json_value import ThawedJsonValue
 from agent.ports import (
     InteractiveProcessCapability,
     ProcessCapability,
+    SubscriptionHost,
     ToolRuntimePort,
     ToolRuntimeSources,
 )
@@ -49,6 +50,10 @@ from composition import ApplicationHost
 from frontends.cli.entry import run
 from frontends.interaction.attachments import Attach
 from frontends.mcp.server import run_mcp_server
+from frontends.subscription.runtime import (
+    AgentRuntime,
+    build_default_agent_config,
+)
 from frontends.runtime import (
     FrontendActivity,
 )
@@ -156,6 +161,24 @@ class BoundRootTurnRunner:
             on_turn_stream_end=callbacks.stream_end if callbacks else None,
             on_turn_interrupted=callbacks.interrupted if callbacks else None,
         )
+
+
+def create_subscription_runtime(host: SubscriptionHost, runtime_services: RuntimeServices) -> AgentRuntime:
+    """显式监听时才装配订阅，沿用本机根轮次、执行回执、审批和活动会话。"""
+    if not isinstance(host, ApplicationHost):
+        raise TypeError("subscription host must be ApplicationHost")
+    if host.local_sessions.runtime.server_url:
+        raise RuntimeError("订阅任务只能由本地执行内核运行")
+    return AgentRuntime(
+        host,
+        config=build_default_agent_config(host.settings.config.load().get("service")),
+        protocol_client=host.local_sessions,
+        turn_runner=BoundRootTurnRunner(),
+        turn_application_factory=runtime_services.create_turn_application,
+        environment_snapshot_provider=capture_active_turn_environment,
+        approvals=host.approval_coordinator,
+        configuration_service_url=host.configuration_service_url if host.configuration_service else None,
+    )
 
 
 def bind_conversation_compactor(host: object) -> ConversationCompactor:
@@ -328,6 +351,7 @@ if __name__ == "__main__":
         effect_journal_path=effect_journal_db_path(),
         create_hook_registry=create_hook_registry,
         create_tool_runtime=create_tool_runtime,
+        create_subscription_runtime=create_subscription_runtime,
         tool_execution=McpToolExecutionAdapter(),
         create_workspace_runtime=create_workspace_runtime,
         interactive_process_capability=LocalInteractiveProcessCapability(),

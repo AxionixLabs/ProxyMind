@@ -2,10 +2,14 @@
 # Notes: ==== Runtime ====
 
 import json
+import os
 import socket
 import ssl
 import typing
-from urllib.parse import urlencode
+from urllib.parse import (
+    urlencode,
+    urlsplit,
+)
 
 import certifi
 import httpx
@@ -20,6 +24,7 @@ from protocol.schema.subscription import (
     AgentResumeResponse,
 )
 from protocol.transport import config
+from protocol.transport.auth import build_service_headers
 from .wire import (
     build_envelope,
     ensure_ws_base
@@ -38,6 +43,16 @@ class AgentClient(object):
         """初始化订阅客户端的基础地址和超时时间。"""
         self.base_url = base_url.rstrip("/")
         self.timeout_sec = timeout_sec
+
+    def _validate_origins(self, data: AgentOpenData | AgentResumeData) -> None:
+        """只向当前服务源交付握手令牌，网页入口同样限制在该服务源。"""
+        base = urlsplit(self.base_url)
+        web = urlsplit(data.web_url)
+        ws = urlsplit(data.ws_url)
+        expected = "wss" if base.scheme == "https" else "ws"
+        if (web.scheme != base.scheme or ws.scheme != expected
+                or web.netloc != base.netloc or ws.netloc != base.netloc):
+            raise ValueError("subscription response origin mismatch")
 
     @staticmethod
     def _certifi_path() -> str:
@@ -65,6 +80,7 @@ class AgentClient(object):
         )
 
         token_value = config.agent_client_token()
+        signature = build_service_headers() if os.getenv("RUNTIME_SERVICE_SECRET", "").strip() else {}
 
         verify: str | bool = True
         if self.base_url.startswith("https://"):
@@ -76,6 +92,7 @@ class AgentClient(object):
                 method=method,
                 url=f"{self.base_url}{path}",
                 headers={
+                    **signature,
                     "X-Agent-Token": token_value,
                     "Content-Type": "application/json",
                 },
@@ -113,6 +130,7 @@ class AgentClient(object):
         }
         response = await self._request(method="POST", path="/v1/agents/open", json_body=payload)
         data = AgentOpenResponse.model_validate(response).data
+        self._validate_origins(data)
         if data.session.device_id != device_id or data.session.agent_id != agent_id:
             raise ValueError("subscription identity mismatch")
         return data
@@ -130,6 +148,7 @@ class AgentClient(object):
             json_body={"session_id": session_id, "resume_token": resume_token, "last_acked_seq": last_acked_seq},
         )
         data = AgentResumeResponse.model_validate(response).data
+        self._validate_origins(data)
         if data.session_id != session_id:
             raise ValueError("resumed session identity mismatch")
         return data
@@ -166,6 +185,7 @@ class AgentClient(object):
         connect_kwargs: dict[str, typing.Any] = {
             "open_timeout": self.timeout_sec,
             "close_timeout": 1.0,
+            "max_size": 32 * 1024 * 1024,
             "ping_interval": None
         }
 
@@ -209,23 +229,6 @@ class AgentClient(object):
                     "client_version": client_version,
                     "device_id": device_id
                 }
-            )
-        )
-
-    async def send_runtime_bind(
-        self,
-        connection: ClientConnection,
-        *,
-        session_id: str,
-        llm_conf: dict[str, typing.Any]
-    ) -> None:
-        """发送 `runtime.bind`，上报当前会话默认模型配置。"""
-        await self.send_json(
-            connection,
-            build_envelope(
-                message_type="runtime.bind",
-                session_id=session_id,
-                payload={"llm_conf": llm_conf}
             )
         )
 
@@ -305,7 +308,8 @@ class AgentClient(object):
         session_id: str,
         cid: str,
         sid: str,
-        call_id: str
+        call_id: str,
+        result: str,
     ) -> None:
         """发送 `task.completed`，告知服务端本地已完成任务。"""
         await self.send_json(
@@ -315,7 +319,7 @@ class AgentClient(object):
                 session_id=session_id,
                 cid=cid,
                 sid=sid,
-                payload={"call_id": call_id}
+                payload={"call_id": call_id, "result": result}
             )
         )
 

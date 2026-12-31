@@ -120,9 +120,14 @@ async def run_root_turn(
     **kwargs: typing.Any,
 ) -> RunResult:
     """准备根轮次并通过主前端生命周期执行。"""
-    if not str(message or "").strip():
+    raw_attachments = kwargs.get("attachments")
+    attachments = (
+        tuple(item for item in raw_attachments if isinstance(item, dict))
+        if isinstance(raw_attachments, (list, tuple))
+        else ()
+    )
+    if not str(message or "").strip() and not attachments:
         return RunResult(status="failed", error="message is empty")
-
     if pref_config is None:
         pref_config = await session.fresh_pref_config(ttl_sec=0.0)
 
@@ -131,12 +136,6 @@ async def run_root_turn(
     title = str(kwargs.pop("title", message) or message).strip()
     raw_metadata = kwargs.pop("metadata", None)
     metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
-    raw_attachments = kwargs.get("attachments")
-    attachments = (
-        tuple(item for item in raw_attachments if isinstance(item, dict))
-        if isinstance(raw_attachments, (list, tuple))
-        else ()
-    )
     if goal is not None and (not isinstance(goal, GoalRun) or kernel.review or attachments or source != "tui"):
         return RunResult(status="failed", error="目标只能由本地交互会话通过纯文本启动")
     raw_extras = kwargs.get("extras")

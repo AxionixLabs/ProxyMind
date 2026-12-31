@@ -71,6 +71,10 @@ from infrastructure.config.runtime_paths import (
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.settings_session import SettingsSession
 from infrastructure.mcp.errors import redact_external_text
+from infrastructure.mcp.settings import (
+    McpSettings,
+    effective_servers,
+)
 from infrastructure.persistence.conversation_history import LocalConversationHistory
 from infrastructure.persistence.transcripts import ConversationTranscriptStore
 from infrastructure.platform.network import StaticNetworkPolicy
@@ -92,7 +96,7 @@ def _unconfigured_subscription_runtime(
     _host: SubscriptionHost,
 ) -> SubscriptionRuntime:
     """返回明确配置错误，禁止入口隐式构造订阅实现。"""
-    raise RuntimeError("本地执行模式未启用云端订阅")
+    raise RuntimeError("缺少订阅运行时配置")
 
 
 def _bind_subscription_runtime(
@@ -275,7 +279,7 @@ class ApplicationHost:
 
         self.execution = ExecutionResources(
             tool_runtime_builder=runtime_services.create_tool_runtime,
-            mcp_config=self.settings.config,
+            mcp_config=McpSettings(self.settings.config),
             await_cleanup=self.lifecycle.await_cleanup,
         )
 
@@ -423,7 +427,7 @@ class ApplicationHost:
         """用同一次工作区解析冻结 Hook 信任和对应服务配置。"""
         workspace = Path(cwd).resolve()
         resolution = self.settings.config.resolve(workspace=workspace)
-        return self.hooks.approved(workspace, resolution), resolution.config.get("mcp_servers")
+        return self.hooks.approved(workspace, resolution), effective_servers(resolution.config)
 
     def set_history_workspace(self, workspace: str | Path) -> str:
         """原子替换后续 Turn 使用的工作区能力。"""

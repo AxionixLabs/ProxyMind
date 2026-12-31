@@ -961,9 +961,9 @@ async def test_resume_explicit_id_is_independent_of_workspace_and_source() -> No
 
 
 @pytest.mark.anyio
-async def test_local_agent_listen_stops_before_opening_a_terminal() -> None:
+async def test_agent_listen_without_factory_stops_before_opening_a_terminal() -> None:
     services = SimpleNamespace(create_subscription_runtime=None)
-    with pytest.raises(AppError, match="本地执行模式未启用云端订阅"):
+    with pytest.raises(AppError, match="缺少订阅运行时配置"):
         await entry.main(AgentListenCommand(), runtime_services=services)
 
 
@@ -976,6 +976,7 @@ async def test_agent_listen_owns_listener_for_tui_session(monkeypatch) -> None:
         close=AsyncMock(),
     )
     host = SimpleNamespace(
+        local_sessions=Mock(),
         attach=SimpleNamespace(add_pending_attachments=Mock()),
         conversation=SimpleNamespace(
             permissions=preset_permissions("auto"),

@@ -9,7 +9,6 @@ from websockets.asyncio.client import ClientConnection
 
 from agent.ports import SubscriptionHost
 from observability import observe
-from protocol.client.payload import request_llm_conf
 from .client import AgentClient
 from .forwarding import AgentForwardHandler
 from .models import (
@@ -143,19 +142,6 @@ async def sleep_or_stop(delay_sec: float, stop_event: asyncio.Event) -> None:
                     await task
 
 
-async def build_runtime_llm_conf(host: SubscriptionHost) -> dict[str, typing.Any]:
-    """基于当前偏好配置生成 `runtime.bind` 所需的 llm_conf。"""
-    payload = await host.conversation.fresh_pref_config(ttl_sec=0.0)
-    primary = request_llm_conf(payload)["primary"]
-    return {
-        "primary": {
-            key: value
-            for key, value in primary.items()
-            if value
-        }
-    }
-
-
 def parse_forward_request(
     runtime: AgentSessionRuntime,
     message: dict[str, typing.Any]
@@ -194,6 +180,10 @@ def parse_forward_request(
             reason="call_id_missing",
             message_id=message_id,
         )
+        return None
+    turn = payload.get("turn_id")
+    if not isinstance(turn, str) or not turn.strip() or payload.get("session_mode") not in ("create", "existing"):
+        observe("agent.forward.ignored", level="WARNING", reason="turn_context_invalid", message_id=message_id)
         return None
     if not cid or not sid:
         observe(
@@ -436,6 +426,8 @@ async def connect_once(
         if connection_ready.is_set():
             return None
         connection_ready.set()
+        if on_connected is not None:
+            on_connected(client, connection, runtime, live_status)
         if on_ready is not None:
             on_ready()
 
@@ -454,21 +446,6 @@ async def connect_once(
             client_version=runtime.client_version,
         )
         observe("agent.ws.hello_sent", session_id=runtime.session_id)
-
-        await client.send_runtime_bind(
-            connection,
-            session_id=runtime.session_id,
-            llm_conf=await build_runtime_llm_conf(host)
-        )
-        observe(
-            "agent.ws.bound",
-            session_id=runtime.session_id,
-            ready_received=runtime.ready_received,
-            last_acked_seq=runtime.last_acked_seq,
-            resume_available=bool(runtime.resume_token),
-        )
-        if on_connected is not None:
-            on_connected(client, connection, runtime, live_status)
 
         if runtime.resume_pending:
             live_status.update(

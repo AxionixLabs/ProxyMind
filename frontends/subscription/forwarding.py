@@ -3,6 +3,7 @@
 
 import asyncio
 import functools
+import math
 import time
 import typing
 from collections.abc import (
@@ -107,7 +108,12 @@ def normalize_forward_request(
     for item in attachments:
         if not isinstance(item, dict) or item.get("kind") not in {"image", "file"}:
             raise ValueError("task.dispatch attachment is invalid")
-        if not any(isinstance(item.get(key), str) and item[key] for key in ("url", "data_url", "text")):
+        data = item.get("data_url")
+        text = item.get("text")
+        if not (
+            isinstance(data, str) and data.startswith("data:") and ";base64," in data
+            or item["kind"] == "file" and isinstance(text, str) and text
+        ):
             raise ValueError("task.dispatch attachment content is required")
     if not message.strip() and not attachments:
         raise ValueError("task.dispatch payload.message must be non-empty")
@@ -129,7 +135,7 @@ def resolve_forward_timeout_sec(payload: dict[str, typing.Any]) -> float | None:
     except (TypeError, ValueError) as exc:
         raise ValueError("task.dispatch payload.timeout_sec must be numeric") from exc
 
-    if timeout_sec <= 0:
+    if not math.isfinite(timeout_sec) or timeout_sec <= 0:
         raise ValueError("task.dispatch payload.timeout_sec must be greater than 0")
 
     return timeout_sec
@@ -177,9 +183,13 @@ class AgentExecutor(object):
         status_outbox: AgentStatusOutbox | None = None
     ) -> None:
         """执行一条服务端下发的本地任务。"""
-        message = normalize_forward_request(request.payload)
-
-        timeout_sec = resolve_forward_timeout_sec(request.payload)
+        try:
+            message = normalize_forward_request(request.payload)
+            timeout_sec = resolve_forward_timeout_sec(request.payload)
+        except ValueError as error:
+            if status_outbox is not None:
+                await status_outbox.failed(request, session_id=runtime.session_id, error=error)
+            raise
         metadata_raw = request.payload.get("metadata")
         forward_metadata = metadata_raw if isinstance(metadata_raw, dict) else {}
 
@@ -211,13 +221,17 @@ class AgentExecutor(object):
             turn_id = request.payload["turn_id"]
             if not isinstance(turn_id, str) or not turn_id.strip():
                 raise ValueError("task.dispatch turn_id is required")
-            await client.send_task_started(
-                connection,
-                session_id=runtime.session_id,
-                cid=request.cid,
-                sid=request.sid,
-                call_id=request.call_id
-            )
+            operation = functools.partial(self._turn_runner, host, source="web")
+            if status_outbox is not None:
+                progress = await status_outbox.started(request, session_id=runtime.session_id)
+                operation = functools.partial(
+                    operation, on_turn_progress=progress, on_turn_input_event=progress.observe_input,
+                )
+            else:
+                await client.send_task_started(
+                    connection, session_id=runtime.session_id, cid=request.cid, sid=request.sid,
+                    call_id=request.call_id,
+                )
 
             environment_snapshot = self._environment_snapshot_provider(host)
             command = self._build_command(
@@ -230,9 +244,7 @@ class AgentExecutor(object):
                 environment_snapshot=environment_snapshot,
             )
 
-            execute_root_turn = RootTurnCommandExecutor(
-                functools.partial(self._turn_runner, host),
-            )
+            execute_root_turn = RootTurnCommandExecutor(operation)
 
             execution: SubmitTurnResult[RunResult]
             if self._turn_application is None:
@@ -267,15 +279,18 @@ class AgentExecutor(object):
             if projected_status != "completed":
                 raise AppError(result.error or f"run {projected_status}")
 
+            if len(result.assistant_text.encode("utf-8")) > 4 * 1024 * 1024:
+                raise AppError("本地任务已完成，回答超过同步上限，请在本机查看完整内容")
             if status_outbox is not None:
-                await status_outbox.completed(request, session_id=runtime.session_id)
+                await status_outbox.completed(request, session_id=runtime.session_id, result=result.assistant_text)
             else:
                 await client.send_task_completed(
                     connection,
                     session_id=runtime.session_id,
                     cid=request.cid,
                     sid=request.sid,
-                    call_id=request.call_id
+                    call_id=request.call_id,
+                    result=result.assistant_text,
                 )
         except Exception as error:
             if status_outbox is not None:
@@ -325,8 +340,8 @@ class AgentExecutor(object):
         if timeout_sec is not None:
             command_extras["timeout_sec"] = timeout_sec
         return SubmitTurnCommand.create(
-            command_id=f"agent-forward:{request.message_id}",
-            idempotency_key=f"agent-forward:{request.message_id}",
+            command_id=f"agent-forward:{request.call_id}",
+            idempotency_key=f"agent-forward:{request.call_id}",
             run_id=f"agent-forward:{request.sid}:{request.call_id}",
             session_id=request.sid,
             message=message,
@@ -551,7 +566,8 @@ class InboxForwardHandler(object):
         disposition = self._receipt_disposition()
 
         seen = get_runtime_message_cache(runtime)
-        if request.message_id in seen:
+        call_key = f"call:{request.call_id}"
+        if request.message_id in seen or call_key in seen:
             await client.send_task_received(
                 connection,
                 session_id=runtime.session_id,
@@ -569,6 +585,7 @@ class InboxForwardHandler(object):
             return None
 
         seen.add(request.message_id)
+        seen.add(call_key)
         item = self.inbox.add(request)
         if self.context_callback is not None:
             self.context_callback(item, client, connection, runtime, live_status)

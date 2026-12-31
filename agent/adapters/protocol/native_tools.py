@@ -343,6 +343,8 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
     payload: Payload = {"name": name, "arguments": arguments, "call_id": item.id}
     if item.id not in sink.tool_starts:
         sink.tool_starts.add(item.id)
+        if sink.on_progress:
+            sink.on_progress("tool.started", name, item.id)
         await sink.activity.tool_started(item.id, "builtin", name=name)
         sink.transcript.append("tool.started", actor="tool", payload=dict(payload))
         if not isinstance(item, ImageViewThreadItem):
@@ -350,6 +352,8 @@ async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool
     if not completed:
         return
     sink.tool_results.add(item.id)
+    if sink.on_progress:
+        sink.on_progress("tool.completed", name, item.id)
     status = (
         "completed" if isinstance(item, (SubAgentActivityThreadItem, WebSearchThreadItem, ImageViewThreadItem))
         else item.status if isinstance(item, (ImageGenerationThreadItemFileIdThreadItem, ImageGenerationThreadItemResultThreadItem)) else item.status.value

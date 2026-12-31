@@ -5,6 +5,7 @@ import os
 import typing
 from urllib.parse import urlparse
 
+from protocol.schema.json_value import JsonValue
 from protocol.transport import config
 
 SERVICE_DOMAIN_ENV = "RUNTIME_SERVICE_DOMAIN"
@@ -54,6 +55,22 @@ class ServiceEndpoints(object):
     def endpoint(self, path: typing.Any) -> str:
         """基于当前远端服务域名拼接完整 URL。"""
         return f"{self.domain()}/{str(path or '').lstrip('/')}"
+
+    def credential_origin(self, service: JsonValue = None) -> str:
+        """显式部署地址无效时停止请求，订阅和云工具密钥只发送到可信服务源。"""
+        local_domain = service.get("domain", "") if isinstance(service, dict) else ""
+        if not isinstance(local_domain, str):
+            raise ValueError("服务地址必须是字符串")
+        origin = (self.configured or os.getenv(self.env_name, "").strip()
+                  or local_domain.strip() or self.default_domain).rstrip("/")
+        parsed = urlparse(origin)
+        local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (not parsed.hostname or parsed.username is not None or parsed.path or parsed.params
+                or parsed.query or parsed.fragment or "\\" in origin
+                or parsed.port == 0 or any(c.isspace() or ord(c) < 32 for c in origin)
+                or not (parsed.scheme == "https" or (parsed.scheme == "http" and local))):
+            raise ValueError("服务地址必须为 HTTPS 服务源或本机回环地址")
+        return origin
 
 
 service_endpoints = ServiceEndpoints(default_domain=config.DOMAIN)

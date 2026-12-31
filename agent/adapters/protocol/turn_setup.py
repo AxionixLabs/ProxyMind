@@ -85,6 +85,10 @@ def turn_inputs(
     items: list[dict[str, ThawedJsonValue]] = [{"type": "text", "text": message}] if message else []
     for file in attachments:
         data = file.get("data_url")
+        text = file.get("text")
+        if file.get("kind") == "file" and isinstance(text, str) and text:
+            items.append({"type": "text", "text": f"{file.get('filename') or 'attachment'}\n{text}"})
+            continue
         if not isinstance(data, str) or ";base64," not in data:
             raise ValueError("无效的附件")
         if data.startswith("data:image/"):
@@ -278,6 +282,7 @@ def bind_turn_input(
     active = (tid, client)
     if sessions is not None:
         sessions.controls[scope] = steer
+        sessions.active_turns[scope] = (client, tid, turn_id)
         sessions.active_threads[ctx.sid] = active
     try:
         if previous is None and input_event is not None:
@@ -286,6 +291,7 @@ def bind_turn_input(
     finally:
         if sessions is not None and sessions.controls.get(scope) is steer:
             del sessions.controls[scope]
+            del sessions.active_turns[scope]
             if sessions.active_threads.get(ctx.sid) is active:
                 del sessions.active_threads[ctx.sid]
 
@@ -298,6 +304,7 @@ class StreamTurnCallbacks:
     input_event: Callback | None = None
     stream_end: Callback | None = None
     interrupted: Callback | None = None
+    progress: Callback | None = None
 
     @classmethod
     def from_options(
@@ -322,6 +329,7 @@ class StreamTurnCallbacks:
                 options.get("on_turn_interrupted", None),
                 name="on_turn_interrupted",
             ),
+            progress=_optional_callback(options.get("on_turn_progress"), name="on_turn_progress"),
         )
 
 

@@ -840,5 +840,5 @@ def test_unconfigured_subscription_builder_fails_when_owner_starts() -> None:
     """缺失订阅组合器时保留按需启动失败语义。"""
     factory = _bind_subscription_runtime(None, Mock(spec=RuntimeServices))
 
-    with pytest.raises(RuntimeError, match="本地执行模式未启用云端订阅"):
+    with pytest.raises(RuntimeError, match="缺少订阅运行时配置"):
         factory(Mock(spec=SubscriptionHost))

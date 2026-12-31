@@ -36,6 +36,8 @@ from agent.ports.conversation import (
     ConfirmedTurn,
     ConversationHistoryPort,
 )
+from agent.ports.capabilities import ProtocolCommandError
+from agent.protocol import TurnControlReceipt
 from agent.ports.session_deletion import (
     ThreadDeletionReceipt,
     ThreadDeletionRequest,
@@ -524,6 +526,7 @@ class NativeSessions:
     writer: TranscriptFactory
     path: typing.Callable[[str], str]
     active_threads: dict[str, tuple[str, EidosClient]] = field(default_factory=dict)
+    active_turns: dict[tuple[str, str, str], tuple[EidosClient, str, str]] = field(default_factory=dict)
     controls: dict[tuple[str, str, str], typing.Callable[[SteerTurnInput], typing.Awaitable[bool | None]]] = field(default_factory=dict)
 
     connections: dict[tuple[str, str], NativeConnection] = field(default_factory=dict, repr=False)
@@ -540,6 +543,22 @@ class NativeSessions:
             for connection in self.connections.values():
                 cleanup.push_async_callback(connection.close)
             self.connections.clear()
+
+    async def interrupt_turn(
+        self, *, cid: str, sid: str, turn_id: str, request_id: str | None = None,
+    ) -> TurnControlReceipt:
+        """只允许中断匹配本地坐标的活动物理轮次，执行结果仍由通知确认。"""
+        from protocol.eidos.client import EidosError
+
+        target = self.active_turns.get((cid, sid, turn_id))
+        if target is None:
+            raise ProtocolCommandError("turn_not_found", "轮次尚未就绪", retryable=True)
+        client, thread, active = target
+        try:
+            await client.turn_interrupt(thread, active)
+        except (EidosError, OSError, ValueError) as error:
+            raise ProtocolCommandError("interrupt_failed", "无法确认内核中断", retryable=True) from error
+        return TurnControlReceipt("accepted", request_id or "", turn_id)
 
     async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
         """将文本和附件原样交给活动轮次，无法映射的额外上下文留给下一轮。"""

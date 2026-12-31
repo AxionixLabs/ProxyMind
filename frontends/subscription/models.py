@@ -2,7 +2,10 @@
 # Notes: ==== Runtime ====
 
 import typing
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    field,
+)
 
 
 @dataclass(slots=True)
@@ -20,10 +23,10 @@ class AgentConfig:
 class AgentSessionRuntime:
     """订阅会话运行态：保存断线恢复所需的动态状态。"""
     session_id: str
-    ws_token: str | None
-    resume_token: str | None
-    credential: str | None
-    web_url: str | None
+    ws_token: str | None = field(repr=False)
+    resume_token: str | None = field(repr=False)
+    credential: str | None = field(repr=False)
+    web_url: str | None = field(repr=False)
     ws_url: str | None
     device_id: str
     client_version: str

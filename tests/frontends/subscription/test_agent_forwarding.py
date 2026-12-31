@@ -29,9 +29,9 @@ from frontends.subscription.models import (
 from frontends.subscription.status import AgentStatusOutbox
 from frontends.subscription.ws import (
     AgentWsProtocolError,
-    build_runtime_llm_conf,
     connect_once,
     handle_server_message,
+    parse_forward_request,
     recv_json_or_stop,
 )
 from agent.application import TurnApplication
@@ -82,29 +82,6 @@ def _recording_mock(events: list[str], name: str, result=None) -> AsyncMock:
     return AsyncMock(side_effect=record)
 
 
-@pytest.mark.anyio
-async def test_runtime_bind_maps_provider_kind_to_remote_provider() -> None:
-    host = SimpleNamespace(conversation=SimpleNamespace(
-        fresh_pref_config=AsyncMock(return_value={
-            "primary": {
-                "provider": "claude-main",
-                "kind": "anthropic",
-                "route": "messages",
-                "model": "claude-test",
-                "enabled": True,
-            },
-        }),
-    ))
-
-    config = await build_runtime_llm_conf(host)
-
-    assert config["primary"] == {
-        "provider": "anthropic",
-        "route": "messages",
-        "model": "claude-test",
-    }
-
-
 def test_normalize_forward_request_requires_message() -> None:
     with pytest.raises(ValueError, match="payload.message must be a string"):
         normalize_forward_request({})
@@ -121,7 +98,7 @@ def test_normalize_forward_request_preserves_message() -> None:
 
 @pytest.mark.anyio
 async def test_attachment_only_forward_reaches_the_canonical_turn_input() -> None:
-    attachments=[{'kind':'image','url':'https://media.test/shot.png','filename':'shot.png','mime_type':'image/png'}]
+    attachments=[{'kind':'image','data_url':'data:image/png;base64,AA==','filename':'shot.png','mime_type':'image/png'}]
     turn_runner=AsyncMock(return_value=RunResult(status='completed',assistant_text='image received'))
     host=SimpleNamespace(history_workspace='.')
     client=SimpleNamespace(send_task_started=AsyncMock(),send_task_completed=AsyncMock())
@@ -170,6 +147,7 @@ async def test_agent_executor_runs_message_and_sends_completion() -> None:
 
     turn_runner.assert_awaited_once_with(
         host,
+        source="web",
         message="inspect workspace",
         exec_env={"snapshot_id": "envsnap_subscription"},
         session_mode="create",
@@ -182,6 +160,7 @@ async def test_agent_executor_runs_message_and_sends_completion() -> None:
     )
     client.send_task_started.assert_awaited_once()
     client.send_task_completed.assert_awaited_once()
+    assert client.send_task_completed.await_args.kwargs["result"] == "done"
 
 
 @pytest.mark.anyio
@@ -295,7 +274,7 @@ async def test_agent_executor_submits_frozen_forward_command() -> None:
         request,
     )
 
-    assert application.command.command_id == "agent-forward:message-1"
+    assert application.command.command_id == "agent-forward:call-1"
     assert application.command.run_id == "agent-forward:sid-1:call-1"
     assert application.command.session_id == "sid-1"
     assert application.command.attachment_values() == []
@@ -569,8 +548,51 @@ async def test_agent_ws_replay_acknowledges_without_duplicate_inbox_item() -> No
         host, client, connection, runtime, message, live_status, handler
     )
 
-    assert client.send_task_received.await_count == 2
+    await handle_server_message(
+        host, client, connection, runtime, {**message, "message_id": "redelivery"}, live_status, handler
+    )
+    assert client.send_task_received.await_count == 3
     assert len(inbox.items) == 1
+
+
+@pytest.mark.anyio
+async def test_ordered_receipts_survive_disconnect_and_unknown_input_is_not_replayed():
+    from agent.protocol import SteerTurnInput
+
+    runtime = _ws_runtime()
+    request = AgentForwardRequest("msg", "call", "cid", "sid", {"turn_id": "turn_remote"})
+    outbox = AgentStatusOutbox()
+    client = SimpleNamespace(send_json=AsyncMock())
+    outbox.bind(client, object(), runtime)
+    progress = await outbox.started(request, session_id=runtime.session_id)
+    started = client.send_json.await_args.args[1]
+    outbox.unbind()
+    progress("text.delta", "one", "a")
+    progress("text.delta", " two", "a")
+    progress("tool.started", "exec_command", "cmd")
+    progress("tool.completed", "exec_command", "cmd")
+    process = SimpleNamespace(steer=AsyncMock(return_value=None))
+    value = SteerTurnInput("new-input", "change")
+    progress.submit_input(process, value)
+    progress.submit_input(process, value)
+    await progress.inputs["new-input"]
+    process.steer.assert_awaited_once()
+    await outbox.completed(request, session_id=runtime.session_id, result="answer")
+    outbox.bind(client, object(), runtime)
+    await outbox.flush()
+    frames = [item.args[1] for item in client.send_json.await_args_list[1:]]
+    assert frames[0] == started
+    assert [frame["type"] for frame in frames] == [
+        "task.started", "task.event", "task.event", "task.event", "task.input", "task.completed",
+    ]
+    assert [frame["payload"]["seq"] for frame in frames[1:4]] == [1, 2, 3]
+    assert frames[1]["payload"]["text"] == "one two"
+    assert frames[2]["payload"]["tool_id"] == frames[3]["payload"]["tool_id"] == "cmd"
+    assert frames[4]["payload"]["status"] == "uncertain"
+    assert frames[-1]["payload"] == {"call_id": "call", "result": "answer"}
+    for frame in frames:
+        outbox.acknowledge(frame["message_id"])
+    assert not outbox.pending and not outbox.active
 
 
 @pytest.mark.anyio
@@ -805,6 +827,13 @@ def _ws_runtime() -> AgentSessionRuntime:
     )
 
 
+@pytest.mark.parametrize("field", ["turn_id", "session_mode"])
+def test_dispatch_requires_turn_coordinates_before_receipt(field):
+    frame = _forward_message()
+    del frame["payload"][field]
+    assert parse_forward_request(_ws_runtime(), frame) is None
+
+
 def _waiting_ws_client(context: _WsContext, receive_started: asyncio.Event):
     async def recv_json(_connection):
         receive_started.set()
@@ -813,7 +842,6 @@ def _waiting_ws_client(context: _WsContext, receive_started: asyncio.Event):
     return SimpleNamespace(
         connect_ws=AsyncMock(return_value=context),
         send_hello=AsyncMock(),
-        send_runtime_bind=AsyncMock(),
         recv_json=recv_json,
     )
 

@@ -24,3 +24,16 @@ def test_approval_snapshot_preserves_exact_decisions_and_oversized_details_requi
     assert interaction_payload("remote-call",SimpleNamespace(snapshot=snapshot))["local_required"]
     snapshot.current = None
     assert not interaction_payload("remote-call",SimpleNamespace(snapshot=snapshot))["local_required"]
+
+
+def test_subscription_filters_unrelated_local_and_previous_turn_approvals():
+    from agent.application.approvals.factory import build_approval_request
+
+    approval = build_approval_request({
+        "request_id": "local", "sid": "session", "turn_id": "other", "tool": "exec_command",
+        "kind": "command", "available_decisions": ["decline"],
+    })
+    record = SimpleNamespace(request=approval, outcome=SimpleNamespace(resolved_at=1))
+    control = SimpleNamespace(snapshot=SimpleNamespace(current=approval, revision=2, resolved=(record,)))
+    result = interaction_payload("remote", control, scope=("session", "active"))
+    assert result["approval"] is None and not result["resolved"]

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent.application import TurnApplication
+from agent.protocol import SteerTurnInput
 from agent.ports import (
     ProtocolCommandClient,
     ProtocolCommandError,
@@ -37,6 +38,7 @@ from .forwarding import (
     ReceiptDisposition,
     ReceiptDispositionResolver,
     RootTurnRunner,
+    normalize_forward_request,
 )
 from .loop import (
     AgentConnection,
@@ -71,10 +73,10 @@ class AgentRuntimeContext:
     live_status: AgentLiveStatus
 
 
-def build_default_agent_config() -> AgentConfig:
+def build_default_agent_config(service: JsonValue = None) -> AgentConfig:
     """构造默认订阅配置。"""
     return AgentConfig(
-        base_url=service_endpoints.domain(),
+        base_url=service_endpoints.credential_origin(service),
         device_id=build_device_id(),
         agent_id=const.SERVICE_NAME,
         client_version=const.APP_VERSION,
@@ -226,7 +228,13 @@ class AgentRuntime(object):
     ) -> None:
         """把保留的待处理消息重新绑定到当前订阅连接。"""
         self.status_outbox.bind(client, connection, runtime)
-        for item in self.inbox.items:
+        for item in list(self.inbox.items):
+            previous = self.contexts.get(item.request.message_id)
+            if previous is not None and previous.runtime.session_id != runtime.session_id:
+                if item.status == "pending":
+                    self.contexts.pop(item.request.message_id, None)
+                    self.inbox.remove(item.request.message_id)
+                continue
             self.remember_context(
                 item,
                 client,
@@ -414,12 +422,10 @@ class AgentRuntime(object):
             try:
                 return await operation
             except asyncio.CancelledError:
-                if self._shutdown_requested:
-                    await self.status_outbox.cancelled(
-                        item.request,
-                        session_id=context.runtime.session_id,
-                        reason="client_shutdown",
-                    )
+                await self.status_outbox.cancelled(
+                    item.request, session_id=context.runtime.session_id,
+                    reason="client_shutdown" if self._shutdown_requested else "user_interrupted",
+                )
                 raise
             finally:
                 interrupt = self._interrupt_tasks.pop(message_id, None)
@@ -449,6 +455,7 @@ class AgentRuntime(object):
         if context is None or item is None:
             return
         payload = interaction_payload(item.request.call_id, self.approvals,
+                                      scope=(item.request.sid, item.request.payload["turn_id"]),
                                       since=self._interaction_started.get(message_id, time.time()), clear=clear)
         try:
             await context.client.send_json(context.connection, build_envelope(
@@ -479,7 +486,23 @@ class AgentRuntime(object):
         context = self.contexts.get(message_id)
         if context is None or context.runtime.session_id != message.get("session_id"):
             return
-        if payload.get("action") == "cancel":
+        if payload.get("action") == "input":
+            progress = self.status_outbox.active.get(item.request.call_id)
+            request_id = payload.get("request_id")
+            if (progress is None or progress.session_id != context.runtime.session_id
+                    or not isinstance(request_id, str)):
+                return
+            try:
+                text = normalize_forward_request(payload)
+                attachments = payload.get("attachments", [])
+                value = SteerTurnInput(
+                    normalize_request_id(request_id), text,
+                    tuple(a for a in attachments if isinstance(a, dict)) if isinstance(attachments, list) else (),
+                )
+            except (TypeError, ValueError):
+                return
+            progress.submit_input(self._protocol_client, value)
+        elif payload.get("action") == "cancel":
             task = self._active_runs.get(message_id)
             if task is not None and not task.done():
                 request_id = payload.get("request_id")
@@ -506,7 +529,10 @@ class AgentRuntime(object):
         elif payload.get("action") == "approval" and message_id in self._active_runs and self.approvals is not None:
             current = self.approvals.snapshot.current
             decision = payload.get("decision")
-            approval = interaction_payload(item.request.call_id, self.approvals).get("approval")
+            approval = interaction_payload(
+                item.request.call_id, self.approvals,
+                scope=(item.request.sid, item.request.payload["turn_id"]),
+            ).get("approval")
             if (current is not None and current.key.request_id == payload.get("approval_id")
                     and isinstance(decision, str) and isinstance(approval, dict)
                     and isinstance(approval.get("decisions"), list) and decision in approval["decisions"]):

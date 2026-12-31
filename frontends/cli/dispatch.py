@@ -11,10 +11,7 @@ from agent.application.config.session_identity import derive_local_session_id
 from agent.application.services import TurnApplicationFactory
 from agent.application.turns.commands import TurnApplication
 from agent.application.turns.run_result import RunResult
-from agent.ports.conversation import (
-    LocalSessionHost,
-    LocalSessionsPort,
-)
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports import (
     ProcessLifecyclePort,
     RootConversationPort,
@@ -166,8 +163,6 @@ async def run_selected_command(
 
     try:
         if isinstance(command, AgentListenCommand):
-            if isinstance(host, LocalSessionHost):
-                raise AppError("本地执行模式未启用云端订阅")
             await _run_agent_listener_session(
                 host,
                 turn_runner=turn_runner,

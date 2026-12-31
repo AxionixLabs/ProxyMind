@@ -38,7 +38,7 @@ class _Access(_Record):
     ws_token: _Text = Field(repr=False)
     resume_token: _Text = Field(repr=False)
     credential: AgentCredential
-    web_url: _Text
+    web_url: _Text = Field(repr=False)
 
     @field_validator("ws_url")
     @classmethod

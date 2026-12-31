@@ -14,6 +14,7 @@ from agent.protocol import (
     McpToolDefinition,
     McpToolResult,
     RunCommand,
+    SteerTurnInput,
     TurnControlReceipt,
 )
 from agent.protocol.json_value import (
@@ -349,7 +350,11 @@ class ProtocolCommandError(CapabilityError):
 
 @typing.runtime_checkable
 class ProtocolCommandClient(typing.Protocol):
-    """保留订阅入口所需的中断契约，交互会话使用本地执行任务取消。"""
+    """由本地内核适配器按确切的活动轮次坐标接受订阅控制命令。"""
+
+    async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
+        """返回提交结果，未知时不能重新发起相同的输入。"""
+        ...
 
     async def interrupt_turn(
         self,
