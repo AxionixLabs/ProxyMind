@@ -22,6 +22,7 @@ from agent.ports import (
     ProcessLifecyclePort,
     ProcessResourcePort,
 )
+from agent.ports.environment import EnvironmentSwitchError
 from agent.ports.presentation import (
     ApplicationView,
     StyledBlock,
@@ -632,6 +633,12 @@ async def _run_controller(
     )
 
     try:
+        if interactive_tui:
+            try:
+                await controller.environment.restore()
+            except EnvironmentSwitchError as error:
+                raise AppError(str(error)) from None
+        cloud_tui = interactive_tui and controller.environment.remote
         configured_tool_service = runtime_services.tool_service_capability
         tool_service_capability = (
             configured_tool_service
@@ -663,7 +670,7 @@ async def _run_controller(
         await controller.frontend.runtime.open()
         observe("frontend.opened", output_mode=output_mode)
 
-        tool_service_profile = command_tool_service_profile(command)
+        tool_service_profile = None if cloud_tui else command_tool_service_profile(command)
 
         if tool_service_profile is not None and output_mode != "tui":
             tool_service_linked = await prepare_and_start_service_runtime(
@@ -712,7 +719,7 @@ async def _run_controller(
             start_tool_service: bool = False
 
             try:
-                if interactive_tui:
+                if interactive_tui and not cloud_tui:
                     startup_hooks = await review_startup_hooks(
                         runtime,
                         controller,

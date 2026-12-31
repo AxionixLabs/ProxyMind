@@ -52,8 +52,9 @@ class _ExecutionController(object):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("remote", [False, True])
 async def test_root_turn_binding_does_not_forward_session_owned_ledger(
-    monkeypatch,
+    monkeypatch, remote,
 ) -> None:
     run_root_turn = AsyncMock(return_value=RunResult(status="completed"))
     monkeypatch.setattr(
@@ -63,7 +64,7 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     )
     conversation = SimpleNamespace(transcript_factory=Mock(), history=Mock())
     controller = SimpleNamespace(
-        local_sessions=Mock(),
+        local_sessions=Mock(remote=remote),
         terminals=Mock(),
         features=application_composition.FeatureSettings(),
         agent_settings=application_composition.AgentSettings(),
@@ -83,14 +84,18 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     )
 
     runner = application_composition.BoundRootTurnRunner()
-    await runner(controller, {}, message="inspect")
+    local = {"primary": {"model": "local-only"}}
+    await runner(controller, local, message="inspect", permissions=preset_permissions("full-access"))
 
-    assert run_root_turn.await_args.args == (conversation, {})
+    assert run_root_turn.await_args.args == (conversation, {} if remote else local)
+    assert run_root_turn.await_args.kwargs["use_host_tools"] is not remote
+    permissions = run_root_turn.await_args.kwargs["permissions"]
+    assert permissions.approval_policy == ("on-request" if remote else "never")
     kernel = run_root_turn.await_args.kwargs["kernel"]
     assert kernel.runtime is controller.local_sessions.runtime
     assert kernel.terminals is controller.terminals
-    assert kernel.tool_execution is controller.runtime_services.tool_execution
-    assert kernel.effect_journal is controller.runtime_services.create_effect_journal
+    assert kernel.tool_execution is (None if remote else controller.runtime_services.tool_execution)
+    assert kernel.effect_journal is (None if remote else controller.runtime_services.create_effect_journal)
     controller.runtime_services.create_effect_journal.assert_not_called()
     assert "protocol_client" not in run_root_turn.await_args.kwargs
 

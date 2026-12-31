@@ -181,6 +181,13 @@ class TuiInputHistory(InMemoryHistory):
         """抑制 prompt-toolkit 随提交自动重复写入的编辑文本。"""
         self._pending_auto_text = str(text or "")
 
+    def clear(self) -> None:
+        """清除输入历史及其终端缓存，避免跨环境恢复旧输入。"""
+        self._entries.clear()
+        self._pending_auto_text = None
+        self._storage.clear()
+        self._loaded_strings.clear()
+
     def _append_entry(self, entry: TuiInputHistoryEntry) -> None:
         """同步追加结构化状态和终端历史字符串。"""
         super().append_string(entry.visible_text)
@@ -2069,7 +2076,10 @@ class TuiInputModel(object):
     def new_placeholder(self) -> str:
         """为新的输入轮次生成一次占位文案。"""
         prompt = random.choice(self.PLACEHOLDER_PROMPTS)
-        command = random.choice(self.PLACEHOLDER_COMMANDS)
+        command = random.choice(
+            ("/ opens commands", "/env switches environments", "/resume restores a session")
+            if self.completer.remote else self.PLACEHOLDER_COMMANDS
+        )
 
         return f"{prompt}, {command}"
 
@@ -2563,6 +2573,17 @@ class TuiInputModel(object):
         self._clear_paste_state()
         self.set_shell_mode(False)
         self._reset_history_navigation()
+
+    def reset_for_environment(self) -> None:
+        """隔离不同执行位置的草稿、历史搜索、粘贴片段与工作区补全。"""
+        self.clear_submission_state()
+        self.cancel_history_backtrack()
+        self.clear_selected_skill()
+        self._history_search = None
+        self.history.clear()
+        self._kill_buffer = _TuiKillBuffer()
+        self.file_search.cancel()
+        self.workspace_root = None
 
 
 if __name__ == '__main__':

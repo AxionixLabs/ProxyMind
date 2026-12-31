@@ -233,8 +233,9 @@ async def test_cross_project_resume_publishes_all_prepared_dependencies(tmp_path
     decision = config.resolve(workspace=target).project_trust
     config.set_project_trust(decision, "trusted", workspace=target)
     host = ApplicationHost.__new__(ApplicationHost)
+    host.environment = SimpleNamespace(remote=False)
     catalog = AsyncMock(return_value=())
-    host.local_sessions = SimpleNamespace(runtime=SimpleNamespace(list_skills=catalog))
+    host.local_sessions = SimpleNamespace(remote=False, runtime=SimpleNamespace(list_skills=catalog))
     host.file_search = Mock()
     host.history_workspace = normalize_workspace(launch)
     host.settings = SettingsSession(config, Preferences(config), preset_permissions("auto"))

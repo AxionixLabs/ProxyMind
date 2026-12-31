@@ -107,6 +107,7 @@ async def run_root_turn(
     *,
     message: str,
     kernel: ExecutionKernel[RunResult],
+    use_host_tools: bool = True,
     goal: GoalRun | None = None,
     approval_coordinator: ApprovalCoordinatorPort | None = None,
     execution_runtime: TurnExecutionRuntimePort,
@@ -169,7 +170,7 @@ async def run_root_turn(
             lifecycle, kernel.run, prepared, pref_config, session, tools, kwargs, session_factory,
         )
 
-    if kernel.review:
+    if kernel.review or not use_host_tools:
         return await execute_prepared_turn(execution, None, [])
     return await execute_turn(execution_runtime, pref_config, execution, execute_prepared_turn)
 

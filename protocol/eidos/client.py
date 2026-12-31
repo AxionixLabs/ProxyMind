@@ -13,6 +13,7 @@ from dataclasses import (
     field,
 )
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -36,7 +37,10 @@ from protocol.eidos.requests import (
 )
 from protocol.schema import eidos
 from protocol.schema.json_value import JsonObject
-from protocol.eidos.errors import EidosError
+from protocol.eidos.errors import (
+    EidosError,
+    UnauthorizedError,
+)
 from protocol.eidos.connection import Connection
 
 KERNEL_VERSION = const.KERNEL_VERSION
@@ -61,6 +65,12 @@ class EidosConfig:
     server_url: str | None = None
     server_token: str | None = field(default=None, repr=False)
     standard_form_input: bool = False
+    token_provider: typing.Callable[[str | None], typing.Awaitable[str]] | None = field(default=None, repr=False)
+
+    @property
+    def cloud(self) -> bool:
+        """由云端托管配置和登录凭据的连接。"""
+        return self.token_provider is not None
 
 
 class Handshake(BaseModel):
@@ -107,9 +117,27 @@ class EidosClient:
         if config.server_url is not None:
             if config.env is not None or config.home or config.cwd or config.server_bin or config.config_overrides:
                 raise EidosError("远端连接禁止携带本地启动配置")
-            await self.connection.connect(config.server_url, config.server_token, config.request_timeout)
+            if config.token_provider is None:
+                await self.connection.connect(config.server_url, config.server_token, config.request_timeout)
+                return
+            address = urlsplit(config.server_url)
+            if config.server_token is not None or address.scheme != "wss" or address.path != "/v1/eidos/ws":
+                raise EidosError("Invalid Cloud connection settings.")
+            # 仅在升级阶段重试，已写入的任务绝不重发。
+            rejected = None
+            for attempt in range(2):
+                token = await config.token_provider(rejected)
+                if not token:
+                    raise UnauthorizedError("Sign in to Cloud with /env.")
+                try:
+                    await self.connection.connect(config.server_url, token, config.request_timeout)
+                    return
+                except UnauthorizedError:
+                    if attempt:
+                        raise
+                    rejected = token
             return
-        if config.server_token is not None or not config.home or not config.server_bin:
+        if config.cloud or config.server_token is not None or not config.home or not config.server_bin:
             raise EidosError("本地连接必须提供内核和状态目录，禁止携带远端令牌")
         home = Path(config.home).resolve()
         home.mkdir(parents=True, exist_ok=True, mode=0o700)

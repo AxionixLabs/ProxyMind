@@ -83,7 +83,7 @@ def _execution(*, session_context=None) -> TurnExecution:
 
 @pytest.mark.anyio
 async def test_input_binds_only_enabled_plain_skill_references(tmp_path):
-    runtime = Mock()
+    runtime = Mock(server_url=None)
     runtime.skill_catalog = AsyncMock(return_value=tuple(
         SkillSpec(name, "example", "project", tmp_path / name, tmp_path / name / "SKILL.md")
         for name in ("review", "off", "linked", "file", "home", "inside")
@@ -194,6 +194,7 @@ def test_prepare_stream_turn_resolves_missing_request_capabilities() -> None:
         {"session_factory": session_factory},
     )
 
+    assert prepared.callbacks.input_context is None
     session_context.capture_mock.assert_not_called()
 
 
@@ -223,4 +224,6 @@ def test_prepare_stream_turn_rejects_non_callable_callback() -> None:
                 "exec_env": _exec_env_snapshot(),
                 "on_turn_input_event": "invalid",
             },
+            session_factory=session_factory,
         )
+    session_factory.assert_not_called()

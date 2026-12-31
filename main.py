@@ -17,6 +17,7 @@ from agent.application.config.settings import (
 from agent.adapters.protocol.native_config import NativeRuntime
 from agent.adapters.protocol.native_login import NativeMcpLogin
 from agent.application.mcp.oauth import McpOAuthService
+from agent.application.turns.compact_result import CompactResult
 from agent.application.turns.run_result import RunResult
 from agent.application.turns.observation import TurnObservationCallbacks
 from agent.composition import create_runtime_services
@@ -29,13 +30,10 @@ from agent.harness.execution.root_runner import run_root_turn
 from agent.harness.hooks.registry import HookRegistry
 from agent.harness.process_lifecycle import ProcessLifecycle
 from agent.harness.workspace_runtime import WorkspaceRuntimeOwner
-from agent.ports import FrontendPort
 from agent.ports import (
+    CompactProgress,
+    FrontendPort,
     HookRegistryPort,
-)
-from agent.protocol import ReviewIntent
-from agent.protocol.json_value import ThawedJsonValue
-from agent.ports import (
     InteractiveProcessCapability,
     ProcessCapability,
     ToolRuntimePort,
@@ -45,6 +43,8 @@ from agent.ports.network import (
     NetworkBlockedHandlerFactory,
     NetworkPolicyPort,
 )
+from agent.protocol import ReviewIntent
+from agent.protocol.json_value import ThawedJsonValue
 from composition import ApplicationHost
 from frontends.cli.entry import run
 from frontends.interaction.attachments import Attach
@@ -108,18 +108,24 @@ class BoundRootTurnRunner:
         **kwargs: typing.Any,
     ) -> RunResult:
         """执行绑定进程级能力的根轮次。"""
+        remote = controller.local_sessions.remote
+        host_tools = not (remote or native_review)
+        if remote:
+            # 仅供宿主呈现内核的审批请求。本机的免确认选项不影响云端，也不覆盖服务端策略。
+            kwargs["permissions"] = PermissionSettings("read-only", "on-request")
         return await run_root_turn(
             controller.conversation,
-            pref_config,
+            {} if remote else pref_config,
             message=message,
+            use_host_tools=host_tools,
             kernel=NativeKernel(
                 controller.local_sessions.runtime, controller.conversation.history, controller.elicitation,
                 review_request=native_review,
                 user_shell=native_shell,
                 features=controller.features,
                 agents=controller.agent_settings,
-                tool_execution=None if native_review else controller.runtime_services.tool_execution,
-                effect_journal=None if native_review else controller.runtime_services.create_effect_journal,
+                tool_execution=controller.runtime_services.tool_execution if host_tools else None,
+                effect_journal=controller.runtime_services.create_effect_journal if host_tools else None,
                 sessions=controller.local_sessions,
                 terminals=controller.terminals,
             ),
@@ -162,11 +168,21 @@ def bind_conversation_compactor(host: object) -> ConversationCompactor:
     """在进程组合根绑定当前应用宿主的会话压缩用例。"""
     if not isinstance(host, ApplicationHost):
         raise TypeError("conversation compactor host must be ApplicationHost")
-    return functools.partial(
-        compact_conversation,
-        host.conversation,
-        NativeCompaction(host.local_sessions.runtime, host.conversation.workspace_root, host.local_sessions),
-    )
+
+    async def compact(
+        *, pref_config: dict[str, typing.Any], source: str, on_progress: CompactProgress | None = None,
+    ) -> CompactResult:
+        """每次压缩使用当前环境的连接与工作区。"""
+        sessions = host.local_sessions
+        return await compact_conversation(
+            host.conversation,
+            NativeCompaction(sessions.runtime, host.conversation.workspace_root, sessions),
+            pref_config={} if sessions.remote else pref_config,
+            source=source,
+            on_progress=on_progress,
+        )
+
+    return compact
 
 
 def create_application_host(

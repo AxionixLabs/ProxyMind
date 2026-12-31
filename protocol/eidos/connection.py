@@ -13,12 +13,16 @@ from websockets.asyncio.client import (
     ClientConnection,
     connect,
 )
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import (
+    InvalidStatus,
+    WebSocketException,
+)
 
 from protocol.schema.json_value import JsonObject
 from protocol.eidos.errors import (
     EidosError,
     TransportClosedError,
+    UnauthorizedError,
     rpc_error,
 )
 
@@ -75,6 +79,10 @@ class Connection:
                 url, additional_headers={"Authorization": f"Bearer {token}"} if token else None,
                 proxy=None, compression=None, open_timeout=timeout, close_timeout=2, max_size=64 * 1024 * 1024,
             )
+        except InvalidStatus as error:
+            if error.response.status_code == 401:
+                raise UnauthorizedError("Cloud sign-in expired. Sign in again with /env.") from None
+            raise TransportClosedError("Cloud connection rejected.") from None
         except (OSError, WebSocketException, ValueError):
             raise TransportClosedError("无法连接指定的执行内核") from None
         self.reader = asyncio.create_task(self._receive(self.socket.recv), name="eidos-ws")

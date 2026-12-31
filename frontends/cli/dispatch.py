@@ -327,8 +327,6 @@ async def _select_resume_session(
         else INTERACTIVE_HISTORY_SOURCES
     )
 
-    workspace = None if command.all_workspaces else host.history_workspace
-
     if command.session_id is not None:
         record = host.conversation.history.find(
             command.session_id,
@@ -342,6 +340,7 @@ async def _select_resume_session(
             )
         return record
 
+    workspace = None if command.all_workspaces or host.environment.remote else host.history_workspace
     history_kwargs: dict[str, typing.Any] = {
         "workspace": workspace if command.last else None,
         "sources": sources,
@@ -378,7 +377,7 @@ async def _select_resume_session(
     return await choose_history_session(
         runtime,
         records,
-        filter_workspace=host.history_workspace,
+        filter_workspace=None if host.environment.remote else host.history_workspace,
         show_workspace=command.all_workspaces,
         preview_loader=HistoryResumePreviewLoader(
             host,

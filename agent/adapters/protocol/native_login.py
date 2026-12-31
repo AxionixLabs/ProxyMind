@@ -41,6 +41,8 @@ class NativeMcpLogin:
 
     async def _configure(self, request: McpOAuthLoginRequest, store: ReceiptStore) -> EidosConfig:
         """只向管理连接提供当前服务和必要的环境变量。"""
+        if self.runtime.server_url:
+            raise McpOAuthError("configuration_conflict")
         name = request.target.config_key
         url = request.target.server_url
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or urlsplit(url).query:

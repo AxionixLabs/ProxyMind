@@ -26,6 +26,7 @@ async def test_prompt_context_is_loaded_before_runtime_open() -> None:
     runtime = TuiRuntime()
     workspace_updates = []
     host = SimpleNamespace(
+        environment=SimpleNamespace(remote=False),
         skill_catalog=AsyncMock(return_value=()),
         file_search=Mock(),
         conversation=SimpleNamespace(context_usage=ContextUsageProjection()),
@@ -103,6 +104,7 @@ async def test_first_trust_keeps_input_hidden_until_startup_finishes() -> None:
             assert played == []
 
             host = SimpleNamespace(
+                environment=SimpleNamespace(remote=False),
                 skill_catalog=AsyncMock(return_value=()),
                 file_search=Mock(),
                 conversation=SimpleNamespace(context_usage=ContextUsageProjection()),

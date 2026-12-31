@@ -140,6 +140,7 @@ def footer_fragments(
     mode: FooterMode,
     width: int,
     model_label: str | None = "",
+    remote: bool | None = None,
     permissions_label: str = "",
     raw_output_label: str = "",
     workspace_label: str = "",
@@ -181,7 +182,8 @@ def footer_fragments(
 
     return _default_footer_fragments(
         width=width,
-        model_label=model_label or "-",
+        environment_label=("" if remote is None else "Cloud" if remote else "Local"),
+        model_label="" if remote else model_label or "-",
         permissions_label=permissions_label,
         raw_output_label=raw_output_label,
         workspace_label=workspace_label,
@@ -196,6 +198,7 @@ def _footer_label(value: str) -> str:
 def _default_footer_fragments(
     *,
     width: int,
+    environment_label: str,
     model_label: str,
     permissions_label: str,
     raw_output_label: str,
@@ -214,13 +217,14 @@ def _default_footer_fragments(
     )
     values = (
         ("class:footer.brand", const.APP_DESC),
+        ("class:footer.brand", environment_label),
         ("class:footer.model", _footer_label(model_label)),
         (access_style, permissions),
         ("class:footer.raw", _footer_label(raw_output_label)),
         ("class:footer.workspace", _footer_label(workspace_label)),
     )
-    # 先保留权限和显示模式，视觉顺序不随宽度重新排列。
-    priority = (2, 3, 0, 1, 4)
+    # 先保留执行位置、权限和显示模式，视觉顺序不随宽度重新排列。
+    priority = (1, 3, 4, 0, 2, 5)
     selected: dict[int, str] = {}
     separator = " · "
     separator_width = get_cwidth(separator)
@@ -232,11 +236,11 @@ def _default_footer_fragments(
         if available <= 0:
             continue
         if get_cwidth(label) > available:
-            if index not in (1, 4) or available < 4:
+            if index not in (2, 5) or available < 4:
                 continue
             # 模型和工作区可以明确标注省略，权限不得被部分截断。
             label = clip_display_text(
-                label, width=available, measure_width=get_cwidth, keep_end=index == 4,
+                label, width=available, measure_width=get_cwidth, keep_end=index == 5,
             )
         selected[index] = label
         remaining = available - get_cwidth(label)

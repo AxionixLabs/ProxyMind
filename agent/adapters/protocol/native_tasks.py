@@ -75,7 +75,7 @@ class NativeTasks:
         )
 
         runtime = self.sessions.runtime
-        cwd = self.sessions.workspace()
+        cwd = runtime.thread_scope(self.sessions.workspace())
         tid = ThreadBinding(runtime.home, cwd, cid, sid).resolve() if runtime.home.is_dir() and cid and sid else None
         if not tid:
             raise ValueError("当前会话还没有内核线程")

@@ -126,6 +126,7 @@ class NativeConnection:
     config: EidosConfig
     settings: Payload
     resources: contextlib.AsyncExitStack = field(default_factory=contextlib.AsyncExitStack)
+    transport: contextlib.AsyncExitStack = field(default_factory=contextlib.AsyncExitStack)
     client: EidosClient = field(init=False)
     tid: str | None = None
     initial_binding: ThreadBinding | None = None
@@ -233,17 +234,22 @@ class NativeConnection:
         )
 
         store = self.resources.enter_context(ReceiptStore(str(home / "receipts.sqlite3")))
-        self.client = await self.resources.enter_async_context(
+        await self.resources.enter_async_context(self.transport)
+        self.client = await self.transport.enter_async_context(
             EidosClient(replace(self.config, receipts=store), handler=self.answer)
         )
         await self.client.initialize()
 
     def verify_permissions(self, response: ThreadResumeResponse | ThreadStartResponse, *, restoring: bool) -> None:
         """核对线程的权限边界，新建只读线程可在提交前显式调整网络策略。"""
+        sandbox = response.sandbox.root
+        if self.config.cloud:
+            if sandbox.type not in {"readOnly", "workspaceWrite"}:
+                raise RuntimeError("The Cloud server did not confirm a supported sandbox.")
+            return
         expected = {
             "read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess",
         }
-        sandbox = response.sandbox.root
         if (response.approval_policy.model_dump(mode="json") != self.settings["approvalPolicy"]
                 or response.approvals_reviewer.value != self.settings["approvalsReviewer"]
                 or sandbox.type != expected.get(str(self.settings["sandbox"]))):
@@ -265,7 +271,9 @@ class NativeConnection:
                 await self.notifications
         config = replace(self.config, receipts=self.client.receipts)
         async with asyncio.timeout(12):
-            fresh = await self.resources.enter_async_context(EidosClient(config, handler=self.answer))
+            # 一轮可跨多次连接续期，仅保留当前连接及同一回执库。
+            await self.transport.aclose()
+            fresh = await self.transport.enter_async_context(EidosClient(config, handler=self.answer))
             await fresh.initialize()
             fresh.register_turn_notifications(tid, turn_id)
             response = await fresh.thread_resume(tid, {"excludeTurns": True})
@@ -368,6 +376,11 @@ async def resume_thread(
     params: Payload, extensions: Payload,
 ) -> ThreadResumeResponse:
     """恢复时只请求线程元数据，按当前模型配置覆盖并核对内核持久设置。"""
+    if config.cloud:
+        thread = await client.thread_resume(tid, {"excludeTurns": True})
+        if thread.thread.id != tid:
+            raise RuntimeError("Cloud resumed a different thread.")
+        return thread
     overrides = dict(extensions)
     options: Payload = {**params, "excludeTurns": True, "config": overrides}
     configured = tomllib.loads("\n".join(config.config_overrides))
@@ -406,12 +419,12 @@ async def connect_thread(
     ctx = host.context
     # 完全访问模式只向明确支持表单的用户根线程转发非空输入请求。
     if (
-        not review and host.elicitation is not None and not host.source
-        and config.server_url is None and (config.tool_capabilities or {}).get("userInput") is True
+        config.server_url is None and not review and host.elicitation is not None and not host.source
+        and (config.tool_capabilities or {}).get("userInput") is True
         and ctx.source == "tui" and ctx.agent.depth == 0
     ):
         config = replace(config, standard_form_input=True)
-    binding = ThreadBinding(runtime.home, ctx.cwd, ctx.cid, ctx.sid)
+    binding = ThreadBinding(runtime.home, runtime.thread_scope(ctx.cwd), ctx.cid, ctx.sid)
     tid = binding.resolve()
     scope = (ctx.cid, ctx.sid)
     previous = sessions.connections.get(scope) if sessions else None
@@ -420,7 +433,7 @@ async def connect_thread(
     path = runtime.home / "config.toml"
     permissions = ctx.permissions
     network = permissions.network_access == "enabled"
-    settings: Payload = {
+    settings: Payload = {"cwd": ctx.cwd} if config.cloud else {
         **params, "extensions": extensions,
         "network": network,
         "mcpRevision": None if review else runtime.mcp_revision(),
@@ -428,7 +441,7 @@ async def connect_thread(
         "skillRoots": [str(root) for root in runtime.skill_roots()],
         "configTime": path.stat().st_mtime_ns if path.is_file() else None,
     }
-    specs = list(host.tools.values())
+    specs = [] if config.cloud else list(host.tools.values())
     connection = previous or NativeConnection(config, settings)
     connection.reusable = False
     connection.host = host
@@ -473,9 +486,9 @@ async def connect_thread(
             client = connection.client
             connection.skill_rules = await runtime.skills_config(client, ctx.cwd)
             overrides: Payload = {**extensions, **connection.skill_rules}
-            if permissions.sandbox_mode == "workspace-write":
+            if not config.cloud and permissions.sandbox_mode == "workspace-write":
                 overrides["sandbox_workspace_write.network_access"] = network
-            if not review:
+            if not config.cloud and not review:
                 instructions = runtime.conversation_instructions()
                 extra = params.get("developerInstructions")
                 if isinstance(extra, str) and extra:
@@ -485,19 +498,19 @@ async def connect_thread(
             if tid:
                 thread = await resume_thread(client, tid, config, params, overrides)
             else:
-                start: Payload = {**params, "config": overrides, "dynamicTools": specs}
-                if config.standard_form_input:
+                start: Payload = {} if config.cloud else {**params, "config": overrides, "dynamicTools": specs}
+                if config.standard_form_input and not config.cloud:
                     start["threadSource"] = "user"
                 thread = await client.thread_start(start)
                 tid = thread.thread.id
             sandbox = thread.sandbox.root
             connection.verify_permissions(thread, restoring=False)
-            if sandbox.type == "readOnly" and sandbox.network_access != network:
+            if not config.cloud and sandbox.type == "readOnly" and sandbox.network_access != network:
                 await client.update_settings(tid, {"sandboxPolicy": {"type": "readOnly", "networkAccess": network}})
-            if not creating:
+            if not creating and not config.cloud:
                 await client.replace_tools(tid, specs)
-            else:
-                messages = [
+            if creating:
+                messages = [] if config.cloud else [
                     {"role": str(entry.actor), "content": str(entry.payload["content"])}
                     for entry in _history_messages(history, ctx.sid)
                     if entry.turn_id != ctx.turn_id and entry.payload.get("content")
@@ -509,7 +522,7 @@ async def connect_thread(
                     connection.initial_binding = binding
             connection.tid = tid
             connection.notifications = asyncio.create_task(connection.observe(runtime, tid))
-        elif tid and connection.tools != specs:
+        elif tid and not config.cloud and connection.tools != specs:
             await connection.client.replace_tools(tid, specs)
         if connection.host is not host:
             raise RuntimeError("内核会话已关闭")
@@ -524,7 +537,7 @@ async def connect_thread(
             await connection.close()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class NativeSessions:
     """持有本地会话的分支和删除操作，内核线程仅按已保存的关联定位。"""
 
@@ -537,6 +550,20 @@ class NativeSessions:
     controls: dict[tuple[str, str, str], typing.Callable[[SteerTurnInput], typing.Awaitable[bool | None]]] = field(default_factory=dict)
 
     connections: dict[tuple[str, str], NativeConnection] = field(default_factory=dict, repr=False)
+
+    @property
+    def remote(self) -> bool:
+        """当前会话端口是否指向远端内核。"""
+        return bool(self.runtime.server_url)
+
+    def rebind(
+        self, runtime: NativeRuntime, history: ConversationHistoryPort, writer: TranscriptFactory,
+        path: typing.Callable[[str], str],
+    ) -> None:
+        """旧连接释放后原地切换所有会话依赖，避免其他端口仍指向旧环境。"""
+        if self.connections or self.active_threads or self.controls:
+            raise RuntimeError("Finish the active turn and close its connection before switching environments.")
+        self.runtime, self.history, self.writer, self.path = runtime, history, writer, path
 
     async def close_session(self, cid: str, sid: str) -> None:
         """在会话退出、手动维护或切换执行边界时释放本地进程。"""
@@ -597,7 +624,7 @@ class NativeSessions:
             EidosClient,
             ReceiptStore,
         )
-        cwd = self.workspace()
+        cwd = self.runtime.thread_scope(self.workspace())
         sid, turn_id = coordinates.sid, coordinates.turn_id
         tid = ThreadBinding(self.runtime.home, cwd, coordinates.cid, sid).resolve()
         if tid is None:
@@ -665,7 +692,7 @@ class NativeSessions:
         """从原线程唯一绑定的会话中读取已确认的物理轮次，分支副本不能充当原件。"""
         with contextlib.closing(sqlite3.connect(self.runtime.home / "threads.sqlite3")) as db:
             rows = db.execute(
-                "SELECT cid,sid FROM threads WHERE cwd=? AND tid=?", (self.workspace(), tid),
+                "SELECT cid,sid FROM threads WHERE cwd=? AND tid=?", (self.runtime.thread_scope(self.workspace()), tid),
             ).fetchall()
         if len(rows) != 1:
             return None
@@ -714,7 +741,7 @@ class NativeSessions:
         preferences = self.runtime.active_preferences
         with ReceiptStore(str(self.runtime.home / "receipts.sqlite3")) as store:
             config = await self.runtime.configure(cwd, preferences() if preferences else {}, store, operation="fork")
-            params: dict[str, ThawedJsonValue] = {
+            params: dict[str, ThawedJsonValue] = {"excludeTurns": True} if config.cloud else {
                 "cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "excludeTurns": True,
             }
             extensions = self.runtime.extensions(cwd)
@@ -751,7 +778,7 @@ class NativeSessions:
             raise ValueError("无法在本地历史中定位分支边界")
         self.runtime.home.mkdir(parents=True, exist_ok=True)
         key = (cid, sid, before_turn_id, prompt_source)
-        cwd = self.workspace()
+        cwd = self.runtime.thread_scope(self.workspace())
         source = ThreadBinding(self.runtime.home, cwd, cid, sid).resolve()
         with contextlib.closing(sqlite3.connect(self.runtime.home / "forks.sqlite3")) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS forks (

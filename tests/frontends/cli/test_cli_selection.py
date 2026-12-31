@@ -686,6 +686,7 @@ async def test_resume_last_uses_existing_tui_session_loop(monkeypatch, tmp_path)
     events = []
     replay_blocks = (object(),)
     runtime = SimpleNamespace(
+        context=SimpleNamespace(remote=False),
         terminal_width=80,
         hyperlinks_enabled=True,
         terminal_capabilities=DEGRADED_TERMINAL_CAPABILITIES,
@@ -710,6 +711,7 @@ async def test_resume_last_uses_existing_tui_session_loop(monkeypatch, tmp_path)
     recent = Mock(return_value=[record])
     host = SimpleNamespace(
         frontend=SimpleNamespace(runtime=object()),
+        environment=SimpleNamespace(remote=False),
         history_workspace=str(tmp_path),
         settings=SimpleNamespace(config=ConfigSession(ConfigStore(tmp_path / "config.toml"), workspace=tmp_path)),
         conversation=SimpleNamespace(
@@ -792,6 +794,7 @@ async def test_failed_cli_resume_does_not_replace_transcript(monkeypatch, tmp_pa
         "sid": "sid_test_1_abcdef",
     }
     runtime = SimpleNamespace(
+        context=SimpleNamespace(remote=False),
         terminal_width=80,
         hyperlinks_enabled=False,
         terminal_capabilities=DEGRADED_TERMINAL_CAPABILITIES,
@@ -801,6 +804,7 @@ async def test_failed_cli_resume_does_not_replace_transcript(monkeypatch, tmp_pa
     resume = AsyncMock(return_value=None)
     host = SimpleNamespace(
         frontend=SimpleNamespace(runtime=object()),
+        environment=SimpleNamespace(remote=False),
         history_workspace=str(tmp_path),
         settings=SimpleNamespace(config=ConfigSession(ConfigStore(tmp_path / "config.toml"), workspace=tmp_path)),
         conversation=SimpleNamespace(
@@ -854,6 +858,7 @@ async def test_interactive_cli_resume_opens_picker_for_empty_snapshot(
     recent = Mock(return_value=[])
     host = SimpleNamespace(
         frontend=SimpleNamespace(runtime=object()),
+        environment=SimpleNamespace(remote=False),
         history_workspace=r"D:\workspace",
         conversation=SimpleNamespace(
             history=SimpleNamespace(recent=recent),
@@ -901,6 +906,7 @@ async def test_interactive_cli_picker_restores_an_archived_session() -> None:
     runtime.view_resume_picker.side_effect = restore
     host = SimpleNamespace(
         frontend=SimpleNamespace(runtime=runtime),
+        environment=SimpleNamespace(remote=False),
         history_workspace="D:/workspace",
         conversation=SimpleNamespace(history=history),
     )
@@ -912,11 +918,13 @@ async def test_interactive_cli_picker_restores_an_archived_session() -> None:
 
 
 @pytest.mark.anyio
-async def test_resume_last_empty_snapshot_keeps_direct_error() -> None:
+@pytest.mark.parametrize("remote", [False, True])
+async def test_resume_last_empty_snapshot_keeps_direct_error(remote) -> None:
     from frontends.cli import dispatch as dispatch_module
 
     recent = Mock(return_value=[])
     host = SimpleNamespace(
+        environment=SimpleNamespace(remote=remote),
         history_workspace="D:/workspace",
         conversation=SimpleNamespace(
             history=SimpleNamespace(recent=recent),
@@ -928,6 +936,7 @@ async def test_resume_last_empty_snapshot_keeps_direct_error() -> None:
             host,
             ResumeCommand(last=True),
         )
+    assert recent.call_args.kwargs["workspace"] == (None if remote else "D:/workspace")
 
 
 @pytest.mark.anyio
@@ -1154,6 +1163,7 @@ def test_each_cli_command_resolves_its_output_mode(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("remote", [False, True], ids=["local", "cloud"])
 @pytest.mark.parametrize(
     "start_error",
     [None, RuntimeError("config service failed")],
@@ -1163,6 +1173,7 @@ async def test_interactive_command_owns_config_service_lifecycle(
     monkeypatch,
     tmp_path,
     start_error,
+    remote,
 ) -> None:
     tui_runtime = TuiRuntime()
     tui_runtime.open = AsyncMock()
@@ -1172,6 +1183,7 @@ async def test_interactive_command_owns_config_service_lifecycle(
     )
     controller = SimpleNamespace(
         local_sessions=Mock(),
+        environment=SimpleNamespace(restore=AsyncMock(), remote=remote),
         frontend=frontend,
         service_runtime=SimpleNamespace(bind=Mock()),
         execution=SimpleNamespace(
@@ -1202,7 +1214,8 @@ async def test_interactive_command_owns_config_service_lifecycle(
     monkeypatch.setattr(bootstrap, "process_env", lambda: {})
     monkeypatch.setattr(bootstrap, "run_selected_command", AsyncMock())
     monkeypatch.setattr(bootstrap, "finalize_application", AsyncMock())
-    monkeypatch.setattr("frontends.tui.features.hooks.review_startup_hooks", AsyncMock(return_value=None))
+    review_hooks = AsyncMock(return_value=None)
+    monkeypatch.setattr("frontends.tui.features.hooks.review_startup_hooks", review_hooks)
     monkeypatch.setattr(
         "frontends.tui.session.state.preload_tui_prompt_context",
         AsyncMock(),
@@ -1242,9 +1255,12 @@ async def test_interactive_command_owns_config_service_lifecycle(
         log_level=const.SHOW_LEVEL,
     )
     config_service.start.assert_awaited_once_with()
-    if start_error is None:
+    controller.environment.restore.assert_awaited_once_with()
+    if start_error is None and not remote:
+        review_hooks.assert_awaited_once()
         confirm_tool_service.assert_awaited_once_with(controller)
     else:
+        review_hooks.assert_not_awaited()
         confirm_tool_service.assert_not_awaited()
     ((bound_spec,), options), = server_calls
     assert bound_spec is runtime_spec
