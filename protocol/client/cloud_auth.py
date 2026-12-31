@@ -26,7 +26,7 @@ from pydantic import (
     ValidationError,
 )
 
-from metadata import const
+from protocol.client.login_result import completion_page
 
 LoginMethod = typing.Literal["browser", "device"]
 _SCOPE = "eidos.connect"
@@ -206,15 +206,7 @@ def _callback(raw: bytes, host: str, state: str) -> str | None:
 
 def _finish(writer: asyncio.StreamWriter, success: bool) -> None:
     """结束回环请求，浏览器只显示结果，不加载外部资源。"""
-    title = "Signed in" if success else "Sign-in incomplete"
-    message = "You can close this tab and return to the terminal." if success else "Return to the terminal to continue."
-    body = (
-        '<!doctype html><html lang="en"><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f'<title>{title}</title><style>:root{{color-scheme:light dark}}'
-        'body{font:16px/1.5 system-ui;text-align:center;padding:30vh 1em 0}p{opacity:.75}</style>'
-        f'<main><h1>{title}</h1><p>{message}</p></main></html>'
-    ).encode(const.CHARSET)
+    body = completion_page(success)
     writer.write(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
         b"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n"

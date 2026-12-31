@@ -81,6 +81,12 @@ async def test_browser_one_shot_loopback_and_pkce(auth, post, approve):
                 query = {"state": state, "error": "access_denied"}
             response = await browser.get(callback, params=query)
             assert "private-" not in response.text
+            assert "<script" not in response.text and "<link" not in response.text
+            assert "default-src 'none'" in response.headers["content-security-policy"]
+            assert response.headers["referrer-policy"] == "no-referrer"
+            assert ('class="complete"' in response.text) == approve
+            assert ('class="failed"' in response.text) != approve
+            assert 'role="status"' in response.text and "prefers-reduced-motion" in response.text
             assert response.headers["cache-control"] == "no-store"
             if not approve:
                 with pytest.raises(CloudAuthError, match="declined"):
