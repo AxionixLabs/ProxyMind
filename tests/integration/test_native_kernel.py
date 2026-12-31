@@ -1565,7 +1565,9 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
 
 
 @contextlib.contextmanager
-def _native_terminal(tmp_path, repository_root, handler, *, model, route, mcp_servers=None, arguments=()):
+def _native_terminal(
+    tmp_path, repository_root, handler, *, model, route, mcp_servers=None, arguments=(), features=None,
+):
     import tomlkit
 
     from tests.fixtures import public_identifiers as published
@@ -1596,7 +1598,7 @@ def _native_terminal(tmp_path, repository_root, handler, *, model, route, mcp_se
                 "model": model, "route": route, "api_key": "unused",
                 "base_url": f"http://127.0.0.1:{server.server_port}/v1", "reasoning_effort": "high",
             }},
-            "features": {"computer": False, "js_repl": False},
+            "features": {"computer": False, "js_repl": False, **(features or {})},
         }
         if mcp_servers:
             config["mcp_servers"] = mcp_servers
@@ -1617,6 +1619,48 @@ def _native_terminal(tmp_path, repository_root, handler, *, model, route, mcp_se
         finally:
             server.shutdown()
             worker.join()
+
+
+@requires_desktop_cli
+@pytest.mark.pty_acceptance
+def test_chat_permission_decline_is_delivered_to_the_model(tmp_path, repository_root):
+    from tests.pty import PtyKey
+
+    requests = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(body)
+            if len(requests) == 1:
+                reply = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "perm", "type": "function",
+                    "function": {"name": "request_permissions", "arguments": json.dumps({
+                        "permissions": {"network": {"enabled": True}}, "reason": "check-network-grant",
+                    })},
+                }]}
+            else:
+                reply = {"role": "assistant", "content": "permission-receipt-returned"}
+            _send_chat_reply(self, body["model"], reply)
+
+    with _native_terminal(
+        tmp_path, repository_root, Model, model="chat-check", route="chat_completions",
+        features={"request_permissions_tool": True},
+    ) as term:
+        term.write_user_text("check permission")
+        term.send_key(PtyKey.ENTER)
+        term.wait_for_screen_text("check-network-grant", timeout=20)
+        term.wait_for_screen_text("No, continue without permissions", timeout=10)
+        term.send_key(PtyKey.ESCAPE)
+        term.wait_for_screen_text("permission-receipt-returned", timeout=20)
+    assert len(requests) == 2
+    names = {tool["function"]["name"] for tool in requests[0]["tools"]}
+    assert {"request_permissions", "create_goal", "get_goal", "update_goal"} <= names
+    result, = (m for m in requests[1]["messages"] if m["role"] == "tool")
+    assert result["tool_call_id"] == "perm"
+    receipt = json.loads(result["content"])
+    assert receipt["scope"] == "turn"
+    assert not any(receipt["permissions"].values())
 
 
 @requires_desktop_cli

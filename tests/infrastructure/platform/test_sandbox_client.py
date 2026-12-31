@@ -35,6 +35,49 @@ from main import create_workspace_coding
 from main import create_workspace_runtime
 from tests.fixtures import public_identifiers as published
 from protocol.eidos import client as native_api
+from protocol.eidos.errors import TransportClosedError
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_control_receipt_after_process_exit(tmp_path, disconnect):
+    """命令先退出时等待控制回执，真实断线仍需报告结果未知。"""
+    runtime = AsyncMock()
+    runtime.next_notification.side_effect = TransportClosedError()
+    interrupted = asyncio.Event()
+    exited = asyncio.Event()
+
+    async def request(method, params, **kwargs):
+        if method == "command/exec":
+            await interrupted.wait()
+            exited.set()
+            return Mock(stdout="", stderr="", exit_code=1)
+        assert method == "command/exec/write"
+        interrupted.set()
+        await exited.wait()
+        runtime.close.assert_not_awaited()
+        if disconnect:
+            raise TransportClosedError("lost control receipt")
+
+    runtime.request.side_effect = request
+    client = SandboxClient(workspace_root=tmp_path, executable=Path(__file__), platform="darwin")
+    with patch.object(native_api, "EidosClient", return_value=runtime):
+        try:
+            async with asyncio.timeout(2):
+                process = await client.spawn(
+                    argv=("test",), cwd=tmp_path, env={}, stdin_open=True, tty=True, sandbox_mode="read-only",
+                )
+                if disconnect:
+                    with pytest.raises(SandboxOutcomeUnknown, match="lost control receipt"):
+                        await client.control(process.pid, "interrupt", tty=True)
+                else:
+                    await client.control(process.pid, "interrupt", tty=True)
+                assert await process.wait() == 1
+                assert not process.execution_outcome_unknown
+        finally:
+            await client.close()
+    runtime.close.assert_awaited_once()
+    assert runtime.request.await_count == 2
 
 
 @pytest.mark.anyio

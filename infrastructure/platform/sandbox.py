@@ -164,6 +164,7 @@ class SandboxProcess:
         self.stdout = asyncio.StreamReader()
         self.stderr = asyncio.StreamReader()
         self._exit = asyncio.Event()
+        self.pending_controls: set[asyncio.Future[None]] = set()
 
     def finish(self, exit_code: int, *, outcome_unknown: bool = False) -> None:
         """输出排空后通知会话管理器，不把通信失败解释为执行成功。"""
@@ -345,9 +346,14 @@ class SandboxClient:
                     unknown = False
                 finally:
                     self._connections.pop(process.pid, None)
-                    await connection.close()
-                    if reader is not None:
-                        await reader
+                    try:
+                        # Ctrl-C 可能先触发进程退出，再返回控制回执。仅等待已发出且有超时上限的请求。
+                        if not unknown and process.pending_controls:
+                            await asyncio.wait(process.pending_controls)
+                    finally:
+                        await connection.close()
+                        if reader is not None:
+                            await reader
         except Exception as error:
             if not ready.done():
                 ready.set_exception(SandboxUnavailable(str(error), stage="handshake"))
@@ -379,6 +385,7 @@ class SandboxClient:
             raise SandboxProtocolError("process_exited", stage="control")
         connection, process, deadline = active
         params: JsonObject = {"processId": process_id}
+        receipt: asyncio.Future[None] | None = None
         try:
             async with asyncio.timeout(5):
                 # Windows 由内核按 timeoutMs 终止进程，不支持 command/exec/terminate。
@@ -389,6 +396,8 @@ class SandboxClient:
                 ):
                     await process.wait()
                     return
+                receipt = asyncio.get_running_loop().create_future()
+                process.pending_controls.add(receipt)
                 if action in {"terminate", "kill"} or (action == "interrupt" and not tty):
                     await connection.request("command/exec/terminate", params, response_model=CommandExecTerminateResponse)
                 elif action == "resize" and size is not None:
@@ -405,6 +414,10 @@ class SandboxClient:
             raise SandboxOutcomeUnknown(str(error), stage="control") from error
         except EidosError as error:
             raise SandboxProtocolError("command_control_failed", str(error), stage="control") from error
+        finally:
+            if receipt is not None:
+                process.pending_controls.remove(receipt)
+                receipt.set_result(None)
 
     async def close(self) -> None:
         """结束剩余命令连接并等待后台任务实际释放。"""
