@@ -6,12 +6,12 @@
 from metadata import const
 
 _STYLE = """
-:root{color-scheme:dark;background:#01090e}
+:root{color-scheme:dark;background:#01090e;--ease:cubic-bezier(.22,.72,.26,1)}
 body{margin:0;background:radial-gradient(ellipse 66% 58% at 46% 35%,#064643,#052d30 31%,transparent 74%),
  radial-gradient(ellipse 64% 81% at 100% 44%,#082c36,transparent 75%),
  radial-gradient(ellipse 98% 45% at 14% 98%,#04282c,transparent 75%);height:100vh;height:100dvh}
 .wave,.veil{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
-.wave{fill:none;stroke:#44ffd6;stroke-width:.72;animation:drift 9s ease-in-out alternate infinite}
+.wave{fill:none;stroke:#44ffd6;stroke-width:.72;animation:arrive 540ms var(--ease) both,drift 9s ease-in-out alternate infinite}
 .veil{background:radial-gradient(ellipse max(270px,27vw) max(160px,23vh) at 50% 59%,#020d12ec,#020e12c9 38%,transparent)}
 main{position:fixed;inset-inline:0;margin:auto;top:calc(59vh - 30px);top:round(nearest,calc(59dvh - 30px),1px);
  box-sizing:border-box;width:min(348px,100vw - 48px);height:60px;padding:0 10px 0 23px;display:grid;
@@ -19,15 +19,17 @@ main{position:fixed;inset-inline:0;margin:auto;top:calc(59vh - 30px);top:round(n
  background:radial-gradient(ellipse 75% 140% at 30% -42%,#a4f8f426,transparent 81%),
  linear-gradient(115deg,#153338ed,#092027f5 63%,#0d292eed);box-shadow:0 14px 38px #0006,0 0 36px #36efda0e}
 main svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-i{height:2px;background:linear-gradient(90deg,transparent,currentColor,transparent);animation:settle .65s ease-out both}
+i{height:2px;background:linear-gradient(90deg,transparent,currentColor,transparent);opacity:.72;animation:settle 520ms var(--ease) both}
 span{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;color:#062320;
  background:linear-gradient(145deg,#ccfff0,#82f7d6);box-shadow:0 0 16px #4efed61c}
 .failed{color:#ffb4a8}
 .failed span{background:linear-gradient(145deg,#ffded4,#ff9987);box-shadow:0 0 25px #ff907a48}
-span path{stroke-dasharray:36;animation:write .45s ease-out both}
-@keyframes write{from{stroke-dashoffset:36}}
-@keyframes settle{from{transform:scaleY(6);opacity:.15}}
+span path{stroke-dasharray:24;animation:write 320ms 90ms var(--ease) both}
+@keyframes arrive{from{opacity:.24}}
+@keyframes write{from{stroke-dashoffset:24}}
+@keyframes settle{from{transform:scale(.45,4);opacity:.18}60%{transform:scale(1,1.1);opacity:.94}}
 @keyframes drift{to{transform:scale(1.07) translateY(-2%)}}
+@media(max-width:540px){.veil{background:radial-gradient(ellipse 77% 24% at 50% 59%,#031215f5 10%,#010e14cf 47%,transparent)}}
 @media(max-height:420px){main{top:calc(55vh - 30px);top:round(nearest,calc(55dvh - 30px),1px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 """
