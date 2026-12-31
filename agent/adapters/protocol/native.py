@@ -436,7 +436,7 @@ class NativeOutput:
             await project_review(self, event)
             return None
         if isinstance(event, StrictReviewRequiredNotification):
-            await self.project_progress(turn_id, "Guardian", "内核已启用严格自动审查")
+            await self.project_progress(turn_id, "Guardian", "Strict automatic review enabled")
             return None
         if isinstance(event, TerminalInteractionNotification):
             await self.terminal_interaction(event.item_id, event.process_id, has_input=bool(event.stdin))
@@ -771,7 +771,7 @@ class NativeKernel:
                         raise
                     previous = sink.active_input
                     client.unregister_turn_notifications(turn_id)
-                    await sink.project_progress(turn_id, "Eidos", "连接中断，正在恢复原轮次")
+                    await sink.project_progress(turn_id, "Eidos", "Connection lost. Resuming the current turn.")
                     await connection.reconnect(self.runtime, tid, turn_id)
                     client = connection.client
                     sink.source_thread = (tid, client)

@@ -61,8 +61,8 @@ class ToolCallSnapshot:
     def javascript_status(self) -> str:
         """交接动态尾部不改变脚本执行状态，停止观察也不推断脚本失败。"""
         if self.observation_ended == "interrupted":
-            return "已中断 · 结果未确认"
-        return "结果未确认" if self.observation_ended else "运行中"
+            return "Interrupted · Result unconfirmed"
+        return "Result unconfirmed" if self.observation_ended else "Running"
 
     @property
     def observation_suffix(self) -> str:

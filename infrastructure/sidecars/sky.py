@@ -125,7 +125,7 @@ class SkyRuntime:
                     raise ValueError("Expected absolute Sky driver path")
             except (AppError, OSError, ValueError):
                 if on_warning:
-                    on_warning("桌面驱动安装或校验失败，本轮仅启用 Sky 脚本。")
+                    on_warning("Could not install or verify the desktop driver. Only Sky scripts are available for this turn.")
             else:
                 env = {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(path)}
                 self.desktop_ready = True

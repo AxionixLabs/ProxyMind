@@ -1750,7 +1750,7 @@ async def test_cua_repl_js_result_replaces_source_preview_in_place() -> None:
 
     assert not runtime.document.blocks
     assert isinstance(runtime.document.active_source, ToolStartView)
-    assert "• cua_repl.js · 运行中" in _document_text(runtime.document)
+    assert "• cua_repl.js · Running" in _document_text(runtime.document)
     assert "host.tool('shell_command'" in _document_text(runtime.document)
 
     await presentation.emit(build_native_tool_result_view(
@@ -1766,8 +1766,8 @@ async def test_cua_repl_js_result_replaces_source_preview_in_place() -> None:
     assert isinstance(block.source, NativeToolResultView)
     assert block.raw_text == "ready"
     assert runtime.document.active_block is None
-    assert _document_text(runtime.document) == "• cua_repl.js · 已完成\n  └ ready"
-    assert _transcript_text(runtime.document) == f"• cua_repl.js · 已完成\n{arguments['code']}\n\nready"
+    assert _document_text(runtime.document) == "• cua_repl.js · Completed\n  └ ready"
+    assert _transcript_text(runtime.document) == f"• cua_repl.js · Completed\n{arguments['code']}\n\nready"
 
     await presentation.emit(build_tool_start_view(
         "cua_repl_js",
@@ -1783,7 +1783,7 @@ async def test_cua_repl_js_result_replaces_source_preview_in_place() -> None:
     ))
 
     document_text = _document_text(runtime.document)
-    assert "ready\n\n• cua_repl.js · 已完成\n  └ next" in document_text
+    assert "ready\n\n• cua_repl.js · Completed\n  └ next" in document_text
     assert [item.gap_before for item in runtime.document.blocks] == [False, True]
 
 
@@ -1817,7 +1817,7 @@ async def test_cua_repl_js_query_padding_and_empty_result() -> None:
         fragments_text(line)
         for line in split_formatted_lines(runtime.document.fragments(width=80))
     ]
-    javascript_line = lines.index("• cua_repl.js · 运行中")
+    javascript_line = lines.index("• cua_repl.js · Running")
     assert lines[javascript_line - 2:javascript_line] == [" ", ""]
     assert lines[javascript_line - 3] != " "
     await presentation.emit(build_native_tool_result_view(
@@ -1830,7 +1830,7 @@ async def test_cua_repl_js_query_padding_and_empty_result() -> None:
 
     completed_text = _document_text(runtime.document)
     assert completed_text.count("• cua_repl.js") == 1
-    assert completed_text.endswith("• cua_repl.js · 已完成")
+    assert completed_text.endswith("• cua_repl.js · Completed")
     assert [item.gap_before for item in runtime.document.blocks] == [False, True]
     assert isinstance(runtime.document.blocks[-1].source, NativeToolResultView)
 
@@ -1838,7 +1838,7 @@ async def test_cua_repl_js_query_padding_and_empty_result() -> None:
     await output.prepare_external_output()
 
     final_text = _document_text(runtime.document)
-    assert "• cua_repl.js · 已完成\n\n─" in final_text
+    assert "• cua_repl.js · Completed\n\n─" in final_text
     assert "─\n\n• 已执行完成。" in final_text
 
 
@@ -1893,7 +1893,7 @@ async def test_oversized_javascript_preview_keeps_pending_title_out_of_native_sc
                     pending = runtime.document.active_block
                     assert pending is not None
                     preview = fragments_text(pending.fragments)
-                    assert "• cua_repl.js · 运行中" in preview
+                    assert "• cua_repl.js · Running" in preview
                     assert "const value0 = 0;" in preview
                     assert "… +12 lines" in preview
                     await presentation.emit(build_native_tool_result_view(
@@ -1920,8 +1920,8 @@ async def test_oversized_javascript_preview_keeps_pending_title_out_of_native_sc
 
                 assert f">_ {const.APP_DESC}" in printed
                 assert "run javascript" in printed
-                assert "运行中" not in visible
-                assert "• cua_repl.js · 已完成" in visible
+                assert "Running" not in visible
+                assert "• cua_repl.js · Completed" in visible
                 assert "const value" not in visible
                 assert "result 0" in visible
                 assert "result 29" not in visible

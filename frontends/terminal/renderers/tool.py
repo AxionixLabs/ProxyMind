@@ -135,7 +135,7 @@ def _browsing_summary(
 def render_tool_start_view(
     view: ToolStartView,
     *,
-    javascript_status: str = "运行中",
+    javascript_status: str = "Running",
     terminal_width: int | None = None,
     measure_width: typing.Callable[[str], int] | None = None,
     syntax_theme: SyntaxTheme = SyntaxTheme.ANSI,
@@ -394,7 +394,7 @@ def render_javascript_result_raw_text(view: NativeToolResultView) -> str:
 
 
 def render_tool_start_transcript_view(
-    view: ToolStartView, *, javascript_status: str = "运行中",
+    view: ToolStartView, *, javascript_status: str = "Running",
 ) -> StyledBlock:
     """把工具启动信息转换为完整记录块。"""
     summary = _browsing_summary(view, transcript=True)

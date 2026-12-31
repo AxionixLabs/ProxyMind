@@ -46,6 +46,10 @@ _FORM_FOOTER = MenuFooterHint(commands=(
     MenuFooterCommand((MenuShortcutAction.ACCEPT,), "to select"),
     MenuFooterCommand((MenuShortcutAction.CANCEL,), "to cancel"),
 ))
+_SUBMIT_FOOTER = MenuFooterHint(commands=(
+    MenuFooterCommand((MenuShortcutAction.ACCEPT,), "to submit"),
+    MenuFooterCommand((MenuShortcutAction.CANCEL,), "to cancel"),
+), prefix="", separator=" | ")
 
 
 def _value_text(value: FormValue | None) -> str:
@@ -90,7 +94,7 @@ async def _edit_field(field: ElicitationField, current: FormValue | None, select
             options = tuple(MenuOption(f"choice:{index}", f"{'[x]' if value in selected else '[ ]'} {label}")
                 for index, (value, label) in enumerate(field.choices)) + (MenuOption("done", "Done"),)
         elif field.kind == "boolean":
-            options = (MenuOption("true", "Yes"), MenuOption("false", "No"))
+            options = (MenuOption("true", "True"), MenuOption("false", "False"))
         elif field.choices:
             options = tuple(
                 MenuOption(f"choice:{index}", label)
@@ -455,21 +459,21 @@ async def _single_choice(
     if question.kind == "boolean":
         values = {"true": True, "false": False}
         options = (
-            MenuOption("true", "仅允许这一次" if sky else "Yes"),
-            MenuOption("false", "拒绝" if sky else "No"),
+            MenuOption("true", "Allow" if sky else "True"),
+            MenuOption("false", "Deny" if sky else "False"),
         )
     else:
         values = {f"choice:{index}": value for index, (value, _) in enumerate(question.choices)}
         options = tuple(MenuOption(key, label) for key, (_, label) in zip(values, question.choices, strict=True))
     if not sky or question.kind != "boolean":
-        options += (MenuOption("decline", "拒绝" if sky else "Decline"),)
+        options += (MenuOption("decline", "Deny" if sky else "Decline"),)
     selected = next((index for index, value in enumerate(values.values()) if value == question.default), 0)
-    title = "Sky · 操作确认" if sky else f"MCP · {request.server} · {question.title}"
+    title = "Sky · Approval required" if sky else f"MCP · {request.server} · {question.title}"
     source = f"Agent {request.invocation.agent_id}"
     body = tuple(line for line in (source, request.message, question.description) if line)
     decision = await select(MenuRequest(
         title=title, compact_title=title, body=body, body_wrap=True, compact_body=request.message,
-        options=options, selected=selected, footer_hint=_FORM_FOOTER,
+        options=options, selected=selected, footer_hint=_SUBMIT_FOOTER, footer_tone=MenuFooterTone.KEY_EMPHASIS,
     ))
     if decision == "decline":
         return ElicitationResponse("decline")

@@ -104,12 +104,12 @@ class NativeRuntime:
             server = await self.sky_server()
         except (OSError, RuntimeError, ValueError):
             if self.on_warning:
-                self.on_warning(cwd, "Sky 组件校验或安装失败，本轮停用脚本及桌面操作")
+                self.on_warning(cwd, "Could not install or verify Sky. Scripts and desktop actions are disabled for this turn.")
             return extensions
         if server is not None:
             servers = extensions.setdefault("mcp_servers", {})
             if not isinstance(servers, dict) or "cua_repl" in servers:
-                raise ValueError("MCP 服务名 cua_repl 与内置 Sky 连接冲突")
+                raise ValueError("The MCP server name cua_repl conflicts with the built-in Sky connection.")
             servers["cua_repl"] = server
         return extensions
 

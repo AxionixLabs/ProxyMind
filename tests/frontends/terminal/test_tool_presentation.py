@@ -1662,10 +1662,10 @@ def test_cua_repl_js_renders_source_then_result_as_two_card_states() -> None:
 
     rendered_start = "".join(span.text for span in start_block.spans)
     assert "Start-Process" in rendered_start
-    assert "Running" not in rendered_start
-    assert transcript.plain_text == f"• cua_repl.js · 运行中\n{source}"
-    assert result_block.plain_text == completed.plain_text == "• cua_repl.js · 已完成"
-    assert completed_transcript.plain_text == f"• cua_repl.js · 已完成\n{source}"
+    assert rendered_start.splitlines()[0] == "• cua_repl.js · Running"
+    assert transcript.plain_text == f"• cua_repl.js · Running\n{source}"
+    assert result_block.plain_text == completed.plain_text == "• cua_repl.js · Completed"
+    assert completed_transcript.plain_text == f"• cua_repl.js · Completed\n{source}"
     assert render_javascript_result_raw_text(result) == ""
 
 
@@ -1673,23 +1673,23 @@ def test_cua_repl_js_renders_source_then_result_as_two_card_states() -> None:
 def test_javascript_title_falls_back_without_deriving_a_label_from_source(title) -> None:
     args = {"title": title, "code": "const secret = 'value';"}
     start = render_tool_start_view(build_tool_start_view("cua_repl_js", args))
-    assert start.plain_text == "• cua_repl.js · 运行中"
+    assert start.plain_text == "• cua_repl.js · Running"
     result = build_native_tool_result_view("cua_repl_js", args, ok=False, text="Error: unavailable")
-    assert render_javascript_result_view(result).plain_text == "• cua_repl.js · 失败\n  └ Error: unavailable"
+    assert render_javascript_result_view(result).plain_text == "• cua_repl.js · Failed\n  └ Error: unavailable"
 
 
 @pytest.mark.parametrize(("error", "status"), [
-    ("Execution declined", "已拒绝"),
-    ("Execution cancelled", "已取消"),
-    ("Script approval timed out. No script was run.", "审批超时"),
-    ("Desktop action cancelled. Do not replay. Variables cleared.", "已取消"),
-    ("Desktop action approval timed out. Do not replay. Variables cleared.", "审批超时"),
-    ("Desktop action driver failed. Do not replay. Variables cleared.", "驱动异常"),
-    ("Desktop action delivery uncertain. Do not replay. Variables cleared.", "操作结果未确认"),
-    ("Error: Execution declined", "失败"),
+    ("Execution declined", "Denied"),
+    ("Execution cancelled", "Cancelled"),
+    ("Script approval timed out. No script was run.", "Approval timed out"),
+    ("Desktop action cancelled. Do not replay. Variables cleared.", "Cancelled"),
+    ("Desktop action approval timed out. Do not replay. Variables cleared.", "Approval timed out"),
+    ("Desktop action driver failed. Do not replay. Variables cleared.", "Driver error"),
+    ("Desktop action delivery uncertain. Do not replay. Variables cleared.", "Delivery unconfirmed"),
+    ("Error: Execution declined", "Failed"),
 ])
 def test_javascript_approval_outcomes_in_title_and_transcript(error, status):
-    for ok, expected in ((False, status), (True, "已完成")):
+    for ok, expected in ((False, status), (True, "Completed")):
         view = build_native_tool_result_view("cua_repl_js", {"title": "查看窗口"}, ok=ok,
                                              data={"output" if ok else "error": error}, text=error)
         for render in (render_javascript_result_view, render_javascript_result_transcript_view):
@@ -1703,10 +1703,10 @@ def test_javascript_title_and_text_only_result_are_consistent_across_projections
         "code": "read();",
     }
     output = "JavaScript cell completed." if ok else "TypeError: missing"
-    status = "已完成" if ok else "失败"
+    status = "Completed" if ok else "Failed"
     start = build_tool_start_view("cua_repl_js", args)
     result = build_native_tool_result_view("cua_repl_js", args, ok=ok, data={}, text=output)
-    assert render_tool_start_view(start).plain_text == "• 检查 页面 · 运行中"
+    assert render_tool_start_view(start).plain_text == "• 检查 页面 · Running"
     assert render_javascript_result_view(result).plain_text == f"• 检查 页面 · {status}\n  └ {output}"
     assert render_presentation_transcript_view(result)[0].plain_text == (
         f"• 检查 页面 · {status}\nread();\n\n{output}"
@@ -1720,7 +1720,7 @@ def test_javascript_title_keeps_status_when_clipped_and_uses_explicit_empty_outp
     result = build_native_tool_result_view(
         "cua_repl_js", args, ok=True, data={"output": ""}, text="JavaScript cell completed.",
     )
-    for view, status in [(start, "运行中"), (result, "已完成")]:
+    for view, status in [(start, "Running"), (result, "Completed")]:
         block = render_presentation_view(view, terminal_width=20, measure_width=get_cwidth)[0]
         assert block.plain_text.splitlines()[0].endswith(f"… · {status}")
         assert all(get_cwidth(line) <= 20 for line in block.plain_text.splitlines())
@@ -1733,14 +1733,14 @@ def test_javascript_title_does_not_override_error_marker_with_shell_action_style
     result = build_native_tool_result_view("cua_repl_js", args, ok=False, text="Error: missing")
     block = render_presentation_view(result, terminal_width=60)[0]
     assert _span_style(block, "•") == ERROR_DOT_STYLE
-    assert _span_style(block, " · 失败") == PREVIEW_STYLE
+    assert _span_style(block, " · Failed") == PREVIEW_STYLE
     assert "Error: missing" in block.plain_text
 
 
 def test_javascript_combined_record_filters_source_and_output_controls_separately() -> None:
     args = {"title": "读取标题", "code": "run();\x1b]0;hidden"}
     result = build_native_tool_result_view("cua_repl_js", args, ok=True, text="ready\x1b]0;hidden\x07\x1b[2J")
-    assert render_javascript_result_transcript_view(result).plain_text == "• 读取标题 · 已完成\nrun();\n\nready"
+    assert render_javascript_result_transcript_view(result).plain_text == "• 读取标题 · Completed\nrun();\n\nready"
     assert render_javascript_result_raw_text(result) == "ready"
 
 
@@ -1765,7 +1765,7 @@ def test_cua_repl_js_result_renders_explicit_json_output() -> None:
     transcript = render_javascript_result_transcript_view(result)
     raw_text = render_javascript_result_raw_text(result)
 
-    assert block.plain_text.startswith("• cua_repl.js · 已完成\n")
+    assert block.plain_text.startswith("• cua_repl.js · Completed\n")
     assert source not in block.plain_text
     assert '"output": "nested-ok"' in block.plain_text
     assert "JavaScript cell completed." not in block.plain_text
@@ -1791,14 +1791,25 @@ def test_cua_repl_js_result_preview_uses_terminal_width(terminal_width: int) -> 
     )[0]
     rendered = "".join(span.text for span in block.spans)
 
-    assert rendered.startswith("• cua_repl")
-    assert " · 已完成\n  └ " in rendered
+    expected_label = "cua_r…" if terminal_width == 20 else "cua_repl.js"
+    assert rendered.splitlines()[0] == f"• {expected_label} · Completed"
+    assert " · Completed\n  └ " in rendered
     assert "result-" in rendered
     assert all(
         get_cwidth(line) <= terminal_width
         for line in rendered.splitlines()
     )
     assert "x" * 120 not in rendered
+
+
+def test_approval_status_fits_a_narrow_terminal_without_shortening_the_transcript() -> None:
+    view = build_native_tool_result_view(
+        "cua_repl_js", {}, ok=False,
+        data={"error": "Desktop action delivery uncertain. Do not replay. Variables cleared."},
+    )
+    preview = render_javascript_result_view(view, terminal_width=20, measure_width=get_cwidth)
+    assert get_cwidth(preview.plain_text.splitlines()[0]) <= 20
+    assert "Delivery unconfirmed" in render_javascript_result_transcript_view(view).plain_text
 
 
 def test_cua_repl_js_completed_transcript_keeps_omitted_source_and_output() -> None:
@@ -1851,7 +1862,7 @@ def test_cua_repl_js_display_preserves_source_indent_after_tree_prefix() -> None
     assert "\n    });" in display
     assert "\n        command:" not in display
     assert "\n        command:" not in transcript
-    assert transcript == f"• cua_repl.js · 已完成\n{source}"
+    assert transcript == f"• cua_repl.js · Completed\n{source}"
 
 
 def test_shell_tool_title_preserves_spacing_and_uses_spectral_theme() -> None:

@@ -412,8 +412,7 @@ def _option_row_groups(
                 or any(request.options[i].detail or request.options[i].compact_label for i in indices)
             ))
         )
-    if compact:
-        request = replace(request, row_display=MenuRowDisplay.CLIPPED)
+    compact_request = replace(request, row_display=MenuRowDisplay.CLIPPED) if compact else request
     groups: list[tuple[int, tuple[StyleAndTextTuples, ...]]] = []
     for index in indices:
         option = request.options[index]
@@ -436,7 +435,18 @@ def _option_row_groups(
             surface_inset=surface_inset,
         )
         available = max(1, available_rows_width - get_cwidth(prefix))
-        if compact:
+        # 相同前后缀的授权选项缩略后可能完全相同，优先为当前选项保留完整范围。
+        row_request = compact_request
+        if (
+            compact and active and request.page is None and request.row_display is MenuRowDisplay.WRAPPED
+            and not option.compact_label and not option.detail and not option.selected_detail and not option.columns
+            and row_budget is not None and available < get_cwidth(option.label) <= available * row_budget
+        ):
+            row_request = request
+            lines = wrap_text_words(option.label, width=available)
+            if len(lines) <= row_budget and " ".join(lines) == option.label:
+                option = replace(option, label="\n".join(lines))
+        elif compact:
             space = available if request.page is not None else label_space
             label = option.label
             if get_cwidth(label) > space:
@@ -447,7 +457,7 @@ def _option_row_groups(
             available=available,
             label_width=label_width,
             active=active,
-            request=request,
+            request=row_request,
             row_prefix_width=row_prefix_width,
             width=available_rows_width,
             index_style=index_style,

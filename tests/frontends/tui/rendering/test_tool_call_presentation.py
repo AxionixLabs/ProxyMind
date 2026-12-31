@@ -196,10 +196,10 @@ async def test_javascript_delayed_results_replace_their_own_call_once(tmp_path, 
             start = ToolStartView("cua_repl_js", arguments, call_id)
             await session.presentation.emit(start)
             await session.presentation.emit(start)
-            assert _text(runtime.document.active_block).startswith(f"• 查询 {call_id} · 运行中")
+            assert _text(runtime.document.active_block).startswith(f"• 查询 {call_id} · Running")
             assert runtime.screen.activity_block is None
         first, = runtime.document.blocks
-        assert "查询 first · 运行中" in _text(first.display_block)
+        assert "查询 first · Running" in _text(first.display_block)
         assert not first.transcript_stable
         current = runtime.document.active_source
         for call_id, ok, result in (("first", False, "TypeError: invalid"), ("second", True, "ready")):
@@ -213,12 +213,12 @@ async def test_javascript_delayed_results_replace_their_own_call_once(tmp_path, 
             ))
             if call_id == "first":
                 assert runtime.document.active_source is current
-                assert "查询 second · 运行中" in _text(runtime.document.active_block)
+                assert "查询 second · Running" in _text(runtime.document.active_block)
                 assert runtime.screen.activity_block is None
         first, second = runtime.document.blocks
         assert first.transcript_stable and second.transcript_stable
-        assert _text(first.display_block).startswith("• 查询 first · 失败")
-        assert _text(second.display_block).startswith("• 查询 second · 已完成")
+        assert _text(first.display_block).startswith("• 查询 first · Failed")
+        assert _text(second.display_block).startswith("• 查询 second · Completed")
         assert (first.raw_text, second.raw_text) == ("TypeError: invalid", "ready")
         assert runtime.document.active_block is None
         for block in (first, second):
@@ -231,7 +231,7 @@ async def test_javascript_delayed_results_replace_their_own_call_once(tmp_path, 
     recorded = log.read_text(encoding="utf-8")
     assert recorded.count("print('first')") == recorded.count("print('second')") == 1
     assert recorded.count("TypeError: invalid") == recorded.count("ready") == 1
-    assert "运行中" not in recorded
+    assert "Running" not in recorded
 
 
 @pytest.mark.anyio
@@ -258,7 +258,7 @@ async def test_javascript_without_result_matches_replay_and_seals_the_call(tmp_p
         await session.close()
         await runtime.activity.clear()
     current, = runtime.document.blocks
-    expected = "已中断 · 结果未确认" if interrupted else "结果未确认"
+    expected = "Interrupted · Result unconfirmed" if interrupted else "Result unconfirmed"
     assert f"• 检查页面 · {expected}" in _text(current.display_block)
     assert "await inspect()" in _text(current.display_block)
     replay = _render_replay_blocks(TranscriptReplay(entries).build(), terminal_width=80)[0]

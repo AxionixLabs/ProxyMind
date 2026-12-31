@@ -321,9 +321,9 @@ def test_native_mcp_remember_scope_and_details_on_small_screen(tmp_path, reposit
 
 
 @pytest.mark.parametrize(("decision", "expected", "status"), [
-    (PtyKey.ENTER, "21", "已完成"),
-    (PtyKey.ESCAPE, "Execution cancelled", "已取消"),
-    ("4", "Execution declined", "已拒绝"),
+    (PtyKey.ENTER, "21", "Completed"),
+    (PtyKey.ESCAPE, "Execution cancelled", "Cancelled"),
+    ("4", "Execution declined", "Denied"),
 ])
 def test_builtin_sky_confirms_once_and_preserves_draft(tmp_path, repository_root, decision, expected, status):
     if not os.environ.get("ZYRA_INSTALL_ROOT") or not os.environ.get("ZYRA_BIN"):
@@ -336,11 +336,18 @@ def test_builtin_sky_confirms_once_and_preserves_draft(tmp_path, repository_root
         features={"js_repl": True, "computer": True},
     ) as term:
         _start(term, ready, release)
-        screen = _visible(term, "仅运行这段脚本", "本轮允许脚本", "4. 拒绝")
+        labels = ("1. Allow", "2. Allow scripts for this turn", "3. Allow scripts and window listing for this turn", "4. Deny")
+        screen = _visible(term, "Sky · Approval required", "Allow Sky to run this script?", *labels,
+                          "enter to submit | esc to cancel")
         assert "Submit" not in screen and "nodeRepl.write(12+9)" in screen
         if decision == "4":
+            term.resize(TerminalSize(columns=32, rows=10))
+            term.send_key(PtyKey.CTRL_N)
+            _visible(term, "› 2. Allow scripts for this", "turn")
+            term.send_key(PtyKey.CTRL_N)
+            _visible(term, "› 3. Allow scripts and window", "listing for this turn")
             term.resize(TerminalSize(columns=58, rows=18))
-            _visible(term, "仅运行这段脚本", "4. 拒绝")
+            _visible(term, *labels, "enter to submit | esc to cancel")
         if isinstance(decision, PtyKey):
             term.send_key(decision)
         else:

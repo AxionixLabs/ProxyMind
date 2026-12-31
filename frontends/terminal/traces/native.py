@@ -71,7 +71,7 @@ def _javascript_title(
     if terminal_width is not None and terminal_width > 0:
         available = terminal_width - width_of("• " + suffix)
         if available < 1:
-            return f"• {status}"
+            return clip_display_text(f"• {status}", width=terminal_width, measure_width=width_of)
         label = clip_display_text(label, width=available, measure_width=width_of)
     return f"• {label}{suffix}"
 
@@ -80,7 +80,7 @@ def render_tool_start_trace(
     name: str,
     arguments: dict[str, typing.Any],
     *,
-    javascript_status: str = "运行中",
+    javascript_status: str = "Running",
     terminal_width: int | None = None,
     measure_width: typing.Callable[[str], int] | None = None
 ) -> str:
@@ -267,24 +267,24 @@ def render_tool_result_entries(
 def _script_status(ok: bool, error: JsonValue) -> str:
     """只解释运行时的完整错误回执，脚本输出和普通异常不改变授权状态。"""
     if ok:
-        return "已完成"
+        return "Completed"
     if not isinstance(error, str):
-        return "失败"
+        return "Failed"
     return {
-        "Execution cancelled": "已取消",
-        "Execution declined": "已拒绝",
-        "Script approval timed out. No script was run.": "审批超时",
-        "Desktop action cancelled. Do not replay. Variables cleared.": "已取消",
-        "Desktop action declined. Do not replay. Variables cleared.": "已拒绝",
-        "Desktop action approval timed out. Do not replay. Variables cleared.": "审批超时",
-        "Desktop action approval unavailable. Do not replay. Variables cleared.": "审批不可用",
-        "Desktop action stale target. Do not replay. Variables cleared.": "目标已变化",
-        "Desktop action permission denied. Do not replay. Variables cleared.": "系统权限不足",
-        "Desktop action input busy. Do not replay. Variables cleared.": "键鼠正在使用",
-        "Desktop action desktop busy. Do not replay. Variables cleared.": "桌面正在使用",
-        "Desktop action delivery uncertain. Do not replay. Variables cleared.": "操作结果未确认",
-        "Desktop action driver failed. Do not replay. Variables cleared.": "驱动异常",
-    }.get(error, "失败")
+        "Execution cancelled": "Cancelled",
+        "Execution declined": "Denied",
+        "Script approval timed out. No script was run.": "Approval timed out",
+        "Desktop action cancelled. Do not replay. Variables cleared.": "Cancelled",
+        "Desktop action declined. Do not replay. Variables cleared.": "Denied",
+        "Desktop action approval timed out. Do not replay. Variables cleared.": "Approval timed out",
+        "Desktop action approval unavailable. Do not replay. Variables cleared.": "Approval unavailable",
+        "Desktop action stale target. Do not replay. Variables cleared.": "Target changed",
+        "Desktop action permission denied. Do not replay. Variables cleared.": "Permission denied",
+        "Desktop action input busy. Do not replay. Variables cleared.": "Input busy",
+        "Desktop action desktop busy. Do not replay. Variables cleared.": "Desktop busy",
+        "Desktop action delivery uncertain. Do not replay. Variables cleared.": "Delivery unconfirmed",
+        "Desktop action driver failed. Do not replay. Variables cleared.": "Driver error",
+    }.get(error, "Failed")
 
 
 def render_tool_trace(

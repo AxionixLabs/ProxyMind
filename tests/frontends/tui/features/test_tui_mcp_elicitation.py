@@ -224,18 +224,36 @@ async def test_field_initial_selection_preserves_current_value(field, current, e
     ("accept", "cancel", {}),
 ])
 async def test_desktop_scope_is_a_single_explicit_choice(decision, action, content):
-    field = ElicitationField("scope", "查看权限", "", "string", True,
-                             choices=(("once", "仅允许这一次"), ("turn", "本轮允许列出窗口")))
+    field = ElicitationField("scope", "Window access", "", "string", True,
+                             choices=(("once", "Allow"), ("turn", "Allow window listing for this turn")))
     request = ElicitationRequest("input", "cua_repl", McpInvocation("s", "t", "c", "root"),
-                                 "列出窗口", fields=(field,))
+                                 "Allow Sky to list windows?", fields=(field,))
     select = AsyncMock(return_value=decision)
     response = await present_elicitation(request, select)
     select.assert_awaited_once()
     menu = select.await_args.args[0]
     assert menu.selected == 0
-    assert [option.label for option in menu.options] == ["仅允许这一次", "本轮允许列出窗口", "拒绝"]
+    assert menu.title == menu.compact_title == "Sky · Approval required"
+    assert [option.label for option in menu.options] == ["Allow", "Allow window listing for this turn", "Deny"]
     assert response.action == action
     assert dict(response.content) == content
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("server", "labels"), [
+    ("cua_repl", ["Allow", "Deny"]),
+    ("fixture", ["True", "False", "Decline"]),
+])
+async def test_boolean_labels_preserve_the_action_and_original_window_title(server, labels):
+    field = ElicitationField("allow", "Allow this action", "", "boolean", True)
+    request = ElicitationRequest("input", server, McpInvocation("s", "t", "c", "root"),
+                                 'Window: "测试窗口"', fields=(field,))
+    select = AsyncMock(return_value="false")
+    response = await present_elicitation(request, select)
+    menu = select.await_args.args[0]
+    assert [option.label for option in menu.options] == labels
+    assert request.message in menu.body and menu.compact_body == request.message
+    assert response.action == "accept" and dict(response.content) == {"allow": False}
 
 
 @pytest.mark.anyio

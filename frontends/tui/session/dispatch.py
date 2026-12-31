@@ -240,7 +240,7 @@ class TuiCommandDispatcher(object):
         """仅将本次用户明确指定的目标移交给前台根轮次。"""
         goal, self._goal = self._goal, None
         if goal is None:
-            raise RuntimeError("没有待启动的目标")
+            raise RuntimeError("No pending goal to start.")
         return goal
 
     def take_prepared_review(self) -> ReviewTarget:

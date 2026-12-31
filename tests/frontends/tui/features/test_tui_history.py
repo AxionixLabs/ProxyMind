@@ -682,7 +682,7 @@ def test_history_transcript_combines_javascript_source_and_result_in_one_block(
     block, = blocks
     assert block.kind == "operation"
     assert block.raw_text == "done"
-    header = f"• {title or 'cua_repl.js'} · 已完成"
+    header = f"• {title or 'cua_repl.js'} · Completed"
     assert fragments_text(block.display_block.fragments) == f"{header}\n  └ done"
     assert fragments_text(block.transcript_block.fragments) == f"{header}\n{source}\n\ndone"
 

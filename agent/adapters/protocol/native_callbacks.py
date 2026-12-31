@@ -430,7 +430,7 @@ class HostCallbacks:
             **identity, **self.source,
             "arguments": dict(params), "category": "patch" if patch else "exec",
             "command": str(params.get("command") or ""),
-            "reason": str(params.get("reason") or "本地执行请求额外权限"),
+            "reason": str(params.get("reason") or "This action requires additional permissions."),
             "cwd": str(params.get("cwd") or self.context.cwd),
             "risk": "local_policy", "environment_id": str(params.get("environmentId") or "host"),
         }
@@ -440,7 +440,7 @@ class HostCallbacks:
             if root is not None:
                 if not isinstance(root, str) or not root.strip() or not root.isprintable():
                     return {"decision": "decline"}
-                approval["reason"] = f"{approval['reason']}\n会话写入范围 {root}"
+                approval["reason"] = f"{approval['reason']}\nWrite access for this session: {root}"
             details = await self._patch_details(params, item)
         else:
             details = _command_details(params)
@@ -591,7 +591,7 @@ class HostCallbacks:
                 return {"answers": {}}
             request = ElicitationRequest(
                 f"{ctx.turn_id}-{item}", "local", McpInvocation(ctx.sid, ctx.turn_id, item, ctx.agent.agent_id),
-                "请补充任务信息", fields, origin="user_input", is_blocking=is_blocking,
+                "Provide more information about this task.", fields, origin="user_input", is_blocking=is_blocking,
             )
             response = await self.elicitation.request_elicitation(request)
             request.validate_response(response)

@@ -163,7 +163,7 @@ async def project_review(
             rationale=review.rationale,
         )
     except ValueError:
-        await sink.project_progress(rid, "Guardian", f"{summary} · {review.status.value} · 评审信息不完整")
+        await sink.project_progress(rid, "Guardian", f"{summary} · {review.status.value} · Incomplete review details")
         return
     await sink.output.presentation.emit(view)
     if view.status == "denied":
@@ -181,15 +181,15 @@ async def _reconsider(sink: NativeOutput, event: ItemGuardianApprovalReviewCompl
             or host.context.permissions.approval_policy == "never"):
         return
     rid = event.review_id
-    decision = "确认批准"
+    decision = "Approve anyway"
     description = " · ".join(
         f"{key} {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
         for key, value in action.items() if key not in ("type", "source") and value is not None
     )
     answer = await host.ask({"itemId": rid, "questions": [{
-        "id": "decision", "header": "人工复核",
-        "question": f"批准后只写回本线程，不会自动重跑。\n{description}",
-        "options": [{"label": "维持拒绝"}, {"label": decision}],
+        "id": "decision", "header": "Review denied action",
+        "question": f"Approve this action for this thread? Approval does not rerun the action.\n{description}",
+        "options": [{"label": "Keep denied"}, {"label": decision}],
     }]})
     answers = answer.get("answers")
     selected = answers.get("decision") if isinstance(answers, dict) else None
@@ -207,9 +207,9 @@ async def _reconsider(sink: NativeOutput, event: ItemGuardianApprovalReviewCompl
             response_model=ThreadApproveGuardianDeniedActionResponse,
         )
     except (EidosError, OSError):
-        await sink.project_progress(rid, "Guardian", "内核未确认人工复核，未重试")
+        await sink.project_progress(rid, "Guardian", "Approval unconfirmed. No retry attempted.")
     else:
-        await sink.project_progress(rid, "Guardian", "人工复核已写回，未重跑操作")
+        await sink.project_progress(rid, "Guardian", "Approval recorded. The action was not rerun.")
 
 
 async def project_tool(sink: NativeOutput, event: ThreadItem, *, completed: bool) -> None:

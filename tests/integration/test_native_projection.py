@@ -67,7 +67,7 @@ async def test_native_guardian_denial_is_scoped_and_not_replayed(native_screen, 
     client = sink.source_thread[1]
     host = Mock()
     host.active_turn = ("thread", "turn")
-    host.ask = AsyncMock(return_value={"answers": {"decision": {"answers": ["确认批准" if approve else "维持拒绝"]}}})
+    host.ask = AsyncMock(return_value={"answers": {"decision": {"answers": ["Approve anyway" if approve else "Keep denied"]}}})
     sink.host = host
     fields = dict(
         threadId="thread", turnId="turn", reviewId="assessment", startedAtMs=12,
@@ -83,6 +83,9 @@ async def test_native_guardian_denial_is_scoped_and_not_replayed(native_screen, 
     for event in (started, started, completed, completed, started):
         await sink.consume(event, "turn")
     host.ask.assert_awaited_once()
+    question, = host.ask.await_args.args[0]["questions"]
+    assert question["header"] == "Review denied action"
+    assert [option["label"] for option in question["options"]] == ["Keep denied", "Approve anyway"]
     if approve:
         client.request.assert_awaited_once()
         method, payload = client.request.await_args.args
