@@ -1690,6 +1690,8 @@ def _native_terminal(
         STATE_HOME_ENV: str(root / "state"), published.DISABLE_UPDATE_ENV: "1",
         "EIDOS_SERVER_BIN": str(runtime.binary), "EIDOS_HOME": str(root / "kernel"),
     })
+    if features and features.get("js_repl"):
+        env.update({key: os.environ[key] for key in ("ZYRA_BIN", "ZYRA_INSTALL_ROOT") if key in os.environ})
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         config = {
             "model_provider": "local", "sandbox_mode": "read-only", "approval_policy": "on-request",

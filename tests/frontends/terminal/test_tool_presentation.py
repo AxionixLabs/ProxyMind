@@ -1678,6 +1678,24 @@ def test_javascript_title_falls_back_without_deriving_a_label_from_source(title)
     assert render_javascript_result_view(result).plain_text == "• cua_repl.js · 失败\n  └ Error: unavailable"
 
 
+@pytest.mark.parametrize(("error", "status"), [
+    ("Execution declined", "已拒绝"),
+    ("Execution cancelled", "已取消"),
+    ("Script approval timed out. No script was run.", "审批超时"),
+    ("Desktop action cancelled. Do not replay. Variables cleared.", "已取消"),
+    ("Desktop action approval timed out. Do not replay. Variables cleared.", "审批超时"),
+    ("Desktop action driver failed. Do not replay. Variables cleared.", "驱动异常"),
+    ("Desktop action delivery uncertain. Do not replay. Variables cleared.", "操作结果未确认"),
+    ("Error: Execution declined", "失败"),
+])
+def test_javascript_approval_outcomes_in_title_and_transcript(error, status):
+    for ok, expected in ((False, status), (True, "已完成")):
+        view = build_native_tool_result_view("cua_repl_js", {"title": "查看窗口"}, ok=ok,
+                                             data={"output" if ok else "error": error}, text=error)
+        for render in (render_javascript_result_view, render_javascript_result_transcript_view):
+            assert render(view).plain_text.splitlines()[0] == f"• 查看窗口 · {expected}"
+
+
 @pytest.mark.parametrize("ok", [True, False])
 def test_javascript_title_and_text_only_result_are_consistent_across_projections(ok) -> None:
     args = {

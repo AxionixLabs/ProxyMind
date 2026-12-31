@@ -362,7 +362,7 @@ class TextPresentationSink(PresentationSink):
     def _native_result(self, view: NativeToolResultView) -> None:
         """输出原生 coding 工具结果。"""
         if tool_display_spec(view.name).kind is ToolDisplayKind.JAVASCRIPT:
-            title = render_tool_trace(view.name, view.arguments, ok=view.ok)
+            title = render_tool_trace(view.name, view.arguments, ok=view.ok, data=view.data)
             output = render_javascript_result_raw_text(view)
             self.state.process(f"{title}\n")
             if output:

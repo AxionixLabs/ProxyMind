@@ -298,6 +298,7 @@ async def test_text_write_stdin_only_emits_completed_result() -> None:
     ("", True, {"output": "JavaScript cell completed."}, "• cua_repl.js · 已完成\nJavaScript cell completed.\n"),
     ("读取记录", True, {"output": "第一行\n\x1b[31m第二行\x1b[0m\n"}, "• 读取记录 · 已完成\n第一行\n第二行\n"),
     ("读取记录", False, {"error": "读取超时"}, "• 读取记录 · 失败\n读取超时\n"),
+    ("查看窗口", False, {"error": "Execution cancelled"}, "• 查看窗口 · 已取消\nExecution cancelled\n"),
     ("读取记录", False, {}, "• 读取记录 · 失败\nTool call denied\n"),
 ])
 async def test_text_javascript_displays_title_and_output_without_source(

@@ -354,7 +354,7 @@ def render_javascript_result_view(
 ) -> StyledBlock:
     """把 JavaScript 执行结果转换为完成态展示块。"""
     title = render_tool_trace(
-        view.name, view.arguments, ok=view.ok,
+        view.name, view.arguments, ok=view.ok, data=view.data,
         terminal_width=terminal_width, measure_width=measure_width,
     )
     result_preview = javascript_result_preview(_javascript_result_text(view), ok=view.ok)
@@ -381,7 +381,7 @@ def render_javascript_result_view(
 
 def render_javascript_result_transcript_view(view: NativeToolResultView) -> StyledBlock:
     """将同一调用的完整源码和输出保留在一个记录块中。"""
-    title = render_tool_trace(view.name, view.arguments, ok=view.ok)
+    title = render_tool_trace(view.name, view.arguments, ok=view.ok, data=view.data)
     source = _javascript_source(view)
     output = _javascript_result_text(view)
     body = "\n\n".join(part for part in (source, output) if part)

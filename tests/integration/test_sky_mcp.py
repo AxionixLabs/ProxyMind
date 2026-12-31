@@ -36,11 +36,14 @@ async def test_sky_connection_requires_verified_runtime_and_explicit_surfaces(tm
         assert plain["command"] == str(bundle.node)
         assert plain["args"] == [str(bundle.entry), "--stdio"]
         assert plain["env"] == {} and plain["enabled_tools"] == ["js", "js_reset"]
+        assert plain["tools"] == {"js": {"approval_mode": "approve"}, "js_reset": {"approval_mode": "approve"}}
+        assert "default_tools_approval_mode" not in plain
         installer.assert_not_called()
         installer.return_value.ensure = AsyncMock(return_value=driver)
         with patch.object(sky, "sys", SimpleNamespace(platform="darwin")):
             desktop = await runtime.server(enabled=True, computer=True)
         assert desktop["env"] == {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(driver)}
+        assert desktop["tools"] == plain["tools"]
         assert runtime.desktop_ready
         warning = Mock()
         with patch.object(sky, "sys", SimpleNamespace(platform="darwin")):

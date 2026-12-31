@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import threading
 import time
@@ -317,6 +318,36 @@ def test_native_mcp_remember_scope_and_details_on_small_screen(tmp_path, reposit
         term.send_key(PtyKey.ENTER)
         _finish(term)
     assert sum(fact.event == "tool.started" for fact in read_facts(fixture.facts_path)) == 1
+
+
+@pytest.mark.parametrize(("decision", "expected", "status"), [
+    (PtyKey.ENTER, "21", "已完成"),
+    (PtyKey.ESCAPE, "Execution cancelled", "已取消"),
+    ("4", "Execution declined", "已拒绝"),
+])
+def test_builtin_sky_confirms_once_and_preserves_draft(tmp_path, repository_root, decision, expected, status):
+    if not os.environ.get("ZYRA_INSTALL_ROOT") or not os.environ.get("ZYRA_BIN"):
+        pytest.skip("Requires the staged Sky and CUA runtimes and installer")
+    ready, release, replies = threading.Event(), threading.Event(), []
+    handler = _model("mcp__cua_repl__js", {"title": "计算结果", "code": "nodeRepl.write(12+9)"},
+                     ready, release, replies)
+    with _native_terminal(
+        tmp_path, repository_root, handler, model="tty-check", route="chat_completions",
+        features={"js_repl": True, "computer": True},
+    ) as term:
+        _start(term, ready, release)
+        screen = _visible(term, "仅运行这段脚本", "本轮允许脚本", "4. 拒绝")
+        assert "Submit" not in screen and "nodeRepl.write(12+9)" in screen
+        if decision == "4":
+            term.resize(TerminalSize(columns=58, rows=18))
+            _visible(term, "仅运行这段脚本", "4. 拒绝")
+        if isinstance(decision, PtyKey):
+            term.send_key(decision)
+        else:
+            term.write_user_text(decision)
+        _visible(term, "计算结果 · " + status)
+        _finish(term)
+    assert len(replies) == 1 and expected in replies[0]
 
 
 def test_native_mcp_form_keeps_selection_and_error_visible_after_resize(tmp_path, repository_root):

@@ -207,11 +207,35 @@ async def test_array_enum_and_optional_boolean_can_be_reviewed_and_unset():
     (ElicitationField("color", "Color", "", "string", True, default="blue", choices=(("red", "Red"), ("blue", "Blue"))), "choice:1", 1),
 ])
 async def test_field_initial_selection_preserves_current_value(field, current, expected):
-    select = AsyncMock(side_effect=["field:0", current, "accept"])
+    select = AsyncMock(return_value=current)
     response = await present_elicitation(form((field,)), select)
-    menu = select.await_args_list[1].args[0]
+    select.assert_awaited_once()
+    menu = select.await_args.args[0]
     assert menu.selected == expected
     assert dict(response.content) == {field.name: field.default}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("decision", "action", "content"), [
+    ("choice:0", "accept", {"scope": "once"}),
+    ("choice:1", "accept", {"scope": "turn"}),
+    ("decline", "decline", {}),
+    (None, "cancel", {}),
+    ("accept", "cancel", {}),
+])
+async def test_desktop_scope_is_a_single_explicit_choice(decision, action, content):
+    field = ElicitationField("scope", "查看权限", "", "string", True,
+                             choices=(("once", "仅允许这一次"), ("turn", "本轮允许列出窗口")))
+    request = ElicitationRequest("input", "cua_repl", McpInvocation("s", "t", "c", "root"),
+                                 "列出窗口", fields=(field,))
+    select = AsyncMock(return_value=decision)
+    response = await present_elicitation(request, select)
+    select.assert_awaited_once()
+    menu = select.await_args.args[0]
+    assert menu.selected == 0
+    assert [option.label for option in menu.options] == ["仅允许这一次", "本轮允许列出窗口", "拒绝"]
+    assert response.action == action
+    assert dict(response.content) == content
 
 
 @pytest.mark.anyio

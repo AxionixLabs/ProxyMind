@@ -446,6 +446,40 @@ class _Questions:
         return ElicitationResponse("cancel")
 
 
+async def _single_choice(
+    request: ElicitationRequest, question: ElicitationField, select: SelectMenu,
+) -> ElicitationResponse:
+    """单项必答选择直接提交，布尔否值、拒绝提供信息和取消分别回传。"""
+    sky = request.server == "cua_repl" and question.name in {"allow", "scope"}
+    values: dict[str, FormValue]
+    if question.kind == "boolean":
+        values = {"true": True, "false": False}
+        options = (
+            MenuOption("true", "仅允许这一次" if sky else "Yes"),
+            MenuOption("false", "拒绝" if sky else "No"),
+        )
+    else:
+        values = {f"choice:{index}": value for index, (value, _) in enumerate(question.choices)}
+        options = tuple(MenuOption(key, label) for key, (_, label) in zip(values, question.choices, strict=True))
+    if not sky or question.kind != "boolean":
+        options += (MenuOption("decline", "拒绝" if sky else "Decline"),)
+    selected = next((index for index, value in enumerate(values.values()) if value == question.default), 0)
+    title = "Sky · 操作确认" if sky else f"MCP · {request.server} · {question.title}"
+    source = f"Agent {request.invocation.agent_id}"
+    body = tuple(line for line in (source, request.message, question.description) if line)
+    decision = await select(MenuRequest(
+        title=title, compact_title=title, body=body, body_wrap=True, compact_body=request.message,
+        options=options, selected=selected, footer_hint=_FORM_FOOTER,
+    ))
+    if decision == "decline":
+        return ElicitationResponse("decline")
+    if decision not in values:
+        return ElicitationResponse("cancel")
+    response = ElicitationResponse("accept", ((question.name, values[decision]),))
+    request.validate_response(response)
+    return response
+
+
 async def present_elicitation(request: ElicitationRequest, select: SelectMenu) -> ElicitationResponse:
     """展示来源、可修改的最终答案或目标域名，提交、拒绝与取消分别产生终态。"""
     if request.origin == "user_input":
@@ -465,6 +499,10 @@ async def present_elicitation(request: ElicitationRequest, select: SelectMenu) -
         ))
         return ElicitationResponse("accept" if decision == "accept" else "decline" if decision == "decline" else "cancel")
     fields = request.fields or ()
+    if len(fields) == 1 and fields[0].required and (
+        fields[0].kind == "boolean" or (fields[0].kind == "string" and fields[0].choices)
+    ):
+        return await _single_choice(request, fields[0], select)
     values = {field.name: field.default for field in fields if field.default is not None}
     error = ""
     selected = 0

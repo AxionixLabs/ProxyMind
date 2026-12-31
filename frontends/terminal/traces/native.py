@@ -264,6 +264,29 @@ def render_tool_result_entries(
     )]
 
 
+def _script_status(ok: bool, error: JsonValue) -> str:
+    """只解释运行时的完整错误回执，脚本输出和普通异常不改变授权状态。"""
+    if ok:
+        return "已完成"
+    if not isinstance(error, str):
+        return "失败"
+    return {
+        "Execution cancelled": "已取消",
+        "Execution declined": "已拒绝",
+        "Script approval timed out. No script was run.": "审批超时",
+        "Desktop action cancelled. Do not replay. Variables cleared.": "已取消",
+        "Desktop action declined. Do not replay. Variables cleared.": "已拒绝",
+        "Desktop action approval timed out. Do not replay. Variables cleared.": "审批超时",
+        "Desktop action approval unavailable. Do not replay. Variables cleared.": "审批不可用",
+        "Desktop action stale target. Do not replay. Variables cleared.": "目标已变化",
+        "Desktop action permission denied. Do not replay. Variables cleared.": "系统权限不足",
+        "Desktop action input busy. Do not replay. Variables cleared.": "键鼠正在使用",
+        "Desktop action desktop busy. Do not replay. Variables cleared.": "桌面正在使用",
+        "Desktop action delivery uncertain. Do not replay. Variables cleared.": "操作结果未确认",
+        "Desktop action driver failed. Do not replay. Variables cleared.": "驱动异常",
+    }.get(error, "失败")
+
+
 def render_tool_trace(
     name: str,
     arguments: dict[str, typing.Any],
@@ -282,7 +305,7 @@ def render_tool_trace(
     spec = tool_display_spec(name)
     if spec.kind is ToolDisplayKind.JAVASCRIPT:
         return _javascript_title(
-            args.get("title"), spec.display_name or name, "已完成" if ok else "失败",
+            args.get("title"), spec.display_name or name, _script_status(ok, payload.get("error")),
             terminal_width=terminal_width, measure_width=measure_width,
         )
     if spec.display_name:
