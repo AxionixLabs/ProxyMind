@@ -6,6 +6,7 @@ from pathlib import Path
 
 from agent.ports.mcp_runtime import McpConfigReader
 from agent.protocol.json_value import ThawedJsonValue
+from metadata import const
 from protocol.transport.endpoints import service_endpoints
 
 _CLOUD_GROUPS = {
@@ -37,7 +38,7 @@ def effective_servers(config: dict[str, ThawedJsonValue]) -> dict[str, ThawedJso
         **raw,
         "cloud": {
             "url": f"{domain}/mcp",
-            "bearer_token_env_var": "PIKA_CLOUD_TOKEN",
+            "bearer_token_env_var": f"{const.APP_NAME.upper()}_CLOUD_TOKEN",
             "enabled_tools": tools,
             "tools": {
                 name: {"approval_mode": "prompt"}

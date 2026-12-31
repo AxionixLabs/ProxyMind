@@ -1376,8 +1376,14 @@ def test_brand_and_bounded_bloom_layout(awareness_url,width,height):
             core=page.locator(".core").bounding_box()
             cx=core["x"]+core["width"]/2
             cy=core["y"]+core["height"]/2
+            field_width=page.locator("#thought-field").bounding_box()["width"]
+            assert {n["domain"] for n in first}=={"models","service","tools"}
             for n in first:
-                assert (n["x"]<cx)==(n["domain"] in ("models","tools"))
+                if n["domain"]=="tools":
+                    # Tools 位于正下方，随机水平偏移由 sampleBloom 限制在容器宽度的 3.2%。
+                    assert abs(n["x"]-cx)<=field_width*.032+1
+                else:
+                    assert (n["x"]<cx)==(n["domain"]=="models")
                 assert (n["y"]<cy)==(n["domain"] in ("models","service"))
                 assert n["left"]>=0 and n["right"]<=width and n["top"]>=0 and n["bottom"]<=height
             page.locator(".thought-models").click()

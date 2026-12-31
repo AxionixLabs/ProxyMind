@@ -92,7 +92,8 @@ def test_slash_completion_wraps_and_keeps_selected_description_visible_in_real_t
         facts = _wait_for_stage(facts_path, "slash_wide")
         snapshot = terminal.wait_for_screen_text("manages all services")
         frames.append(f"[slash_wide]\n{snapshot.visible_text}")
-        terminal.resize(TerminalSize(rows=9, columns=32))
+        # 三行候选区只容得下完整的 /mcp 描述，确保确实经过滚动。
+        terminal.resize(TerminalSize(rows=7, columns=32))
         _acknowledge(facts_path, "slash_wide")
         _wait_for_stage(facts_path, "slash_narrow")
         mcp_steps = _detail(facts, "mcp_steps")

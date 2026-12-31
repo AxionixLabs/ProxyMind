@@ -24,7 +24,7 @@ function exampleMigration(command, previous, product) {
     [previous.name, product.package],
     [`~/.${command}`, `~/.${product.command}`],
     [`.${command}`, `.${product.command}`],
-    ...["HOME", "STATE_HOME", "NO_UPDATE_CHECK", "TUI_DISABLE_KEYBOARD_ENHANCEMENT"].map(
+    ...["HOME", "STATE_HOME", "CLOUD_TOKEN", "NO_UPDATE_CHECK", "TUI_DISABLE_KEYBOARD_ENHANCEMENT"].map(
       key => [`${command.toUpperCase()}_${key}`, `${product.command.toUpperCase()}_${key}`]
     )
   ]);

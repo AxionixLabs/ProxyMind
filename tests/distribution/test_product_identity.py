@@ -92,6 +92,7 @@ def test_sync_updates_public_examples_and_packages_together(
         assert json.loads(manifest.read_text(encoding="utf-8"))["name"] == f"{package}-{platform}"
     assert f"`~/.{command}/config.toml`" in readme.read_text(encoding="utf-8")
     assert f"`{command.upper()}_HOME`" in readme.read_text(encoding="utf-8")
+    assert f"`{command.upper()}_CLOUD_TOKEN`" in (tmp_path / "docs/cloud.md").read_text(encoding="utf-8")
     assert f"npm install -g {package}" in readme.read_text(encoding="utf-8")
     assert f"{scope[1:]}-{command}-darwin-<版本>.tgz" in (npm / "PUBLISHING.md").read_text(encoding="utf-8")
     state = tmp_path / "custom state"
@@ -132,7 +133,7 @@ sys.path.insert(1, sys.argv[1])
 import build
 from metadata import const
 from frontends.cli.arguments import create_cli_parser
-from frontends.tui.prompting.commands import command_spec
+from frontends.tui.adapters.application import _intro_block
 from infrastructure.config import paths
 from protocol.transport import auth
 from tests.fixtures import public_identifiers as published
@@ -142,7 +143,7 @@ assert const.APP_CN == "南北"
 parser = create_cli_parser()
 assert parser.prog == published.COMMAND
 assert "North & South CLI" in parser.format_help()
-assert "North & South Web" in command_spec("web").completion_meta
+assert "".join(text for _, text in _intro_block().fragments) == ">_ North & South (v9.8.7)"
 assert paths.CONFIG_HOME_ENV == published.CONFIG_HOME_ENV
 assert paths.STATE_HOME_ENV == published.STATE_HOME_ENV
 assert paths.SOURCE_ENTRY_NAME == "main.py"

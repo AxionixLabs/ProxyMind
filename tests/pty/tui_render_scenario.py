@@ -577,7 +577,7 @@ async def _run_slash_wrap(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
         facts.set_detail("mcp_steps", steps)
         await _checkpoint(facts, "slash_wide")
         await _wait_until(
-            lambda: runtime.viewport._reflowed_geometry == (31 if sys.platform == "win32" else 32, 9),
+            lambda: runtime.viewport._reflowed_geometry == (31 if sys.platform == "win32" else 32, 7),
             "slash completion resize",
         )
         await _checkpoint(facts, "slash_narrow")
