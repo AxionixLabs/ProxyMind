@@ -15,6 +15,7 @@ from infrastructure.update.zyra import (
     is_link_or_reparse_point,
     parse_metadata,
 )
+from protocol.schema.json_value import JsonObject
 
 NODE = "bin/node.exe" if sys.platform == "win32" else "bin/node"
 MODULES = "bin/node_modules"
@@ -36,6 +37,31 @@ class SkyManifest:
     isolated_browser: bool
 
 
+def _verify_mcp(manifest: JsonObject) -> None:
+    """核对两个固定入口。只有缺少授权声明的已验证旧包可以尝试升级。"""
+    if "sky_mcp" not in manifest:
+        raise MissingStandaloneMcp("Sky manifest is missing the host-v1 MCP contract")
+    mcp = manifest["sky_mcp"]
+    profiles = mcp.get("profiles") if isinstance(mcp, dict) else None
+    standalone = profiles.get("standalone") if isinstance(profiles, dict) else None
+    scoped = profiles.get("scoped") if isinstance(profiles, dict) else None
+    if (
+        not isinstance(mcp, dict) or mcp.keys() - {"protocol", "authorization", "tools", "profiles"}
+        or type(mcp.get("protocol")) is not int or mcp["protocol"] != 1
+        or mcp.get("tools") != ["js", "js_reset"]
+        or not isinstance(profiles, dict) or len(profiles) != 2
+        or not isinstance(standalone, dict) or type(standalone.get("driver")) is not int
+        or standalone != {"entry": ENTRY, "driver": 1}
+        or not isinstance(scoped, dict) or scoped.get("main_session") is not True
+        or scoped != {"entry": WORKER, "main_session": True}
+    ):
+        raise ValueError("Expected Sky MCP protocol 1 with host-v1 authorization")
+    if "authorization" not in mcp:
+        raise MissingStandaloneMcp("Sky MCP is missing host-v1 authorization")
+    if mcp["authorization"] != "host-v1":
+        raise ValueError("Expected Sky MCP authorization protocol host-v1")
+
+
 def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = None) -> SkyManifest:
     """只接受固定的本机入口和协议，按清单核对服务和工作进程。"""
     path = root / "manifest.json"
@@ -45,7 +71,6 @@ def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = No
         raw = stream.read(MAX_METADATA + 1)
     manifest = parse_metadata(raw)
     api = manifest.get("node_repl")
-    mcp = manifest.get("standalone_mcp")
     files = manifest.get("files")
     version = manifest.get("version")
     if (
@@ -75,14 +100,7 @@ def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = No
         with (root / member).open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != files[member]:
                 raise ValueError("Sky worker or MCP entry integrity check failed: invalid digest")
-    if "standalone_mcp" not in manifest:
-        raise MissingStandaloneMcp("Sky manifest is missing standalone_mcp")
-    if not isinstance(mcp, dict) or type(mcp.get("protocol")) is not int or type(mcp.get("driver")) is not int:
-        raise ValueError("Expected Sky standalone_mcp protocol 1")
-    if mcp == {"protocol": 1, "driver": 1}:
-        raise MissingStandaloneMcp("Sky standalone_mcp is missing host-v1 authorization")
-    if mcp != {"protocol": 1, "driver": 1, "authorization": "host-v1"}:
-        raise ValueError("Expected Sky standalone_mcp protocol 1 with host-v1 authorization")
+    _verify_mcp(manifest)
     browser = manifest.get("browser")
     return SkyManifest(
         version, sha256,

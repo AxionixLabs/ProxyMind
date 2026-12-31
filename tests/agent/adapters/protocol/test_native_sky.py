@@ -36,7 +36,7 @@ def setup_host(*choices, preset="auto", computer=True, registered=True):
 async def ask(host, action="script", step=0, *, outer=None, expected="accept", **extra):
     thread, turn = host.active_turn
     info = {
-        "version": 1, "threadId": thread, "turnId": turn, "callId": "call", "session": "session",
+        "version": 1, "profile": "standalone", "threadId": thread, "turnId": turn, "callId": "call", "session": "session",
         "action": action, "step": step, **({"appId": "editor"} if "target" in extra else {}), **extra,
     }
     result = await host.answer("mcpServer/elicitation/request", {
@@ -107,6 +107,7 @@ async def test_sensitive_action_always_needs_independent_confirmation(action, fi
 
 
 @pytest.mark.parametrize("update", [
+    {"profile": "scoped"}, {"profile": None},
     {"threadId": "another"}, {"turnId": "previous"}, {"step": True}, {"version": True}, {"version": 2},
     {"outer": {"serverName": "other"}}, {"outer": {"environmentId": "remote"}},
     {"outer": {"requestedSchema": {"type": "object"}}}, {"outer": {"turnId": "stale"}},

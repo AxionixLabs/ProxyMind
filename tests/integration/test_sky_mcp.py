@@ -141,6 +141,7 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
 
     async def elicit(context, params):
         form = params.model_dump(mode="json", by_alias=True, exclude_none=True)
+        assert form["_meta"]["sky/authorization"]["profile"] == "standalone"
         actions.append(form["_meta"]["sky/authorization"]["action"])
         answer = await host.answer("mcpServer/elicitation/request", {
             **form, "serverName": "cua_repl", "threadId": "thread", "turnId": "turn",

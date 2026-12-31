@@ -24,8 +24,13 @@ def sky_receipt(tmp_path: Path, *, protocol: int = 1, worker_protocol: int = 1,
         "node_modules": "bin/node_modules", "node_path": node, "mcp_entry": entry,
         "node_repl": api,
         **({"browser": {"launch": browser_launch}} if browser_launch else {}),
-        **({"standalone_mcp": {
-            "protocol": 1, "driver": 1, **({"authorization": authorization} if authorization is not None else {}),
+        **({"sky_mcp": {
+            "protocol": 1, "tools": ["js", "js_reset"],
+            **({"authorization": authorization} if authorization is not None else {}),
+            "profiles": {
+                "standalone": {"entry": entry, "driver": 1},
+                "scoped": {"entry": worker, "main_session": True},
+            },
         }} if standalone else {}),
         "files": {path: hashlib.sha256(data).hexdigest() for path, data in files.items()},
     }).encode()

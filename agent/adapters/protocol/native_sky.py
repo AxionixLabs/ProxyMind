@@ -35,7 +35,7 @@ _WINDOW = frozenset({
 _PERMISSIONS = frozenset({"permission_settings", "permission_recheck"})
 _DESKTOP = _PERMISSIONS | {"list_windows", "reset", "find_app", "launch_app", "request_input"}
 _SITE = frozenset({"origin", "upload", "download", "page_script"})
-_ENVELOPE = frozenset({"version", "threadId", "turnId", "callId", "session", "step", "action"})
+_ENVELOPE = frozenset({"version", "profile", "threadId", "turnId", "callId", "session", "step", "action"})
 _READ_ONLY_DENIED = _WINDOW - {"observe", "screenshot"} | {
     "request_input", "launch_app", "upload", "download", "page_script",
 }
@@ -174,7 +174,8 @@ class SkyAuthorization:
 
     def _admit(self, active: tuple[str, str], info: Payload) -> _Operation:
         """核对内外层身份、工作进程代次和单个脚本内的严格操作顺序。"""
-        if (type(info.get("version")) is not int or info.get("version") != 1
+        if (info.get("profile") != "standalone"
+                or type(info.get("version")) is not int or info.get("version") != 1
                 or (info.get("threadId"), info.get("turnId")) != active):
             raise ValueError("Invalid Sky authorization envelope")
         call, session = _identifier(info.get("callId")), _identifier(info.get("session"))
