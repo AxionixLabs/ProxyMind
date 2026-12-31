@@ -2,7 +2,10 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, call
+from unittest.mock import (
+    AsyncMock,
+    Mock,
+)
 
 import pytest
 
@@ -12,7 +15,6 @@ from agent.harness.process_lifecycle import ProcessLifecycle
 from agent.ports.conversation import LocalSessionsPort
 from frontends.tui.core.render import fragments_text
 from frontends.tui.core.runtime import TuiRuntime
-from frontends.tui.features import tool_service
 from frontends.tui.session import loop
 from agent.domain.policies import preset_permissions
 from agent.application import TurnApplication
@@ -99,7 +101,6 @@ async def test_tui_loop_reads_query_while_preference_refresh_is_pending(
             return None
 
     class ApplicationHostStub(object):
-        subscription = SimpleNamespace(current=None)
         frontend = SimpleNamespace(
             runtime=runtime,
             interaction=runtime,

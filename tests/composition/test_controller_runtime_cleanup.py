@@ -358,7 +358,6 @@ async def test_controller_closes_shared_resources_in_order() -> None:
         timeline.append(name)
 
     resources = ProcessResourceOwner(
-        close_subscription=lambda: step("subscription"),
         cancel_service_startup=lambda: step("service_startup"),
         close_approvals=lambda: step("approvals"),
         close_workspace=lambda: step("workspace_runtime"),
@@ -370,7 +369,6 @@ async def test_controller_closes_shared_resources_in_order() -> None:
     await resources.close()
 
     assert timeline == [
-        "subscription",
         "service_startup",
         "approvals",
         "workspace_runtime",
@@ -394,7 +392,6 @@ async def test_process_resources_finish_cleanup_then_retry_only_failed_steps() -
             raise workspace_error
 
     resources = ProcessResourceOwner(
-        close_subscription=lambda: step("subscription"),
         cancel_service_startup=lambda: step("service_startup"),
         close_approvals=lambda: step("approvals"),
         close_workspace=lambda: step("workspace_runtime"),
@@ -411,7 +408,6 @@ async def test_process_resources_finish_cleanup_then_retry_only_failed_steps() -
         call("workspace", workspace_error),
     ]
     assert timeline == [
-        "subscription",
         "service_startup",
         "approvals",
         "workspace_runtime",
@@ -439,7 +435,6 @@ async def test_cancelled_resource_close_finishes_later_steps_before_propagating(
     execution = AsyncMock()
     service = AsyncMock()
     resources = ProcessResourceOwner(
-        close_subscription=AsyncMock(),
         cancel_service_startup=AsyncMock(),
         close_approvals=AsyncMock(),
         close_workspace=workspace_close,

@@ -14,8 +14,6 @@ from agent.protocol import (
     McpToolDefinition,
     McpToolResult,
     RunCommand,
-    SteerTurnInput,
-    TurnControlReceipt,
 )
 from agent.protocol.json_value import (
     JsonValue,
@@ -321,51 +319,6 @@ class ModelCapabilityError(CapabilityError):
     """
 
     pass
-
-
-class ProtocolCommandError(CapabilityError):
-    """表示 Protocol Client 命令已归一化的传输或协议失败。"""
-
-    @property
-    def status_code(self) -> int | None:
-        """返回底层协议错误的 HTTP 状态码（如有）。"""
-        value = self.details.get("status_code")
-        return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
-
-    @property
-    def trace_id(self) -> str:
-        """返回底层协议错误的追踪标识。"""
-        return str(self.details.get("trace_id") or "").strip()
-
-    @property
-    def is_deterministic_terminal(self) -> bool:
-        """返回工具结果是否已经确定不能再次提交。"""
-        return self.code in {
-            "tool_call_already_completed",
-            "tool_call_execution_timed_out",
-            "tool_call_cancelled",
-            "tool_call_turn_closed",
-        }
-
-
-@typing.runtime_checkable
-class ProtocolCommandClient(typing.Protocol):
-    """由本地内核适配器按确切的活动轮次坐标接受订阅控制命令。"""
-
-    async def steer(self, cid: str, sid: str, turn_id: str, value: SteerTurnInput) -> bool | None:
-        """返回提交结果，未知时不能重新发起相同的输入。"""
-        ...
-
-    async def interrupt_turn(
-        self,
-        *,
-        cid: str,
-        sid: str,
-        turn_id: str,
-        request_id: str | None = None,
-    ) -> TurnControlReceipt:
-        """提交匹配活动轮次的中断命令。"""
-        ...
 
 
 class TurnExecutorResult(typing.Protocol):

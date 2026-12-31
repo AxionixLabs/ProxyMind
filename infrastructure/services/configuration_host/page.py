@@ -26,7 +26,6 @@ def render_page(name: str) -> Response:
     content = (
         content
         .replace("__APP_VERSION__", html.escape(const.APP_VERSION))
-        .replace("__APP_COMMAND__", html.escape(const.APP_NAME))
         .replace("__APP_DESC__", html.escape(const.APP_DESC))
     )
 

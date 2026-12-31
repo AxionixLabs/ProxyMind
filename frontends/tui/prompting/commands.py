@@ -167,27 +167,6 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
         stream_policy="interactive_panel",
     ),
     TuiCommandSpec(
-        "listen", "/listen", "Manage listener",
-        subcommands=("start", "stop", "status"),
-        surface_on_bare=True,
-        stream_policy="interactive_panel",
-        stream_subcommand_policies=(
-            ("start", "background_barrier"),
-            ("stop", "background_barrier"),
-            ("status", "local_snapshot"),
-        ),
-    ),
-    TuiCommandSpec(
-        "mailbox", "/mailbox", "Manage mailbox",
-        surface_on_bare=True,
-        stream_policy="interactive_panel",
-    ),
-    TuiCommandSpec(
-        "web", "/web", f"Open {const.APP_DESC} Web; /web connect shows connection details",
-        subcommands=("connect",),
-        stream_policy="local_snapshot",
-    ),
-    TuiCommandSpec(
         "diff", "/diff", "View Git changes",
         stream_policy="local_snapshot",
     ),

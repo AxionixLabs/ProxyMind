@@ -777,70 +777,8 @@ def test_tui_adapter_is_owned_by_frontends() -> None:
     )
 
 
-def test_subscription_adapter_is_owned_by_frontends() -> None:
-    """确保 Subscription 适配器和远端 wire client 不再挂在旧运行时层。"""
-    legacy_paths = (
-        PROJECT_ROOT / LEGACY_APP / "subscription",
-        PROJECT_ROOT / LEGACY_APP / "runtime" / "agent",
-    )
-    legacy_sources = tuple(
-        path
-        for root in legacy_paths
-        for path in (root.rglob("*.py") if root.is_dir() else (root,))
-        if path.is_file()
-    )
-    assert not legacy_sources, (
-        "legacy Subscription sources remain: "
-        + ", ".join(
-            str(path.relative_to(PROJECT_ROOT))
-            for path in legacy_sources
-        )
-    )
-
-    frontend_root = PROJECT_ROOT / "frontends" / "subscription"
-    expected_files = {
-        "__init__.py",
-        "client.py",
-        "wire.py",
-        "external_access.py",
-        "forwarding.py",
-        "interaction.py",
-        "loop.py",
-        "models.py",
-        "opening.py",
-        "runtime.py",
-        "status.py",
-        "ws.py",
-    }
-    assert {
-        path.name
-        for path in frontend_root.glob("*.py")
-    } == expected_files
-
-    legacy_imports: list[str] = []
-    for path in frontend_root.rglob("*.py"):
-        tree = _parsed_source(path)
-        for node in ast.walk(tree):
-            modules: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                modules = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                modules = (node.module or "",)
-            for module in modules:
-                if module == LEGACY_APP or module.startswith(f"{LEGACY_APP}."):
-                    legacy_imports.append(
-                        f"{path.relative_to(PROJECT_ROOT)}:{node.lineno} -> {module}"
-                    )
-    assert not legacy_imports, (
-        "legacy Subscription imports remain:\n" + "\n".join(legacy_imports)
-    )
-
-    runtime_source = (frontend_root / "runtime.py").read_text(encoding="utf-8-sig")
-    assert "turn_application_factory" in runtime_source
-    assert "runtime_services" not in runtime_source, (
-        "Subscription frontend must not discover runtime services dynamically"
-    )
-
+def test_tui_input_uses_explicit_runtime_ports() -> None:
+    """TUI 只能使用组合根注入的端口。"""
     tui_input_source = (
         PROJECT_ROOT / "frontends" / "tui" / "session" / "turn_input.py"
     ).read_text(encoding="utf-8-sig")
@@ -1057,8 +995,6 @@ def test_tui_runtime_exposes_only_explicit_control_and_lifecycle_ports() -> None
     for feature_name in (
         "agents.py",
         "tool_service.py",
-        "listener.py",
-        "mailbox.py",
         "mcp.py",
         "processes.py",
         "shell.py",

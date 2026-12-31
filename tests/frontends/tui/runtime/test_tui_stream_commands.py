@@ -504,7 +504,6 @@ async def test_tool_service_link_stream_command_blocks_only_the_next_model_turn(
 
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
-        subscription=SimpleNamespace(current=None),
         settings=_settings(pref_config),
         lifecycle=_lifecycle(task_event),
         activity=_activity(),
@@ -622,7 +621,6 @@ async def test_only_rejected_input_restores_editable_text_and_frozen_files(
     state.add_pending_attachments(str(attachment))
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
-        subscription=SimpleNamespace(current=None),
         settings=_settings({"primary": {"model": "test-model"}}),
         lifecycle=_lifecycle(),
         activity=_activity(),
@@ -691,7 +689,6 @@ async def test_stream_settings_settle_before_queued_model_turn(
 
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
-        subscription=SimpleNamespace(current=None),
         settings=_settings(
             pref_config,
             permissions=initial_permissions,
@@ -791,7 +788,6 @@ async def test_stream_interactive_panel_closes_before_queued_model_turn(
 
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
-        subscription=SimpleNamespace(current=None),
         settings=_settings(pref_config),
         lifecycle=_lifecycle(task_event),
         activity=_activity(),
@@ -884,7 +880,6 @@ async def test_quit_during_stream_barrier_cancels_background_startup(
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
         attach=_attachments(),
-        subscription=SimpleNamespace(current=None),
         settings=_settings(pref_config),
         lifecycle=_lifecycle(task_event),
         activity=_activity(),
@@ -981,7 +976,6 @@ async def test_idle_mcp_start_commits_result_before_next_query(
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
         attach=_attachments(),
-        subscription=SimpleNamespace(current=None),
         settings=_settings(pref_config),
         lifecycle=_lifecycle(task_event),
         activity=_activity(),
@@ -1079,7 +1073,6 @@ async def test_ctrl_c_cancels_tool_service_foreground_task_without_exiting(
         history_workspace="D:/workspace",
         configuration_service_url=_configuration_service_url,
         attach=_attachments(),
-        subscription=SimpleNamespace(current=None),
         settings=_settings(pref_config),
         lifecycle=_lifecycle(task_event),
         activity=_activity(),

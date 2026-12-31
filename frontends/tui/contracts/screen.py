@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import typing
 from abc import (
     ABC,
     abstractmethod,
@@ -12,32 +11,6 @@ from .resume import (
     ResumePickerResult,
     ResumePreview,
 )
-from .transcript import MailboxEntry
-
-
-class MailboxScreenPort(ABC):
-    """描述 Screen 提供的 mailbox 快照和详情画面能力。"""
-
-    @abstractmethod
-    def set_mailbox_entries(
-        self,
-        entries: typing.Iterable[MailboxEntry],
-        *,
-        listener_active: bool,
-    ) -> bool:
-        """更新当前 Screen 的 mailbox 快照并返回是否变化。"""
-        raise NotImplementedError
-
-    @abstractmethod
-    def set_mailbox_overlay(
-        self,
-        active: bool,
-        *,
-        entry_key: str | None = None,
-        allow_menu: bool = False,
-    ) -> bool:
-        """切换当前 Screen 的 mailbox overlay 并返回是否发生变化。"""
-        raise NotImplementedError
 
 
 class ResumePickerScreenPort(ABC):

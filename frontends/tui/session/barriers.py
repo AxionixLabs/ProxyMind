@@ -25,13 +25,6 @@ from ..features.tool_service import (
     render_tool_service_link_failure,
     render_tool_service_link_result,
 )
-from ..features.listener import (
-    ListenerOperation,
-    render_listener_failure,
-    render_listener_interrupted,
-    render_listener_result,
-    run_listener_action,
-)
 from ..features.mcp import (
     all_mcp_request,
     parse_mcp_command,
@@ -163,41 +156,6 @@ class TuiForegroundTasks(object):
             on_cancelled=lambda: render_mcp_action_cancelled(
                 self.host,
                 request,
-            ),
-        )
-
-    def start_listener(
-        self,
-        action: ListenerOperation,
-        *,
-        on_succeeded: typing.Callable[[], None] | None = None,
-    ) -> bool:
-        """按统一生命周期启动监听器状态切换任务。"""
-
-        def finish(outcome: typing.Any) -> None:
-            """展示监听器结果并通知会话级依赖刷新绑定。"""
-            render_listener_result(self.host, outcome)
-            if on_succeeded is not None:
-                on_succeeded()
-
-        return self.start(
-            "Listener",
-            lambda: run_listener_action(self.host, action),
-            cancel_cleanup=(
-                self.host.subscription.pause
-                if action == "start"
-                else None
-            ),
-            activity_kind="operation",
-            on_succeeded=finish,
-            on_failed=lambda error: render_listener_failure(
-                self.host,
-                action,
-                error,
-            ),
-            on_cancelled=lambda: render_listener_interrupted(
-                self.host,
-                action,
             ),
         )
 

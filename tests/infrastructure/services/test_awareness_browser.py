@@ -208,26 +208,6 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             page.locator("#save-pref").click()
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-dirty", "false")
             assert page.request.get(awareness_url + "/api/service-config").json()["data"]["domain"] == "https://api.example.com"
-            response = page.request.put(awareness_url + "/api/agent", data={
-                "session_id": "browser-session", "credential": "browser-device-key",
-                "web_url": "https://example.com/chat", "state": "online",
-            })
-            assert response.ok
-            page.locator(".thought-agent").click()
-            playwright.expect(page.locator("#agent")).to_be_visible()
-            playwright.expect(page.locator("#awareness")).to_have_attribute("data-agent-state", "online")
-            playwright.expect(page.locator("#credential")).to_have_value("browser-device-key")
-            playwright.expect(page.locator("#credential")).to_have_attribute("type", "password")
-            page.locator("#key-toggle").click()
-            page.locator("#reveal").click()
-            playwright.expect(page.locator("#credential")).to_have_attribute("type", "text")
-            page.locator(".thought-agent").click()
-            playwright.expect(page.locator("#agent")).to_be_hidden()
-            playwright.expect(page.locator("#credential")).to_have_value("")
-            playwright.expect(page.locator("#credential")).to_have_attribute("type", "password")
-            response = page.request.put(awareness_url + "/api/agent", data={"state": "stopped"})
-            assert response.ok
-            playwright.expect(page.locator("#awareness")).to_have_attribute("data-agent-state", "stopped", timeout=8000)
             page.locator(".thought-service").click()
             page.mouse.click(5, 5)
             playwright.expect(page.locator("#service")).to_be_hidden()
@@ -249,7 +229,7 @@ def test_awareness_motion_and_rapid_panel_switch(awareness_url, width, height):
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
-            for domain in ("service", "tools", "agent", "models"):
+            for domain in ("service", "tools", "models"):
                 page.locator(f".thought-{domain}").click()
                 playwright.expect(page.locator(f"#{domain}")).to_be_visible()
                 page.keyboard.press("Escape")
@@ -328,7 +308,7 @@ def test_awareness_partial_save_and_unconfirmed_response(awareness_url):
             browser.close()
 
 
-@pytest.mark.parametrize("path", ["/", "/pref", "/agent"])
+@pytest.mark.parametrize("path", ["/", "/pref"])
 @pytest.mark.parametrize("width,height", [(2048,600), (390,844)])
 def test_awareness_entry_stays_asleep_until_explicit_selection(awareness_url, path, width, height):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -355,7 +335,7 @@ def test_awareness_entry_stays_asleep_until_explicit_selection(awareness_url, pa
                 core.click()
                 playwright.expect(root).to_have_attribute("data-phase", "awake")
                 assert page.locator(".domain-branch:not([hidden])").count() == 0
-                domain = "agent" if path == "/agent" else "models"
+                domain = "models"
                 page.locator(f".thought-{domain}").click()
                 playwright.expect(page.locator(f"#{domain}")).to_be_visible()
                 playwright.expect(root).to_have_attribute("data-phase", "focused")
@@ -390,7 +370,7 @@ def test_awareness_pointer_hit_targets_and_models_close(awareness_url,width,heig
                 runtime.click()
             playwright.expect(runtime).not_to_have_attribute("aria-busy", "true")
             hit_targets(page.locator(".coherence"))
-            for domain in ("service","tools","agent","models"):
+            for domain in ("service","tools","models"):
                 page.locator(f".thought-{domain}").click()
                 panel=page.locator(f"#{domain}")
                 playwright.expect(panel).to_be_visible()
@@ -486,7 +466,7 @@ def test_awareness_awakening_and_perimeter_dismissal(awareness_url,width,height)
             for node in nodes.all():
                 playwright.expect(node).to_be_visible()
                 node.click(trial=True)
-            for domain in ("models","service","tools","agent"):
+            for domain in ("models","service","tools"):
                 page.locator(f".thought-{domain}").click()
                 branch=page.locator(f"#{domain}")
                 playwright.expect(branch).to_be_visible()
@@ -644,16 +624,6 @@ def test_configuration_remaining_control_contracts(awareness_url):
             page.locator("#cancel-provider-editor").click()
             page.locator("#accept-confirm-dialog").click()
             playwright.expect(page.locator("#provider-editor")).to_be_hidden()
-            page.locator("#auto-refresh").evaluate("(node) => {node.checked=false;}")
-            with page.expect_response(lambda response:response.url.endswith("/api/agent")):
-                page.locator(".thought-agent").click()
-            with page.expect_response(lambda response:response.url.endswith("/api/agent")):
-                page.locator("#refresh").click()
-            playwright.expect(page.locator("#refresh")).to_be_enabled()
-            page.locator("#auto-refresh").check()
-            page.locator("#auto-refresh").uncheck()
-            page.locator(".connection-help summary").click()
-            playwright.expect(page.locator(".connection-help")).to_have_attribute("open","")
             assert not errors
         finally:
             browser.close()
@@ -704,15 +674,15 @@ def test_control_material_targets_and_native_toggle(awareness_url,width,height):
             assert page.locator(".editor-actions").evaluate("(n)=>getComputedStyle(n).display")=="flex"
             page.locator("#cancel-provider-editor").click()
             page.locator("#accept-confirm-dialog").click()
-            page.locator(".thought-agent").click()
-            auto=page.locator("#auto-refresh")
+            page.locator(".thought-tools").click()
+            auto=page.locator("#hosted-tools-perf-engine")
             auto.focus()
             before=auto.is_checked()
             auto.press("Space")
             assert auto.is_checked()!=before
-            page.locator(".auto-sync").click()
+            page.locator(".capability").first.click()
             assert auto.is_checked()==before
-            assert page.locator("#agent .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
+            assert page.locator("#tools .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
         finally:
             browser.close()
 
@@ -728,12 +698,11 @@ def test_rapid_domain_switch_never_retains_outgoing_controls(awareness_url):
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
             page.locator(".thought-models").click()
-            for domain in ("tools","service","agent","models","tools"):
+            for domain in ("tools","service","models","tools"):
                 page.locator(f".thought-{domain}").click()
                 assert page.locator(".domain-branch:not([hidden])").count()==1
                 assert page.locator(".domain-branch:not([inert])").count()==1
                 playwright.expect(page.locator(f"#{domain}")).to_be_visible()
-                assert page.locator("#credential").input_value()==""
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-phase","awake")
             assert page.locator(".domain-branch:not([hidden])").count()==0
@@ -840,7 +809,7 @@ def test_living_ocean_resumes_without_stale_optical_state(awareness_url):
             browser.close()
 
 @pytest.mark.parametrize("width,height", [(1440,900),(768,768),(390,844),(320,640)])
-def test_typographic_alignment_and_quiet_agent_controls(awareness_url,width,height):
+def test_typographic_alignment_across_domains(awareness_url,width,height):
     playwright=pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as runner:
         browser=runner.chromium.launch()
@@ -849,97 +818,13 @@ def test_typographic_alignment_and_quiet_agent_controls(awareness_url,width,heig
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
-            for name in ("models","service","tools","agent"):
+            for name in ("models","service","tools"):
                 page.locator(f".thought-{name}").click()
                 branch=page.locator(f"#{name}")
                 assert branch.locator(".branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
                 heading=branch.locator(".branch-heading h2").bounding_box()
                 content=branch.locator(".branch-content").evaluate("(n)=>n.getBoundingClientRect().left+parseFloat(getComputedStyle(n).paddingLeft)")
                 assert abs(heading["x"]-content)<=1
-            refresh=page.locator("#refresh")
-            auto=page.locator(".auto-sync")
-            status=page.locator(".resonance-status")
-            boxes=[node.bounding_box() for node in (status,refresh,auto)]
-            centers=[box["y"]+box["height"]/2 for box in boxes[1:]]
-            assert max(centers)-min(centers)<=1
-            assert boxes[0]["y"]+boxes[0]["height"]<=boxes[1]["y"]+1
-            assert boxes[1]["width"]>=44 and boxes[1]["height"]>=44 and boxes[2]["height"]>=44
-            page.mouse.move(0,0)
-            for node in (refresh,auto):
-                assert node.evaluate("(n)=>getComputedStyle(n).backgroundColor")=="rgba(0, 0, 0, 0)"
-                assert node.evaluate("(n)=>getComputedStyle(n).backgroundImage")=="none"
-            checkbox=page.locator("#auto-refresh")
-            before=checkbox.is_checked()
-            checkbox.focus()
-            checkbox.press("Space")
-            assert checkbox.is_checked()!=before
-            assert auto.evaluate("(n)=>getComputedStyle(n).backgroundImage")=="none"
-            checkbox.press("Space")
-            assert checkbox.is_checked()==before
-        finally:
-            browser.close()
-
-@pytest.mark.parametrize("width,height,reduced", [(1440,900,"no-preference"),(390,844,"reduce")])
-def test_native_action_feedback_keeps_geometry_and_retires_on_exit(awareness_url,width,height,reduced):
-    playwright=pytest.importorskip("playwright.sync_api")
-    with playwright.sync_playwright() as runner:
-        browser=runner.chromium.launch()
-        try:
-            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion=reduced)
-            page.add_init_script("""Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
-                writeText:()=>new Promise(resolve=>{window.finishClipboard=resolve})
-            }})""")
-            page.goto(awareness_url)
-            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
-            assert page.request.put(awareness_url+"/api/agent",data={
-                "session_id":"motion-session","credential":"motion-device-key",
-                "web_url":"https://example.com/chat","state":"online",
-            }).ok
-            page.locator(".core").click()
-            page.locator(".thought-agent").click()
-            playwright.expect(page.locator("#credential")).to_have_value("motion-device-key")
-            auto=page.locator("#auto-refresh")
-            if auto.is_checked():
-                auto.uncheck()
-            refresh=page.locator("#refresh")
-            page.evaluate("""()=>{const fetchOriginal=window.fetch.bind(window);
-                window.fetch=(url,...args)=>url==='/api/agent'?new Promise((resolve,reject)=>{
-                    window.finishRefresh=()=>fetchOriginal(url,...args).then(resolve,reject)
-                }):fetchOriginal(url,...args)
-            }""")
-            before=refresh.bounding_box()
-            refresh.click()
-            playwright.expect(refresh).to_have_attribute("aria-busy","true")
-            assert refresh.locator("svg").evaluate("(n)=>getComputedStyle(n).animationName")=="control-rotate"
-            if reduced=="reduce":
-                assert refresh.locator("svg").evaluate("(n)=>getComputedStyle(n).animationDuration")=="0s"
-                assert refresh.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="solid"
-            during=refresh.bounding_box()
-            assert all(abs(before[k]-during[k])<=1 for k in ("x","y","width","height"))
-            page.wait_for_function("typeof window.finishRefresh==='function'")
-            page.evaluate("window.finishRefresh()")
-            playwright.expect(refresh).to_be_enabled()
-            assert refresh.get_attribute("aria-busy") is None
-            page.locator("#key-toggle").click()
-            reveal=page.locator("#reveal")
-            rect=reveal.bounding_box()
-            reveal.click()
-            playwright.expect(reveal).to_have_attribute("aria-pressed","true")
-            playwright.expect(page.locator("#credential")).to_have_attribute("type","text")
-            assert all(abs(rect[k]-reveal.bounding_box()[k])<=1 for k in ("x","y","width","height"))
-            copy=page.locator("#copy-key")
-            size=copy.bounding_box()
-            copy.click()
-            page.wait_for_function("typeof window.finishClipboard==='function'")
-            assert copy.get_attribute("data-copied") is None
-            page.evaluate("window.finishClipboard()")
-            playwright.expect(copy).to_have_attribute("data-copied","true")
-            assert all(abs(size[k]-copy.bounding_box()[k])<=1 for k in ("width","height"))
-            page.keyboard.press("Escape")
-            playwright.expect(page.locator("#agent")).to_be_hidden()
-            assert copy.get_attribute("data-copied") is None
-            playwright.expect(page.locator("#credential")).to_have_value("")
-            playwright.expect(reveal).to_have_attribute("aria-pressed","false")
         finally:
             browser.close()
 
@@ -979,13 +864,9 @@ def test_material_boundaries_preserve_native_control_geometry(awareness_url,widt
             assert prop(domain,"border-bottom-color")=="rgb(237, 169, 160)"
             domain.fill("")
             playwright.expect(domain).to_have_attribute("aria-invalid","false")
-            page.locator(".thought-agent").click()
-            page.mouse.move(0,0)
-            for node in (page.locator("#refresh"),page.locator(".auto-sync")):
-                assert prop(node,"background-color")=="rgba(0, 0, 0, 0)"
-                assert prop(node,"background-image")=="none"
+            page.locator(".thought-tools").click()
             page.emulate_media(forced_colors="active")
-            assert prop(page.locator("#auto-refresh"),"opacity")=="1"
+            assert prop(page.locator("#hosted-tools-perf-engine"),"opacity")=="1"
             page.locator(".thought-models").click()
             assert prop(select,"background-image")=="none"
         finally:
@@ -1030,10 +911,6 @@ def test_precision_targets_status_and_compact_geometry(awareness_url,width,heigh
             assert clear.evaluate("(n)=>n.matches(':focus')")
             clear.click()
             playwright.expect(field).to_have_value("")
-            page.locator(".thought-agent").click()
-            target(page.locator("#refresh"))
-            target(page.locator(".auto-sync"))
-            assert page.locator("#agent .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         finally:
             browser.close()
@@ -1049,7 +926,7 @@ def test_morphogenesis_rapid_retarget_and_resize_preserve_native_domains(awarene
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
-            for i,domain in enumerate(("models","service","tools","agent","tools","models","agent")):
+            for i,domain in enumerate(("models","service","tools","service","tools","models","service")):
                 page.locator(f".thought-{domain}").click()
                 playwright.expect(page.locator(f"#{domain}")).to_be_visible()
                 assert page.locator(".domain-branch:not([hidden]):not([inert])").count()==1
@@ -1078,7 +955,7 @@ def test_morphogenesis_fold_reawakens_without_retired_domains(awareness_url):
             root=page.locator("#awareness")
             core=page.locator(".core")
             core.click()
-            page.locator(".thought-agent").click()
+            page.locator(".thought-service").click()
             playwright.expect(root).to_have_attribute("data-phase","focused")
             # Interrupt the optical retirement without waiting for moving hit targets.
             page.evaluate("""async()=>{
@@ -1091,7 +968,6 @@ def test_morphogenesis_fold_reawakens_without_retired_domains(awareness_url):
                 core.click();await Promise.resolve();await Promise.resolve();
             }""")
             playwright.expect(root).to_have_attribute("data-phase","awake")
-            assert page.locator("#credential").input_value()==""
             page.locator(".thought-tools").click()
             playwright.expect(page.locator("#tools")).to_be_visible()
             page.emulate_media(reduced_motion="reduce")
@@ -1120,14 +996,6 @@ def test_control_system_dropdown_and_editor_replacement(awareness_url,width,heig
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
-            page.locator(".thought-agent").click()
-            for selector in ("#refresh",".auto-sync"):
-                node=page.locator(selector)
-                node.hover()
-                assert node.evaluate("(n)=>getComputedStyle(n).backgroundColor")=="rgba(0, 0, 0, 0)"
-                page.mouse.down()
-                assert node.evaluate("(n)=>getComputedStyle(n).backgroundColor")=="rgba(0, 0, 0, 0)"
-                page.mouse.up()
             page.locator(".thought-models").click()
             page.locator("#add-provider").click()
             playwright.expect(page.locator("#provider-overview")).to_be_hidden()
@@ -1215,7 +1083,7 @@ def test_living_properties_spatial_composition(awareness_url,width,height):
             page.goto(awareness_url)
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
-            for name in ("models","service","tools","agent"):
+            for name in ("models","service","tools"):
                 page.locator(f".thought-{name}").click()
                 branch=page.locator(f"#{name}")
                 rect=branch.bounding_box()
@@ -1291,7 +1159,7 @@ def test_instrument_projection_retires_with_domain(awareness_url,width,height):
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
             previous=None
-            for domain in ("service","tools","agent","models","service"):
+            for domain in ("service","tools","models","service"):
                 page.locator(f".thought-{domain}").click()
                 active=page.locator(f"#{domain}")
                 playwright.expect(active).to_be_visible()
@@ -1312,51 +1180,6 @@ def test_instrument_projection_retires_with_domain(awareness_url,width,height):
             assert page.locator(".domain-branch:not([hidden])").count()==0
             assert page.locator(".domain-branch").evaluate_all("(nodes)=>nodes.every(n=>n.inert&&!n.style.getPropertyValue('--instrument-growth'))")
             assert not errors
-        finally:
-            browser.close()
-
-@pytest.mark.parametrize("width,height", [(1440,900),(390,844),(320,640)])
-def test_optical_precision_long_key_and_rotation(awareness_url,width,height):
-    playwright=pytest.importorskip("playwright.sync_api")
-    with playwright.sync_playwright() as runner:
-        browser=runner.chromium.launch()
-        try:
-            page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
-            page.goto(awareness_url)
-            playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
-            def publish(key,state="online"):
-                assert page.request.put(awareness_url+"/api/agent",data={
-                    "session_id":"precision-session","credential":key,
-                    "web_url":"https://example.com/chat","state":state,
-                }).ok
-            key="precision-"+("a"*180)
-            publish(key)
-            page.locator(".core").click()
-            page.locator(".thought-agent").click()
-            playwright.expect(page.locator("#credential")).to_have_value(key)
-            page.locator("#auto-refresh").check()
-            page.locator("#key-toggle").click()
-            field=page.locator("#credential")
-            reveal=page.locator("#reveal")
-            copy=page.locator("#copy-key")
-            reveal.click()
-            playwright.expect(field).to_have_attribute("type","text")
-            boxes=[node.bounding_box() for node in (field,reveal,copy)]
-            centers=[b["y"]+b["height"]/2 for b in boxes]
-            assert max(centers)-min(centers)<=1
-            assert all(b["width"]>=44 and b["height"]>=44 for b in boxes)
-            assert page.locator("#agent .branch-content").evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
-            assert page.locator(".resonance-map").evaluate("(n)=>getComputedStyle(n).color")=="rgb(185, 227, 208)"
-            field.focus()
-            publish("rotated-device-key")
-            playwright.expect(field).to_have_value("rotated-device-key",timeout=10000)
-            playwright.expect(field).to_have_attribute("type","password")
-            playwright.expect(page.locator("#key-panel")).to_be_hidden()
-            playwright.expect(page.locator("#key-toggle")).to_be_focused()
-            assert copy.get_attribute("data-copied") is None
-            publish("rotated-device-key","error")
-            playwright.expect(page.locator("#awareness")).to_have_attribute("data-agent-state","error",timeout=10000)
-            assert page.locator(".resonance-map").evaluate("(n)=>getComputedStyle(n).color")=="rgb(224, 161, 151)"
         finally:
             browser.close()
 
@@ -1514,41 +1337,8 @@ def test_definitive_visual_evidence(awareness_url,width,height):
             capture("08-tools-toggle")
             page.locator(".capability").nth(1).click()
             capture("08-tools-both")
-            domain("agent")
-            capture("09-agent-disconnected")
-            guide=page.locator(".connection-help")
-            summary=guide.locator("summary")
-            summary.click()
-            # The native details state changes before its optical reveal settles.
-            page.wait_for_function("""()=>{
-                const guide=document.querySelector('.connection-help');
-                if(!guide.open)return false;
-                const end=guide.lastElementChild.getBoundingClientRect();
-                const bounds=guide.getBoundingClientRect();
-                return end.height>0 && end.bottom<=bounds.bottom+1;
-            }""")
-            last=guide.locator("p").last
-            last.scroll_into_view_if_needed()
-            playwright.expect(last).to_be_in_viewport()
-            capture("09-agent-guide")
-            summary.click()
-            page.wait_for_function("!document.querySelector('.connection-help').open")
-            assert page.request.put(awareness_url+"/api/agent",data={
-                "session_id":"visual-session","credential":"synthetic-device-key",
-                "web_url":"https://example.com/chat","state":"online",
-            }).ok
-            page.locator("#refresh").click()
-            playwright.expect(page.locator("#key-toggle")).to_be_enabled()
-            capture("09-agent")
-            page.locator("#key-toggle").click()
-            capture("10-agent-key")
-            page.locator("#reveal").click()
-            capture("10-agent-key-revealed")
-            page.locator("#reveal").click()
-            page.locator("#auto-refresh").uncheck()
-            capture("10-agent-auto-off")
             page.keyboard.press("Escape")
-            playwright.expect(page.locator("#agent")).to_be_hidden()
+            playwright.expect(page.locator("#tools")).to_be_hidden()
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#awareness")).to_have_attribute("data-phase","sleep")
             # Wait for the visual tail, not just the logical sleep state.
@@ -1623,14 +1413,10 @@ def test_domain_working_region_intrinsic_geometry(awareness_url,width,height):
             assert_compact()
             page.locator("#cancel-provider-editor").click()
             playwright.expect(page.locator("#provider-overview")).to_be_visible()
-            page.locator(".thought-agent").click()
-            guide=page.locator(".connection-help")
-            guide.locator("summary").click()
-            region=page.locator("#agent .branch-content")
+            page.locator(".thought-tools").click()
+            region=page.locator("#tools .branch-content")
             region.evaluate("(n)=>{n.tabIndex=0;n.focus()}")
             assert region.evaluate("(n)=>getComputedStyle(n).outlineStyle")=="none"
-            assert guide.evaluate("(n)=>getComputedStyle(n).borderTopWidth")=="0px"
-            assert abs(guide.bounding_box()["width"]-region.evaluate("(n)=>n.clientWidth-parseFloat(getComputedStyle(n).paddingLeft)-parseFloat(getComputedStyle(n).paddingRight)"))<=2
             assert region.evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
             field=page.locator(".thought-field").bounding_box()
             assert field["height"]>=(150 if width>740 else 110)

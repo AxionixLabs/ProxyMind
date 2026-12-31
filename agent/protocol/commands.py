@@ -20,25 +20,7 @@ from .json_value import (
 )
 from .model import ReviewIntent
 
-TurnControlStatus: typing.TypeAlias = typing.Literal[
-    "accepted",
-    "turn_not_active",
-    "turn_not_steerable",
-    "turn_mismatch",
-    "duplicate",
-]
-
 PromptSource: typing.TypeAlias = typing.Literal["none", "server", "client"]
-
-
-@dataclass(frozen=True, slots=True)
-class TurnControlReceipt:
-    """描述 Protocol Client 对中断等轮次控制命令的稳定回执。"""
-
-    status: TurnControlStatus
-    request_id: str
-    turn_id: str
-    client_message_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -4,7 +4,6 @@
 import typing
 
 from .commands import (
-    AgentListenCommand,
     CliCommand,
     DoctorCommand,
     ExecCommand,
@@ -39,7 +38,7 @@ def resolve_cli_output_mode(command: CliCommand) -> OutputMode:
             return "text"
         case ExecCommand() as output_command:
             return output_command.output_format
-        case AgentListenCommand() | InteractiveCommand() | ResumeCommand():
+        case InteractiveCommand() | ResumeCommand():
             return "tui"
         case _ as unreachable:
             typing.assert_never(unreachable)

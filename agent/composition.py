@@ -5,10 +5,7 @@ import functools
 import typing
 from pathlib import Path
 
-from agent.application.services import (
-    RuntimeServices,
-    SubscriptionRuntimeBuilder,
-)
+from agent.application.services import RuntimeServices
 from agent.application.tools.execution import ToolExecutionAdapter
 from agent.application.turns.commands import TurnApplication
 from agent.capabilities import (
@@ -65,7 +62,6 @@ def create_runtime_services(
     create_hook_registry: HookRegistryFactory,
     create_tool_runtime: ToolRuntimeBuilder,
     tool_execution: ToolExecutionAdapter,
-    create_subscription_runtime: SubscriptionRuntimeBuilder | None = None,
     create_workspace_runtime: WorkspaceRuntimeFactory | None = None,
     interactive_process_capability: InteractiveProcessCapability | None = None,
 ) -> RuntimeServices:
@@ -80,7 +76,6 @@ def create_runtime_services(
         tool_execution=tool_execution,
         create_hook_registry=create_hook_registry,
         create_tool_runtime=create_tool_runtime,
-        create_subscription_runtime=create_subscription_runtime,
         create_workspace_runtime=create_workspace_runtime,
         process_capability=open_process_capability(),
         interactive_process_capability=interactive_process_capability,

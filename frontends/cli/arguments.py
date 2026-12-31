@@ -19,8 +19,6 @@ RESUME_HELP = "Resume a previous interactive session"
 ARCHIVE_HELP = "Archive a previous interactive session"
 UNARCHIVE_HELP = "Restore an archived interactive session"
 COMPLETION_HELP = "Generate shell completion scripts"
-AGENT_HELP = "Manage remote task subscriptions"
-AGENT_LISTEN_HELP = "Listen for remotely dispatched tasks"
 UPGRADE_HELP = "Manage runtime component upgrades"
 UPGRADE_TOOL_SERVICE_HELP = "Update local tool service components"
 DOCTOR_HELP = "Diagnose the local runtime environment"
@@ -229,49 +227,6 @@ def create_cli_parser() -> CliArgumentParser:
             help=OPTION_HELP,
         )
         archive_parsers[archive_action] = archive_parser
-
-    agent_parser = subparsers.add_parser(
-        "agent",
-        prog=f"{const.APP_NAME} agent",
-        help=AGENT_HELP,
-        description="Manage remote task subscriptions.",
-        help_title=f"{const.APP_DESC} Agent",
-        usage="%(prog)s <COMMAND> [ARGS]",
-        add_help=False,
-    )
-    agent_subparsers = agent_parser.add_subparsers(
-        title="Commands",
-        dest="agent_command",
-        metavar="",
-        required=True,
-    )
-    listen_parser = agent_subparsers.add_parser(
-        "listen",
-        prog=f"{const.APP_NAME} agent listen",
-        help=AGENT_LISTEN_HELP,
-        description=(
-            "Listen for remotely dispatched tasks and keep the subscription "
-            "active."
-        ),
-        help_title=f"{const.APP_DESC} Agent Listen",
-        usage="%(prog)s [OPTIONS]",
-        add_help=False,
-    )
-    listen_options = listen_parser.add_argument_group("Options")
-    _add_tool_service_option(listen_options)
-    listen_options.add_argument(
-        "-h",
-        "--help",
-        action="help",
-        help=OPTION_HELP,
-    )
-    agent_options = agent_parser.add_argument_group("Options")
-    agent_options.add_argument(
-        "-h",
-        "--help",
-        action="help",
-        help=OPTION_HELP,
-    )
 
     upgrade_parser = subparsers.add_parser(
         "upgrade",
@@ -699,7 +654,7 @@ def create_cli_parser() -> CliArgumentParser:
         "help_topics",
         nargs="*",
         metavar="COMMAND",
-        help="Command path to show, for example agent listen",
+        help="Command path to show, for example mcp list",
     )
     help_options = help_parser.add_argument_group("Options")
     help_options.add_argument(
@@ -748,8 +703,6 @@ def create_cli_parser() -> CliArgumentParser:
         ("resume",): resume_parser,
         ("archive",): archive_parsers["archive"],
         ("unarchive",): archive_parsers["unarchive"],
-        ("agent",): agent_parser,
-        ("agent", "listen"): listen_parser,
         ("upgrade",): upgrade_parser,
         ("upgrade", const.TOOL_SERVICE_COMPONENT): upgrade_tool_service_parser,
         ("doctor",): doctor_parser,

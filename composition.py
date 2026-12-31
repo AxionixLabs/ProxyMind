@@ -11,7 +11,6 @@ from agent.adapters.protocol.native_sessions import NativeSessions
 from agent.adapters.protocol.native_tasks import NativeTasks
 from agent.adapters.protocol.native_terminals import NativeTerminals
 from agent.application import RuntimeServices
-from agent.application.services import SubscriptionRuntimeBuilder
 from agent.application.approvals.coordinator import ApprovalCoordinator
 from agent.application.approvals.legacy import DomainApprovalCoordinator
 from agent.application.approvals.network import NetworkApprovalService
@@ -32,7 +31,6 @@ from agent.domain.policies import PermissionSettings
 from agent.harness.execution.resources import ExecutionResources
 from agent.harness.process_resources import ProcessResourceOwner
 from agent.harness.sessions.root import RootConversationSession
-from agent.harness.subscription.owner import SubscriptionRuntimeOwner
 from agent.harness.sessions.workspace_change import WorkspaceChange
 from agent.ports import (
     AttachmentStatePort,
@@ -41,8 +39,6 @@ from agent.ports import (
     HookRegistryPort,
     ProcessLifecyclePort,
     ProcessResourcePort,
-    SubscriptionHost,
-    SubscriptionRuntime,
     TurnCompletionPresenterPort,
 )
 from agent.ports.presentation import ApplicationView
@@ -92,28 +88,6 @@ from observability.reporting import RunReport
 __all__ = ("ApplicationHost",)
 
 
-def _unconfigured_subscription_runtime(
-    _host: SubscriptionHost,
-) -> SubscriptionRuntime:
-    """返回明确配置错误，禁止入口隐式构造订阅实现。"""
-    raise RuntimeError("缺少订阅运行时配置")
-
-
-def _bind_subscription_runtime(
-    builder: SubscriptionRuntimeBuilder | None,
-    runtime_services: RuntimeServices,
-) -> typing.Callable[[SubscriptionHost], SubscriptionRuntime]:
-    """把完整订阅组合器绑定为 Harness owner 所需的最小工厂。"""
-    if builder is None:
-        return _unconfigured_subscription_runtime
-
-    def create(host: SubscriptionHost) -> SubscriptionRuntime:
-        """使用当前进程服务创建订阅运行时。"""
-        return builder(host, runtime_services)
-
-    return create
-
-
 def _observe_approval_snapshot_failure(
     error: BaseException,
     coordinator_id: str,
@@ -144,7 +118,7 @@ def _observe_resource_close_failure(
 class ApplicationHost:
     """组合进程级协作者，并向各入口暴露职责化端口。
 
-    本类只存在于组合边界，不拥有领域状态机。Session、工具、订阅、前端活动和资源
+    本类只存在于组合边界，不拥有领域状态机。Session、工具、前端活动和资源
     关闭分别由对应 owner 持有；调用方不得通过本类添加同义生命周期 facade。
     """
 
@@ -353,15 +327,7 @@ class ApplicationHost:
         self.terminals = NativeTerminals(self.local_sessions, self.conversation)
         self.service_runtime = ServiceRuntimeOwner()
 
-        self.subscription = SubscriptionRuntimeOwner(
-            self,
-            runtime_factory=_bind_subscription_runtime(
-                runtime_services.create_subscription_runtime,
-                runtime_services,
-            ),
-        )
         self.resources: ProcessResourcePort = ProcessResourceOwner(
-            close_subscription=self.subscription.close,
             cancel_service_startup=self.service_runtime.cancel_startup,
             close_approvals=self.approval_coordinator.close,
             close_workspace=self.workspace_runtime.close,

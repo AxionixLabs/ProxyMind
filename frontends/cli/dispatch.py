@@ -37,7 +37,6 @@ from observability import (
 )
 from protocol.schema.identifiers import short_uid
 from .commands import (
-    AgentListenCommand,
     ExecCommand,
     InteractiveCommand,
     ResumeCommand,
@@ -57,18 +56,6 @@ class _AttachmentState(typing.Protocol):
         ...
 
 
-class _SubscriptionSession(typing.Protocol):
-    """描述 CLI 临时订阅会话的生命周期。"""
-
-    def start(self) -> object:
-        """启动订阅监听。"""
-        ...
-
-    async def close(self) -> None:
-        """关闭订阅监听及其资源。"""
-        ...
-
-
 class CliCommandHost(ResumeApplicationHost, typing.Protocol):
     """描述 CLI 命令分发所需的最小应用宿主。"""
 
@@ -77,7 +64,6 @@ class CliCommandHost(ResumeApplicationHost, typing.Protocol):
     frontend: Frontend
     history_workspace: str
     lifecycle: ProcessLifecyclePort
-    subscription: _SubscriptionSession
 
 
 class RootTurnRunner(typing.Protocol):
@@ -140,9 +126,7 @@ async def run_selected_command(
     conversation_compactor: ConversationCompactor | None = None,
 ) -> RunResult | None:
     """按命令行参数分派到直接执行或交互入口。"""
-    if isinstance(command, AgentListenCommand):
-        command_name = "agent"
-    elif isinstance(command, ExecCommand):
+    if isinstance(command, ExecCommand):
         command_name = "exec"
     elif isinstance(command, (InteractiveCommand, ResumeCommand)):
         command_name = "tui"
@@ -162,15 +146,7 @@ async def run_selected_command(
     run_outcome: str | None = None
 
     try:
-        if isinstance(command, AgentListenCommand):
-            await _run_agent_listener_session(
-                host,
-                turn_runner=turn_runner,
-                turn_application_factory=turn_application_factory,
-                conversation_compactor=conversation_compactor,
-                protocol_client=protocol_client,
-            )
-        elif isinstance(command, ExecCommand):
+        if isinstance(command, ExecCommand):
             attachments: list[dict[str, typing.Any]] = []
             if command.images:
                 for image in command.images:
@@ -299,28 +275,6 @@ async def run_selected_command(
     return run_result
 
 
-async def _run_agent_listener_session(
-    host: CliCommandHost,
-    *,
-    turn_runner: RootTurnRunner | None,
-    turn_application_factory: TurnApplicationFactory | None,
-    conversation_compactor: ConversationCompactor | None,
-    protocol_client: LocalSessionsPort,
-) -> None:
-    """在普通 TUI 生命周期内运行临时远端请求监听器。"""
-    host.subscription.start()
-    await _run_tui_session(
-        host,
-        prompt=None,
-        images=(),
-        model=None,
-        turn_runner=turn_runner,
-        turn_application_factory=turn_application_factory,
-        conversation_compactor=conversation_compactor,
-        protocol_client=protocol_client,
-    )
-
-
 async def _run_tui_session(
     host: CliCommandHost,
     *,
@@ -338,31 +292,28 @@ async def _run_tui_session(
     for image in images:
         host.attach.add_pending_attachments(image)
 
-    try:
-        selected_turn_runner = run_root_turn if turn_runner is None else turn_runner
-        loop_kwargs: dict[str, typing.Any] = {
-            "initial_prompt": prompt,
-            "initial_images": images,
-            "initial_model": model,
-            "turn_runner": functools.partial(
-                selected_turn_runner,
-                host,
-            ),
-            "protocol_client": protocol_client,
-        }
-        review_turn_method = getattr(selected_turn_runner, "review", None)
-        if callable(review_turn_method):
-            loop_kwargs["review_turn_runner"] = functools.partial(
-                review_turn_method,
-                host,
-            )
-        if turn_application_factory is not None:
-            loop_kwargs["turn_application_factory"] = turn_application_factory
-        if conversation_compactor is not None:
-            loop_kwargs["conversation_compactor"] = conversation_compactor
-        await run_tui_loop(host, **loop_kwargs)
-    finally:
-        await host.subscription.close()
+    selected_turn_runner = run_root_turn if turn_runner is None else turn_runner
+    loop_kwargs: dict[str, typing.Any] = {
+        "initial_prompt": prompt,
+        "initial_images": images,
+        "initial_model": model,
+        "turn_runner": functools.partial(
+            selected_turn_runner,
+            host,
+        ),
+        "protocol_client": protocol_client,
+    }
+    review_turn_method = getattr(selected_turn_runner, "review", None)
+    if callable(review_turn_method):
+        loop_kwargs["review_turn_runner"] = functools.partial(
+            review_turn_method,
+            host,
+        )
+    if turn_application_factory is not None:
+        loop_kwargs["turn_application_factory"] = turn_application_factory
+    if conversation_compactor is not None:
+        loop_kwargs["conversation_compactor"] = conversation_compactor
+    await run_tui_loop(host, **loop_kwargs)
 
 
 async def _select_resume_session(

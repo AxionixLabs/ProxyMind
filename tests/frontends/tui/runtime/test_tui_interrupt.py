@@ -126,7 +126,6 @@ async def test_idle_ctrl_c_returns_normally_from_session_loop(
             has_pending_attachments=lambda: False,
             pending_attachments_snapshot=lambda: [],
         ),
-        subscription=SimpleNamespace(current=None),
         lifecycle=lifecycle,
         settings=SimpleNamespace(
             preference_config=lambda: pref_config,

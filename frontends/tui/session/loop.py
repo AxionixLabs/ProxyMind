@@ -57,7 +57,6 @@ from .turn import (
 from .turn_input import TuiTurnInputControl
 from ..adapters.markdown import render_tui_assistant_markdown
 from ..core.models import (
-    MailboxRunRequest,
     TranscriptBacktrackRequest
 )
 from ..core.runtime import (
@@ -68,7 +67,6 @@ from ..core.styles import failure_text_block
 from ..core.queued import TuiSubmission
 from ..core.submission import (
     TuiInterruptRequested,
-    TuiMailboxRunRequested,
     TuiTranscriptBacktrackRequested
 )
 from ..features.conversation import (
@@ -79,7 +77,6 @@ from ..features.conversation import (
     render_fork_interrupted,
     render_fork_result
 )
-from ..features.mailbox import render_mailbox_failure
 from ..features.processes import monitor_exec_status
 
 if typing.TYPE_CHECKING:
@@ -384,7 +381,6 @@ async def _run_tui_loop(
         decrease=dispatcher.decrease_reasoning_effort,
         increase=dispatcher.increase_reasoning_effort,
     )
-    dispatcher.mailbox.bind_listener()
     if initial_prompt is not None:
         runtime.submissions.enqueue_message(initial_prompt)
     attachment_start_pending = initial_prompt is None and bool(initial_images)
@@ -466,14 +462,6 @@ async def _run_tui_loop(
                     foreground_tasks,
                     requested.request,
                     protocol_client=protocol_client,
-                )
-                continue
-            except TuiMailboxRunRequested as requested:
-                await _handle_mailbox_run(
-                    host,
-                    runtime,
-                    dispatcher,
-                    requested.request,
                 )
                 continue
             except BaseException:
@@ -800,44 +788,6 @@ async def _execute_tui_review_command(
         exit_requested=_apply_turn_exit_request(host, runtime),
         retryable=retryable,
     )
-
-
-async def _handle_mailbox_run(
-    host: "TuiApplicationHost",
-    runtime: TuiRuntime,
-    dispatcher: TuiCommandDispatcher,
-    request: MailboxRunRequest
-) -> None:
-    """在主 TUI 轮次边界串行执行一条收件箱消息。"""
-    prepared = dispatcher.mailbox.prepare_run(request)
-    try:
-        if prepared is None:
-            return None
-        turn_id = prepared.turn_id
-        runtime.append_submitted_query(prepared.prompt, turn_id)
-
-        try:
-            await execute_tui_model_turn(
-                dispatcher.application,
-                runtime,
-                prepared.listener.run_message(
-                    prepared.message_id,
-                    turn_id=turn_id,
-                ),
-                stream_command_handler=dispatcher.handle_stream_command,
-                show_interrupt_notice=(
-                    lambda: not host.lifecycle.stop_event.is_set()
-                ),
-            )
-        except Exception as error:
-            render_mailbox_failure(
-                host,
-                "Mailbox run failed",
-                error,
-            )
-
-    finally:
-        dispatcher.mailbox.finish_run(request)
 
 
 async def _handle_transcript_backtrack(

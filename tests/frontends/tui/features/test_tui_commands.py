@@ -137,9 +137,6 @@ def test_root_command_completion_order_is_stable() -> None:
         "/hooks",
         "/review",
         "/agent",
-        "/listen",
-        "/mailbox",
-        "/web",
         "/diff",
         "/export",
         "/raw",
@@ -514,8 +511,6 @@ def test_command_matching_distinguishes_empty_and_argument_states() -> None:
         "/hooks",
         "/review",
         "/agent",
-        "/listen",
-        "/mailbox",
         "/ps",
         "/mcp",
         published.LINK,
@@ -554,16 +549,11 @@ def test_command_catalog_preserves_dispatch_and_input_policies() -> None:
         ("/diff", "local_snapshot"),
         ("/copy", "interactive_panel"),
         ("/ps", "local_snapshot"),
-        ("/listen status", "local_snapshot"),
         ("/mcp status", "local_snapshot"),
         ("/hooks", "interactive_panel"),
         ("/agent", "interactive_panel"),
-        ("/listen", "interactive_panel"),
-        ("/mailbox", "interactive_panel"),
         ("/mcp", "reject"),
         ("/skills", "interactive_panel"),
-        ("/listen start", "background_barrier"),
-        ("/listen stop", "background_barrier"),
         ("/mcp start", "background_barrier"),
         ("/mcp force", "background_barrier"),
         ("/stop", "background_action"),
@@ -619,10 +609,6 @@ def test_new_command_accepts_an_optional_session_name() -> None:
         "/MODEL gpt-test",
         "/provider",
         "/mcp start",
-        "/listen start",
-        "/listen stop",
-        "/listen status",
-        "/mailbox",
         "/review",
         "/review focus on auth",
         "/q",
@@ -640,7 +626,6 @@ def test_registered_slash_command_inputs_are_resolved(value) -> None:
         "/compact later",
         "/provider openai-main",
         "/mcp unknown",
-        "/listen restart",
         f"{published.MODE} app",
     ],
 )
@@ -1785,171 +1770,6 @@ async def test_dispatcher_routes_agent_to_the_management_surface(
 
 
 @pytest.mark.anyio
-async def test_dispatcher_routes_listener_status_to_stable_output(
-    monkeypatch,
-) -> None:
-    from frontends.tui.session import dispatch as dispatch_module
-
-    runtime = SimpleNamespace()
-    host = SimpleNamespace(
-        subscription=SimpleNamespace(current=None),
-        frontend=SimpleNamespace(
-            application=SimpleNamespace(emit=Mock()),
-        ),
-    )
-    render = Mock()
-    monkeypatch.setattr(
-        dispatch_module,
-        "render_listener_status",
-        render,
-    )
-    foreground = SimpleNamespace(
-        start_listener=Mock(),
-        wait=AsyncMock(),
-    )
-    dispatcher = TuiCommandDispatcher(
-        host,
-        runtime,
-        SimpleNamespace(),
-        foreground,
-    )
-
-    action = await dispatcher.dispatch("/listen status")
-
-    assert action is DispatchAction.HANDLED
-    render.assert_called_once_with(host)
-    foreground.start_listener.assert_not_called()
-    foreground.wait.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_dispatcher_runs_listener_action_selected_from_bare_menu(
-    monkeypatch,
-) -> None:
-    from frontends.tui.session import dispatch as dispatch_module
-
-    runtime = TuiRuntime()
-    host = SimpleNamespace(
-        subscription=SimpleNamespace(current=None),
-        frontend=SimpleNamespace(
-            application=SimpleNamespace(emit=Mock()),
-        ),
-    )
-    choose = AsyncMock(return_value="start")
-    monkeypatch.setattr(
-        dispatch_module,
-        "choose_listener_action",
-        choose,
-    )
-    foreground = SimpleNamespace(
-        start_listener=Mock(),
-        wait=AsyncMock(),
-    )
-    dispatcher = TuiCommandDispatcher(
-        host,
-        runtime,
-        SimpleNamespace(),
-        foreground,
-    )
-
-    action = await dispatcher.dispatch("/listen")
-
-    assert action is DispatchAction.HANDLED
-    choose.assert_awaited_once_with(runtime, host)
-    foreground.start_listener.assert_called_once_with("start")
-    foreground.wait.assert_awaited_once_with()
-
-
-@pytest.mark.anyio
-async def test_dispatcher_closes_listener_menu_without_starting_action(
-    monkeypatch,
-) -> None:
-    from frontends.tui.session import dispatch as dispatch_module
-
-    host = SimpleNamespace(
-        frontend=SimpleNamespace(
-            application=SimpleNamespace(emit=Mock()),
-        ),
-    )
-    choose = AsyncMock(return_value=None)
-    monkeypatch.setattr(
-        dispatch_module,
-        "choose_listener_action",
-        choose,
-    )
-    foreground = SimpleNamespace(
-        start_listener=Mock(),
-        wait=AsyncMock(),
-    )
-    dispatcher = TuiCommandDispatcher(
-        host,
-        TuiRuntime(),
-        SimpleNamespace(),
-        foreground,
-    )
-
-    action = await dispatcher.dispatch("/listen")
-
-    assert action is DispatchAction.HANDLED
-    foreground.start_listener.assert_not_called()
-    foreground.wait.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_dispatcher_routes_mailbox_to_summary_menu() -> None:
-    host = SimpleNamespace(
-        frontend=SimpleNamespace(
-            application=SimpleNamespace(emit=Mock()),
-        ),
-    )
-    dispatcher = TuiCommandDispatcher(
-        host,
-        TuiRuntime(),
-        SimpleNamespace(),
-        SimpleNamespace(),
-    )
-    dispatcher.mailbox.open = AsyncMock()
-
-    action = await dispatcher.dispatch("/mailbox")
-
-    assert action is DispatchAction.HANDLED
-    dispatcher.mailbox.open.assert_awaited_once_with()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("command", "expected_action"),
-    (("/listen start", "start"), ("/listen stop", "stop")),
-)
-async def test_dispatcher_runs_listener_transition_as_foreground_task(
-    command,
-    expected_action,
-) -> None:
-    foreground = SimpleNamespace(
-        start_listener=Mock(),
-        wait=AsyncMock(),
-    )
-    host = SimpleNamespace(
-        subscription=SimpleNamespace(current=None),
-        frontend=SimpleNamespace(
-            application=SimpleNamespace(emit=Mock()),
-        ),
-    )
-    dispatcher = TuiCommandDispatcher(
-        host,
-        TuiRuntime(),
-        SimpleNamespace(),
-        foreground,
-    )
-
-    action = await dispatcher.dispatch(command)
-
-    assert action is DispatchAction.HANDLED
-    foreground.start_listener.assert_called_once_with(expected_action)
-    foreground.wait.assert_awaited_once_with()
-
-
-@pytest.mark.anyio
 async def test_dispatcher_opens_agent_panel_without_interrupting(
     monkeypatch,
 ) -> None:
@@ -2344,20 +2164,6 @@ async def test_tool_service_stop_commits_one_final_status(error, expected) -> No
     assert statuses[0].renderable.plain_text == expected
     host.execution.unlink_service.assert_called_once_with()
     stop_runtime.assert_awaited_once_with()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("command,target",[("/web","https://example.test/chat"),("/web connect","http://127.0.0.1:8765/agent")])
-async def test_web_command_opens_the_declared_destination(monkeypatch,command,target):
-    from frontends.tui.session import dispatch as dispatch_module
-    opened = AsyncMock()
-    monkeypatch.setattr(dispatch_module.FileAssist,"open_url",opened)
-    host = SimpleNamespace(frontend=SimpleNamespace(application=SimpleNamespace(emit=Mock())),
-                           subscription=SimpleNamespace(current=SimpleNamespace(web_url="https://example.test/chat")))
-    dispatcher = TuiCommandDispatcher(host,SimpleNamespace(),SimpleNamespace(),SimpleNamespace(),
-                                      configuration_service_url=lambda:"http://127.0.0.1:8765")
-    assert await dispatcher.dispatch(command) is DispatchAction.HANDLED
-    opened.assert_awaited_once_with(target)
 
 
 def _completions(text: str):

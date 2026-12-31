@@ -30,7 +30,7 @@ def test_process_completion_store_isolates_snapshots_and_preserves_latest() -> N
     }
 
     assert store.retain(source, label="first")
-    source["items"].append({"name": "mailbox"})
+    source["items"].append({"name": "history"})
     assert store.snapshots() == ({
         "session_id": "session-a",
         "items": [{"name": "docs"}],

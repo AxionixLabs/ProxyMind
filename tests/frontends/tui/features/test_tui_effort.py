@@ -471,7 +471,6 @@ async def test_effort_command_updates_footer_context_immediately(
             has_pending_attachments=lambda: False,
             pending_attachments_snapshot=lambda: [],
         ),
-        subscription=SimpleNamespace(current=None),
         lifecycle=lifecycle,
         settings=SimpleNamespace(
             preference_config=lambda: stale_config,
@@ -534,7 +533,6 @@ async def test_tui_loop_wires_non_persistent_effort_shortcuts(
         attach=SimpleNamespace(
             has_pending_attachments=lambda: False,
         ),
-        subscription=SimpleNamespace(current=None),
         lifecycle=lifecycle,
         settings=SimpleNamespace(
             preference_config=lambda: pref_config,

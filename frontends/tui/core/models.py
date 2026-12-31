@@ -27,8 +27,6 @@ from frontends.tui.contracts.text import (
     LineFill,
 )
 from frontends.tui.contracts.transcript import (
-    MailboxEntry,
-    MailboxRunRequest,
     TranscriptBacktrackRequest,
     TranscriptExportResult,
 )
@@ -58,8 +56,6 @@ __all__ = (
     "FormattedText",
     "FragmentBlock",
     "LineFill",
-    "MailboxEntry",
-    "MailboxRunRequest",
     "TranscriptBacktrackRequest",
     "TranscriptExportResult",
     "ViewCompletion",

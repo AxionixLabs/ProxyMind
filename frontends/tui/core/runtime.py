@@ -88,8 +88,6 @@ from .keymap import (
 from .models import (
     CLOSE_MENU_FOOTER_HINT,
     FragmentBlock,
-    MailboxEntry,
-    MailboxRunRequest,
     MenuAction,
     MenuActionKind,
     MenuRequest,
@@ -111,7 +109,6 @@ from .styles import (
 from .submission import (
     TuiInputClosed,
     TuiInterruptRequested,
-    TuiMailboxRunRequested,
     TuiTranscriptBacktrackRequested,
     TuiSubmissionFlow
 )
@@ -133,7 +130,6 @@ from ..runtime.background import (
     DeferredBlockBuffer,
 )
 from ..runtime.lifecycle import ApplicationLifecycle
-from ..runtime.mailbox import MailboxOverlayCoordinator
 from ..runtime.resume_picker import ResumePickerCoordinator
 from ..runtime.startup import (
     StartupAnimation,
@@ -260,7 +256,6 @@ class TuiRuntime(object):
             is_full_screen_overlay_active=(
                 lambda: (
                     self.screen.transcript_overlay.active
-                    or self.screen.mailbox_overlay.active
                     or self.screen.static_pager.active
                     or self.screen.resume_picker.active
                 )
@@ -321,7 +316,6 @@ class TuiRuntime(object):
             scroll_transcript_page=self.viewport.scroll_page,
             toggle_raw_output_mode=self.toggle_raw_output_mode,
             toggle_transcript_overlay=self.toggle_transcript_overlay,
-            close_mailbox_overlay=self.close_mailbox_overlay,
             close_static_pager=self.close_static_pager,
             open_static_pager=(
                 lambda request: self._static_pager.open(
@@ -396,14 +390,6 @@ class TuiRuntime(object):
         )
         self._transcript_overlay = TranscriptOverlayCoordinator(
             overlay=self.screen.transcript_overlay,
-            viewport=self.viewport,
-            screen=self.screen,
-            cancel_history_backtrack=(
-                lambda: self.input_model.cancel_history_backtrack()
-            ),
-        )
-        self._mailbox_overlay = MailboxOverlayCoordinator(
-            overlay=self.screen.mailbox_overlay,
             viewport=self.viewport,
             screen=self.screen,
             cancel_history_backtrack=(
@@ -674,7 +660,6 @@ class TuiRuntime(object):
             self.active
             and not self.submission_deferred
             and not self.screen.transcript_overlay.active
-            and not self.screen.mailbox_overlay.active
             and not self.input_model.shell_mode
             and not self.screen.input.buffer.text
             and not self.has_pending_attachments
@@ -691,7 +676,6 @@ class TuiRuntime(object):
             self.active
             and not self.submission_deferred
             and not self.screen.transcript_overlay.active
-            and not self.screen.mailbox_overlay.active
             and not self.input_model.shell_mode
             and not self.screen.input.buffer.text
             and not self.has_pending_attachments
@@ -2045,38 +2029,6 @@ class TuiRuntime(object):
         """切换完整会话记录并协调原生滚屏任务。"""
         self._transcript_overlay.toggle()
 
-    def set_mailbox_entries(
-        self,
-        entries: typing.Iterable[MailboxEntry],
-        *,
-        listener_active: bool
-    ) -> None:
-        """把远端请求快照同步到静态收件箱画面。"""
-        self._mailbox_overlay.update(
-            entries,
-            listener_active=listener_active,
-        )
-
-    def mailbox_entries(self) -> tuple[MailboxEntry, ...]:
-        """返回已经过终端文本过滤的收件箱展示快照。"""
-        return self._mailbox_overlay.entries
-
-    def enqueue_mailbox_run(
-        self,
-        message_id: str,
-        *,
-        automatic: bool
-    ) -> None:
-        """把一条收件箱执行请求投递到 TUI 主输入事件队列。"""
-        self.submissions.message_queue.put_nowait(MailboxRunRequest(
-            message_id=str(message_id),
-            automatic=automatic,
-        ))
-
-    def close_mailbox_overlay(self) -> None:
-        """关闭全屏消息详情并恢复等待中的菜单流程。"""
-        self._mailbox_overlay.close()
-
     def open_static_pager(
         self,
         request: StaticPagerRequest,
@@ -2462,8 +2414,6 @@ class TuiRuntime(object):
         if isinstance(submission, TranscriptBacktrackRequest):
             raise TuiTranscriptBacktrackRequested(submission)
 
-        if isinstance(submission, MailboxRunRequest):
-            raise TuiMailboxRunRequested(submission)
 
         if isinstance(submission, TuiSubmission):
             self._consumed_submission = submission
@@ -2639,8 +2589,6 @@ class TuiRuntime(object):
 
         if self.screen.transcript_overlay.active:
             self.screen.set_transcript_overlay(False)
-        if self.screen.mailbox_overlay.active:
-            self._mailbox_overlay.close()
         if self.screen.static_pager.active:
             self._static_pager.close()
 
@@ -2667,18 +2615,6 @@ class TuiRuntime(object):
     ) -> ResumePickerResult:
         """打开全屏 Resume picker 并返回选择或取消。"""
         return await self._resume_picker.view(request)
-
-    async def view_mailbox_entry(
-        self,
-        entry_key: str,
-        *,
-        allow_menu: bool = False
-    ) -> bool:
-        """冻结原生滚屏并等待单条消息详情关闭。"""
-        return await self._mailbox_overlay.view_entry(
-            entry_key,
-            allow_menu=allow_menu,
-        )
 
     async def finish_startup_gate(self) -> None:
         """释放启动阶段独占画布并恢复主输入焦点。"""

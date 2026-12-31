@@ -58,7 +58,7 @@ def test_config_service_exposes_only_active_pages(tmp_path) -> None:
 
     paths = {route.path for route in app.routes}
 
-    assert {"/", "/pref", "/agent"} <= paths
+    assert {"/", "/pref"} <= paths
     assert {
         "/api/pref/providers",
         "/api/pref/providers/{provider_id}",
@@ -110,7 +110,6 @@ def test_anthropic_provider_is_available_in_config_and_page() -> None:
     assert "createConfirmation" in script
     assert "if (!confirm(" not in script
     assert not (asset_root() / "pref.html").exists()
-    assert not (asset_root() / "agent.html").exists()
 
 
 @pytest.mark.anyio
@@ -124,9 +123,6 @@ async def test_display_name_is_escaped_and_shared_by_manifest(tmp_path, monkeypa
         manifest = await client.get("/static/site.webmanifest")
     assert "<title>North &amp; South</title>" in page
     assert 'aria-label="Awaken North &amp; South"' in page
-    assert '<span class="resonance-local">Local client</span>' in page
-    assert "Connect in North &amp; South Web" in page
-    assert f"<code>{const.APP_NAME} agent listen</code>" in page
     assert "__APP_" not in page
     assert manifest.headers["content-type"].startswith("application/manifest+json")
     assert manifest.json()["name"] == manifest.json()["short_name"] == "North & South"
@@ -140,15 +136,15 @@ async def test_configuration_domains_share_single_document(tmp_path) -> None:
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         root = await client.get("/")
-        for route in ("/pref", "/agent"):
+        for route in ("/pref",):
             response = await client.get(route)
             assert response.status_code == 200
             assert response.text == root.text
-        for name in ("awareness.js", "preferences.js", "scene.js", "agent.js", "awareness.css", "navigation.js", "confirmation.js", "ocean.js", "control-policy.js"):
+        for name in ("awareness.js", "preferences.js", "scene.js", "awareness.css", "navigation.js", "confirmation.js", "ocean.js", "control-policy.js"):
             assert (await client.get(f"/static/{name}")).status_code == 200
     assert 'id="consciousness"' in root.text
     assert 'id="ocean"' in root.text
-    for domain in ("models", "service", "tools", "agent"):
+    for domain in ("models", "service", "tools"):
         assert f'id="{domain}"' in root.text
 
 

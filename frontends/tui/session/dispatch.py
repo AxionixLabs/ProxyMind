@@ -10,7 +10,6 @@ from dataclasses import (
     replace
 )
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from agent.ports.conversation import LocalSessionsPort
 from agent.ports.session_deletion import SessionDeletionResult
@@ -31,7 +30,6 @@ from infrastructure.platform.file_assist import FileAssist
 from infrastructure.platform.git_review import WorkspaceReviewGitService
 from protocol.schema.review import ReviewTarget
 from infrastructure.services.runtime_setup import service_runtime_asset_missing
-from metadata import const
 from protocol.schema.identifiers import (
     new_request_id,
     normalize_request_id,
@@ -93,12 +91,6 @@ from ..features.history import (
     choose_history_session,
 )
 from ..features.hooks import manage_hooks
-from ..features.listener import (
-    choose_listener_action,
-    parse_listener_command,
-    render_listener_status
-)
-from ..features.mailbox import TuiMailboxFeature
 from ..features.mcp import (
     McpAction,
     all_mcp_request,
@@ -238,7 +230,6 @@ class TuiCommandDispatcher(object):
         self.review_catalog = review_catalog or review_git
         self.review_preparation = review_preparation or review_git
         self.application = host.frontend.application
-        self.mailbox = TuiMailboxFeature(runtime, host)
         self._goal: GoalRun | None = None
         self._prepared_review: ReviewTarget | None = None
         self._local_tasks: dict[str, asyncio.Task[None]] = {}
@@ -298,11 +289,6 @@ class TuiCommandDispatcher(object):
                 name="tui preferences browser",
                 factory=self._open_preferences,
             ),
-            "web": lambda request: StreamLocalAction(
-                key="web",
-                name="tui web browser",
-                factory=lambda: self._open_web(connect=request.normalized == "/web connect"),
-            ),
             "tools": lambda _request: StreamLocalAction(
                 key="tools",
                 name="tui tools snapshot",
@@ -318,15 +304,6 @@ class TuiCommandDispatcher(object):
                 lambda: self.foreground_tasks.start(
                     "Agents menu",
                     lambda: manage_agents(self.runtime, self.host),
-                )
-            ),
-            "listen": lambda request: self._resolve_stream_listener_action(
-                request.normalized
-            ),
-            "mailbox": lambda _request: StreamBarrierAction(
-                lambda: self.foreground_tasks.start(
-                    "Mailbox menu",
-                    self.mailbox.open,
                 )
             ),
             "diff": lambda _request: self._diff_local_action(),
@@ -650,36 +627,6 @@ class TuiCommandDispatcher(object):
             )
         return resolver(request)
 
-    def _resolve_stream_listener_action(
-        self,
-        command: str,
-    ) -> StreamResolvedAction:
-        """解析活动轮次中的监听器查询、菜单或状态切换。"""
-        is_listener, action = parse_listener_command(command)
-        if not is_listener:
-            raise RuntimeError(
-                "Registered listener stream action received invalid input"
-            )
-        if action is None:
-            return StreamBarrierAction(lambda: self.foreground_tasks.start(
-                "Listener menu",
-                self._choose_stream_listener_action,
-            ))
-        if action == "status":
-            return StreamLocalAction(
-                key="listen",
-                name="tui listener status",
-                factory=lambda: _run_immediate_stream_action(
-                    lambda: render_listener_status(self.host)
-                ),
-            )
-        return StreamBarrierAction(
-            lambda: self.foreground_tasks.start_listener(
-                action,
-                on_succeeded=self.mailbox.bind_listener,
-            )
-        )
-
     def _resolve_stream_mcp_action(
         self,
         command: str,
@@ -937,33 +884,6 @@ class TuiCommandDispatcher(object):
             ))
         self._present()
 
-    async def _open_web(self, *, connect: bool = False) -> None:
-        """打开订阅提供的对话页，或本机连接资料页。"""
-        try:
-            if connect:
-                provider = self.configuration_service_url
-                if provider is None:
-                    raise RuntimeError("configuration service is unavailable")
-                url = f"{provider()}/agent"
-            else:
-                listener = self.host.subscription.current
-                url = listener.web_url if listener is not None else None
-                if not url:
-                    self._present(text_block("• Start /listen start first, then use /web. Use /web connect to copy your API Key."))
-                    self._present()
-                    return
-            parsed = urlsplit(url)
-            if parsed.scheme not in {"https", "http"} or not parsed.hostname or parsed.username or parsed.password:
-                raise ValueError("invalid web address")
-            await FileAssist.open_url(url)
-        except Exception as failure:
-            self._present(failure_text_block(f"Failed to open {const.APP_DESC} Web: {failure}"))
-        else:
-            self._present(info_text_block(
-                f"Opened {url} in your browser.",
-            ))
-        self._present()
-
     def _task_snapshot_action(self, request: StreamCommandRequest) -> StreamLocalAction:
         """活动任务内只允许查询、暂停或清除已有目标。"""
         return StreamLocalAction(
@@ -1005,16 +925,6 @@ class TuiCommandDispatcher(object):
     async def _choose_skill(self) -> None:
         """打开当前运行时可用的 skill 选择面板。"""
         await choose_skill(self.runtime, self.host.settings.config, await self.host.skill_catalog())
-
-    async def _choose_stream_listener_action(self) -> None:
-        """选择并启动不会中断当前模型轮次的监听器操作。"""
-        action = await choose_listener_action(self.runtime, self.host)
-        if action is None:
-            return None
-        self.foreground_tasks.start_listener(
-            action,
-            on_succeeded=self.mailbox.bind_listener,
-        )
 
     async def _dispatch_mcp(self, mcp_action: McpAction | None) -> None:
         """执行即时 MCP 操作或建立可取消前台任务。"""
@@ -1346,28 +1256,6 @@ class TuiCommandDispatcher(object):
             await manage_agents(self.runtime, self.host)
             return DispatchAction.HANDLED
 
-        is_listener_command, listener_action = parse_listener_command(command)
-
-        if is_listener_command:
-            if listener_action is None:
-                listener_action = await choose_listener_action(
-                    self.runtime,
-                    self.host,
-                )
-                if listener_action is None:
-                    return DispatchAction.HANDLED
-            if listener_action == "status":
-                render_listener_status(self.host)
-            else:
-                self.foreground_tasks.start_listener(listener_action)
-                await self.foreground_tasks.wait()
-                self.mailbox.bind_listener()
-            return DispatchAction.HANDLED
-
-        if matches_command(command, "mailbox"):
-            await self.mailbox.open()
-            return DispatchAction.HANDLED
-
         if matches_command(command, "diff"):
             self._start_local_action(self._diff_local_action())
             return DispatchAction.HANDLED
@@ -1424,10 +1312,6 @@ class TuiCommandDispatcher(object):
 
         if matches_command(command, "preferences"):
             await self._open_preferences()
-            return DispatchAction.HANDLED
-
-        if command in {"/web", "/web connect"}:
-            await self._open_web(connect=command == "/web connect")
             return DispatchAction.HANDLED
 
         if matches_command(command, "compact"):

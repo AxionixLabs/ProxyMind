@@ -19,7 +19,6 @@ from agent.ports import (
     McpSessionPort,
     ProcessLifecyclePort,
     RootConversationPort,
-    SubscriptionRuntime,
     TurnForegroundLifecyclePort,
     WorkspaceRuntime,
 )
@@ -47,7 +46,6 @@ __all__ = (
     "TuiServiceRuntimePort",
     "TuiSettingsPort",
     "TuiSubagentPort",
-    "TuiSubscriptionOwnerPort",
 )
 
 
@@ -175,20 +173,6 @@ class TuiServiceRuntimePort(typing.Protocol):
         ...
 
 
-class TuiSubscriptionOwnerPort(typing.Protocol):
-    """定义 TUI 订阅监听器的启动、观察和暂停边界。"""
-
-    current: SubscriptionRuntime | None
-
-    def start(self) -> SubscriptionRuntime:
-        """启动或复用订阅监听器。"""
-        ...
-
-    async def pause(self) -> None:
-        """暂停订阅传输并保留收件箱。"""
-        ...
-
-
 class TuiSubagentPort(typing.Protocol):
     """定义 TUI 子执行线程管理界面的读取和控制边界。"""
 
@@ -259,7 +243,6 @@ class TuiApplicationHost(ResumeApplicationHost, typing.Protocol):
     subagents: TuiSubagentPort
     terminals: KernelTerminalPort
     thread_tasks: ThreadTasksPort
-    subscription: TuiSubscriptionOwnerPort
     workspace_runtime: WorkspaceRuntime
 
 

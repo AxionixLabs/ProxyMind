@@ -76,7 +76,6 @@ def test_agent_responsibility_packages_are_physical() -> None:
         "harness/process_resources.py",
         "harness/tools/__init__.py",
         "harness/tools/client_calls.py",
-        "harness/subscription/owner.py",
         "harness/sessions/conversation.py",
         "harness/sessions/loop.py",
         "harness/sessions/owner.py",
@@ -270,9 +269,8 @@ def test_agent_application_public_api_is_minimal() -> None:
     assert imported_modules == {"services", "turns.commands"}
 
 
-def test_runtime_services_keep_model_control_and_subscription_wiring_explicit(
-) -> None:
-    """确保组合服务不再由 CLI 或订阅宿主动态发现。"""
+def test_runtime_services_keep_model_control_wiring_explicit() -> None:
+    """确保组合服务显式提供模型控制。"""
     services_path = PROJECT_ROOT / "agent" / "application" / "services.py"
     services_source = services_path.read_text(encoding="utf-8-sig")
     services_tree = ast.parse(services_source, filename=str(services_path))
@@ -293,13 +291,6 @@ def test_runtime_services_keep_model_control_and_subscription_wiring_explicit(
     factory_body = factory.split("def create_runtime_services(", 1)[1]
     assert "RuntimeProtocolClient" not in factory_body
     assert "open_model_capability(" not in factory_body
-    assert "class SubscriptionRuntimeBuilder(typing.Protocol)" in services_source
-
-    subscription_port_source = (
-        PROJECT_ROOT / "agent" / "ports" / "subscription.py"
-    ).read_text(encoding="utf-8-sig")
-    assert "SubscriptionRuntimeBuilder" not in subscription_port_source
-
     cli_source = (
         PROJECT_ROOT / "frontends" / "cli" / "bootstrap.py"
     ).read_text(encoding="utf-8-sig")

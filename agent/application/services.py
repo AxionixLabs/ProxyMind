@@ -13,8 +13,6 @@ from agent.ports import (
     HookRegistryFactory,
     InteractiveProcessCapability,
     ProcessCapability,
-    SubscriptionHost,
-    SubscriptionRuntime,
     ToolRuntimeBuilder,
 )
 from agent.ports.workspace import WorkspaceRuntimeFactory
@@ -25,22 +23,6 @@ TurnApplicationFactory: typing.TypeAlias = Callable[
     [str | Path],
     TurnApplication[typing.Any],
 ]
-
-
-class SubscriptionRuntimeBuilder(typing.Protocol):
-    """定义组合层创建订阅前端运行时所需的完整依赖。
-
-    实现方可以使用进程级服务绑定根轮次和环境能力，但不得从最小订阅宿主动态发现
-    组合对象；调用方在创建 Harness 生命周期 owner 前完成依赖绑定。
-    """
-
-    def __call__(
-        self,
-        host: SubscriptionHost,
-        runtime_services: "RuntimeServices",
-    ) -> SubscriptionRuntime:
-        """使用显式宿主和进程服务创建一个订阅运行时。"""
-        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +39,6 @@ class RuntimeServices:
     tool_execution: ToolExecutionAdapter
     create_hook_registry: HookRegistryFactory
     create_tool_runtime: ToolRuntimeBuilder
-    create_subscription_runtime: SubscriptionRuntimeBuilder | None = None
     create_workspace_runtime: WorkspaceRuntimeFactory | None = None
     process_capability: ProcessCapability | None = None
     interactive_process_capability: InteractiveProcessCapability | None = None
@@ -83,11 +64,6 @@ class RuntimeServices:
             raise TypeError("hook registry factory must be callable")
         if not callable(self.create_tool_runtime):
             raise TypeError("tool runtime factory must be callable")
-        if (
-            self.create_subscription_runtime is not None
-            and not callable(self.create_subscription_runtime)
-        ):
-            raise TypeError("subscription runtime factory must be callable")
         if (
             self.create_workspace_runtime is not None
             and not callable(self.create_workspace_runtime)

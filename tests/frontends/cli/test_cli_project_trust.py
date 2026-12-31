@@ -12,7 +12,6 @@ from metadata import const
 
 from frontends.cli import bootstrap
 from frontends.cli.commands import (
-    AgentListenCommand,
     ExecCommand,
     InteractiveCommand,
 )
@@ -22,7 +21,7 @@ from frontends.output.application import (
     JsonApplicationSink,
 )
 from agent.ports.presentation import ApplicationView
-from agent.ports import ProtocolCommandClient
+from agent.ports.conversation import LocalSessionsPort
 from infrastructure.services.runtime_setup import resolve_service_runtime
 from agent.harness.hooks.registry import HookRegistry
 from frontends.tui.core.runtime import TuiRuntime
@@ -58,7 +57,7 @@ def _runtime_services() -> SimpleNamespace:
         environment_capability=SimpleNamespace(clear_cache=Mock()),
         create_hook_registry=lambda **kwargs: HookRegistry(**kwargs),
         create_turn_application=Mock(),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         tool_service_capability=None,
     )
 
@@ -796,7 +795,7 @@ async def test_noninteractive_exec_never_requests_directory_trust(
 
 
 @pytest.mark.anyio
-async def test_agent_listen_uses_tui_directory_trust(
+async def test_interactive_command_uses_tui_directory_trust(
     monkeypatch,
     tmp_path,
 ) -> None:
@@ -829,7 +828,7 @@ async def test_agent_listen_uses_tui_directory_trust(
     monkeypatch.setattr(bootstrap, "_confirm_tui_project_trust", confirm)
 
     result = await bootstrap._run_application(
-        AgentListenCommand(),
+        InteractiveCommand(),
         str(tmp_path / "main.py"),
         SimpleNamespace(),
         (),

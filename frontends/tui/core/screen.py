@@ -70,11 +70,7 @@ from frontends.tui.contracts.resume import (
     ResumePreview,
     ResumeRow,
 )
-from frontends.tui.contracts.screen import (
-    MailboxScreenPort,
-    ResumePickerScreenPort,
-)
-from frontends.tui.contracts.transcript import MailboxEntry
+from frontends.tui.contracts.screen import ResumePickerScreenPort
 from frontends.tui.runtime.lifecycle import TerminalApplication
 from .approval import TuiApproval
 from .approval_render import TUI_APPROVAL_STYLE
@@ -100,10 +96,6 @@ from .keymap import (
     bind_key_action,
     binding_labels,
     primary_binding_label,
-)
-from .mailbox import (
-    TuiMailboxOverlay,
-    format_mailbox_count,
 )
 from .menu import (
     TUI_MENU_STYLE,
@@ -167,8 +159,6 @@ from ..rendering.screen.layout import (
     measure_overlay_layout
 )
 from ..rendering.screen.overlays import (
-    mailbox_header_fragments,
-    mailbox_separator_fragments,
     static_pager_header_fragments,
     static_pager_separator_fragments,
     transcript_header_fragments,
@@ -211,7 +201,7 @@ def _prompt_color_depth(level: TerminalColorLevel) -> ColorDepth:
     return ColorDepth.DEPTH_4_BIT
 
 
-class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
+class TuiScreen(ResumePickerScreenPort):
     """持有单一 Application、视觉组件和布局尺寸策略。"""
 
     INPUT_TEXT_LEFT_MARGIN: typing.Final[int] = QUERY_PREFIX_WIDTH
@@ -247,7 +237,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         scroll_transcript_page: typing.Callable[[int], None],
         toggle_raw_output_mode: typing.Callable[[], None],
         toggle_transcript_overlay: typing.Callable[[], None],
-        close_mailbox_overlay: typing.Callable[[], None],
         close_static_pager: typing.Callable[[], None],
         request_resume_preview: typing.Callable[[ResumeRow, int, int], None],
         request_resume_transcript: typing.Callable[[ResumeRow, int, int], None],
@@ -289,7 +278,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         self._scroll_transcript_page = scroll_transcript_page
         self._toggle_raw_output_mode = toggle_raw_output_mode
         self._toggle_transcript_overlay = toggle_transcript_overlay
-        self._close_mailbox_overlay = close_mailbox_overlay
         self._close_static_pager = close_static_pager
         self._open_static_pager = open_static_pager
         self._request_resume_preview = request_resume_preview
@@ -525,11 +513,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             get_snapshot=self.document.transcript_snapshot,
             invalidate=self.invalidate,
         )
-        self.mailbox_overlay = TuiMailboxOverlay(
-            get_width=lambda: self.terminal_width,
-            get_height=lambda: self._mailbox_overlay_height(),
-            invalidate=self.invalidate,
-        )
         self.static_pager = TuiStaticPager(
             get_width=lambda: self.terminal_width,
             get_height=lambda: self._static_pager_height(),
@@ -548,12 +531,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             focusable=True,
             modal=True,
             key_bindings=self._transcript_overlay_key_bindings(),
-        )
-        self.mailbox_overlay_control = FormattedTextControl(
-            self.mailbox_overlay.visible_fragments,
-            focusable=True,
-            modal=True,
-            key_bindings=self._mailbox_overlay_key_bindings(),
         )
         self.static_pager_control = FormattedTextControl(
             self.static_pager.visible_fragments,
@@ -620,57 +597,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                 ),
             ],
             height=self._transcript_overlay_footer_dimension,
-            window_too_small=Window(),
-        )
-        self.mailbox_overlay_window = Window(
-            content=self.mailbox_overlay_control,
-            height=self._mailbox_overlay_dimension,
-            wrap_lines=False,
-            always_hide_cursor=True,
-            dont_extend_height=True,
-            char=" ",
-        )
-        self.mailbox_overlay_header = Window(
-            content=FormattedTextControl(
-                self._mailbox_overlay_header_fragments
-            ),
-            height=self._mailbox_overlay_header_dimension,
-            dont_extend_height=True,
-            char=" ",
-        )
-        self.mailbox_overlay_footer = HSplit(
-            [
-                Window(
-                    content=FormattedTextControl(
-                        self._mailbox_overlay_separator_fragments
-                    ),
-                    height=Dimension.exact(1),
-                    dont_extend_height=True,
-                    char=" ",
-                ),
-                Window(
-                    content=FormattedTextControl(
-                        self._mailbox_overlay_primary_help_fragments
-                    ),
-                    height=Dimension.exact(1),
-                    dont_extend_height=True,
-                    char=" ",
-                ),
-                Window(
-                    content=FormattedTextControl(
-                        self._mailbox_overlay_secondary_help_fragments
-                    ),
-                    height=Dimension.exact(1),
-                    dont_extend_height=True,
-                    char=" ",
-                ),
-                Window(
-                    height=Dimension.exact(1),
-                    dont_extend_height=True,
-                    char=" ",
-                ),
-            ],
-            height=self._mailbox_overlay_footer_dimension,
             window_too_small=Window(),
         )
         self.static_pager_window = TerminalHyperlinkWindow(
@@ -1075,16 +1001,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             height=self._transcript_overlay_canvas_dimension,
             window_too_small=Window(),
         )
-        self.mailbox_overlay_canvas = HSplit(
-            [
-                self.mailbox_overlay_header,
-                self.mailbox_overlay_window,
-                self.mailbox_overlay_footer,
-            ],
-            align=VerticalAlign.TOP,
-            height=self._mailbox_overlay_canvas_dimension,
-            window_too_small=Window(),
-        )
         self.static_pager_canvas = HSplit(
             [
                 self.static_pager_header,
@@ -1125,7 +1041,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                     filter=Condition(lambda: (
                         not self._startup_gate_active
                         and not self.transcript_overlay.active
-                        and not self.mailbox_overlay.active
                         and not self.static_pager.active
                         and not self.resume_picker.active
                         and not self.directory_trust.active
@@ -1136,18 +1051,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                     filter=Condition(lambda: (
                         not self._startup_gate_active
                         and self.transcript_overlay.active
-                        and not self.mailbox_overlay.active
-                        and not self.static_pager.active
-                        and not self.resume_picker.active
-                        and not self.directory_trust.active
-                    )),
-                ),
-                ConditionalContainer(
-                    self.mailbox_overlay_canvas,
-                    filter=Condition(lambda: (
-                        not self._startup_gate_active
-                        and self.mailbox_overlay.active
-                        and not self.transcript_overlay.active
                         and not self.static_pager.active
                         and not self.resume_picker.active
                         and not self.directory_trust.active
@@ -1159,7 +1062,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                         not self._startup_gate_active
                         and self.static_pager.active
                         and not self.transcript_overlay.active
-                        and not self.mailbox_overlay.active
                         and not self.resume_picker.active
                         and not self.directory_trust.active
                     )),
@@ -1170,7 +1072,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                         not self._startup_gate_active
                         and self.resume_picker.active
                         and not self.transcript_overlay.active
-                        and not self.mailbox_overlay.active
                         and not self.static_pager.active
                         and not self.directory_trust.active
                     )),
@@ -1185,7 +1086,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
                         self._startup_gate_active
                         and not self.directory_trust.active
                         and not self.transcript_overlay.active
-                        and not self.mailbox_overlay.active
                         and not self.static_pager.active
                         and not self.resume_picker.active
                     )),
@@ -1461,8 +1361,7 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         if active == self.transcript_overlay.active:
             return False
         if active and (
-            self.mailbox_overlay.active
-            or self.static_pager.active
+            self.static_pager.active
             or self.resume_picker.active
             or self._full_screen_overlay_blocked()
         ):
@@ -1491,75 +1390,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         self.invalidate()
         return True
 
-    def set_mailbox_entries(
-        self,
-        entries: typing.Iterable[MailboxEntry],
-        *,
-        listener_active: bool
-    ) -> bool:
-        """更新收件箱快照并在内容变化时刷新当前画面。"""
-        previous_count = self.mailbox_overlay.pending_count
-        changed = self.mailbox_overlay.update(
-            entries,
-            listener_active=listener_active,
-        )
-        if (
-            changed
-            and not self.mailbox_overlay.active
-            and previous_count != self.mailbox_overlay.pending_count
-        ):
-            self.invalidate()
-        return changed
-
-    def set_mailbox_overlay(
-        self,
-        active: bool,
-        *,
-        entry_key: str | None = None,
-        allow_menu: bool = False,
-    ) -> bool:
-        """切换全屏收件箱、终端画面和键盘焦点。"""
-        active = bool(active)
-        if active == self.mailbox_overlay.active:
-            return False
-        menu_only = allow_menu and self.bottom_pane.is_active("menu")
-        if active and (
-            self.transcript_overlay.active
-            or self.static_pager.active
-            or self.resume_picker.active
-            or (
-                self._full_screen_overlay_blocked()
-                and not menu_only
-            )
-        ):
-            return False
-
-        if active:
-            try:
-                self._enter_full_screen_overlay()
-                if not self.mailbox_overlay.open(entry_key or ""):
-                    self._leave_full_screen_overlay()
-                    self._restore_overlay_focus()
-                    return False
-                self.application.layout.focus(self.mailbox_overlay_control)
-            except BaseException:
-                self.mailbox_overlay.abort()
-                try:
-                    self._leave_full_screen_overlay()
-                finally:
-                    self._restore_overlay_focus()
-                raise
-        else:
-            try:
-                self.mailbox_overlay.close()
-            finally:
-                try:
-                    self._leave_full_screen_overlay()
-                finally:
-                    self._restore_overlay_focus()
-        self.invalidate()
-        return True
-
     def set_static_pager(
         self,
         active: bool,
@@ -1573,7 +1403,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             return False
         if active and (
             self.transcript_overlay.active
-            or self.mailbox_overlay.active
             or self.resume_picker.active
             or self._full_screen_overlay_blocked(
             allow_approval=allow_approval,
@@ -1629,7 +1458,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             return False
         if active and (
             self.transcript_overlay.active
-            or self.mailbox_overlay.active
             or self.static_pager.active
             or self._full_screen_overlay_blocked()
         ):
@@ -2115,12 +1943,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             self.application.layout.focus(self.transcript_overlay_control)
             return None
         if (
-            hasattr(self, "mailbox_overlay")
-            and self.mailbox_overlay.active
-        ):
-            self.application.layout.focus(self.mailbox_overlay_control)
-            return None
-        if (
             hasattr(self, "static_pager")
             and self.static_pager.active
         ):
@@ -2173,12 +1995,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             and self.transcript_overlay.active
         ):
             self.application.layout.focus(self.transcript_overlay_control)
-            return None
-        if (
-            hasattr(self, "mailbox_overlay")
-            and self.mailbox_overlay.active
-        ):
-            self.application.layout.focus(self.mailbox_overlay_control)
             return None
         if (
             hasattr(self, "static_pager")
@@ -2424,11 +2240,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         return render_footer_fragments(
             mode=mode,
             width=self.terminal_width,
-            mailbox_label=(
-                f"Mailbox {format_mailbox_count(self.mailbox_overlay.pending_count)}"
-                if self.mailbox_overlay.pending_count
-                else ""
-            ),
             model_label=context.model,
             permissions_label=context.permissions_label,
             raw_output_label=(
@@ -2463,7 +2274,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         overlay_available = Condition(
             lambda: (
                 not self.transcript_overlay.active
-                and not self.mailbox_overlay.active
                 and not self.static_pager.active
                 and not self.resume_picker.active
                 and not self._full_screen_overlay_blocked()
@@ -2654,88 +2464,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
         return bindings
 
-    def _mailbox_overlay_key_bindings(self) -> KeyBindings:
-        """创建只读消息详情的滚动、翻页和退出按键。"""
-        bindings = KeyBindings()
-        pager = self.keymap.pager
-
-        @bindings.add("escape", eager=True)
-        def _(event) -> None:
-            _ = event
-            self._close_mailbox_overlay()
-
-        def close(event) -> None:
-            _ = event
-            self._close_mailbox_overlay()
-
-        self._add_configured_bindings(
-            bindings,
-            pager.close,
-            close,
-        )
-
-        def scroll_up(event) -> None:
-            _ = event
-            self.mailbox_overlay.scroll_lines(-1)
-
-        self._add_configured_bindings(
-            bindings,
-            pager.scroll_up,
-            scroll_up,
-        )
-
-        def scroll_down(event) -> None:
-            _ = event
-            self.mailbox_overlay.scroll_lines(1)
-
-        self._add_configured_bindings(
-            bindings,
-            pager.scroll_down,
-            scroll_down,
-        )
-
-        def page_up(event) -> None:
-            _ = event
-            self.mailbox_overlay.scroll_page(-1)
-
-        self._add_configured_bindings(
-            bindings,
-            pager.page_up,
-            page_up,
-        )
-
-        def page_down(event) -> None:
-            _ = event
-            self.mailbox_overlay.scroll_page(1)
-
-        self._add_configured_bindings(
-            bindings,
-            pager.page_down,
-            page_down,
-        )
-
-        def jump_top(event) -> None:
-            _ = event
-            self.mailbox_overlay.jump_message(to_end=False)
-
-        self._add_configured_bindings(
-            bindings,
-            pager.jump_top,
-            jump_top,
-        )
-
-        def jump_bottom(event) -> None:
-            _ = event
-            self.mailbox_overlay.jump_message(to_end=True)
-
-        self._add_configured_bindings(
-            bindings,
-            pager.jump_bottom,
-            jump_bottom,
-        )
-
-        return bindings
-
     def _static_pager_key_bindings(self) -> KeyBindings:
         """创建静态页面的滚动、翻页和退出按键。"""
         bindings = KeyBindings()
@@ -2817,8 +2545,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
             return self._startup_dimension()
         if self.transcript_overlay.active:
             return self._transcript_overlay_canvas_dimension()
-        if self.mailbox_overlay.active:
-            return self._mailbox_overlay_canvas_dimension()
         if self.static_pager.active:
             return self._static_pager_canvas_dimension()
         if self.resume_picker.active:
@@ -2955,10 +2681,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
 
         return [("class:transcript.overlay.help", self._help_line(hints))]
 
-    def _mailbox_overlay_height(self) -> int:
-        """返回收件箱正文区域可用高度。"""
-        return self._mailbox_overlay_layout().content_height
-
     def _static_pager_height(self) -> int:
         """返回静态页面正文区域可用高度。"""
         return self._static_pager_layout().content_height
@@ -3030,88 +2752,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         return [(
             "class:static-pager.help",
             self._help_line((close_hint,)),
-        )]
-
-    def _mailbox_overlay_layout(self) -> OverlayLayout:
-        """返回收件箱 overlay 的统一高度预算。"""
-        return measure_overlay_layout(
-            total_height=self.terminal_height,
-            footer_max_height=4,
-        )
-
-    def _mailbox_overlay_header_height(self) -> int:
-        """返回收件箱标题区域高度。"""
-        return self._mailbox_overlay_layout().header_height
-
-    def _mailbox_overlay_footer_height(self) -> int:
-        """返回收件箱底栏高度。"""
-        return self._mailbox_overlay_layout().footer_height
-
-    def _mailbox_overlay_header_dimension(self) -> Dimension:
-        """返回收件箱标题区域尺寸。"""
-        return Dimension.exact(self._mailbox_overlay_header_height())
-
-    def _mailbox_overlay_footer_dimension(self) -> Dimension:
-        """返回收件箱底栏尺寸。"""
-        return Dimension.exact(self._mailbox_overlay_footer_height())
-
-    def _mailbox_overlay_dimension(self) -> Dimension:
-        """返回收件箱正文区域尺寸。"""
-        return Dimension.exact(self._mailbox_overlay_height())
-
-    def _mailbox_overlay_canvas_dimension(self) -> Dimension:
-        """返回收件箱全屏画布尺寸。"""
-        return Dimension.exact(self.terminal_height)
-
-    def _mailbox_overlay_header_fragments(self) -> FormattedText:
-        """生成收件箱标题、数量和监听状态。"""
-        return mailbox_header_fragments(
-            width=self.terminal_width,
-            pending_count_label=format_mailbox_count(
-                self.mailbox_overlay.pending_count,
-            ),
-            listener_active=self.mailbox_overlay.listener_active,
-        )
-
-    def _mailbox_overlay_separator_fragments(self) -> FormattedText:
-        """生成包含消息正文页码的底栏分隔线。"""
-        current, total = self.mailbox_overlay.message_progress()
-        return mailbox_separator_fragments(
-            width=self.terminal_width,
-            current_label=format_mailbox_count(current),
-            total_label=format_mailbox_count(total),
-            has_multiple=total > 1,
-        )
-
-    def _mailbox_overlay_primary_help_fragments(self) -> FormattedText:
-        """生成消息正文滚动和翻页提示。"""
-        pager = self.keymap.pager
-        hints = (
-            self._paired_key_hint(
-                pager.scroll_up,
-                pager.scroll_down,
-                "to scroll",
-            ),
-            self._paired_key_hint(
-                pager.page_up,
-                pager.page_down,
-                "message page",
-            ),
-            self._paired_key_hint(
-                pager.jump_top,
-                pager.jump_bottom,
-                "to jump",
-            ),
-        )
-        return [("class:mailbox.help", self._help_line(hints))]
-
-    def _mailbox_overlay_secondary_help_fragments(self) -> FormattedText:
-        """生成消息只读状态和返回提示。"""
-        close = binding_labels(self.keymap.pager.close)
-        close_hint = f"Esc/{close} to go back" if close else "Esc to go back"
-        return [(
-            "class:mailbox.help",
-            self._help_line(("Read only", close_hint)),
         )]
 
     def _transcript_dimension(self) -> Dimension:
@@ -3267,7 +2907,6 @@ class TuiScreen(MailboxScreenPort, ResumePickerScreenPort):
         """判断当前是否显示由主 Application 管理的全屏覆盖层。"""
         return bool(
             self.transcript_overlay.active
-            or self.mailbox_overlay.active
             or self.static_pager.active
             or self.resume_picker.active
         )

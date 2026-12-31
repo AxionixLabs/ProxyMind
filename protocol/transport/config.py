@@ -36,14 +36,6 @@ cwIDAQAB
 """
 
 
-def agent_client_token() -> str:
-    """从部署配置读取订阅凭据，缺失时停止联网。"""
-    token = os.environ.get("AGENT_CLIENT_TOKEN", "").strip()
-    if not token:
-        raise RuntimeError("AGENT_CLIENT_TOKEN is required for subscriptions")
-    return token
-
-
 def service_secret() -> str:
     """获取当前应用的远端请求签名凭据。"""
     secret = os.environ.get("RUNTIME_SERVICE_SECRET", "").strip()

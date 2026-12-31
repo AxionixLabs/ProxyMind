@@ -123,7 +123,6 @@ class NativeOutput:
     activity: TurnActivityProjector
     buffered: set[str]
     input_event: TurnInputEventHandler | None = None
-    on_progress: typing.Callable[[str, str, str], None] | None = None
     active_input: TurnInputReceipts | None = None
     compactions: dict[str, bool] = field(default_factory=dict)
     compaction_seq: int = 0
@@ -478,8 +477,6 @@ class NativeOutput:
             else:
                 await self.project_progress(event.item_id, "plan", event.delta)
         elif isinstance(event, AgentMessageDeltaNotification):
-            if self.on_progress and event.delta:
-                self.on_progress("text.delta", event.delta, event.item_id)
             await self.buffer(event.item_id)
             await self.output.content.emit(AssistantTextDelta(
                 event.delta, self.identity, item_id=event.item_id, phase=self.phases.get(event.item_id),
@@ -584,7 +581,7 @@ class NativeKernel:
         result = RunResult(status="interrupted")
         activity = TurnActivityProjector(output.context, output.activity)
         sink = NativeOutput(output, transcript, ResponseIdentity(ctx.turn_id, 1, 1, 1), {}, {}, activity, set(),
-                            input_event=prepared.callbacks.input_event, on_progress=prepared.callbacks.progress)
+                            input_event=prepared.callbacks.input_event)
         transcript.open()
         try:
             await output.open()

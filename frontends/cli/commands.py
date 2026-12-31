@@ -84,12 +84,6 @@ class ExecCommand(object):
 
 
 @dataclass(frozen=True, slots=True)
-class AgentListenCommand(object):
-    """描述远端任务订阅入口。"""
-    tool_service_profile: ToolFilterMode | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class RuntimeUpgradeCommand(object):
     """描述运行组件升级入口。"""
 
@@ -178,7 +172,6 @@ RuntimeCommand: typing.TypeAlias = (
     InteractiveCommand
     | ResumeCommand
     | ExecCommand
-    | AgentListenCommand
 )
 
 ApplicationCommand: typing.TypeAlias = RuntimeCommand | RuntimeUpgradeCommand

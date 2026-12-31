@@ -23,7 +23,6 @@ from frontends.cli import (
 from frontends.cli import dispatch as cli_dispatch
 from frontends.cli import frontend as cli_frontend
 from frontends.cli.commands import (
-    AgentListenCommand,
     CliCommand,
     CliInvocation,
     CompletionCommand,
@@ -56,7 +55,7 @@ from frontends.cli.parser import (
 )
 from agent.harness.hooks.registry import HookRegistry
 from agent.harness.process_lifecycle import ProcessLifecycle
-from agent.ports import ProtocolCommandClient
+from agent.ports.conversation import LocalSessionsPort
 from agent.ports.conversation import ConversationHistoryPort
 from frontends.cli.selection import OutputMode, resolve_cli_output_mode
 from frontends.cli.dispatch import run_selected_command
@@ -81,7 +80,7 @@ def _runtime_services() -> SimpleNamespace:
         environment_capability=SimpleNamespace(clear_cache=Mock()),
         create_hook_registry=lambda **kwargs: HookRegistry(**kwargs),
         create_turn_application=Mock(),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         tool_service_capability=None,
     )
 
@@ -238,10 +237,6 @@ def test_cli_parser_returns_typed_commands() -> None:
             ["resume", f"{published.SERVICE_OPTION}=api"],
             ResumeCommand(tool_service_profile="api"),
         ),
-        (
-            ["agent", "listen", published.SERVICE_OPTION, "api"],
-            AgentListenCommand(tool_service_profile="api"),
-        ),
     ),
 )
 def test_tool_service_profile_is_parsed_across_runtime_commands(
@@ -278,7 +273,6 @@ def test_permission_options_are_process_level_config_overrides() -> None:
 def test_legacy_access_option_is_removed() -> None:
     with pytest.raises(SystemExit):
         parse_cli_command(["exec", "hello", "--access", "full"])
-    assert parse_cli_command(["agent", "listen"]) == AgentListenCommand()
     assert parse_cli_command(["upgrade", published.SERVICE_COMPONENT]) == RuntimeUpgradeCommand()
     assert parse_cli_command(["doctor"]) == DoctorCommand()
     assert parse_cli_command(["doctor", "--json"]) == DoctorCommand(
@@ -359,7 +353,6 @@ def test_cli_help_uses_unified_plain_layout(monkeypatch) -> None:
     assert "\nCommands:\n  exec" in help_text
     assert "\n  help            Print this message or the help" in help_text
     assert "\n  upgrade         Manage runtime component upgrades" in help_text
-    assert "\n    listen" not in help_text
     assert f"\n    {published.SERVICE_COMPONENT}" not in help_text
     assert "\nOptions:\n  -c, --config <key=value>" in help_text
     assert "\n          Print version\n" in help_text
@@ -458,8 +451,6 @@ def test_root_help_does_not_expose_removed_flow_command(monkeypatch, capsys) -> 
             ("resume", "--help"),
             f"Usage: {published.RESUME} [OPTIONS] [SESSION_ID] [PROMPT]",
         ),
-        (("agent", "--help"), f"Usage: {published.COMMAND} agent <COMMAND> [ARGS]"),
-        (("agent", "listen", "--help"), f"Usage: {published.COMMAND} agent listen [OPTIONS]"),
         (("upgrade", "--help"), f"Usage: {published.COMMAND} upgrade <COMPONENT> [ARGS]"),
         (("upgrade", published.SERVICE_COMPONENT, "--help"), f"Usage: {published.COMMAND} upgrade {published.SERVICE_COMPONENT} [OPTIONS]"),
         (("doctor", "--help"), f"Usage: {published.COMMAND} doctor [OPTIONS]"),
@@ -491,11 +482,6 @@ def test_subcommand_help_uses_stable_usage(
     (
         (("help",), f"Usage: {published.COMMAND} [OPTIONS]"),
         (("help", "exec"), f"Usage: {published.COMMAND} exec [OPTIONS] [PROMPT]"),
-        (("help", "agent"), f"Usage: {published.COMMAND} agent <COMMAND> [ARGS]"),
-        (
-            ("help", "agent", "listen"),
-            f"Usage: {published.COMMAND} agent listen [OPTIONS]",
-        ),
         (
             ("help", "upgrade", published.SERVICE_COMPONENT),
             f"Usage: {published.COMMAND} upgrade {published.SERVICE_COMPONENT} [OPTIONS]",
@@ -623,7 +609,7 @@ async def test_direct_cli_command_forwards_images_to_initial_request(
         images=("screen.png",),
     )
 
-    protocol_client = Mock(spec=ProtocolCommandClient)
+    protocol_client = Mock(spec=LocalSessionsPort)
     result = await run_selected_command(
         host,
         command,
@@ -666,7 +652,7 @@ async def test_direct_cli_command_applies_temporary_model_override(
     result = await run_selected_command(
         host,
         ExecCommand(prompt="hello", model="exec-model"),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
     )
 
     assert result is run_result
@@ -733,7 +719,6 @@ async def test_resume_last_uses_existing_tui_session_loop(monkeypatch, tmp_path)
             resume=resume_conversation,
         ),
         attach=SimpleNamespace(add_pending_attachments=attachments),
-        subscription=SimpleNamespace(close=AsyncMock()),
         lifecycle=_lifecycle(),
     )
     monkeypatch.setattr(
@@ -751,7 +736,7 @@ async def test_resume_last_uses_existing_tui_session_loop(monkeypatch, tmp_path)
         run_tui_loop,
     )
 
-    protocol_client = Mock(spec=ProtocolCommandClient)
+    protocol_client = Mock(spec=LocalSessionsPort)
     result = await run_selected_command(
         host,
         ResumeCommand(
@@ -794,7 +779,6 @@ async def test_resume_last_uses_existing_tui_session_loop(monkeypatch, tmp_path)
         "initial_images": ("screen.png",),
         "initial_model": "review-model",
     }
-    host.subscription.close.assert_awaited_once_with()
     assert events == ["resume", "load", "replace", "run"]
 
 
@@ -847,7 +831,7 @@ async def test_failed_cli_resume_does_not_replace_transcript(monkeypatch, tmp_pa
         await run_selected_command(
             host,
             ResumeCommand(last=True),
-            protocol_client=Mock(spec=ProtocolCommandClient),
+            protocol_client=Mock(spec=LocalSessionsPort),
         )
 
     load_history_transcript.assert_not_called()
@@ -961,83 +945,6 @@ async def test_resume_explicit_id_is_independent_of_workspace_and_source() -> No
 
 
 @pytest.mark.anyio
-async def test_agent_listen_without_factory_stops_before_opening_a_terminal() -> None:
-    services = SimpleNamespace(create_subscription_runtime=None)
-    with pytest.raises(AppError, match="缺少订阅运行时配置"):
-        await entry.main(AgentListenCommand(), runtime_services=services)
-
-
-@pytest.mark.anyio
-async def test_agent_listen_owns_listener_for_tui_session(monkeypatch) -> None:
-    listener = object()
-    run_tui_loop = AsyncMock()
-    subscription = SimpleNamespace(
-        start=Mock(return_value=listener),
-        close=AsyncMock(),
-    )
-    host = SimpleNamespace(
-        local_sessions=Mock(),
-        attach=SimpleNamespace(add_pending_attachments=Mock()),
-        conversation=SimpleNamespace(
-            permissions=preset_permissions("auto"),
-        ),
-        subscription=subscription,
-    )
-    monkeypatch.setattr(
-        "frontends.tui.session.loop.run_tui_loop",
-        run_tui_loop,
-    )
-
-    protocol_client = Mock(spec=ProtocolCommandClient)
-    result = await run_selected_command(
-        host,
-        AgentListenCommand(),
-        protocol_client=protocol_client,
-    )
-
-    assert result is None
-    subscription.start.assert_called_once_with()
-    run_tui_loop.assert_awaited_once()
-    args, kwargs = run_tui_loop.await_args
-    assert args == (host,)
-    assert callable(kwargs.pop("turn_runner"))
-    assert kwargs == {
-        "initial_prompt": None,
-        "initial_images": (),
-        "initial_model": None,
-        "protocol_client": protocol_client,
-    }
-    subscription.close.assert_awaited_once_with()
-
-
-@pytest.mark.anyio
-async def test_agent_listen_stops_listener_when_tui_fails(monkeypatch) -> None:
-    subscription = SimpleNamespace(
-        start=Mock(),
-        close=AsyncMock(),
-    )
-    host = SimpleNamespace(
-        conversation=SimpleNamespace(
-            permissions=preset_permissions("auto"),
-        ),
-        subscription=subscription,
-    )
-    monkeypatch.setattr(
-        "frontends.tui.session.loop.run_tui_loop",
-        AsyncMock(side_effect=RuntimeError("TUI failed")),
-    )
-
-    with pytest.raises(RuntimeError, match="TUI failed"):
-        await run_selected_command(
-            host,
-            AgentListenCommand(),
-            protocol_client=Mock(spec=ProtocolCommandClient),
-        )
-
-    subscription.close.assert_awaited_once_with()
-
-
-@pytest.mark.anyio
 async def test_failed_exec_sets_nonzero_exit_code(root_turn_adapter) -> None:
     run_result = RunResult(status="failed", error="request failed")
     root_turn_adapter.return_value = run_result
@@ -1052,7 +959,7 @@ async def test_failed_exec_sets_nonzero_exit_code(root_turn_adapter) -> None:
     result = await run_selected_command(
         host,
         ExecCommand(prompt="hello"),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
     )
 
     assert result is run_result
@@ -1087,7 +994,7 @@ async def test_exec_exit_code_comes_from_agent_event_projection(
     result = await run_selected_command(
         host,
         ExecCommand(prompt="hello"),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
     )
 
     assert result is run_result
@@ -1128,7 +1035,7 @@ async def test_exec_uses_durable_runtime_composition_for_real_layout(
     result = await run_selected_command(
         host,
         ExecCommand(prompt="hello"),
-        protocol_client=Mock(spec=ProtocolCommandClient),
+        protocol_client=Mock(spec=LocalSessionsPort),
         turn_application_factory=open_application,
     )
 
@@ -1161,7 +1068,7 @@ async def test_exec_requires_explicit_turn_application_factory_for_real_layout()
         await run_selected_command(
             host,
             ExecCommand(prompt="hello"),
-            protocol_client=Mock(spec=ProtocolCommandClient),
+            protocol_client=Mock(spec=LocalSessionsPort),
         )
 
 
@@ -1188,7 +1095,7 @@ async def test_cancelled_exec_closes_agent_session_worker(
         run_selected_command(
             host,
             ExecCommand(prompt="wait"),
-            protocol_client=Mock(spec=ProtocolCommandClient),
+            protocol_client=Mock(spec=LocalSessionsPort),
         )
     )
     await started.wait()
@@ -1226,7 +1133,6 @@ def test_upgrade_uses_text_frontend_without_tui_runtime() -> None:
         (ResumeCommand(), "tui"),
         (ExecCommand(prompt="inspect"), "text"),
         (ExecCommand(prompt="inspect", output_format="json"), "json"),
-        (AgentListenCommand(), "tui"),
         (RuntimeUpgradeCommand(), "text"),
         (SessionArchiveCommand(action="archive", target="session"), "text"),
         (DoctorCommand(), "text"),
@@ -1253,7 +1159,7 @@ def test_each_cli_command_resolves_its_output_mode(
     [None, RuntimeError("config service failed")],
     ids=["ready", "start-failed"],
 )
-async def test_agent_listen_owns_config_service_lifecycle(
+async def test_interactive_command_owns_config_service_lifecycle(
     monkeypatch,
     tmp_path,
     start_error,
@@ -1296,6 +1202,7 @@ async def test_agent_listen_owns_config_service_lifecycle(
     monkeypatch.setattr(bootstrap, "process_env", lambda: {})
     monkeypatch.setattr(bootstrap, "run_selected_command", AsyncMock())
     monkeypatch.setattr(bootstrap, "finalize_application", AsyncMock())
+    monkeypatch.setattr("frontends.tui.features.hooks.review_startup_hooks", AsyncMock(return_value=None))
     monkeypatch.setattr(
         "frontends.tui.session.state.preload_tui_prompt_context",
         AsyncMock(),
@@ -1309,7 +1216,7 @@ async def test_agent_listen_owns_config_service_lifecycle(
 
     runtime_spec = SimpleNamespace(launch_command=[], working_directory=str(tmp_path))
     operation = bootstrap._run_controller(
-        AgentListenCommand(tool_service_profile="api"),
+        InteractiveCommand(tool_service_profile="api"),
         frontend=frontend,
         design=None,
         animation=SimpleNamespace(),
@@ -1364,7 +1271,7 @@ async def test_run_controller_closes_report_when_initialization_fails(
 
     with pytest.raises(RuntimeError, match="controller failed"):
         await bootstrap._run_controller(
-            AgentListenCommand(),
+            InteractiveCommand(),
             frontend=SimpleNamespace(),
             design=None,
             animation=SimpleNamespace(),

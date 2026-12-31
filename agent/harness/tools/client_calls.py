@@ -28,7 +28,6 @@ from agent.ports import (
 )
 from agent.ports import (
     McpSessionPort,
-    ProtocolCommandError,
 )
 
 
@@ -256,7 +255,7 @@ class ClientToolCallRunner:
             cost_ms = tool_run.cost_ms
 
 
-        except (ToolTurnInterrupted, ProtocolCommandError):
+        except ToolTurnInterrupted:
             raise
         except Exception as exc:
             text = f"{type(exc).__name__}: {exc}"

@@ -566,7 +566,6 @@ async def test_resume_picker_screen_uses_existing_full_screen_and_restores_focus
     assert screen.application.renderer.full_screen
     assert screen.application.layout.current_control == screen.resume_picker_control
     assert not screen.set_transcript_overlay(True)
-    assert not screen.set_mailbox_overlay(True, entry_key="missing")
 
     screen.resume_picker.finish(row)
     assert await screen.wait_resume_picker() is row

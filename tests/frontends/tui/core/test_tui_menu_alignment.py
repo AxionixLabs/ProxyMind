@@ -404,7 +404,7 @@ async def test_menu_normalizes_external_fields_to_single_rows() -> None:
     )
     task = asyncio.create_task(menu.request(MenuRequest(
         title="Remote\ntitle",
-        status="listener\nactive",
+        status="service\nactive",
         body=("first\nsecond",),
         help_text="Enter\nto view",
         options=(
@@ -419,7 +419,7 @@ async def test_menu_normalizes_external_fields_to_single_rows() -> None:
 
     assert text.splitlines() == [
         "  Remote title",
-        "  listener active",
+        "  service active",
         "  Enter to view",
         "  first second",
         "",

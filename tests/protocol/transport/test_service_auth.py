@@ -20,16 +20,12 @@ def _decode_token_part(value: str) -> dict[str, object]:
     return json.loads(base64.b64decode(value + padding))
 
 
-def test_credentials_are_required_and_separate(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_service_credentials_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     deployment: dict[str, str] = {}
     monkeypatch.setattr(config, "os", SimpleNamespace(environ=deployment))
     with pytest.raises(RuntimeError, match="RUNTIME_SERVICE_SECRET"):
         service_auth.build_service_headers()
     deployment["RUNTIME_SERVICE_SECRET"] = " runtime-signing "
-    with pytest.raises(RuntimeError, match="AGENT_CLIENT_TOKEN"):
-        config.agent_client_token()
-    deployment["AGENT_CLIENT_TOKEN"] = " subscription "
-    assert config.agent_client_token() == "subscription"
     assert config.service_secret() == "runtime-signing"
 
 

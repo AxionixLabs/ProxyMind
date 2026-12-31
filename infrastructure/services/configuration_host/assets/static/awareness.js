@@ -1,5 +1,4 @@
 import { requestCloseProviderEditor, providerWritePending, placeConfigurationCommit } from "./preferences.js";
-import { clearAccess, refresh as refreshAgent } from "./agent.js";
 import { createScene } from "./scene.js";
 import { createNavigation } from "./navigation.js";
 import { recoverControlFocus } from "./control-policy.js";
@@ -24,7 +23,6 @@ function render(next,previous=null) {
     node.inert=!next.awake;
     node.setAttribute("aria-expanded",String(id===next.domain));
   }
-  if(previous?.domain==="agent" && next.domain!=="agent")clearAccess();
   for(const [id,branch] of branches){
     const active=id===next.domain;
     branch.inert=!active;
@@ -38,7 +36,6 @@ function render(next,previous=null) {
       :next.awake&&previous.domain?nodes.get(previous.domain):core;
     focus?.focus({preventScroll:true});
   }
-  if(next.domain==="agent" && previous?.domain!=="agent")refreshAgent();
 }
 
 const navigation=createNavigation(nodes.keys(),{

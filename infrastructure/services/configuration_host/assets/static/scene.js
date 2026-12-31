@@ -154,9 +154,8 @@ export function branchSeam(heading,content,root){
 const embodimentSelectors=Object.freeze({
   service:".perception-lens",
   tools:".capability",
-  agent:".resonance-mark"
 });
-const anchorLimit=Object.freeze({models:3,tools:2,service:1,agent:1});
+const anchorLimit=Object.freeze({models:3,tools:2,service:1});
 const anchorReach=180;
 function visibleAnchor(rect,content){
   return rect.width>0&&rect.height>0&&rect.left>=content.left-1&&rect.right<=content.right+1&&
@@ -190,7 +189,7 @@ export function branchEmbodiment(domain,heading,content,root,targets=[]){
     .sort((a,b)=>a.top-b.top).slice(0,anchorLimit[domain]??1);
   if(!visible.length)return {trunk:base,sprouts:[]};
   const center=rect=>point(rect.left-root.left+rect.width/2,rect.top-root.top+rect.height/2);
-  if(domain==="service"||domain==="agent"){
+  if(domain==="service"){
     const end=center(visible[0]);
     if(end.y<=start.y)return {trunk:base,sprouts:[]};
     const dy=end.y-start.y;
@@ -271,7 +270,7 @@ function settleScalar(value,target,weight){
   const next=lerp(value,target,weight);
   return Math.abs(next-target)<.001?target:next;
 }
-// A single bounded growth value drives all four tidal branches.
+// A single bounded growth value drives all tidal branches.
 export function branchGrowth(value, awake, elapsedMs) {
   const step=Math.max(0,elapsedMs)/360;
   return clamp(value+(awake?step:-step),0,1);
@@ -383,7 +382,7 @@ export function createScene(root,nodes,isBlank) {
   const ctx=canvas.getContext("2d");
   if(!ctx){root.dataset.oceanRenderer="css";return {captureLayout(){return null;},setNavigation(){}};}
   const style=getComputedStyle(root);
-  const optics=Object.fromEntries(["models","service","tools","agent","online","fault","danger","draft","ring","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
+  const optics=Object.fromEntries(["models","service","tools","danger","draft","ring","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
   const tide=createTide(),input=createTidalInput(),life=createOceanLife(),rhythm=createLivingRhythm();
   let ocean;
   // Context restoration and loss invalidate only the optical layer.
@@ -486,17 +485,6 @@ export function createScene(root,nodes,isBlank) {
         glow(q,8*s,color,enabled?.5:.1);dot(q,(enabled?2:1.1)*s,color,enabled?.93:.3);
       }
       dot(p,1.5*s,color,.64);
-    }else{
-      const state=root.dataset.agentState;
-      const online=state==="online",recovering=["connecting","reconnecting"].includes(state);
-      const color2=online?optics.online:["error","unavailable","stale"].includes(state)?optics.fault:color;
-      const a=phase+.12*Math.sin(t*.4),q=point(p.x+Math.cos(a)*r*.68,p.y+Math.sin(a)*r*.68);
-      const other=point(2*p.x-q.x,2*p.y-q.y);
-      const link=filament(q,other,.42);
-      stroke(link,color2,online?.8:recovering?.52:.23,1);
-      if(online||recovering){const u=(t*(online?.22:.12))%1;glow(cubicAt(link,u),7*s,color2,.36);if(online)glow(cubicAt(link,1-u),6*s,color2,.25);}
-      glow(q,13*s,color2,online?.44:.18);glow(other,13*s,color2,online?.44:.18);
-      dot(q,2*s,color2,.8);dot(other,2*s,color2,.8);
     }
     const draft=(domain==="service"&&root.dataset.serviceDirty==="true")||(domain==="tools"&&root.dataset.toolsDirty==="true");
     if(draft)membrane(p,r*1.55,r*1.3,t,domain==="service"&&root.dataset.serviceInvalid==="true"?optics.danger:optics.draft,.55,phase);
@@ -798,7 +786,7 @@ export function createScene(root,nodes,isBlank) {
     }
     interact();
   });
-  stateObserver.observe(root,{attributes:true,attributeFilter:["data-dirty","data-feedback","data-agent-state","data-model-state","data-active-provider","data-perf-engine","data-sandbox-cloud","data-service-state","data-service-dirty","data-tools-dirty","data-config-busy","data-service-invalid"]});
+  stateObserver.observe(root,{attributes:true,attributeFilter:["data-dirty","data-feedback","data-model-state","data-active-provider","data-perf-engine","data-sandbox-cloud","data-service-state","data-service-dirty","data-tools-dirty","data-config-busy","data-service-invalid"]});
   document.addEventListener("visibilitychange",sync);reduced.addEventListener("change",sync);
   window.addEventListener("pagehide",()=>{suspended=true;if(frame)cancelAnimationFrame(frame);frame=0;});
   window.addEventListener("pageshow",()=>{suspended=false;sync();});

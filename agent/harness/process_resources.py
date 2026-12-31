@@ -32,7 +32,6 @@ class ProcessResourceOwner:
     def __init__(
         self,
         *,
-        close_subscription: AsyncClose,
         cancel_service_startup: AsyncClose,
         close_approvals: AsyncClose,
         close_workspace: AsyncClose,
@@ -43,7 +42,6 @@ class ProcessResourceOwner:
         """冻结资源关闭顺序。"""
 
         self._pending: tuple[_CloseStep, ...] = (
-            _CloseStep("subscription", close_subscription),
             _CloseStep("service_startup", cancel_service_startup),
             _CloseStep("approvals", close_approvals),
             _CloseStep("workspace", close_workspace),

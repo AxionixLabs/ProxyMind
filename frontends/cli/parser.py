@@ -16,7 +16,6 @@ from .arguments import (
     root_command_names,
 )
 from .commands import (
-    AgentListenCommand,
     CliInvocation,
     CompletionCommand,
     COMPLETION_SHELLS,
@@ -371,11 +370,6 @@ def _parse_cli_command(
             target=_required_string(parser, values, "target"),
         )
 
-    if command == "agent" and values.get("agent_command") == "listen":
-        return AgentListenCommand(
-            tool_service_profile=_selected_tool_service_profile(parser, values),
-        )
-
     if command == "upgrade" and values.get("upgrade_component") == const.TOOL_SERVICE_COMPONENT:
         return RuntimeUpgradeCommand()
 
@@ -417,9 +411,9 @@ def parse_cli_invocation(
 
     command = _parse_cli_command(parser, command_arguments, input_stream=input_stream)
     if working_directory is not None and not isinstance(command, (
-        InteractiveCommand, ResumeCommand, ExecCommand, AgentListenCommand,
+        InteractiveCommand, ResumeCommand, ExecCommand,
     )):
-        parser.error("--cd is only supported for interactive, resume, exec and agent listen")
+        parser.error("--cd is only supported for interactive, resume and exec")
     return CliInvocation(
         command=command,
         config_overrides=overrides,
