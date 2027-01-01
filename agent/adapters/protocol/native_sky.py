@@ -309,7 +309,10 @@ class SkyAuthorization:
             choices.append(("scripts", "Allow scripts for this turn"))
             summaries.append(("scripts", "Scripts/turn"))
             notice = "Allow Sky to run this script?"
-            message += "\nScripts can access the network."
+            if self.browser and not self.computer:
+                message += "\nScripts run without direct network access. Browser access is authorized separately."
+            else:
+                message += "\nScripts can access the network."
             if self.computer and not self.primary:
                 message += " Window listing includes app lookup, titles, positions, and process IDs."
                 if sys.platform == "darwin":

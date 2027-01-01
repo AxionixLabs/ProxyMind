@@ -39,7 +39,7 @@ class SkyManifest:
 
 
 def _verify_mcp(manifest: JsonObject) -> None:
-    """核对两个固定入口。只有缺少授权声明的已验证旧包可以尝试升级。"""
+    """核对两个固定入口。只允许缺少必要能力声明的已验证旧包尝试升级。"""
     if "sky_mcp" not in manifest:
         raise MissingStandaloneMcp("Sky manifest is missing the host-v1 MCP contract")
     mcp = manifest["sky_mcp"]
@@ -47,7 +47,7 @@ def _verify_mcp(manifest: JsonObject) -> None:
     standalone = profiles.get("standalone") if isinstance(profiles, dict) else None
     scoped = profiles.get("scoped") if isinstance(profiles, dict) else None
     if (
-        not isinstance(mcp, dict) or mcp.keys() - {"protocol", "authorization", "tools", "profiles", "computer"}
+        not isinstance(mcp, dict) or mcp.keys() - {"protocol", "authorization", "tools", "profiles", "computer", "browser"}
         or type(mcp.get("protocol")) is not int or mcp["protocol"] != 1
         or mcp.get("tools") != ["js", "js_reset"]
         or not isinstance(profiles, dict) or len(profiles) != 2
@@ -65,6 +65,10 @@ def _verify_mcp(manifest: JsonObject) -> None:
         raise MissingStandaloneMcp("Sky MCP is missing the host-v1 computer contract")
     if mcp["computer"] != "pixels-v1":
         raise ValueError("Expected host-v1 computer contract pixels-v1")
+    if "browser" not in mcp:
+        raise MissingStandaloneMcp("Sky MCP is missing the host-v1 browser contract")
+    if mcp["browser"] != "tabs-v1":
+        raise ValueError("Expected host-v1 browser contract tabs-v1")
 
 
 def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = None) -> SkyManifest:

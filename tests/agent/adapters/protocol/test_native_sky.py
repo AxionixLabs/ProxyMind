@@ -73,6 +73,15 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", d
     assert result == {"action": expected, "content": content, "_meta": None}
 
 
+async def test_isolated_browser_prompt_distinguishes_site_access_from_network_access():
+    host = setup_host("once", registered=False)
+    host.bind_sky({"env": {"SKY_SURFACES": "browser", "SKY_BROWSER_LAUNCH": "isolated"}})
+    await ask(host)
+    request = host.elicitation.request_elicitation.await_args.args[0]
+    assert "without direct network access" in request.message
+    assert "Browser access is authorized separately" in request.message
+
+
 async def test_primary_auto_binding_preserves_sensitive_confirmation():
     host = setup_host("once", primary=True)
     await ask(host, surface="computer", scope="desktop")

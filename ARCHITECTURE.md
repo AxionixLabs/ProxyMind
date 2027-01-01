@@ -623,6 +623,8 @@ Eidos 负责启动、发现、调用、取消和传递 MCP 表单。主屏幕连
 
 启用 `features.js_repl` 和 `features.computer` 后，客户端按验证结果组合能力。
 原生驱动通过校验后传递绝对路径，Sky 清单声明 `browser.launch = "isolated"` 时单独启用浏览器。
+运行库须声明 `sky_mcp.browser = "tabs-v1"`。主屏与隔离浏览器共用受限脚本环境，
+由 Sky 负责定位、动作计数、读回和结果投影。脚本未打印时可返回本次动作记录与最新观察。
 任一能力可用时，向内核提供 `schematic/skills/desktop`，由内核按需加载 `computer-use`。
 应用选择、系统权限请求和复查、窗口引用、输入核验、浏览器隔离与回收都由 Sky 管理。
 宿主通过 `SKY_AUTHORIZATION=host-v1` 接收内置连接的动作请求。`js` 和 `js_reset` 的外层工具配置仅允许进入该连接。

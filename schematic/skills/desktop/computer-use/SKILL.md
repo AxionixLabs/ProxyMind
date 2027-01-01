@@ -15,7 +15,9 @@ description: 通过 cua_repl.js 操作本机应用和隔离浏览器。用于启
 有 `browser` 时，网页任务使用本轮隔离浏览器。用户只要求打开浏览器时使用
 `var tab = await browser.newTab()`。用户给了网页地址时改用 `var tab = await browser.open(url)`，
 用实际地址替换 `url`。通过 `nodeRepl.write([await tab.title(), await tab.url()])` 核验，
-按需调用 `await tab.snapshot()`。隔离窗口随会话关闭，不继承个人登录状态。
+继续操作时用 `await browser.tabs()` 找到本轮目标，读取 `(await tab.observe()).tree`。
+用角色和完整名称或精确文本定位唯一可见控件。依次等待 `waitFor()`、`click()`、`fill(text)` 或
+`selectOption(value)`，输入后重新观察核实。隔离窗口随会话关闭，不继承个人登录状态。
 用户要求启动特定本机浏览器、保留窗口或操作已有窗口时，按下面的本机应用流程处理。
 
 ## 启动或切换本机应用

@@ -156,18 +156,24 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
         tools = {tool.name for tool in (await client.list_tools()).tools}
         assert set(config["enabled_tools"]) <= tools and "computer" not in tools
         meta = {"x-agent-runtime-turn-metadata": {"thread_id": "thread", "turn_id": "turn"}}
-        for index, code in enumerate(("const value = 21", "value * 2")):
+        for index, code in enumerate(("const value = 21", "nodeRepl.write(value * 2)")):
             reply = await client.call_tool("js", {"code": code}, meta={**meta, "callId": str(index)})
             assert not reply.isError, reply.content
         assert reply.content[0].text == "42"
         dialog.request_elicitation.assert_awaited_once()
         reset = await client.call_tool("js_reset", {}, meta={**meta, "callId": "reset"})
         assert not reset.isError
-        after = await client.call_tool("js", {"code": "typeof value"}, meta={**meta, "callId": "after"})
+        after = await client.call_tool("js", {"code": "nodeRepl.write(typeof value)"}, meta={**meta, "callId": "after"})
         assert not after.isError and "undefined" in after.content[0].text
         assert dialog.request_elicitation.await_count == 2
         assert actions == ["script", "script", "script"]
         if manifest.isolated_browser:
+            state = await client.call_tool(
+                "js", {"code": "nodeRepl.write([typeof fetch, typeof page, (await browser.tabs()).length])"},
+                meta={**meta, "callId": "discovery"},
+            )
+            assert not state.isError and state.content[0].text == '["undefined","undefined",0]'
+            assert dialog.request_elicitation.await_count == 2
             dialog.request_elicitation.return_value = ElicitationResponse("decline")
             opened = await client.call_tool(
                 "js", {"code": "try { await browser.newTab() } catch {}"}, meta={**meta, "callId": "open"},

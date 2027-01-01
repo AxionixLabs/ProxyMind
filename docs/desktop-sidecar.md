@@ -35,9 +35,14 @@ computer = true
 `computer-use` 技能中的操作指引。
 工具目录由内核发现，桌面操作在 `cua_repl.js` 内进行。按工具声明直接执行操作。
 
-有 `browser` 时，`await browser.newTab()` 可打开空白页，`await browser.open(url)` 可打开指定网页。
+先用 `await browser.tabs()` 查看本轮授权的 `{tab}`，列举不会启动浏览器。需要新页面时，
+`await browser.newTab()` 可打开空白页，`await browser.open(url)` 可打开指定网页。
 Sky 按需启动本机可用的 Chromium 系浏览器，使用临时配置，不接管个人登录态。
 使用 `await tab.url()` 和 `await tab.title()` 核验返回的标签页。重置、断开或本轮结束时释放隔离窗口。
+
+运行库必须声明 `sky_mcp.browser = "tabs-v1"`。浏览器与主屏脚本均禁用直接网络访问和导入，
+网站访问另行授权。每次调用最多 8 个浏览器步骤，列举标签不计步。
+用 `nodeRepl.write(value)` 输出。未打印时可返回本次动作记录和最新观察，投递成功仍须核实效果。
 
 有 `computer` 时可按准确的本机应用名执行 `const app = await computer.findApp(name)`。
 仅唯一匹配时调用 `await app.launch()`。已经运行的应用会尝试切到前台，结果中的
