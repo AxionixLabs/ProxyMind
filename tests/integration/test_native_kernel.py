@@ -1619,6 +1619,7 @@ def _native_terminal(
     import tomlkit
 
     from tests.fixtures import public_identifiers as published
+    from tests.fixtures.interactive_login import seed_interactive_login
     from tests.pty import (
         PtyKey,
         spawn_terminal,
@@ -1627,6 +1628,7 @@ def _native_terminal(
     root = tmp_path.resolve()
     workspace = root / "workspace"
     workspace.mkdir(exist_ok=True)
+    seed_interactive_login(root / "state")
     runtime = NativeRuntime.discover(repository_root, root)
     if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")

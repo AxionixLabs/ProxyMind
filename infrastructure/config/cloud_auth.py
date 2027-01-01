@@ -44,7 +44,7 @@ class CloudAuth:
     """在用户状态目录按 HTTPS 来源隔离授权，跨终端串行轮换与退出。"""
 
     def __init__(self, directory: Path) -> None:
-        """只记录独立的凭据目录，本地模式无需加载账号或联网。"""
+        """只记录独立的凭据目录，交互启动时按来源检查登录。"""
         self.directory = directory
 
     @contextlib.asynccontextmanager

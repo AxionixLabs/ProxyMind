@@ -1183,7 +1183,7 @@ async def test_interactive_command_owns_config_service_lifecycle(
     )
     controller = SimpleNamespace(
         local_sessions=Mock(),
-        environment=SimpleNamespace(restore=AsyncMock(), remote=remote),
+        environment=SimpleNamespace(connect=AsyncMock(return_value=None), remote=remote),
         frontend=frontend,
         service_runtime=SimpleNamespace(bind=Mock()),
         execution=SimpleNamespace(
@@ -1196,6 +1196,7 @@ async def test_interactive_command_owns_config_service_lifecycle(
     preference = SimpleNamespace(load_pref=AsyncMock())
     config_session = SimpleNamespace(workspace=tmp_path)
     config_service = SimpleNamespace(
+        address=Mock(),
         start=AsyncMock(side_effect=start_error),
         stop=AsyncMock(),
     )
@@ -1255,7 +1256,11 @@ async def test_interactive_command_owns_config_service_lifecycle(
         log_level=const.SHOW_LEVEL,
     )
     config_service.start.assert_awaited_once_with()
-    controller.environment.restore.assert_awaited_once_with()
+    if start_error is None:
+        controller.environment.connect.assert_awaited_once()
+        assert controller.environment.connect.await_args.kwargs == {"restore": True}
+    else:
+        controller.environment.connect.assert_not_awaited()
     if start_error is None and not remote:
         review_hooks.assert_awaited_once()
         confirm_tool_service.assert_awaited_once_with(controller)

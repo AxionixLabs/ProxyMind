@@ -537,7 +537,10 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
     )[1])
     controller = SimpleNamespace(
         local_sessions=Mock(),
-        environment=SimpleNamespace(restore=AsyncMock(), remote=False),
+        environment=SimpleNamespace(
+            connect=AsyncMock(side_effect=lambda *args, **kwargs: events.append("login")),
+            remote=False,
+        ),
         frontend=frontend,
         history_workspace=str(tmp_path),
         hooks=SimpleNamespace(inspect=inspect_hooks),
@@ -550,7 +553,7 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
         set_history_workspace=Mock(),
     )
     preference = SimpleNamespace(load_pref=AsyncMock())
-    config_service = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
+    config_service = SimpleNamespace(start=AsyncMock(), stop=AsyncMock(), address=Mock())
     runtime_services = _runtime_services()
 
     def build_controller(*_args, **kwargs):
@@ -596,7 +599,7 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
     )
 
     assert "hooks" in events and "hook_status" not in controller_arguments
-    assert events[:3] == ["preload", "warning", "open"]
+    assert events[:4] == ["open", "login", "preload", "warning"]
     assert controller_arguments["runtime_services"] is runtime_services
 
 
@@ -615,7 +618,7 @@ async def test_tui_review_reveals_main_canvas_before_mcp_startup(
     )
     controller = SimpleNamespace(
         local_sessions=Mock(),
-        environment=SimpleNamespace(restore=AsyncMock(), remote=False),
+        environment=SimpleNamespace(connect=AsyncMock(return_value=None), remote=False),
         frontend=frontend,
         history_workspace=str(tmp_path),
         service_runtime=SimpleNamespace(bind=Mock()),
@@ -627,7 +630,7 @@ async def test_tui_review_reveals_main_canvas_before_mcp_startup(
         set_history_workspace=Mock(),
     )
 
-    config_service = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
+    config_service = SimpleNamespace(start=AsyncMock(), stop=AsyncMock(), address=Mock())
     monkeypatch.setattr(
         "frontends.cli.bootstrap.ConfigServiceRuntime",
         lambda *_args, **_kwargs: config_service,

@@ -22,7 +22,6 @@ from agent.ports import (
     ProcessLifecyclePort,
     ProcessResourcePort,
 )
-from agent.ports.environment import EnvironmentSwitchError
 from agent.ports.presentation import (
     ApplicationView,
     StyledBlock,
@@ -264,7 +263,7 @@ async def _confirm_tui_project_trust(
     resolution: ConfigResolution,
     workspace: Path
 ) -> ConfigResolution | None:
-    """确认未知项目并保留界面，直到主画布上下文准备完成。"""
+    """确认未知项目并保留界面，直到下一步启动界面就绪。"""
     project_trust = resolution.project_trust
     if project_trust is None or project_trust.level is not None:
         return resolution
@@ -633,12 +632,6 @@ async def _run_controller(
     )
 
     try:
-        if interactive_tui:
-            try:
-                await controller.environment.restore()
-            except EnvironmentSwitchError as error:
-                raise AppError(str(error)) from None
-        cloud_tui = interactive_tui and controller.environment.remote
         configured_tool_service = runtime_services.tool_service_capability
         tool_service_capability = (
             configured_tool_service
@@ -653,12 +646,25 @@ async def _run_controller(
 
         if output_mode == "tui":
             from frontends.tui.core.runtime import require_tui_runtime
+            from frontends.tui.features.environment import sign_in
             from frontends.tui.session.state import preload_tui_prompt_context
 
+            if configuration_service is None:
+                raise RuntimeError("configuration service was not composed")
+            await configuration_service.start()
+            observe("config_service.started")
             if interactive_tui:
-                require_tui_runtime(
-                    controller.frontend.runtime
-                ).begin_startup_gate()
+                runtime = require_tui_runtime(controller.frontend.runtime)
+                runtime.begin_startup_gate()
+                if runtime.directory_trust_active:
+                    await runtime.finish_directory_trust()
+                await runtime.open()
+                if not await sign_in(
+                    runtime, controller.environment,
+                    restore=True, preferences_url=configuration_service.address.endpoint("/pref"),
+                ):
+                    completed = True
+                    return 0
             await preload_tui_prompt_context(controller, resuming=isinstance(command, ResumeCommand))
 
         _emit_startup_warnings(
@@ -667,9 +673,11 @@ async def _run_controller(
             process_output=output_mode in {"text", "json"},
         )
 
-        await controller.frontend.runtime.open()
+        if not interactive_tui:
+            await controller.frontend.runtime.open()
         observe("frontend.opened", output_mode=output_mode)
 
+        cloud_tui = interactive_tui and controller.environment.remote
         tool_service_profile = None if cloud_tui else command_tool_service_profile(command)
 
         if tool_service_profile is not None and output_mode != "tui":
@@ -680,12 +688,6 @@ async def _run_controller(
             )
             if not tool_service_linked:
                 _emit_tool_service_skipped(controller)
-
-        if output_mode == "tui":
-            if configuration_service is None:
-                raise RuntimeError("configuration service was not composed")
-            await configuration_service.start()
-            observe("config_service.started")
 
         preference_task = asyncio.create_task(
             preference.load_pref(),

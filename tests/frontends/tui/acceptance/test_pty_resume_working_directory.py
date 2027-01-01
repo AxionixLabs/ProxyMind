@@ -27,7 +27,9 @@ from protocol.schema.identifiers import (
     new_cid,
     new_sid,
 )
+from protocol.transport import config as transport_config
 from tests.fixtures import public_identifiers as published
+from tests.fixtures.interactive_login import seed_interactive_login
 from tests.pty import (
     PtyKey,
     TerminalEnvironment,
@@ -62,6 +64,7 @@ class ResumeFixture:
         environment = dict(os.environ)
         environment[published.CONFIG_HOME_ENV] = str(self.root / "config")
         environment[published.STATE_HOME_ENV] = str(self.root / "state")
+        environment[published.DISABLE_UPDATE_ENV] = "1"
         return spawn_terminal(
             [sys.executable, str(self.entry), *arguments],
             cwd=self.launch, env=environment,
@@ -71,7 +74,7 @@ class ResumeFixture:
 
 
 @pytest.fixture
-def resume_fixture(tmp_path, repository_root):
+def signed_out_fixture(tmp_path, repository_root):
     launch = tmp_path / "resume-launch"
     history = tmp_path / "resume-history"
     config = ConfigSession(ConfigStore(tmp_path / "config" / "config.toml"), workspace=launch)
@@ -127,6 +130,46 @@ def resume_fixture(tmp_path, repository_root):
         writer.append("message.created", actor="assistant", payload={"content": f"HISTORY_{directory.name}"})
         writer.close()
     return ResumeFixture(tmp_path, launch, history, repository_root / "main.py", config, store, sessions[1], sessions[0])
+
+
+@pytest.fixture
+def resume_fixture(signed_out_fixture):
+    seed_interactive_login(signed_out_fixture.root / "state")
+    return signed_out_fixture
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_real_cli_requires_login_before_interaction(signed_out_fixture, resume):
+    fixture = signed_out_fixture
+    domain = "https://custom.example" if resume else transport_config.DOMAIN
+    if resume:
+        fixture.config.update_user({("service", "domain"): domain})
+        seed_interactive_login(fixture.root / "state")
+    else:
+        fixture.config.delete_user([("projects",)])
+    arguments = ("resume", fixture.history_sid) if resume else ()
+    with fixture.start(*arguments) as terminal:
+        if not resume:
+            terminal.wait_for_screen_text("Press enter to continue", timeout=20)
+            terminal.send_key(PtyKey.ENTER)
+        terminal.wait_for_screen_text("Sign in with browser", timeout=20)
+        terminal.wait_for_screen_text("Sign in with device code")
+        terminal.wait_for_screen_text("to quit")
+        terminal.wait_for_screen_text(domain)
+        terminal.send_key(PtyKey.ESCAPE)
+        assert terminal.wait_for_exit(timeout=15) == 0
+
+
+def test_real_cli_retry_reads_updated_preferences_and_reuses_login(resume_fixture):
+    fixture = resume_fixture
+    fixture.config.update_user({("service", "domain"): "http://insecure.example"})
+    with fixture.start() as terminal:
+        terminal.wait_for_screen_text("Check Service in Preferences", timeout=20)
+        terminal.wait_for_screen_text("Retry")
+        fixture.config.update_user({("service", "domain"): ""})
+        terminal.send_key(PtyKey.ENTER)
+        terminal.wait_for_screen_text("resume-check-model medium", timeout=15)
+        _quit(terminal)
 
 
 def _verify_execution_directory(terminal: TerminalHarness, expected: Path, marker: str) -> None:

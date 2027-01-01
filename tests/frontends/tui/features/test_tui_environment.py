@@ -18,11 +18,15 @@ from agent.domain.policies import preset_permissions
 from agent.ports.environment import (
     EnvironmentSwitchError,
     SignInPrompt,
+    SignInRequired,
 )
 from frontends.interaction import PromptContext
 from frontends.tui.adapters.keyboard import install_enhanced_vt_parser
 from frontends.tui.core.runtime import TuiRuntime
-from frontends.tui.features.environment import choose_environment
+from frontends.tui.features.environment import (
+    choose_environment,
+    sign_in,
+)
 from frontends.tui.features.processes import stop_all_exec_sessions
 from frontends.tui.session.dispatch import (
     DispatchAction,
@@ -41,7 +45,7 @@ def _dispatcher(remote=False):
     runtime = TuiRuntime()
     environment = SimpleNamespace(
         remote=remote, server_url=SERVER if remote else None,
-        switch_cloud=AsyncMock(), sign_out=AsyncMock(), switch_local=AsyncMock(),
+        connect=AsyncMock(), sign_out=AsyncMock(), switch_local=AsyncMock(),
     )
     host = SimpleNamespace(
         frontend=SimpleNamespace(runtime=runtime, application=Mock()),
@@ -90,26 +94,22 @@ async def test_first_sign_in_uses_transient_menu_and_resets_only_after_success(m
     dispatcher.state.replace_pending_prompt_extras({"private": "local"})
     complete = asyncio.Event()
 
-    async def connect(url, selected_method, show):
-        assert url == SERVER
+    async def connect(selected_method, show, *, restore):
+        assert not restore
         if selected_method is None:
-            return False
+            return SignInRequired(SERVER)
         assert selected_method == method
         show(SignInPrompt(LINK, code))
         await complete.wait()
         host.environment.remote = True
         host.environment.server_url = SERVER
-        return True
 
-    host.environment.switch_cloud.side_effect = connect
+    host.environment.connect.side_effect = connect
     task = asyncio.create_task(dispatcher.dispatch("/env"))
     try:
         root = await _menu(runtime, "env")
         assert [(item.label, item.is_current) for item in root.options] == [("Local", True), ("Cloud", False)]
         _press(runtime, Keys.Down)
-        _press(runtime, Keys.ControlM)
-        await _menu(runtime, "env:server")
-        _press(runtime, Keys.BracketedPaste, SERVER)
         _press(runtime, Keys.ControlM)
         methods = await _menu(runtime, "env:cloud", SERVER)
         assert [item.label for item in methods.options[:2]] == ["Sign in with browser", "Sign in with device code"]
@@ -144,33 +144,30 @@ async def test_first_sign_in_uses_transient_menu_and_resets_only_after_success(m
 
 
 @pytest.mark.anyio
-async def test_escape_from_cloud_server_returns_to_environment_without_connecting():
+@pytest.mark.parametrize("method", [None, "browser", "device"])
+async def test_startup_login_uses_preferences_and_can_be_cancelled(method):
     with create_pipe_input() as terminal:
         install_enhanced_vt_parser(terminal)
         runtime = TuiRuntime(input_obj=terminal, output_obj=DummyOutput())
-        environment = SimpleNamespace(remote=False, server_url=None, switch_cloud=AsyncMock())
+        runtime.begin_startup_gate()
+        environment = SimpleNamespace(connect=AsyncMock(side_effect=[SignInRequired(SERVER), None]))
         await runtime.open()
-        task = asyncio.create_task(choose_environment(runtime, environment))
+        preferences = "http://127.0.0.1:37300/pref"
+        task = asyncio.create_task(sign_in(runtime, environment, restore=True, preferences_url=preferences))
         try:
-            root = await _menu(runtime, "env")
-            terminal.send_text("\x1b[B\r")
-            await _menu(runtime, "env:server")
-            terminal.send_text("\x1b")
-            assert await _menu(runtime, "env") is root
-            assert runtime.screen.menu.selected_index() == 1
-            assert not runtime.input_model.history_backtrack_primed
-
-            terminal.send_text("\r")
-            await _menu(runtime, "env:server")
-            terminal.send_text("partial\x1b")
-            assert await _menu(runtime, "env") is root
-
-            # 同批按键应依次打开地址页、返回环境列表、关闭列表。
-            terminal.send_text("\r\x1b[27u\x1b[27u")
-            assert not await asyncio.wait_for(task, 2)
-            assert not runtime.screen.menu.active
-            assert not runtime.input_model.history_backtrack_primed
-            environment.switch_cloud.assert_not_awaited()
+            menu = await _menu(runtime, "env:cloud", SERVER)
+            assert preferences in " ".join(menu.body)
+            assert [item.value for item in menu.options] == ["browser", "device"]
+            if method is None:
+                terminal.send_text("\x1b")
+                assert not await asyncio.wait_for(task, 2)
+                environment.connect.assert_awaited_once()
+            else:
+                terminal.send_text("\x1b[B\r" if method == "device" else "\r")
+                assert await asyncio.wait_for(task, 2)
+                assert environment.connect.await_args.args[0] == method
+            assert all(call.kwargs["restore"] for call in environment.connect.await_args_list)
+            assert runtime.startup_gate_active and not runtime.screen.menu.active
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -188,9 +185,10 @@ async def test_escape_cancels_pending_login_and_preserves_local_draft(starting):
     cancelled = asyncio.Event()
     authorized = asyncio.Event()
 
-    async def connect(url, method, show):
+    async def connect(method, show, *, restore):
+        assert not restore
         if method is None:
-            return False
+            return SignInRequired(SERVER)
         show(SignInPrompt(LINK))
         try:
             await authorized.wait()
@@ -199,7 +197,7 @@ async def test_escape_cancels_pending_login_and_preserves_local_draft(starting):
         finally:
             cancelled.set()
 
-    host.environment.switch_cloud.side_effect = connect
+    host.environment.connect.side_effect = connect
     task = asyncio.create_task(dispatcher.dispatch("/env"))
     try:
         await _menu(runtime, "env")
@@ -239,7 +237,7 @@ async def test_active_cloud_allows_reconnect_or_return_to_local(action):
 
     host.environment.switch_local.side_effect = local
     host.environment.sign_out.side_effect = local
-    host.environment.switch_cloud.return_value = True
+    host.environment.connect.return_value = None
     task = asyncio.create_task(dispatcher.dispatch("/env"))
     try:
         root = await _menu(runtime, "env")
@@ -249,14 +247,14 @@ async def test_active_cloud_allows_reconnect_or_return_to_local(action):
         else:
             runtime.screen.menu.finish("cloud")
             management = await _menu(runtime, "env:cloud", SERVER)
-            assert [item.label for item in management.options] == ["Reconnect", "Change server", "Sign out"]
+            assert [item.label for item in management.options] == ["Reconnect", "Sign out"]
             runtime.screen.menu.finish("connect" if action == "reconnect" else "sign-out")
         assert await asyncio.wait_for(task, 2) is DispatchAction.HANDLED
         if action == "reconnect":
             assert runtime.context.remote
             runtime.replace_transcript.assert_not_called()
             host.attach.clear_pending_attachments.assert_not_called()
-            host.environment.switch_cloud.assert_awaited_once()
+            host.environment.connect.assert_awaited_once()
         else:
             assert not runtime.context.remote
             assert "test-model" in runtime.context.model
@@ -271,35 +269,22 @@ async def test_active_cloud_allows_reconnect_or_return_to_local(action):
 
 
 @pytest.mark.anyio
-async def test_failed_probe_offers_another_origin_without_changing_environment():
+async def test_failed_probe_offers_retry_without_changing_environment():
     runtime = TuiRuntime()
     environment = SimpleNamespace(
         remote=False, server_url=SERVER,
-        switch_cloud=AsyncMock(side_effect=EnvironmentSwitchError("Cannot reach the server.")),
+        connect=AsyncMock(side_effect=[EnvironmentSwitchError("Cannot reach the server."), SignInRequired(SERVER)]),
     )
     task = asyncio.create_task(choose_environment(runtime, environment))
     try:
         await _menu(runtime, "env")
         runtime.screen.menu.finish("cloud")
-        menu = await _menu(runtime, "env:cloud", SERVER)
+        menu = await _menu(runtime, "env:cloud", "/preferences")
         assert "Cannot reach the server." in menu.status
-        _press(runtime, Keys.Down)
+        assert [item.value for item in menu.options] == ["retry"]
         _press(runtime, Keys.ControlM)
-        server = await _menu(runtime, "env:server")
-        assert server.initial_query == SERVER
-        _press(runtime, Keys.ControlU)
-        _press(runtime, Keys.BracketedPaste, "discarded")
-        _press(runtime, Keys.Escape)
-        assert await _menu(runtime, "env:cloud") is menu
-        assert runtime.screen.menu.selected_index() == 1
-        environment.switch_cloud.assert_awaited_once()
-        _press(runtime, Keys.ControlM)
-        assert runtime.screen.menu.state.query == SERVER
-        _press(runtime, Keys.ControlU)
-        _press(runtime, Keys.BracketedPaste, "https://other.example")
-        _press(runtime, Keys.ControlM)
-        await _menu(runtime, "env:cloud")
-        assert environment.switch_cloud.await_args.args[:2] == ("https://other.example", None)
+        await _menu(runtime, "env:cloud", SERVER)
+        assert environment.connect.await_count == 2
         _press(runtime, Keys.Escape)
         assert not await asyncio.wait_for(task, 2)
         assert not environment.remote

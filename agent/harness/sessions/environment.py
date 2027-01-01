@@ -10,6 +10,7 @@ from agent.ports.environment import (
     EnvironmentSwitchError,
     LoginMethod,
     ShowPrompt,
+    SignInRequired,
 )
 
 
@@ -28,44 +29,45 @@ class EnvironmentSession:
         """初始化为本机执行，只有交互式终端会请求恢复。"""
         self._access = access
         self._activate = activate
-        self._choice = EnvironmentChoice()
+        self._choice: EnvironmentChoice | None = None
         self._lock = asyncio.Lock()
 
     @property
     def remote(self) -> bool:
         """当前会话是否绑定远端。"""
-        return self._choice.remote
+        return self._choice is not None and self._choice.remote
 
     @property
     def server_url(self) -> str | None:
         """返回已规范化的服务器地址，不携带任何凭据。"""
-        return self._choice.server_url
+        return self._choice.server_url if self._choice is not None else None
 
-    async def restore(self) -> None:
-        """在首次加载工作区之前恢复目标，登录已失效也不自动回退本机。"""
+    async def connect(
+        self, method: LoginMethod | None, on_prompt: ShowPrompt, *, restore: bool,
+    ) -> SignInRequired | None:
+        """先检查本次服务来源的登录，再恢复原位置或显式切换到云端。"""
         async with self._lock:
-            choice = self._access.load()
-            if choice.remote:
-                await self._activate(choice, restore=True)
-            self._choice = choice
+            saved = self._access.load()
+            origin = saved.server_url
+            if not await self._access.authorize(origin, method, on_prompt):
+                return SignInRequired(origin)
+            if restore:
+                if saved.remote:
+                    await self._activate(saved, restore=True)
+                self._choice = saved
+                return None
 
-    async def switch_cloud(self, server_url: str, method: LoginMethod | None, on_prompt: ShowPrompt) -> bool:
-        """先复用或申请登录凭据，再验证服务器协议并切换会话。"""
-        async with self._lock:
-            origin = await self._access.authorize(server_url, method, on_prompt)
-            if origin is None:
-                return False
             on_prompt(None)
             choice = EnvironmentChoice(True, origin)
             try:
                 await self._activate(choice, restore=False)
             except EnvironmentSwitchError:
                 # 服务器撤销后，本地未过期的令牌可能直到第一次握手才被拒绝。
-                if method is None and await self._access.authorize(origin, None, on_prompt) is None:
-                    return False
+                if method is None and not await self._access.authorize(origin, None, on_prompt):
+                    return SignInRequired(origin)
                 raise
             self._choice = choice
-            return True
+            return None
 
     async def switch_local(self) -> None:
         """仅更换执行位置，保留以后可复用的授权。"""
@@ -75,7 +77,9 @@ class EnvironmentSession:
 
     async def _local(self) -> None:
         """在切换锁内发布本机执行位置。"""
-        choice = EnvironmentChoice(False, self.server_url)
+        if self._choice is None:
+            return
+        choice = EnvironmentChoice(False, self._choice.server_url)
         await self._activate(choice, restore=False)
         self._choice = choice
 

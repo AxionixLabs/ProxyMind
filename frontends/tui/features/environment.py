@@ -3,16 +3,14 @@
 
 import asyncio
 import typing
-from dataclasses import (
-    dataclass,
-    replace,
-)
+from dataclasses import replace
 
 from agent.ports.environment import (
     EnvironmentSwitchError,
     ExecutionEnvironment,
     LoginMethod,
     SignInPrompt,
+    SignInRequired,
 )
 from frontends.terminal.text import sanitize_terminal_line
 from ..contracts.menu import MenuRefresh
@@ -25,43 +23,22 @@ from ..core.models import (
     MenuOption,
     MenuRequest,
     MenuShortcutAction,
-    MenuTextInputMode,
 )
 
 if typing.TYPE_CHECKING:
     from ..runtime.ports import MenuSelectionPort
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class _ServerAddress:
-    """区分待校验的输入文本与父菜单的操作标识。"""
-
-    url: str
-
-
-def _server_editor(current: str | None = None) -> MenuRequest:
-    """构造不写入主输入历史的地址输入页。"""
-    return MenuRequest(
-        title="Cloud server",
-        view_id="env:server",
-        status="Enter a trusted HTTPS address.",
-        text_input_mode=MenuTextInputMode.SINGLE_LINE,
-        text_input_result_factory=_ServerAddress,
-        initial_query=current or "",
-        text_input_gutter="▌",
-        search_placeholder="https://…",
-        empty_accept_action=MenuEmptyAcceptAction.SUBMIT_QUERY,
-        footer_hint=STANDARD_MENU_FOOTER_HINT,
-        show_option_gutter=False,
-        separate_options=False,
-        surface_horizontal_inset=0,
-    )
+_STARTUP_FOOTER = MenuFooterHint(commands=(
+    MenuFooterCommand((MenuShortcutAction.ACCEPT,), "to confirm"),
+    MenuFooterCommand((MenuShortcutAction.CANCEL,), "to quit"),
+))
 
 
 def _waiting_menu(prompt: SignInPrompt | None, *, starting: bool = False) -> MenuRequest:
     """只在临时菜单内显示链接与设备码，关闭后不写入会话转录。"""
-    body: tuple[str, ...] = ("Checking your connection and sign-in status.",)
-    title = "Connecting to Cloud…"
+    body: tuple[str, ...] = ("Checking your sign-in status.",)
+    title = "Checking sign-in…"
     if starting:
         title = "Starting cloud environment…"
         body = ("Waiting for the server to become ready. Retrying automatically for up to 90 seconds.",)
@@ -87,17 +64,18 @@ def _waiting_menu(prompt: SignInPrompt | None, *, starting: bool = False) -> Men
 async def _connect(
     runtime: "MenuSelectionPort",
     environment: ExecutionEnvironment,
-    server_url: str,
     method: LoginMethod | None,
-) -> bool | None:
-    """并行等待连接与取消，返回空值表示用户关闭了临时菜单。"""
+    *,
+    restore: bool,
+) -> bool | SignInRequired:
+    """在同一临时菜单内等待授权或取消，返回假表示已取消。"""
     ready: asyncio.Future[MenuRefresh] = asyncio.get_running_loop().create_future()
 
-    async def connect() -> bool:
-        """等待取消入口就绪，再用同一个菜单展示授权和启动状态。"""
+    async def connect() -> SignInRequired | None:
+        """等待取消入口就绪，再展示授权和启动状态。"""
         refresh = await ready
-        return await environment.switch_cloud(
-            server_url, method, lambda item: refresh(_waiting_menu(item, starting=item is None)),
+        return await environment.connect(
+            method, lambda item: refresh(_waiting_menu(item, starting=item is None)), restore=restore,
         )
 
     waiting = replace(_waiting_menu(None), on_open=ready.set_result)
@@ -110,67 +88,58 @@ async def _connect(
             connection.cancel()
             await asyncio.gather(connection, return_exceptions=True)
             if connection.cancelled():
-                return None
-        return connection.result()
+                return False
+        required = connection.result()
+        return True if required is None else required
     finally:
         menu.cancel()
         connection.cancel()
         await asyncio.gather(menu, connection, return_exceptions=True)
 
 
-async def _cloud_menu(
+async def sign_in(
     runtime: "MenuSelectionPort",
     environment: ExecutionEnvironment,
-    server: str,
+    *,
+    restore: bool,
+    preferences_url: str | None = None,
 ) -> bool:
-    """复用已保存的授权，失效时再选择登录方式，允许更换服务器或退出。"""
-    saved = environment.server_url
-    action = "manage" if environment.remote and saved else "connect"
+    """启动时检查登录并恢复执行位置，环境菜单复用相同的登录和重试流程。"""
+    method: LoginMethod | None = None
     while True:
         error = ""
-        if action in ("connect", "browser", "device"):
-            method: LoginMethod | None = None
-            if action in ("browser", "device"):
-                method = action
-            try:
-                connected = await _connect(runtime, environment, server, method)
-            except EnvironmentSwitchError as failure:
-                error = sanitize_terminal_line(str(failure))
-            else:
-                if connected is not False:
-                    return bool(connected)
-                action = "sign-in"
-
-        if action == "sign-in":
+        body: tuple[str, ...] = ()
+        options: tuple[MenuOption, ...]
+        try:
+            result = await _connect(runtime, environment, method, restore=restore)
+        except EnvironmentSwitchError as failure:
+            error = sanitize_terminal_line(str(failure))
+            options = (MenuOption("retry", "Retry"),)
+        else:
+            if isinstance(result, bool):
+                return result
+            body = (result.origin,)
             options = (
                 MenuOption("browser", "Sign in with browser", "Open the browser on this device"),
                 MenuOption("device", "Sign in with device code", "Use a browser on another device"),
             )
-        else:
-            options = (MenuOption("connect", "Retry" if error else "Reconnect"),)
-        options += (MenuOption("change", "Change server", child_menu=lambda: _server_editor(saved)),)
-        if server == saved and action != "sign-in":
-            options += (MenuOption("sign-out", "Sign out", "Revoke access and use Local"),)
+        if preferences_url:
+            body += (f"Preferences: {preferences_url}",)
+        elif error:
+            body += ("Check Service in /preferences.",)
         selected = await runtime.select_menu(MenuRequest(
-            title="Cloud sign-in" if action == "sign-in" else "Cloud",
+            title="Sign in" if restore else "Cloud",
             view_id="env:cloud",
-            body=(server,) if not error or server == saved else (),
+            body=body,
             body_wrap=True,
             status=error,
-            footer_hint=STANDARD_MENU_FOOTER_HINT,
+            footer_hint=_STARTUP_FOOTER if restore else STANDARD_MENU_FOOTER_HINT,
             description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
             options=options,
         ))
         if selected is None:
             return False
-        if isinstance(selected, _ServerAddress):
-            server = selected.url
-            action = "connect"
-        elif selected == "sign-out":
-            await environment.sign_out()
-            return True
-        else:
-            action = selected
+        method = selected if selected in ("browser", "device") else None
 
 
 async def choose_environment(
@@ -179,11 +148,6 @@ async def choose_environment(
 ) -> bool:
     """选择执行位置，取消菜单或重复选择本地时保持原会话。"""
     remote = environment.remote
-    saved = environment.server_url
-    cloud = (
-        MenuOption("cloud", "Cloud", saved, is_current=remote)
-        if saved else MenuOption("cloud", "Cloud", "Connect to a server", child_menu=_server_editor)
-    )
     selected = await runtime.select_menu(MenuRequest(
         title="Execution environment",
         view_id="env",
@@ -192,18 +156,36 @@ async def choose_environment(
         description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
         options=(
             MenuOption("local", "Local", "Run on this device", is_current=not remote),
-            cloud,
+            MenuOption(
+                "cloud", "Cloud", (environment.server_url or "") if remote else "Use the service in Preferences",
+                is_current=remote,
+            ),
         ),
         selected=int(remote),
     ))
     if selected == "local" and remote:
         await environment.switch_local()
         return True
-    if isinstance(selected, _ServerAddress):
-        return await _cloud_menu(runtime, environment, selected.url)
-    if selected == "cloud" and saved:
-        return await _cloud_menu(runtime, environment, saved)
-    return False
+    if selected != "cloud":
+        return False
+    if remote:
+        action = await runtime.select_menu(MenuRequest(
+            title="Cloud",
+            view_id="env:cloud",
+            body=(environment.server_url or "",),
+            body_wrap=True,
+            footer_hint=STANDARD_MENU_FOOTER_HINT,
+            options=(
+                MenuOption("connect", "Reconnect", "Use the service in Preferences"),
+                MenuOption("sign-out", "Sign out", "Revoke access and use Local"),
+            ),
+        ))
+        if action is None:
+            return False
+        if action == "sign-out":
+            await environment.sign_out()
+            return True
+    return await sign_in(runtime, environment, restore=False)
 
 
 if __name__ == '__main__':

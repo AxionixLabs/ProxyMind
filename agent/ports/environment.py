@@ -19,10 +19,17 @@ class SignInPrompt:
 
 @dataclass(frozen=True, slots=True)
 class EnvironmentChoice:
-    """保存执行位置与最近一次选定的服务来源，不含身份凭据。"""
+    """一次连接使用的执行位置和偏好设置中的服务来源，仅持久化执行位置。"""
 
-    remote: bool = False
-    server_url: str | None = None
+    remote: bool
+    server_url: str
+
+
+@dataclass(frozen=True, slots=True)
+class SignInRequired:
+    """会话未取得可用凭据时返回的登录目标，供终端展示并选择授权方式。"""
+
+    origin: str
 
 
 LoginMethod = typing.Literal["browser", "device"]
@@ -33,15 +40,15 @@ class EnvironmentAccess(typing.Protocol):
     """由用户级存储适配器实现，项目配置无权选择服务器或获取登录凭据。"""
 
     def load(self) -> EnvironmentChoice:
-        """读取已确认的执行环境。"""
+        """合并已保存的执行位置和当前生效的服务域名。"""
         ...
 
     def save(self, choice: EnvironmentChoice) -> None:
         """原子保存已通过握手的环境选择。"""
         ...
 
-    async def authorize(self, url: str, method: LoginMethod | None, show: ShowPrompt) -> str | None:
-        """仅向调用者返回确认过的来源，空值表示需要交互登录。"""
+    async def authorize(self, origin: str, method: LoginMethod | None, show: ShowPrompt) -> bool:
+        """检查或获取该来源的凭据，返回假表示需要交互登录。"""
         ...
 
     async def revoke(self, origin: str) -> None:
@@ -62,16 +69,14 @@ class ExecutionEnvironment(typing.Protocol):
         """最近一次成功选择的 HTTPS 来源。"""
         ...
 
-    async def restore(self) -> None:
-        """首次展示前恢复选择，非交互入口不调用。"""
+    async def connect(
+        self, method: LoginMethod | None, on_prompt: ShowPrompt, *, restore: bool,
+    ) -> SignInRequired | None:
+        """启动时登录后恢复执行位置，显式选择 Cloud 时先验证连接。空值表示已完成。"""
         ...
 
     async def switch_local(self) -> None:
         """回到本机执行，保留已有授权。"""
-        ...
-
-    async def switch_cloud(self, server_url: str, method: LoginMethod | None, on_prompt: ShowPrompt) -> bool:
-        """回调空值表示授权就绪、等待内核。返回假表示需要交互登录。"""
         ...
 
     async def sign_out(self) -> None:

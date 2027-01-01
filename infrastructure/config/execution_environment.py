@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 import json
-from dataclasses import asdict
 from pathlib import Path
 
 from agent.ports.environment import (
@@ -14,18 +13,21 @@ from agent.ports.environment import (
 )
 from infrastructure.config.cloud_auth import CloudAuth
 from infrastructure.config.private_state import write_private_state
+from infrastructure.config.session import ConfigSession
 from metadata import const
 from protocol.client.cloud_auth import (
     CloudAuthError,
     normalize_origin,
 )
+from protocol.transport import config
 
 
 class EnvironmentSettings:
     """仅在用户状态根目录保存终端选择，授权凭据与普通配置分开。"""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, config_session: ConfigSession) -> None:
         """绑定用户私有状态目录，不读取工作区提供的服务地址。"""
+        self._config = config_session
         self.path = directory / "environment.json"
         self._auth = CloudAuth(directory / "cloud-auth")
 
@@ -35,35 +37,38 @@ class EnvironmentSettings:
             data = json.loads(self.path.read_text(encoding=const.CHARSET))
             if not isinstance(data, dict) or not isinstance(data.get("remote"), bool):
                 raise TypeError
-            origin = data.get("server_url")
-            if origin is None and not data["remote"]:
-                return EnvironmentChoice()
-            if not isinstance(origin, str):
-                raise TypeError
-            return EnvironmentChoice(data["remote"], normalize_origin(origin))
+            remote = data["remote"]
         except FileNotFoundError:
-            return EnvironmentChoice()
-        except (OSError, TypeError, ValueError, CloudAuthError, RecursionError):
+            remote = False
+        except (OSError, TypeError, ValueError, RecursionError):
             raise EnvironmentSwitchError(
                 f"Cannot restore the execution environment. Check {self.path} before starting the terminal."
             ) from None
+
+        try:
+            domain = self._config.load()["service"]["domain"]
+            origin = normalize_origin(domain or config.DOMAIN)
+        except (OSError, ValueError, CloudAuthError):
+            raise EnvironmentSwitchError(
+                "Check Service in Preferences. Use Built-in or an HTTPS domain without a path or credentials."
+            ) from None
+        return EnvironmentChoice(remote, origin)
 
     def save(self, choice: EnvironmentChoice) -> None:
         """先写同目录临时文件，替换失败时保留此前的选择。"""
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            write_private_state(self.path, json.dumps(asdict(choice)))
+            write_private_state(self.path, json.dumps({"remote": choice.remote}))
         except OSError:
             raise EnvironmentSwitchError("Cannot save the environment. Check your state directory.") from None
 
-    async def authorize(self, url: str, method: LoginMethod | None, show: ShowPrompt) -> str | None:
+    async def authorize(self, origin: str, method: LoginMethod | None, show: ShowPrompt) -> bool:
         """探测已有登录或按用户选择发起交互授权。"""
         try:
-            origin = normalize_origin(url.strip())
             if method is None:
-                return origin if await self._auth.token(origin) else None
+                return bool(await self._auth.token(origin))
             await self._auth.login(origin, method, lambda item: show(SignInPrompt(item.url, item.code)))
-            return origin
+            return True
         except CloudAuthError as error:
             raise EnvironmentSwitchError(str(error)) from None
 

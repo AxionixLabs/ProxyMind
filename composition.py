@@ -275,7 +275,7 @@ class ApplicationHost:
         self.thread_tasks = NativeTasks(self.local_sessions)
         self.terminals = NativeTerminals(self.local_sessions, self.conversation)
         self._local_runtime = self.local_sessions.runtime
-        self._environment_settings = EnvironmentSettings(state_home())
+        self._environment_settings = EnvironmentSettings(state_home(), config_session)
         self.environment = EnvironmentSession(self._environment_settings, self._activate_environment)
         self.service_runtime = ServiceRuntimeOwner()
 
@@ -314,8 +314,6 @@ class ApplicationHost:
         runtime = self._local_runtime
         if choice.remote:
             origin = choice.server_url
-            if not origin:
-                raise EnvironmentSwitchError("Enter a cloud server address.")
             runtime = runtime.cloud(origin, lambda rejected: self._environment_settings.token(origin, rejected))
             if not restore:
                 try:
