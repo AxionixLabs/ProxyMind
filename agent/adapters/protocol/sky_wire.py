@@ -9,28 +9,27 @@ import json
 from agent.protocol.json_value import ThawedJsonValue
 
 _FIELDS = {
-    "click": ["target", "button", "count"],
-    "invoke": ["target"],
-    "set_value": ["target", "text"],
-    "move": ["target", "durationMs"],
-    "drag": ["start", "end", "durationMs"],
-    "scroll": ["target", "deltaX", "deltaY"],
-    "press_key": ["keys"],
-    "type_text": ["text"],
-    "observe": ["screenshot"],
-    "activate": [],
-    "list_windows": [],
-    "find_app": ["name"],
-    "launch_app": [],
-    "reset": [],
-    "request_input": [],
-    "permission_settings": [],
-    "permission_recheck": [],
+    "click": {"target": "point", "button": "button", "count": "count"},
+    "invoke": {"target": "element"},
+    "set_value": {"target": "element", "text": "text"},
+    "move": {"target": "point", "durationMs": "duration"},
+    "drag": {"start": "point", "end": "point", "durationMs": "dragDuration"},
+    "scroll": {"target": "point", "deltaX": "delta", "deltaY": "delta"},
+    "press_key": {"keys": "keys"},
+    "type_text": {"text": "nonempty"},
+    "observe": {"screenshot": "boolean"},
+    "activate": {},
+    "list_windows": {},
+    "find_app": {"name": "name"},
+    "launch_app": {},
+    "reset": {},
+    "request_input": {},
+    "permission_settings": {},
+    "permission_recheck": {},
 }
 _KEYS = frozenset(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "CTRL", "ALT", "SHIFT", "WIN", "ENTER", "TAB", "ESC", "SPACE", "BACKSPACE", "DELETE", "HOME", "END", "LEFT", "UP", "RIGHT", "DOWN", "PAGEUP", "PAGEDOWN"])
-WINDOW_ACTIONS = frozenset({"observe", "screenshot", "activate", "invoke", "set_value",
-                            "type_text", "press_key", "click", "move", "drag", "scroll"})
-SYSTEM_ACTIONS = frozenset({"permission_settings", "permission_recheck"})
+WINDOW_ACTIONS = frozenset(["click", "invoke", "set_value", "move", "drag", "scroll", "press_key", "type_text", "observe", "activate", "screenshot"])
+SYSTEM_ACTIONS = frozenset(["permission_settings", "permission_recheck"])
 DESKTOP_ACTIONS = frozenset(_FIELDS) - WINDOW_ACTIONS
 FORM = {"type": "object", "required": ["allow", "receipt"],
         "properties": {"allow": {"type": "boolean"}, "receipt": {"type": "string"}}}
@@ -49,41 +48,31 @@ def _integer(value: ThawedJsonValue, low: int, high: int) -> bool:
     return type(value) is int and low <= value <= high
 
 
-def _valid(action: str, params: dict[str, ThawedJsonValue]) -> bool:
-    """核对动作和参数的一致性，不赋予执行权限。"""
-    if action == "observe":
-        return type(params["screenshot"]) is bool
-    if action == "find_app":
-        name = params["name"]
-        return isinstance(name, str) and 0 < len(name) <= 256 and name.strip() == name and name.isprintable()
-    if "text" in params:
-        text = params["text"]
-        if not isinstance(text, str) or "\x00" in text or len(text.encode("utf-16-le")) > 4096:
-            return False
-        if action == "type_text" and not text:
-            return False
-    if action == "press_key":
-        keys = params["keys"]
-        return (isinstance(keys, list) and 1 <= len(keys) <= 4
-                and all(isinstance(key, str) and key in _KEYS for key in keys) and len(set(keys)) == len(keys))
-    for field in ("target", "start", "end"):
-        if field not in params:
-            continue
-        point = params[field]
-        if not isinstance(point, dict):
-            return False
-        if action in ("invoke", "set_value"):
-            return point.keys() == {"element"} and _integer(point["element"], 0, 256 - 1)
-        if point.keys() != {"x", "y"} or not all(_integer(v, 0, 16000000 - 1) for v in point.values()):
-            return False
-    if action == "click":
-        return params["button"] in ("left", "right", "middle") and _integer(params["count"], 1, 2)
-    if action in ("move", "drag"):
-        return _integer(params["durationMs"], 50 if action == "drag" else 0, 1200)
-    if action == "scroll":
-        return (all(_integer(params[k], -20, 20) for k in ("deltaX", "deltaY"))
-                and (params["deltaX"] != 0 or params["deltaY"] != 0))
-    return True
+def _field(kind: str, value: ThawedJsonValue) -> bool:
+    """按契约生成的参数类型校验，不赋予执行权限。"""
+    if kind == "boolean":
+        return type(value) is bool
+    if kind == "name":
+        return (isinstance(value, str) and 0 < len(value.encode("utf-16-le")) <= 2 * 256
+                and value.strip() == value and value.isprintable() and not any(c in value for c in "/\\:"))
+    if kind in ("text", "nonempty"):
+        return (isinstance(value, str) and (kind == "text" or bool(value))
+                and "\x00" not in value and len(value.encode("utf-16-le")) <= 4096)
+    if kind == "keys":
+        return (isinstance(value, list) and 1 <= len(value) <= 4
+                and all(isinstance(key, str) and key in _KEYS for key in value) and len(set(value)) == len(value))
+    if kind == "element":
+        return isinstance(value, dict) and value.keys() == {"element"} and _integer(value["element"], 0, 256 - 1)
+    if kind == "point":
+        return (isinstance(value, dict) and value.keys() == {"x", "y"}
+                and all(_integer(v, 0, 16000000 - 1) for v in value.values()))
+    if kind == "button":
+        return value in ["left", "right", "middle"]
+    if kind == "count":
+        return _integer(value, 1, 2)
+    if kind in ("duration", "dragDuration"):
+        return _integer(value, 50 if kind == "dragDuration" else 0, 1200)
+    return kind == "delta" and _integer(value, -20, 20)
 
 
 def computer_operation(proposal: ThawedJsonValue, call: str, step: int) -> dict[str, ThawedJsonValue]:
@@ -99,7 +88,9 @@ def computer_operation(proposal: ThawedJsonValue, call: str, step: int) -> dict[
         raise ValueError("Unsupported computer operation")
     params = json.loads(raw, object_pairs_hook=_fields)
     if (not isinstance(params, dict) or params.get("action") != action
-            or params.keys() != {"action", *_FIELDS[action]} or not _valid(action, params)):
+            or params.keys() != {"action", *_FIELDS[action]}
+            or not all(_field(kind, params[key]) for key, kind in _FIELDS[action].items())
+            or action == "scroll" and not (params["deltaX"] or params["deltaY"])):
         raise ValueError("Unexpected operation parameters")
     if action == "press_key":
         return {"action": action, "keys": params["keys"]}
