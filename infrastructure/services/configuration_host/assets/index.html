@@ -37,7 +37,7 @@
             <button type="button" id="provider-filter-toggle" aria-label="Filter models" title="Filter models" aria-controls="provider-filter-panel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg></button>
             <button type="button" id="add-provider" aria-label="Add provider" title="Add provider"><span aria-hidden="true">＋</span></button>
           </div>
-          <div id="provider-filter-panel" class="colony-filters" hidden><select id="provider-kind-filter" aria-label="Provider type"><option value="">All types</option></select>
+          <div id="provider-filter-panel" class="colony-filters" hidden><select id="wire-filter" aria-label="Wire API"><option value="">All protocols</option></select>
           <select id="provider-status-filter" aria-label="Provider status"><option value="">All statuses</option><option value="active">Active</option><option value="ready">Ready</option><option value="incomplete">Incomplete</option></select></div>
         </div>
         <div class="provider-grid" id="provider-grid" aria-label="Model providers"></div>
@@ -66,12 +66,8 @@
         </div>
         <div class="editor-grid">
           <div class="pair-item">
-            <div class="label-row"><label for="provider-kind">Provider Type</label></div>
-            <select data-property-native id="provider-kind"></select>
-          </div>
-          <div class="pair-item">
-            <div class="label-row"><label for="provider-route">Route</label></div>
-            <select data-property-native id="provider-route"></select>
+            <div class="label-row"><label for="wire-api">Wire API</label></div>
+            <select data-property-native id="wire-api"></select>
           </div>
         </div>
         <div class="editor-grid">
@@ -85,6 +81,8 @@
           <div class="pair-item">
             <div class="label-row"><label for="provider-effort">Reasoning Effort</label></div>
             <select data-property-native id="provider-effort">
+                <option value="none">none</option>
+                <option value="minimal">minimal</option>
                 <option value="low">low</option>
                 <option value="medium">medium</option>
                 <option value="high">high</option>
@@ -114,7 +112,7 @@
             <input id="provider-context-window" type="number" min="2" step="1" placeholder="Server default" />
           </div>
           <div class="pair-item">
-            <div class="label-row"><label for="provider-compact-limit">Auto-compaction threshold</label></div>
+            <div class="label-row"><label for="provider-compact-limit">Auto-compaction threshold (global)</label></div>
             <input id="provider-compact-limit" type="number" min="1" step="1" placeholder="Optional" />
           </div>
           <div class="pair-item">

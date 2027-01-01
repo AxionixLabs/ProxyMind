@@ -119,7 +119,7 @@ async def test_idle_ctrl_c_returns_normally_from_session_loop(
 ) -> None:
     runtime = TuiRuntime()
     lifecycle = ProcessLifecycle()
-    pref_config = {"primary": {"model": "test-model"}}
+    pref_config = {"model": "test-model"}
     host = SimpleNamespace(
         configuration_service_url=None,
         attach=SimpleNamespace(

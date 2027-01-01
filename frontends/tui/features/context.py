@@ -12,10 +12,6 @@ from infrastructure.config.providers import (
     DEFAULT_REASONING_EFFORT,
     SUPPORTED_REASONING_EFFORTS,
 )
-from infrastructure.config.schema import (
-    ModelConfigField,
-    model_config_field_values,
-)
 from infrastructure.config.session import ConfigSession
 
 WORKSPACE_LABEL_REFRESH: float = 5.0
@@ -74,10 +70,9 @@ def primary_model_from_config(
     fallback: str = ""
 ) -> str:
     """从偏好配置中读取主模型名称。"""
-    primary = pref_config.get("primary") or {}
-    if "model" not in primary:
+    if "model" not in pref_config:
         return fallback
-    return str(primary.get("model") or "")
+    return str(pref_config.get("model") or "")
 
 
 def primary_model_prompt_label(
@@ -89,9 +84,7 @@ def primary_model_prompt_label(
     if not model:
         return model
 
-    primary = pref_config.get("primary") or {}
-
-    effort = str(primary.get("reasoning_effort") or "").strip()
+    effort = str(pref_config.get("model_reasoning_effort") or "").strip()
     if not effort:
         return model
 
@@ -108,25 +101,20 @@ def normalize_reasoning_effort(value: typing.Any) -> str:
 
 async def save_primary_pref_field(
     session: ConfigSession,
-    field: ModelConfigField,
+    field: typing.Literal["model", "model_reasoning_effort"],
     value: str
 ) -> dict[str, typing.Any]:
-    """更新 primary 模型槽位的单个字段并持久化到本地配置。"""
+    """将选择写入当前原生预设或根配置。"""
     normalized = str(value or "").strip()
     if field != "model" and not normalized:
         raise ValueError(f"{field} is empty")
 
-    if field == "reasoning_effort":
+    if field == "model_reasoning_effort":
         normalized = normalize_reasoning_effort(normalized)
 
-    preferences = config_to_preferences(session.load())
-
-    primary = dict(preferences.get("primary") or {})
-    primary[field] = normalized
-
-    config = session.update_user(model_config_field_values(primary, field))
-
-    return config_to_preferences(config)
+    profile = session.store.read_raw().get("profile")
+    path = ("profiles", profile, field) if profile else (field,)
+    return config_to_preferences(session.update_user({path: normalized}))
 
 
 if __name__ == '__main__':

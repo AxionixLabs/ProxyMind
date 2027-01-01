@@ -130,42 +130,13 @@ class TuiSessionState(object):
         *,
         overrides: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any]:
-        """合并持久化后的 primary 配置并更新当前模型。"""
-        current = self.pref_config.get("primary")
-        primary = dict(current) if isinstance(current, dict) else {}
-
-        primary.update(saved_primary)
-
-        if overrides:
-            primary.update(overrides)
-
-        if "model" in saved_primary or (
-            overrides is not None and "model" in overrides
-        ):
+        """替换模型快照，清除被持久选择取代的临时覆盖。"""
+        if not overrides or "model" in overrides:
             self.model_override = None
-        if (
-            "provider" in saved_primary
-            or "model" in saved_primary
-            or "reasoning_effort" in saved_primary
-            or (
-                overrides is not None
-                and any(
-                    field in overrides
-                    for field in (
-                        "provider",
-                        "model",
-                        "reasoning_effort",
-                    )
-                )
-            )
-        ):
-            self.reasoning_effort_override = None
-
-        self.pref_config = dict(self.pref_config)
-        self.pref_config["primary"] = primary
+        self.reasoning_effort_override = None
+        self.pref_config = self._apply_runtime_overrides({**saved_primary, **(overrides or {})})
         self.model = primary_model_from_config(self.pref_config, self.model)
-
-        return primary
+        return self.pref_config
 
     def override_reasoning_effort(self, effort: str) -> str:
         """把推理强度作为当前 TUI 会话的非持久化覆盖。"""
@@ -188,10 +159,7 @@ class TuiSessionState(object):
             return resolved
 
         result = deepcopy(resolved)
-        current = result.get("primary")
-        primary = dict(current) if isinstance(current, dict) else {}
-        primary["reasoning_effort"] = effort
-        result["primary"] = primary
+        result["model_reasoning_effort"] = effort
         return result
 
     def invalidate_workspace(self) -> None:

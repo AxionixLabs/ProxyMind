@@ -90,7 +90,7 @@ def test_native_questions_navigate_notes_and_partial_submission(tmp_path, reposi
         "options": [{"label": name, "description": name} for name in ("main", "beta")],
     }]
     handler = _model("request_user_input", {"questions": questions}, ready, release, replies)
-    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", wire_api="chat") as term:
         # prompt_toolkit 在 Windows 预留最后一列，按菜单实际可用宽度验证换行和快捷键。
         columns = width + 1 if sys.platform == "win32" else width
         term.resize(TerminalSize(columns=columns, rows=height))
@@ -170,7 +170,7 @@ def test_native_question_accepts_text_in_same_pty_write(tmp_path, repository_roo
         ("branch", "选择分支", ("main", "beta")),
     )]
     handler = _model("request_user_input", {"questions": questions}, ready, release, replies)
-    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", wire_api="chat") as term:
         term.resize(TerminalSize(columns=52, rows=16))
         _start(term, ready, release)
         _visible(term, "Question 1/3", "4. None of the above")
@@ -213,7 +213,7 @@ def test_native_questions_keep_selection_and_full_note_across_resizes(tmp_path, 
     }]
     note = "b" * 4093 + "END"
     handler = _model("request_user_input", {"questions": questions}, ready, release, replies)
-    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", wire_api="chat") as term:
         term.resize(TerminalSize(columns=88, rows=18))
         _start(term, ready, release)
         _visible(term, "Question 1/2", "› 1.", "甲", "乙")
@@ -241,7 +241,7 @@ def test_native_patch_keeps_diff_and_denial_across_resize_and_pager(tmp_path, re
     ready, release, replies = threading.Event(), threading.Event(), []
     patch = "*** Begin Patch\n*** Update File: delta.txt\n@@\n-old\n+new\n*** End Patch"
     handler = _model("apply_patch", {"patch": patch}, ready, release, replies)
-    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", wire_api="chat") as term:
         target = tmp_path / "workspace" / "delta.txt"
         target.write_text("old\n", encoding="utf-8")
         _start(term, ready, release)
@@ -274,7 +274,7 @@ def test_native_mcp_approval_keys_preserve_draft(tmp_path, repository_root, widt
     }}
     handler = _model("mcp__sample__ping", {"value": "仅供验证，不能执行"}, ready, release, replies)
     with _native_terminal(
-        tmp_path, repository_root, handler, model="tty-check", route="chat_completions", mcp_servers=servers,
+        tmp_path, repository_root, handler, model="tty-check", wire_api="chat", mcp_servers=servers,
     ) as term:
         term.resize(TerminalSize(columns=width, rows=height))
         _start(term, ready, release)
@@ -301,7 +301,7 @@ def test_native_mcp_remember_scope_and_details_on_small_screen(tmp_path, reposit
     }}
     handler = _model("mcp__sample__ping", {"value": "preview-123"}, ready, release, replies)
     with _native_terminal(
-        tmp_path, repository_root, handler, model="tty-check", route="chat_completions", mcp_servers=servers,
+        tmp_path, repository_root, handler, model="tty-check", wire_api="chat", mcp_servers=servers,
     ) as term:
         _start(term, ready, release)
         _visible(term, "Allow for this session", "Always allow", "ctrl+a details")
@@ -332,7 +332,7 @@ def test_builtin_sky_confirms_once_and_preserves_draft(tmp_path, repository_root
     handler = _model("mcp__cua_repl__js", {"title": "计算结果", "code": "nodeRepl.write(12+9)"},
                      ready, release, replies)
     with _native_terminal(
-        tmp_path, repository_root, handler, model="tty-check", route="chat_completions",
+        tmp_path, repository_root, handler, model="tty-check", wire_api="chat",
         features={"js_repl": True, "computer": True}, arguments=("-s", "workspace-write"),
     ) as term:
         _start(term, ready, release)
@@ -371,7 +371,7 @@ def test_native_mcp_form_keeps_selection_and_error_visible_after_resize(tmp_path
     }}
     handler = _model("mcp__sample__ping", {"value": "普通说明 " * 80}, ready, release, replies)
     with _native_terminal(
-        tmp_path, repository_root, handler, model="tty-check", route="chat_completions", mcp_servers=servers,
+        tmp_path, repository_root, handler, model="tty-check", wire_api="chat", mcp_servers=servers,
     ) as term:
         _start(term, ready, release)
         _visible(term, "MCP · sample", "› 1. Color")

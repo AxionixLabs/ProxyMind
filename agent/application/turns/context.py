@@ -211,8 +211,7 @@ class TurnContext:
         if agent.depth == 0 and agent.root_session_id != normalized_sid:
             raise ValueError("agent root session does not match turn session")
 
-        primary = pref_config.get("primary") if isinstance(pref_config, dict) else None
-        model = str(primary.get("model") or "").strip() if isinstance(primary, dict) else ""
+        model = str(pref_config.get("model") or "").strip()
 
         return cls(
             agent=agent,

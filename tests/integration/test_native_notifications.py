@@ -41,9 +41,10 @@ async def test_kernel_delivers_warning_and_live_skill_change(tmp_path: Path, rep
         on_warning=lambda cwd, value: warnings.put_nowait((cwd, value)),
         on_skills=lambda cwd, skills: catalogs.put_nowait((cwd, skills)),
     )
-    config = await runtime.configure(str(root), {"primary": {
-        "enabled": True, "model": "mock", "base_url": "http://127.0.0.1:1/v1", "route": "chat_completions",
-    }}, None)
+    config = await runtime.configure(str(root), {
+        "model_provider": "local", "model": "mock",
+        "model_providers": {"local": {"wire_api": "chat", "base_url": "http://127.0.0.1:1/v1"}},
+    }, None)
     connection = NativeConnection(config, {})
     try:
         await connection.open(home)

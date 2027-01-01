@@ -332,7 +332,7 @@ def test_mention_picker_keeps_selection_across_resize_and_submits_the_project_sk
             calls.append(body)
             _send_chat_reply(self, body["model"], {"role": "assistant", "content": "finished-check"})
 
-    with _native_terminal(tmp_path, repository_root, Model, model="local-test", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, Model, model="local-test", wire_api="chat") as term:
         term.write_user_text("检查 @webapp")
         frame = term.wait_for_screen_text("项目专属测试").visible_text
         assert frame.index("Mentions") < frame.index("› webapp-testing") < frame.index("› 检查 @webapp")
@@ -401,7 +401,7 @@ def test_mention_picker_consumes_confirmation_until_current_matches_arrive(tmp_p
             calls.append(body["messages"])
             _send_chat_reply(self, body["model"], {"role": "assistant", "content": "sent-ok"})
 
-    with _native_terminal(tmp_path, repository_root, Model, model="local-test", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, Model, model="local-test", wire_api="chat") as term:
         term.write_user_text("看 @qui")
         term.wait_for_screen_text("› quick-file-0.txt")
         for key, query in (("c\t", "quic"), ("k\r", "quick")):

@@ -120,7 +120,7 @@ async def test_tui_loop_reads_query_while_preference_refresh_is_pending(
             self.settings = SimpleNamespace(
                 permissions=preset_permissions("auto"),
                 preference_config=lambda: {
-                    "primary": {"model": "test-model"},
+                    "model": "test-model",
                 },
                 fresh_preferences=self.fresh_preferences,
             )

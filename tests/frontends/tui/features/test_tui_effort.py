@@ -447,10 +447,12 @@ async def test_effort_menu_uses_primary_selection_contract() -> None:
     assert [option.is_current for option in request.options] == [
         False,
         False,
+        False,
+        False,
         True,
         False,
     ]
-    assert request.selected == 2
+    assert request.selected == 4
 
 
 @pytest.mark.anyio
@@ -460,10 +462,8 @@ async def test_effort_command_updates_footer_context_immediately(
     runtime = TuiRuntime()
     lifecycle = ProcessLifecycle()
     stale_config = {
-        "primary": {
-            "model": "test-model",
-            "reasoning_effort": "medium",
-        },
+        "model": "test-model",
+        "model_reasoning_effort": "medium",
     }
     host = SimpleNamespace(
         configuration_service_url=None,
@@ -501,7 +501,7 @@ async def test_effort_command_updates_footer_context_immediately(
         "persist_primary_pref",
         AsyncMock(return_value={
             "model": "test-model",
-            "reasoning_effort": "high",
+            "model_reasoning_effort": "high",
         }),
     )
     monkeypatch.setattr(dispatch, "render_model_effort_status", render_status)
@@ -523,10 +523,8 @@ async def test_tui_loop_wires_non_persistent_effort_shortcuts(
     runtime = TuiRuntime()
     lifecycle = ProcessLifecycle()
     pref_config = {
-        "primary": {
-            "model": "test-model",
-            "reasoning_effort": "medium",
-        },
+        "model": "test-model",
+        "model_reasoning_effort": "medium",
     }
     host = SimpleNamespace(
         configuration_service_url=None,
@@ -576,7 +574,9 @@ async def test_tui_loop_wires_non_persistent_effort_shortcuts(
     (
         ("medium", "lower", "low"),
         ("medium", "raise", "high"),
-        ("low", "lower", None),
+        ("low", "lower", "minimal"),
+        ("minimal", "lower", "none"),
+        ("none", "lower", None),
         ("xhigh", "raise", None),
         ("unsupported", "raise", "high"),
     ),
@@ -593,9 +593,9 @@ def test_reasoning_effort_shortcut_uses_codex_step_semantics(
     ("effort", "direction", "expected"),
     (
         (
-            "low",
+            "none",
             "lower",
-            "• Reasoning is already at the lowest level (low).",
+            "• Reasoning is already at the lowest level (none).",
         ),
         (
             "xhigh",
@@ -618,10 +618,8 @@ def test_reasoning_effort_shortcut_uses_codex_boundary_messages(
 async def test_reasoning_effort_session_override_survives_refresh_and_is_cleared_by_persistence(
 ) -> None:
     persisted = {
-        "primary": {
-            "model": "test-model",
-            "reasoning_effort": "medium",
-        },
+        "model": "test-model",
+        "model_reasoning_effort": "medium",
     }
     state = TuiSessionState(
         pref_config=persisted,
@@ -636,21 +634,21 @@ async def test_reasoning_effort_session_override_survives_refresh_and_is_cleared
     )
 
     assert state.override_reasoning_effort("high") == "high"
-    assert state.pref_config["primary"]["reasoning_effort"] == "high"
+    assert state.pref_config["model_reasoning_effort"] == "high"
 
     await state.refresh_preferences(host, ttl_sec=0.0)
 
     assert state.reasoning_effort_override == "high"
-    assert state.pref_config["primary"]["reasoning_effort"] == "high"
-    assert persisted["primary"]["reasoning_effort"] == "medium"
+    assert state.pref_config["model_reasoning_effort"] == "high"
+    assert persisted["model_reasoning_effort"] == "medium"
 
     state.merge_primary({
         "model": "test-model",
-        "reasoning_effort": "low",
+        "model_reasoning_effort": "low",
     })
 
     assert state.reasoning_effort_override is None
-    assert state.pref_config["primary"]["reasoning_effort"] == "low"
+    assert state.pref_config["model_reasoning_effort"] == "low"
 
 
 def test_reasoning_effort_shortcut_updates_next_turn_without_persisting() -> None:
@@ -663,10 +661,8 @@ def test_reasoning_effort_shortcut_updates_next_turn_without_persisting() -> Non
     )
     state = TuiSessionState(
         pref_config={
-            "primary": {
-                "model": "test-model",
-                "reasoning_effort": "medium",
-            },
+            "model": "test-model",
+            "model_reasoning_effort": "medium",
         },
         model="test-model",
         workspace_label="workspace",
@@ -683,7 +679,7 @@ def test_reasoning_effort_shortcut_updates_next_turn_without_persisting() -> Non
     dispatcher.increase_reasoning_effort()
 
     assert state.reasoning_effort_override == "high"
-    assert state.pref_config["primary"]["reasoning_effort"] == "high"
+    assert state.pref_config["model_reasoning_effort"] == "high"
     assert runtime.context.model == "test-model high"
     emit.assert_not_called()
 
@@ -706,10 +702,8 @@ def test_reasoning_effort_shortcut_updates_next_turn_without_persisting() -> Non
 def test_reasoning_effort_shortcut_does_not_mutate_frozen_active_turn() -> None:
     state = TuiSessionState(
         pref_config={
-            "primary": {
-                "model": "test-model",
-                "reasoning_effort": "medium",
-            },
+            "model": "test-model",
+            "model_reasoning_effort": "medium",
         },
         model="test-model",
         workspace_label="workspace",
@@ -724,9 +718,9 @@ def test_reasoning_effort_shortcut_does_not_mutate_frozen_active_turn() -> None:
     state.override_reasoning_effort("high")
 
     active_pref = active_turn.pref_config_value()
-    active_primary = active_pref["primary"] if active_pref is not None else {}
-    assert active_primary["reasoning_effort"] == "medium"
-    assert state.pref_config["primary"]["reasoning_effort"] == "high"
+    active_primary = active_pref if active_pref is not None else {}
+    assert active_primary["model_reasoning_effort"] == "medium"
+    assert state.pref_config["model_reasoning_effort"] == "high"
 
 
 @pytest.mark.anyio

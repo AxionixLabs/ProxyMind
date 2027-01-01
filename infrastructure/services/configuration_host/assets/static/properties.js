@@ -4,8 +4,8 @@ export function createProperties(root){
   const entries=new Map(),groups=new Map();
   const model=root.querySelector("#provider-editor-body");
   const layouts=[
-    {id:"identity",label:"Identity",fields:["provider-name","provider-id","provider-kind"],summary:["provider-kind"]},
-    {id:"inference",label:"Inference",fields:["provider-model","provider-route","provider-effort"],summary:["provider-effort"]},
+    {id:"identity",label:"Identity",fields:["provider-name","provider-id"],summary:["provider-id"]},
+    {id:"inference",label:"Inference",fields:["provider-model","wire-api","provider-effort"],summary:["provider-effort"]},
     {id:"connection",label:"Connection",fields:["provider-base-url","provider-api-key"],summary:["provider-api-key"]},
     {id:"capacity",label:"Capacity",fields:["provider-context-window","provider-compact-limit","provider-image-input","provider-apply-patch"],summary:["capacity-summary"]}
   ];

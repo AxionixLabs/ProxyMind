@@ -3,217 +3,142 @@
 
 import typing
 
+from infrastructure.config.preferences import (
+    activate_provider,
+    provider_selections,
+)
 from infrastructure.config.providers import (
-    DEFAULT_PROVIDER_KIND,
     DEFAULT_REASONING_EFFORT,
-    SUPPORTED_REASONING_EFFORTS,
-    SUPPORTED_PROVIDER_OPTIONS,
-    default_route_for_kind,
+    WIRE_APIS,
     is_valid_provider_id,
-    supported_routes_for_kind
 )
-from infrastructure.config.schema import provider_profile_values
 from infrastructure.config.session import ConfigSession
-from protocol.schema.model_config import (
-    MODEL_OPTION_FIELDS,
-    parse_model_options,
-)
+
+CAPABILITIES = ("context_window", "image_input", "apply_patch")
+TOKEN = "experimental_bearer_token"
 
 
 def load_pref(config_session: ConfigSession) -> dict[str, typing.Any]:
-    """读取模型偏好配置。"""
-    config = config_session.load()
-    model = config.get("model") if isinstance(config, dict) else {}
-    primary = model.get("primary") if isinstance(model, dict) else {}
+    """仅向设置页提供展示字段和凭据状态。"""
     raw = config_session.store.read_raw()
-    providers = raw.get("model_providers") if isinstance(raw, dict) else {}
-    profiles = providers if isinstance(providers, dict) else {}
-    active_id = clean_text(primary.get("provider")) if isinstance(primary, dict) else ""
+    active = config_session.load().get("model_provider", "")
+    selections = provider_selections(raw)
+    rows = []
+    for name, info in raw.get("model_providers", {}).items():
+        _, selection = selections.get(name, ("", {}))
+        model = selection.get("model", "")
+        options = info.get("models", {}).get(model, {})
+        rows.append({
+            "id": name, "name": info.get("name", name), "model": model,
+            "wire_api": info.get("wire_api", "responses"), "base_url": info.get("base_url", ""),
+            "model_reasoning_effort": selection.get("model_reasoning_effort") or DEFAULT_REASONING_EFFORT,
+            "token_configured": bool(info.get(TOKEN)), "ready": bool(model),
+            "active": name == active,
+            **{key: options[key] for key in CAPABILITIES if key in options},
+        })
+    return {"active_provider": active, "providers": rows, "wire_apis": list(WIRE_APIS),
+            "model_auto_compact_token_limit": raw.get("model_auto_compact_token_limit")}
 
-    return {
-        "active_provider": active_id,
-        "provider_kinds": [provider_kind_to_pref(item) for item in SUPPORTED_PROVIDER_OPTIONS],
-        "providers": [
-            provider_profile_to_pref(provider_id, profile, active_id=active_id)
-            for provider_id, profile in profiles.items()
-            if isinstance(provider_id, str) and isinstance(profile, dict)
-        ],
-    }
 
-
-def create_provider(
-    config_session: ConfigSession,
-    raw: typing.Any
+def _save(
+    session: ConfigSession, name: str, payload: dict[str, typing.Any], *, create: bool,
 ) -> dict[str, typing.Any]:
-    """创建一个 Provider Profile。"""
-    payload = raw if isinstance(raw, dict) else {}
-    provider_id = normalize_provider_id(payload.get("id"))
-    profiles = _raw_provider_profiles(config_session)
+    """一次更新原生供应商、模型能力和对应的模型选择，保留未编辑的模型。"""
+    if not is_valid_provider_id(name):
+        raise ValueError("provider id must use letters, numbers, underscores, or hyphens")
+    raw = session.store.read_raw()
+    providers = raw.get("model_providers", {})
+    if create == (name in providers):
+        raise ValueError(f"provider already exists: {name}" if create else f"provider does not exist: {name}")
+    allowed = {"id", "name", "model", "wire_api", "model_reasoning_effort", "base_url", TOKEN,
+               "clear_token", "model_auto_compact_token_limit", *CAPABILITIES}
+    if set(payload) - allowed:
+        raise ValueError("unknown model configuration field")
+    current = providers.get(name, {})
+    display = clean_text(payload.get("name"), current.get("name", name))
+    _validate_unique_provider_name(providers, display, excluded_id=name)
+    selection_key, selection = provider_selections(raw).get(name, (name, {}))
+    if not selection and selection_key in raw.get("profiles", {}):
+        raise ValueError("profile name already in use")
+    model = clean_text(payload.get("model", selection.get("model")))
+    effort = payload.get("model_reasoning_effort", selection.get("model_reasoning_effort") or DEFAULT_REASONING_EFFORT)
+    prefix = ("profiles", selection_key) if selection_key else ()
+    base = ("model_providers", name)
+    values = {
+        (*prefix, "model_provider"): name,
+        (*prefix, "model"): model,
+        (*prefix, "model_reasoning_effort"): effort,
+        (*base, "name"): display,
+        (*base, "wire_api"): payload.get("wire_api", current.get("wire_api", "responses")),
+        (*base, "base_url"): clean_text(payload.get("base_url", current.get("base_url"))),
+    }
+    removed = []
+    if payload.get("clear_token"):
+        if TOKEN in current:
+            removed.append((*base, TOKEN))
+    elif clean_text(payload.get(TOKEN)):
+        values[(*base, TOKEN)] = clean_text(payload[TOKEN])
+    options = current.get("models", {}).get(model, {})
+    for field in CAPABILITIES:
+        if field not in payload:
+            continue
+        path = (*base, "models", model, field)
+        if payload[field] is not None:
+            if not model:
+                raise ValueError("model is required for model capabilities")
+            values[path] = payload[field]
+        elif field in options:
+            removed.append(path)
+    limit = "model_auto_compact_token_limit"
+    if limit in payload:
+        if payload[limit] is not None:
+            values[(limit,)] = payload[limit]
+        elif limit in raw:
+            removed.append((limit,))
+    session.update_user(values, delete_paths=removed)
+    return load_pref(session)
 
-    if provider_id in profiles:
-        raise ValueError(f"provider already exists: {provider_id}")
 
-    profile = normalize_provider_profile(provider_id, payload)
-    _validate_unique_provider_name(profiles, clean_text(profile["name"]))
-    config_session.update_user(provider_profile_values(provider_id, profile))
-    return load_pref(config_session)
+def create_provider(config_session: ConfigSession, raw: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    """创建供应商及其模型预设。"""
+    if not isinstance(raw, dict):
+        raise ValueError("invalid model settings")
+    return _save(config_session, clean_text(raw.get("id")), raw, create=True)
 
 
 def update_provider(
-    config_session: ConfigSession,
-    provider_id: str,
-    raw: typing.Any
+    config_session: ConfigSession, provider_id: str, raw: dict[str, typing.Any],
 ) -> dict[str, typing.Any]:
-    """更新一个 Provider Profile。"""
-    normalized_id = normalize_provider_id(provider_id)
-    profiles = _raw_provider_profiles(config_session)
-    current = profiles.get(normalized_id)
-    if not isinstance(current, dict):
-        raise ValueError(f"provider does not exist: {normalized_id}")
+    """保存设置页对现有供应商的编辑。"""
+    if not isinstance(raw, dict):
+        raise ValueError("invalid model settings")
+    return _save(config_session, provider_id, raw, create=False)
 
-    payload = raw if isinstance(raw, dict) else {}
-    merged = dict(current)
-    for field in ("name", "kind", "model", "route", "reasoning_effort", "base_url"):
-        if field in payload:
-            merged[field] = payload[field]
-    for field in MODEL_OPTION_FIELDS:
-        if field in payload:
-            merged[field] = payload[field]
-    if payload.get("clear_api_key"):
-        merged["api_key"] = ""
-    elif clean_text(payload.get("api_key")):
-        merged["api_key"] = payload["api_key"]
 
-    profile = normalize_provider_profile(normalized_id, merged)
-    _validate_unique_provider_name(
-        profiles,
-        clean_text(profile["name"]),
-        excluded_id=normalized_id,
-    )
-    cleared_paths = [
-        ("model_providers", normalized_id, field)
-        for field in MODEL_OPTION_FIELDS
-        if field in current and field in payload and payload[field] is None
-    ]
-    config_session.update_user(
-        provider_profile_values(normalized_id, profile), delete_paths=cleared_paths,
-    )
+def set_active_provider(config_session: ConfigSession, provider_id: str) -> dict[str, typing.Any]:
+    """激活现有模型预设。"""
+    activate_provider(config_session, clean_text(provider_id))
     return load_pref(config_session)
 
 
-def set_active_provider(
-    config_session: ConfigSession,
-    provider_id: object
-) -> dict[str, typing.Any]:
-    """设置当前使用的 Provider Profile。"""
-    normalized_id = normalize_provider_id(provider_id)
-    profile = _raw_provider_profiles(config_session).get(normalized_id)
-    if not isinstance(profile, dict):
-        raise ValueError(f"provider does not exist: {normalized_id}")
-    normalized = normalize_provider_profile(normalized_id, profile)
-    if not normalized["model"]:
-        raise ValueError(f"provider is incomplete: {normalized_id}")
-
-    config_session.update_user({("model_provider",): normalized_id})
-    return load_pref(config_session)
-
-
-def delete_provider(
-    config_session: ConfigSession,
-    provider_id: str
-) -> dict[str, typing.Any]:
-    """删除一个 Provider Profile。"""
-    normalized_id = normalize_provider_id(provider_id)
-    profiles = _raw_provider_profiles(config_session)
-    if normalized_id not in profiles:
-        raise ValueError(f"provider does not exist: {normalized_id}")
-
+def delete_provider(config_session: ConfigSession, provider_id: str) -> dict[str, typing.Any]:
+    """移除供应商及引用它的预设，拒绝删除仍被使用的供应商。"""
     raw = config_session.store.read_raw()
-    active_id = clean_text(raw.get("model_provider"))
-    if normalized_id == active_id and len(profiles) > 1:
+    providers = raw.get("model_providers", {})
+    if provider_id not in providers:
+        raise ValueError(f"provider does not exist: {provider_id}")
+    if provider_id == config_session.load().get("model_provider") and len(providers) > 1:
         raise ValueError("select another provider before deleting the active provider")
-
-    paths: list[tuple[str, ...]] = [("model_providers", normalized_id)]
-    if normalized_id == active_id:
-        paths.insert(0, ("model_provider",))
+    paths = [("model_providers", provider_id)]
+    if raw.get("model_provider") == provider_id:
+        paths.extend((key,) for key in ("model_provider", "model", "model_reasoning_effort") if key in raw)
+    for key, profile in raw.get("profiles", {}).items():
+        if profile.get("model_provider", raw.get("model_provider")) == provider_id:
+            paths.append(("profiles", key))
+            if raw.get("profile") == key:
+                paths.append(("profile",))
     config_session.delete_user(paths)
     return load_pref(config_session)
-
-
-def provider_kind_to_pref(option: dict[str, str]) -> dict[str, typing.Any]:
-    """生成前端使用的 Provider 类型元数据。"""
-    kind = clean_text(option.get("value"), DEFAULT_PROVIDER_KIND)
-    return {
-        "value": kind,
-        "label": clean_text(option.get("label"), kind),
-        "routes": list(supported_routes_for_kind(kind)),
-    }
-
-
-def provider_profile_to_pref(
-    provider_id: str,
-    raw: typing.Any,
-    *,
-    active_id: str
-) -> dict[str, typing.Any]:
-    """生成不包含密钥正文的 Provider Profile 展示数据。"""
-    profile = normalize_provider_profile(provider_id, raw)
-    return {
-        "id": provider_id,
-        "name": profile["name"],
-        "kind": profile["kind"],
-        "model": profile["model"],
-        "route": profile["route"],
-        "reasoning_effort": profile["reasoning_effort"],
-        "base_url": profile["base_url"],
-        "api_key_configured": bool(profile["api_key"]),
-        "active": provider_id == active_id,
-        "ready": bool(profile["model"]),
-        **parse_model_options(profile),
-    }
-
-
-def normalize_provider_id(value: object) -> str:
-    """规范化并校验 Provider Profile 标识。"""
-    provider_id = clean_text(value)
-    if not is_valid_provider_id(provider_id):
-        raise ValueError("provider id must use letters, numbers, underscores, or hyphens")
-    return provider_id
-
-
-def normalize_provider_profile(provider_id: str, raw: typing.Any) -> dict[str, str | int]:
-    """规范化并校验一个 Provider Profile。"""
-    data = raw if isinstance(raw, dict) else {}
-    name = clean_text(data.get("name"), provider_id)
-    kind = clean_text(data.get("kind"), DEFAULT_PROVIDER_KIND).lower()
-    if kind not in {item["value"] for item in SUPPORTED_PROVIDER_OPTIONS}:
-        raise ValueError(f"unsupported provider kind: {kind}")
-
-    route = clean_text(data.get("route"), default_route_for_kind(kind)).lower()
-    if route not in supported_routes_for_kind(kind):
-        raise ValueError(f"route is not supported by {kind}: {route}")
-
-    raw_effort = clean_text(data.get("reasoning_effort"), DEFAULT_REASONING_EFFORT).lower()
-    if raw_effort not in SUPPORTED_REASONING_EFFORTS:
-        raise ValueError(f"unsupported reasoning effort: {raw_effort}")
-
-    return {
-        "name": name,
-        "kind": kind,
-        "model": clean_text(data.get("model")),
-        "route": route,
-        "reasoning_effort": raw_effort,
-        "api_key": clean_text(data.get("api_key", data.get("apikey"))),
-        "base_url": clean_text(data.get("base_url")),
-        **parse_model_options(data),
-    }
-
-
-def _raw_provider_profiles(config_session: ConfigSession) -> dict[str, typing.Any]:
-    """读取用户配置中保存的 Provider Profile 表。"""
-    raw = config_session.store.read_raw()
-    providers = raw.get("model_providers") if isinstance(raw, dict) else {}
-    return dict(providers) if isinstance(providers, dict) else {}
 
 
 def _validate_unique_provider_name(

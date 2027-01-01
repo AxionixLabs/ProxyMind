@@ -165,10 +165,11 @@ def persistent_preferences(
 ) -> dict[str, ThawedJsonValue]:
     """保留模型选择和上下文参数，持久命令及子任务快照不携带供应商密钥。"""
     snapshot = dict(preferences)
-    primary = snapshot.get("primary")
-    if isinstance(primary, Mapping):
-        snapshot["primary"] = {
-            key: value for key, value in primary.items() if key not in {"apikey", "api_key"}
+    providers = snapshot.get("model_providers")
+    if isinstance(providers, Mapping):
+        snapshot["model_providers"] = {
+            name: {key: value for key, value in profile.items() if key != "experimental_bearer_token"}
+            for name, profile in providers.items() if isinstance(profile, Mapping)
         }
     return snapshot
 
@@ -253,7 +254,7 @@ class SubmitTurnCommand:
             if not isinstance(self.pref_config, Mapping):
                 raise TypeError("pref_config must be an object")
             pref_value = freeze_json(
-                dict(self.pref_config),
+                persistent_preferences(thaw_object(self.pref_config, field_name="pref_config")),
                 field_name="pref_config",
             )
             if not isinstance(pref_value, Mapping):
@@ -330,7 +331,7 @@ class SubmitTurnCommand:
             message=message,
             attachments=tuple(attachments),
             environment_snapshot=environment_snapshot,
-            pref_config=persistent_preferences(pref_config) if pref_config is not None else None,
+            pref_config=pref_config,
             extras=extras,
             idempotency_key=idempotency_key or resolved_command_id,
             causation_id=causation_id,

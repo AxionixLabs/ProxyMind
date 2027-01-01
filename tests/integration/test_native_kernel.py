@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import tomllib
 from http.server import (
     BaseHTTPRequestHandler,
@@ -320,18 +321,19 @@ async def test_host_callbacks_preserve_user_choice():
 @pytest.mark.anyio
 async def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path):
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
-    primary = {"provider": "local-main", "enabled": False, "route": "chat_completions"}
+    info = {"wire_api": "chat"}
+    preferences = {"model_provider": "local-main", "model_providers": {"local-main": info}}
     with native_api.ReceiptStore() as store:
-        with pytest.raises(ValueError, match=r"\[model_providers.local-main\].*model.*base_url"):
-            await runtime.configure(str(tmp_path), {"primary": primary}, store)
-        primary["base_url"] = "http://127.0.0.1:1234/v1"
-        with pytest.raises(ValueError, match=r"\[model_providers.local-main\].*model"):
-            await runtime.configure(str(tmp_path), {"primary": primary}, store)
-        primary.update(enabled=True, model="local.2", model_context_window=5000000,
-                       model_auto_compact_token_limit=200000)
-        config = await runtime.configure(str(tmp_path), {"primary": primary}, store)
+        with pytest.raises(ValueError, match="model.*base_url"):
+            await runtime.configure(str(tmp_path), preferences, store)
+        info["base_url"] = "http://127.0.0.1:1234/v1"
+        with pytest.raises(ValueError, match="model"):
+            await runtime.configure(str(tmp_path), preferences, store)
+        preferences.update(model="local.2", model_auto_compact_token_limit=200000)
+        info["models"] = {"local.2": {"context_window": 5000000}}
+        config = await runtime.configure(str(tmp_path), preferences, store)
         settings = tomllib.loads("\n".join(config.config_overrides))
-        assert settings["model_providers"]["host"]["models"]["local.2"]["context_window"] == 5000000
+        assert config.thread_config["model_providers.local-main.models"] == info["models"]
         assert settings["model_auto_compact_token_limit"] == 200000
         assert "AGENT_MODEL_KEY" not in config.env
 
@@ -376,67 +378,71 @@ async def test_native_permission_request_only_returns_displayed_entries(tmp_path
 
 @pytest.mark.anyio
 async def test_durable_preferences_resolve_credentials_only_for_the_selected_profile(tmp_path):
-    primary = {
-        "provider": "profile", "kind": "openai_compatible", "enabled": True,
-        "apikey": "credential-sentinel", "route": "chat_completions", "model": "local",
+    preferences = {"model_provider": "profile", "model": "local", "model_providers": {"profile": {
+        "experimental_bearer_token": "credential-sentinel", "wire_api": "chat",
         "base_url": "http://127.0.0.1:9876/v1",
-    }
-    preferences = {"primary": primary}
+    }}}
     command = SubmitTurnCommand.create(message="test", pref_config=preferences)
     assert "credential-sentinel" not in json.dumps(command.to_dict())
     runtime = NativeRuntime(Path(sys.executable), tmp_path, lambda: preferences)
     snapshot = command.pref_config_value()
     with native_api.ReceiptStore() as store:
         config = await runtime.configure(str(tmp_path), snapshot, store)
-        assert config.env["AGENT_MODEL_KEY"] == "credential-sentinel"
-        for field, changed in (("provider", "other"), ("base_url", "http://127.0.0.1:1234/v1")):
-            other = {"primary": {**snapshot["primary"], field: changed}}
+        assert config.thread_config["model_providers.profile.experimental_bearer_token"] == "credential-sentinel"
+        assert "credential-sentinel" not in str(config.env)
+        profile = snapshot["model_providers"]["profile"]
+        for name, changes in (("other", {}), ("profile", {"wire_api": "responses"}),
+                              ("profile", {"base_url": "http://127.0.0.1:1234/v1"})):
+            other = {**snapshot, "model_provider": name, "model_providers": {name: {**profile, **changes}}}
             config = await runtime.configure(str(tmp_path), other, store)
-            assert "AGENT_MODEL_KEY" not in config.env
+            assert not config.thread_config
 
 
 @pytest.mark.anyio
 async def test_model_credentials_are_bound_to_explicit_endpoint(tmp_path):
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     with native_api.ReceiptStore() as store:
-        primary = {"enabled": True, "apikey": "test-key", "route": "chat_completions", "model": "local"}
+        info = {"experimental_bearer_token": "test-key", "wire_api": "chat"}
+        preferences = {"model_provider": "local", "model": "local", "model_providers": {"local": info}}
         with pytest.raises(ValueError, match="地址"):
-            await runtime.configure(str(tmp_path), {"primary": primary}, store)
-        primary["base_url"] = "https://:password@example.org/v1"
+            await runtime.configure(str(tmp_path), preferences, store)
+        info["base_url"] = "https://:password@example.org/v1"
         with pytest.raises(ValueError, match="地址"):
-            await runtime.configure(str(tmp_path), {"primary": primary}, store)
-        primary["base_url"] = "http://127.0.0.1:8080/v1"
-        config = await runtime.configure(str(tmp_path), {"primary": primary}, store)
+            await runtime.configure(str(tmp_path), preferences, store)
+        info["base_url"] = "http://127.0.0.1:8080/v1"
+        config = await runtime.configure(str(tmp_path), preferences, store)
         assert "test-key" not in str(config.config_overrides)
-        assert config.env["AGENT_MODEL_KEY"] == "test-key"
-        compact = await runtime.configure(str(tmp_path), {"primary": primary}, store, operation="compact")
+        assert config.thread_config["model_providers.local.experimental_bearer_token"] == "test-key"
+        assert "test-key" not in str(config.env) + repr(config)
+        compact = await runtime.configure(str(tmp_path), preferences, store, operation="compact")
         assert compact.config_overrides == config.config_overrides
-        assert compact.env["AGENT_MODEL_KEY"] == "test-key"
+        assert compact.thread_config == config.thread_config
         assert compact.tool_capabilities is None
-        management = await runtime.configure(str(tmp_path), {"primary": primary}, store, operation="management")
-        assert "AGENT_MODEL_KEY" not in management.env
+        management = await runtime.configure(str(tmp_path), preferences, store, operation="management")
+        assert not management.thread_config
         assert management.tool_capabilities is None
-        shell = await runtime.configure(str(tmp_path), {"primary": primary}, store, operation="shell")
-        assert "AGENT_MODEL_KEY" not in shell.env
-        assert 'model_provider="host"' in shell.config_overrides
+        shell = await runtime.configure(str(tmp_path), preferences, store, operation="shell")
+        assert not shell.thread_config
+        assert 'model_provider="local"' in shell.config_overrides
         assert not any("env_key" in field or "test-key" in field for field in shell.config_overrides)
         assert shell.required_capabilities == ("approvals",)
         assert shell.tool_capabilities["dynamicTools"] is False
         assert "AGENT_EXEC_SERVER_URL" not in config.env
-        assert 'model_providers.host.wire_api="chat"' in config.config_overrides
+        assert 'model_providers.local.wire_api="chat"' in config.config_overrides
         assert config.server_bin == str(runtime.binary)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("route", ["responses", "chat_completions", "messages"])
-async def test_local_model_capabilities(tmp_path, route):
+@pytest.mark.parametrize("wire_api", ["responses", "chat", "anthropic"])
+async def test_local_model_capabilities(tmp_path, wire_api):
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
-    primary = {"enabled": True, "route": route, "model": "test.v1", "base_url": "http://localhost/v1"}
+    info = {"wire_api": wire_api, "base_url": "http://localhost/v1"}
+    preferences = {"model_provider": "local", "model": "test.v1", "model_providers": {"local": info}}
     with native_api.ReceiptStore() as store:
         for options in ({}, {"apply_patch": False, "image_input": True}, {"image_input": False}):
-            config = await runtime.configure(str(tmp_path), {"primary": {**primary, **options}}, store)
-            settings = tomllib.loads("\n".join(config.config_overrides))
-            assert settings["model_providers"]["host"]["models"]["test.v1"] == {"apply_patch": True, **options}
+            info["models"] = {"test.v1": options}
+            config = await runtime.configure(str(tmp_path), preferences, store)
+            assert config.thread_config["model_providers.local.models"] == info["models"]
 
 
 @pytest.mark.anyio
@@ -761,7 +767,7 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
     })
     previous = SimpleNamespace(id="previous", status=api.TurnStatus.completed, items=[item], error=None)
     client.thread_resume.return_value = SimpleNamespace(
-        thread=SimpleNamespace(id="thread"), model="old" if stage == "wrong-model" else "local", model_provider="host",
+        thread=SimpleNamespace(id="thread"), model="old" if stage == "wrong-model" else "local", model_provider="local",
     )
     client.next_notification.side_effect = [
         SimpleNamespace(payload=api.ThreadStatusChangedNotification.model_validate({
@@ -783,7 +789,8 @@ async def test_manual_compaction_requires_new_terminal_record(tmp_path, monkeypa
 
     events = [event async for event in NativeCompaction(runtime, cwd).stream(
         cid="c", sid="s", pref_config={
-            "primary": {"enabled": True, "model": "local", "base_url": "http://127.0.0.1:9999/v1"},
+            "model_provider": "local", "model": "local",
+            "model_providers": {"local": {"wire_api": "responses", "base_url": "http://127.0.0.1:9999/v1"}},
         },
     )]
     assert [event.status for event in events] == ["started", expected]
@@ -951,10 +958,10 @@ async def test_rejected_first_input_and_lost_start_receipt_recover_in_place(tmp_
         raise TransportClosedError("lost start acknowledgement")
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
-        profile = {"primary": {
-            "enabled": True, "provider": "local", "model": "local", "route": "chat_completions",
-            "base_url": f"http://127.0.0.1:{server.server_port}/v1",
-        }}
+        profile = {
+            "model_provider": "local", "model": "local",
+            "model_providers": {"local": {"wire_api": "chat", "base_url": f"http://127.0.0.1:{server.server_port}/v1"}},
+        }
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
@@ -1109,10 +1116,10 @@ async def test_native_sky_catalog_approval_and_reset(tmp_path, repository_root, 
                 permissions=PermissionSettings("workspace-write", "on-request", approvals_reviewer="auto_review")
                 if automatic else PermissionSettings("read-only", "on-request"),
             )
-            host = HostCallbacks(context, {"primary": {
-                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
-                "model": "mock", "route": "chat_completions",
-            }}, dialog)
+            host = HostCallbacks(context, {
+                "model_provider": "local", "model": "mock",
+                "model_providers": {"local": {"wire_api": "chat", "base_url": f"http://127.0.0.1:{model.server_port}/v1"}},
+            }, dialog)
             sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(), host=host)
             execution = SimpleNamespace(
                 context=context, message="check", system_message="", additional_context=(), input_payload={}, goal=None,
@@ -1188,10 +1195,10 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
                 cwd=str(tmp_path), cid="client", sid="session", session_state=None, turn_id="question",
                 source="tui", agent=SimpleNamespace(agent_id="root", depth=0), permissions=PermissionSettings("read-only", "never"),
             )
-            host = HostCallbacks(context, {"primary": {
-                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
-                "model": "mock", "route": "chat_completions",
-            }}, dialog)
+            host = HostCallbacks(context, {
+                "model_provider": "local", "model": "mock",
+                "model_providers": {"local": {"wire_api": "chat", "base_url": f"http://127.0.0.1:{model.server_port}/v1"}},
+            }, dialog)
             sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(), host=host)
             execution = SimpleNamespace(
                 context=context, message="ask", system_message="", additional_context=(), input_payload={}, goal=None,
@@ -1307,12 +1314,13 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         }}}) if external else ""
         (tmp_path / "config.toml").write_text(
             'sandbox_mode = "read-only"\napproval_policy = "never"\n'
-            f'model_provider = "profile"\n[features]\njs_repl = {str(javascript).lower()}\n'
+            'profile = "work"\n[profiles.work]\nmodel_provider = "profile"\nmodel = "original"\n'
+            f'[features]\njs_repl = {str(javascript).lower()}\n'
             f'subagents = {str(javascript or collaboration).lower()}\n'
             f'request_permissions_tool = {str(javascript).lower()}\n'
-            '[model_providers.profile]\nkind = "openai_compatible"\n'
-            'model = "original"\nroute = "chat_completions"\napi_key = "credential-sentinel"\n'
-            f'base_url = "{endpoint}"\n{extensions}', encoding="utf-8",
+            '[model_providers.profile]\nname = "Profile"\n'
+            'wire_api = "chat"\nexperimental_bearer_token = "credential-sentinel"\n'
+            f'base_url = "{endpoint}"\n[model_providers.profile.models.override]\napply_patch = true\n{extensions}', encoding="utf-8",
         )
         env = {k: v for k, v in os.environ.items() if k.upper() in {
             "PATH", "TEMP", "TMPDIR", "TMP", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT", "SHELL",
@@ -1376,6 +1384,8 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         with sqlite3.connect(path) as db:
             commands = db.execute("SELECT command_json FROM run_snapshots").fetchall()
         assert commands and "credential-sentinel" not in repr(commands)
+    for transcript in (tmp_path / "kernel").rglob("*.jsonl"):
+        assert b"credential-sentinel" not in transcript.read_bytes()
 
 
 @requires_desktop_cli
@@ -1466,8 +1476,8 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                 f"---\nname: {name}\ndescription: {name} description\n---\nSample.\n", encoding="utf-8",
             )
         (tmp_path / "config.toml").write_text(
-            'model_provider = "local"\n[model_providers.local]\nkind = "openai"\n'
-            f'model = "local-test"\nroute = "responses"\nbase_url = "{endpoint}"\n'
+            'model_provider = "local"\nmodel = "local-test"\n[model_providers.local]\n'
+            f'wire_api = "responses"\nbase_url = "{endpoint}"\n'
             '[skills]\nenabled = ["allowed-example", "hidden-example"]\ndisabled = ["hidden-example"]\n', encoding="utf-8",
         )
         env = {
@@ -1509,9 +1519,13 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                     ReceiptStore,
                 )
 
-                preferences = {"primary": {
-                    "enabled": True, "base_url": endpoint, "model": "local-test", "route": "responses",
-                }}
+                preferences = {
+                    "model_provider": "local", "model": "local-test",
+                    "model_providers": {"local": {
+                        "name": "Local", "wire_api": "responses", "base_url": endpoint,
+                        "models": {"local-test-2": {"context_window": 200000}},
+                    }},
+                }
                 runtime = NativeRuntime(runtime.binary, runtime.home, lambda: preferences)
                 source = ThreadBinding(runtime.home, cwd, cid, sid).resolve()
                 with sqlite3.connect(runtime.home / "receipts.sqlite3") as db:
@@ -1554,7 +1568,8 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
                 await _verify_connection_lifecycle(runtime, sessions, history, preferences, cwd, cid, sid)
                 compact = NativeCompaction(runtime, cwd, sessions)
                 events = [event async for event in compact.stream(cid=cid, sid=sid, pref_config={
-                    "primary": {"enabled": True, "base_url": endpoint, "model": "local-test", "route": "responses"},
+                    "model_provider": "local", "model": "local-test",
+                    "model_providers": {"local": {"wire_api": "responses", "base_url": endpoint}},
                 })]
                 assert [event.status for event in events] == ["started", "completed"], events[-1].message
                 assert events[-1].turn_id and events[-1].item_id
@@ -1571,7 +1586,7 @@ async def test_installed_runtime_mcp_resume_compact_delete(tmp_path, repository_
 
 @contextlib.contextmanager
 def _native_terminal(
-    tmp_path, repository_root, handler, *, model, route, mcp_servers=None, arguments=(), features=None,
+    tmp_path, repository_root, handler, *, model, wire_api, mcp_servers=None, arguments=(), features=None,
 ):
     import tomlkit
 
@@ -1601,10 +1616,11 @@ def _native_terminal(
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         config = {
             "model_provider": "local", "sandbox_mode": "read-only", "approval_policy": "on-request",
+            "model": model, "model_reasoning_effort": "high",
             "model_providers": {"local": {
-                "kind": "openai" if route == "responses" else "openai_compatible",
-                "model": model, "route": route, "api_key": "unused",
-                "base_url": f"http://127.0.0.1:{server.server_port}/v1", "reasoning_effort": "high",
+                "name": "Local", "wire_api": wire_api, "experimental_bearer_token": "unused",
+                "models": {model: {"apply_patch": True}},
+                "base_url": f"http://127.0.0.1:{server.server_port}/v1",
             }},
             "features": {"computer": False, "js_repl": False, **(features or {})},
         }
@@ -1652,7 +1668,7 @@ def test_chat_permission_decline_is_delivered_to_the_model(tmp_path, repository_
             _send_chat_reply(self, body["model"], reply)
 
     with _native_terminal(
-        tmp_path, repository_root, Model, model="chat-check", route="chat_completions",
+        tmp_path, repository_root, Model, model="chat-check", wire_api="chat",
         features={"request_permissions_tool": True},
     ) as term:
         term.write_user_text("check permission")
@@ -1697,7 +1713,7 @@ def test_goal_budget_stop_is_one_notice_with_settled_usage(tmp_path, repository_
             ):
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
 
-    with _native_terminal(tmp_path, repository_root, Model, model="budget-check", route="responses") as term:
+    with _native_terminal(tmp_path, repository_root, Model, model="budget-check", wire_api="responses") as term:
         term.write_user_text("/goal run 20 verify")
         term.send_key(PtyKey.ENTER)
         term.wait_for_screen_text("budgetLimited", timeout=20)
@@ -1749,7 +1765,7 @@ def test_background_command_is_confirmed_in_place_and_can_be_stopped(tmp_path, r
                 }]}
             _send_chat_reply(self, body["model"], reply)
 
-    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", wire_api="chat") as term:
         term.write_user_text("start background process")
         term.send_key(PtyKey.ENTER)
         term.wait_for_screen_text("background-ready", timeout=20)
@@ -1758,7 +1774,9 @@ def test_background_command_is_confirmed_in_place_and_can_be_stopped(tmp_path, r
         assert screen.visible_text.count("Started in background") == 1
         term.write_user_text("/ps")
         term.send_key(PtyKey.ENTER)
-        term.wait_for_screen_text("[Kernel]", timeout=10)
+        listing = term.wait_for_screen_text("↳ Process ", timeout=10)
+        assert "Background terminals" in listing.visible_text
+        assert command in listing.visible_text
         term.write_user_text("/stop")
         term.send_key(PtyKey.ENTER)
         term.wait_for_screen_text("Stopping all background terminals", timeout=10)
@@ -1792,7 +1810,7 @@ def test_chat_continues_after_parallel_commands_with_private_reasoning(tmp_path,
                 reply = {"role": "assistant", "content": "checks-finished"}
             _send_chat_reply(self, body["model"], reply)
 
-    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", wire_api="chat") as term:
         term.write_user_text("check workspace")
         term.send_key(PtyKey.ENTER)
         screen = term.wait_for_screen_text("checks-finished", timeout=30)
@@ -1814,6 +1832,7 @@ def test_chat_continues_after_parallel_commands_with_private_reasoning(tmp_path,
 @requires_desktop_cli
 @pytest.mark.pty_acceptance
 def test_chat_effort_changes_after_interrupting_patch_approval(tmp_path, repository_root):
+    from infrastructure.persistence.transcripts import TranscriptReader
     from tests.pty import PtyKey
 
     efforts = []
@@ -1832,7 +1851,7 @@ def test_chat_effort_changes_after_interrupting_patch_approval(tmp_path, reposit
                 reply = {"role": "assistant", "content": "next-turn-ok"}
             _send_chat_reply(self, body["model"], reply)
 
-    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, Model, model="chat-check", wire_api="chat") as term:
         term.write_user_text("propose a patch")
         term.send_key(PtyKey.ENTER)
         term.wait_for_screen_text("Yes, proceed", timeout=20)
@@ -1841,16 +1860,23 @@ def test_chat_effort_changes_after_interrupting_patch_approval(tmp_path, reposit
         term.write_user_text("/effort")
         term.send_key(PtyKey.ENTER)
         term.wait_for_screen_text("Update Reasoning Effort")
-        term.write_user_text("2")
+        term.write_user_text("4")
         term.wait_for_screen_text("chat-check medium")
         term.write_user_text("continue")
         term.send_key(PtyKey.ENTER)
         term.wait_for_screen_text("next-turn-ok", timeout=20)
+        # 末段文本可早于完成事件到达，过早发送 /quit 会中断当前轮。
+        transcript, = (tmp_path / "state" / "sessions").rglob("session-*.jsonl")
+        reader = TranscriptReader(transcript)
+        deadline = time.monotonic() + 10
+        while not any(entry.event == "turn.completed" for entry in reader.read()):
+            if time.monotonic() >= deadline:
+                pytest.fail("The turn after switching effort did not complete")
+            time.sleep(0.05)
     assert efforts == ["high", "medium"]
     assert "file_change · declined" in interrupted.visible_text
     assert "Result unconfirmed" not in interrupted.visible_text
     assert not (tmp_path / "workspace" / "cancelled.txt").exists()
-    transcript, = (tmp_path / "state" / "sessions").rglob("session-*.jsonl")
     entries = [json.loads(line) for line in transcript.read_text(encoding="utf-8").splitlines()]
     assert [
         (entry["event"], entry["payload"].get("name"), entry["payload"].get("status"))
@@ -1942,22 +1968,22 @@ async def _verify_connection_lifecycle(runtime, sessions, history, preferences, 
     first = await execute("reuse-1", "never")
     second = await execute("reuse-2", "never")
     assert first is second
-    preferences["primary"].update(reasoning_effort="high")
+    preferences.update(model_reasoning_effort="high")
     hot = await execute("hot-settings", "never")
     assert hot is second
     assert (await hot.client.thread_read(hot.tid)).thread.reasoning_effort.root == "high"
-    # Capabilities are keyed by model in the server's startup configuration.
-    preferences["primary"].update(model="local-test-2")
+    # The selected model has a different capability table.
+    preferences.update(model="local-test-2")
     updated = await execute("changed-model", "never")
     assert updated is not hot and updated.tid == hot.tid
     current = (await updated.client.thread_read(updated.tid)).thread
     assert current.model == "local-test-2" and current.reasoning_effort.root == "high"
-    preferences["primary"] = {**preferences["primary"], "model": "local-test", "reasoning_effort": "low"}
+    preferences = {**preferences, "model": "local-test", "model_reasoning_effort": "low"}
     changed = await execute("changed", "on-request")
     assert changed is not updated and changed.tid == updated.tid
     current = (await changed.client.thread_read(changed.tid)).thread
     assert current.model == "local-test" and current.reasoning_effort.root == "low"
-    preferences["primary"].update(model="local-test-3", model_context_window=500000, reasoning_effort="medium")
+    preferences.update(model="local-test-3", model_context_window=500000, model_reasoning_effort="medium")
     resized = await execute("changed-window", "on-request")
     assert resized is not changed and resized.tid == changed.tid
     current = (await resized.client.thread_read(resized.tid)).thread

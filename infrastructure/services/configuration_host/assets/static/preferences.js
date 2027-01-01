@@ -14,15 +14,14 @@ const ui = Object.freeze({
   providerCount: byId("provider-count"),
   providerGrid: byId("provider-grid"),
   providerSearch: byId("provider-search"),
-  providerKindFilter: byId("provider-kind-filter"),
+  wireFilter: byId("wire-filter"),
   providerStatusFilter: byId("provider-status-filter"),
   providerEditorView: byId("provider-editor"),
   providerForm: byId("provider-editor-form"),
   providerTitle: byId("provider-editor-title"),
   providerId: byId("provider-id"),
   providerName: byId("provider-name"),
-  providerKind: byId("provider-kind"),
-  providerRoute: byId("provider-route"),
+  wireApi: byId("wire-api"),
   providerApiKey: byId("provider-api-key"),
   providerApiKeyStatus: byId("provider-api-key-status"),
   saveProviderButton: byId("save-provider"),
@@ -30,7 +29,7 @@ const ui = Object.freeze({
   cancelProviderEditorButton: byId("cancel-provider-editor"),
   confirmDialog: byId("confirm-dialog"),
 });
-let prefState = {providers: [], provider_kinds: []};
+let prefState = {providers: [], wire_apis: []};
 let loaded = false;
 let operation = null;
 const providerEditor = {
@@ -76,9 +75,9 @@ function syncControls() {
   const editing = !ui.providerEditorView.hidden;
   const controls=configurationControls({loaded,operation,editing});
   ui.reloadButton.disabled=!controls.reload;
-  for(const control of [byId("add-provider"),byId("provider-search-toggle"),byId("provider-filter-toggle"),ui.providerSearch,ui.providerKindFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
+  for(const control of [byId("add-provider"),byId("provider-search-toggle"),byId("provider-filter-toggle"),ui.providerSearch,ui.wireFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
   byId("provider-search-toggle").dataset.filtered=String(Boolean(ui.providerSearch.value.trim()));
-  byId("provider-filter-toggle").dataset.filtered=String(Boolean(ui.providerKindFilter.value||ui.providerStatusFilter.value));
+  byId("provider-filter-toggle").dataset.filtered=String(Boolean(ui.wireFilter.value||ui.providerStatusFilter.value));
   for(const button of document.querySelectorAll("[data-clear-target]")){
     button.disabled=button.closest("#provider-editor")?!controls.editor:!controls.browse;
   }
@@ -138,20 +137,8 @@ function providerIdFromName(value) {
     .replace(/^-+|-+$/g, "");
 }
 
-function routeLabel(route) {
-  return ({
-    responses: "Responses",
-    chat_completions: "Chat Completions",
-    messages: "Messages"
-  })[route] || route;
-}
-
-function kindMeta(kind) {
-  return (prefState.provider_kinds || []).find((item) => item.value === kind) || {
-    value: kind || "openai",
-    label: kind || "OpenAI",
-    routes: ["responses"]
-  };
+function wireLabel(wire) {
+  return ({responses: "Responses", chat: "Chat Completions", anthropic: "Anthropic Messages"})[wire] || wire;
 }
 
 function endpointLabel(baseUrl) {
@@ -167,19 +154,17 @@ function renderProviders() {
   if (!ui.providerEditorView.hidden) return;
   const providers = Array.isArray(prefState.providers) ? prefState.providers : [];
   const query = ui.providerSearch.value.trim().toLocaleLowerCase();
-  const kind = ui.providerKindFilter.value;
+  const kind = ui.wireFilter.value;
   const status = ui.providerStatusFilter.value;
   const visibleProviders = providers.filter((provider) => {
-    const meta = kindMeta(provider.kind);
     const searchText = [
       provider.name,
       provider.id,
       provider.model,
       provider.base_url,
-      provider.route,
-      meta.label,
+      provider.wire_api,
     ].join(" ").toLocaleLowerCase();
-    const kindMatches = !kind || provider.kind === kind;
+    const kindMatches = !kind || provider.wire_api === kind;
     const statusMatches = (
       !status
       || (status === "active" && provider.active)
@@ -226,14 +211,13 @@ function renderProviders() {
       providerRows.set(provider.id,row);
     }
     const displayName = provider.name || provider.id;
-    const meta = kindMeta(provider.kind);
     const state = provider.active ? (provider.ready ? "active" : "active-incomplete") : provider.ready ? "ready" : "incomplete";
     const label = provider.active ? (provider.ready ? "Active" : "Active · incomplete") : provider.ready ? "Ready" : "Incomplete";
-    const signature = JSON.stringify([displayName,provider.model,provider.route,provider.reasoning_effort,provider.base_url,provider.api_key_configured,state,meta.label]);
+    const signature = JSON.stringify([displayName,provider.model,provider.wire_api,provider.model_reasoning_effort,provider.base_url,provider.token_configured,state]);
     if (row.dataset.signature !== signature) {
       const action = row.contains(document.activeElement) ? document.activeElement.dataset.providerAction : "";
       row.dataset.signature = signature;
-      const detail = [meta.label, routeLabel(provider.route), provider.reasoning_effort || "medium", provider.api_key_configured ? "Key set" : "No key"].join(" · ");
+      const detail = [wireLabel(provider.wire_api), provider.model_reasoning_effort || "medium", provider.token_configured ? "Key set" : "No key"].join(" · ");
       const status = provider.active || !provider.ready
         ? `<span class="synapse-state" title="${escapeHtml(label)}"><i aria-hidden="true"></i>${escapeHtml(label)}</span>`
         : `<button type="button" class="synapse-use" data-provider-action="activate" data-provider-id="${escapeHtml(provider.id)}" aria-label="Use ${escapeHtml(displayName)}" title="Ready · use this model">Use</button>`;
@@ -243,7 +227,7 @@ function renderProviders() {
           <span class="synapse-identity">
             <strong title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</strong>
             <small title="${escapeHtml(provider.model || "Model not configured")}">${escapeHtml(provider.model || "No model")}</small>
-            <small class="synapse-detail" title="${escapeHtml(detail + " · " + endpointLabel(provider.base_url))}">${escapeHtml([meta.label,routeLabel(provider.route)].join(" · "))}</small>
+            <small class="synapse-detail" title="${escapeHtml(detail + " · " + endpointLabel(provider.base_url))}">${escapeHtml(wireLabel(provider.wire_api))}</small>
           </span>
         </button>
         ${status}`;
@@ -289,29 +273,12 @@ function applyPref(data) {
   syncFieldStates();
 }
 
-function populateProviderKinds(selectedKind = "openai") {
-  const kinds = Array.isArray(prefState.provider_kinds) ? prefState.provider_kinds : [];
-  ui.providerKind.innerHTML = kinds.map((item) => `<option value="${escapeHtml(item.value)}">${escapeHtml(item.label)}</option>`).join("");
-  ui.providerKind.value = kinds.some((item) => item.value === selectedKind) ? selectedKind : (kinds[0]?.value || "openai");
-}
-
 function populateProviderFilters() {
-  const current = ui.providerKindFilter.value;
-  const kinds = Array.isArray(prefState.provider_kinds) ? prefState.provider_kinds : [];
-  ui.providerKindFilter.innerHTML = [
-    `<option value="">All types</option>`,
-    ...kinds.map((item) => `<option value="${escapeHtml(item.value)}">${escapeHtml(item.label)}</option>`),
-  ].join("");
-  ui.providerKindFilter.value = kinds.some((item) => item.value === current) ? current : "";
-  selects.sync(); properties.sync();
-}
-
-function populateProviderRoutes(selectedRoute = "") {
-  const kind = fieldSelectValue("provider-kind", "openai");
-  const routes = kindMeta(kind).routes || ["responses"];
-  const current = selectedRoute || ui.providerRoute.value;
-  ui.providerRoute.innerHTML = routes.map((route) => `<option value="${escapeHtml(route)}">${escapeHtml(routeLabel(route))}</option>`).join("");
-  ui.providerRoute.value = routes.includes(current) ? current : routes[0];
+  const current = ui.wireFilter.value;
+  const options = prefState.wire_apis.map(wire => `<option value="${escapeHtml(wire)}">${escapeHtml(wireLabel(wire))}</option>`).join("");
+  ui.wireFilter.innerHTML = '<option value="">All protocols</option>' + options;
+  ui.wireFilter.value = prefState.wire_apis.includes(current) ? current : "";
+  ui.wireApi.innerHTML = options;
   selects.sync(); properties.sync();
 }
 
@@ -340,20 +307,19 @@ function openProviderEditor(providerId = "") {
   const provider = (prefState.providers || []).find((item) => item.id === providerId) || null;
   resetProviderEditor();
   providerEditor.id = provider?.id || "";
-  providerEditor.apiKeyMaskActive = Boolean(provider?.api_key_configured);
+  providerEditor.apiKeyMaskActive = Boolean(provider?.token_configured);
   ui.providerTitle.textContent = provider ? "Edit Provider" : "Add Provider";
   fieldValue("provider-id", provider?.id || "");
   fieldValue("provider-name", provider?.name || "");
-  populateProviderKinds(provider?.kind || "openai");
-  populateProviderRoutes(provider?.route || "");
+  ui.wireApi.value = provider?.wire_api || "responses";
   fieldValue("provider-model", provider?.model || "");
-  fieldValue("provider-effort", provider?.reasoning_effort || "medium");
+  fieldValue("provider-effort", provider?.model_reasoning_effort || "medium");
   fieldValue("provider-api-key", providerEditor.apiKeyMaskActive ? "********" : "");
   fieldValue("provider-base-url", provider?.base_url || "");
-  fieldValue("provider-context-window", provider?.model_context_window ?? "");
+  fieldValue("provider-context-window", provider?.context_window ?? "");
   fieldValue("provider-image-input", String(provider?.image_input ?? "auto"));
   fieldValue("provider-apply-patch", String(provider?.apply_patch ?? "auto"));
-  fieldValue("provider-compact-limit", provider?.model_auto_compact_token_limit ?? "");
+  fieldValue("provider-compact-limit", prefState.model_auto_compact_token_limit ?? "");
   syncCapacitySummary();
   ui.deleteProviderButton.hidden = !provider;
   const models=byId("models");
@@ -434,16 +400,15 @@ function collectProvider() {
   return {
     id: fieldInputValue("provider-id"),
     name: fieldInputValue("provider-name"),
-    kind: fieldSelectValue("provider-kind", "openai"),
     model: fieldInputValue("provider-model"),
-    route: fieldSelectValue("provider-route", "responses"),
-    reasoning_effort: fieldSelectValue("provider-effort", "medium"),
+    wire_api: fieldSelectValue("wire-api", "responses"),
+    model_reasoning_effort: fieldSelectValue("provider-effort", "medium"),
     image_input: optionalCapability("provider-image-input"),
     apply_patch: optionalCapability("provider-apply-patch"),
-    api_key: providerEditor.apiKeyMaskActive ? "" : fieldInputValue("provider-api-key"),
-    clear_api_key: providerEditor.clearApiKey,
+    experimental_bearer_token: providerEditor.apiKeyMaskActive ? "" : fieldInputValue("provider-api-key"),
+    clear_token: providerEditor.clearApiKey,
     base_url: fieldInputValue("provider-base-url"),
-    model_context_window: fieldInputValue("provider-context-window") === "" ? null : Number(fieldInputValue("provider-context-window")),
+    context_window: fieldInputValue("provider-context-window") === "" ? null : Number(fieldInputValue("provider-context-window")),
     model_auto_compact_token_limit: fieldInputValue("provider-compact-limit") === "" ? null : Number(fieldInputValue("provider-compact-limit"))
   };
 }
@@ -461,7 +426,7 @@ async function requestData(url, options = {}, fallbackMessage = "Request failed.
     throw new Error(typeof payload?.detail==="string"?payload.detail:fallbackMessage);
   }
   const data = payload.data;
-  if (url.startsWith("/api/pref") && (!Array.isArray(data.providers) || !Array.isArray(data.provider_kinds))) {
+  if (url.startsWith("/api/pref") && (!Array.isArray(data.providers) || !Array.isArray(data.wire_apis))) {
     throw new Error("Invalid preference snapshot. Reload to verify configuration.");
   }
   return data;
@@ -604,7 +569,7 @@ for(const kind of ["search","filter"]){
   });
 }
 ui.providerSearch.addEventListener("input", renderProviders);
-ui.providerKindFilter.addEventListener("change", renderProviders);
+ui.wireFilter.addEventListener("change", renderProviders);
 ui.providerStatusFilter.addEventListener("change", renderProviders);
 ui.providerGrid.addEventListener("click", (event) => {
   const action = event.target.closest("[data-provider-action]");
@@ -619,7 +584,6 @@ ui.providerForm.addEventListener("invalid", (event) => {
   const label = event.target.labels?.[0]?.textContent?.trim() || "Required field";
   showToast("Check Provider", `${label}: ${event.target.validationMessage}`, "err");
 }, true);
-ui.providerKind.addEventListener("change", () => populateProviderRoutes());
 ui.providerName.addEventListener("input", (event) => {
   if (!providerEditor.id && !providerEditor.idTouched) {
     fieldValue("provider-id", providerIdFromName(event.target.value));
@@ -647,7 +611,7 @@ ui.providerApiKey.addEventListener("input", (event) => {
   } else if (event.target.value.trim()) {
     providerEditor.clearApiKey = false;
   } else {
-    providerEditor.clearApiKey = Boolean(currentProvider()?.api_key_configured);
+    providerEditor.clearApiKey = Boolean(currentProvider()?.token_configured);
   }
   syncApiKeyInputState();
 });
@@ -658,7 +622,7 @@ document.querySelectorAll("[data-clear-target]").forEach((button) => {
     input.value = "";
     if (input === ui.providerApiKey) {
       providerEditor.apiKeyMaskActive = false;
-      providerEditor.clearApiKey = Boolean(currentProvider()?.api_key_configured);
+      providerEditor.clearApiKey = Boolean(currentProvider()?.token_configured);
       syncApiKeyInputState();
     } else {
       input.dispatchEvent(new Event("input", {bubbles: true}));

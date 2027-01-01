@@ -105,7 +105,7 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
     runner = application_composition.BoundRootTurnRunner()
     await runner.review(
         controller,
-        {"primary": {"model": "test-model"}},
+        {"model": "test-model"},
         request=command.request,
         environment_snapshot=command.environment_snapshot_value(),
         hint="current changes",
@@ -113,7 +113,7 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
 
     assert run_review_turn.await_args.args == (
         conversation,
-        {"primary": {"model": "test-model"}},
+        {"model": "test-model"},
     )
     kwargs = run_review_turn.await_args.kwargs
     assert kwargs["kernel"].review

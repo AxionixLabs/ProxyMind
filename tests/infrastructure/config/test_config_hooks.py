@@ -85,14 +85,14 @@ def test_cli_override_does_not_modify_user_document(tmp_path) -> None:
         (
             parse_config_override('model_provider="openai-main"'),
             parse_config_override(
-                'model_providers.openai-main.model="temporary-model"'
+                'model="temporary-model"'
             ),
         ),
     )
 
     config = session.load()
 
-    assert config["model"]["primary"]["model"] == "temporary-model"
+    assert config["model"] == "temporary-model"
     assert store.path.read_text(encoding="utf-8") == original
 
 

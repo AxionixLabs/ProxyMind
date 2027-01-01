@@ -233,7 +233,7 @@ class ApplicationHost:
                 mcp_menu=lambda: self.execution.external_mcp,
                 service_token=self._local_service_token,
                 skill_settings=lambda: self.settings.config.load().get("skills"),
-                service_settings=lambda: self.settings.config.load().get("services"),
+                service_settings=self.settings.config.load,
                 sky_server=lambda: sky.server(
                     enabled=self.features.js_repl, computer=self.features.computer,
                     on_warning=lambda message, cwd=self.history_workspace: self._kernel_warning(cwd, message),

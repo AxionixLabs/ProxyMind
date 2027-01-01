@@ -72,7 +72,7 @@ def test_native_activity_stays_compact_across_resize_and_keeps_the_draft(tmp_pat
             usage = {"input_tokens": 8, "output_tokens": 2, "total_tokens": 10}
             self.send_event("completed", response={**response, "usage": usage})
 
-    with _native_terminal(tmp_path, repository_root, Model, model="activity-check", route="responses") as term:
+    with _native_terminal(tmp_path, repository_root, Model, model="activity-check", wire_api="responses") as term:
         shutil.copyfile(
             repository_root / "infrastructure/services/configuration_host/assets/static/favicon-96x96.png",
             tmp_path / "workspace" / "图标.png",

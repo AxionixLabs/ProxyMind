@@ -90,12 +90,10 @@ def _run_view(*, hook_warnings=()):
         metadata={"cid": "cid-test", "sid": "sid-test"},
         message="What project is this?",
         pref_config={
-            "primary": {
-                "model": "gpt-5.6-sol",
-                "provider": "openai-main",
-                "name": "OpenAI Main",
-                "reasoning_effort": "high",
-            },
+            "model": "gpt-5.6-sol",
+            "model_provider": "openai-main",
+            "model_providers": {"openai-main": {"name": "OpenAI Main"}},
+            "model_reasoning_effort": "high",
         },
         workdir=r"D:\Projects\Craft",
         permissions=preset_permissions("full-access"),

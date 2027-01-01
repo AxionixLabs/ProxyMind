@@ -105,12 +105,12 @@ async def run(directory: Path, mode: str) -> int:
 
     async def preferences(_ttl):
         """返回隔离场景的固定模型标签。"""
-        return {"primary": {"model": "isolated-test"}}
+        return {"model": "isolated-test"}
 
     session = RootConversationSession(
         history,
         workspace=lambda: str(directory), permissions=lambda: preset_permissions("auto"),
-        preference_config=lambda: {"primary": {"model": "isolated-test"}}, fresh_preferences=preferences,
+        preference_config=lambda: {"model": "isolated-test"}, fresh_preferences=preferences,
         output_record_path="",
         transcript_factory=transcripts.writer, transcript_path_for=transcripts.path_for_session,
         event_session_close=cleanup,

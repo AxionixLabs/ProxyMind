@@ -634,10 +634,7 @@ async def test_direct_cli_command_applies_temporary_model_override(
 ) -> None:
     run_result = RunResult(status="completed", assistant_text="done")
     fresh_pref_config = AsyncMock(return_value={
-        "primary": {
-            "model": "configured-model",
-            "enabled": True,
-        },
+        "model": "configured-model",
     })
     root_turn_adapter.return_value = run_result
     host = SimpleNamespace(
@@ -660,10 +657,7 @@ async def test_direct_cli_command_applies_temporary_model_override(
     root_turn_adapter.assert_awaited_once_with(
         host,
         pref_config={
-            "primary": {
-                "model": "exec-model",
-                "enabled": True,
-            },
+            "model": "exec-model",
         },
         message="hello",
         attachments=[],

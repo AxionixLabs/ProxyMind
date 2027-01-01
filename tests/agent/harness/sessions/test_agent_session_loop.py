@@ -47,7 +47,7 @@ def _command(
 
 def test_submit_turn_command_freezes_and_serializes_payload() -> None:
     attachment = {"kind": "image", "meta": {"width": 10}}
-    pref_config = {"primary": {"model": "test-model"}}
+    pref_config = {"model": "test-model"}
     extras = {"selection": {"line": 8}}
     environment_snapshot = {
         "snapshot_id": "envsnap_original",
@@ -65,7 +65,7 @@ def test_submit_turn_command_freezes_and_serializes_payload() -> None:
     )
 
     attachment["meta"]["width"] = 20
-    pref_config["primary"]["model"] = "changed-model"
+    pref_config["model"] = "changed-model"
     extras["selection"]["line"] = 9
     environment_snapshot["workspace"]["root"] = "D:/changed"
 
@@ -84,7 +84,7 @@ def test_submit_turn_command_freezes_and_serializes_payload() -> None:
                 "snapshot_id": "envsnap_original",
                 "workspace": {"root": "D:/workspace"},
             },
-            "pref_config": {"primary": {"model": "test-model"}},
+            "pref_config": {"model": "test-model"},
             "extras": {"selection": {"line": 8}},
         },
         "idempotency_key": "command-local",

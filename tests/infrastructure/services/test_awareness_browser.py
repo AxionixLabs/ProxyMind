@@ -17,8 +17,8 @@ from infrastructure.services.configuration_host.app import create_app
 
 
 PROPERTY_GROUPS = {
-    "provider-name": "identity", "provider-id": "identity", "provider-kind": "identity",
-    "provider-model": "inference", "provider-route": "inference", "provider-effort": "inference",
+    "provider-name": "identity", "provider-id": "identity",
+    "provider-model": "inference", "wire-api": "inference", "provider-effort": "inference",
     "provider-base-url": "connection", "provider-api-key": "connection",
     "provider-context-window": "capacity", "provider-compact-limit": "capacity",
     "provider-image-input": "capacity", "provider-apply-patch": "capacity",
@@ -58,7 +58,7 @@ def choose_option(page, field, value):
         open_property(page, field)
         popup = page.locator(f"#{field}-editor")
     else:
-        if field in ("provider-kind-filter", "provider-status-filter"):
+        if field in ("wire-filter", "provider-status-filter"):
             open_colony_filters(page)
         page.locator(f"#{field}-trigger").click()
         popup = page.locator(f"#{field}-options")
@@ -164,9 +164,9 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             result = page.request.get(awareness_url + "/api/pref").json()["data"]
             assert result["active_provider"] == "browser-test"
             assert len(result["providers"]) == 1
-            assert "api_key" not in result["providers"][0]
-            assert result["providers"][0]["model_context_window"] == 128000
-            assert result["providers"][0]["model_auto_compact_token_limit"] == 90000
+            assert "experimental_bearer_token" not in result["providers"][0]
+            assert result["providers"][0]["context_window"] == 128000
+            assert result["model_auto_compact_token_limit"] == 90000
             assert result["providers"][0]["image_input"] is True
             assert result["providers"][0]["apply_patch"] is False
             page.keyboard.press("Escape")
@@ -480,16 +480,15 @@ def test_configuration_remaining_control_contracts(awareness_url):
             page.locator("#provider-search").fill("")
             choose_option(page, "provider-status-filter", "active")
             choose_option(page, "provider-status-filter", "")
-            choose_option(page, "provider-kind-filter", "openai")
-            choose_option(page, "provider-kind-filter", "")
+            choose_option(page, "wire-filter", "responses")
+            choose_option(page, "wire-filter", "")
             page.locator("#add-provider").click()
             fill_property(page, "provider-name", "Control Audit")
             page.locator('[data-clear-target="provider-name"]').click()
             playwright.expect(page.locator("#provider-name")).to_have_value("")
             fill_property(page, "provider-name", "Control Audit")
             playwright.expect(page.locator("#provider-id")).to_have_value("control-audit")
-            choose_option(page, "provider-kind", "openai")
-            choose_option(page, "provider-route", "responses")
+            choose_option(page, "wire-api", "responses")
             choose_option(page, "provider-effort", "high")
             fill_property(page, "provider-model", "model")
             page.locator('[data-clear-target="provider-model"]').click()
@@ -549,7 +548,8 @@ def test_control_material_targets_and_model_editor(awareness_url,width,height):
             box=clear.bounding_box()
             assert box["width"]>=44 and box["height"]>=44
             clear.click(trial=True)
-            page.locator("#provider-kind-trigger").click(trial=True)
+            open_property(page, "wire-api")
+            page.keyboard.press("Escape")
             assert page.locator(".editor-actions").evaluate("(n)=>getComputedStyle(n).display")=="flex"
             page.locator("#cancel-provider-editor").click()
             page.locator("#accept-confirm-dialog").click()
@@ -574,10 +574,10 @@ def test_model_filters_preserve_native_fields_and_focus(awareness_url):
             search.fill("")
             material=lambda node: node.evaluate("(n)=>getComputedStyle(n).backgroundImage")
             assert material(search)=="none"
-            select=page.locator("#provider-kind-filter-trigger")
+            select=page.locator("#wire-filter-trigger")
             assert material(select)=="none"
-            choose_option(page, "provider-kind-filter", "openai")
-            choose_option(page, "provider-kind-filter", "")
+            choose_option(page, "wire-filter", "responses")
+            choose_option(page, "wire-filter", "")
             search.focus()
             playwright.expect(search).to_be_focused()
             page.keyboard.press("Escape")
@@ -674,7 +674,7 @@ def test_material_boundaries_preserve_native_control_geometry(awareness_url,widt
             open_colony_search(page)
             open_colony_filters(page)
             search=page.locator("#provider-search")
-            select=page.locator("#provider-kind-filter-trigger")
+            select=page.locator("#wire-filter-trigger")
             add=page.locator("#add-provider")
             assert prop(search,"--material-rgb")==prop(select,"--material-rgb")==prop(add,"--material-rgb")
             assert prop(search,"border-radius")==prop(select,"border-radius")==prop(add,"border-radius")
@@ -809,10 +809,10 @@ def test_control_system_dropdown_and_editor_replacement(awareness_url,width,heig
             body=editor.locator(".provider-editor-body")
             assert body.evaluate("(n)=>getComputedStyle(n).scrollbarWidth")=="none"
             assert body.evaluate("(n)=>n.scrollWidth<=n.clientWidth+1")
-            open_property(page, "provider-kind")
-            trigger=page.locator("#provider-kind-trigger")
+            open_property(page, "wire-api")
+            trigger=page.locator("#wire-api-trigger")
             playwright.expect(trigger).to_have_attribute("aria-expanded","true")
-            popup=page.locator("#provider-kind-editor")
+            popup=page.locator("#wire-api-editor")
             playwright.expect(popup).to_be_visible()
             assert popup.get_attribute("role")=="radiogroup"
             page.keyboard.press("Escape")
@@ -906,7 +906,7 @@ def test_living_property_morphology_preserves_text_row_geometry(awareness_url,wi
             page.locator("#add-provider").click()
             open_group(page,"inference")
             model=page.locator('[data-property-id="provider-model"]')
-            route=page.locator('[data-property-id="provider-route"]')
+            route=page.locator('[data-property-id="wire-api"]')
             effort=page.locator('[data-property-id="provider-effort"]')
             before=[node.bounding_box() for node in (model,route,effort)]
             open_property(page,"provider-model")
@@ -999,8 +999,8 @@ def test_definitive_visual_evidence(awareness_url,width,height):
             page.locator("#provider-search").fill("")
             page.keyboard.press("Escape")
             open_colony_filters(page)
-            page.locator("#provider-kind-filter-trigger").click()
-            playwright.expect(page.locator("#provider-kind-filter-options")).to_be_visible()
+            page.locator("#wire-filter-trigger").click()
+            playwright.expect(page.locator("#wire-filter-options")).to_be_visible()
             page.wait_for_timeout(180)
             capture("03-colony-filter-options")
             page.keyboard.press("Escape")
@@ -1233,7 +1233,7 @@ def test_living_colony_disclosures_and_unframed_nodes(awareness_url,width,height
             search.fill("")
             page.keyboard.press("Escape")
             open_colony_filters(page)
-            for field in ("provider-kind-filter","provider-status-filter"):
+            for field in ("wire-filter","provider-status-filter"):
                 trigger=page.locator(f"#{field}-trigger")
                 trigger.click()
                 playwright.expect(page.locator(f"#{field}-options")).to_be_visible()

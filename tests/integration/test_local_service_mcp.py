@@ -108,9 +108,10 @@ async def test_non_agent_paths_never_acquire_local_grant(tmp_path, mode):
         runtime, Mock(), review_request=Mock() if mode == "review" else None, user_shell=mode == "shell",
     )
     context = SimpleNamespace(cwd=str(tmp_path))
-    host = HostCallbacks(context, {"primary": {
-        "enabled": True, "base_url": "http://127.0.0.1/v1", "model": "test",
-    }}, None)
+    host = HostCallbacks(context, {
+        "model_provider": "local", "model": "test",
+        "model_providers": {"local": {"wire_api": "responses", "base_url": "http://127.0.0.1/v1"}},
+    }, None)
     with (
         patch("agent.adapters.protocol.native.local_thread_options", return_value={}),
         patch("agent.adapters.protocol.native.connect_thread", side_effect=RuntimeError("captured")) as connect,
@@ -192,10 +193,10 @@ async def test_real_kernel_discovers_and_calls_local_service_and_replaces_scope(
             permissions=PermissionSettings("read-only", "on-request"),
             approval_coordinator=SimpleNamespace(request_outcome=approve),
         )
-        host = HostCallbacks(ctx, {"primary": {
-            "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
-            "model": "local-test", "route": "responses",
-        }}, None)
+        host = HostCallbacks(ctx, {
+            "model_provider": "local", "model": "local-test",
+            "model_providers": {"local": {"wire_api": "responses", "base_url": f"http://127.0.0.1:{model.server_port}/v1"}},
+        }, None)
         sink = NativeOutput(AsyncMock(), events, Mock(), {}, {}, AsyncMock(), set(), host=host)
         execution = SimpleNamespace(
             context=ctx, message=key, system_message="", additional_context=(), input_payload={}, goal=None,

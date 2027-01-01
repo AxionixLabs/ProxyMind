@@ -33,7 +33,7 @@ async def test_tui_turn_submits_frozen_input_to_bound_root_runner() -> None:
     result = await run_tui_model_turn(
         runner,
         message_text="",
-        pref_config={"primary": {"model": "test-model"}},
+        pref_config={"model": "test-model"},
         permissions=permissions,
         attachments=({
             "filename": "screen.png",
@@ -51,7 +51,7 @@ async def test_tui_turn_submits_frozen_input_to_bound_root_runner() -> None:
         "kind": "image",
     }]
     assert runner.calls == [(
-        {"primary": {"model": "test-model"}},
+        {"model": "test-model"},
         "",
         {
             "title": "screen.png",

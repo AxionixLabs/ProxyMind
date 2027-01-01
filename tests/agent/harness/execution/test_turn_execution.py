@@ -52,7 +52,7 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     )
 
     runner = application_composition.BoundRootTurnRunner()
-    local = {"primary": {"model": "local-only"}}
+    local = {"model": "local-only"}
     await runner(controller, local, message="inspect", permissions=preset_permissions("full-access"))
 
     assert run_root_turn.await_args.args == (conversation, local)
@@ -77,7 +77,7 @@ def _child_execution() -> TurnExecution:
         cid="cid_child",
         sid="sid_child",
         source="subagent",
-        pref_config={"primary": {"model": "test-model"}},
+        pref_config={"model": "test-model"},
         cwd=".",
         permissions=preset_permissions("auto"),
         turn_id="turn_child",
@@ -192,7 +192,7 @@ async def test_root_calling_composes_conversation_and_terminal_lifecycle(
     )
     result = await root_turns.run_root_turn(
         host,
-        {"primary": {"model": "test-model"}},
+        {"model": "test-model"},
         message="hello",
         metadata={"origin": "test"},
         kernel=kernel,

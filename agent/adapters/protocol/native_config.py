@@ -29,7 +29,7 @@ from agent.application.config.skills import (
     SkillSpec,
 )
 from metadata import const
-from protocol.schema.model_config import parse_model_options
+from protocol.schema.model_config import ModelProvider
 
 if typing.TYPE_CHECKING:
     from protocol.eidos.client import (
@@ -150,36 +150,93 @@ class NativeRuntime:
         )
 
     def service_config(self, config: EidosConfig) -> dict[str, ThawedJsonValue]:
-        """将服务路由交给内核，各服务独立认证，禁止密钥进入启动参数。"""
-        routes = self.service_settings() if self.service_settings else None
-        if not isinstance(routes, dict) or config.env is None:
+        """按原生服务名称引用供应商，密钥仅在发送线程请求时合入。"""
+        settings = self.service_settings() if self.service_settings else None
+        if not isinstance(settings, dict):
             return {}
+        routes = settings.get("services")
+        providers = settings.get("model_providers")
         overrides: dict[str, ThawedJsonValue] = {}
+        if "web_search" in settings:
+            overrides["web_search"] = settings["web_search"]
+        if not isinstance(routes, dict) or not isinstance(providers, dict):
+            return overrides
         for service in ("search", "images"):
-            profile = routes.get(service)
-            if not isinstance(profile, dict):
+            name = routes.get(service)
+            if not isinstance(name, str):
                 continue
-            endpoint = str(profile["base_url"]).rstrip("/")
-            url = urlsplit(endpoint)
-            if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.query or url.fragment:
-                raise ValueError(f"services.{service} 需要不含凭据的服务根地址")
-            alias = f"host_{service}"
-            prefix = f"model_providers.{alias}."
-            overrides[f"services.{service}"] = alias
-            overrides[prefix + "name"] = profile["name"]
-            overrides[prefix + "base_url"] = endpoint
-            overrides[prefix + "request_max_retries"] = 0
-            key = profile.get("apikey")
-            if isinstance(key, str) and key:
-                variable = f"AGENT_{service.upper()}_KEY"
-                config.env[variable] = key
-                overrides[prefix + "env_key"] = variable
-            if service == "search":
-                overrides["web_search"] = routes["web_search"]
-            else:
+            profile = providers.get(name)
+            if not isinstance(profile, dict):
+                raise ValueError(f"services.{service} requires a configured provider")
+            self._check_endpoint(profile.get("base_url"))
+            overrides[f"services.{service}"] = name
+            for key, value in {"name": name, **profile}.items():
+                path = f"model_providers.{name}.{key}"
+                if key == "experimental_bearer_token":
+                    config.thread_config[path] = value
+                else:
+                    overrides[path] = value
+            if service == "images":
                 overrides["features.image_generation"] = True
-                overrides["services.image_model"] = profile["model"]
+                overrides["services.image_model"] = routes["image_model"]
         return overrides
+
+    @staticmethod
+    def _check_endpoint(endpoint: ThawedJsonValue) -> None:
+        """凭据只允许发往无内嵌认证、查询参数或片段的模型服务地址。"""
+        url = urlsplit(endpoint if isinstance(endpoint, str) else "")
+        if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.query or url.fragment:
+            raise ValueError("请配置不含凭据的模型服务根地址 base_url")
+
+    def _model_overrides(
+        self, preferences: typing.Mapping[str, ThawedJsonValue], config: EidosConfig, *, shell: bool,
+    ) -> list[str]:
+        """原样传递选中的原生模型配置，密钥只在创建或恢复线程时发送。"""
+        name = preferences.get("model_provider")
+        providers = preferences.get("model_providers")
+        profile = providers.get(name) if isinstance(name, str) and isinstance(providers, dict) else None
+        model = preferences.get("model")
+        if not isinstance(name, str) or not name or not isinstance(profile, dict) or not profile.get("base_url"):
+            if shell:
+                return []
+            if isinstance(profile, dict) and profile.get("experimental_bearer_token"):
+                raise ValueError("请为模型密钥指定服务地址 base_url")
+            if not (self.home / "config.toml").is_file():
+                fields = "base_url" if model else "model 和 base_url"
+                raise ValueError(f"请在客户端 config.toml 中填写 {fields}，运行 doctor 可查看配置路径")
+            return ["model=" + json.dumps(model)] if model else []
+        if not model and not shell:
+            raise ValueError("请在客户端 config.toml 中填写 model")
+        if not all(char.isascii() and (char.isalnum() or char in "_-") for char in name):
+            raise ValueError("模型供应商标识无效")
+        self._check_endpoint(profile.get("base_url"))
+        ModelProvider.model_validate(profile)
+        prefix = f"model_providers.{name}."
+        result = [
+            f"{field}=" + json.dumps(preferences[field], ensure_ascii=False)
+            for field in ("model_provider", "model", "model_reasoning_effort", "model_context_window",
+                          "model_auto_compact_token_limit") if preferences.get(field)
+        ]
+        for field, value in {"name": name, **profile}.items():
+            if field == "experimental_bearer_token":
+                continue
+            if field == "models":
+                # 点路径会把带版本号的模型标识分段，使用原生配置表保留精确标识。
+                config.thread_config[prefix + field] = value
+            else:
+                result.append(prefix + field + "=" + json.dumps(value, ensure_ascii=False))
+        if not shell:
+            token = profile.get("experimental_bearer_token")
+            if token is None and self.active_preferences is not None:
+                live = self.active_preferences().get("model_providers")
+                current = live.get(name) if isinstance(live, dict) else None
+                if isinstance(current, dict) and all(
+                    current.get(key) == profile.get(key) for key in ("base_url", "wire_api")
+                ):
+                    token = current.get("experimental_bearer_token")
+            if isinstance(token, str) and token:
+                config.thread_config[prefix + "experimental_bearer_token"] = token
+        return result
 
     async def resolve_binary(self, kernel_version: str) -> Path:
         """为这次连接取得版本匹配的本机入口，不在进程搜索路径中查找。"""
@@ -300,7 +357,7 @@ class NativeRuntime:
         features: FeatureSettings = FeatureSettings(),
         agents: AgentSettings = AgentSettings(),
     ) -> EidosConfig:
-        """按轮冻结模型配置，模型密钥仅通过子进程环境传递。"""
+        """按轮冻结原生模型配置，分离进程启动参数和线程私有字段。"""
         from protocol.eidos.client import (
             EidosConfig,
             KERNEL_VERSION,
@@ -340,68 +397,8 @@ class NativeRuntime:
         # Windows 的读写策略与执行后端独立。缺少后端时，即使只读命令也会被拒绝。
         if sys.platform == "win32" and not self._windows_sandbox_configured():
             overrides.append('windows.sandbox="unelevated"')
-        selected = preferences.get("primary")
-        primary = selected if isinstance(selected, dict) else {}
-        provider = str(primary.get("provider") or "").strip()
-        section = f"[model_providers.{provider}]" if provider else "model_provider"
-        model = str(primary.get("model") or "").strip()
-        endpoint = str(primary.get("base_url") or "").strip()
-        needs_model = operation not in {"management", "shell"}
-        if needs_model and (endpoint or primary.get("apikey")) and not model:
-            raise ValueError(f"请在客户端 config.toml 的 {section} 中填写 model")
-        # 用户命令也经由线程创建，需要提供模型服务声明，但不允许传入密钥。
-        if (needs_model or operation == "shell" and endpoint) and primary.get("enabled"):
-            if model:
-                overrides.append("model=" + json.dumps(model, ensure_ascii=False))
-            if endpoint:
-                url = urlsplit(endpoint)
-                if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.query or url.fragment:
-                    raise ValueError("请配置不含凭据的模型服务根地址")
-                route = primary.get("route") or "responses"
-                wire = {"responses": "responses", "chat_completions": "chat", "messages": "anthropic"}.get(str(route))
-                if not wire:
-                    raise ValueError(f"本地内核不支持此模型协议 {route}")
-                prefix = "model_providers.host."
-                overrides.extend((
-                    'model_provider="host"',
-                    prefix + 'name="Host"',
-                    prefix + "base_url=" + json.dumps(endpoint.rstrip("/")),
-                    prefix + "wire_api=" + json.dumps(wire),
-                    prefix + "requires_openai_auth=false",
-                ))
-                options = parse_model_options(primary)
-                capabilities: dict[str, bool | int] = {"apply_patch": options.get("apply_patch", True)}
-                if "image_input" in options:
-                    capabilities["image_input"] = options["image_input"]
-                if "model_context_window" in options:
-                    capabilities["context_window"] = options["model_context_window"]
-                fields = ", ".join(f"{key} = {json.dumps(value)}" for key, value in capabilities.items())
-                slug = json.dumps(model, ensure_ascii=False)
-                overrides.append(prefix + f"models={{ {slug} = {{ {fields} }} }}")
-                if "model_auto_compact_token_limit" in options:
-                    overrides.append(f"model_auto_compact_token_limit={options['model_auto_compact_token_limit']}")
-                key = primary.get("apikey") if needs_model else None
-                if needs_model and not key and provider and self.active_preferences is not None:
-                    current = self.active_preferences().get("primary")
-                    if isinstance(current, dict) and current.get("enabled") and all(
-                        current.get(field) == primary.get(field)
-                        for field in ("provider", "kind", "route", "base_url")
-                    ):
-                        key = current.get("apikey")
-                if isinstance(key, str) and key:
-                    env["AGENT_MODEL_KEY"] = key
-                    overrides.append(prefix + 'env_key="AGENT_MODEL_KEY"')
-            elif primary.get("apikey"):
-                raise ValueError(f"请在客户端 config.toml 的 {section} 中填写密钥对应的模型服务地址 base_url")
-            effort = primary.get("reasoning_effort")
-            if effort in ("minimal", "low", "medium", "high", "xhigh"):
-                overrides.append("model_reasoning_effort=" + json.dumps(effort))
-        if needs_model and not any(item.startswith("model_provider=") for item in overrides):
-            if not (self.home / "config.toml").is_file():
-                fields = "base_url" if model else "model 和 base_url"
-                raise ValueError(f"请在客户端 config.toml 的 {section} 中填写 {fields}，运行 doctor 可查看配置路径")
-            if key := os.environ.get("AGENT_MODEL_KEY"):
-                env["AGENT_MODEL_KEY"] = key
+        if operation != "management":
+            overrides.extend(self._model_overrides(preferences, config, shell=operation == "shell"))
         binary = await self.resolve_binary(KERNEL_VERSION)
         return replace(
             config, expected_version=KERNEL_VERSION, server_bin=str(binary), home=str(self.home),

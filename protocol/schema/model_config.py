@@ -2,61 +2,44 @@
 # Notes: ==== Runtime ====
 
 import typing
-from collections.abc import Mapping
 
-from protocol.schema.json_value import JsonValue
-
-MODEL_OPTION_FIELDS = frozenset({
-    "model_context_window",
-    "model_auto_compact_token_limit",
-    "image_input",
-    "apply_patch",
-})
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+)
 
 
-class ModelContextConfig(typing.TypedDict, total=False):
-    """声明模型配置中的可选 token 策略；解析后只包含有效的整数值。"""
+class ModelCapabilities(BaseModel):
+    """Eidos 按精确模型标识保存的能力配置。"""
 
-    model_context_window: int
-    model_auto_compact_token_limit: int
-
-
-class ModelOptions(ModelContextConfig, total=False):
-    """单个模型配置的可选声明。未指定的能力由客户端或内核采用默认值。"""
-
-    image_input: bool
-    apply_patch: bool
-
-
-def parse_model_options(payload: Mapping[str, JsonValue], *, prefix: str = "") -> ModelOptions:
-    """统一校验配置文件、偏好编辑和内核启动使用的模型选项。"""
-    result: ModelOptions = {**parse_model_context_config(payload, prefix=prefix)}
-    key: typing.Literal["image_input", "apply_patch"]
-    for key in ("image_input", "apply_patch"):
-        value = payload.get(key)
-        if value is not None:
-            if not isinstance(value, bool):
-                raise ValueError(f"{prefix}{key} must be a boolean")
-            result[key] = value
-    return result
+    model_config = ConfigDict(extra="forbid", strict=True)
+    context_window: int | None = Field(default=None, gt=1)
+    max_output_tokens: PositiveInt | None = None
+    image_input: bool | None = None
+    apply_patch: bool | None = None
+    tools: bool | None = None
+    function_only: bool | None = None
+    parallel_tool_calls: bool | None = None
+    stream_usage: bool | None = None
 
 
-def parse_model_context_config(payload: Mapping[str, JsonValue], *, prefix: str = "") -> ModelContextConfig:
-    """校验可选模型窗口与触发阈值，空值表示使用服务端模型配置。"""
-    window = payload.get("model_context_window")
-    limit = payload.get("model_auto_compact_token_limit")
-    result: ModelContextConfig = {}
-    if window is not None:
-        if isinstance(window, bool) or not isinstance(window, int) or window <= 1:
-            raise ValueError(f"{prefix}model_context_window must be an integer greater than 1")
-        result["model_context_window"] = window
-    if limit is not None:
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
-            raise ValueError(f"{prefix}model_auto_compact_token_limit must be a positive integer")
-        if isinstance(window, int) and limit >= window:
-            raise ValueError(f"{prefix}model_auto_compact_token_limit must be smaller than model_context_window")
-        result["model_auto_compact_token_limit"] = limit
-    return result
+class ModelProvider(BaseModel):
+    """校验客户端可交给本地内核的原生供应商配置。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    name: str | None = Field(default=None, min_length=1)
+    base_url: str = ""
+    wire_api: typing.Literal["responses", "chat", "anthropic"] = "responses"
+    experimental_bearer_token: str | None = Field(default=None, repr=False, pattern=r"^[^\r\n]*$")
+    models: dict[str, ModelCapabilities] = Field(default_factory=dict)
+    request_max_retries: int | None = Field(default=None, ge=0)
+    stream_max_retries: int | None = Field(default=None, ge=0)
+    stream_idle_timeout_ms: PositiveInt | None = None
+    requires_openai_auth: bool | None = None
+    supports_websockets: bool | None = None
+    supports_standalone_web_search: bool | None = None
 
 
 if __name__ == '__main__':

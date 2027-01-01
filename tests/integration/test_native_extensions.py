@@ -237,10 +237,10 @@ async def test_kernel_rechecks_skill_allowlist_and_restarts_mcp_without_losing_t
             cwd=str(cwd), cid="client", sid="session", session_state=None, turn_id=key,
             permissions=PermissionSettings("read-only", "never"),
         )
-        host = HostCallbacks(context, {"primary": {
-            "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
-            "model": "test", "route": "responses",
-        }}, None)
+        host = HostCallbacks(context, {
+            "model_provider": "local", "model": "test",
+            "model_providers": {"local": {"wire_api": "responses", "base_url": f"http://127.0.0.1:{model.server_port}/v1"}},
+        }, None)
         sink = NativeOutput(
             SimpleNamespace(presentation=AsyncMock(), content=AsyncMock()), Mock(), Mock(),
             {}, {}, AsyncMock(), set(), host=host,
@@ -295,9 +295,10 @@ async def test_kernel_confirms_all_reviewed_hook_events(tmp_path, repository_roo
     assert len(extensions["hooks"]["state"]) == len(HOOK_EVENT_NAMES) + 1
     assert [item["hooks"][0]["additionalContextLimit"] for item in extensions["hooks"]["SubagentStart"]] == [100, 200]
     with native_api.ReceiptStore() as store:
-        config = await runtime.configure(str(tmp_path), {"primary": {
-            "enabled": True, "base_url": "http://127.0.0.1:9/v1", "model": "test", "route": "responses",
-        }}, store)
+        config = await runtime.configure(str(tmp_path), {
+            "model_provider": "local", "model": "test",
+            "model_providers": {"local": {"wire_api": "responses", "base_url": "http://127.0.0.1:9/v1"}},
+        }, store)
         async with native_api.EidosClient(config, handler=AsyncMock()) as client:
             await client.initialize()
             thread = await client.thread_start({"cwd": str(tmp_path), "config": extensions})
@@ -365,10 +366,10 @@ async def test_native_subagent_hooks_and_verified_final_reply(tmp_path, reposito
                 cid="client", sid="session", turn_id="test", session_state=None, cwd=str(tmp_path),
                 permissions=PermissionSettings("read-only", "never"),
             )
-            host = HostCallbacks(context, {"primary": {
-                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
-                "model": "local-test", "route": "responses",
-            }}, None)
+            host = HostCallbacks(context, {
+                "model_provider": "local", "model": "local-test",
+                "model_providers": {"local": {"wire_api": "responses", "base_url": f"http://127.0.0.1:{model.server_port}/v1"}},
+            }, None)
             sink = NativeOutput(AsyncMock(), SimpleNamespace(append=record), Mock(), {}, {}, AsyncMock(), set(), host=host)
             async with asyncio.timeout(20):
                 result = await kernel._execute(SimpleNamespace(
@@ -411,7 +412,7 @@ def test_server_environment_is_explicit_and_missing_credentials_do_not_fall_back
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("policy", ["approve", "accept", "decline", "cancel", "hook", "http"])
-@pytest.mark.parametrize("route", ["responses", "chat_completions", "messages"])
+@pytest.mark.parametrize("route", ["responses", "chat", "anthropic"])
 async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, policy, route):
     runtime = NativeRuntime.discover(repository_root, tmp_path)
     if runtime.binary is None or not runtime.binary.is_file():
@@ -428,7 +429,7 @@ async def test_native_hook_and_mcp_with_local_model(tmp_path, repository_root, p
 def _compatible_events(route, call):
     name = "mcp__sample__ping"
     arguments = json.dumps({"value": "proof-82"})
-    if route == "chat_completions":
+    if route == "chat":
         delta = {"tool_calls": [{
             "index": 0, "id": "call1", "type": "function", "function": {"name": name, "arguments": arguments},
         }]} if call else {"role": "assistant", "content": "done"}
@@ -475,10 +476,10 @@ async def _run_native_extension_case(native_api, runtime, tmp_path, fixture, tra
             self.end_headers()
             if route != "responses":
                 for event in _compatible_events(route, len(observed) == 1 and policy != "hook"):
-                    if route == "messages":
+                    if route == "anthropic":
                         self.wfile.write(f"event: {event['type']}\n".encode())
                     self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
-                if route == "chat_completions":
+                if route == "chat":
                     self.wfile.write(b"data: [DONE]\n\n")
                 return
             item = {
@@ -501,10 +502,10 @@ async def _run_native_extension_case(native_api, runtime, tmp_path, fixture, tra
         worker.start()
         try:
             cwd = str(tmp_path)
-            config = await runtime.configure(cwd, {"primary": {
-                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
-                "model": "test", "route": route,
-            }}, store)
+            config = await runtime.configure(cwd, {
+                "model_provider": "local", "model": "test",
+                "model_providers": {"local": {"wire_api": route, "base_url": f"http://127.0.0.1:{model.server_port}/v1"}},
+            }, store)
             extensions = runtime.extensions(cwd)
             assert "calls.txt" not in str(config.config_overrides)
             ask = AsyncMock(return_value=SimpleNamespace(decision=policy, source="user", reason="user"))

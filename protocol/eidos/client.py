@@ -53,6 +53,7 @@ class EidosConfig:
     home: str = ""
     cwd: str | None = None
     config_overrides: tuple[str, ...] = field(default=(), repr=False)
+    thread_config: JsonObject = field(default_factory=dict, repr=False)
     env: dict[str, str] | None = field(default=None, repr=False)
     expected_version: str | None = None
     tool_capabilities: JsonObject | None = None
@@ -247,17 +248,26 @@ class EidosClient:
         if route.active:
             await self.turn_interrupt(route.thread_id, route.active)
 
+    def _thread_params(self, params: JsonObject) -> JsonObject:
+        """仅在发送原生线程请求时附加私有配置，不修改调用方的会话快照。"""
+        if not self.config.thread_config:
+            return params
+        settings = params.get("config", {})
+        if not isinstance(settings, dict):
+            raise EidosError("无效的线程配置")
+        return {**params, "config": {**settings, **self.config.thread_config}}
+
     async def thread_start(self, params: JsonObject) -> eidos.ThreadStartResponse:
         """创建本地线程。"""
-        return await self.request("thread/start", params, response_model=eidos.ThreadStartResponse)
+        return await self.request("thread/start", self._thread_params(params), response_model=eidos.ThreadStartResponse)
 
     async def thread_resume(self, thread_id: str, params: JsonObject) -> eidos.ThreadResumeResponse:
         """恢复持久线程。"""
-        return await self.request("thread/resume", {**params, "threadId": thread_id}, response_model=eidos.ThreadResumeResponse)
+        return await self.request("thread/resume", {**self._thread_params(params), "threadId": thread_id}, response_model=eidos.ThreadResumeResponse)
 
     async def thread_fork(self, thread_id: str, params: JsonObject) -> eidos.ThreadForkResponse:
         """按内核边界创建分支。"""
-        return await self.request("thread/fork", {**params, "threadId": thread_id}, response_model=eidos.ThreadForkResponse)
+        return await self.request("thread/fork", {**self._thread_params(params), "threadId": thread_id}, response_model=eidos.ThreadForkResponse)
 
     async def thread_read(self, thread_id: str, include_turns: bool = False) -> eidos.ThreadReadResponse:
         """按需读取线程和历史轮次。"""

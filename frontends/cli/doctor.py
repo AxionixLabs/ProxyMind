@@ -281,24 +281,14 @@ def _config_check(context: DoctorContext) -> DoctorCheck:
     if disabled_layers:
         detail += f"; disabled_layers={disabled_layers}"
 
-    model_value = config.get("model", {})
-
-    model: dict[str, object] = (
-        model_value if isinstance(model_value, dict) else {}
-    )
-
-    primary_value = model.get("primary", {})
-
-    primary: dict[str, object] = (
-        primary_value if isinstance(primary_value, dict) else {}
-    )
-
-    provider = str(primary.get("provider") or "").strip()
-    model_name = str(primary.get("model") or "").strip()
-    enabled = bool(primary.get("enabled"))
-
-    missing = [field for field in ("model", "base_url") if not str(primary.get(field) or "").strip()]
-    model_ready = enabled and bool(provider) and not missing
+    provider = str(config.get("model_provider") or "")
+    model_name = str(config.get("model") or "")
+    providers = config.get("model_providers")
+    current = providers.get(provider) if isinstance(providers, dict) else None
+    missing = [] if model_name else ["model"]
+    if not isinstance(current, dict) or not current.get("base_url"):
+        missing.append(f"model_providers.{provider}.base_url")
+    model_ready = bool(provider) and not missing
     if model_ready and not resolution.startup_warnings:
         return DoctorCheck(
             "config",
@@ -311,9 +301,7 @@ def _config_check(context: DoctorContext) -> DoctorCheck:
     if not provider:
         issues.append("model_provider is not set")
     elif missing:
-        issues.append(f"[model_providers.{provider}] missing {', '.join(missing)}")
-    elif not model_ready:
-        issues.append("primary model is disabled or incomplete")
+        issues.append(f"missing {', '.join(missing)}")
     issues.extend(sanitize_terminal_line(warning) for warning in resolution.startup_warnings)
     return DoctorCheck(
         "config",

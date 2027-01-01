@@ -4,250 +4,88 @@
 import copy
 import typing
 
-from infrastructure.config.providers import (
-    DEFAULT_PROVIDER_KIND,
-    DEFAULT_REASONING_EFFORT,
-    DEFAULT_ROUTE_NAME,
-    SUPPORTED_REASONING_EFFORTS,
-    default_route_for_kind
-)
+from infrastructure.config.session import ConfigSession
 from observability import (
     observe,
-    observe_exception
+    observe_exception,
 )
-from protocol.schema.model_config import parse_model_options
+
+MODEL_FIELDS = (
+    "model", "model_provider", "model_reasoning_effort", "model_providers",
+    "model_context_window", "model_auto_compact_token_limit",
+)
 
 
 class ConfigReader(typing.Protocol):
-    """定义偏好投影所需的最小配置读取端口。"""
+    """为偏好会话提供已解析的有效配置。"""
 
     def load(self, *, create: bool = True) -> dict[str, typing.Any]:
         """读取当前有效配置快照。"""
 
 
-def _as_dict(value: typing.Any) -> dict[str, typing.Any]:
-    """返回配置表副本；非表值转换为空表。"""
-    return dict(value) if isinstance(value, dict) else {}
-
-
-def _as_str(value: typing.Any, default: str = "") -> str:
-    """把配置值规范化为字符串。"""
-    if value is None:
-        return default
-    return str(value)
-
-
-def _default_slot() -> dict[str, typing.Any]:
-    """返回单个模型槽位的默认配置。"""
-    return {
-        "provider": "",
-        "name": "",
-        "kind": DEFAULT_PROVIDER_KIND,
-        "route": DEFAULT_ROUTE_NAME,
-        "model": "",
-        "apikey": "",
-        "base_url": "",
-        "reasoning_effort": DEFAULT_REASONING_EFFORT,
-        "enabled": False
-    }
-
-
-def _default_prefs() -> dict[str, typing.Any]:
-    """返回偏好配置的默认结构。"""
-    return {
-        "primary": _default_slot(),
-    }
-
-
 def config_to_preferences(config: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    """把有效配置转换为偏好运行时结构。"""
-    cfg = copy.deepcopy(config)
-    model = _as_dict(cfg.get("model"))
-
-    def convert_slot(slot: dict[str, typing.Any]) -> dict[str, typing.Any]:
-        return {
-            "provider": _as_str(slot.get("provider")),
-            "name": _as_str(slot.get("name")),
-            "kind": _as_str(slot.get("kind"), DEFAULT_PROVIDER_KIND),
-            "route": _as_str(slot.get("route"), DEFAULT_ROUTE_NAME),
-            "model": _as_str(slot.get("model")),
-            "apikey": _as_str(slot.get("apikey")),
-            "base_url": _as_str(slot.get("base_url")),
-            "reasoning_effort": _normalize_reasoning_effort(
-                slot.get("reasoning_effort")
-            ),
-            "enabled": _as_bool(slot.get("enabled"), False),
-            **parse_model_options(slot),
-        }
-
-    primary = _as_dict(model.get("primary"))
-    return {
-        "primary": convert_slot(primary),
-    }
-
-
-def _as_bool(value: typing.Any, default: bool = False) -> bool:
-    """把输入值规范化为布尔值。"""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in {"1", "true", "yes", "on"}:
-            return True
-        if text in {"0", "false", "no", "off"}:
-            return False
-    if isinstance(value, (int, float)):
-        return bool(value)
-    return default
-
-
-def _normalize_reasoning_effort(value: typing.Any) -> str:
-    """规范化推理强度档位。"""
-    text = str(value or "").strip().lower()
-    return text if text in SUPPORTED_REASONING_EFFORTS else DEFAULT_REASONING_EFFORT
+    """按原生字段取得模型配置，不携带其他工作区设置。"""
+    return {key: copy.deepcopy(config[key]) for key in MODEL_FIELDS if key in config}
 
 
 def apply_primary_model_override(
-    pref_config: dict[str, typing.Any],
-    model: str | None,
+    pref_config: dict[str, typing.Any], model: str | None,
 ) -> dict[str, typing.Any]:
-    """把临时模型选择合并到偏好配置副本。"""
-    normalized = str(model or "").strip()
-    if not normalized:
-        return pref_config
-
-    result = copy.deepcopy(pref_config)
-    current = result.get("primary")
-    primary = dict(current) if isinstance(current, dict) else {}
-    primary["model"] = normalized
-    primary["enabled"] = True
-    result["primary"] = primary
-    return result
+    """仅覆盖本次执行的模型选择。"""
+    return {**pref_config, "model": model.strip()} if model and model.strip() else pref_config
 
 
-class Preferences(object):
-    """管理偏好配置的读取、规范化与落盘。"""
+def provider_selections(raw: dict[str, typing.Any]) -> dict[str, tuple[str, dict[str, typing.Any]]]:
+    """按供应商列出绑定的模型预设，当前预设优先，根选择保留原生写入位置。"""
+    selections = {}
+    for name, selection in raw.get("profiles", {}).items():
+        provider = selection.get("model_provider", raw.get("model_provider"))
+        if provider and (provider not in selections or name == raw.get("profile")):
+            selections[provider] = name, {key: selection.get(key, raw.get(key, "")) for key in (
+                "model", "model_reasoning_effort",
+            )}
+    root = raw.get("model_provider")
+    if root and (not raw.get("profile") or root not in selections):
+        selections[root] = "", raw
+    return selections
 
-    def __init__(
-        self,
-        config_reader: ConfigReader,
-    ):
-        """初始化配置来源和默认配置。"""
+
+def activate_provider(session: ConfigSession, provider_id: str) -> dict[str, typing.Any]:
+    """切换到供应商对应的原生预设或根选择。"""
+    raw = session.store.read_raw()
+    if provider_id not in raw.get("model_providers", {}):
+        raise ValueError(f"provider does not exist: {provider_id}")
+    name, selection = provider_selections(raw).get(provider_id, ("", {}))
+    if not selection.get("model"):
+        raise ValueError(f"provider is incomplete: {provider_id}")
+    if name:
+        return session.update_user({("profile",): name})
+    return session.delete_user([("profile",)]) if "profile" in raw else session.load()
+
+
+class Preferences:
+    """在会话中保存最近一次解析的模型配置。"""
+
+    def __init__(self, config_reader: ConfigReader):
+        """绑定当前配置来源。"""
         self._config_reader = config_reader
-        self.prefs = _default_prefs()
+        self.prefs: dict[str, typing.Any] = {}
 
-    def __getstate__(self):
-        """提供序列化时的状态导出。"""
-        return self.prefs
-
-    def __setstate__(self, state):
-        """在反序列化时恢复内部状态。"""
-        self.prefs = state
-
-    def to_config(
-        self,
-        *,
-        provider: str = "",
-        route: str = "",
-        model: str = "",
-        apikey: str = "",
-        base_url: str = "",
-        reasoning_effort: str = ""
-    ) -> dict[str, typing.Any]:
-        """基于当前配置生成运行时可用的配置副本。"""
-        payload = copy.deepcopy(self.prefs)
-        primary = payload.setdefault("primary", {})
-
-        if provider:
-            primary["provider"] = provider
-        if route:
-            primary["route"] = route
-            primary["enabled"] = True
-        if model:
-            primary["model"] = model
-            primary["enabled"] = True
-        if apikey:
-            primary["apikey"] = apikey
-            primary["enabled"] = True
-        if base_url:
-            primary["base_url"] = base_url
-            primary["enabled"] = True
-        if reasoning_effort:
-            primary["reasoning_effort"] = _normalize_reasoning_effort(reasoning_effort)
-            primary["enabled"] = True
-
-        return payload
-
-    @classmethod
-    def _normalize_slot(
-        cls,
-        raw: typing.Any
-    ) -> dict[str, typing.Any]:
-        """规范化单个模型槽位配置。"""
-        slot = raw if isinstance(raw, dict) else {}
-
-        provider_id = str(slot.get("provider") or "")
-
-        kind = str(
-            slot.get("kind", DEFAULT_PROVIDER_KIND)
-            or DEFAULT_PROVIDER_KIND
-        )
-
-        default_route = default_route_for_kind(kind)
-
-        return {
-            "provider": provider_id,
-            "name": str(slot.get("name", provider_id) or provider_id),
-            "kind": kind,
-            "route": str(
-                slot.get("route", default_route) or default_route
-            ),
-            "model": str(slot.get("model", "")),
-            "apikey": str(slot.get("apikey", "")),
-            "base_url": str(slot.get("base_url", "")),
-            "reasoning_effort": _normalize_reasoning_effort(slot.get("reasoning_effort")),
-            "enabled": _as_bool(slot.get("enabled"), False),
-            **parse_model_options(slot),
-        }
-
-    @classmethod
-    def _normalize_pref_payload(
-        cls,
-        payload: dict[str, typing.Any]
-    ) -> dict[str, typing.Any]:
-        """将输入配置规范化为内部使用的偏好结构。"""
-        primary = payload.get("primary") or {}
-
-        return {"primary": cls._normalize_slot(primary)}
-
-    async def _load_config_pref(self) -> dict[str, typing.Any]:
-        """读取本地 config.toml 并转换为运行时偏好结构。"""
-        try:
-            preferences = config_to_preferences(self._config_reader.load())
-            observe("preferences.source.loaded", source="local")
-            return preferences
-        except (OSError, TypeError, ValueError) as error:
-            observe_exception(
-                "preferences.source.fallback",
-                error,
-                level="WARNING",
-                source="defaults",
-            )
-            return _default_prefs()
+    def to_config(self) -> dict[str, typing.Any]:
+        """返回独立的模型配置副本。"""
+        return copy.deepcopy(self.prefs)
 
     async def load_pref(self) -> None:
-        """读取本地配置并刷新运行时偏好。"""
-        prefs = await self._load_config_pref()
-
-        self.prefs = self._normalize_pref_payload(prefs)
-        primary = self.prefs.get("primary") or {}
-
+        """刷新本地模型配置。"""
+        try:
+            self.prefs = config_to_preferences(self._config_reader.load())
+        except (OSError, TypeError, ValueError) as error:
+            observe_exception("preferences.source.fallback", error, level="WARNING", source="defaults")
+            self.prefs = {}
         observe(
             "preferences.loaded",
-            provider=primary.get("provider"),
-            route=primary.get("route"),
-            enabled=bool(primary.get("enabled")),
-            model_configured=bool(primary.get("model")),
+            provider=self.prefs.get("model_provider"),
+            model_configured=bool(self.prefs.get("model")),
         )
 
 

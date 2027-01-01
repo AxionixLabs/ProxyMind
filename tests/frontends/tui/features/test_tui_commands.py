@@ -228,12 +228,10 @@ async def test_provider_selection_persists_active_profile(tmp_path) -> None:
     store.ensure()
     store.update({
         ("model_providers", "claude-main", "name"): "Claude",
-        ("model_providers", "claude-main", "kind"): "anthropic",
-        ("model_providers", "claude-main", "model"): "claude-test",
-        ("model_providers", "claude-main", "route"): "messages",
-        ("model_providers", "claude-main", "reasoning_effort"): "high",
-        ("model_providers", "claude-main", "api_key"): "",
-        ("model_providers", "claude-main", "base_url"): "",
+        ("model_providers", "claude-main", "wire_api"): "anthropic",
+        ("profiles", "claude-main", "model_provider"): "claude-main",
+        ("profiles", "claude-main", "model"): "claude-test",
+        ("profiles", "claude-main", "model_reasoning_effort"): "high",
     })
     session = ConfigSession(store)
     runtime = TuiRuntime()
@@ -242,15 +240,22 @@ async def test_provider_selection_persists_active_profile(tmp_path) -> None:
     selected = await choose_provider(runtime, session)
     saved = await save_active_provider(session, selected or "")
 
-    assert store.read_raw()["model_provider"] == "claude-main"
-    assert saved["primary"]["name"] == "Claude"
-    assert saved["primary"]["kind"] == "anthropic"
+    assert store.read_raw()["profile"] == "claude-main"
+    assert saved["model_providers"]["claude-main"]["name"] == "Claude"
+    assert saved["model_providers"]["claude-main"]["wire_api"] == "anthropic"
+    await save_primary_pref_field(session, "model", "claude-new")
+    await save_primary_pref_field(session, "model_reasoning_effort", "low")
+    raw = store.read_raw()
+    assert raw["profiles"]["claude-main"]["model"] == "claude-new"
+    assert raw["profiles"]["claude-main"]["model_reasoning_effort"] == "low"
+    assert raw["model"] == ""
+    assert raw["model_reasoning_effort"] == "medium"
     request = runtime.select_menu.await_args.args[0]
     assert [option.value for option in request.options] == [
         "openai-main",
         "claude-main",
     ]
-    assert request.options[-1].detail == "anthropic · claude-test · messages"
+    assert request.options[-1].detail == "anthropic · claude-test"
     assert request.view_id == "model:provider"
     assert request.title == "Update Model Provider"
     assert request.title_accent_suffix == ""
@@ -276,15 +281,15 @@ async def test_model_commands_update_the_active_provider_profile(tmp_path) -> No
     model_pref = await save_primary_pref_field(session, "model", "gpt-test")
     effort_pref = await save_primary_pref_field(
         session,
-        "reasoning_effort",
+        "model_reasoning_effort",
         "high",
     )
 
-    profile = store.read_raw()["model_providers"]["openai-main"]
+    profile = store.read_raw()
     assert profile["model"] == "gpt-test"
-    assert profile["reasoning_effort"] == "high"
-    assert model_pref["primary"]["enabled"] is True
-    assert effort_pref["primary"]["reasoning_effort"] == "high"
+    assert profile["model_reasoning_effort"] == "high"
+    assert model_pref["model"] == "gpt-test"
+    assert effort_pref["model_reasoning_effort"] == "high"
 
 
 @pytest.mark.anyio
@@ -294,7 +299,7 @@ async def test_model_command_reports_model_and_effort(monkeypatch) -> None:
     views = []
     runtime = TuiRuntime()
     state = SimpleNamespace(
-        pref_config={"primary": {"model": "old-model"}},
+        pref_config={"model": "old-model"},
         merge_primary=Mock(),
         apply_prompt_context=Mock(),
     )
@@ -308,7 +313,7 @@ async def test_model_command_reports_model_and_effort(monkeypatch) -> None:
         "persist_primary_pref",
         AsyncMock(return_value={
             "model": "gpt-5.6-sol",
-            "reasoning_effort": "medium",
+            "model_reasoning_effort": "medium",
         }),
     )
 

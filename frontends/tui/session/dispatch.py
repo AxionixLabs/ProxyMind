@@ -104,7 +104,6 @@ from ..features.model import (
     ReasoningEffortDirection,
     choose_model_effort,
     choose_provider,
-    exchange_pref_value,
     model_changed_status_block,
     next_model_reasoning_effort,
     persist_primary_pref,
@@ -571,9 +570,8 @@ class TuiCommandDispatcher(object):
         direction: ReasoningEffortDirection,
     ) -> None:
         """应用一次不持久化的推理强度快捷调整。"""
-        primary = self.state.pref_config.get("primary")
-        current = primary if isinstance(primary, dict) else {}
-        current_effort = str(current.get("reasoning_effort") or "")
+        current = self.state.pref_config
+        current_effort = str(current.get("model_reasoning_effort") or "")
         next_effort = next_model_reasoning_effort(
             current_effort,
             direction,
@@ -721,12 +719,11 @@ class TuiCommandDispatcher(object):
     async def _choose_effort(self, *, present_on_cancel: bool = True) -> None:
         """选择并持久化模型推理强度。"""
         await self.state.refresh_preferences(self.host, ttl_sec=0.0)
-        primary = self.state.pref_config.get("primary")
-        current = primary if isinstance(primary, dict) else {}
+        current = self.state.pref_config
 
         selected = await choose_model_effort(
             self.runtime,
-            str(current.get("reasoning_effort") or ""),
+            str(current.get("model_reasoning_effort") or ""),
         )
 
         if selected is None:
@@ -737,15 +734,15 @@ class TuiCommandDispatcher(object):
         saved = await persist_primary_pref(
             self.host,
             command_name="model-effort",
-            field_name="reasoning_effort",
+            field_name="model_reasoning_effort",
             field_value=selected,
         )
         if saved is None:
             return None
 
-        effort = saved.get("reasoning_effort") or selected
+        effort = saved.get("model_reasoning_effort") or selected
 
-        self.state.merge_primary(saved, overrides={"reasoning_effort": effort})
+        self.state.merge_primary(saved, overrides={"model_reasoning_effort": effort})
         self.state.apply_prompt_context(self.runtime)
         render_model_effort_status(self.application, effort)
 
@@ -753,8 +750,7 @@ class TuiCommandDispatcher(object):
         """解析并持久化模型命令。"""
         if not matcher.group(1):
             await self.state.refresh_preferences(self.host, ttl_sec=0.0)
-            primary = self.state.pref_config.get("primary")
-            current = primary if isinstance(primary, dict) else {}
+            current = self.state.pref_config
             self._present(command_result_block(
                 "/model",
                 TextSpan(str(current.get("model") or "(not configured)"), BRIGHT_STYLE),
@@ -762,14 +758,7 @@ class TuiCommandDispatcher(object):
             self._present()
             return None
 
-        model_value = await exchange_pref_value(
-            self.application,
-            matcher,
-            pref_command="model",
-        )
-        if model_value is None:
-            return None
-
+        model_value = matcher.group(1).strip()
         saved = await persist_primary_pref(
             self.host,
             command_name="model",
@@ -785,7 +774,7 @@ class TuiCommandDispatcher(object):
         self.state.apply_prompt_context(self.runtime)
         self._present(model_changed_status_block(
             model,
-            saved.get("reasoning_effort"),
+            saved.get("model_reasoning_effort"),
         ))
         self._present()
 
@@ -815,15 +804,15 @@ class TuiCommandDispatcher(object):
             self._present()
             return None
 
-        primary = saved.get("primary") if isinstance(saved, dict) else {}
-        current = primary if isinstance(primary, dict) else {}
+        current = saved
+        provider = current.get("model_providers", {}).get(selected, {})
 
         self.state.merge_primary(current)
         self.state.apply_prompt_context(self.runtime)
 
         self._present(provider_changed_status_block(
-            current.get("name") or selected,
-            current.get("kind"),
+            provider.get("name") or selected,
+            provider.get("wire_api"),
             current.get("model"),
         ))
         self._present()

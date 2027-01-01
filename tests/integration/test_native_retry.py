@@ -77,10 +77,10 @@ async def test_kernel_retries_interrupted_model_stream_and_replaces_only_partial
         worker = threading.Thread(target=model.serve_forever, daemon=True)
         worker.start()
         try:
-            config = await runtime.configure(str(tmp_path), {"primary": {
-                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
-                "model": "test", "route": "responses",
-            }}, store)
+            config = await runtime.configure(str(tmp_path), {
+                "model_provider": "local", "model": "test",
+                "model_providers": {"local": {"wire_api": "responses", "base_url": f"http://127.0.0.1:{model.server_port}/v1"}},
+            }, store)
             async with asyncio.timeout(30), native_api.EidosClient(config, handler=AsyncMock()) as client:
                 await client.initialize()
                 thread = await client.thread_start({"cwd": str(tmp_path), "sandbox": "read-only"})

@@ -36,10 +36,8 @@ async def test_prompt_context_is_loaded_before_runtime_open() -> None:
                 "skills": {"enabled": [], "disabled": []},
             }),
             fresh_preferences=AsyncMock(return_value={
-                "primary": {
-                    "model": "gpt-test",
-                    "reasoning_effort": "high",
-                },
+                "model": "gpt-test",
+                "model_reasoning_effort": "high",
             }),
             permissions=preset_permissions("auto"),
         ),
@@ -100,10 +98,8 @@ async def test_first_trust_keeps_input_hidden_until_startup_finishes() -> None:
                         "skills": {"enabled": [], "disabled": []},
                     }),
                     fresh_preferences=AsyncMock(return_value={
-                        "primary": {
-                            "model": "gpt-test",
-                            "reasoning_effort": "high",
-                        },
+                        "model": "gpt-test",
+                        "model_reasoning_effort": "high",
                     }),
                     permissions=preset_permissions("auto"),
                 ),

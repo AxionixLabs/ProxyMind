@@ -23,9 +23,7 @@ from tomlkit.toml_document import TOMLDocument
 from infrastructure.config.paths import default_config_home
 from infrastructure.config.providers import (
     DEFAULT_PROVIDER_ID,
-    DEFAULT_PROVIDER_KIND,
     DEFAULT_REASONING_EFFORT,
-    DEFAULT_ROUTE_NAME,
 )
 from metadata import const
 
@@ -33,18 +31,16 @@ ConfigBody = list[tuple[typing.Any, typing.Any]]
 
 TableLocation = tuple[Table, ConfigBody | None]
 
-DEFAULT_CONFIG_TEXT = f"""model_provider = "{DEFAULT_PROVIDER_ID}"
+DEFAULT_CONFIG_TEXT = f"""model = ""
+model_reasoning_effort = "{DEFAULT_REASONING_EFFORT}"
+model_provider = "{DEFAULT_PROVIDER_ID}"
 project_root_markers = [".git"]
 approvals_reviewer = "user"
 network_access = "restricted"
 
 [model_providers.{DEFAULT_PROVIDER_ID}]
 name = "{DEFAULT_PROVIDER_ID}"
-kind = "{DEFAULT_PROVIDER_KIND}"
-model = ""
-route = "{DEFAULT_ROUTE_NAME}"
-reasoning_effort = "{DEFAULT_REASONING_EFFORT}"
-api_key = ""
+wire_api = "responses"
 base_url = ""
 
 [skills]

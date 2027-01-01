@@ -57,7 +57,7 @@ def test_escape_sends_only_unconsumed_steer_once(tmp_path, repository_root, widt
     started, release = threading.Event(), threading.Event()
     requests = []
     handler = _model(requests, started=started, release=release)
-    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", route="chat_completions") as term:
+    with _native_terminal(tmp_path, repository_root, handler, model="tty-check", wire_api="chat") as term:
         term.resize(TerminalSize(columns=width, rows=height))
         try:
             term.write_user_text("等待处理")
@@ -88,7 +88,7 @@ def test_rejected_attachment_restores_draft_for_manual_retry(tmp_path, repositor
     content = "v" * (MAX_USER_INPUT_TEXT_CHARS - len(path.name + "\n校"))
     path.write_text(content, encoding="utf-8")
     with _native_terminal(
-        tmp_path, repository_root, _model(requests), model="tty-check", route="chat_completions",
+        tmp_path, repository_root, _model(requests), model="tty-check", wire_api="chat",
         arguments=("-i", str(path), "校验小稿"),
     ) as term:
         term.resize(TerminalSize(columns=width, rows=19))
@@ -130,7 +130,7 @@ def test_rejected_attachment_restores_draft_for_manual_retry(tmp_path, repositor
 def test_oversized_paste_stays_folded_and_can_be_deleted(tmp_path, repository_root):
     requests = []
     with _native_terminal(
-        tmp_path, repository_root, _model(requests), model="tty-check", route="chat_completions",
+        tmp_path, repository_root, _model(requests), model="tty-check", wire_api="chat",
     ) as term:
         term.resize(TerminalSize(columns=46, rows=16))
         term.write_user_text("请核对")

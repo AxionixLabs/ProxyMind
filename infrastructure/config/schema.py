@@ -7,6 +7,8 @@ import tomllib
 import typing
 from dataclasses import dataclass
 
+from pydantic import ValidationError
+
 from agent.application.config.settings import (
     AgentConfigError,
     normalize_agent_table
@@ -22,19 +24,15 @@ from agent.domain.hooks import (
 )
 from infrastructure.config.mcp_oauth import validate_mcp_oauth_options
 from infrastructure.config.providers import (
-    DEFAULT_PROVIDER_KIND,
-    DEFAULT_REASONING_EFFORT,
-    SUPPORTED_PROVIDER_KINDS,
     SUPPORTED_REASONING_EFFORTS,
-    default_route_for_kind,
     is_valid_provider_id,
-    supported_routes_for_kind
 )
 from infrastructure.hooks.discovery import normalize_hook_table
-from protocol.schema.model_config import (
-    MODEL_OPTION_FIELDS,
-    parse_model_options,
-)
+from protocol.schema.json_value import JsonValue
+from protocol.schema.model_config import ModelProvider
+
+MODEL_SELECTION_FIELDS = frozenset({"model", "model_provider", "model_reasoning_effort"})
+MODEL_LIMITS = frozenset({"model_context_window", "model_auto_compact_token_limit"})
 
 DEFAULT_SCROLLBACK_REFLOW_LINE_LIMIT: typing.Final[int] = 10_000
 
@@ -85,94 +83,52 @@ def _as_str_list(value: typing.Any) -> list[str]:
     return [item for raw in value if (item := str(raw or "").strip())]
 
 
-def _kernel_services(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    """解析用户选择的独立服务，地址和凭据只取自被引用的模型配置。"""
-    routes = _as_dict(data.get("services"))
-    mode = routes.get("web_search", "cached")
-    if mode not in ("disabled", "cached", "live"):
-        raise ConfigValidationError("services.web_search must be disabled, cached or live")
-    result: dict[str, typing.Any] = {"web_search": mode}
-    for name in ("search", "images"):
-        if name not in routes:
-            continue
-        profile = _normalize_model_slot({**data, "model_provider": routes[name]})
-        if not profile["base_url"] or (name == "images" and not profile["model"]):
-            raise ConfigValidationError(f"services.{name} requires a configured provider")
-        result[name] = profile
-    return result
+def _validate_provider(name: str, raw: JsonValue) -> None:
+    """校验原生供应商及按模型标识保存的能力，错误中不带凭据值。"""
+    if not is_valid_provider_id(name):
+        raise ConfigValidationError("model provider id must use letters, numbers, underscores or hyphens")
+    try:
+        provider = ModelProvider.model_validate(raw)
+    except ValidationError as error:
+        first = error.errors(include_input=False, include_url=False)[0]
+        path = ".".join(("model_providers", name, *map(str, first["loc"])))
+        raise ConfigValidationError(f"{path}: {first['msg']}") from None
+    for slug, options in provider.models.items():
+        if not slug or slug != slug.strip():
+            raise ConfigValidationError(f"model_providers.{name}.models requires a nonempty model id")
+        if options.max_output_tokens and options.max_output_tokens >= (options.context_window or 0):
+            raise ConfigValidationError(f"model_providers.{name}.models.{slug} requires max_output_tokens < context_window")
 
 
-def _normalize_model_slot(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    """把外部模型配置转换为稳定的 primary 槽位。"""
-    provider_id = _as_str(data.get("model_provider")).strip()
-
+def _model_settings(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    """在合并配置层后解析原生模型预设，保持原生字段和供应商标识。"""
+    profiles = _as_dict(data.get("profiles"))
+    selected = data.get("profile")
+    if selected is not None and selected not in profiles:
+        raise ConfigValidationError("profile references an unknown profile")
     providers = _as_dict(data.get("model_providers"))
-    provider_config = _as_dict(providers.get(provider_id))
-
-    kind = (
-        _as_str(
-            provider_config.get("kind"),
-            DEFAULT_PROVIDER_KIND,
-        ).strip().lower()
-        or DEFAULT_PROVIDER_KIND
-    )
-
-    model = _as_str(provider_config.get("model")).strip()
-    default_route = default_route_for_kind(kind)
-
-    route = (
-        _as_str(provider_config.get("route"), default_route).strip().lower()
-        or default_route
-    )
-
-    return {
-        "provider": provider_id,
-        "name": (
-            _as_str(provider_config.get("name"), provider_id).strip()
-            or provider_id
-        ),
-        "kind": kind,
-        "route": route,
-        "model": model,
-        "apikey": _as_str(provider_config.get("api_key")).strip(),
-        "base_url": _as_str(provider_config.get("base_url")).strip(),
-        "reasoning_effort": _normalize_reasoning_effort(
-            provider_config.get("reasoning_effort"),
-            default=DEFAULT_REASONING_EFFORT,
-        ),
-        "enabled": bool(provider_config and model and kind),
-        **parse_model_options(provider_config),
-    }
-
-
-def _validate_effective_model_profiles(config: dict[str, typing.Any]) -> None:
-    """校验配置层合并后的 Provider Profile 关系。"""
-    providers = _as_dict(config.get("model_providers"))
-    active_id = _as_str(config.get("model_provider")).strip()
-
-    if active_id and active_id not in providers:
-        raise ConfigValidationError(
-            f"model_provider references an unknown profile: {active_id}"
-        )
-
-    for provider_id, profile_value in providers.items():
-        profile = _as_dict(profile_value)
-        kind = (
-            _as_str(profile.get("kind"), DEFAULT_PROVIDER_KIND).strip().lower()
-            or DEFAULT_PROVIDER_KIND
-        )
-        route = (
-            _as_str(
-                profile.get("route"),
-                default_route_for_kind(kind),
-            ).strip().lower()
-            or default_route_for_kind(kind)
-        )
-        if route not in supported_routes_for_kind(kind):
-            choices = ", ".join(supported_routes_for_kind(kind))
-            raise ConfigValidationError(
-                f"model_providers.{provider_id}.route must be one of: {choices}"
-            )
+    result = {key: data[key] for key in MODEL_SELECTION_FIELDS | MODEL_LIMITS if key in data}
+    if selected:
+        result.update(profiles[selected])
+    for selection in (data, *profiles.values()):
+        provider = selection.get("model_provider")
+        if provider and provider not in providers:
+            raise ConfigValidationError(f"model_provider references an unknown provider: {provider}")
+    current = providers.get(result.get("model_provider"), {})
+    capabilities = current.get("models", {}).get(result.get("model"), {})
+    window = result.get("model_context_window", capabilities.get("context_window"))
+    if window and result.get("model_auto_compact_token_limit", 0) >= window:
+        raise ConfigValidationError("model_auto_compact_token_limit must be smaller than the context window")
+    services = _as_dict(data.get("services"))
+    for service in ("search", "images"):
+        if service in services and not providers.get(services[service], {}).get("base_url"):
+            raise ConfigValidationError(f"services.{service} requires a configured provider")
+    if "images" in services and not services.get("image_model"):
+        raise ConfigValidationError("services.images requires services.image_model")
+    for key in ("profile", "profiles", "model_providers", "web_search", "services"):
+        if key in data:
+            result[key] = copy.deepcopy(data[key])
+    return result
 
 
 def validate_config(raw: typing.Any) -> None:
@@ -186,8 +142,6 @@ def normalize_config(raw: typing.Any) -> dict[str, typing.Any]:
     """把任意 TOML 数据规范化为稳定的应用配置结构。"""
     data = _as_dict(raw)
     validate_config(data)
-
-    _validate_effective_model_profiles(data)
 
     skills = _as_dict(data.get("skills"))
     mcp_servers = _as_dict(data.get("mcp_servers"))
@@ -206,8 +160,7 @@ def normalize_config(raw: typing.Any) -> dict[str, typing.Any]:
             _as_str(data.get("network_access"), "restricted").strip()
             or "restricted"
         ),
-        **({"services": _kernel_services(data)} if data.get("services") else {}),
-        "model": {"primary": _normalize_model_slot(data)},
+        **_model_settings(data),
         "skills": {
             "enabled": _as_str_list(skills.get("enabled")),
             "disabled": _as_str_list(skills.get("disabled"))
@@ -222,9 +175,13 @@ def normalize_config(raw: typing.Any) -> dict[str, typing.Any]:
 
 STRING_CONFIG_PATHS = frozenset({
     ("model_provider",),
+    ("model",),
+    ("model_reasoning_effort",),
+    ("profile",),
+    ("web_search",),
     ("services", "search"),
     ("services", "images"),
-    ("services", "web_search"),
+    ("services", "image_model"),
     ("sandbox_mode",),
     ("approval_policy",),
     ("approvals_reviewer",),
@@ -253,6 +210,7 @@ STRING_LIST_CONFIG_PATHS = frozenset({
 TABLE_CONFIG_PATHS = (
     ("services",),
     ("model_providers",),
+    ("profiles",),
     ("skills",),
     ("features",),
     ("mcp_servers",),
@@ -275,7 +233,11 @@ ROOT_CONFIG_FIELDS = frozenset({
     "approval_policy",
     "approvals_reviewer",
     "network_access",
-    "model_provider",
+    *MODEL_SELECTION_FIELDS,
+    *MODEL_LIMITS,
+    "web_search",
+    "profile",
+    "profiles",
     "model_providers",
     "project_root_markers",
     "services",
@@ -424,16 +386,6 @@ TUI_KEYMAP_CONTEXT_PATHS: frozenset[tuple[str, ...]] = frozenset(
     for context in TUI_KEYMAP_CONTEXT_FIELDS
 )
 
-MODEL_PROVIDER_STRING_FIELDS = frozenset({
-    "name",
-    "kind",
-    "model",
-    "route",
-    "reasoning_effort",
-    "base_url",
-    "api_key",
-})
-
 MCP_STRING_FIELDS = frozenset({
     "command",
     "cwd",
@@ -550,6 +502,10 @@ def validate_config_value(
     if path in STRING_CONFIG_PATHS:
         if not isinstance(value, str):
             raise ConfigValidationError(f"{dotted} must be a string")
+        if path == ("model_reasoning_effort",) and value not in SUPPORTED_REASONING_EFFORTS:
+            raise ConfigValidationError(f"{dotted} must be one of: {', '.join(SUPPORTED_REASONING_EFFORTS)}")
+        if path == ("web_search",) and value not in {"disabled", "cached", "live"}:
+            raise ConfigValidationError("web_search must be disabled, cached or live")
         if path == ("sandbox_mode",) and value not in {
             "read-only", "workspace-write", "danger-full-access"
         }:
@@ -576,37 +532,22 @@ def validate_config_value(
             )
         return None
 
-    if len(path) == 3 and path[0] == "model_providers" and path[2] in MODEL_OPTION_FIELDS:
-        try:
-            parse_model_options({path[2]: value}, prefix=f"model_providers.{path[1]}.")
-        except ValueError as error:
-            raise ConfigValidationError(str(error)) from error
-        return None
+    if len(path) == 1 and path[0] in MODEL_LIMITS:
+        minimum = 2 if path[0] == "model_context_window" else 1
+        if type(value) is not int or value < minimum:
+            raise ConfigValidationError(f"{dotted} must be an integer >= {minimum}")
+        return
 
-    if (
-        len(path) == 3
-        and path[0] == "model_providers"
-        and path[1]
-        and path[2] in MODEL_PROVIDER_STRING_FIELDS
-    ):
-        if not isinstance(value, str):
-            raise ConfigValidationError(f"{dotted} must be a string")
+    if len(path) >= 2 and path[0] == "model_providers":
+        provider = value
+        for component in reversed(path[2:]):
+            provider = {component: provider}
+        _validate_provider(path[1], provider)
+        return
 
-        normalized = value.strip().lower()
-
-        if path[2] == "name" and not value.strip():
-            raise ConfigValidationError(f"{dotted} must be non-empty")
-        if path[2] == "kind" and normalized not in SUPPORTED_PROVIDER_KINDS:
-            choices = ", ".join(sorted(SUPPORTED_PROVIDER_KINDS))
-            raise ConfigValidationError(f"{dotted} must be one of: {choices}")
-        if (
-            path[2] == "reasoning_effort"
-            and normalized not in SUPPORTED_REASONING_EFFORTS
-        ):
-            choices = ", ".join(sorted(SUPPORTED_REASONING_EFFORTS))
-            raise ConfigValidationError(f"{dotted} must be one of: {choices}")
-
-        return None
+    if len(path) == 3 and path[0] == "profiles" and path[2] in MODEL_SELECTION_FIELDS:
+        validate_config_value((path[2],), value)
+        return
 
     if path == ("mcp_servers",):
         _validate_mcp_servers(value)
@@ -720,42 +661,17 @@ def _validate_known_config(config: dict[str, typing.Any]) -> None:
         if present:
             validate_config_value(path, value)
 
-    providers = config.get("model_providers")
-    if isinstance(providers, dict):
-        for name, provider in providers.items():
-            if not isinstance(name, str) or not is_valid_provider_id(name):
-                raise ConfigValidationError(
-                    "model provider id must use letters, numbers, "
-                    "underscores, or hyphens"
-                )
-            if not isinstance(provider, dict):
-                raise ConfigValidationError(
-                    f"model_providers.{name} must be a table"
-                )
-            _validate_known_fields(
-                provider,
-                MODEL_PROVIDER_STRING_FIELDS | MODEL_OPTION_FIELDS,
-                f"model_providers.{name}",
-            )
-            for field in MODEL_PROVIDER_STRING_FIELDS | MODEL_OPTION_FIELDS:
-                if field in provider:
-                    validate_config_value(
-                        ("model_providers", name, field),
-                        provider[field],
-                    )
-            try:
-                parse_model_options(provider, prefix=f"model_providers.{name}.")
-            except ValueError as error:
-                raise ConfigValidationError(str(error)) from error
-
-            kind = str(provider.get("kind") or "").strip().lower()
-            route = str(provider.get("route") or "").strip().lower()
-
-            if kind and route and route not in supported_routes_for_kind(kind):
-                choices = ", ".join(supported_routes_for_kind(kind))
-                raise ConfigValidationError(
-                    f"model_providers.{name}.route must be one of: {choices}"
-                )
+    for field in MODEL_LIMITS:
+        if field in config:
+            validate_config_value((field,), config[field])
+    for name, provider in config.get("model_providers", {}).items():
+        _validate_provider(name, provider)
+    for name, profile in config.get("profiles", {}).items():
+        if not is_valid_provider_id(name) or not isinstance(profile, dict):
+            raise ConfigValidationError("invalid model profile")
+        _validate_known_fields(profile, MODEL_SELECTION_FIELDS, f"profiles.{name}")
+        for key, value in profile.items():
+            validate_config_value(("profiles", name, key), value)
 
     mcp_servers = config.get("mcp_servers")
     if mcp_servers is not None:
@@ -784,7 +700,7 @@ def _validate_known_config(config: dict[str, typing.Any]) -> None:
                 )
 
     nested_fields = (
-        (config.get("services"), {"search", "images", "web_search"}, "services"),
+        (config.get("services"), {"search", "images", "image_model"}, "services"),
         (config.get("skills"), SKILL_FIELDS, "skills"),
         (config.get("features"), FEATURE_CONFIG_FIELDS, "features"),
         (config.get("tui"), TUI_FIELDS, "tui"),
@@ -1110,95 +1026,6 @@ def apply_config_overrides(
 
     return result
 
-
-def provider_profile_values(
-    provider_id: str,
-    profile: dict[str, typing.Any]
-) -> dict[tuple[str, ...], object]:
-    """把单个 Provider Profile 转换为配置点路径。"""
-    normalized_id = _as_str(provider_id).strip()
-    if not normalized_id:
-        raise ConfigValidationError("model provider id must be non-empty")
-
-    kind = (
-        _as_str(profile.get("kind"), DEFAULT_PROVIDER_KIND).strip().lower()
-        or DEFAULT_PROVIDER_KIND
-    )
-    default_route = default_route_for_kind(kind)
-
-    return {
-        ("model_providers", normalized_id, "name"): (
-            _as_str(profile.get("name"), normalized_id).strip() or normalized_id
-        ),
-        ("model_providers", normalized_id, "kind"): kind,
-        ("model_providers", normalized_id, "model"): (
-            _as_str(profile.get("model")).strip()
-        ),
-        ("model_providers", normalized_id, "reasoning_effort"): _normalize_reasoning_effort(
-            profile.get("reasoning_effort"),
-            default=DEFAULT_REASONING_EFFORT,
-        ),
-        ("model_providers", normalized_id, "route"): (
-            _as_str(profile.get("route"), default_route).strip()
-            or default_route
-        ),
-        ("model_providers", normalized_id, "api_key"): (
-            _as_str(profile.get("apikey", profile.get("api_key"))).strip()
-        ),
-        ("model_providers", normalized_id, "base_url"): (
-            _as_str(profile.get("base_url")).strip()
-        ),
-        **{
-            ("model_providers", normalized_id, field): value
-            for field, value in parse_model_options(profile).items()
-        },
-    }
-
-
-ModelConfigField = typing.Literal[
-    "model",
-    "apikey",
-    "base_url",
-    "reasoning_effort",
-]
-
-
-def model_config_field_values(
-    slot: dict[str, typing.Any],
-    field: ModelConfigField
-) -> dict[tuple[str, ...], object]:
-    """把 primary 槽位的单个字段转换为外部配置字段。"""
-    provider_id = _as_str(slot.get("provider")).strip()
-    if not provider_id:
-        raise ConfigValidationError("no active model provider")
-
-    if field == "model":
-        provider_field = "model"
-    elif field == "reasoning_effort":
-        provider_field = "reasoning_effort"
-    else:
-        provider_field = "api_key" if field == "apikey" else field
-
-    value = (
-        _normalize_reasoning_effort(
-            slot.get(field),
-            default=DEFAULT_REASONING_EFFORT,
-        )
-        if field == "reasoning_effort"
-        else _as_str(slot.get(field)).strip()
-    )
-    return {("model_providers", provider_id, provider_field): value}
-
-
-def _normalize_reasoning_effort(value: typing.Any, *, default: str = "") -> str:
-    """规范化推理强度档位。"""
-    text = _as_str(value).strip().lower()
-
-    fallback = _as_str(default).strip().lower()
-    if fallback not in SUPPORTED_REASONING_EFFORTS:
-        fallback = ""
-
-    return text if text in SUPPORTED_REASONING_EFFORTS else fallback
 
 
 if __name__ == '__main__':

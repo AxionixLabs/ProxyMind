@@ -3,39 +3,28 @@
 """验证配置 schema、provider 引用与兼容性拒绝规则。"""
 
 
-import json
-import os
 import pytest
+
 from infrastructure.config.schema import (
     ConfigValidationError,
-    config_override,
     normalize_config,
     parse_config_override,
 )
 from infrastructure.config.session import ConfigSession
-from infrastructure.config.store import (
-    ConfigStore,
-    ConfigStoreError,
-)
-from infrastructure.config.layers import PROJECT_CONFIG_DIR
-from infrastructure.hooks.discovery import HOOKS_FILE_NAME
-from agent.domain.hooks import HOOK_EVENT_CONFIG_SPECS
+from infrastructure.config.store import ConfigStore
 
 
 def test_invalid_provider_option_names_the_qualified_field_once() -> None:
     with pytest.raises(ConfigValidationError) as failure:
-        normalize_config({"model_providers": {"demo": {"image_input": 0}}})
-    assert str(failure.value) == "model_providers.demo.image_input must be a boolean"
+        normalize_config({"model_providers": {"demo": {"models": {"a": {"image_input": 0}}}}})
+    assert str(failure.value) == "model_providers.demo.models.a.image_input: Input should be a valid boolean"
 
 
 def test_invalid_provider_limits_identify_both_fields_without_nested_messages() -> None:
     with pytest.raises(ConfigValidationError) as failure:
-        normalize_config({"model_providers": {"demo": {
-            "model_context_window": 20,
-            "model_auto_compact_token_limit": 30,
-        }}})
+        normalize_config({"model_context_window": 20, "model_auto_compact_token_limit": 30})
     assert str(failure.value) == (
-        "model_providers.demo.model_auto_compact_token_limit must be smaller than model_context_window"
+        "model_auto_compact_token_limit must be smaller than the context window"
     )
 
 
@@ -66,84 +55,64 @@ def test_default_config_uses_only_provider_profiles(tmp_path) -> None:
 
     assert raw["model_provider"] == "openai-main"
     assert raw["model_providers"]["openai-main"] == {
-        "name": "openai-main",
-        "kind": "openai",
-        "model": "",
-        "route": "responses",
-        "reasoning_effort": "medium",
-        "api_key": "",
-        "base_url": "",
+        "name": "openai-main", "wire_api": "responses", "base_url": "",
     }
-    assert {"model", "model_reasoning_effort", "model_enabled"}.isdisjoint(raw)
+    assert raw["model"] == ""
+    assert raw["model_reasoning_effort"] == "medium"
 
 
-@pytest.mark.parametrize(
-    "legacy_field",
-    ["model", "model_reasoning_effort", "model_enabled"],
-)
-def test_legacy_model_fields_are_rejected(legacy_field) -> None:
-    with pytest.raises(ConfigValidationError, match=legacy_field):
-        normalize_config({legacy_field: "unsupported"})
+@pytest.mark.parametrize("field", ["kind", "route", "api_key", "model", "reasoning_effort", "image_input"])
+def test_removed_provider_fields_are_rejected(field):
+    with pytest.raises(ConfigValidationError, match=field):
+        normalize_config({"model_providers": {"demo": {field: "invalid"}}})
 
 
-def test_active_provider_must_reference_a_profile() -> None:
-    with pytest.raises(ConfigValidationError, match="unknown profile"):
-        normalize_config({
-            "model_provider": "missing",
-            "model_providers": {},
-        })
-
-
-def test_provider_ids_and_routes_follow_the_new_schema() -> None:
+def test_native_model_profiles_validate_and_preserve_precise_model_ids():
+    raw = {
+        "profile": "work",
+        "profiles": {"work": {"model_provider": "custom", "model": "a.2", "model_reasoning_effort": "high"}},
+        "model_providers": {"custom": {"wire_api": "anthropic", "models": {"a.2": {"context_window": 5000}}}},
+    }
+    config = normalize_config(raw)
+    assert config["model"] == "a.2"
+    assert config["model_provider"] == "custom"
+    assert config["model_reasoning_effort"] == "high"
+    assert config["model_providers"] == raw["model_providers"]
+    with pytest.raises(ConfigValidationError, match="profile"):
+        normalize_config({**raw, "profile": "missing"})
+    with pytest.raises(ConfigValidationError, match="wire_api"):
+        normalize_config({"model_providers": {"demo": {"wire_api": "messages"}}})
     with pytest.raises(ConfigValidationError, match="provider id"):
-        normalize_config({
-            "model_provider": "invalid.profile",
-            "model_providers": {"invalid.profile": {}},
-        })
-
-    config = normalize_config({
-        "model_provider": "openai-main",
-        "model_providers": {
-            "openai-main": {
-                "kind": "OpenAI",
-                "route": "Responses",
-            },
-        },
-    })
-    assert config["model"]["primary"]["kind"] == "openai"
-    assert config["model"]["primary"]["route"] == "responses"
-
-    with pytest.raises(ConfigValidationError, match="route must be one of"):
-        normalize_config({
-            "model_provider": "openai-main",
-            "model_providers": {
-                "openai-main": {},
-                "custom": {"route": "messages"},
-            },
-        })
+        normalize_config({"model_providers": {"invalid.profile": {}}})
+    with pytest.raises(ConfigValidationError, match="unknown provider"):
+        normalize_config({"model_provider": "missing"})
 
 
-def test_profile_overlay_can_select_and_partially_override_provider(tmp_path) -> None:
+def test_profile_overlay_can_select_and_partially_override_provider(tmp_path):
     store = ConfigStore(tmp_path / "config.toml")
-    store.ensure()
-    store.update({
-        ("model_providers", "claude-main", "name"): "Claude",
-        ("model_providers", "claude-main", "kind"): "anthropic",
-        ("model_providers", "claude-main", "model"): "claude-test",
-        ("model_providers", "claude-main", "route"): "messages",
-        ("model_providers", "claude-main", "reasoning_effort"): "high",
-        ("model_providers", "claude-main", "api_key"): "",
-        ("model_providers", "claude-main", "base_url"): "",
-    })
+    store.update({("model_providers", "claude-main", "name"): "Claude"})
     (tmp_path / "work.config.toml").write_text(
-        'model_provider = "claude-main"\n'
-        '[model_providers.claude-main]\n'
-        'route = "messages"\n',
-        encoding="utf-8",
+        'model_provider = "claude-main"\nmodel = "claude-test"\n'
+        '[model_providers.claude-main]\nwire_api = "anthropic"\n', encoding="utf-8",
     )
-
     config = ConfigSession(store, profile="work").load()
+    assert config["model_provider"] == "claude-main"
+    assert config["model_providers"]["claude-main"] == {"name": "Claude", "wire_api": "anthropic"}
 
-    assert config["model"]["primary"]["provider"] == "claude-main"
-    assert config["model"]["primary"]["kind"] == "anthropic"
-    assert config["model"]["primary"]["route"] == "messages"
+
+def test_native_profile_cli_overrides_do_not_modify_saved_selection(tmp_path):
+    store = ConfigStore(tmp_path / "config.toml")
+    store.update({
+        ("profiles", "work", "model"): "saved",
+        ("profiles", "work", "model_provider"): "openai-main",
+        ("profiles", "work", "model_reasoning_effort"): "medium",
+        ("profile",): "work",
+    })
+    session = ConfigSession(store, overrides=(
+        parse_config_override('model="temporary"'),
+        parse_config_override('model_reasoning_effort="high"'),
+    ))
+    assert session.load()["model"] == "temporary"
+    assert session.load()["model_reasoning_effort"] == "high"
+    assert ConfigSession(store).load()["model"] == "saved"
+    assert store.read_raw()["profiles"]["work"]["model_reasoning_effort"] == "medium"

@@ -20,7 +20,7 @@ def test_root_agent_and_turn_context_share_session_identity() -> None:
         cid="cid_test",
         sid="sid_test",
         source="test",
-        pref_config={"primary": {"model": "test-model"}},
+        pref_config={"model": "test-model"},
         cwd="D:/workspace",
         permissions=permissions,
         transcript_path="D:/logs/transcript.log",

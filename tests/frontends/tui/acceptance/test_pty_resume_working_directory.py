@@ -78,10 +78,10 @@ def resume_fixture(tmp_path, repository_root):
     config = ConfigSession(ConfigStore(tmp_path / "config" / "config.toml"), workspace=launch)
     config.update_user({
         ("model_provider",): "marker",
-        ("model_providers", "marker", "kind"): "openai",
-        ("model_providers", "marker", "model"): "resume-check-model",
+        ("model_providers", "marker", "name"): "Marker",
+        ("model",): "resume-check-model",
         ("model_providers", "marker", "base_url"): "http://127.0.0.1:9",
-        ("model_providers", "marker", "api_key"): "local-test-unused",
+        ("model_providers", "marker", "experimental_bearer_token"): "local-test-unused",
     })
     store = ConversationHistoryStore(tmp_path / "state" / "history" / "history.db")
     transcripts = ConversationTranscriptStore(tmp_path / "state" / "sessions")
@@ -222,7 +222,7 @@ def test_resumed_kernel_starts_mcp_in_selected_directory(resume_fixture, use_his
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
         fixture.config.update_user({
             ("model_providers", "marker", "base_url"): f"http://127.0.0.1:{model.server_port}/v1",
-            ("model_providers", "marker", "route"): "responses",
+            ("model_providers", "marker", "wire_api"): "responses",
         })
         worker = threading.Thread(target=model.serve_forever, daemon=True)
         worker.start()

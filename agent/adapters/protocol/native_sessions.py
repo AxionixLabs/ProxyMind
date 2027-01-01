@@ -328,6 +328,10 @@ def _settings_delta(previous: EidosConfig, current: EidosConfig) -> Payload | No
     keys = {"model": "model", "model_reasoning_effort": "effort"}
     before = tomllib.loads("\n".join(previous.config_overrides))
     after = tomllib.loads("\n".join(current.config_overrides))
+    if before.get("model") != after.get("model"):
+        models = current.thread_config.get(f"model_providers.{after.get('model_provider')}.models")
+        if isinstance(models, dict) and models.get(before.get("model")) != models.get(after.get("model")):
+            return None
     delta: Payload = {}
     for key in before.keys() | after.keys():
         if before.get(key) == after.get(key):

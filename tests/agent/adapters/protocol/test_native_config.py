@@ -26,10 +26,13 @@ from protocol.eidos.errors import EidosError
 
 
 @pytest.mark.anyio
-async def test_custom_service_credentials_are_only_passed_in_the_kernel_environment(tmp_path):
+async def test_custom_service_credentials_only_use_private_thread_configuration(tmp_path):
     routes = {
-        "images": {"name": "art", "base_url": "https://image.invalid", "apikey": "art-key", "model": "draw"},
-        "search": {"name": "lookup", "base_url": "https://search.invalid", "apikey": "web-key"},
+        "services": {"images": "art", "search": "lookup", "image_model": "draw"},
+        "model_providers": {
+            "art": {"name": "art", "base_url": "https://image.invalid", "experimental_bearer_token": "art-key"},
+            "lookup": {"name": "lookup", "base_url": "https://search.invalid", "experimental_bearer_token": "web-key"},
+        },
         "web_search": "live",
     }
     local = NativeRuntime(Path(sys.executable), tmp_path, service_settings=lambda: routes)
@@ -40,7 +43,8 @@ async def test_custom_service_credentials_are_only_passed_in_the_kernel_environm
     for name, secret in (("images", "art-key"), ("search", "web-key")):
         alias = options[f"services.{name}"]
         assert secret not in str(options)
-        assert config.env[options[f"model_providers.{alias}.env_key"]] == secret
+        assert secret not in str(config.env)
+        assert config.thread_config[f"model_providers.{alias}.experimental_bearer_token"] == secret
 
 
 def test_conversation_defaults_preserve_local_instructions(tmp_path):
@@ -58,7 +62,10 @@ def test_conversation_defaults_preserve_local_instructions(tmp_path):
 @pytest.mark.anyio
 async def test_kernel_capabilities_follow_frontend_and_allow_callback_cleanup(tmp_path):
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
-    preferences = {"primary": {"enabled": True, "model": "test", "base_url": "http://127.0.0.1:1/v1"}}
+    preferences = {
+        "model_provider": "local", "model": "test",
+        "model_providers": {"local": {"wire_api": "responses", "base_url": "http://127.0.0.1:1/v1"}},
+    }
     for interactive in (True, False):
         config = await runtime.configure(str(tmp_path), preferences, None, user_input=interactive)
         assert config.tool_capabilities["userInput"] is interactive
@@ -83,7 +90,10 @@ async def test_standard_form_negotiation_is_limited_to_local_interactive_roots(t
         agent=agent, cid="cid", sid="sid", source="mcp_server" if mode == "background" else "tui",
         cwd=str(tmp_path), pref_config={}, permissions=permissions,
     )
-    prefs = {"primary": {"enabled": True, "model": "test", "base_url": "http://127.0.0.1:1/v1"}}
+    prefs = {
+        "model_provider": "local", "model": "test",
+        "model_providers": {"local": {"wire_api": "responses", "base_url": "http://127.0.0.1:1/v1"}},
+    }
     host = HostCallbacks(ctx, prefs, None if mode == "no_presenter" else AsyncMock())
     config = await runtime.configure(
         ctx.cwd, prefs, None, operation="shell" if mode == "shell" else "turn", user_input=mode != "shell",

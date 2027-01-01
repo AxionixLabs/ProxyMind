@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import re
 import typing
 
 from agent.ports.presentation import (
@@ -10,7 +9,11 @@ from agent.ports.presentation import (
 )
 from agent.ports.presentation import TextSpan
 from agent.protocol.failures import failure_message
-from infrastructure.config.preferences import config_to_preferences
+from infrastructure.config.preferences import (
+    activate_provider,
+    config_to_preferences,
+    provider_selections,
+)
 from infrastructure.config.providers import DEFAULT_REASONING_EFFORT
 from infrastructure.config.session import ConfigSession
 from .context import (
@@ -25,15 +28,12 @@ from ..core.models import (
     STANDARD_MENU_FOOTER_HINT
 )
 from ..core.styles import (
-    ACCENT_STYLE,
     BODY_STYLE,
     BRIGHT_STYLE,
     FAILURE_STYLE,
     MUTED_STYLE,
     command_result_block,
-    failure_text_block,
     fragment_block,
-    text_block
 )
 
 if typing.TYPE_CHECKING:
@@ -41,6 +41,8 @@ if typing.TYPE_CHECKING:
     from ..runtime.ports import MenuSelectionPort
 
 MODEL_EFFORT_OPTIONS: tuple[tuple[str, str, str], ...] = (
+    ("none", "None", "Disable reasoning when supported"),
+    ("minimal", "Minimal", "Use minimal reasoning"),
     ("low", "Low", "Lower reasoning, prioritizes speed"),
     ("medium", "Medium", "Default level, balances speed and quality"),
     ("high", "High", "Higher reasoning, improves quality on complex tasks"),
@@ -85,52 +87,18 @@ def reasoning_effort_boundary_status_block(
     )
 
 
-async def exchange_pref_value(
-    application: ApplicationSink,
-    matcher: re.Match[str],
-    pref_command: typing.Literal["model", "apikey", "base-url"],
-) -> typing.Optional[str]:
-    """解析模型偏好类指令，并给出交互提示。"""
-    if pref_command == "model":
-        return matcher.group(1).strip() if matcher.group(1) else ""
-
-    if pref_name := matcher.group(1).strip() if matcher.group(1) else None:
-        return pref_name
-
-    help_by_command = {
-        "model": "<model> (Model name or ID)",
-        "apikey": "<apikey> (Provider API key)",
-        "base-url": "<url> (Provider base URL)",
-    }
-    application.emit(ApplicationView(
-        type="tui.preference.help",
-        renderable=text_block(
-            f"  • {help_by_command[pref_command]}",
-            ACCENT_STYLE,
-        ),
-    ))
-    application.emit(ApplicationView(
-        type="tui.preference.invalid",
-        renderable=failure_text_block(
-            f"{pref_command} invalid: /{pref_command}",
-        ),
-    ))
-    application.emit(ApplicationView(type="tui.gap"))
-    return None
-
-
 async def persist_primary_pref(
     host: "TuiApplicationHost",
     *,
     command_name: typing.Literal[
-        "model", "apikey", "base-url", "model-effort"
+        "model", "model-effort"
     ],
     field_name: typing.Literal[
-        "model", "apikey", "base_url", "reasoning_effort"
+        "model", "model_reasoning_effort"
     ],
     field_value: str,
 ) -> typing.Optional[dict[str, typing.Any]]:
-    """把 TUI 偏好命令写入 primary slot，并刷新本地缓存。"""
+    """保存当前模型选择，并刷新本地缓存。"""
     application = host.frontend.application
 
     try:
@@ -152,8 +120,7 @@ async def persist_primary_pref(
         application.emit(ApplicationView(type="tui.gap"))
         return None
 
-    saved_primary = saved.get("primary") if isinstance(saved, dict) else {}
-    return saved_primary if isinstance(saved_primary, dict) else {}
+    return saved
 
 
 async def choose_model_effort(
@@ -194,8 +161,8 @@ async def choose_provider(
     if not profiles:
         return None
 
-    primary = config_to_preferences(session.load()).get("primary") or {}
-    active = str(primary.get("provider") or "")
+    active = str(session.load().get("model_provider") or "")
+    selections = provider_selections(raw)
     ids = [key for key, value in profiles.items() if isinstance(value, dict)]
     selected = ids.index(active) if active in ids else 0
 
@@ -210,7 +177,7 @@ async def choose_provider(
             MenuOption(
                 value=profile_id,
                 label=str(profile.get("name") or profile_id),
-                detail=_provider_detail(profile),
+                detail=_provider_detail(profile, selections.get(profile_id, ("", {}))[1]),
                 is_current=profile_id == active,
             )
             for profile_id, profile in profiles.items()
@@ -225,26 +192,12 @@ async def save_active_provider(
     provider_id: str
 ) -> dict[str, typing.Any]:
     """持久化当前 Provider Profile 并返回运行时偏好。"""
-    normalized = str(provider_id or "").strip()
-    raw = session.store.read_raw()
-    providers = raw.get("model_providers") if isinstance(raw, dict) else {}
-    profile = providers.get(normalized) if isinstance(providers, dict) else None
-
-    if not isinstance(profile, dict):
-        raise ValueError(f"provider does not exist: {normalized}")
-    if not str(profile.get("model") or "").strip():
-        raise ValueError(f"provider is incomplete: {normalized}")
-
-    config = session.update_user({("model_provider",): normalized})
-    return config_to_preferences(config)
+    return config_to_preferences(activate_provider(session, provider_id.strip()))
 
 
-def _provider_detail(profile: dict[str, typing.Any]) -> str:
-    """生成 Provider 菜单项的单行摘要。"""
-    kind = str(profile.get("kind") or "unknown")
-    model = str(profile.get("model") or "(incomplete)")
-    route = str(profile.get("route") or "")
-    return " · ".join(value for value in (kind, model, route) if value)
+def _provider_detail(provider: dict[str, typing.Any], selection: dict[str, typing.Any]) -> str:
+    """生成供应商的协议和模型摘要。"""
+    return f"{provider.get('wire_api', 'responses')} · {selection.get('model') or '(incomplete)'}"
 
 
 def render_model_effort_status(
@@ -261,12 +214,12 @@ def render_model_effort_status(
 
 def provider_changed_status_block(
     name: typing.Any,
-    kind: typing.Any,
+    wire_api: typing.Any,
     model: typing.Any
 ) -> FragmentBlock:
     """生成 Provider 切换成功后的状态行。"""
     provider_name = str(name or "").strip() or "(unknown)"
-    provider_kind = str(kind or "unknown").strip()
+    protocol = str(wire_api or "responses").strip()
     provider_model = str(model or "(incomplete)").strip()
 
     return fragment_block(
@@ -274,7 +227,7 @@ def provider_changed_status_block(
         TextSpan("Provider changed to ", BRIGHT_STYLE),
         TextSpan(provider_name, BRIGHT_STYLE),
         TextSpan(
-            f" · {provider_kind}/{provider_model}",
+            f" · {protocol}/{provider_model}",
             MUTED_STYLE,
         ),
     )

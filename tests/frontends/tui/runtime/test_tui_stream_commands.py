@@ -475,7 +475,7 @@ async def test_tool_service_link_stream_command_blocks_only_the_next_model_turn(
     release_link = asyncio.Event()
     second_turn_started = asyncio.Event()
     turn_messages: list[str] = []
-    pref_config = {"primary": {"model": "test-model"}}
+    pref_config = {"model": "test-model"}
 
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
@@ -593,7 +593,7 @@ async def test_only_rejected_input_restores_editable_text_and_frozen_files(
     state.add_pending_attachments(str(attachment))
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
-        settings=_settings({"primary": {"model": "test-model"}}),
+        settings=_settings({"model": "test-model"}),
         lifecycle=_lifecycle(),
         activity=_activity(),
         frontend=SimpleNamespace(
@@ -656,7 +656,7 @@ async def test_stream_settings_settle_before_queued_model_turn(
     initial_permissions = preset_permissions("auto")
     updated_permissions = preset_permissions("full-access")
     turn_permissions = []
-    pref_config = {"primary": {"model": "test-model"}}
+    pref_config = {"model": "test-model"}
 
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
@@ -751,7 +751,7 @@ async def test_stream_interactive_panel_closes_before_queued_model_turn(
     panel_started = asyncio.Event()
     release_panel = asyncio.Event()
     second_turn_started = asyncio.Event()
-    pref_config = {"primary": {"model": "test-model"}}
+    pref_config = {"model": "test-model"}
     turn_messages = []
 
     host = SimpleNamespace(
@@ -841,7 +841,7 @@ async def test_quit_during_stream_barrier_cancels_background_startup(
     release_turn = asyncio.Event()
     link_started = asyncio.Event()
     link_cancelled = asyncio.Event()
-    pref_config = {"primary": {"model": "test-model"}}
+    pref_config = {"model": "test-model"}
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
         attach=_attachments(),
@@ -934,7 +934,7 @@ async def test_idle_mcp_start_commits_result_before_next_query(
     mcp_started = asyncio.Event()
     release_mcp = asyncio.Event()
     model_started = asyncio.Event()
-    pref_config = {"primary": {"model": "test-model"}}
+    pref_config = {"model": "test-model"}
     host = SimpleNamespace(
         configuration_service_url=_configuration_service_url,
         attach=_attachments(),
@@ -1014,7 +1014,7 @@ async def test_ctrl_c_cancels_tool_service_foreground_task_without_exiting(
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
     views = []
-    pref_config = {"primary": {"model": "test-model"}}
+    pref_config = {"model": "test-model"}
 
     async def link_tool_service_runtime(_host) -> None:
         link_started.set()

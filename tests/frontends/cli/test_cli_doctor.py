@@ -149,11 +149,12 @@ def test_doctor_names_missing_model_settings(tmp_path, model, missing):
     context = _doctor_context(tmp_path)
     ConfigStore(context.config_path).update({
         ("model_provider",): "custom",
-        ("model_providers", "custom", "model"): model,
+        ("model",): model,
+        ("model_providers", "custom", "name"): "Custom",
     })
     check = doctor._config_check(context)
     assert check.status == "warn"
-    assert check.summary == f"[model_providers.custom] missing {missing}"
+    assert check.summary == "missing " + missing.replace("base_url", "model_providers.custom.base_url")
     assert str(context.config_path) in check.detail
 
 
@@ -161,8 +162,8 @@ def test_doctor_identifies_retired_settings_without_blame_on_project(tmp_path) -
     context = _doctor_context(tmp_path)
     context.config_path.parent.mkdir()
     context.config_path.write_text(
-        'model_provider = "local"\n[model_providers.local]\nmodel = "sample"\n'
-        'base_url = "http://127.0.0.1:9"\napi_key = "credential-sentinel"\n'
+        'model_provider = "local"\nmodel = "sample"\n[model_providers.local]\n'
+        'base_url = "http://127.0.0.1:9"\nexperimental_bearer_token = "credential-sentinel"\n'
         '[agents]\ndefault_fork_turns = 5\nmax_fork_context_chars = 40000\n',
         encoding="utf-8",
     )
@@ -181,7 +182,7 @@ def test_doctor_does_not_report_hook_warning_as_project_config_issue(
     context = _doctor_context(tmp_path)
     ConfigStore(context.config_path).update({
         ("model_provider",): "openai-main",
-        ("model_providers", "openai-main", "model"): "test-model",
+        ("model",): "test-model",
         ("model_providers", "openai-main", "base_url"): "http://127.0.0.1:1234/v1",
     })
     (context.config_path.parent / HOOKS_FILE_NAME).write_text(

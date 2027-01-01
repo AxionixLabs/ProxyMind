@@ -58,7 +58,7 @@ def _root_session(
     event_close = AsyncMock()
 
     async def fresh_preferences(_ttl_sec):
-        return {"primary": {"model": "test-model"}}
+        return {"model": "test-model"}
 
     async def await_cleanup(awaitable):
         return await awaitable
@@ -74,7 +74,7 @@ def _root_session(
         history,
         workspace=lambda: "D:/workspace",
         permissions=lambda: preset_permissions("auto"),
-        preference_config=lambda: {"primary": {"model": "test-model"}},
+        preference_config=lambda: {"model": "test-model"},
         fresh_preferences=fresh_preferences,
         output_record_path="D:/logs/output.log",
         transcript_factory=Mock(return_value=transcript),

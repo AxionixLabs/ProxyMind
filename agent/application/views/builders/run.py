@@ -32,15 +32,10 @@ def build_run_started_view(
     hook_warnings: typing.Iterable[str] = (),
 ) -> RunStartedView:
     """构建一次运行的启动展示数据。"""
-    primary = pref_config.get("primary") if isinstance(pref_config, dict) else None
-    primary = primary if isinstance(primary, dict) else {}
-    model = primary.get("model")
-
-    provider = str(
-        primary.get("name")
-        or primary.get("provider")
-        or "-"
-    )
+    model = pref_config.get("model")
+    name = pref_config.get("model_provider", "")
+    profile = pref_config.get("model_providers", {}).get(name, {})
+    provider = str(profile.get("name") or name or "-")
 
     return RunStartedView(
         thread_id=str(metadata.get("cid") or metadata.get("sid") or ""),
@@ -52,12 +47,8 @@ def build_run_started_view(
         approval=permissions.approval_policy,
         workdir=_display_workdir(workdir),
         sandbox=permissions.sandbox_mode,
-        reasoning_effort=str(primary.get("reasoning_effort") or "none"),
-        reasoning_summaries=str(
-            primary.get("reasoning_summaries")
-            or primary.get("reasoning_summary")
-            or "none"
-        ),
+        reasoning_effort=str(pref_config.get("model_reasoning_effort") or "none"),
+        reasoning_summaries=str(pref_config.get("model_reasoning_summary") or "none"),
         hook_warnings=tuple(
             str(warning)
             for warning in hook_warnings

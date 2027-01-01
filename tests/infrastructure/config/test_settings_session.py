@@ -90,11 +90,11 @@ async def test_settings_session_keeps_last_snapshot_on_refresh_failure(
     tmp_path: Path,
 ) -> None:
     settings = _settings(tmp_path)
-    settings.preferences.prefs["primary"]["model"] = "last-good"
+    settings.preferences.prefs["model"] = "last-good"
     settings.preferences.load_pref = AsyncMock(
         side_effect=OSError("config unavailable"),
     )
 
     snapshot = await settings.fresh_preferences(ttl_sec=0.0)
 
-    assert snapshot["primary"]["model"] == "last-good"
+    assert snapshot["model"] == "last-good"
