@@ -3,6 +3,7 @@
 
 import asyncio
 import typing
+from dataclasses import dataclass
 
 from agent.ports.environment import (
     EnvironmentSwitchError,
@@ -26,14 +27,36 @@ from ..core.models import (
 if typing.TYPE_CHECKING:
     from ..runtime.ports import MenuSelectionPort
 
+    class _EnvironmentMenuPort(MenuSelectionPort, typing.Protocol):
+        """由 TUI 运行时在一次环境选择中维护菜单栈，地址页取消时恢复原菜单。"""
 
-async def _edit_server(runtime: "MenuSelectionPort", current: str | None) -> str | None:
-    """单独读取自托管地址，交给连接端口校验，不进入主输入历史。"""
-    return await runtime.select_menu(MenuRequest(
+        def push_menu(self, request: MenuRequest) -> None:
+            """同步压入子菜单，让后续按键交给新视图。"""
+            ...
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _ServerAddress:
+    """区分待校验的输入文本与父菜单的操作标识。"""
+
+    url: str
+
+
+def _server_option(
+    runtime: "_EnvironmentMenuPort",
+    value: str,
+    label: str,
+    detail: str = "",
+    *,
+    current: str | None = None,
+) -> MenuOption:
+    """把地址编辑器作为子菜单打开，只有提交地址才完成父菜单。"""
+    editor = MenuRequest(
         title="Cloud server",
         view_id="env:server",
         status="Enter a trusted HTTPS address.",
         text_input_mode=MenuTextInputMode.SINGLE_LINE,
+        text_input_result_factory=_ServerAddress,
         initial_query=current or "",
         text_input_gutter="▌",
         search_placeholder="https://…",
@@ -42,7 +65,13 @@ async def _edit_server(runtime: "MenuSelectionPort", current: str | None) -> str
         show_option_gutter=False,
         separate_options=False,
         surface_horizontal_inset=0,
-    ))
+    )
+    return MenuOption(
+        value, label, detail,
+        on_select=lambda: runtime.push_menu(editor),
+        dismiss_on_select=False,
+        dismiss_parent_on_child_accept=True,
+    )
 
 
 def _waiting_menu(prompt: SignInPrompt | None, *, starting: bool = False) -> MenuRequest:
@@ -110,14 +139,14 @@ async def _connect(
 
 
 async def _cloud_menu(
-    runtime: "MenuSelectionPort",
+    runtime: "_EnvironmentMenuPort",
     environment: ExecutionEnvironment,
+    server: str,
 ) -> bool:
     """复用已保存的授权，失效时再选择登录方式，允许更换服务器或退出。"""
     saved = environment.server_url
-    server = saved or await _edit_server(runtime, None)
     action = "manage" if environment.remote and saved else "connect"
-    while server:
+    while True:
         error = ""
         if action in ("connect", "browser", "device"):
             method: LoginMethod | None = None
@@ -139,10 +168,10 @@ async def _cloud_menu(
             )
         else:
             options = (MenuOption("connect", "Retry" if error else "Reconnect"),)
-        options += (MenuOption("change", "Change server"),)
+        options += (_server_option(runtime, "change", "Change server", current=saved),)
         if server == saved and action != "sign-in":
             options += (MenuOption("sign-out", "Sign out", "Revoke access and use Local"),)
-        action = await runtime.select_menu(MenuRequest(
+        selected = await runtime.select_menu(MenuRequest(
             title="Cloud sign-in" if action == "sign-in" else "Cloud",
             view_id="env:cloud",
             body=(server,) if not error or server == saved else (),
@@ -152,23 +181,29 @@ async def _cloud_menu(
             description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
             options=options,
         ))
-        if action is None:
+        if selected is None:
             return False
-        if action == "change":
-            server = await _edit_server(runtime, saved)
+        if isinstance(selected, _ServerAddress):
+            server = selected.url
             action = "connect"
-        elif action == "sign-out":
+        elif selected == "sign-out":
             await environment.sign_out()
             return True
-    return False
+        else:
+            action = selected
 
 
 async def choose_environment(
-    runtime: "MenuSelectionPort",
+    runtime: "_EnvironmentMenuPort",
     environment: ExecutionEnvironment,
 ) -> bool:
     """选择执行位置，取消菜单或重复选择本地时保持原会话。"""
     remote = environment.remote
+    saved = environment.server_url
+    cloud = (
+        MenuOption("cloud", "Cloud", saved, is_current=remote)
+        if saved else _server_option(runtime, "cloud", "Cloud", "Connect to a server")
+    )
     selected = await runtime.select_menu(MenuRequest(
         title="Execution environment",
         view_id="env",
@@ -177,15 +212,17 @@ async def choose_environment(
         description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
         options=(
             MenuOption("local", "Local", "Run on this device", is_current=not remote),
-            MenuOption("cloud", "Cloud", environment.server_url or "Connect to a server", is_current=remote),
+            cloud,
         ),
         selected=int(remote),
     ))
     if selected == "local" and remote:
         await environment.switch_local()
         return True
-    if selected == "cloud":
-        return await _cloud_menu(runtime, environment)
+    if isinstance(selected, _ServerAddress):
+        return await _cloud_menu(runtime, environment, selected.url)
+    if selected == "cloud" and saved:
+        return await _cloud_menu(runtime, environment, saved)
     return False
 
 

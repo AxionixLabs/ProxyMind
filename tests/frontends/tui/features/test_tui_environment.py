@@ -9,7 +9,9 @@ from unittest.mock import (
 
 import pytest
 from prompt_toolkit.document import Document
+from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.output import DummyOutput
 
 from agent.application.turns.context_usage import ContextUsageProjection
 from agent.domain.policies import preset_permissions
@@ -18,6 +20,7 @@ from agent.ports.environment import (
     SignInPrompt,
 )
 from frontends.interaction import PromptContext
+from frontends.tui.adapters.keyboard import install_enhanced_vt_parser
 from frontends.tui.core.runtime import TuiRuntime
 from frontends.tui.features.environment import choose_environment
 from frontends.tui.features.processes import stop_all_exec_sessions
@@ -141,6 +144,40 @@ async def test_first_sign_in_uses_transient_menu_and_resets_only_after_success(m
 
 
 @pytest.mark.anyio
+async def test_escape_from_cloud_server_returns_to_environment_without_connecting():
+    with create_pipe_input() as terminal:
+        install_enhanced_vt_parser(terminal)
+        runtime = TuiRuntime(input_obj=terminal, output_obj=DummyOutput())
+        environment = SimpleNamespace(remote=False, server_url=None, switch_cloud=AsyncMock())
+        await runtime.open()
+        task = asyncio.create_task(choose_environment(runtime, environment))
+        try:
+            root = await _menu(runtime, "env")
+            terminal.send_text("\x1b[B\r")
+            await _menu(runtime, "env:server")
+            terminal.send_text("\x1b")
+            assert await _menu(runtime, "env") is root
+            assert runtime.screen.menu.selected_index() == 1
+            assert not runtime.input_model.history_backtrack_primed
+
+            terminal.send_text("\r")
+            await _menu(runtime, "env:server")
+            terminal.send_text("partial\x1b")
+            assert await _menu(runtime, "env") is root
+
+            # 同批按键应依次打开地址页、返回环境列表、关闭列表。
+            terminal.send_text("\r\x1b[27u\x1b[27u")
+            assert not await asyncio.wait_for(task, 2)
+            assert not runtime.screen.menu.active
+            assert not runtime.input_model.history_backtrack_primed
+            environment.switch_cloud.assert_not_awaited()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await runtime.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("starting", [False, True])
 async def test_escape_cancels_pending_login_and_preserves_local_draft(starting):
     dispatcher = _dispatcher()
@@ -244,10 +281,24 @@ async def test_failed_probe_offers_another_origin_without_changing_environment()
         runtime.screen.menu.finish("cloud")
         menu = await _menu(runtime, "env:cloud", SERVER)
         assert "Cannot reach the server." in menu.status
-        runtime.screen.menu.finish("change")
+        _press(runtime, Keys.Down)
+        _press(runtime, Keys.ControlM)
         server = await _menu(runtime, "env:server")
         assert server.initial_query == SERVER
-        runtime.screen.menu.cancel()
+        _press(runtime, Keys.ControlU)
+        _press(runtime, Keys.BracketedPaste, "discarded")
+        _press(runtime, Keys.Escape)
+        assert await _menu(runtime, "env:cloud") is menu
+        assert runtime.screen.menu.selected_index() == 1
+        environment.switch_cloud.assert_awaited_once()
+        _press(runtime, Keys.ControlM)
+        assert runtime.screen.menu.state.query == SERVER
+        _press(runtime, Keys.ControlU)
+        _press(runtime, Keys.BracketedPaste, "https://other.example")
+        _press(runtime, Keys.ControlM)
+        await _menu(runtime, "env:cloud")
+        assert environment.switch_cloud.await_args.args[:2] == ("https://other.example", None)
+        _press(runtime, Keys.Escape)
         assert not await asyncio.wait_for(task, 2)
         assert not environment.remote
     finally:
