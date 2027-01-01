@@ -152,7 +152,7 @@ async def test_startup_login_uses_preferences_and_can_be_cancelled(method):
         runtime.begin_startup_gate()
         environment = SimpleNamespace(connect=AsyncMock(side_effect=[SignInRequired(SERVER), None]))
         await runtime.open()
-        preferences = "http://127.0.0.1:37300/pref"
+        preferences = "http://127.0.0.1:37300/preferences"
         task = asyncio.create_task(sign_in(runtime, environment, restore=True, preferences_url=preferences))
         try:
             menu = await _menu(runtime, "env:cloud", SERVER)

@@ -1257,6 +1257,7 @@ async def test_interactive_command_owns_config_service_lifecycle(
     )
     config_service.start.assert_awaited_once_with()
     if start_error is None:
+        config_service.address.endpoint.assert_called_once_with("/preferences")
         controller.environment.connect.assert_awaited_once()
         assert controller.environment.connect.await_args.kwargs == {"restore": True}
     else:

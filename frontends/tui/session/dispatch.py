@@ -919,7 +919,7 @@ class TuiCommandDispatcher(object):
             provider = self.configuration_service_url
             if provider is None:
                 raise RuntimeError("configuration service is unavailable")
-            preferences_url = f"{provider()}/pref"
+            preferences_url = f"{provider()}/preferences"
             await FileAssist.open_url(preferences_url)
         except Exception as failure:
             self._present(failure_text_block(

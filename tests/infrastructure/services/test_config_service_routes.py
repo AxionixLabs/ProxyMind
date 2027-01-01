@@ -58,7 +58,8 @@ def test_config_service_exposes_only_active_pages(tmp_path) -> None:
 
     paths = {route.path for route in app.routes}
 
-    assert {"/", "/pref"} <= paths
+    assert {"/", "/preferences"} <= paths
+    assert "/pref" not in paths
     assert {
         "/api/pref/providers",
         "/api/pref/providers/{provider_id}",
@@ -136,10 +137,9 @@ async def test_configuration_domains_share_single_document(tmp_path) -> None:
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         root = await client.get("/")
-        for route in ("/pref",):
-            response = await client.get(route)
-            assert response.status_code == 200
-            assert response.text == root.text
+        response = await client.get("/preferences")
+        assert response.status_code == 200
+        assert response.text == root.text
         for name in ("awareness.js", "preferences.js", "scene.js", "awareness.css", "navigation.js", "confirmation.js", "ocean.js", "control-policy.js"):
             assert (await client.get(f"/static/{name}")).status_code == 200
     assert 'id="consciousness"' in root.text

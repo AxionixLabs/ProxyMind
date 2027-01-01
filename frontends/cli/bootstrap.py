@@ -661,7 +661,7 @@ async def _run_controller(
                 await runtime.open()
                 if not await sign_in(
                     runtime, controller.environment,
-                    restore=True, preferences_url=configuration_service.address.endpoint("/pref"),
+                    restore=True, preferences_url=configuration_service.address.endpoint("/preferences"),
                 ):
                     completed = True
                     return 0

@@ -24,9 +24,9 @@ from ..storage import (
 pref_router = APIRouter(tags=["Pref"])
 
 
-@pref_router.get(path="/pref", include_in_schema=False)
+@pref_router.get(path="/preferences", include_in_schema=False)
 async def api_pref_page() -> Response:
-    """返回统一控制面并定位模型配置。"""
+    """返回偏好设置页面。"""
     return render_page("index.html")
 
 

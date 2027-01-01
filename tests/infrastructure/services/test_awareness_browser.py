@@ -308,7 +308,7 @@ def test_awareness_partial_save_and_unconfirmed_response(awareness_url):
             browser.close()
 
 
-@pytest.mark.parametrize("path", ["/", "/pref"])
+@pytest.mark.parametrize("path", ["/", "/preferences"])
 @pytest.mark.parametrize("width,height", [(2048,600), (390,844)])
 def test_awareness_entry_stays_asleep_until_explicit_selection(awareness_url, path, width, height):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -635,7 +635,7 @@ def test_failed_provider_save_restores_keyboard_focus(awareness_url):
         browser=runner.chromium.launch()
         try:
             page=browser.new_page(viewport={"width":390,"height":844},reduced_motion="reduce")
-            page.goto(awareness_url+"/pref")
+            page.goto(awareness_url + "/preferences")
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
             page.locator(".thought-models").click()
@@ -660,7 +660,7 @@ def test_control_material_targets_and_native_toggle(awareness_url,width,height):
         browser=runner.chromium.launch()
         try:
             page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
-            page.goto(awareness_url+"/pref")
+            page.goto(awareness_url + "/preferences")
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
             page.locator(".thought-models").click()
@@ -694,7 +694,7 @@ def test_rapid_domain_switch_never_retains_outgoing_controls(awareness_url):
             page=browser.new_page(viewport={"width":390,"height":844})
             errors=[]
             page.on("pageerror",lambda error:errors.append(str(error)))
-            page.goto(awareness_url+"/pref")
+            page.goto(awareness_url + "/preferences")
             playwright.expect(page.locator("#pref-status")).to_contain_text("loaded")
             page.locator(".core").click()
             page.locator(".thought-models").click()

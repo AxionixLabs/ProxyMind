@@ -394,11 +394,11 @@ async def test_preferences_uses_browser_status_without_command_prefix(
     action = await dispatcher.dispatch("/preferences")
 
     assert action is DispatchAction.HANDLED
-    open_url.assert_awaited_once_with("http://127.0.0.1:8765/pref")
+    open_url.assert_awaited_once_with("http://127.0.0.1:8765/preferences")
     result = next(view for view in views if view.renderable is not None)
     text = "".join(text for _style, text in result.renderable.fragments)
     assert text == (
-        "• Opened http://127.0.0.1:8765/pref in your browser."
+        "• Opened http://127.0.0.1:8765/preferences in your browser."
     )
     assert not text.startswith("/preferences")
 
@@ -434,7 +434,7 @@ async def test_preferences_browser_failure_uses_failure_status(
     result = next(view for view in views if view.renderable is not None)
     text = "".join(text for _style, text in result.renderable.fragments)
     assert text == (
-        "■ Failed to open browser for http://127.0.0.1:8765/pref: "
+        "■ Failed to open browser for http://127.0.0.1:8765/preferences: "
         "browser unavailable"
     )
     assert not text.startswith("/preferences")
