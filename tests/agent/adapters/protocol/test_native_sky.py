@@ -43,7 +43,7 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", d
         "version": 1, "profile": "standalone", "threadId": thread, "turnId": turn, "callId": "call", "session": "session",
         "action": action, "step": step, **({"appId": "editor"} if "target" in extra else {}), **extra,
     }
-    if action not in {"script", "origin", "browser", "page_script", "upload", "download"}:
+    if action not in {"script", "origin", "browser", "browser_input", "page_script", "upload", "download"}:
         kind = "observe" if action == "screenshot" else action
         point = {"x": 120, "y": 80}
         fields = {
@@ -369,6 +369,36 @@ async def test_app_scope_needs_explicit_consent_and_is_bound_to_the_running_inst
     assert host.elicitation.request_elicitation.await_count == 8
 
 
+@pytest.mark.parametrize("call", [" " * 5, "bad\ncall", "x" * 129, "中" * 43])
+async def test_invalid_call_identifier_never_reaches_approval(call):
+    host = browser_host("once")
+    await ask(host, callId=call, expected="decline")
+    host.elicitation.request_elicitation.assert_not_awaited()
+
+
+async def test_browser_read_only_rejects_input_even_after_site_approval():
+    host = browser_host("scripts", "origin", preset="read-only")
+    await ask(host)
+    site = "https://example.org"
+    await ask(host, "origin", 1, origin=site)
+    await ask(host, "browser_input", 2, origin=site, expected="decline")
+    assert host.elicitation.request_elicitation.await_count == 2
+
+
+async def test_browser_read_grant_cannot_authorize_input_or_transfer():
+    host = browser_host("scripts", "origin", "once", "once", "decline")
+    await ask(host)
+    site = "https://example.org"
+    await ask(host, "origin", 1, origin=site)
+    await ask(host, "browser_input", 2, origin=site)
+    await ask(host, "browser_input", 3, origin=site)
+    assert host.elicitation.request_elicitation.await_count == 4
+    assert host.elicitation.request_elicitation.await_args.args[0].fields[0].choices == (("once", "Allow"),)
+    await ask(host, "origin", 4, origin=site)
+    await ask(host, "upload", 5, origin=site, expected="decline")
+    assert host.elicitation.request_elicitation.await_count == 5
+
+
 async def test_reset_clears_app_grants_but_not_unrelated_site_grants():
     host = browser_host("scripts", "app_control", "origin", "decline")
     await ask(host)
@@ -380,9 +410,9 @@ async def test_reset_clears_app_grants_but_not_unrelated_site_grants():
     assert host.elicitation.request_elicitation.await_count == 4
 
 
-@pytest.mark.parametrize("action", ["upload", "download", "page_script"])
+@pytest.mark.parametrize("action", ["browser_input", "upload", "download", "page_script"])
 @pytest.mark.parametrize("preset", ["read-only", "full-access"])
-async def test_site_transfer_and_page_script_cannot_run_without_explicit_approval(action, preset):
+async def test_site_actions_cannot_run_without_explicit_approval(action, preset):
     host = browser_host("scripts", preset=preset)
     await ask(host)
     await ask(host, action, 1, origin="https://example.org", expected="decline")

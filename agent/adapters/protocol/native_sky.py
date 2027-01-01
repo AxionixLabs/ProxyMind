@@ -38,10 +38,10 @@ from agent.protocol.json_value import ThawedJsonValue
 Payload = dict[str, ThawedJsonValue]
 Verdict = typing.Literal["accept", "cancel", "decline"]
 _APPROVAL_TIMEOUT = 90
-_SITE = frozenset({"origin", "upload", "download", "page_script"})
+_SITE = frozenset({"origin", "browser_input", "upload", "download", "page_script"})
 _ENVELOPE = frozenset({"version", "profile", "threadId", "turnId", "callId", "session", "step", "action"})
 _READ_ONLY_DENIED = WINDOW_ACTIONS - {"observe", "screenshot"} | {
-    "request_input", "launch_app", "upload", "download", "page_script",
+    "request_input", "launch_app", "browser_input", "upload", "download", "page_script",
 }
 
 
@@ -76,7 +76,7 @@ def _origin(value: ThawedJsonValue) -> str:
 
 def _requires_confirmation(action: str, info: Payload) -> bool:
     """无法从原生控件判断用途的输入和可能提交或外发的操作不沿用窗口授权。"""
-    if action in SYSTEM_ACTIONS or action in {"page_script", "upload", "download", "request_input", "launch_app"}:
+    if action in SYSTEM_ACTIONS or action in {"browser_input", "page_script", "upload", "download", "request_input", "launch_app"}:
         return True
     return action in WINDOW_ACTIONS and action != "activate" and computer_confirmation(action, info)
 
@@ -170,6 +170,8 @@ class SkyAuthorization:
                 or (info.get("threadId"), info.get("turnId")) != active):
             raise ValueError("Invalid Sky authorization envelope")
         call, session = _identifier(info.get("callId")), _identifier(info.get("session"))
+        if len(call.encode("utf-8")) > 128:
+            raise ValueError("Oversized Sky call identifier")
         device = info.get("action") == "operation"
         if "scope" in info:
             if not self.primary or not self.computer or info["scope"] != "desktop" or info.get("surface") != "computer":
@@ -327,8 +329,10 @@ class SkyAuthorization:
             choices.append(("list", "Allow app lookup and window listing for this turn"))
             summaries.append(("list", "Apps + windows/turn"))
         elif action == "origin":
-            choices.append(("origin", "Allow this site for this turn"))
-            message += "\nOther sites, uploads, downloads and page scripts need separate approval."
+            choices.append(("origin", "Allow reading this site for this turn"))
+            message += "\nPage interactions, other sites, uploads, downloads and page scripts need separate approval."
+        elif action == "browser_input":
+            notice = "Allow this browser action once?"
         elif action == "permission_settings":
             choices[0] = ("once", "Open System Settings")
             message = "Open the macOS privacy settings? You decide whether to grant access.\n" + message

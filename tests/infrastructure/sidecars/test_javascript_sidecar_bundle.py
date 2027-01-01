@@ -53,11 +53,15 @@ def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
     assert not isinstance(failure.value, sky_manifest.MissingStandaloneMcp)
 
 
-def test_older_runtime_needs_browser_contract_upgrade(tmp_path: Path) -> None:
+@pytest.mark.parametrize("declared", [False, True])
+def test_older_runtime_needs_browser_contract_upgrade(tmp_path: Path, declared: bool) -> None:
     root = Path(sky_receipt(tmp_path)["root"])
     path = root / "manifest.json"
     manifest = json.loads(path.read_bytes())
-    del manifest["sky_mcp"]["browser"]
+    if declared:
+        manifest["sky_mcp"]["browser"] = "tabs-v1"
+    else:
+        del manifest["sky_mcp"]["browser"]
     path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(sky_manifest.MissingStandaloneMcp, match="browser"):
         sky_manifest.verify_sky_manifest(root, zyra.native_target())

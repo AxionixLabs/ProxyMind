@@ -169,10 +169,10 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
         assert actions == ["script", "script", "script"]
         if manifest.isolated_browser:
             state = await client.call_tool(
-                "js", {"code": "nodeRepl.write([typeof fetch, typeof page, (await browser.tabs()).length])"},
+                "js", {"code": "nodeRepl.write([typeof fetch, typeof page, typeof host, (await browser.tabs()).length])"},
                 meta={**meta, "callId": "discovery"},
             )
-            assert not state.isError and state.content[0].text == '["undefined","undefined",0]'
+            assert not state.isError and state.content[0].text == '["undefined","undefined","undefined",0]'
             assert dialog.request_elicitation.await_count == 2
             dialog.request_elicitation.return_value = ElicitationResponse("decline")
             opened = await client.call_tool(

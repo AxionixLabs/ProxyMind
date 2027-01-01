@@ -65,10 +65,10 @@ def _verify_mcp(manifest: JsonObject) -> None:
         raise MissingStandaloneMcp("Sky MCP is missing the host-v1 computer contract")
     if mcp["computer"] != "pixels-v1":
         raise ValueError("Expected host-v1 computer contract pixels-v1")
-    if "browser" not in mcp:
-        raise MissingStandaloneMcp("Sky MCP is missing the host-v1 browser contract")
-    if mcp["browser"] != "tabs-v1":
-        raise ValueError("Expected host-v1 browser contract tabs-v1")
+    if "browser" not in mcp or mcp["browser"] == "tabs-v1":
+        raise MissingStandaloneMcp("Sky MCP is missing separate browser input approval")
+    if mcp["browser"] != "tabs-v2":
+        raise ValueError("Expected host-v1 browser contract tabs-v2")
 
 
 def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = None) -> SkyManifest:
