@@ -88,10 +88,7 @@ from agent.ports.process_tools import KernelTerminalPort
 from agent.ports.transcript import TranscriptSink
 from agent.protocol.context_usage import SessionTokenUsageRecord
 from agent.protocol import ReviewIntent
-from agent.protocol.failures import (
-    KernelUnavailableError,
-    failure_message,
-)
+from agent.protocol.failures import failure_message
 from agent.protocol.items import (
     AssistantTextPhase,
     select_reply,
@@ -590,14 +587,11 @@ class NativeKernel:
                 transcript, execution,
                 client_message_id=ctx.turn_id if execution.goal is None and not self.review and not self.user_shell else None,
             )
-            failure_title = ""
             try:
                 callbacks = HostCallbacks(ctx, preferences, self.elicitation)
                 sink.host = callbacks
                 result = await self._execute(execution, callbacks, sink)
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
-                if isinstance(exc, KernelUnavailableError):
-                    failure_title = "本地执行内核不可用"
                 result = RunResult(status="failed", error=failure_message(exc))
             finally:
                 await sink.close_previews()
@@ -616,7 +610,7 @@ class NativeKernel:
                 ))
             elif result.error and result.status not in {"interrupted", "cancelled"}:
                 await output.presentation.emit(build_failure_view(
-                    "turn.failed", result.error, title=failure_title,
+                    "turn.failed", result.error,
                     terminal_meta={"input_rejected": result.reason == "input_rejected"},
                 ))
         except asyncio.CancelledError:

@@ -14,7 +14,6 @@ def build_failure_view(
     phase: str,
     error: typing.Any,
     *,
-    title: str = "",
     usage: dict[str, typing.Any] | None = None,
     terminal_meta: typing.Mapping[str, typing.Any] | None = None
 ) -> FailureView:
@@ -26,7 +25,6 @@ def build_failure_view(
     return FailureView(
         phase=normalized_phase,
         error=message,
-        title=title,
         usage=copy.deepcopy(usage) if isinstance(usage, dict) else {},
         response_id=str(meta.get("response_id") or ""),
         model=str(meta.get("model") or ""),

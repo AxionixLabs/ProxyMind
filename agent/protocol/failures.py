@@ -5,7 +5,7 @@
 
 
 class KernelUnavailableError(ValueError):
-    """本地内核未通过启动前校验，调用方可据此展示专用标题。"""
+    """本地内核安装或启动前校验失败。"""
 
 
 def failure_message(

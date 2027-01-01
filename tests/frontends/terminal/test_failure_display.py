@@ -24,18 +24,18 @@ def _display_text(parts: list[TextSpan]) -> str:
     return "".join(part.text for part in parts)
 
 
-def test_kernel_title_is_separate_from_machine_phase_and_diagnostic_cause() -> None:
+def test_kernel_failure_uses_turn_phase_and_displays_only_the_actionable_reason() -> None:
     reason = "缺少运行时清单，请运行 python build.py。"
     error = AppError(reason)
     error.__cause__ = ValueError("internal path")
     error.add_note("cleanup diagnostics")
-    view = build_failure_view("turn.failed", failure_message(error), title="本地执行内核不可用")
+    view = build_failure_view("turn.failed", failure_message(error))
     assert str(error) == reason
     assert view.phase == "turn.failed"
     assert view.error == reason
     for render in (render_presentation_view, render_presentation_transcript_view):
         block, = render(view, terminal_width=100)
-        assert _display_text(list(block.spans)) == f"■ 本地执行内核不可用\n  └ {reason}"
+        assert _display_text(list(block.spans)) == f"■ turn.failed\n  └ {reason}"
 
 
 def test_failure_message_selects_one_reason_and_never_publishes_an_empty_exception_type() -> None:

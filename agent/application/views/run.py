@@ -90,7 +90,6 @@ class FailureView:
     stop_reason: str | None = None
     stop_sequence: str | None = None
     input_rejected: bool = False
-    title: str = ""
 
 
 @dataclass(frozen=True, slots=True)
