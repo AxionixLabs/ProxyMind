@@ -25,9 +25,8 @@ from agent.domain.policies import preset_permissions
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("remote", [False, True])
 async def test_root_turn_binding_does_not_forward_session_owned_ledger(
-    monkeypatch, remote,
+    monkeypatch,
 ) -> None:
     run_root_turn = AsyncMock(return_value=RunResult(status="completed"))
     monkeypatch.setattr(
@@ -37,7 +36,7 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     )
     conversation = SimpleNamespace(transcript_factory=Mock(), history=Mock())
     controller = SimpleNamespace(
-        local_sessions=Mock(remote=remote),
+        local_sessions=SimpleNamespace(runtime=Mock()),
         terminals=Mock(),
         features=application_composition.FeatureSettings(),
         agent_settings=application_composition.AgentSettings(),
@@ -56,10 +55,10 @@ async def test_root_turn_binding_does_not_forward_session_owned_ledger(
     local = {"primary": {"model": "local-only"}}
     await runner(controller, local, message="inspect", permissions=preset_permissions("full-access"))
 
-    assert run_root_turn.await_args.args == (conversation, {} if remote else local)
+    assert run_root_turn.await_args.args == (conversation, local)
     assert "use_host_tools" not in run_root_turn.await_args.kwargs
     permissions = run_root_turn.await_args.kwargs["permissions"]
-    assert permissions.approval_policy == ("on-request" if remote else "never")
+    assert permissions.approval_policy == "never"
     kernel = run_root_turn.await_args.kwargs["kernel"]
     assert kernel.runtime is controller.local_sessions.runtime
     assert kernel.terminals is controller.terminals

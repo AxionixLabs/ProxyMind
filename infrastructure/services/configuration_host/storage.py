@@ -2,7 +2,6 @@
 # Notes: ==== Runtime ====
 
 import typing
-from urllib.parse import urlparse
 
 from infrastructure.config.providers import (
     DEFAULT_PROVIDER_KIND,
@@ -15,13 +14,10 @@ from infrastructure.config.providers import (
 )
 from infrastructure.config.schema import provider_profile_values
 from infrastructure.config.session import ConfigSession
-from infrastructure.services.service_config import normalize_domain
 from protocol.schema.model_config import (
     MODEL_OPTION_FIELDS,
     parse_model_options,
 )
-
-HOSTED_TOOL_GROUPS = ("perf_engine", "sandbox_cloud")
 
 
 def load_pref(config_session: ConfigSession) -> dict[str, typing.Any]:
@@ -42,26 +38,7 @@ def load_pref(config_session: ConfigSession) -> dict[str, typing.Any]:
             for provider_id, profile in profiles.items()
             if isinstance(provider_id, str) and isinstance(profile, dict)
         ],
-        "hosted_tools": hosted_tools_to_pref(config.get("hosted_tools"))
     }
-
-
-def save_pref(
-    config_session: ConfigSession,
-    raw: typing.Any
-) -> dict[str, typing.Any]:
-    """保存共享偏好配置。"""
-    payload = raw if isinstance(raw, dict) else {}
-    hosted = pref_to_hosted_tools(payload.get("hosted_tools"))
-    groups = hosted["groups"]
-    values = {
-        ("hosted_tools", "groups", name): value
-        for name, value in groups.items()
-    }
-
-    config_session.update_user(values)
-
-    return load_pref(config_session)
 
 
 def create_provider(
@@ -163,47 +140,6 @@ def delete_provider(
     return load_pref(config_session)
 
 
-def load_service_config(
-    config_session: ConfigSession
-) -> dict[str, typing.Any]:
-    """读取远程服务域名配置。"""
-    config = config_session.load()
-    service = config.get("service") if isinstance(config, dict) else {}
-    domain = normalize_domain(service.get("domain") if isinstance(service, dict) else "")
-
-    return {
-        "domain": domain,
-        "configured": bool(domain)
-    }
-
-
-def save_service_config(
-    config_session: ConfigSession,
-    raw: typing.Any
-) -> dict[str, typing.Any]:
-    """保存远程服务域名配置。"""
-    if not isinstance(raw, dict) or not isinstance(raw.get("domain"), str):
-        raise ValueError("service domain must be a string; use an empty string for Built-in")
-    requested = raw["domain"].strip()
-    domain = normalize_domain(requested)
-    if requested:
-        parsed = urlparse(domain)
-        # Never interpret an invalid non-empty address as a request to clear.
-        if (
-            not domain or not parsed.hostname
-            or parsed.username is not None or parsed.password is not None
-            or any(char.isspace() for char in requested)
-            or "\\" in requested
-        ):
-            raise ValueError("service domain must be a valid HTTP(S) URL without credentials")
-        # Accessing port validates its numeric syntax and range.
-        _ = parsed.port
-    values = {("service", "domain"): domain}
-    config_session.update_user(values, ensure_effective=values)
-
-    return load_service_config(config_session)
-
-
 def provider_kind_to_pref(option: dict[str, str]) -> dict[str, typing.Any]:
     """生成前端使用的 Provider 类型元数据。"""
     kind = clean_text(option.get("value"), DEFAULT_PROVIDER_KIND)
@@ -294,32 +230,6 @@ def _validate_unique_provider_name(
         existing = clean_text(raw.get("name"), provider_id)
         if existing.casefold() == normalized:
             raise ValueError(f"provider name already exists: {name}")
-
-
-def hosted_tools_to_pref(raw: typing.Any) -> dict[str, typing.Any]:
-    """把配置中的托管工具开关转换为偏好接口结构。"""
-    data = raw if isinstance(raw, dict) else {}
-    groups = data.get("groups") if isinstance(data.get("groups"), dict) else {}
-
-    return {
-        "groups": {
-            name: bool(groups.get(name, False))
-            for name in HOSTED_TOOL_GROUPS
-        }
-    }
-
-
-def pref_to_hosted_tools(raw: typing.Any) -> dict[str, typing.Any]:
-    """把偏好接口中的托管工具开关转换为配置结构。"""
-    data = raw if isinstance(raw, dict) else {}
-    groups = data.get("groups") if isinstance(data.get("groups"), dict) else {}
-
-    return {
-        "groups": {
-            name: bool(groups.get(name, False))
-            for name in HOSTED_TOOL_GROUPS
-        }
-    }
 
 
 def clean_text(value: typing.Any, default: str = "") -> str:

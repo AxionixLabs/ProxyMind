@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
@@ -68,52 +67,10 @@ class NativeRuntime:
     service_settings: typing.Callable[[], ThawedJsonValue] | None = None
 
     service_token: typing.Callable[[], typing.Awaitable[str | None]] | None = field(default=None, repr=False)
-    server_url: str | None = None
-    token_provider: typing.Callable[[str | None], typing.Awaitable[str]] | None = field(default=None, repr=False)
-
-    def __post_init__(self) -> None:
-        """云端地址与取票入口必须成对提供，避免错误配置落入本地执行。"""
-        if self.server_url == "" or (self.server_url is None) != (self.token_provider is None):
-            raise ValueError("Cloud requires a server address and sign-in provider.")
-
-    @property
-    def cloud_host(self) -> str:
-        """审批使用已选服务的地址，不以远端消息中的声明判断执行环境。"""
-        return urlsplit(self.server_url).netloc if self.server_url else ""
-
-    def thread_scope(self, cwd: str) -> str:
-        """云端由服务端绑定工作区，更换本机启动目录时仍须定位原线程。"""
-        return self.cloud_host or cwd
-
-    def cloud(self, origin: str, token: typing.Callable[[str | None], typing.Awaitable[str]]) -> NativeRuntime:
-        """仅继承本机存储根，在独立目录记录远端线程与回执。"""
-        address = urlsplit(origin)
-        if not address.hostname or address.username is not None or origin != f"https://{address.netloc}":
-            raise ValueError("Cloud requires an HTTPS origin.")
-        return NativeRuntime(
-            None, self.home / "connections" / hashlib.sha256(origin.encode()).hexdigest(),
-            server_url=f"wss://{address.netloc}/v1/eidos/ws", token_provider=token,
-        )
-
-    async def probe(self) -> None:
-        """切换前完成远端握手与协议协商，不创建线程或执行模型请求。"""
-        from protocol.eidos.client import (
-            EidosClient,
-            EidosError,
-        )
-
-        if not self.server_url:
-            raise RuntimeError("Cloud is not configured.")
-        config = await self.configure("", {}, None, operation="management")
-        try:
-            async with EidosClient(config) as client:
-                await client.initialize()
-        except (EidosError, OSError, ValueError) as error:
-            raise RuntimeError("Cloud connection failed. Check the server and sign in again.") from error
 
     def skill_roots(self) -> tuple[Path, ...]:
         """只注册本地随附的通用技能。设备能力和用法由已连接的工具声明。"""
-        if self.server_url or self.bundled_skills is None or not self.bundled_skills.is_dir():
+        if self.bundled_skills is None or not self.bundled_skills.is_dir():
             return ()
         return (self.bundled_skills.resolve(),)
 
@@ -124,7 +81,7 @@ class NativeRuntime:
 
     def extensions(self, cwd: str, *, include_mcp: bool = True) -> dict[str, ThawedJsonValue]:
         """为一次新建、恢复或分支冻结扩展声明。"""
-        if self.server_url or self.extension_settings is None:
+        if self.extension_settings is None:
             return {}
         approved, servers = self.extension_settings(cwd)
         menu = self.mcp_menu() if self.mcp_menu and include_mcp else None
@@ -138,7 +95,7 @@ class NativeRuntime:
     ) -> dict[str, ThawedJsonValue]:
         """合并本轮可用的独立 Sky 连接，保留用户配置和内核的工具发现。"""
         extensions = self.extensions(cwd)
-        if self.server_url or self.sky_server is None:
+        if self.sky_server is None:
             return extensions
         try:
             server = await self.sky_server()
@@ -183,7 +140,7 @@ class NativeRuntime:
 
     def service_config(self, config: EidosConfig) -> dict[str, ThawedJsonValue]:
         """将服务路由交给内核，各服务独立认证，禁止密钥进入启动参数。"""
-        routes = self.service_settings() if self.service_settings and not self.server_url else None
+        routes = self.service_settings() if self.service_settings else None
         if not isinstance(routes, dict) or config.env is None:
             return {}
         overrides: dict[str, ThawedJsonValue] = {}
@@ -254,7 +211,7 @@ class NativeRuntime:
 
     async def list_skills(self, cwd: str) -> tuple[SkillSpec, ...]:
         """为选择界面读取内核技能，无需发起模型请求或携带供应商凭据。"""
-        if self.server_url or (not self.resolver and (not self.binary or not self.binary.is_file())):
+        if not self.resolver and (not self.binary or not self.binary.is_file()):
             return ()
         from protocol.eidos.client import (
             EidosError,
@@ -274,8 +231,6 @@ class NativeRuntime:
 
     async def skill_catalog(self, client: EidosClient, cwd: str) -> tuple[SkillSpec, ...]:
         """统一首次加载和目录变化时的工作区优先级与同名去重规则。"""
-        if self.server_url:
-            return ()
         catalog = await self._catalog(client, cwd)
         priority = {"project": 0, "user": 1, "bundled": 2}
         unique: dict[str, SkillSpec] = {}
@@ -290,8 +245,6 @@ class NativeRuntime:
 
     async def current_skill_rules(self, client: EidosClient, cwd: str) -> dict[str, ThawedJsonValue]:
         """提交前核对内核发现的新路径，避免复用连接时新增技能越过名称筛选。"""
-        if self.server_url:
-            return {}
         selection = SkillSelection.parse(self.skill_settings() if self.skill_settings else None)
         if not selection.enabled and not selection.disabled:
             return {}
@@ -352,8 +305,6 @@ class NativeRuntime:
             tool_capabilities={"dynamicTools": False, "userInput": can_ask, "approvals": True} if is_turn else None,
             callback_timeout=HOST_CALLBACK_TIMEOUT_SEC + _CALLBACK_CLEANUP_SEC, receipts=receipts,
         )
-        if self.server_url:
-            return replace(config, server_url=self.server_url, token_provider=self.token_provider)
         env = {
             key: value for key, value in os.environ.items()
             if key.upper() in {

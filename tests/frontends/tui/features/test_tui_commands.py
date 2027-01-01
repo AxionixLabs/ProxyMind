@@ -130,7 +130,6 @@ def test_root_command_completion_order_is_stable() -> None:
         "/archive",
         "/delete",
         "/fork",
-        "/env",
         "/permissions",
         "/model",
         "/provider",
@@ -508,7 +507,6 @@ def test_command_matching_distinguishes_empty_and_argument_states() -> None:
 @pytest.mark.parametrize(
     "value",
     [
-        "/env",
         "/permissions",
         "/provider",
         "/effort",
@@ -571,7 +569,6 @@ def test_command_catalog_preserves_dispatch_and_input_policies() -> None:
         ("/archive", "reject"),
         ("/delete", "reject"),
         ("/fork", "reject"),
-        ("/env", "reject"),
         ("/compact", "reject"),
         ("/review", "reject"),
         ("/review focus on auth", "reject"),

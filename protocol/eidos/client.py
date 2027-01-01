@@ -38,7 +38,6 @@ from protocol.schema import eidos
 from protocol.schema.json_value import JsonObject
 from protocol.eidos.errors import (
     EidosError,
-    UnauthorizedError,
 )
 from protocol.eidos.connection import Connection
 
@@ -61,14 +60,7 @@ class EidosConfig:
     callback_timeout: float = 120
     request_timeout: float = 30
     receipts: ReceiptStore | None = None
-    server_url: str | None = None
     standard_form_input: bool = False
-    token_provider: typing.Callable[[str | None], typing.Awaitable[str]] | None = field(default=None, repr=False)
-
-    @property
-    def cloud(self) -> bool:
-        """远端配置始终使用云端边界，缺少登录凭据时不得降级为本地。"""
-        return self.server_url is not None
 
 
 class Handshake(BaseModel):
@@ -112,15 +104,8 @@ class EidosClient:
     async def start(self) -> None:
         """使用本次连接限定的环境变量，不透传宿主凭据。"""
         config = self.config
-        if config.server_url is not None:
-            if config.env is not None or config.home or config.cwd or config.server_bin or config.config_overrides:
-                raise EidosError("远端连接禁止携带本地启动配置")
-            if config.token_provider is None:
-                raise UnauthorizedError("Sign in to Cloud with /env.")
-            await self.connection.connect(config.server_url, config.token_provider, config.request_timeout)
-            return
-        if config.token_provider is not None or not config.home or not config.server_bin:
-            raise EidosError("本地连接必须提供内核和状态目录，禁止携带远端令牌")
+        if not config.home or not config.server_bin:
+            raise EidosError("本地连接必须提供内核和状态目录")
         home = Path(config.home).resolve()
         home.mkdir(parents=True, exist_ok=True, mode=0o700)
         env = dict(config.env) if config.env is not None else {
@@ -141,7 +126,7 @@ class EidosClient:
             raise EidosError("缺少宿主交互处理器")
         extensions: JsonObject = {"agent/tools": tools}
         if self.config.standard_form_input:
-            if self.config.server_url is not None or tools.get("userInput") is not True or tools.get("approvals") is not True:
+            if tools.get("userInput") is not True or tools.get("approvals") is not True:
                 raise EidosError("标准表单需要本地交互与审批能力")
             extensions["openai/standard-form-input"] = {}
         try:
@@ -155,7 +140,7 @@ class EidosClient:
         compatible = reply.minProtocolVersion <= const.KERNEL_PROTOCOL_VERSION <= reply.protocolVersion
         if not compatible or not enabled.issubset(reply.supportedCapabilities):
             raise EidosError("内核协议不兼容")
-        if self.config.server_url is None and Path(reply.homeDirectory).resolve() != Path(self.config.home).resolve():
+        if Path(reply.homeDirectory).resolve() != Path(self.config.home).resolve():
             raise EidosError("内核状态目录不匹配")
         if missing := set(self.config.required_capabilities) - enabled:
             raise EidosError(f"未协商必需能力 {sorted(missing)}")

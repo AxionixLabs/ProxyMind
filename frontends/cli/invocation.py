@@ -52,7 +52,7 @@ def add_invocation_options(container: ArgumentContainer) -> None:
             "used as a literal.\n\n"
             "Examples: - `-c model=\"o3\"` - "
             "`-c 'skills.disabled=[\"legacy\"]'` - "
-            "`-c hosted_tools.groups.perf_engine=true`"
+            "`-c features.computer=false`"
         ),
     )
     container.add_argument(

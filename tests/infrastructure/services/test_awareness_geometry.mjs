@@ -293,16 +293,14 @@ test("WebGL is shown after drawing and loss switches to fallback until restored"
 const policySource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/control-policy.js",import.meta.url),"utf8");
 const {configurationControls,providerOperation,recoverControlFocus}=await import("data:text/javascript;base64,"+Buffer.from(policySource).toString("base64"));
 test("configuration controls derive all locks from one operation",()=>{
-  for(const operation of [null,"load","save","activate","provider-save","provider-delete"]){
+  for(const operation of [null,"load","activate","provider-save","provider-delete"]){
     assert.equal(providerOperation(operation),operation==="provider-save"||operation==="provider-delete");
-    for(let mask=0;mask<16;mask++){
-      const [loaded,editing,dirty,validDomain]=Array.from({length:4},(_,i)=>Boolean(mask&(1<<i)));
-      const state=configurationControls({loaded,operation,editing,dirty,validDomain});
+    for(let mask=0;mask<4;mask++){
+      const [loaded,editing]=Array.from({length:2},(_,i)=>Boolean(mask&(1<<i)));
+      const state=configurationControls({loaded,operation,editing});
       const writable=loaded&&operation===null;
-      assert.equal(state.save,writable&&dirty&&!editing&&validDomain);
       assert.equal(state.reload,operation===null&&!editing);
       assert.equal(state.browse,writable&&!editing);
-      assert.equal(state.drafts,writable);
       assert.equal(state.editor,writable&&editing);
     }
   }
@@ -333,118 +331,6 @@ test("focus recovery respects visibility, disabled controls and subsequent user 
   assert.equal(calls,2);
 });
 
-const agentSource=await readFile(new URL("../../../infrastructure/services/configuration_host/assets/static/agent.js",import.meta.url),"utf8");
-test("agent ignores access from a closed view and joins its fresh request",async()=>{
-  const nodes=new Map(),requests=[],writes=[];
-  const element=id=>{
-    if(!nodes.has(id)){
-      const attrs=new Map();
-      nodes.set(id,{id,dataset:{},classList:{remove(){},toggle(){}},hidden:["agent","key-panel"].includes(id),
-        inert:id==="agent",value:"",textContent:"",type:"password",disabled:false,checked:true,tabIndex:-1,isConnected:true,
-        setAttribute(k,v){attrs.set(k,String(v));},getAttribute(k){return attrs.get(k)??null;},
-        removeAttribute(k){attrs.delete(k);},hasAttribute(k){return attrs.has(k);},closest(){return null;},
-        contains(target){return target===this||id==="key-panel"&&["credential","reveal","copy-key","key-feedback"].includes(target?.id);},
-        focus(){doc.activeElement=this;}});
-    }
-    return nodes.get(id);
-  };
-  const doc={hidden:false,body:{},activeElement:null,getElementById:element,querySelectorAll(){return[];},addEventListener(){}};
-  doc.activeElement=doc.body;
-  const win={addEventListener(){}};
-  const fakeFetch=()=>new Promise(resolve=>requests.push(resolve));
-  const source=agentSource.replace(/^import .*;\n/gm,"").replace(/^export /gm,"");
-  const agent=new Function("document","window","fetch","showToast","recoverControlFocus","setInterval","clearInterval","setTimeout","clearTimeout","AbortSignal","navigator",
-    source+"\nreturn {refresh,clearAccess};")(doc,win,fakeFetch,()=>{},recoverControlFocus,()=>1,()=>{},()=>1,()=>{},{timeout(){return undefined;}},{clipboard:{writeText:value=>new Promise(resolve=>writes.push({value,resolve}))}});
-  assert.equal(requests.length,1);
-  element("agent").hidden=false;element("agent").inert=false;
-  const first=agent.refresh();
-  agent.clearAccess();element("agent").hidden=true;element("agent").inert=true;
-  element("agent").hidden=false;element("agent").inert=false;
-  const next=agent.refresh(),joined=agent.refresh();
-  const response=credential=>({ok:true,json:async()=>({ok:true,data:{state:"online",credential,session_id:"fake",web_url:"https://example.com/chat",updated_at_ms:Date.now()}})});
-  requests[0](response("old-test-key"));
-  for(let i=0;i<24&&requests.length<2;i++)await Promise.resolve();
-  assert.equal(element("credential").value,"");
-  assert.equal(element("key-panel").hidden,true);
-  assert.equal(requests.length,2);
-  requests[1](response("new-test-key"));
-  await Promise.all([first,next,joined]);
-  assert.equal(element("credential").value,"new-test-key");
-  assert.equal(requests.length,2);
-  assert.equal(element("key-panel").hidden,true);
-  assert.equal(element("key-toggle").disabled,false);
-  element("key-toggle").onclick();
-  assert.equal(element("key-panel").hidden,false);
-  element("reveal").onclick();
-  assert.equal(element("credential").type,"text");
-  assert.equal(element("reveal").getAttribute("aria-pressed"),"true");
-  element("copy-key").onclick();
-  assert.equal(writes.length,1);
-  assert.equal(writes[0].value,"new-test-key");
-  assert.equal(element("copy-key").dataset.copied,undefined);
-  writes[0].resolve();
-  await Promise.resolve();
-  assert.equal(element("copy-key").dataset.copied,"true");
-  assert.equal(element("key-feedback").textContent,"Copied");
-  element("copy-key").onclick();
-  assert.equal(writes.length,2);
-  assert.equal(element("copy-key").dataset.copied,undefined);
-  element("copy-key").onclick();
-  assert.equal(writes.length,3);
-  writes[1].resolve();
-  await Promise.resolve();
-  assert.equal(element("copy-key").dataset.copied,undefined);
-  writes[2].resolve();
-  await Promise.resolve();
-  assert.equal(element("copy-key").dataset.copied,"true");
-  element("key-toggle").onclick();
-  assert.equal(element("key-panel").hidden,true);
-  assert.equal(element("credential").type,"password");
-  element("copy-key").onclick();
-  assert.equal(writes.length,3);
-  element("key-toggle").onclick();
-  element("copy-key").onclick();
-  assert.equal(writes.length,4);
-  const manual=agent.refresh(true);
-  assert.equal(element("refresh").getAttribute("aria-busy"),"true");
-  assert.equal(requests.length,3);
-  agent.clearAccess();
-  assert.equal(element("refresh").disabled,false);
-  assert.equal(element("refresh").getAttribute("aria-busy"),null);
-  const fresh=agent.refresh(true);
-  assert.equal(element("refresh").disabled,true);
-  requests[2](response("retired-test-key"));
-  for(let i=0;i<24&&requests.length<4;i++)await Promise.resolve();
-  await manual;
-  assert.equal(requests.length,4);
-  assert.equal(element("refresh").getAttribute("aria-busy"),"true");
-  requests[3](response("fresh-test-key"));
-  await fresh;
-  assert.equal(element("refresh").disabled,false);
-  assert.equal(element("credential").value,"fresh-test-key");
-  assert.equal(element("key-panel").hidden,true);
-  element("key-toggle").onclick();
-  element("reveal").onclick();
-  element("credential").focus();
-  assert.equal(element("credential").type,"text");
-  const rotation=agent.refresh();
-  assert.equal(requests.length,5);
-  requests[4](response("rotated-test-key"));
-  await rotation;
-  assert.equal(element("credential").value,"rotated-test-key");
-  assert.equal(element("credential").type,"password");
-  assert.equal(element("key-panel").hidden,true);
-  assert.equal(doc.activeElement,element("key-toggle"));
-  agent.clearAccess();
-  writes[3].resolve();
-  await Promise.resolve();
-  assert.equal(element("copy-key").dataset.copied,undefined);
-  assert.equal(element("key-feedback").textContent,"");
-  assert.equal(element("reveal").getAttribute("aria-pressed"),"false");
-  assert.equal(element("credential").value,"");
-  assert.equal(element("key-panel").hidden,true);
-});
-
 test("content links reverse from current strength and retire without overshoot",()=>{
   assert.equal(contentLink(0,true,140),.5);
   assert.equal(contentLink(.5,false,110),0);
@@ -473,12 +359,12 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
     getBoundingClientRect(){return {left:x,top:y,width:44,height:44};}});
   const root={dataset:{},getBoundingClientRect(){measures++;return rect;},querySelector(){return core;},querySelectorAll(){return [];},
     addEventListener:noop,removeAttribute:noop,setAttribute:noop};
-  const core=node(null,378,278),nodes=[node("models",140,120),node("service",600,120),node("tools",140,450),node("agent",600,450),core];
+  const core=node(null,378,278),nodes=[node("models",140,120),core];
   const ctx={clearRect(){draws++;},createRadialGradient(){return {addColorStop:noop};},
     fillRect:noop,beginPath:noop,arc:noop,fill:noop,moveTo:noop,bezierCurveTo:noop,stroke:noop,lineTo:noop,closePath:noop,save:noop,restore:noop,setTransform:noop};
   const canvas={width:0,height:0,getContext(){return ctx;}};
   // Canvas and domain sections have distinct native interfaces.
-  const sections=new Map(["models","service","tools","agent"].map(id=>{
+  const sections=new Map(["models"].map(id=>{
     const properties=new Map();
     return [id,{dataset:{},style:{
       getPropertyValue(name){return properties.get(name)||"";},
@@ -534,11 +420,8 @@ test("scene coalesces resize notifications and pauses the single frame clock",()
   assert.equal(callbacks.size,0);
   // While hidden there is no draw, but ownership still changes synchronously.
   doc.hidden=true;docEvents.visibilitychange();
-  controller.setNavigation({awake:true,domain:"service"});
-  assert.equal(projection("service"),"1");
-  controller.setNavigation({awake:true,domain:"agent"});
-  assert.equal(projection("service"),"");
-  assert.equal(projection("agent"),"1");
+  controller.setNavigation({awake:true,domain:"models"});
+  assert.equal(projection("models"),"1");
   controller.setNavigation({awake:false,domain:null});
   assert.ok([...sections.keys()].every(id=>projection(id)===""));
   assert.equal(draws,6);
@@ -590,7 +473,7 @@ test("pearl material draws a bounded shell and uses ordered gradient stops",()=>
       let prev=-1;
       return {addColorStop(at,color){assert.ok(at>=prev&&at>=0&&at<=1);assert.ok(!color.includes("NaN"));prev=at;}};
     }};
-  const colors=Object.fromEntries(["draftCore","coreHalo","pearl","oceanWater","oceanDeep","ring","white","oceanLight"].map(k=>[k,"100,150,140"]));
+  const colors=Object.fromEntries(["coreHalo","pearl","oceanWater","oceanDeep","ring","white","oceanLight"].map(k=>[k,"100,150,140"]));
   drawPearl(ctx,body,colors,true);
   assert.equal(gradients,5);assert.equal(strokes,17);assert.equal(fills,1);
 });
@@ -878,16 +761,8 @@ test("domain embodiments follow visible native anchors with bounded tributaries"
     const content={left:15,top:138,width:width-30,height:300,bottom:438,right:width-15};
     const rect=(x,y,w,h)=>({left:x,top:y,width:w,height:h,right:x+w,bottom:y+h});
     const rows=[rect(28,146,32,32),rect(28,206,32,32),rect(28,266,32,32),rect(28,326,32,32),rect(28,430,32,32)];
-    const models=branchEmbodiment("models",head,content,root,rows);
-    const tools=branchEmbodiment("tools",head,content,root,[rect(20,148,width-40,52),rect(20,204,width-40,52)]);
-    const service=branchEmbodiment("service",head,content,root,[rect(25,150,44,44)]);
-    const agent=branchEmbodiment("agent",head,content,root,[rect(20,150,36,44)]);
+    const models=branchEmbodiment(head,content,root,rows);
     assert.equal(models.sprouts.length,3);
-    assert.equal(tools.sprouts.length,2);
-    assert.equal(service.sprouts.length,0);
-    assert.deepEqual(service.trunk[3],{x:47,y:172});
-    assert.deepEqual(agent.trunk[3],{x:38,y:172});
-    assert.deepEqual(tools.sprouts[0].curve[3],{x:23,y:174});
     assert.deepEqual(models.sprouts[0].curve[3],{x:44,y:162});
     for(const sprout of models.sprouts){
       const [a,b,c,d]=sprout.curve;
@@ -896,7 +771,7 @@ test("domain embodiments follow visible native anchors with bounded tributaries"
       assert.ok(a.x<=b.x&&b.x<=c.x&&c.x<=d.x);
       assert.ok(Math.abs(models.trunk[3].x-d.x)>0);
     }
-    for(const body of [models,tools,service,agent]){
+    for(const body of [models]){
       assert.deepEqual(body.trunk[0],{x:22.5,y:120});
       const complete=embodimentFrame(body,1);
       assert.equal(complete.length,body.sprouts.length+1);
@@ -909,7 +784,7 @@ test("domain embodiments follow visible native anchors with bounded tributaries"
       }
       assert.deepEqual(embodimentFrame(body,0)[0].curve,[body.trunk[0],body.trunk[0],body.trunk[0],body.trunk[0]]);
     }
-    assert.equal(branchEmbodiment("models",head,content,root,[rows[4]]).sprouts.length,0);
+    assert.equal(branchEmbodiment(head,content,root,[rows[4]]).sprouts.length,0);
   }
 });
 
@@ -938,7 +813,7 @@ test("retiring optical snapshots remap without losing attachment or growing geom
   const root={left:0,top:0,width:1440,height:900};
   const head={left:200,top:200,width:90,height:20};
   const content={left:195,top:230,width:600,height:300,right:795,bottom:530};
-  const body=branchEmbodiment("models",head,content,root,[{left:215,top:240,width:32,height:32,right:247,bottom:272}]);
+  const body=branchEmbodiment(head,content,root,[{left:215,top:240,width:32,height:32,right:247,bottom:272}]);
   const projected=remapEmbodiment(body,390/1440,844/900);
   assert.equal(projected.sprouts.length,body.sprouts.length);
   assert.equal(projected.sprouts[0].arrival,body.sprouts[0].arrival);

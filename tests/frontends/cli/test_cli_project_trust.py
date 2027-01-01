@@ -537,10 +537,6 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
     )[1])
     controller = SimpleNamespace(
         local_sessions=Mock(),
-        environment=SimpleNamespace(
-            connect=AsyncMock(side_effect=lambda *args, **kwargs: events.append("login")),
-            remote=False,
-        ),
         frontend=frontend,
         history_workspace=str(tmp_path),
         hooks=SimpleNamespace(inspect=inspect_hooks),
@@ -599,7 +595,7 @@ async def test_tui_startup_warning_is_emitted_after_context_preload(
     )
 
     assert "hooks" in events and "hook_status" not in controller_arguments
-    assert events[:4] == ["open", "login", "preload", "warning"]
+    assert events[:3] == ["preload", "warning", "open"]
     assert controller_arguments["runtime_services"] is runtime_services
 
 
@@ -618,7 +614,6 @@ async def test_tui_review_reveals_main_canvas_before_mcp_startup(
     )
     controller = SimpleNamespace(
         local_sessions=Mock(),
-        environment=SimpleNamespace(connect=AsyncMock(return_value=None), remote=False),
         frontend=frontend,
         history_workspace=str(tmp_path),
         service_runtime=SimpleNamespace(bind=Mock()),

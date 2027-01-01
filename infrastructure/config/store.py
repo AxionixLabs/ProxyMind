@@ -47,9 +47,6 @@ reasoning_effort = "{DEFAULT_REASONING_EFFORT}"
 api_key = ""
 base_url = ""
 
-[service]
-domain = ""
-
 [skills]
 enabled = []
 disabled = []
@@ -68,10 +65,6 @@ max_concurrent_threads_per_session = 4
 max_depth = 1
 
 [mcp_servers]
-
-[hosted_tools.groups]
-perf_engine = false
-sandbox_cloud = false
 
 [projects]
 """

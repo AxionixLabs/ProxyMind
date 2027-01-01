@@ -4,7 +4,6 @@
 import base64
 import hashlib
 import hmac
-import json
 import secrets
 import time
 import typing
@@ -54,56 +53,6 @@ def manufacture_token(
     }
 
     return jwt.encode(payload, secret, algorithm="HS256", headers={"kid": str(now // 300)})
-
-
-def build_service_headers() -> dict[str, str]:
-    """构建远端服务请求使用的签名头。"""
-    encode_part: typing.Callable[[bytes], str] = (
-        lambda value: base64.b64encode(value).decode().rstrip("=")
-    )
-    now = int(time.time())
-    header = {
-        "alg": "HS256",
-        "typ": "JWT",
-    }
-    payload = {
-        "app": config.CLIENT_ID,
-        "iat": now,
-        "exp": now + 300,
-        "jti": secrets.token_hex(8),
-    }
-    header_part = encode_part(
-        json.dumps(header, separators=(",", ":")).encode()
-    )
-    payload_part = encode_part(
-        json.dumps(payload, separators=(",", ":")).encode()
-    )
-    signing_input = f"{header_part}.{payload_part}".encode()
-    signature = hmac.new(
-        config.service_secret().encode(),
-        signing_input,
-        hashlib.sha256,
-    ).digest()
-
-    return {
-        "User-Agent": f"{config.CLIENT_ID}@{config.CLIENT_VERSION}",
-        "Content-Type": "application/json",
-        "X-App-ID": config.CLIENT_ID,
-        "X-App-Token": (
-            f"{header_part}.{payload_part}.{encode_part(signature)}"
-        ),
-        "X-App-Region": "Global",
-        "X-App-Version": f"v{config.CLIENT_VERSION}",
-    }
-
-
-def build_service_query() -> dict[str, str | int]:
-    """构建远端服务请求使用的公共查询参数。"""
-    return {
-        "a": config.CLIENT_ID,
-        "t": int(time.time()),
-        "n": secrets.token_hex(8),
-    }
 
 
 if __name__ == '__main__':

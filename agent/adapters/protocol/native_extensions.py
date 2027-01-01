@@ -130,7 +130,7 @@ def with_mcp_environment(
     servers = extensions.get("mcp_servers")
     variable_name = "HELIX_MCP_TOKEN"
     if service_token is not None:
-        if not service_token or config.server_url or config.env is None:
+        if not service_token or config.env is None:
             raise ValueError("本地工具凭据只能用于本机内核")
         servers = extensions.setdefault("mcp_servers", {})
         if not isinstance(servers, dict) or any(name.casefold() == "helix" for name in servers):

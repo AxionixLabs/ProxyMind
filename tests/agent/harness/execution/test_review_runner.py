@@ -89,7 +89,7 @@ async def test_composition_binds_review_runner_dependencies(monkeypatch) -> None
     conversation = SimpleNamespace(transcript_factory=Mock(), history=Mock())
     lifecycle = _Lifecycle(_ApplicationSink())
     controller = SimpleNamespace(
-        local_sessions=Mock(remote=False),
+        local_sessions=Mock(),
         terminals=Mock(),
         features=application_composition.FeatureSettings(),
         agent_settings=application_composition.AgentSettings(),

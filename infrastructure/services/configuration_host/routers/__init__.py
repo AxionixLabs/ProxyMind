@@ -5,11 +5,9 @@ from fastapi import FastAPI
 
 from .basic import basic_router
 from .pref import pref_router
-from .services import service_router
 
 
 def register_routers(app: FastAPI) -> None:
     """注册配置服务路由。"""
     app.include_router(basic_router)
     app.include_router(pref_router)
-    app.include_router(service_router)

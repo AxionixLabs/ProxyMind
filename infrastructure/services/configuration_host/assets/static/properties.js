@@ -14,7 +14,6 @@ export function createProperties(root){
   function valueOf(field){
     if(field.id==="provider-api-key")return byId("provider-api-key-status").textContent||"Not configured";
     if(field.tagName==="SELECT")return field.selectedOptions[0]?.textContent||"Choose";
-    if(field.id==="service-domain")return field.value||"Built-in service";
     return field.value|| (field.type==="number"?"Automatic":"Not set");
   }
   function sync(){
@@ -39,9 +38,8 @@ export function createProperties(root){
     entry.trigger.setAttribute("aria-expanded","false");
     entry.editor.hidden=true;entry.editor.inert=true;
     entry.host.removeAttribute("data-active");
-    if(entry.field.id==="service-domain")root.dispatchEvent(new CustomEvent("property-change",{detail:{id:entry.field.id}}));
     if(focus){
-      const target=entry.field.id==="service-domain"&&!entry.field.value?byId("service-built-in"):entry.trigger;
+      const target=entry.trigger;
       if(!target.disabled&&!target.closest("[hidden],[inert]"))target.focus({preventScroll:true});
     }
   }
@@ -108,7 +106,6 @@ export function createProperties(root){
       const node=entry.field.tagName==="SELECT"?entry.editor.querySelector('[tabindex="0"]'):entry.field;
       node?.focus({preventScroll:true});
     }
-    if(id==="service-domain")root.dispatchEvent(new CustomEvent("property-change",{detail:{id}}));
     return true;
   }
   function add(field,group=null){
@@ -187,7 +184,6 @@ export function createProperties(root){
   }
   capacitySummary.hidden=true;
   model.replaceChildren(nav,panels,capacitySummary);
-  add(byId("service-domain"));
   // Do not mutate geometry between pointerdown and click. A control can
   // replace the active property itself; outside clicks retire only the
   // entry that was active when the click started.
@@ -197,8 +193,7 @@ export function createProperties(root){
   window.addEventListener("blur",()=>{pressed=null;});
   root.addEventListener("click",event=>{
     const previous=event.detail>0?pressed:null;pressed=null;
-    if(previous&&active===previous&&!previous.host.contains(event.target)&&
-      !event.target.closest("#service-custom"))close();
+    if(previous&&active===previous&&!previous.host.contains(event.target))close();
   });
   new MutationObserver(()=>{
     if(active&&active.trigger.closest("[hidden],[inert]"))close();

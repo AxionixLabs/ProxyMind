@@ -7,45 +7,13 @@ import itertools
 import json
 import typing
 from pathlib import Path
-from urllib.parse import urlsplit
-
-from websockets.asyncio.client import (
-    ClientConnection,
-    connect,
-)
-from websockets.exceptions import (
-    InvalidStatus,
-    WebSocketException,
-)
 
 from protocol.schema.json_value import JsonObject
 from protocol.eidos.errors import (
     EidosError,
     TransportClosedError,
-    UnauthorizedError,
     rpc_error,
 )
-
-_CLOUD_WAIT_SECONDS = 90
-
-
-class DirectConnection(connect):
-    """禁止自动重定向，认证及会话只能绑定用户配置的端点。"""
-
-    def process_redirect(self, exc: Exception) -> Exception:
-        """始终保留原始握手错误。"""
-        return exc
-
-
-def _retry_delay(error: InvalidStatus) -> int:
-    """读取网关给出的秒数，缺失或格式不合法时采用协议默认值。"""
-    values = error.response.headers.get_all("Retry-After")
-    if len(values) == 1:
-        raw = values[0].strip()
-        if raw.isascii() and raw.isdecimal():
-            raw = raw.lstrip("0") or "0"
-            return max(1, int(raw)) if len(raw) <= 3 else _CLOUD_WAIT_SECONDS
-    return 2
 
 
 class Connection:
@@ -60,14 +28,13 @@ class Connection:
         self.disconnected = disconnected
         self.pending: dict[int, asyncio.Future[JsonObject]] = {}
         self.sequence = itertools.count(1)
-        self.socket: ClientConnection | None = None
         self.process: asyncio.subprocess.Process | None = None
         self.reader: asyncio.Task[None] | None = None
         self.closed = False
 
     async def start(self, binary: str, overrides: tuple[str, ...], cwd: str | None, env: dict[str, str]) -> None:
         """使用宿主已核验的绝对路径启动本地子进程。"""
-        if self.socket or self.process or self.closed or not Path(binary).is_absolute():
+        if self.process or self.closed or not Path(binary).is_absolute():
             raise EidosError("无效的本地内核入口或连接状态")
         args = [part for value in overrides for part in ("--config", value)]
         self.process = await asyncio.create_subprocess_exec(
@@ -78,81 +45,17 @@ class Connection:
         assert self.process.stdout is not None
         self.reader = asyncio.create_task(self._receive(self.process.stdout.readline), name="eidos-stdio")
 
-    async def connect(
-        self, url: str, token_provider: typing.Callable[[str | None], typing.Awaitable[str]], timeout: float,
-    ) -> None:
-        """仅在协议升级前等待云端就绪，所有尝试共用一个可取消的等待窗口。"""
-        if self.closed or self.process or self.socket:
-            raise EidosError("无效的内核连接状态")
-        try:
-            address = urlsplit(url)
-            valid = (
-                address.hostname and address.username is None and address.port != 0
-                and not address.netloc.endswith(":") and "\\" not in address.netloc
-                and url == f"wss://{address.netloc}/v1/eidos/ws"
-            )
-        except ValueError:
-            valid = False
-        if not valid:
-            raise ValueError("Invalid Cloud connection settings.")
-        deadline = asyncio.get_running_loop().time() + _CLOUD_WAIT_SECONDS
-        try:
-            async with asyncio.timeout_at(deadline):
-                self.socket = await self._handshake(url, token_provider, timeout, deadline)
-        except TimeoutError:
-            raise TransportClosedError("Cloud did not become ready in time. Please retry.") from None
-        self.reader = asyncio.create_task(self._receive(self.socket.recv), name="eidos-ws")
-
-    async def _handshake(
-        self, url: str, token_provider: typing.Callable[[str | None], typing.Awaitable[str]], timeout: float, deadline: float,
-    ) -> ClientConnection:
-        """只重试临时连接故障和服务未就绪，整次握手最多因拒绝换票一次。"""
-        rejected = None
-        refreshed = False
-        while True:
-            token = await token_provider(rejected)
-            rejected = None
-            if not token:
-                raise UnauthorizedError("Sign in to Cloud with /env.")
-            if not token.isascii() or not token.isprintable() or " " in token:
-                raise ValueError("内核访问令牌无效")
-            try:
-                return await DirectConnection(
-                    url, additional_headers={"Authorization": f"Bearer {token}"},
-                    proxy=None, compression=None, open_timeout=timeout, close_timeout=2, max_size=64 * 1024 * 1024,
-                )
-            except InvalidStatus as error:
-                if error.response.status_code == 401:
-                    if refreshed:
-                        raise UnauthorizedError("Cloud sign-in expired. Sign in again with /env.") from None
-                    refreshed = True
-                    rejected = token
-                    continue
-                if error.response.status_code != 503:
-                    raise TransportClosedError("Cloud connection rejected.") from None
-                delay = _retry_delay(error)
-            except (ConnectionError, TimeoutError):
-                delay = 2
-            except (OSError, WebSocketException, ValueError):
-                raise TransportClosedError("无法连接指定的执行内核") from None
-            if asyncio.get_running_loop().time() + delay >= deadline:
-                raise TransportClosedError("Cloud did not become ready in time. Please retry.")
-            await asyncio.sleep(delay)
-
     async def send(self, message: JsonObject) -> None:
         """将一帧完整写入缓冲区，再等待背压解除。"""
         if self.closed:
             raise TransportClosedError("内核连接已关闭")
         try:
             frame = json.dumps(message, ensure_ascii=False, allow_nan=False)
-            if self.socket:
-                await self.socket.send(frame)
-                return
             if not self.process or not self.process.stdin:
                 raise TransportClosedError("内核连接尚未建立")
             self.process.stdin.write(frame.encode() + b"\n")
             await self.process.stdin.drain()
-        except (OSError, RuntimeError, WebSocketException) as exc:
+        except (OSError, RuntimeError) as exc:
             self._fail("内核写入中断")
             raise TransportClosedError("内核写入中断") from exc
 
@@ -179,7 +82,7 @@ class Connection:
                 if not isinstance(data, dict):
                     raise ValueError("frame")
                 self._dispatch(data)
-        except (ValueError, TypeError, EidosError, OSError, WebSocketException, asyncio.QueueFull) as exc:
+        except (ValueError, TypeError, EidosError, OSError, asyncio.QueueFull) as exc:
             reason = f"内核通信失败 ({type(exc).__name__})"
         finally:
             self._fail(reason)
@@ -224,8 +127,6 @@ class Connection:
     async def close(self) -> None:
         """先关闭输入让内核正常退出，超时后回收本连接启动的进程。"""
         self._fail("内核连接已关闭")
-        if self.socket:
-            await self.socket.close()
         proc = self.process
         if proc:
             if proc.stdin:

@@ -56,7 +56,6 @@ def _default_prefs() -> dict[str, typing.Any]:
     """返回偏好配置的默认结构。"""
     return {
         "primary": _default_slot(),
-        "hosted_tools": _default_hosted_tools()
     }
 
 
@@ -64,7 +63,6 @@ def config_to_preferences(config: dict[str, typing.Any]) -> dict[str, typing.Any
     """把有效配置转换为偏好运行时结构。"""
     cfg = copy.deepcopy(config)
     model = _as_dict(cfg.get("model"))
-    hosted = _as_dict(cfg.get("hosted_tools"))
 
     def convert_slot(slot: dict[str, typing.Any]) -> dict[str, typing.Any]:
         return {
@@ -85,7 +83,6 @@ def config_to_preferences(config: dict[str, typing.Any]) -> dict[str, typing.Any
     primary = _as_dict(model.get("primary"))
     return {
         "primary": convert_slot(primary),
-        "hosted_tools": _normalize_hosted_tools(hosted),
     }
 
 
@@ -102,29 +99,6 @@ def _as_bool(value: typing.Any, default: bool = False) -> bool:
     if isinstance(value, (int, float)):
         return bool(value)
     return default
-
-
-def _default_hosted_tools() -> dict[str, typing.Any]:
-    """返回默认托管工具配置。"""
-    return {
-        "groups": {
-            "perf_engine": False,
-            "sandbox_cloud": False
-        }
-    }
-
-
-def _normalize_hosted_tools(value: typing.Any) -> dict[str, typing.Any]:
-    """规范化托管工具偏好。"""
-    data = value if isinstance(value, dict) else {}
-    groups = data.get("groups") if isinstance(data.get("groups"), dict) else {}
-
-    return {
-        "groups": {
-            "perf_engine": _as_bool(groups.get("perf_engine"), False),
-            "sandbox_cloud": _as_bool(groups.get("sandbox_cloud"), False)
-        }
-    }
 
 
 def _normalize_reasoning_effort(value: typing.Any) -> str:
@@ -244,12 +218,7 @@ class Preferences(object):
         """将输入配置规范化为内部使用的偏好结构。"""
         primary = payload.get("primary") or {}
 
-        prefs = {
-            "primary": cls._normalize_slot(primary),
-            "hosted_tools": _normalize_hosted_tools(payload.get("hosted_tools"))
-        }
-
-        return prefs
+        return {"primary": cls._normalize_slot(primary)}
 
     async def _load_config_pref(self) -> dict[str, typing.Any]:
         """读取本地 config.toml 并转换为运行时偏好结构。"""
@@ -272,7 +241,6 @@ class Preferences(object):
 
         self.prefs = self._normalize_pref_payload(prefs)
         primary = self.prefs.get("primary") or {}
-        hosted_groups = (self.prefs.get("hosted_tools") or {}).get("groups") or {}
 
         observe(
             "preferences.loaded",
@@ -280,7 +248,6 @@ class Preferences(object):
             route=primary.get("route"),
             enabled=bool(primary.get("enabled")),
             model_configured=bool(primary.get("model")),
-            hosted_groups_enabled=sum(bool(value) for value in hosted_groups.values()),
         )
 
 

@@ -29,7 +29,6 @@ from agent.adapters.protocol.native_extensions import (
 )
 from agent.adapters.protocol.native_history import recorded_turn
 from agent.adapters.protocol.native_sessions import (
-    NativeConnection,
     NativeSessions,
     connect_thread,
 )
@@ -133,7 +132,6 @@ class NativeOutput:
     last_plan: PlanUpdateView | None = None
     proposed_plans: set[str] = field(default_factory=set)
     review_summary: tuple[str, str] | None = None
-    connection: NativeConnection | None = None
     reviews: dict[str, bool] = field(default_factory=dict)
     source_thread: tuple[str, EidosClient] | None = None
     hook_runs: dict[str, bool] = field(default_factory=dict)
@@ -588,10 +586,7 @@ class NativeKernel:
                 client_message_id=ctx.turn_id if execution.goal is None and not self.review and not self.user_shell else None,
             )
             try:
-                cloud_host = self.runtime.cloud_host
-                if self.review and cloud_host:
-                    raise RuntimeError("Local Git review is unavailable in Cloud. Switch to Local with /env.")
-                callbacks = HostCallbacks(ctx, preferences, self.elicitation, cloud_host=cloud_host)
+                callbacks = HostCallbacks(ctx, preferences, self.elicitation)
                 sink.host = callbacks
                 result = await self._execute(execution, callbacks, sink)
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
@@ -655,9 +650,9 @@ class NativeKernel:
         token = self.runtime.service_token
         config = with_mcp_environment(
             config, extensions,
-            service_token=await token() if token and not config.server_url and not self.review and not self.user_shell else None,
+            service_token=await token() if token and not self.review and not self.user_shell else None,
         )
-        params = {} if config.cloud else local_thread_options(execution)
+        params = local_thread_options(execution)
         try:
             async with connect_thread(
                 self.runtime, self.sessions, host, config, params, extensions, self.history, review=self.review,
@@ -666,7 +661,6 @@ class NativeKernel:
                 if not tid:
                     raise RuntimeError("内核未确认线程")
                 await verify_hooks(client, tid, extensions)
-                sink.connection = connection
                 result = await self._submit(client, tid, execution, sink)
                 if result.reason == "input_rejected" and connection.initial_binding is not None:
                     connection.initial_binding.discard(tid)
@@ -726,43 +720,15 @@ class NativeKernel:
     ) -> RunResult:
         """绑定活动轮次控制并在取消时核验内核结果。"""
         from protocol.eidos.client import EidosError
-        from protocol.eidos.errors import (
-            InvalidRequestError,
-            TransportClosedError,
-        )
+        from protocol.eidos.errors import InvalidRequestError
 
         if sink.host is not None and not self.review:
             sink.host.active_turn = (tid, turn_id)
         try:
-            previous: TurnInputReceipts | None = None
-            retry_after = 0.0
-            while True:
-                try:
-                    with bind_turn_input(
-                        None if self.review else self.sessions, client, tid, turn_id, execution, sink.transcript, sink.input_event,
-                        previous=previous,
-                    ) as sink.active_input:
-                        if previous is not None:
-                            current = await recorded_turn(client, client.receipts, tid, previous.key, include_active=True)
-                            if current is None or current.id != turn_id:
-                                return await sink.finish(None)
-                            if current.status.value != "inProgress":
-                                return await sink.finish(current)
-                        return await sink.stream(client, turn_id)
-                except TransportClosedError:
-                    connection = sink.connection
-                    if self.review or not connection or not connection.config.cloud or not sink.active_input:
-                        raise
-                    # 云端连接有固定租期，允许长轮次跨多次续期，但连续断线须停止恢复。
-                    if previous and asyncio.get_running_loop().time() < retry_after:
-                        raise
-                    previous = sink.active_input
-                    client.unregister_turn_notifications(turn_id)
-                    await sink.project_progress(turn_id, "Eidos", "Connection lost. Resuming the current turn.")
-                    await connection.reconnect(self.runtime, tid, turn_id)
-                    retry_after = asyncio.get_running_loop().time() + 30
-                    client = connection.client
-                    sink.source_thread = (tid, client)
+            with bind_turn_input(
+                None if self.review else self.sessions, client, tid, turn_id, execution, sink.transcript, sink.input_event,
+            ) as sink.active_input:
+                return await sink.stream(client, turn_id)
         except asyncio.CancelledError:
             if sink.host is not None:
                 sink.host.end_turn()

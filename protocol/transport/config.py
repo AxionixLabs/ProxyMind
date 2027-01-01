@@ -1,13 +1,10 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import os
-
 from metadata import const
 
 CHARSET            = const.CHARSET
 CLIENT_ID          = const.SERVICE_NAME
-CLIENT_VERSION     = const.APP_VERSION
 
 BASE_URL = r"http://127.0.0.1:3333"
 MCP_ED   = r"/tools/mcp"
@@ -16,31 +13,8 @@ MCP_SERVER_NAME = "tool-service"
 ISSUER   = r"https://auth.tools.local/issuer"
 AUDIENCE = r"tool-service-mcp"
 
-
-DOMAIN = r"https://api.appserverx.com"
-
 KEEPALIVE_SEC         = 300.0
 KEEPALIVE_TIMEOUT_SEC = 3.0
-
-PUBLIC_KEY: bytes = b"""
------BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8xbL4fLFhG4cj0hpoPVS
-3nd9bNgIyvUO3I2yNzY/Rq29idRPOgDfbaGQZuCjiPNAidS9+7HwqLXUqV7+OMKW
-ACQ+wHGgjpeFF9ZqG6WvHEWZgors8RAppL9kUEs9v5BoO0COD1Hm86TZWI8J46sL
-Ebw2XAVKM6SKeTlITZEvINufS7biPBwO3dAIY7dB6x2upiBEQFdI2XZMV3GSLZ6W
-EkE6ZWS3oMID84lFzUPIXxRxA59rlAKZ+fSCJxvg4HxeeR7nkTi0HCdF6h7VtPV5
-RJGiJMXLK0kZ4Q2G7uA1ORJNa5E9n534nhFquHbjF6WJ07GTz8Y1tmYqdovQ1dtP
-cwIDAQAB
------END PUBLIC KEY-----
-"""
-
-
-def service_secret() -> str:
-    """获取当前应用的远端请求签名凭据。"""
-    secret = os.environ.get("RUNTIME_SERVICE_SECRET", "").strip()
-    if not secret:
-        raise RuntimeError("RUNTIME_SERVICE_SECRET is required for signed requests")
-    return secret
 
 
 if __name__ == '__main__':

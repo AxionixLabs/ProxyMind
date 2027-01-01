@@ -468,7 +468,7 @@ async def test_inline_review_dispatch_freezes_typed_input_without_menu() -> None
     )
     dispatcher = TuiCommandDispatcher(
         host,
-        SimpleNamespace(context=SimpleNamespace(remote=False)),
+        SimpleNamespace(),
         SimpleNamespace(),
         SimpleNamespace(),
         protocol_client=Mock(spec=LocalSessionsPort),
@@ -503,7 +503,7 @@ async def test_review_target_resolution_failure_is_visible_before_turn_creation(
     )
     dispatcher = TuiCommandDispatcher(
         host,
-        SimpleNamespace(context=SimpleNamespace(remote=False)),
+        SimpleNamespace(),
         SimpleNamespace(),
         SimpleNamespace(),
         protocol_client=Mock(spec=LocalSessionsPort),

@@ -28,7 +28,6 @@ from agent.protocol.json_value import ThawedJsonValue
 from agent.domain.policies import PermissionSettings
 from agent.harness.execution.resources import ExecutionResources
 from agent.harness.process_resources import ProcessResourceOwner
-from agent.harness.sessions.environment import EnvironmentSession
 from agent.harness.sessions.root import RootConversationSession
 from agent.harness.sessions.workspace_change import WorkspaceChange
 from agent.ports import (
@@ -40,10 +39,6 @@ from agent.ports import (
     ProcessResourcePort,
     TurnCompletionPresenterPort,
 )
-from agent.ports.environment import (
-    EnvironmentChoice,
-    EnvironmentSwitchError,
-)
 from agent.ports.presentation import ApplicationView
 from agent.stores.agents.graph import HistoricalAgentIndex
 from agent.stores.runs.store import SQLiteRunStore
@@ -53,7 +48,6 @@ from agent.stores.sessions import (
     normalize_workspace,
 )
 from agent.stores.sessions.deletion import SQLiteSessionDeletionStore
-from infrastructure.config.execution_environment import EnvironmentSettings
 from infrastructure.config.hooks import HookManager
 from infrastructure.config.layers import ConfigResolution
 from infrastructure.config.paths import ApplicationLayout
@@ -118,12 +112,10 @@ def _observe_resource_close_failure(
     )
 
 
-def _session_stores(
-    directory: Path | None,
-) -> tuple[LocalConversationHistory, ConversationTranscriptStore, SQLiteSessionDeletionStore]:
-    """按执行端分隔会话目录和历史索引，其余账本以独立会话标识寻址。"""
-    store = ConversationHistoryStore(directory / "history.db" if directory else conversation_history_db_path())
-    transcripts = ConversationTranscriptStore(directory / "sessions" if directory else None)
+def _session_stores() -> tuple[LocalConversationHistory, ConversationTranscriptStore, SQLiteSessionDeletionStore]:
+    """装配本地会话历史、记录及删除账本。"""
+    store = ConversationHistoryStore(conversation_history_db_path())
+    transcripts = ConversationTranscriptStore()
     history = LocalConversationHistory(
         store,
         existing_transcript_path_for=transcripts.existing_path_for_session,
@@ -214,7 +206,7 @@ class ApplicationHost:
             turn_completion_presenter,
         )
 
-        history, transcripts, deletion_store = _session_stores(None)
+        history, transcripts, deletion_store = _session_stores()
         legacy_approval_coordinator = ApprovalCoordinator(
             approval_presenter,
             snapshot_error_handler=_observe_approval_snapshot_failure,
@@ -273,9 +265,6 @@ class ApplicationHost:
         self.file_search = NativeFileSearch(self.local_sessions.runtime)
         self.thread_tasks = NativeTasks(self.local_sessions)
         self.terminals = NativeTerminals(self.local_sessions, self.conversation)
-        self._local_runtime = self.local_sessions.runtime
-        self._environment_settings = EnvironmentSettings(state_home(), config_session)
-        self.environment = EnvironmentSession(self._environment_settings, self._activate_environment)
         self.service_runtime = ServiceRuntimeOwner()
 
         self.resources: ProcessResourcePort = ProcessResourceOwner(
@@ -304,45 +293,6 @@ class ApplicationHost:
             return self.execution.service_token()
         except AppError as error:
             raise RuntimeError(str(error.message)) from None
-
-    async def _activate_environment(self, choice: EnvironmentChoice, *, restore: bool) -> None:
-        """装配独立运行目标，只有显式切换成功才写入用户选择。"""
-        sessions = self.local_sessions
-        if sessions.active_threads or sessions.controls:
-            raise EnvironmentSwitchError("Finish the current turn before switching environments.")
-        runtime = self._local_runtime
-        if choice.remote:
-            origin = choice.server_url
-            runtime = runtime.cloud(origin, lambda rejected: self._environment_settings.token(origin, rejected))
-            if not restore:
-                try:
-                    await runtime.probe()
-                except EnvironmentSwitchError:
-                    raise
-                except (RuntimeError, OSError, ValueError):
-                    raise EnvironmentSwitchError("Cannot connect to Cloud. Check the server address and try again.") from None
-        if runtime.server_url == sessions.runtime.server_url:
-            await sessions.close()
-            return
-        history, transcripts, deletion = _session_stores(runtime.home if choice.remote else None)
-        search = NativeFileSearch(runtime)
-
-        def publish() -> None:
-            """在旧连接关闭后同步替换后续轮次所用的全部引用。"""
-            if not restore:
-                self._environment_settings.save(choice)
-            sessions.rebind(runtime, history, transcripts.writer, transcripts.path_for_session)
-            self.file_search = search
-            self.execution.external_mcp.reset()
-
-        await sessions.close()
-        await self.conversation.switch_environment(
-            history=history,
-            transcript_path_for=transcripts.path_for_session,
-            transcript_factory=transcripts.writer,
-            deletion_store=deletion,
-            publish=publish,
-        )
 
     async def _close_execution(self) -> None:
         """先停用内核回调，再释放宿主扩展。"""
@@ -418,8 +368,6 @@ class ApplicationHost:
 
     async def skill_catalog(self) -> tuple[SkillSpec, ...]:
         """为当前工作区加载内核技能，目录不可用时仍允许用户进入输入界面。"""
-        if self.local_sessions.remote:
-            return ()
         try:
             return await self.local_sessions.runtime.list_skills(str(self.history_workspace))
         except (ImportError, OSError, RuntimeError, ValueError) as error:

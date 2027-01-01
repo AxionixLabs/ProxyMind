@@ -10,10 +10,6 @@ class TransportClosedError(EidosError):
     """连接丢失，不能推断已发送操作的执行结果。"""
 
 
-class UnauthorizedError(TransportClosedError):
-    """升级请求未通过身份校验，此时尚未发送任何内核操作。"""
-
-
 class JsonRpcError(EidosError):
     """保留服务端明确返回的错误码与说明。"""
 

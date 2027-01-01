@@ -5,7 +5,6 @@ import asyncio
 import contextlib
 import json
 import os
-import re
 import secrets
 import sqlite3
 import subprocess
@@ -153,45 +152,6 @@ async def test_child_control_requires_current_parent_and_live_turn(tmp_path, nam
     with pytest.raises(ValueError, match="没有"):
         await agents.interrupt("sid", "child")
     client.turn_interrupt.assert_awaited_once_with("child", "active")
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("state", ["inProgress", "completed", "missing"])
-async def test_server_stream_restores_only_original_turn_without_replaying(tmp_path, state):
-    from protocol.eidos.errors import TransportClosedError
-    from protocol.schema.eidos import Turn
-
-    runtime = NativeRuntime(None, tmp_path).cloud("https://example.invalid", AsyncMock())
-    sessions = NativeSessions(runtime, Mock(), lambda: str(tmp_path), Mock(), Mock())
-    kernel = NativeKernel(runtime, Mock(), sessions=sessions)
-    ctx = SimpleNamespace(cid="c", sid="s", turn_id="t", session_state=Mock())
-    execution = SimpleNamespace(context=ctx, message="start", input_payload={}, goal=None)
-    client, fresh = AsyncMock(), AsyncMock()
-    client.unregister_turn_notifications = Mock()
-    fresh.unregister_turn_notifications = Mock()
-    client.receipts = fresh.receipts = Mock()
-    client.submit_once.return_value = native_api.TurnSubmission("original", True)
-    events = []
-    sink = Mock(input_event=events.append, project_progress=AsyncMock())
-    sink.connection = SimpleNamespace(
-        client=fresh, config=await runtime.configure("", {}, None), reconnect=AsyncMock(),
-    )
-    sink.stream = AsyncMock(side_effect=[TransportClosedError("test"), RunResult(status="completed")])
-    sink.finish = AsyncMock(return_value=RunResult(status="reconciliation_required" if state == "missing" else "completed"))
-    turn = None if state == "missing" else Turn(id="original", status=state, items=[])
-    with patch("agent.adapters.protocol.native.recorded_turn", AsyncMock(return_value=turn)):
-        result = await kernel._submit(client, "thread", execution, sink)
-    client.submit_once.assert_awaited_once()
-    fresh.submit_once.assert_not_awaited()
-    sink.connection.reconnect.assert_awaited_once_with(runtime, "thread", "original")
-    assert [event.type for event in events] == ["turn.started"]
-    assert result.ok == (state != "missing")
-    if state == "inProgress":
-        assert sink.stream.await_args.args == (fresh, "original")
-    else:
-        sink.stream.assert_awaited_once()
-        sink.finish.assert_awaited_once_with(turn)
-    assert not sessions.active_threads
 
 
 @pytest.mark.anyio
@@ -1159,108 +1119,6 @@ async def test_native_sky_catalog_approval_and_reset(tmp_path, repository_root):
 
 
 @pytest.mark.anyio
-async def test_websocket_native_server_authentication_and_reconnect(tmp_path, repository_root, monkeypatch):
-    from unittest.mock import call
-
-    from agent.adapters.protocol.native_history import recorded_turn
-    from protocol.eidos.connection import DirectConnection
-    from protocol.eidos.errors import TransportClosedError
-
-    local = NativeRuntime.discover(repository_root, tmp_path)
-    if not local.binary or not local.binary.is_file():
-        pytest.skip("Requires EIDOS_SERVER_BIN")
-    cwd = str(tmp_path.resolve())
-    token = tmp_path / "ws.token"
-    token.write_text(secrets.token_urlsafe(), encoding="ascii")
-    token.chmod(0o600)
-    env = {name: value for name, value in os.environ.items() if name in {"PATH", "SYSTEMROOT", "TEMP", "TMPDIR"}}
-    env.update(HOME=cwd, AGENT_HOME=cwd, USERPROFILE=cwd)
-    started, release = threading.Event(), threading.Event()
-    requests = []
-
-    class Model(BaseHTTPRequestHandler):
-        def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            requests.append(body["model"])
-            started.set()
-            if release.wait(20):
-                _send_chat_reply(self, body["model"], {"role": "assistant", "content": "confirmed"})
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
-        profile = {"primary": {
-            "enabled": True, "provider": "local", "model": "local", "route": "chat_completions",
-            "base_url": f"http://127.0.0.1:{server.server_port}/v1",
-        }}
-        startup = await local.configure(cwd, profile, None)
-        options = [part for override in startup.config_overrides for part in ("-c", override)]
-        proc = await asyncio.create_subprocess_exec(
-            startup.server_bin, *options, "--listen", "ws://127.0.0.1:0", "--ws-auth", "capability-token",
-            "--ws-token-file", str(token), cwd=tmp_path, env=env, stderr=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.DEVNULL,
-        )
-        worker = threading.Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            async with asyncio.timeout(30):
-                while line := await proc.stderr.readline():
-                    if match := re.search(rb"ws://127\.0\.0\.1:\d+", line):
-                        url = match[0].decode()
-                        break
-                else:
-                    pytest.fail("未收到原生服务监听地址")
-
-                # 原生服务仅监听回环 WS。测试只替换 TLS 终结点，鉴权、协议和断线均走真实内核。
-                def connect_to_kernel(endpoint, **options):
-                    assert endpoint == "wss://kernel.invalid/v1/eidos/ws"
-                    return DirectConnection(f"{url}/v1/eidos/ws", **options)
-
-                monkeypatch.setattr("protocol.eidos.connection.DirectConnection", connect_to_kernel)
-                secret = token.read_text(encoding="ascii")
-                provider = AsyncMock(side_effect=["invalid", secret, secret])
-                runtime = local.cloud("https://kernel.invalid", provider)
-                runtime.home.mkdir(parents=True)
-                config = await runtime.configure(cwd, {}, None)
-                assert secret not in repr(config)
-                connection = NativeConnection(config, {"cwd": cwd})
-                try:
-                    await connection.open(runtime.home)
-                    assert provider.await_args_list == [call(None), call("invalid")]
-                    client = connection.client
-                    thread = await client.thread_start({})
-                    connection.verify_permissions(thread, restoring=False)
-                    tid = connection.tid = thread.thread.id
-                    items = [{"type": "text", "text": "once"}]
-                    start = await client.submit_once(tid, "key", items, {})
-                    assert start.submitted and start.turn_id
-                    assert await asyncio.to_thread(started.wait, 10)
-                    connection.host = SimpleNamespace(active_turn=(tid, start.turn_id))
-                    # 切断真实传输，模型继续等待，订阅原轮次后才允许它完成。
-                    await client.connection.socket.close()
-                    with pytest.raises(TransportClosedError):
-                        await client.wait_for_turn_completed(start.turn_id)
-                    await connection.reconnect(runtime, tid, start.turn_id)
-                    assert provider.await_args_list == [call(None), call("invalid"), call(None)]
-                    fresh = connection.client
-                    active = await recorded_turn(fresh, fresh.receipts, tid, "key", include_active=True)
-                    assert active.id == start.turn_id and active.status.value == "inProgress"
-                    release.set()
-                    done = await fresh.wait_for_turn_completed(start.turn_id)
-                    assert done.turn.id == start.turn_id and done.turn.status.value == "completed"
-                    repeated = await fresh.submit_once(tid, "key", items, {})
-                    assert not repeated.submitted and repeated.turn_id == start.turn_id
-                    assert requests == ["local"] and not fresh.events.turns
-                finally:
-                    await connection.close()
-        finally:
-            release.set()
-            if proc.returncode is None:
-                proc.kill()
-            await proc.wait()
-            server.shutdown()
-            worker.join()
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize("interactive", [False, True])
 async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repository_root, interactive):
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
@@ -1697,7 +1555,6 @@ def _native_terminal(
     import tomlkit
 
     from tests.fixtures import public_identifiers as published
-    from tests.fixtures.interactive_login import seed_interactive_login
     from tests.pty import (
         PtyKey,
         spawn_terminal,
@@ -1706,7 +1563,6 @@ def _native_terminal(
     root = tmp_path.resolve()
     workspace = root / "workspace"
     workspace.mkdir(exist_ok=True)
-    seed_interactive_login(root / "state")
     runtime = NativeRuntime.discover(repository_root, root)
     if runtime.binary is None or not runtime.binary.is_file():
         pytest.skip("Requires the native host binary")

@@ -13,7 +13,6 @@ class PromptContext(object):
     model: str
     workspace_label: str = ""
     permissions_label: str = ""
-    remote: bool = False
 
 
 class InteractionPort(ApprovalPresenterPort, typing.Protocol):

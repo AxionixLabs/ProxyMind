@@ -42,8 +42,7 @@ class TuiSessionState(object):
         model: str,
         workspace_label: str,
         model_override: str | None = None,
-        permissions: PermissionSettings,
-        remote: bool = False,
+        permissions: PermissionSettings
     ) -> None:
         self.pref_config = pref_config
         self.model = model
@@ -51,7 +50,6 @@ class TuiSessionState(object):
         self.reasoning_effort_override: str | None = None
         self.workspace_label = workspace_label
         self.permissions = permissions
-        self.remote = remote
         self.recovery_retryable = True
 
         self._pending_prompt_extras: dict[str, typing.Any] | None = None
@@ -67,8 +65,7 @@ class TuiSessionState(object):
         model_override: str | None = None
     ) -> "TuiSessionState":
         """根据控制器缓存和已预载的运行时上下文创建会话状态。"""
-        remote = runtime.context.remote
-        pref_config = {} if remote else apply_primary_model_override(
+        pref_config = apply_primary_model_override(
             host.settings.preference_config(),
             model_override,
         )
@@ -79,13 +76,10 @@ class TuiSessionState(object):
             model_override=model_override,
             workspace_label=runtime.context.workspace_label,
             permissions=host.settings.permissions,
-            remote=remote,
         )
 
     def prompt_context(self) -> PromptContext:
         """生成当前输入区和 footer 使用的上下文。"""
-        if self.remote:
-            return PromptContext(model="", remote=True)
         return PromptContext(
             model=primary_model_prompt_label(self.pref_config, self.model),
             workspace_label=self.workspace_label,
@@ -98,8 +92,6 @@ class TuiSessionState(object):
 
     async def refresh_for_prompt(self, host: "TuiApplicationHost") -> None:
         """在等待用户输入期间刷新偏好和工作区标签。"""
-        if self.remote:
-            return
         await self.refresh_preferences(host)
 
         now = time.monotonic()
@@ -120,8 +112,6 @@ class TuiSessionState(object):
         ttl_sec: float | None = None,
     ) -> dict[str, typing.Any]:
         """刷新偏好配置并保持模型字段同步。"""
-        if self.remote:
-            return {}
         if ttl_sec is None:
             pref_config = await host.settings.fresh_preferences()
         else:
@@ -232,12 +222,6 @@ async def preload_tui_prompt_context(host: "ResumeApplicationHost", *, resuming:
     runtime.bind_context_usage(host.conversation.context_usage, pending=resuming)
     runtime.input_model.file_search.bind(host.file_search)
     runtime.set_process_status_label("")
-    if host.environment.remote:
-        runtime.input_model.set_skills(())
-        runtime.set_prompt_context(PromptContext(model="", remote=True))
-        if runtime.directory_trust_active:
-            await runtime.finish_directory_trust()
-        return
 
     selection = SkillSelection.parse(host.settings.config.load().get("skills"))
     runtime.input_model.set_skills(selection.selected(await host.skill_catalog()))

@@ -81,13 +81,9 @@ class BoundRootTurnRunner:
         **kwargs: typing.Any,
     ) -> RunResult:
         """执行绑定进程级能力的根轮次。"""
-        remote = controller.local_sessions.remote
-        if remote:
-            # 仅供宿主呈现内核的审批请求。本机的免确认选项不影响云端，也不覆盖服务端策略。
-            kwargs["permissions"] = PermissionSettings("read-only", "on-request")
         return await run_root_turn(
             controller.conversation,
-            {} if remote else pref_config,
+            pref_config,
             message=message,
             kernel=NativeKernel(
                 controller.local_sessions.runtime, controller.conversation.history, controller.elicitation,
@@ -140,12 +136,12 @@ def bind_conversation_compactor(host: object) -> ConversationCompactor:
     async def compact(
         *, pref_config: dict[str, typing.Any], source: str, on_progress: CompactProgress | None = None,
     ) -> CompactResult:
-        """每次压缩使用当前环境的连接与工作区。"""
+        """使用本机会话连接和工作区执行压缩。"""
         sessions = host.local_sessions
         return await compact_conversation(
             host.conversation,
             NativeCompaction(sessions.runtime, host.conversation.workspace_root, sessions),
-            pref_config={} if sessions.remote else pref_config,
+            pref_config=pref_config,
             source=source,
             on_progress=on_progress,
         )

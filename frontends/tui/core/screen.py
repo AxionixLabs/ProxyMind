@@ -2227,7 +2227,6 @@ class TuiScreen(ResumePickerScreenPort):
             mode=mode,
             width=self.terminal_width,
             model_label=context.model,
-            remote=context.remote,
             permissions_label=context.permissions_label,
             raw_output_label=(
                 "raw output" if self.document.raw_output_mode else ""

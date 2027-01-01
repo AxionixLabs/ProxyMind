@@ -1,16 +1,14 @@
 // Pure availability contract for configuration actions and editors.
-// Loading, writes, drafts and editor lifetime are independent concerns.
+// Provider writes lock navigation until their result is known.
 export function providerOperation(operation){
   return operation==="provider-save"||operation==="provider-delete";
 }
-export function configurationControls({loaded,operation=null,editing,dirty,validDomain}){
+export function configurationControls({loaded,operation=null,editing}){
   const busy=operation!==null;
   const writable=loaded&&!busy;
   return {
-    save:writable&&dirty&&!editing&&validDomain,
     reload:!busy&&!editing,
     browse:writable&&!editing,
-    drafts:writable,
     editor:writable&&editing
   };
 }

@@ -47,7 +47,7 @@ def test_config_store_keeps_blank_lines_between_table_sections(
         'model_provider = "main"\n'
         '[model_providers.main]\nname = "main"\n'
         '[mcp_servers.playwright]\ncommand = "npx"\n'
-        '[service]\ndomain = ""\n'
+        '[features]\ncomputer = true\n'
         '[skills]\nenabled = []\n'
         '[projects]\n',
         encoding="utf-8",
@@ -67,8 +67,8 @@ def test_config_store_keeps_blank_lines_between_table_sections(
     assert 'command = "npx"\n\n[mcp_servers.review]' in text
     assert (
         'command = "review-server"\n\n'
-        '[service]\n'
-        'domain = ""\n\n'
+        '[features]\n'
+        'computer = true\n\n'
         '[skills]\n'
         'enabled = []\n\n'
         '[projects]\n\n'

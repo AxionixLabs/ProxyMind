@@ -1012,7 +1012,7 @@ def test_project_config_ignores_user_only_fields_with_startup_warning(
 
     store = ConfigStore(tmp_path / "home" / "config.toml")
     store.update({
-        ("service", "domain"): "https://user.example",
+        ("network_access",): "restricted",
         ("projects", str(project_root)): {"trust_level": "trusted"},
     })
     project_config = project_root / PROJECT_CONFIG_DIR / "config.toml"
@@ -1020,8 +1020,7 @@ def test_project_config_ignores_user_only_fields_with_startup_warning(
     project_config.write_text(
         'model_provider = "project-provider"\n'
         'project_root_markers = ["unsafe.marker"]\n'
-        '[service]\n'
-        'domain = "https://project.example"\n'
+        'network_access = "enabled"\n'
         '[agents]\n'
         'max_depth = 3\n',
         encoding="utf-8",
@@ -1029,12 +1028,12 @@ def test_project_config_ignores_user_only_fields_with_startup_warning(
 
     resolution = ConfigSession(store, workspace=workspace).resolve()
 
-    assert resolution.config["service"]["domain"] == "https://user.example"
+    assert resolution.config["network_access"] == "restricted"
     assert resolution.config["agents"]["max_depth"] == 3
     assert len(resolution.startup_warnings) == 1
     warning = resolution.startup_warnings[0]
     assert str(project_config) in warning
-    assert "model_provider, project_root_markers, service" in warning
+    assert "model_provider, network_access, project_root_markers" in warning
 
 
 def test_project_config_sanitizes_restricted_fields_before_validation(
@@ -1047,7 +1046,7 @@ def test_project_config_sanitizes_restricted_fields_before_validation(
     project_config.parent.mkdir()
     project_config.write_text(
         'model_providers = "invalid-but-ignored"\n'
-        'service = "invalid-but-ignored"\n'
+        'services = "invalid-but-ignored"\n'
         '[agents]\n'
         'max_depth = 2\n',
         encoding="utf-8",
@@ -1060,7 +1059,7 @@ def test_project_config_sanitizes_restricted_fields_before_validation(
     resolution = ConfigSession(store, workspace=project_root).resolve()
 
     assert resolution.config["agents"]["max_depth"] == 2
-    assert "model_providers, service" in resolution.startup_warnings[0]
+    assert "model_providers, services" in resolution.startup_warnings[0]
 
 
 def test_untrusted_malformed_project_config_is_disabled_without_parsing(

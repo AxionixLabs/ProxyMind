@@ -93,12 +93,12 @@ def review_target(request: ReviewIntent) -> dict[str, ThawedJsonValue]:
 
 
 def turn_inputs(
-    message: str, attachments: typing.Iterable[typing.Mapping[str, JsonValue]], *, cloud: bool = False,
+    message: str, attachments: typing.Iterable[typing.Mapping[str, JsonValue]],
 ) -> list[dict[str, ThawedJsonValue]]:
     """将冻结的用户内容、图片和文本文件转换为内核输入。"""
     items: list[dict[str, ThawedJsonValue]] = [{"type": "text", "text": message}] if message else []
     for file in attachments:
-        filename = "attachment" if cloud else file.get("filename") or "attachment"
+        filename = file.get("filename") or "attachment"
         data = file.get("data_url")
         text = file.get("text")
         if file.get("kind") == "file" and isinstance(text, str) and text:
@@ -124,8 +124,8 @@ async def bound_inputs(
     """使用当前连接的目录绑定同名技能，路径只取自内核发现的启用项。"""
     from protocol.eidos.client import EidosError
 
-    items = turn_inputs(message, attachments, cloud=bool(runtime.server_url))
-    if runtime.server_url or not has_plain_skill_reference(message):
+    items = turn_inputs(message, attachments)
+    if not has_plain_skill_reference(message):
         return items
     try:
         catalog = await runtime.skill_catalog(client, ctx.cwd)
@@ -246,7 +246,6 @@ class TurnInputReceipts:
 def bind_turn_input(
     sessions: NativeSessions | None, client: EidosClient, tid: str, turn_id: str,
     execution: TurnExecution, transcript: TranscriptSink, input_event: TurnInputEventHandler | None,
-    *, previous: TurnInputReceipts | None = None,
 ) -> typing.Iterator[TurnInputReceipts]:
     """在物理轮次存续期间绑定追加输入，仅在内核确认后写入本地消息。"""
     from protocol.eidos.client import EidosError
@@ -254,10 +253,7 @@ def bind_turn_input(
     from protocol.schema.eidos import TurnSteerResponse
 
     ctx = execution.context
-    if previous is not None and (previous.tid, previous.turn_id, previous.key) != (tid, turn_id, ctx.turn_id):
-        raise ValueError("追加输入回执不属于当前轮次")
-    receipts = previous or TurnInputReceipts(client, tid, turn_id, ctx.turn_id, transcript, input_event)
-    receipts.client = client
+    receipts = TurnInputReceipts(client, tid, turn_id, ctx.turn_id, transcript, input_event)
     outcomes = receipts.outcomes
 
     async def steer(value: SteerTurnInput) -> bool | None:
@@ -299,7 +295,7 @@ def bind_turn_input(
         sessions.controls[scope] = steer
         sessions.active_threads[ctx.sid] = active
     try:
-        if previous is None and input_event is not None:
+        if input_event is not None:
             input_event(MarkerEvent(type="turn.started", cid=ctx.cid, sid=ctx.sid, turn_id=ctx.turn_id))
         yield receipts
     finally:

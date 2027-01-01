@@ -17,7 +17,6 @@ from protocol.eidos.client import (
 from protocol.eidos.errors import (
     EidosError,
     TransportClosedError,
-    UnauthorizedError,
 )
 from protocol.eidos.receipts import ReceiptStore
 from protocol.eidos.requests import ServerReply
@@ -303,39 +302,3 @@ async def test_cancelled_approval_cannot_respond_after_cleanup():
         await client.close()
     assert cleaned.is_set() and not client.interactions.tasks
     client.connection.send.assert_not_awaited()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("url", [
-    "ws://server.invalid/v1/eidos/ws", "ws://127.0.0.1/v1/eidos/ws", "ws://localhost/v1/eidos/ws",
-    "wss://u:p@host/v1/eidos/ws", "wss://host/v1/eidos/ws?token=x", "wss://host/v1/eidos/ws#x",
-    "wss://host/other", "wss:///v1/eidos/ws", "wss://host:65536/v1/eidos/ws",
-])
-async def test_remote_rejects_unsafe_address_before_login(url):
-    provider = AsyncMock(return_value="access")
-    with pytest.raises(ValueError):
-        async with EidosClient(EidosConfig(server_url=url, token_provider=provider)):
-            pytest.fail("不应建立连接")
-    provider.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_remote_requires_login_and_rejects_local_options_before_connecting():
-    endpoint = "wss://host.invalid/v1/eidos/ws"
-    provider = AsyncMock(return_value="")
-    with patch("protocol.eidos.connection.DirectConnection") as ws:
-        for login in (None, provider):
-            with pytest.raises(UnauthorizedError, match="/env"):
-                async with EidosClient(EidosConfig(server_url=endpoint, token_provider=login)):
-                    pytest.fail("未登录时不应建立连接")
-        provider.assert_awaited_once_with(None)
-        provider.reset_mock()
-        with pytest.raises(EidosError, match="远端连接禁止携带本地启动配置"):
-            config = EidosConfig(server_url=endpoint, token_provider=provider, env={"AGENT_MODEL_KEY": "private"})
-            async with EidosClient(config):
-                pytest.fail("不应转发本地凭据")
-        with pytest.raises(EidosError, match="禁止携带远端令牌"):
-            async with EidosClient(EidosConfig(sys.executable, ".", token_provider=provider)):
-                pytest.fail("不应把云端凭据传入本地进程")
-        provider.assert_not_awaited()
-        ws.assert_not_called()

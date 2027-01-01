@@ -46,12 +46,10 @@ PROFILE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 PROJECT_CONFIG_DIR = f".{const.APP_NAME}"
 
 PROJECT_USER_ONLY_ROOTS = frozenset({
-    "hosted_tools",
     "model_provider",
     "model_providers",
     "project_root_markers",
     "projects",
-    "service",
     "services",
     "tui",
     "approvals_reviewer",

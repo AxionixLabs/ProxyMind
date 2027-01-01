@@ -589,30 +589,6 @@ class RootConversationSession:
         )
         return turn
 
-    async def switch_environment(
-        self,
-        *,
-        history: ConversationHistoryPort,
-        transcript_path_for: TranscriptPathProvider,
-        transcript_factory: TranscriptFactory,
-        deletion_store: SessionDeletionStore,
-        publish: Callable[[], None],
-    ) -> None:
-        """先用原存储结束旧会话，再同步切换执行端、历史和记录路径。"""
-        async with self._session_mutation_lock:
-            await self._end(reason="switch")
-            publish()
-            self._history = history
-            self._transcript_path_for = transcript_path_for
-            self._transcript_factory = transcript_factory
-            self._session_deletion_store = deletion_store
-            self._state = ConversationState()
-            self._lifecycle_id += 1
-            self._pending_turns.clear()
-            self._terminal_observed = False
-            self._assistant_reply_snapshot = None
-            self._deleted_identity = None
-
     async def reset(
         self,
         *,

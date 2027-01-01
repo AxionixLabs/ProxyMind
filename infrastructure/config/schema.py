@@ -24,7 +24,6 @@ from infrastructure.config.mcp_oauth import validate_mcp_oauth_options
 from infrastructure.config.providers import (
     DEFAULT_PROVIDER_KIND,
     DEFAULT_REASONING_EFFORT,
-    DEFAULT_ROUTE_NAME,
     SUPPORTED_PROVIDER_KINDS,
     SUPPORTED_REASONING_EFFORTS,
     default_route_for_kind,
@@ -84,19 +83,6 @@ def _as_str_list(value: typing.Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [item for raw in value if (item := str(raw or "").strip())]
-
-
-def _normalize_hosted_tools(raw: typing.Any) -> dict[str, typing.Any]:
-    """规范化云端托管工具配置。"""
-    data = _as_dict(raw)
-    groups = _as_dict(data.get("groups"))
-
-    return {
-        "groups": {
-            "perf_engine": _as_bool(groups.get("perf_engine"), False),
-            "sandbox_cloud": _as_bool(groups.get("sandbox_cloud"), False)
-        }
-    }
 
 
 def _kernel_services(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
@@ -159,68 +145,6 @@ def _normalize_model_slot(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
     }
 
 
-def _default_model_slot(*, enabled: bool | None = None) -> dict[str, typing.Any]:
-    """返回默认模型槽位配置。"""
-    slot: dict[str, typing.Any] = {
-        "provider": "",
-        "name": "",
-        "kind": DEFAULT_PROVIDER_KIND,
-        "route": DEFAULT_ROUTE_NAME,
-        "model": "",
-        "apikey": "",
-        "base_url": "",
-        "reasoning_effort": DEFAULT_REASONING_EFFORT
-    }
-    if enabled is not None:
-        slot["enabled"] = bool(enabled)
-    return slot
-
-
-def _default_effective_config() -> dict[str, typing.Any]:
-    """返回默认的有效配置结构。"""
-    return {
-        "sandbox_mode": "",
-        "approval_policy": "",
-        "approvals_reviewer": "user",
-        "network_access": "restricted",
-        "service": {
-            "domain": ""
-        },
-        "model": {
-            "primary": _default_model_slot(enabled=False)
-        },
-        "skills": {
-            "enabled": [],
-            "disabled": []
-        },
-        "features": normalize_feature_table(None),
-        "hooks": {},
-        "agents": normalize_agent_table(None),
-        "mcp_servers": {},
-        "tui": {
-            "raw_output_mode": False,
-            "scrollback_reflow_line_limit": (
-                DEFAULT_SCROLLBACK_REFLOW_LINE_LIMIT
-            ),
-            "keymap": {
-                "global": {},
-                "chat": {},
-                "composer": {},
-                "editor": {},
-                "pager": {},
-                "list": {},
-                "approval": {},
-            }
-        },
-        "hosted_tools": {
-            "groups": {
-                "perf_engine": False,
-                "sandbox_cloud": False
-            }
-        }
-    }
-
-
 def _validate_effective_model_profiles(config: dict[str, typing.Any]) -> None:
     """校验配置层合并后的 Provider Profile 关系。"""
     providers = _as_dict(config.get("model_providers"))
@@ -265,10 +189,7 @@ def normalize_config(raw: typing.Any) -> dict[str, typing.Any]:
 
     _validate_effective_model_profiles(data)
 
-    defaults = _default_effective_config()
-    service = _as_dict(data.get("service"))
     skills = _as_dict(data.get("skills"))
-    hosted = _as_dict(data.get("hosted_tools"))
     mcp_servers = _as_dict(data.get("mcp_servers"))
     tui = _as_dict(data.get("tui"))
 
@@ -285,12 +206,6 @@ def normalize_config(raw: typing.Any) -> dict[str, typing.Any]:
             _as_str(data.get("network_access"), "restricted").strip()
             or "restricted"
         ),
-        "service": {
-            "domain": _as_str(
-                service.get("domain"),
-                defaults["service"]["domain"]
-            ).strip() or defaults["service"]["domain"]
-        },
         **({"services": _kernel_services(data)} if data.get("services") else {}),
         "model": {"primary": _normalize_model_slot(data)},
         "skills": {
@@ -302,13 +217,11 @@ def normalize_config(raw: typing.Any) -> dict[str, typing.Any]:
         "agents": normalize_agent_table(data.get("agents")),
         "mcp_servers": copy.deepcopy(mcp_servers),
         "tui": _normalize_tui_config(tui),
-        "hosted_tools": _normalize_hosted_tools(hosted)
     }
 
 
 STRING_CONFIG_PATHS = frozenset({
     ("model_provider",),
-    ("service", "domain"),
     ("services", "search"),
     ("services", "images"),
     ("services", "web_search"),
@@ -324,8 +237,6 @@ BOOL_CONFIG_PATHS = frozenset({
     ("features", "subagents"),
     ("features", "exec_permission_approvals"),
     ("features", "request_permissions_tool"),
-    ("hosted_tools", "groups", "perf_engine"),
-    ("hosted_tools", "groups", "sandbox_cloud"),
 })
 
 INTEGER_CONFIG_PATHS = frozenset({
@@ -340,13 +251,10 @@ STRING_LIST_CONFIG_PATHS = frozenset({
 })
 
 TABLE_CONFIG_PATHS = (
-    ("service",),
     ("services",),
     ("model_providers",),
     ("skills",),
     ("features",),
-    ("hosted_tools",),
-    ("hosted_tools", "groups"),
     ("mcp_servers",),
     ("projects",),
     ("hooks",),
@@ -370,11 +278,9 @@ ROOT_CONFIG_FIELDS = frozenset({
     "model_provider",
     "model_providers",
     "project_root_markers",
-    "service",
     "services",
     "skills",
     "features",
-    "hosted_tools",
     "mcp_servers",
     "projects",
     "hooks",
@@ -382,10 +288,7 @@ ROOT_CONFIG_FIELDS = frozenset({
     "tui",
 })
 
-SERVICE_FIELDS = frozenset({"domain"})
 SKILL_FIELDS = frozenset({"enabled", "disabled"})
-HOSTED_TOOL_FIELDS = frozenset({"groups"})
-HOSTED_TOOL_GROUP_FIELDS = frozenset({"perf_engine", "sandbox_cloud"})
 PROJECT_FIELDS = frozenset({"trust_level"})
 
 TUI_FIELDS = frozenset({
@@ -881,26 +784,14 @@ def _validate_known_config(config: dict[str, typing.Any]) -> None:
                 )
 
     nested_fields = (
-        (config.get("service"), SERVICE_FIELDS, "service"),
         (config.get("services"), {"search", "images", "web_search"}, "services"),
         (config.get("skills"), SKILL_FIELDS, "skills"),
         (config.get("features"), FEATURE_CONFIG_FIELDS, "features"),
-        (config.get("hosted_tools"), HOSTED_TOOL_FIELDS, "hosted_tools"),
         (config.get("tui"), TUI_FIELDS, "tui"),
     )
     for value, allowed, dotted in nested_fields:
         if isinstance(value, dict):
             _validate_known_fields(value, allowed, dotted)
-
-    hosted = config.get("hosted_tools")
-    groups = hosted.get("groups") if isinstance(hosted, dict) else None
-
-    if isinstance(groups, dict):
-        _validate_known_fields(
-            groups,
-            HOSTED_TOOL_GROUP_FIELDS,
-            "hosted_tools.groups",
-        )
 
 
 def _normalize_tui_config(value: typing.Any) -> dict[str, typing.Any]:

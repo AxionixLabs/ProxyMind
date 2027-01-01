@@ -99,7 +99,7 @@ async def _unique_input_turn(client: EidosClient, tid: str, message_id: str) -> 
 
 async def recorded_turn(
     client: EidosClient, receipts: ReceiptStore, tid: str, key: str,
-    *, client_message_id: str | None = None, include_active: bool = False,
+    *, client_message_id: str | None = None,
 ) -> Turn | None:
     """按回执定位单轮，持续目标还需核对目标终态，禁止把中间轮次当成成功。"""
     from protocol.schema.eidos import (
@@ -130,7 +130,7 @@ async def recorded_turn(
                 return None
             continue
         if turn.status == TurnStatus.in_progress:
-            return turn if include_active and receipt.turn_id == turn.id and receipts.turn(tid, key) == receipt else None
+            return None
         result = await load_turn_items(client, tid, turn)
         if receipt.turn_id is None and sum(
             isinstance(item.root, UserMessageThreadItem) and item.root.client_id == client_message_id

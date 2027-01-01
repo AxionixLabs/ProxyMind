@@ -16,7 +16,6 @@ from ..storage import (
     create_provider,
     delete_provider,
     load_pref,
-    save_pref,
     set_active_provider,
     update_provider
 )
@@ -37,18 +36,6 @@ async def api_pref_load(request: Request) -> dict[str, typing.Any]:
     return {
         "ok": True,
         "data": load_pref(config_session)
-    }
-
-
-@pref_router.put(path="/api/pref", include_in_schema=False)
-async def api_pref_save(request: Request) -> dict[str, typing.Any]:
-    """保存偏好配置。"""
-    payload = await request.json()
-    config_session: ConfigSession = request.app.state.config_session
-
-    return {
-        "ok": True,
-        "data": save_pref(config_session, payload)
     }
 
 

@@ -385,7 +385,6 @@ def _hook_source_label(entry: HookCatalogEntry) -> str:
         "session flags": "Session flags",
         "cli": "Session flags",
         "plugin": "Plugin",
-        "cloud-managed": "Cloud-managed config",
     }.get(entry.source_scope, "Unknown source")
 
     if entry.source_path:

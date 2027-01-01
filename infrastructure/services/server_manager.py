@@ -37,7 +37,7 @@ class ServerManage(object):
     def __init__(
         self,
         spec: ServiceRuntimeSpec,
-        timeout: float = 0.6,
+        timeout: float | None = None,
         env: dict[str, str] | None = None,
     ):
         """绑定工具服务运行时并初始化本地服务 HTTP 客户端。"""
@@ -48,8 +48,10 @@ class ServerManage(object):
         parsed = urlparse(self.url)
         self.port = int(parsed.port or 80)
 
+        # Windows 回环端口关闭后，系统返回连接拒绝可能需要两秒左右。
+        request_timeout = httpx.Timeout(0.6, connect=3.0) if timeout is None else timeout
         self._client = httpx.AsyncClient(
-            base_url=self.url, timeout=timeout, trust_env=False
+            base_url=self.url, timeout=request_timeout, trust_env=False
         )
 
         self._lifecycle_lock: asyncio.Lock = asyncio.Lock()

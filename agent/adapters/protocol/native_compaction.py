@@ -45,7 +45,7 @@ class NativeCompaction:
         if not self.runtime.home.is_dir():
             yield CompactEvent("failed", error_type="empty_history")
             return
-        binding = ThreadBinding(self.runtime.home, self.runtime.thread_scope(self.cwd), cid, sid)
+        binding = ThreadBinding(self.runtime.home, self.cwd, cid, sid)
         tid = binding.resolve()
         if not tid:
             yield CompactEvent("failed", error_type="empty_history")

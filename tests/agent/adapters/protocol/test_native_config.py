@@ -26,7 +26,7 @@ from protocol.eidos.errors import EidosError
 
 
 @pytest.mark.anyio
-async def test_server_config_does_not_forward_process_options_or_service_credentials(tmp_path):
+async def test_custom_service_credentials_are_only_passed_in_the_kernel_environment(tmp_path):
     routes = {
         "images": {"name": "art", "base_url": "https://image.invalid", "apikey": "art-key", "model": "draw"},
         "search": {"name": "lookup", "base_url": "https://search.invalid", "apikey": "web-key"},
@@ -41,42 +41,6 @@ async def test_server_config_does_not_forward_process_options_or_service_credent
         alias = options[f"services.{name}"]
         assert secret not in str(options)
         assert config.env[options[f"model_providers.{alias}.env_key"]] == secret
-    remote = local.cloud("https://host.invalid", AsyncMock())
-    config = await remote.configure(str(tmp_path), {}, None, user_input=True)
-    assert config.server_url == remote.server_url
-    assert not (config.home or config.cwd or config.env or config.server_bin or config.config_overrides)
-    assert remote.service_config(config) == {}
-    assert "userInput" in config.required_capabilities
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("missing", [None, "approvals", "userInput", "protocol"])
-async def test_remote_compatibility_uses_negotiated_protocol_and_enabled_tools(tmp_path, missing):
-    runtime = NativeRuntime(None, tmp_path).cloud("https://host.invalid", AsyncMock())
-    config = await runtime.configure(str(tmp_path), {}, None, user_input=True)
-    assert config.expected_version is None
-    assert config.tool_capabilities["dynamicTools"] is False
-    tools = ["approvals", "userInput"]
-    protocol = const.KERNEL_PROTOCOL_VERSION
-    client = native_api.EidosClient(config, handler=AsyncMock())
-    client.connection.request = AsyncMock(return_value={
-        "homeDirectory": "/remote", "userAgent": "remote/9.8.7", "serverInfo": {"version": "9.8.7"},
-        "protocolVersion": protocol + 1, "minProtocolVersion": protocol + (missing == "protocol"),
-        "supportedCapabilities": tools, "enabledCapabilities": [tool for tool in tools if tool != missing],
-    })
-    client.connection.send = AsyncMock()
-    try:
-        if missing:
-            with pytest.raises(EidosError):
-                await client.initialize()
-            client.connection.send.assert_not_awaited()
-            assert not client.initialized and not client.interactions.enabled
-        else:
-            await client.initialize()
-            client.connection.send.assert_awaited_once_with({"method": "initialized"})
-            assert client.initialized
-    finally:
-        await client.close()
 
 
 def test_conversation_defaults_preserve_local_instructions(tmp_path):
@@ -108,12 +72,9 @@ async def test_kernel_capabilities_follow_frontend_and_allow_callback_cleanup(tm
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("mode", ["tui", "child", "background", "no_presenter", "shell", "review", "remote"])
+@pytest.mark.parametrize("mode", ["tui", "child", "background", "no_presenter", "shell", "review"])
 async def test_standard_form_negotiation_is_limited_to_local_interactive_roots(tmp_path, mode):
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
-    if mode == "remote":
-        runtime = runtime.cloud("https://host.invalid", AsyncMock())
-        runtime.home.mkdir(parents=True)
     permissions = PermissionSettings("danger-full-access", "never")
     agent = AgentContext.root("sid")
     if mode == "child":
@@ -148,17 +109,7 @@ async def test_standard_form_negotiation_is_limited_to_local_interactive_roots(t
     extensions = init.args[1]["capabilities"]["extensions"]
     assert ("openai/standard-form-input" in extensions) is (mode == "tui")
     assert create.args[1].get("threadSource") == ("user" if mode == "tui" else None)
-    if mode == "remote":
-        assert create.args[1] == {}
-    else:
-        assert create.args[1]["sandbox"] == "danger-full-access" and create.args[1]["approvalPolicy"] == "never"
-
-
-def test_cloud_endpoint_and_login_must_be_configured_together(tmp_path):
-    with pytest.raises(ValueError, match="Cloud"):
-        NativeRuntime(None, tmp_path, server_url="wss://host.invalid/v1/eidos/ws")
-    with pytest.raises(ValueError, match="Cloud"):
-        NativeRuntime(Path(sys.executable), tmp_path, token_provider=AsyncMock())
+    assert create.args[1]["sandbox"] == "danger-full-access" and create.args[1]["approvalPolicy"] == "never"
 
 
 @pytest.mark.anyio

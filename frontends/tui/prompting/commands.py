@@ -41,7 +41,6 @@ class TuiCommandSpec(object):
     accepts_arguments: bool = False
     subcommands: tuple[str, ...] = ()
     surface_on_bare: bool = False
-    local_only: bool = False
     stream_policy: StreamCommandPolicy = "reject"
     stream_subcommand_policies: tuple[
         tuple[str, StreamCommandPolicy], ...
@@ -121,37 +120,28 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
         "fork", "/fork", "Fork conversation",
     ),
     TuiCommandSpec(
-        "env", "/env", "Switch environment",
-        surface_on_bare=True,
-    ),
-    TuiCommandSpec(
         "permissions", "/permissions", "Switch permissions",
-        local_only=True,
         surface_on_bare=True,
         stream_policy="settings_settlement",
     ),
     TuiCommandSpec(
         "model", "/model", "Set primary model",
-        local_only=True,
         completion_text="/model ",
         parameterized=True,
         stream_policy="settings_settlement",
     ),
     TuiCommandSpec(
         "provider", "/provider", "Switch model provider",
-        local_only=True,
         surface_on_bare=True,
         stream_policy="settings_settlement",
     ),
     TuiCommandSpec(
         "effort", "/effort", "Set reasoning effort",
-        local_only=True,
         surface_on_bare=True,
         stream_policy="settings_settlement",
     ),
     TuiCommandSpec(
         "preferences", "/preferences", "Open preferences",
-        local_only=True,
         stream_policy="local_snapshot",
     ),
     TuiCommandSpec(
@@ -159,18 +149,15 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
     ),
     TuiCommandSpec(
         "tools", "/tools", "View MCP tools",
-        local_only=True,
         stream_policy="local_snapshot",
     ),
     TuiCommandSpec(
         "hooks", "/hooks", "Manage hooks",
-        local_only=True,
         surface_on_bare=True,
         stream_policy="interactive_panel",
     ),
     TuiCommandSpec(
         "review", "/review", "review my current changes and find issues",
-        local_only=True,
         accepts_arguments=True,
         surface_on_bare=True,
     ),
@@ -181,7 +168,6 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
     ),
     TuiCommandSpec(
         "diff", "/diff", "View Git changes",
-        local_only=True,
         stream_policy="local_snapshot",
     ),
     TuiCommandSpec(
@@ -222,7 +208,6 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
     ),
     TuiCommandSpec(
         "mcp", "/mcp", "Select one MCP service; /mcp <action> manages all services",
-        local_only=True,
         subcommands=("start", "force", "stop", "restart", "status"),
         surface_on_bare=True,
         stream_subcommand_policies=(
@@ -235,38 +220,31 @@ TUI_COMMANDS: typing.Final[tuple[TuiCommandSpec, ...]] = (
     ),
     TuiCommandSpec(
         "tool_service_link", f"/{const.TOOL_SERVICE_COMPONENT}-link", "Connect local MCP",
-        local_only=True,
         surface_on_bare=True,
         stream_policy="background_barrier",
     ),
     TuiCommandSpec(
         "tool_service_mode", f"/{const.TOOL_SERVICE_COMPONENT}-mode", "Set local tool mode",
-        local_only=True,
         surface_on_bare=True,
         stream_policy="settings_settlement",
     ),
     TuiCommandSpec(
         "tool_service_unlink", f"/{const.TOOL_SERVICE_COMPONENT}-unlink", "Unlink local MCP",
-        local_only=True,
     ),
     TuiCommandSpec(
         "tool_service_home", f"/{const.TOOL_SERVICE_COMPONENT}-home", "Open tool service home",
-        local_only=True,
         stream_policy="background_barrier",
     ),
     TuiCommandSpec(
         "tool_service_stop", f"/{const.TOOL_SERVICE_COMPONENT}-stop", "Stop local tool service",
-        local_only=True,
     ),
     TuiCommandSpec(
         "skills", "/skills", "Open skills",
-        local_only=True,
         surface_on_bare=True,
         stream_policy="interactive_panel",
     ),
     TuiCommandSpec(
         "shutdown", "/shutdown", "Stop local services",
-        local_only=True,
         stream_policy="interrupt",
     ),
     TuiCommandSpec(
@@ -604,7 +582,6 @@ class SlashCommandCompleter(Completer):
         self._skills = skills or (lambda: ())
         self._workspace_root = workspace_root or (lambda: Path.cwd())
         self._file_search = file_search or FileSearchManager()
-        self.remote = False
 
     def get_completions(self, document, complete_event):
         """根据当前输入内容生成补全项。"""
@@ -640,8 +617,6 @@ class SlashCommandCompleter(Completer):
 
     def skill_completions(self, document) -> tuple[Completion, ...] | None:
         """返回 skill 查询阶段的全部匹配项。"""
-        if self.remote:
-            return None
         text = document.text_before_cursor
         token = skill_query_token(text)
         if token is None:
@@ -681,10 +656,6 @@ class SlashCommandCompleter(Completer):
             )
             visible_limit = 7
 
-        if self.remote:
-            candidates = [
-                item for item in candidates if not _COMMAND_BY_NAME[item["display"]].local_only
-            ]
         return tuple(
             Completion(
                 item["text"],

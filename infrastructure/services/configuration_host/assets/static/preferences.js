@@ -8,10 +8,7 @@ const surface = byId("awareness");
 const selects = createSelectSurface(surface);
 const properties = createProperties(surface);
 const ui = Object.freeze({
-  saveButton: byId("save-pref"),
   reloadButton: byId("reload-pref"),
-  commit: byId("configuration-commit"),
-  commitStatus: byId("commit-status"),
   note: byId("pref-note"),
   status: byId("pref-status"),
   providerCount: byId("provider-count"),
@@ -33,11 +30,9 @@ const ui = Object.freeze({
   cancelProviderEditorButton: byId("cancel-provider-editor"),
   confirmDialog: byId("confirm-dialog"),
 });
-let prefState = {providers: [], provider_kinds: [], hosted_tools: {groups: {}}};
+let prefState = {providers: [], provider_kinds: []};
 let loaded = false;
 let operation = null;
-let committedTools = null;
-let committedService = null;
 const providerEditor = {
   id: "",
   clearApiKey: false,
@@ -77,41 +72,15 @@ function setMessage(text, kind = "") {
   surface.dataset.feedback = kind;
 }
 
-// One action owner follows navigation without duplicating buttons or drafts.
-export function placeConfigurationCommit(domain){
-  const heading=domain?byId(domain)?.querySelector(".branch-heading"):null;
-  const target=heading||byId("configuration-home");
-  if(ui.commit.parentElement!==target)target.append(ui.commit);
-}
-
-function updateDirty() {
-  const tools = collectPref(), service = collectServiceConfig();
-  const toolsDirty = loaded && committedTools !== JSON.stringify(tools);
-  const serviceDirty = loaded && committedService !== JSON.stringify(service);
-  const dirty = toolsDirty || serviceDirty;
-  // Optical state is a projection of visible drafts, never of stale snapshots.
-  for(const [key,value] of Object.entries({dirty,toolsDirty,serviceDirty,perfEngine:tools.hosted_tools.groups.perf_engine,sandboxCloud:tools.hosted_tools.groups.sandbox_cloud,serviceState:service.domain?"custom":"default"})){
-    if(surface.dataset[key]!==String(value))surface.dataset[key]=String(value);
-  }
-  const validDomain = serviceDomainValid();
-  if(surface.dataset.serviceInvalid!==String(!validDomain))surface.dataset.serviceInvalid = String(!validDomain);
-  const mode = !loaded ? "Checking" : !validDomain ? "Invalid HTTP(S) URL" : (service.domain ? "Custom" : "Built-in") + (serviceDirty ? " · draft" : "");
-  if(byId("service-mode").textContent!==mode)byId("service-mode").textContent=mode;
-  byId("service-domain").setAttribute("aria-invalid", String(!validDomain));
+function syncControls() {
   const editing = !ui.providerEditorView.hidden;
-  const controls=configurationControls({loaded,operation,editing,dirty,validDomain});
-  ui.saveButton.disabled=!controls.save;
+  const controls=configurationControls({loaded,operation,editing});
   ui.reloadButton.disabled=!controls.reload;
-  ui.commit.hidden=!dirty&&operation!=="save";
-  const pending=toolsDirty&&serviceDirty?"Service + Tools":serviceDirty?"Service":"Tools";
-  const commitStatus=operation==="save"?"Saving…":!validDomain?"Invalid URL":editing?"Close model editor":surface.dataset.feedback==="err"?"Retry · "+pending:pending+" draft";
-  if(ui.commitStatus.textContent!==commitStatus)ui.commitStatus.textContent=commitStatus;
   for(const control of [byId("add-provider"),byId("provider-search-toggle"),byId("provider-filter-toggle"),ui.providerSearch,ui.providerKindFilter,ui.providerStatusFilter])control.disabled=!controls.browse;
   byId("provider-search-toggle").dataset.filtered=String(Boolean(ui.providerSearch.value.trim()));
   byId("provider-filter-toggle").dataset.filtered=String(Boolean(ui.providerKindFilter.value||ui.providerStatusFilter.value));
-  for(const id of ["service-domain","service-built-in","service-custom","hosted-tools-perf-engine","hosted-tools-sandbox-cloud"])byId(id).disabled=!controls.drafts;
   for(const button of document.querySelectorAll("[data-clear-target]")){
-    button.disabled=button.closest("#provider-editor")?!controls.editor:!controls.drafts;
+    button.disabled=button.closest("#provider-editor")?!controls.editor:!controls.browse;
   }
   for(const button of ui.providerGrid.querySelectorAll("[data-provider-action]"))button.disabled=!controls.browse;
   for(const field of ui.providerForm.querySelectorAll("input, select")){
@@ -119,10 +88,6 @@ function updateDirty() {
   }
   for(const button of [ui.saveProviderButton,ui.deleteProviderButton,ui.cancelProviderEditorButton])button.disabled=!controls.editor;
   selects.sync(); properties.sync();
-  const custom=Boolean(service.domain)||byId("service-domain-trigger").getAttribute("aria-expanded")==="true";
-  byId("service-built-in").setAttribute("aria-pressed",String(!custom));
-  byId("service-custom").setAttribute("aria-pressed",String(custom));
-  byId("service-address-property").hidden=!custom;
 }
 
 // A single operation owns all disabled states, feedback and navigation locks.
@@ -131,14 +96,14 @@ function setOperation(next,initiating=null){
   const wasProvider=providerWritePending();
   operation=next;
   surface.dataset.configBusy=String(operation!==null);
-  for(const [button,kind] of [[ui.saveButton,"save"],[ui.reloadButton,"load"],[ui.saveProviderButton,"provider-save"],[ui.deleteProviderButton,"provider-delete"]]){
+  for(const [button,kind] of [[ui.reloadButton,"load"],[ui.saveProviderButton,"provider-save"],[ui.deleteProviderButton,"provider-delete"]]){
     button.setAttribute("aria-busy",String(operation===kind));
   }
   // Preserve labels and dimensions; only the operation owner shows progress.
   for(const button of ui.providerGrid.querySelectorAll('[data-provider-action="activate"]')){
     button.setAttribute("aria-busy",String(operation==="activate"&&button===initiating));
   }
-  updateDirty();
+  syncControls();
   if(wasProvider!==providerWritePending())surface.dispatchEvent(new Event("provider-write-change"));
 }
 
@@ -162,16 +127,6 @@ function fieldInputValue(id) {
 function fieldSelectValue(id, fallback = "") {
   const target = byId(id);
   return target ? target.value : fallback;
-}
-
-function checkboxValue(id) {
-  const target = byId(id);
-  return Boolean(target && target.checked);
-}
-
-function setCheckboxValue(id, value) {
-  const target = byId(id);
-  if (target) target.checked = Boolean(value);
 }
 
 function providerIdFromName(value) {
@@ -306,17 +261,7 @@ function renderProviders() {
       [{opacity:0,transform:"translateY(5px) scale(.96)"},{opacity:1,transform:"translateY(0) scale(1)"}],
       {duration:260,easing:"cubic-bezier(.2,.75,.2,1)"});
   }
-  updateDirty();
-}
-
-function hostedToolsConfig(data) {
-  const groups = data?.hosted_tools?.groups || {};
-  return {
-    groups  : {
-      perf_engine   : groups.perf_engine === true,
-      sandbox_cloud : groups.sandbox_cloud === true
-    }
-  };
+  syncControls();
 }
 
 function syncFieldState(input) {
@@ -332,62 +277,16 @@ function syncFieldStates() {
   });
 }
 
-function applyPref(data, preserveTools = false) {
-  const preserveDraft = preserveTools && loaded && committedTools !== JSON.stringify(collectPref());
+function applyPref(data) {
   prefState = data;
   const active = (data.providers || []).find(provider => provider.active);
   surface.dataset.modelState = active?.ready ? "ready" : active ? "incomplete" : "empty";
   if (surface.dataset.activeProvider !== (active?.id || "")) surface.dataset.activeProvider = active?.id || "";
   byId("active-model").textContent = active?.model || active?.name || document.title;
-  const hostedTools = hostedToolsConfig(data);
-
-  if (!preserveDraft) {
-    setCheckboxValue("hosted-tools-perf-engine", hostedTools.groups.perf_engine);
-    setCheckboxValue("hosted-tools-sandbox-cloud", hostedTools.groups.sandbox_cloud);
-  }
-  committedTools = JSON.stringify({hosted_tools: hostedTools});
   populateProviderFilters();
   renderProviders();
-  if(!ui.providerEditorView.hidden)updateDirty();
+  if(!ui.providerEditorView.hidden)syncControls();
   syncFieldStates();
-}
-
-function applyServiceConfig(data) {
-  fieldValue("service-domain", data.domain || "");
-  committedService = JSON.stringify(collectServiceConfig());
-  updateDirty();
-  syncFieldStates();
-}
-
-function collectPref() {
-  return {
-    hosted_tools : {
-      groups  : {
-        perf_engine   : checkboxValue("hosted-tools-perf-engine"),
-        sandbox_cloud : checkboxValue("hosted-tools-sandbox-cloud")
-      }
-    }
-  };
-}
-
-function serviceDomainValid() {
-  const domain = fieldInputValue("service-domain");
-  if (!domain) return true;
-  if (!/^https?:\/\/[^/\s]+/i.test(domain) || /[\s\\]/.test(domain)) return false;
-  try {
-    const url = new URL(domain);
-    return ["http:", "https:"].includes(url.protocol) && Boolean(url.hostname) && !url.username && !url.password;
-  } catch { return false; }
-}
-
-function normalizeServiceDomain(value) {
-  return value.trim().replace(/\/+$/, "");
-}
-
-function collectServiceConfig() {
-  const domain=fieldInputValue("service-domain");
-  // Preserve invalid drafts for validation; only valid addresses canonicalize.
-  return {domain:serviceDomainValid()?normalizeServiceDomain(domain):domain};
 }
 
 function populateProviderKinds(selectedKind = "openai") {
@@ -466,7 +365,7 @@ function openProviderEditor(providerId = "") {
   editorBaseline = JSON.stringify(collectProvider());
   ui.providerEditorView.hidden = false;
   ui.providerEditorView.inert = false;
-  updateDirty();
+  syncControls();
   properties.resetModel(!provider);
   if(!provider)properties.open("provider-name");
   else ui.providerEditorView.querySelector("[data-property-group=identity]").focus({preventScroll:true});
@@ -552,7 +451,7 @@ function collectProvider() {
 async function providerRequest(url, options) {
   if (!loaded) throw new Error("Load configuration first.");
   const data = await requestData(url, options, "Provider update failed.");
-  applyPref(data, true);
+  applyPref(data);
 }
 
 async function requestData(url, options = {}, fallbackMessage = "Request failed.") {
@@ -562,11 +461,8 @@ async function requestData(url, options = {}, fallbackMessage = "Request failed.
     throw new Error(typeof payload?.detail==="string"?payload.detail:fallbackMessage);
   }
   const data = payload.data;
-  if (url.startsWith("/api/pref") && (!Array.isArray(data.providers) || !Array.isArray(data.provider_kinds) || !data.hosted_tools?.groups)) {
+  if (url.startsWith("/api/pref") && (!Array.isArray(data.providers) || !Array.isArray(data.provider_kinds))) {
     throw new Error("Invalid preference snapshot. Reload to verify configuration.");
-  }
-  if (url === "/api/service-config" && typeof data.domain !== "string") {
-    throw new Error("Invalid service snapshot. Reload to verify configuration.");
   }
   return data;
 }
@@ -657,10 +553,6 @@ async function deleteProvider() {
 async function loadPref(options = {}) {
   const {silent = false} = options;
   if (operation || !ui.providerEditorView.hidden) return;
-  if (loaded && surface.dataset.dirty === "true") {
-    if (!await requestConfirmation({title:"Discard changes?",message:"Reload replaces unsaved service and tool settings.",target:"Local configuration",confirmLabel:"Reload"})) return;
-  }
-  if (operation || !ui.providerEditorView.hidden) return;
   const initiating=document.activeElement===ui.reloadButton?ui.reloadButton:null;
   setOperation("load");
   setMessage("Loading local preferences...");
@@ -670,13 +562,7 @@ async function loadPref(options = {}) {
       {cache: "no-store"},
       "Unable to load preferences.",
     );
-    const service = await requestData(
-      "/api/service-config",
-      {cache: "no-store"},
-      "Unable to load service configuration.",
-    );
     applyPref(pref);
-    applyServiceConfig(service);
     loaded = true;
 
     ui.status.textContent = "Local configuration loaded.";
@@ -698,74 +584,6 @@ async function loadPref(options = {}) {
   } finally { setOperation(null); recoverControlFocus(initiating); }
 }
 
-async function savePref() {
-  if (!loaded || operation || !ui.providerEditorView.hidden || !serviceDomainValid() || ui.saveButton.disabled) return;
-  const initiating=document.activeElement===ui.saveButton?ui.saveButton:null;
-  const tools = collectPref(), service = collectServiceConfig();
-  const saveTools = committedTools !== JSON.stringify(tools);
-  const saveService = committedService !== JSON.stringify(service);
-  let confirmed = 0;
-  setOperation("save");
-  setMessage("Saving local configuration...");
-  try {
-    if (saveTools) {
-      const result = await requestData("/api/pref", {
-        method: "PUT",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(tools)
-      }, "Unable to save preferences.");
-      applyPref(result);
-      confirmed++;
-    }
-    if (saveService) {
-      const result = await requestData("/api/service-config", {
-        method: "PUT",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(service)
-      }, "Unable to save service configuration.");
-      if (normalizeServiceDomain(result.domain)!==service.domain) {
-        throw new Error("Saved service domain does not match the requested value. Check configuration overrides or retry.");
-      }
-      applyServiceConfig(result);
-      confirmed++;
-    }
-    ui.status.textContent = "Local configuration saved.";
-    setMessage("Local configuration saved.", "ok");
-    const [title, detail] = shellMessage("saved");
-    showToast(title, detail, "ok");
-  } catch (error) {
-    ui.status.textContent = confirmed ? "Configuration partly saved." : "Configuration save unconfirmed.";
-    const detail=error.message || "Check configuration before retrying.";
-    setMessage(confirmed ? "Confirmed changes retained. "+detail : detail, "err");
-    showToast("Save incomplete", detail, "err");
-  } finally {
-    setOperation(null);
-    if(initiating){
-      const fallback=ui.commit.closest(".branch-heading")||surface.querySelector(".core");
-      recoverControlFocus(ui.commit.hidden?fallback:ui.saveButton,document,ui.commit);
-    }
-  }
-}
-
-function selectServiceRoute(custom){
-  const input=byId("service-domain");
-  if(input.disabled)return;
-  if(custom){
-    byId("service-address-property").hidden=false;
-    properties.open("service-domain");
-  }else{
-    properties.close();
-    input.value="";
-    input.dispatchEvent(new Event("input",{bubbles:true}));
-  }
-  updateDirty();
-}
-byId("service-built-in").addEventListener("click",()=>selectServiceRoute(false));
-byId("service-custom").addEventListener("click",()=>selectServiceRoute(true));
-surface.addEventListener("property-change",event=>{
-  if(event.detail.id==="service-domain")updateDirty();
-});
-ui.saveButton.addEventListener("click", savePref);
 ui.reloadButton.addEventListener("click", () => loadPref());
 byId("add-provider").addEventListener("click", () => openProviderEditor());
 // Disclosures own presentation only. Closing never changes the filter values.
@@ -859,10 +677,7 @@ document.querySelectorAll(".field input, .pair-item input").forEach((input) => {
   input.addEventListener("input", () => syncFieldState(input));
   input.addEventListener("blur", () => syncFieldState(input));
 });
-for (const id of ["service-domain", "hosted-tools-perf-engine", "hosted-tools-sandbox-cloud"]) {
-  byId(id).addEventListener(id==="service-domain"?"input":"change", updateDirty);
-}
 for (const id of ["provider-context-window", "provider-compact-limit"]) byId(id).addEventListener("input", syncCapacitySummary);
 syncFieldStates();
-updateDirty();
+syncControls();
 loadPref({silent: true});

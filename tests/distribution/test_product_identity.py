@@ -92,7 +92,6 @@ def test_sync_updates_public_examples_and_packages_together(
         assert json.loads(manifest.read_text(encoding="utf-8"))["name"] == f"{package}-{platform}"
     assert f"`~/.{command}/config.toml`" in readme.read_text(encoding="utf-8")
     assert f"`{command.upper()}_HOME`" in readme.read_text(encoding="utf-8")
-    assert f"`{command.upper()}_CLOUD_TOKEN`" in (tmp_path / "docs/cloud.md").read_text(encoding="utf-8")
     assert f"npm install -g {package}" in readme.read_text(encoding="utf-8")
     assert f"{scope[1:]}-{command}-darwin-<版本>.tgz" in (npm / "PUBLISHING.md").read_text(encoding="utf-8")
     state = tmp_path / "custom state"
@@ -135,7 +134,7 @@ from metadata import const
 from frontends.cli.arguments import create_cli_parser
 from frontends.tui.adapters.application import _intro_block
 from infrastructure.config import paths
-from protocol.transport import auth
+from protocol.transport import config as transport_config
 from tests.fixtures import public_identifiers as published
 
 assert const.APP_DESC == "North & South"
@@ -150,11 +149,7 @@ assert paths.SOURCE_ENTRY_NAME == "main.py"
 assert paths.default_state_home(environment={}, user_home=Path.cwd()) == Path.cwd() / published.DEFAULT_HOME
 assert (const.R_COLLECTION, const.R_RECOVERY) == ("Collection", "Recovery")
 assert const.MACOS_BUNDLE_ID == published.MACOS_BUNDLE_ID
-with patch.object(auth.config, "service_secret", return_value="isolated-test"):
-    headers = auth.build_service_headers()
-assert headers["User-Agent"] == "agent-client@9.8.7"
-assert headers["X-App-ID"] == "agent-client"
-assert auth.build_service_query()["a"] == "agent-client"
+assert transport_config.CLIENT_ID == "agent-client"
 build.write_windows_installer(Path.cwd())
 for platform in ("win32", "darwin"):
     system = SimpleNamespace(platform=platform, executable=sys.executable)

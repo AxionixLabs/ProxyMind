@@ -804,9 +804,6 @@ class TuiRuntime(object):
         """在首帧或输入轮次前更新输入区展示上下文。"""
         previous = self.context
         self.context = context
-        self.input_model.completer.remote = context.remote
-        if context.remote != previous.remote:
-            self.submissions.placeholder_text = self.input_model.new_placeholder()
         workspace_title = context.workspace_label.replace("\\", "/").rstrip("/")
         if workspace_title == "?":
             workspace_title = ""

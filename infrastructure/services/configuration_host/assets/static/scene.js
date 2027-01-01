@@ -151,11 +151,7 @@ export function branchSeam(heading,content,root){
   return [start,point(start.x,start.y+dy*.24),point(x,endY-dy*.28),point(x,endY)];
 }
 // Geometry is derived from visible, native content; no duplicate UI or timers.
-const embodimentSelectors=Object.freeze({
-  service:".perception-lens",
-  tools:".capability",
-});
-const anchorLimit=Object.freeze({models:3,tools:2,service:1});
+const anchorLimit=3;
 const anchorReach=180;
 function visibleAnchor(rect,content){
   return rect.width>0&&rect.height>0&&rect.left>=content.left-1&&rect.right<=content.right+1&&
@@ -172,7 +168,7 @@ export function measureModelAnchors(rows,content){
   }
   const targets=[];
   const limit=Math.min(content.bottom,content.top+anchorReach);
-  for(let i=lo;i<rows.length&&targets.length<anchorLimit.models;i++){
+  for(let i=lo;i<rows.length&&targets.length<anchorLimit;i++){
     const row=rows[i],rect=row.getBoundingClientRect();
     if(rect.top>limit)break;
     const anchor=row.querySelector(".synapse-orb")?.getBoundingClientRect();
@@ -180,41 +176,22 @@ export function measureModelAnchors(rows,content){
   }
   return targets;
 }
-export function branchEmbodiment(domain,heading,content,root,targets=[]){
+export function branchEmbodiment(heading,content,root,targets=[]){
   const base=branchSeam(heading,content,root);
   if(!base)return null;
   const start=base[0],left=content.left-root.left;
   const bottom=Math.min(content.bottom-root.top,root.height)-5;
   const visible=targets.filter(rect=>visibleAnchor(rect,content)&&rect.bottom-root.top<=bottom+5)
-    .sort((a,b)=>a.top-b.top).slice(0,anchorLimit[domain]??1);
+    .sort((a,b)=>a.top-b.top).slice(0,anchorLimit);
   if(!visible.length)return {trunk:base,sprouts:[]};
   const center=rect=>point(rect.left-root.left+rect.width/2,rect.top-root.top+rect.height/2);
-  if(domain==="service"){
-    const end=center(visible[0]);
-    if(end.y<=start.y)return {trunk:base,sprouts:[]};
-    const dy=end.y-start.y;
-    const trunk=[start,point(start.x,start.y+dy*.38),point(Math.min(start.x,end.x),end.y),end];
-    return {trunk,sprouts:[]};
-  }
-  if(domain!=="models"&&domain!=="tools")return {trunk:base,sprouts:[]};
-  // Models grow a short branching stem; Tools split into two restrained
-  // tributaries in the leading padding of their native capability rows.
   const gutter=Math.max(1,left-2);
-  const endpoints=visible.map(rect=>{
-    const p=center(rect);
-    return domain==="tools"?point(rect.left-root.left+3,p.y):p;
-  }).filter(p=>p.y>start.y+2&&p.y<=bottom);
+  const endpoints=visible.map(center).filter(p=>p.y>start.y+2&&p.y<=bottom);
   if(!endpoints.length)return {trunk:base,sprouts:[]};
-  const last=endpoints[endpoints.length-1],dy=last.y-start.y;
-  // Models are grown, not wired. Branches leave the stem upstream and
-  // enter each organ on a gentle diagonal. Keep all geometry in the
-  // leading gutter; native controls and the Tools instrument stay fixed.
-  const colony=domain==="models";
-  const lead=end=>colony?Math.min(20,Math.max(3,(end.x-gutter)*.55),(end.y-start.y)*.35):0;
+  const last=endpoints[endpoints.length-1];
+  const lead=end=>Math.min(20,Math.max(3,(end.x-gutter)*.55),(end.y-start.y)*.35);
   const terminalY=last.y-lead(last),span=terminalY-start.y;
-  const trunk=colony
-    ?[start,point(gutter,start.y+span*.28),point(gutter+4,terminalY-span*.32),point(gutter+4,terminalY)]
-    :[start,point(gutter,start.y+dy*.16),point(gutter,last.y-dy*.28),point(gutter,last.y)];
+  const trunk=[start,point(gutter,start.y+span*.28),point(gutter+4,terminalY-span*.32),point(gutter+4,terminalY)];
   const sprouts=endpoints.map(end=>{
     const junctionY=end.y-lead(end);
     let lo=0,hi=1;
@@ -228,9 +205,7 @@ export function branchEmbodiment(domain,heading,content,root,targets=[]){
     for(let i=0;i<12;i++){const mid=(lo+hi)/2;if(easedGrowth(mid)<at)lo=mid;else hi=mid;}
     const arrival=.72*(lo+hi)/2;
     const rise=end.y-from.y;
-    return {arrival,curve:colony
-      ?[from,point(from.x+dx*.14,from.y+rise*.6),point(end.x-dx*.28,end.y-rise*.2),end]
-      :[from,point(from.x+dx*.34,from.y),point(end.x-dx*.24,end.y-2),end]};
+    return {arrival,curve:[from,point(from.x+dx*.14,from.y+rise*.6),point(end.x-dx*.28,end.y-rise*.2),end]};
   });
   return {trunk,sprouts};
 }
@@ -329,9 +304,9 @@ export function pearlGeometry({center,time=0,scale=1,focus=0,pressure=0,compact=
   });
   return {center,rx,ry,highlight,nucleus,shell,halo:rx*2.65,energy:clamp(.74+.13*f+.11*p+.015*vitality+.035*sensing,0,1)};
 }
-export function drawPearl(ctx,body,colors,dirty=false){
+export function drawPearl(ctx,body,colors){
   const {center,rx,ry,highlight,nucleus,shell,halo,energy}=body;
-  const field=dirty?colors.draftCore:colors.coreHalo;
+  const field=colors.coreHalo;
   function gradient(p,r,stops){
     const g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
     for(const [at,color,alpha] of stops)g.addColorStop(at,rgba(color,alpha));
@@ -382,7 +357,7 @@ export function createScene(root,nodes,isBlank) {
   const ctx=canvas.getContext("2d");
   if(!ctx){root.dataset.oceanRenderer="css";return {captureLayout(){return null;},setNavigation(){}};}
   const style=getComputedStyle(root);
-  const optics=Object.fromEntries(["models","service","tools","danger","draft","ring","draftCore","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
+  const optics=Object.fromEntries(["models","danger","ring","coreHalo","pearl","white","ink","oceanDeep","oceanWater","oceanLight"].map(name=>[name,style.getPropertyValue("--optic-"+name.replace(/[A-Z]/g,c=>"-"+c.toLowerCase())).trim()]));
   const tide=createTide(),input=createTidalInput(),life=createOceanLife(),rhythm=createLivingRhythm();
   let ocean;
   // Context restoration and loss invalidate only the optical layer.
@@ -472,22 +447,7 @@ export function createScene(root,nodes,isBlank) {
         dot(q,(j===3?1.8:1)*s,color,.44+.3*focus);
       }
       glow(p,r*.85,color,ready?.66:.22);dot(p,2.1*s,color,ready?.95:.55);
-    }else if(domain==="service"){
-      membrane(p,r*1.15,r*.8,t,color,.46+.23*focus,phase);
-      membrane(p,r*.7,r*.53,-t,color,.22+.22*focus,phase+1);
-      glow(p,r,color,root.dataset.serviceState==="custom"?.43:.25);
-      dot(p,1.4*s,color,.8);
-    }else if(domain==="tools"){
-      for(let i=0;i<2;i++){
-        const enabled=root.dataset[i===0?"perfEngine":"sandboxCloud"]==="true";
-        const a=phase+(i===0?-.95:.95),q=point(p.x+Math.cos(a)*r,p.y+Math.sin(a)*r);
-        stroke(filament(p,q,i===0?-.3:.3),color,enabled?.8:.25,.85);
-        glow(q,8*s,color,enabled?.5:.1);dot(q,(enabled?2:1.1)*s,color,enabled?.93:.3);
-      }
-      dot(p,1.5*s,color,.64);
     }
-    const draft=(domain==="service"&&root.dataset.serviceDirty==="true")||(domain==="tools"&&root.dataset.toolsDirty==="true");
-    if(draft)membrane(p,r*1.55,r*1.3,t,domain==="service"&&root.dataset.serviceInvalid==="true"?optics.danger:optics.draft,.55,phase);
   }
   function draw(now){
     if(geometryDirty)measureLayout();
@@ -610,11 +570,10 @@ export function createScene(root,nodes,isBlank) {
       projectNode(branch,layout.core,0,layout.nodes[index]);
       branch.focus=0;branch.link=0;branch.linkEnd=null;branch.seam=null;
     }
-    const dirty=root.dataset.dirty==="true";
     const corePressure=pressOwner===core?gesture.charge:0;
     const pearl=pearlGeometry({center:p,time:t,scale:s,focus:coreFocus,pressure:corePressure,compact:focused,markRadius:coreMarkRadius,rhythm:livingRhythm,environment:clamp(symbiosis.energy+sensing.proximity*.12,0,1),
       tilt:reduced.matches?zero():point(sensing.tilt.x+symbiosis.tilt.x*.45,sensing.tilt.y+symbiosis.tilt.y*.45)});
-    drawPearl(ctx,pearl,optics,dirty);
+    drawPearl(ctx,pearl,optics);
     if(root.dataset.configBusy==="true"){
       const a=t*1.1,q=point(p.x+Math.cos(a)*pearl.rx*1.36,p.y+Math.sin(a)*pearl.ry*1.36);
       glow(q,7*s,optics.pearl,.42);dot(q,1.5*s,optics.ink,.8);
@@ -668,12 +627,10 @@ export function createScene(root,nodes,isBlank) {
     const branch=branches.find(b=>b.node===selected);
     if(branch&&heading?.width){
       branch.linkEnd=point(heading.left-r.left+2.5,heading.top+heading.height/2-r.top);
-      const targets=branch.domain==="models"
-        ?(section.dataset.editing==="true"
-          ?[...section.querySelectorAll(".property-domain i")].map(node=>node.getBoundingClientRect())
-          :measureModelAnchors(section.querySelectorAll(".provider-row"),content))
-        :[...section.querySelectorAll(embodimentSelectors[branch.domain])].map(node=>node.getBoundingClientRect());
-      branch.seam=branchEmbodiment(branch.domain,heading,content,r,targets);
+      const targets=section.dataset.editing==="true"
+        ?[...section.querySelectorAll(".property-domain i")].map(node=>node.getBoundingClientRect())
+        :measureModelAnchors(section.querySelectorAll(".provider-row"),content);
+      branch.seam=branchEmbodiment(heading,content,r,targets);
     }
     if(region){
       focusTarget=point(region.x-r.left,region.y-r.top);
@@ -786,7 +743,7 @@ export function createScene(root,nodes,isBlank) {
     }
     interact();
   });
-  stateObserver.observe(root,{attributes:true,attributeFilter:["data-dirty","data-feedback","data-model-state","data-active-provider","data-perf-engine","data-sandbox-cloud","data-service-state","data-service-dirty","data-tools-dirty","data-config-busy","data-service-invalid"]});
+  stateObserver.observe(root,{attributes:true,attributeFilter:["data-feedback","data-model-state","data-active-provider","data-config-busy"]});
   document.addEventListener("visibilitychange",sync);reduced.addEventListener("change",sync);
   window.addEventListener("pagehide",()=>{suspended=true;if(frame)cancelAnimationFrame(frame);frame=0;});
   window.addEventListener("pageshow",()=>{suspended=false;sync();});

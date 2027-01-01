@@ -11,10 +11,7 @@ from dataclasses import (
     dataclass,
     field,
 )
-from pathlib import (
-    Path,
-    PurePosixPath,
-)
+from pathlib import Path
 
 from agent.adapters.protocol.native_config import HOST_CALLBACK_TIMEOUT_SEC
 from agent.adapters.protocol.native_sky import SkyAuthorization
@@ -43,7 +40,7 @@ if typing.TYPE_CHECKING:
 Payload = dict[str, ThawedJsonValue]
 
 
-def _permission_profiles(raw: ThawedJsonValue, *, cloud: bool) -> tuple[Payload, Payload] | None:
+def _permission_profiles(raw: ThawedJsonValue) -> tuple[Payload, Payload] | None:
     """从同一组绝对路径生成审批展示与内核授权，拒绝不能完整展示的规则。"""
     if not isinstance(raw, dict) or raw.keys() - {"network", "fileSystem"}:
         return None
@@ -88,8 +85,7 @@ def _permission_profiles(raw: ThawedJsonValue, *, cloud: bool) -> tuple[Payload,
             path = target["path"]
             if not isinstance(path, str) or not path.isprintable() or path != path.strip():
                 return None
-            # 云端工作区位于 Linux 容器，与客户端操作系统无关。
-            if not (PurePosixPath(path) if cloud else Path(path)).is_absolute():
+            if not Path(path).is_absolute():
                 return None
             visible.append({"access": access, "path": path})
             validated.append({"access": access, "path": {"type": "path", "path": path}})
@@ -118,7 +114,7 @@ def _approval_identity(
     }
 
 
-def _command_details(params: Payload, *, cloud: bool) -> Payload | None:
+def _command_details(params: Payload) -> Payload | None:
     """区分命令、终端输入和网络请求，不能完整展示的权限不得授权。"""
     kind, command = params.get("kind", "command"), params.get("command")
     if kind not in ("command", "humanCommand", "writeStdin"):
@@ -141,7 +137,7 @@ def _command_details(params: Payload, *, cloud: bool) -> Payload | None:
     elif kind == "writeStdin":
         details.update(kind="write_stdin", tool="write_stdin", input=command)
     if params.get("additionalPermissions") is not None:
-        profiles = _permission_profiles(params["additionalPermissions"], cloud=cloud)
+        profiles = _permission_profiles(params["additionalPermissions"])
         if profiles is None:
             return None
         details["additional_permissions"] = profiles[0]
@@ -264,7 +260,6 @@ class HostCallbacks:
     context: TurnContext
     preferences: Payload
     elicitation: McpElicitationHandler | None
-    cloud_host: str = ""
     active_turn: tuple[str, str] | None = field(default=None, init=False)
     source: dict[str, str] = field(default_factory=dict, init=False)
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
@@ -295,16 +290,9 @@ class HostCallbacks:
         )
 
     def _approval_environment(self, params: Payload) -> tuple[str, str, str]:
-        """分隔宿主和云端授权，保留云端内核区分的工作区身份。"""
+        """从内核请求提取审批范围与原因，缺少目录时使用当前工作区。"""
         environment = str(params.get("environmentId") or "")
         reason = str(params.get("reason") or "")
-        if self.cloud_host:
-            location = f"Cloud ({self.cloud_host})"
-            return (
-                f"{location} · {environment}" if environment else location,
-                f"{location} · {reason}" if reason else location,
-                str(params.get("cwd") or location),
-            )
         return environment, reason, str(params.get("cwd") or self.context.cwd)
 
     async def file_change(
@@ -406,7 +394,7 @@ class HostCallbacks:
                 approval["reason"] = f"{approval['reason']}\nWrite access for this session: {root}"
             details = await self._patch_details(params, item)
         else:
-            details = _command_details(params, cloud=bool(self.cloud_host))
+            details = _command_details(params)
         if details is None:
             return {"decision": "decline"}
         approval.update(details)
@@ -428,7 +416,7 @@ class HostCallbacks:
             or not isinstance(item, str) or not item.strip()
         ):
             return denied
-        profiles = _permission_profiles(params.get("permissions"), cloud=bool(self.cloud_host))
+        profiles = _permission_profiles(params.get("permissions"))
         if profiles is None:
             return denied
         display, grant = profiles
@@ -475,14 +463,12 @@ class HostCallbacks:
                 if not label.strip() or not label.isprintable():
                     return declined
                 server = f"{server} ({label})"
-            if self.cloud_host:
-                server = f"Cloud ({self.cloud_host}) · {server}"
             ctx = self.context
             identity = f"mcp-input-{uuid.uuid4().hex}"
             meta = params.get("_meta")
             if sky is not None:
                 info = meta.get("sky/authorization") if isinstance(meta, dict) else None
-                if (self.cloud_host or environment is not None or not isinstance(meta, dict) or len(meta) != 1
+                if (environment is not None or not isinstance(meta, dict) or len(meta) != 1
                         or not isinstance(info, dict) or schema != FORM):
                     raise ValueError("Invalid Sky authorization form")
                 message = elicitation_text(params.get("message"), limit=65536)
@@ -571,7 +557,7 @@ class HostCallbacks:
             if len({field.name for field in fields}) != len(fields):
                 return {"answers": {}}
             request = ElicitationRequest(
-                f"{ctx.turn_id}-{item}", self.cloud_host or "local", McpInvocation(ctx.sid, ctx.turn_id, item, ctx.agent.agent_id),
+                f"{ctx.turn_id}-{item}", "local", McpInvocation(ctx.sid, ctx.turn_id, item, ctx.agent.agent_id),
                 "Provide more information about this task.", fields, origin="user_input", is_blocking=is_blocking,
             )
             response = await self.elicitation.request_elicitation(request)

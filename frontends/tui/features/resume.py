@@ -161,26 +161,24 @@ async def resume_history_session(
     if host.conversation.cid == cid and host.conversation.sid == sid:
         return False
     change: WorkspaceChangePort | None = None
-    warnings: tuple[str, ...] = ()
-    if not runtime.context.remote:
-        recorded_workspace = record.get("workspace")
-        target, warnings = await choose_resume_directory(
-            runtime, host.settings.config,
-            current=Path(host.history_workspace),
-            history_directory=recorded_workspace if isinstance(recorded_workspace, str) else "",
-        )
-        if target is None:
+    recorded_workspace = record.get("workspace")
+    target, warnings = await choose_resume_directory(
+        runtime, host.settings.config,
+        current=Path(host.history_workspace),
+        history_directory=recorded_workspace if isinstance(recorded_workspace, str) else "",
+    )
+    if target is None:
+        host.lifecycle.request_stop()
+        return False
+    target = target.expanduser().resolve()
+    if not target.is_dir():
+        raise ValueError(f"Working directory is unavailable: {target}")
+    if workspace_identity(target) != workspace_identity(host.history_workspace):
+        resolution = await _resolve_target_config(runtime, host.settings.config, target)
+        if resolution is None:
             host.lifecycle.request_stop()
             return False
-        target = target.expanduser().resolve()
-        if not target.is_dir():
-            raise ValueError(f"Working directory is unavailable: {target}")
-        if workspace_identity(target) != workspace_identity(host.history_workspace):
-            resolution = await _resolve_target_config(runtime, host.settings.config, target)
-            if resolution is None:
-                host.lifecycle.request_stop()
-                return False
-            change = host.prepare_workspace(target, resolution)
+        change = host.prepare_workspace(target, resolution)
     if change is None:
         resumed = await host.conversation.resume(record, source="tui:resume")
     else:
