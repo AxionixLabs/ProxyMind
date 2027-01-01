@@ -100,14 +100,12 @@ class SkyRuntime:
         self.installer = installer_path(root)
         self.bundle: SkyBundle | None = None
         self.driver: DesktopRuntimeInstaller | None = None
-        self.desktop_ready = False
 
     async def server(
         self, *, enabled: bool, computer: bool,
         on_warning: typing.Callable[[str], None] | None = None,
     ) -> dict[str, ThawedJsonValue] | None:
         """脚本关闭时完全跳过探测。桌面能力由独立开关和受信发行路径共同决定。"""
-        self.desktop_ready = False
         if not enabled or not installer_available(self.installer):
             return None
         if self.bundle is None:
@@ -138,7 +136,6 @@ class SkyRuntime:
             surfaces.append("browser")
         if surfaces:
             env["SKY_SURFACES"] = ",".join(surfaces)
-            self.desktop_ready = True
         return {
             "command": str(self.bundle.node), "args": [str(self.bundle.entry), "--stdio"],
             "env": env, "enabled_tools": ["js", "js_reset"], "tool_timeout_sec": 600,

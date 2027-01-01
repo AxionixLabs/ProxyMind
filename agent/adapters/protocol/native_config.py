@@ -63,7 +63,6 @@ class NativeRuntime:
     resolver: typing.Callable[[str], typing.Awaitable[Path]] | None = None
     on_warning: typing.Callable[[str, str], None] | None = None
     on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None
-    desktop_available: typing.Callable[[], bool] | None = None
     sky_server: typing.Callable[[], typing.Awaitable[dict[str, ThawedJsonValue] | None]] | None = None
 
     service_settings: typing.Callable[[], ThawedJsonValue] | None = None
@@ -113,13 +112,10 @@ class NativeRuntime:
             raise RuntimeError("Cloud connection failed. Check the server and sign in again.") from error
 
     def skill_roots(self) -> tuple[Path, ...]:
-        """按当前工作区的能力选择随附技能目录，技能发现和正文加载交给内核。"""
-        if self.server_url or self.bundled_skills is None:
+        """只注册本地随附的通用技能。设备能力和用法由已连接的工具声明。"""
+        if self.server_url or self.bundled_skills is None or not self.bundled_skills.is_dir():
             return ()
-        roots = [self.bundled_skills]
-        if self.desktop_available and self.desktop_available():
-            roots.append(self.bundled_skills.parent / "desktop")
-        return tuple(path.resolve() for path in roots if path.is_dir())
+        return (self.bundled_skills.resolve(),)
 
     def mcp_revision(self) -> str | None:
         """取得当前工作区的内核连接版本，供会话判断连接能否复用。"""
@@ -169,7 +165,6 @@ class NativeRuntime:
         resolver: typing.Callable[[str], typing.Awaitable[Path]] | None = None,
         on_warning: typing.Callable[[str, str], None] | None = None,
         on_skills: typing.Callable[[str, tuple[SkillSpec, ...]], None] | None = None,
-        desktop_available: typing.Callable[[], bool] | None = None,
         sky_server: typing.Callable[[], typing.Awaitable[dict[str, ThawedJsonValue] | None]] | None = None,
         service_settings: typing.Callable[[], ThawedJsonValue] | None = None,
         service_token: typing.Callable[[], typing.Awaitable[str | None]] | None = None,
@@ -182,7 +177,7 @@ class NativeRuntime:
         home = Path(os.environ.get("EIDOS_HOME") or state / "kernel").expanduser().resolve()
         return cls(
             binary, home, active_preferences, root / const.SCHEMATIC / "skills" / "bundled",
-            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, desktop_available, sky_server, service_settings,
+            skill_settings, extension_settings, mcp_menu, resolver, on_warning, on_skills, sky_server, service_settings,
             service_token=service_token,
         )
 

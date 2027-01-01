@@ -67,6 +67,13 @@ from agent.protocol.commands import (
     SubmitTurnCommand,
 )
 from infrastructure.config.paths import STATE_HOME_ENV
+from infrastructure.sidecars import sky
+from infrastructure.update.sky_manifest import (
+    ENTRY,
+    NODE,
+    verify_sky_manifest,
+)
+from infrastructure.update.zyra import native_target
 from metadata import const
 from protocol.eidos import client as native_api
 from protocol.schema import eidos as api
@@ -1044,21 +1051,17 @@ async def test_unknown_receipt_does_not_resubmit(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_desktop_skill_follows_current_workspace_capabilities(repository_root, tmp_path):
-    available = Mock(return_value=False)
-    runtime = NativeRuntime.discover(repository_root, tmp_path, desktop_available=available)
+async def test_device_instructions_do_not_add_a_second_skill_root(tmp_path):
+    base = tmp_path / "schematic" / "skills"
+    (base / "bundled").mkdir(parents=True)
+    (base / "desktop").mkdir()
+    runtime = NativeRuntime.discover(tmp_path, tmp_path, sky_server=AsyncMock())
     client = Mock(request=AsyncMock())
-    base = repository_root / "schematic" / "skills"
-    for enabled in (False, True, False):
-        available.return_value = enabled
-        await runtime.skills_config(client, str(tmp_path))
-        method, params = client.request.await_args.args
-        assert method == "skills/extraRoots/set"
-        expected = ["bundled", "desktop"] if enabled else ["bundled"]
-        assert params == {"extraRoots": [str((base / name).resolve()) for name in expected]}
-    skill = (base / "desktop" / "computer-use" / "SKILL.md").read_text(encoding="utf-8")
-    assert "name: computer-use" in skill and "computer.observe()" in skill and "computer.listWindows()" not in skill
-    assert "host.tool(" not in skill and "button.click()" in skill
+    await runtime.skills_config(client, str(tmp_path))
+    client.request.assert_awaited_once_with(
+        "skills/extraRoots/set", {"extraRoots": [str((base / "bundled").resolve())]},
+        response_model=api.SkillsExtraRootsSetResponse,
+    )
 
 
 requires_desktop_cli = pytest.mark.skipif(
@@ -1078,6 +1081,81 @@ def _send_chat_reply(handler: BaseHTTPRequestHandler, model: str, reply: dict) -
         }
         handler.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
     handler.wfile.write(b"data: [DONE]\n\n")
+
+
+@pytest.mark.anyio
+async def test_native_sky_catalog_approval_and_reset(tmp_path, repository_root):
+    binary = NativeRuntime.discover(repository_root, tmp_path).binary
+    if binary is None or not binary.is_file() or not os.environ.get("SKY_TEST_ROOT"):
+        pytest.skip("Requires EIDOS_SERVER_BIN and staged SKY_TEST_ROOT")
+    root = Path(os.environ["SKY_TEST_ROOT"]).resolve()
+    manifest = verify_sky_manifest(root, native_target())
+    assert manifest.isolated_browser
+    sidecar = sky.SkyRuntime(tmp_path)
+    sidecar.bundle = sky.SkyBundle(root / NODE, root / ENTRY, isolated_browser=True, primary_desktop=False)
+    with patch.object(sky, "installer_available", return_value=True):
+        config = await sidecar.server(enabled=True, computer=True)
+    runtime = NativeRuntime(binary, tmp_path / "kernel", sky_server=AsyncMock(return_value=config))
+    history = Mock()
+    history.read_transcript.return_value = []
+    dialog = AsyncMock()
+    dialog.request_elicitation.return_value = ElicitationResponse("accept", (("scope", "scripts"),))
+    kernel = NativeKernel(runtime, history, dialog)
+    calls = [
+        ("js", {"code": "var prior=42; nodeRepl.write([prior,(await browser.tabs()).length])"}),
+        ("js_reset", {}),
+        ("js", {"code": "nodeRepl.write(typeof prior)"}),
+    ]
+    catalogs, outputs = [], []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            index = len(catalogs)
+            catalogs.append({
+                tool["function"]["name"]: tool["function"]["description"] for tool in body["tools"]
+                if tool.get("function", {}).get("name", "").startswith("mcp__cua_repl__")
+            })
+            outputs.append([msg["content"] for msg in body["messages"] if msg["role"] == "tool"])
+            reply = {"role": "assistant", "content": "done"}
+            if index < len(calls):
+                name, args = calls[index]
+                reply = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": f"device_{index}", "type": "function",
+                    "function": {"name": "mcp__cua_repl__" + name, "arguments": json.dumps(args)},
+                }]}
+            _send_chat_reply(self, body["model"], reply)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        worker = threading.Thread(target=model.serve_forever, daemon=True)
+        worker.start()
+        try:
+            context = SimpleNamespace(
+                cwd=str(tmp_path), cid="client", sid="session", session_state=None, turn_id="device",
+                source="tui", agent=SimpleNamespace(agent_id="root", depth=0),
+                permissions=PermissionSettings("read-only", "on-request"),
+            )
+            host = HostCallbacks(context, {"primary": {
+                "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
+                "model": "mock", "route": "chat_completions",
+            }}, dialog)
+            sink = NativeOutput(AsyncMock(), Mock(), Mock(), {}, {}, AsyncMock(), set(), host=host)
+            execution = SimpleNamespace(
+                context=context, message="check", system_message="", additional_context=(), input_payload={}, goal=None,
+            )
+            async with asyncio.timeout(40):
+                result = await kernel._execute(execution, host, sink)
+            assert result.ok, result.error
+        finally:
+            model.shutdown()
+            worker.join()
+    assert len(catalogs) == 4
+    for catalog in catalogs:
+        assert set(catalog) == {"mcp__cua_repl__js", "mcp__cua_repl__js_reset"}
+        assert "browser.tabs()" in catalog["mcp__cua_repl__js"]
+    assert "[42,0]" in outputs[1][-1] and "undefined" in outputs[3][-1], outputs
+    assert host.active_turn is None and host.sky_used and sink.sky_used
+    assert dialog.request_elicitation.await_count == 2
 
 
 @pytest.mark.anyio

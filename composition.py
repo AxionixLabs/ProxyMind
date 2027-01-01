@@ -242,7 +242,6 @@ class ApplicationHost:
                 service_token=self._local_service_token,
                 skill_settings=lambda: self.settings.config.load().get("skills"),
                 service_settings=lambda: self.settings.config.load().get("services"),
-                desktop_available=lambda: sky.desktop_ready and self.features.js_repl and self.features.computer,
                 sky_server=lambda: sky.server(
                     enabled=self.features.js_repl, computer=self.features.computer,
                     on_warning=lambda message, cwd=self.history_workspace: self._kernel_warning(cwd, message),

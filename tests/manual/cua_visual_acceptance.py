@@ -95,15 +95,14 @@ async def run(directory: Path, repository: Path, state_directory: Path | None = 
         assert process.stdout is not None
         assert (await asyncio.wait_for(process.stdout.readline(), 10)).strip() == b"ready"
         assert (await fixture.exchange("activate")).strip() == b"ok"
-        text = "CUA 视觉验收：平滑移动与输入正常"
+        text = "CUA 视觉验收输入"
         prompt = (
             f"进行非破坏性 computer 真实视觉验收。只操作标题 Desktop sidecar verification fixture、PID {process.pid} 的专用窗口。"
-            "禁止使用 shell、exec、其他应用或发送消息。先按 computer-use 技能列窗、激活、观察，展示截图确认界面。"
-            "然后通过 cua_repl.js 的 view.move(x, y, 1200) 在窗口客户区空白处做 12 次来回鼠标移动，每次 duration_ms=1200。"
-            "每次输入前重新观察，坐标从实际截图确定，不要碰窗口边框。"
-            "不要打印图片 Base64。之后单击 Increment counter 一次，观察确认 Count: 1。再点击 Text input，Ctrl+A，"
-            f"输入完整文本『{text}』，观察并展示最终截图确认。所有桌面操作只能通过 cua_repl.js 的 computer SDK。"
-            "如果用户按 Esc 退出则停止，禁止自动 reset 或重试失败输入。最后报告实际完成的移动次数、计数和文字。"
+            "只用 cua_repl.js 操作当前主屏，禁止使用 shell、exec、其他应用或发送消息。"
+            "先用 await computer.observe({screenshot:true}) 确认夹具窗口，无法确认时停止。"
+            "单击 Increment counter 一次，重新观察确认 Count: 1。再点击 Text input，观察确认焦点和空输入框。"
+            f"输入完整文本『{text}』，观察并展示最终截图确认。每次只按最新观察操作，整轮最多 8 步。"
+            "如果用户按 Esc 退出则停止，禁止自动 reset 或重试失败输入。最后报告实际计数和文字。"
         )
         argv = [sys.executable, str(repository / "main.py"), "-c", "features.computer=true",
                 "-c", "features.js_repl=true", prompt]
