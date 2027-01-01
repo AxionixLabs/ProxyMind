@@ -5,20 +5,24 @@ import sys
 import typing
 
 from prompt_toolkit.input.base import Input
-from prompt_toolkit.input.win32 import DWORD
-from prompt_toolkit.input.win32 import EventTypes
-from prompt_toolkit.input.win32 import INPUT_RECORD
-from prompt_toolkit.input.win32 import KEY_EVENT_RECORD
-from prompt_toolkit.input.win32 import Vt100ConsoleInputReader
-from prompt_toolkit.input.win32 import Win32Input
+from prompt_toolkit.input.win32 import (
+    DWORD,
+    EventTypes,
+    INPUT_RECORD,
+    KEY_EVENT_RECORD,
+    Vt100ConsoleInputReader,
+    Win32Input,
+)
+from prompt_toolkit.keys import Keys
 
 from .keyboard import EnhancedVt100Parser
 
 _VK_MENU = 0x12
+_VK_ESCAPE = 0x1B
 
 
 class WindowsConPtyInputReader(Vt100ConsoleInputReader):
-    """读取 ConPTY 在 Alt key-up 事件中交付的 Unicode 字符。
+    """读取 Windows 控制台的 Esc 虚拟键和 Alt 合成字符。
 
     Windows ConPTY 会把不能表示为普通虚拟键的字符编码为 Alt 合成事件，
     最终 Unicode 码元只出现在 `VK_MENU` 的 key-up 记录中。实现方必须保留
@@ -53,6 +57,8 @@ class WindowsConPtyInputReader(Vt100ConsoleInputReader):
             if not isinstance(event, KEY_EVENT_RECORD):
                 continue
             char = event.uChar.UnicodeChar
+            if event.KeyDown and event.VirtualKeyCode == _VK_ESCAPE and char == "\x00":
+                char = "\x1b"
             if char == "\x00":
                 continue
             if event.KeyDown or event.VirtualKeyCode == _VK_MENU:
@@ -68,6 +74,8 @@ def create_windows_input(stream: typing.TextIO) -> Input:
     input_obj = Win32Input(stream)
     previous_reader = input_obj.console_input_reader
     if not isinstance(previous_reader, Vt100ConsoleInputReader):
+        # 只扩展当前终端的无字符虚拟键映射，避免修改第三方类的共享表。
+        previous_reader.keycodes = {**previous_reader.keycodes, _VK_ESCAPE: Keys.Escape}
         return input_obj
     input_obj.console_input_reader = WindowsConPtyInputReader()
     previous_reader.close()

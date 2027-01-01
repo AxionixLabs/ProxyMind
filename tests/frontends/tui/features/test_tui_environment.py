@@ -157,7 +157,7 @@ async def test_startup_login_uses_preferences_and_can_be_cancelled(method):
         try:
             menu = await _menu(runtime, "env:cloud", SERVER)
             assert preferences in " ".join(menu.body)
-            assert [item.value for item in menu.options] == ["browser", "device"]
+            assert [item.value for item in menu.options] == ["browser", "device", "quit"]
             if method is None:
                 terminal.send_text("\x1b")
                 assert not await asyncio.wait_for(task, 2)

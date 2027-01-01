@@ -1,6 +1,8 @@
 import asyncio
 import contextlib
+import sys
 import typing
+from unittest.mock import patch
 
 import pytest
 import frontends.tui.adapters.keyboard as keyboard_adapter
@@ -83,6 +85,52 @@ class _RecordingOutput:
     def flush(self) -> None:
         """记录一次立即下发。"""
         self.flush_count += 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console input records")
+def test_classic_windows_reader_maps_escape_without_modifying_other_readers():
+    from prompt_toolkit.input.win32 import (
+        ConsoleInputReader,
+        KEY_EVENT_RECORD,
+    )
+    from frontends.tui.adapters.windows_input import create_windows_input
+
+    reader = ConsoleInputReader.__new__(ConsoleInputReader)
+    original = reader.keycodes
+    with patch("frontends.tui.adapters.windows_input.Win32Input") as factory:
+        factory.return_value.console_input_reader = reader
+        create_windows_input(sys.stdin)
+    key = KEY_EVENT_RECORD()
+    key.KeyDown = True
+    key.VirtualKeyCode = 0x1B
+    assert [press.key for press in reader._event_to_key_presses(key)] == [Keys.Escape]
+    assert reader.keycodes is not original
+    assert ConsoleInputReader.keycodes is original
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console input records")
+@pytest.mark.parametrize("character", ["\x00", "\x1b"])
+def test_windows_escape_key_down_is_delivered_once_even_without_unicode(character):
+    from frontends.tui.adapters.windows_input import (
+        DWORD,
+        INPUT_RECORD,
+        WindowsConPtyInputReader,
+    )
+
+    records = [INPUT_RECORD(), INPUT_RECORD(), INPUT_RECORD()]
+    for index, record in enumerate(records):
+        record.EventType = 1
+        key = record.Event.KeyEvent
+        key.KeyDown = index != 1
+        key.VirtualKeyCode = 0x1B if index != 2 else 0x10
+        key.uChar.UnicodeChar = character if index != 2 else "\x00"
+    reader = WindowsConPtyInputReader.__new__(WindowsConPtyInputReader)
+    keys = []
+    parser = EnhancedVt100Parser(keys.append)
+    for data in reader._get_keys(DWORD(len(records)), records):
+        parser.feed(data)
+    parser.flush()
+    assert keys == [KeyPress(Keys.Escape, "\x1b")]
 
 
 def test_focus_event_input_consumes_events_and_preserves_adjacent_keys() -> None:

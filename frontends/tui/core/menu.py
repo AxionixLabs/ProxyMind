@@ -1303,6 +1303,7 @@ class TuiMenu(object):
         bindings_by_action = {
             MenuShortcutAction.ACCEPT: self.keymap.accept,
             MenuShortcutAction.CANCEL: self.keymap.cancel,
+            MenuShortcutAction.INTERRUPT: self.keymap.interrupt,
             MenuShortcutAction.TOGGLE: self.keymap.toggle,
             MenuShortcutAction.ALTERNATE: self.keymap.alternate,
         }

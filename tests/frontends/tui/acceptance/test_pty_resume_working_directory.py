@@ -160,6 +160,21 @@ def test_real_cli_requires_login_before_interaction(signed_out_fixture, resume):
         assert terminal.wait_for_exit(timeout=15) == 0
 
 
+@pytest.mark.parametrize("key", [PtyKey.ESCAPE, PtyKey.CTRL_C, "2"])
+def test_real_cli_can_quit_sign_in_error_without_retrying(signed_out_fixture, key):
+    fixture = signed_out_fixture
+    fixture.config.update_user({("service", "domain"): "http://insecure.example"})
+    with fixture.start("cloud") as terminal:
+        terminal.wait_for_screen_text("1. Retry", timeout=20)
+        terminal.wait_for_screen_text("2. Quit")
+        terminal.wait_for_screen_text("esc or ctrl+c to quit")
+        if isinstance(key, PtyKey):
+            terminal.send_key(key)
+        else:
+            terminal.write_user_text(key)
+        assert terminal.wait_for_exit(timeout=5) == 0
+
+
 def test_real_cli_retry_reads_updated_preferences_and_reuses_login(resume_fixture):
     fixture = resume_fixture
     fixture.config.update_user({("service", "domain"): "http://insecure.example"})

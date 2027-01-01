@@ -29,10 +29,13 @@ if typing.TYPE_CHECKING:
     from ..runtime.ports import MenuSelectionPort
 
 
-_STARTUP_FOOTER = MenuFooterHint(commands=(
-    MenuFooterCommand((MenuShortcutAction.ACCEPT,), "to confirm"),
-    MenuFooterCommand((MenuShortcutAction.CANCEL,), "to quit"),
-))
+_STARTUP_FOOTER = MenuFooterHint(
+    commands=(
+        MenuFooterCommand((MenuShortcutAction.ACCEPT,), "to confirm"),
+        MenuFooterCommand((MenuShortcutAction.CANCEL, MenuShortcutAction.INTERRUPT), "to quit"),
+    ),
+    separator=", ",
+)
 
 
 def _waiting_menu(prompt: SignInPrompt | None, *, starting: bool = False) -> MenuRequest:
@@ -56,7 +59,7 @@ def _waiting_menu(prompt: SignInPrompt | None, *, starting: bool = False) -> Men
         body_wrap=True,
         body_preserve_spacing=True,
         footer_hint=MenuFooterHint(commands=(
-            MenuFooterCommand((MenuShortcutAction.CANCEL,), "to cancel"),
+            MenuFooterCommand((MenuShortcutAction.CANCEL, MenuShortcutAction.INTERRUPT), "to cancel"),
         )),
     )
 
@@ -129,6 +132,8 @@ async def sign_in(
                 MenuOption("browser", "Sign in with browser", "Open the browser on this device"),
                 MenuOption("device", "Sign in with device code", "Use a browser on another device"),
             )
+        if restore:
+            options += (MenuOption("quit", "Quit"),)
         if preferences_url:
             body += (f"Preferences: {preferences_url}",)
         elif error:
@@ -144,7 +149,7 @@ async def sign_in(
             description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
             options=options,
         ))
-        if selected is None:
+        if selected is None or selected == "quit":
             return False
         method = selected if selected in ("browser", "device") else None
 

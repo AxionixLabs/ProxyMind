@@ -53,6 +53,7 @@ class MenuShortcutAction(str, Enum):
     """标识菜单 footer 中由 Runtime Keymap 解析的动作。"""
     ACCEPT = "accept"
     CANCEL = "cancel"
+    INTERRUPT = "interrupt"
     TOGGLE = "toggle"
     ALTERNATE = "alternate"
 
