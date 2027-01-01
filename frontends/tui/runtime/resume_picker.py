@@ -4,6 +4,7 @@
 import asyncio
 import typing
 
+from agent.protocol.failures import failure_message
 from frontends.tui.contracts.resume import (
     ResumePickerRequest,
     ResumePickerResult,
@@ -191,7 +192,7 @@ class ResumePickerCoordinator(object):
             preview = ResumePreview(
                 row_key=row.key,
                 status=ResumePreviewStatus.ERROR,
-                error=str(error).strip() or type(error).__name__,
+                error=failure_message(error, "Could not load the session preview."),
             )
         if (
             generation != self._active_generation

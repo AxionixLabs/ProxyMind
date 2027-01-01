@@ -11,6 +11,7 @@ from agent.ports.presentation import (
     TextSpan,
 )
 from agent.ports.process_tools import KernelTerminal
+from agent.protocol.failures import failure_message
 from frontends.terminal.text import sanitize_terminal_line
 from ..core.models import FragmentBlock
 from ..core.styles import (
@@ -91,7 +92,7 @@ async def stop_all_exec_sessions(
     try:
         failures = await host.terminals.stop_all()
     except RuntimeError as error:
-        detail = str(error) or "Could not stop background terminals."
+        detail = failure_message(error, "Could not stop background terminals.")
     else:
         if not failures:
             runtime.set_process_status_label("")
@@ -159,7 +160,7 @@ async def _append_exec_snapshot(
     try:
         terminals = await host.terminals.running()
     except RuntimeError as error:
-        row("  • ", f"Listing failed: {error}")
+        row("  • ", failure_message(error, "Could not list processes."))
     else:
         if not terminals:
             row("  • ", "No background terminals running.", "class:ps.meta")

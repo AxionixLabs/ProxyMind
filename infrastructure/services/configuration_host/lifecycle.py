@@ -107,7 +107,7 @@ class ConfigServiceRuntime(object):
                     raise AppError("Config service stopped before ready")
                 error = task.exception()
                 if error is not None:
-                    raise AppError(f"Config service stopped: {type(error).__name__}: {error}") from error
+                    raise AppError("Config service stopped before ready") from error
                 raise AppError("Config service stopped before ready")
 
             if await self.probe_ready():

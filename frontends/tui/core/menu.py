@@ -11,6 +11,7 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.styles import Style
 
+from agent.protocol.failures import failure_message
 from frontends.terminal.text import (
     sanitize_terminal_line,
     sanitize_terminal_text,
@@ -1483,7 +1484,7 @@ class TuiMenu(object):
                     title="Menu navigation failed",
                     view_id="menu:failure:navigation",
                     status=option.label,
-                    body=(f"Failed: {type(error).__name__}: {sanitize_terminal_line(str(error))}"[:280],),
+                    body=(sanitize_terminal_line(failure_message(error))[:280],),
                     footer_hint=CLOSE_MENU_FOOTER_HINT,
                 ))
             return

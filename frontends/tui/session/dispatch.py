@@ -19,6 +19,7 @@ from agent.ports.presentation import (
     TextSpan,
 )
 from agent.protocol.commands import GoalRun
+from agent.protocol.failures import failure_message
 from agent.stores.sessions import INTERACTIVE_HISTORY_SOURCES
 from frontends.terminal.text import sanitize_terminal_line
 from frontends.tui.contracts.resume import (
@@ -481,10 +482,7 @@ class TuiCommandDispatcher(object):
                 target,
             )
         except Exception as error:
-            message = str(error).strip() or type(error).__name__
-            self._present(failure_text_block(
-                f"Unable to prepare review: {message}",
-            ))
+            self._present(failure_text_block(failure_message(error, "Could not prepare the review.")))
             self._present()
             return False
         if self._prepared_review is not None:
@@ -812,7 +810,7 @@ class TuiCommandDispatcher(object):
         except (OSError, TypeError, ValueError) as error:
             self._present(command_result_block(
                 "/provider",
-                TextSpan(f"Failed: {error}", FAILURE_STYLE),
+                TextSpan(failure_message(error, "Could not save the provider."), FAILURE_STYLE),
             ))
             self._present()
             return None
@@ -849,7 +847,7 @@ class TuiCommandDispatcher(object):
             effective = self.host.settings.apply_permissions(selected)
         except (ConfigStoreError, TypeError, ValueError) as failure:
             self._present(failure_text_block(
-                f"Failed to update permissions: {failure}",
+                failure_message(failure, "Could not update permissions."),
             ))
             self._present()
             return None
@@ -872,7 +870,7 @@ class TuiCommandDispatcher(object):
             await FileAssist.open_url(preferences_url)
         except Exception as failure:
             self._present(failure_text_block(
-                f"Failed to open browser for {preferences_url}: {failure}",
+                failure_message(failure, "Could not open preferences in the browser."),
             ))
         else:
             self._present(info_text_block(
@@ -914,7 +912,7 @@ class TuiCommandDispatcher(object):
             else:
                 text = "Use /goal run <tokens> <objective> while idle, /goal pause or /goal clear."
         except (OSError, RuntimeError, ValueError) as error:
-            self._present(text_block(sanitize_terminal_line(str(error)), FAILURE_STYLE))
+            self._present(text_block(sanitize_terminal_line(failure_message(error)), FAILURE_STYLE))
             return
         self._present(text_block(text, BODY_STYLE))
 
@@ -976,15 +974,14 @@ class TuiCommandDispatcher(object):
             resumed = await resume_history_session(self.host, selected)
         except Exception as error:
             resumed = None
-            resume_error = str(error).strip() or type(error).__name__
+            resume_error = failure_message(error, "Could not resume the session.")
 
         if resumed is False:
             return None
         if resumed is None:
             target_label = str(selected.get("title") or session_id).strip()
-            detail = resume_error or "invalid session cursor."
             self._present(failure_text_block(
-                f"Failed to resume session from {target_label}: {detail}"
+                resume_error or f"Invalid session cursor for {target_label}."
             ))
             self._present()
             return None
@@ -1151,17 +1148,7 @@ class TuiCommandDispatcher(object):
                     return DispatchAction.HANDLED
                 await self.host.conversation.archive_current()
             except Exception as failure:
-                message = str(failure).strip()
-                if message == "conversation session is not started":
-                    message = "A thread must start before it can be archived."
-                else:
-                    message = (
-                        "Failed to archive current thread: "
-                        f"{message or type(failure).__name__}"
-                    )
-                self._present(failure_text_block(
-                    message,
-                ))
+                self._present(failure_text_block(failure_message(failure, "Could not archive this thread.")))
                 self._present()
                 return DispatchAction.HANDLED
             self.host.lifecycle.request_stop()
@@ -1197,7 +1184,7 @@ class TuiCommandDispatcher(object):
                 await self.host.conversation.reset(**reset_kwargs)
             except Exception as failure:
                 self._present(failure_text_block(
-                    f"Failed to start a fresh session: {failure}",
+                    failure_message(failure, "Could not start a new session."),
                 ))
                 self._present()
                 return DispatchAction.HANDLED
@@ -1279,7 +1266,7 @@ class TuiCommandDispatcher(object):
                     raise ValueError("Use /goal run <tokens> <objective>.")
                 self._goal = GoalRun(parts[3], int(parts[2]))
             except ValueError as error:
-                self._present(text_block(str(error), FAILURE_STYLE))
+                self._present(text_block(failure_message(error), FAILURE_STYLE))
                 return DispatchAction.HANDLED
             return DispatchAction.GOAL_TURN
 
@@ -1403,7 +1390,7 @@ class TuiCommandDispatcher(object):
         try:
             is_mcp_command, mcp_action = parse_mcp_command(command)
         except ValueError as error:
-            self._present(failure_text_block(str(error)))
+            self._present(failure_text_block(failure_message(error)))
             return DispatchAction.HANDLED
 
         if is_mcp_command:

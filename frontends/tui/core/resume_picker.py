@@ -9,6 +9,7 @@ from prompt_toolkit.filters import Condition
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 
+from agent.protocol.failures import failure_message
 from frontends.tui.contracts.resume import (
     ResumePickerRequest,
     ResumePickerResult,
@@ -450,7 +451,7 @@ class TuiResumePicker(object):
                 self._set_state(finish_resume_archive(
                     state,
                     row_key=row.key,
-                    error=str(error).strip() or type(error).__name__,
+                    error=failure_message(error),
                 ))
             return None
 

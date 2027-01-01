@@ -15,7 +15,7 @@ class JsonRpcError(EidosError):
 
     def __init__(self, code: int, message: str) -> None:
         """区分明确拒绝和执行结果未知。"""
-        super().__init__(f"JSON-RPC error {code}: {message}")
+        super().__init__(message or "内核拒绝了请求。")
         self.code = code
         self.message = message
 

@@ -519,9 +519,7 @@ async def test_review_target_resolution_failure_is_visible_before_turn_creation(
         text
         for _style, text in failure.renderable.fragments
     )
-    assert visible.endswith(
-        "Unable to prepare review: "
-        "Review target resolution failed."
-    )
+    assert visible.endswith("Review target resolution failed.")
+    assert visible.count("failed") == 1
     with pytest.raises(RuntimeError, match="not available"):
         dispatcher.take_prepared_review()

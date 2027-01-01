@@ -578,9 +578,9 @@ def validate_config_value(
 
     if len(path) == 3 and path[0] == "model_providers" and path[2] in MODEL_OPTION_FIELDS:
         try:
-            parse_model_options({path[2]: value})
+            parse_model_options({path[2]: value}, prefix=f"model_providers.{path[1]}.")
         except ValueError as error:
-            raise ConfigValidationError(f"{dotted}: {error}") from error
+            raise ConfigValidationError(str(error)) from error
         return None
 
     if (
@@ -744,9 +744,9 @@ def _validate_known_config(config: dict[str, typing.Any]) -> None:
                         provider[field],
                     )
             try:
-                parse_model_options(provider)
+                parse_model_options(provider, prefix=f"model_providers.{name}.")
             except ValueError as error:
-                raise ConfigValidationError(f"model_providers.{name}: {error}") from error
+                raise ConfigValidationError(str(error)) from error
 
             kind = str(provider.get("kind") or "").strip().lower()
             route = str(provider.get("route") or "").strip().lower()

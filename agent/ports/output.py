@@ -647,6 +647,11 @@ class OutputSession(typing.Generic[PresentationViewT]):
         repr=False,
     )
 
+    @staticmethod
+    def _note_cleanup_failure(primary: BaseException, cleanup: BaseException) -> None:
+        """把次要关闭故障记入诊断注释，保留原异常的身份和展示正文。"""
+        primary.add_note(f"Output activity cleanup failed ({type(cleanup).__name__}).")
+
     async def open(self) -> None:
         """按 activity、输出控制顺序幂等启动会话。"""
         async with self._lifecycle_lock:
@@ -661,10 +666,7 @@ class OutputSession(typing.Generic[PresentationViewT]):
                 try:
                     await self.activity.close()
                 except BaseException as cleanup_error:
-                    error.add_note(
-                        "output activity close failed after open error: "
-                        f"{type(cleanup_error).__name__}: {cleanup_error}"
-                    )
+                    self._note_cleanup_failure(error, cleanup_error)
                 raise
             self._opened = True
 
@@ -690,10 +692,7 @@ class OutputSession(typing.Generic[PresentationViewT]):
                 if primary_error is None:
                     primary_error = error
                 else:
-                    primary_error.add_note(
-                        "output activity close also failed: "
-                        f"{type(error).__name__}: {error}"
-                    )
+                    self._note_cleanup_failure(primary_error, error)
             if primary_error is not None:
                 raise primary_error
 

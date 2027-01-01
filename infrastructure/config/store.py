@@ -103,10 +103,11 @@ class ConfigStore(object):
 
         try:
             return tomlkit.parse(text or DEFAULT_CONFIG_TEXT)
+        except tomlkit.exceptions.ParseError as error:
+            line, column = error.line, error.col
+            raise ConfigStoreError(f"config is invalid: {target} (line {line}, column {column})") from error
         except (TypeError, ValueError) as error:
-            raise ConfigStoreError(
-                f"config is invalid: {target} ({error})"
-            ) from error
+            raise ConfigStoreError(f"config is invalid: {target}") from error
 
     def read_raw(self, *, create: bool = True) -> dict[str, typing.Any]:
         """在 TOML 适配边界读取不丢失未知字段的动态配置字典。"""

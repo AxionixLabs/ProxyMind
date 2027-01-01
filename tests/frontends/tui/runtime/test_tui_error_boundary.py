@@ -98,10 +98,10 @@ async def test_background_task_error_is_reported_without_stopping_application(
             )
 
             assert runtime.active
-            assert (
-                "Background task failed: RuntimeError: "
-                "background task boundary probe"
-            ) in _transcript_text(runtime)
+            text = _transcript_text(runtime)
+            assert text.count("Background task failed") == 1
+            assert text.count("background task boundary probe") == 1
+            assert "RuntimeError" not in text
         finally:
             await runtime.close()
 
@@ -197,7 +197,7 @@ async def test_resize_reflow_failure_is_reported_once_and_next_resize_recovers(
                     assert clear.call_count == 1
                     assert runtime.active
                     assert _transcript_text(runtime).count(
-                        "Display refresh failed: RuntimeError: resize replay probe"
+                        "resize replay probe"
                     ) == 1
 
                 terminal_size = Size(rows=8, columns=26)
@@ -254,7 +254,7 @@ async def test_scrollback_print_failure_does_not_retry_until_geometry_changes(
                     assert print_text.call_count == 1
                     assert runtime.active
                     assert _transcript_text(runtime).count(
-                        "Display refresh failed: RuntimeError: scrollback print probe"
+                        "scrollback print probe"
                     ) == 1
 
                 terminal_size = Size(rows=8, columns=42)

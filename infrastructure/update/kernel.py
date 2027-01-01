@@ -9,11 +9,13 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent.protocol.failures import KernelUnavailableError
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.config.runtime_paths import runtimes_dir
 from infrastructure.errors import AppError
 from infrastructure.platform.macos_security import macos_path_has_quarantine
 from infrastructure.update.kernel_manifest import (
+    MissingKernelManifest,
     kernel_programs,
     local_kernel_cache,
     parse_kernel_manifest,
@@ -30,6 +32,7 @@ from infrastructure.update.zyra import (
     native_target,
     packaged_process,
 )
+from observability import observe_exception
 
 
 def _validate_kernel(receipt: Receipt) -> None:
@@ -62,12 +65,17 @@ def _local_entry(directory: Path, kernel_version: str) -> Path:
     try:
         bundle = parse_kernel_manifest(read_manifest(directory))
         if bundle.version != kernel_version:
-            raise ValueError("本地执行内核与发行清单版本不一致")
+            raise KernelUnavailableError("本地执行内核与发行清单版本不一致，请重新运行 python build.py。")
         entry = verify_local_group(directory, sys.platform, bundle)
         _validate_executables(entry, native_target())
         return entry
-    except (AppError, OSError) as error:
-        raise ValueError(f"无法核验本地执行内核，请重新运行 python build.py。{error}") from error
+    except KernelUnavailableError:
+        raise
+    except (AppError, OSError, ValueError) as error:
+        observe_exception("kernel.local.verification_failed", error, directory=str(directory))
+        if isinstance(error, MissingKernelManifest):
+            raise KernelUnavailableError("缺少运行时清单，请运行 python build.py。") from error
+        raise KernelUnavailableError("运行时文件校验失败，请重新运行 python build.py。") from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +103,8 @@ class KernelResolver:
                 receipt = source.parse_receipt(data)
             await asyncio.to_thread(_validate_kernel, receipt)
         except (OSError, ValueError) as error:
-            raise ValueError(f"无法安装或验证本地执行内核 {kernel_version}") from error
+            observe_exception("kernel.install.failed", error, version=kernel_version, include_message=False)
+            raise KernelUnavailableError(f"无法安装或验证本地执行内核 {kernel_version}") from error
         if data is not None:
             source.schedule(receipt, _validate_kernel)
         return Path(receipt.entry)

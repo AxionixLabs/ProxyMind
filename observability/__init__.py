@@ -3,6 +3,7 @@
 
 import json
 import re
+import traceback
 import typing
 
 from loguru import logger
@@ -60,15 +61,28 @@ def observe_exception(
     error: BaseException,
     *,
     level: str = "ERROR",
+    include_message: bool = True,
     **fields: typing.Any,
 ) -> None:
-    """写入带异常类型和摘要的结构化行日志。"""
+    """记录异常来源和显式因果链，外部异常可省略正文，不采集局部变量或源码。"""
+    chain: list[str] = []
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        frames = [
+            f"{frame.f_code.co_name}:{line}"
+            for frame, line in traceback.walk_tb(current.__traceback__)
+        ]
+        chain.append(" > ".join([type(current).__name__, *frames]))
+        current = current.__cause__
     observe(
         event,
         level=level,
         **fields,
         error_type=type(error).__name__,
-        error=str(error),
+        error=str(error) if include_message else None,
+        trace=chain if error.__traceback__ or error.__cause__ else None,
     )
 
 

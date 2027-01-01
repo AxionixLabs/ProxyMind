@@ -3,6 +3,7 @@
 
 import typing
 
+from agent.protocol.failures import failure_message
 from agent.stores.sessions import (
     ConversationHistoryStore,
     HISTORY_LIMIT,
@@ -36,7 +37,7 @@ def run_session_archive_command(command: SessionArchiveCommand) -> int:
             )
             verb = "Unarchived"
     except (LookupError, ValueError) as exc:
-        raise AppError(str(exc)) from exc
+        raise AppError(failure_message(exc)) from exc
 
     print(f"{verb} session {updated['sid']}.")
     return 0

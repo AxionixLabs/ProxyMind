@@ -6,6 +6,7 @@ import typing
 from pathlib import Path
 
 from agent.ports.workspace import WorkspaceChangePort
+from agent.protocol.failures import failure_message
 from agent.protocol.json_value import ThawedJsonValue
 from agent.stores.sessions.history import (
     normalize_workspace,
@@ -122,7 +123,7 @@ async def choose_resume_directory(
         try:
             config.update_user({("tui", "resume_cwd"): remembered})
         except (OSError, TypeError, ValueError) as error:
-            warnings = (f"Could not save working directory preference: {error}",)
+            warnings = (failure_message(error, "Could not save the working directory preference."),)
     return target, warnings
 
 
@@ -140,7 +141,9 @@ async def _resolve_target_config(
             try:
                 return config.set_project_trust(trust, "trusted", workspace=target)
             except (OSError, TypeError, ValueError) as error:
-                runtime.show_directory_trust_error(f"Failed to set trust for {trust.trust_root}: {error}")
+                runtime.show_directory_trust_error(
+                    failure_message(error, "Could not save the project trust setting.", location=str(trust.trust_root))
+                )
         return None
     finally:
         await runtime.finish_directory_trust()
@@ -197,7 +200,7 @@ async def resume_history_session(
     try:
         await preload_tui_prompt_context(host)
     except (OSError, TypeError, ValueError) as error:
-        warnings += (f"Could not refresh prompt context: {error}",)
+        warnings += (failure_message(error, "Could not refresh the prompt context."),)
     for warning in warnings:
         runtime.append_block(failure_text_block(warning))
     return True

@@ -162,7 +162,7 @@ async def test_menu_navigation_failure_opens_child_and_keeps_current_root() -> N
     assert state is not None
     assert state.request.title == "Menu navigation failed"
     assert state.request.status == "test navigation"
-    assert state.request.body == ("Failed: ValueError: navigation failed",)
+    assert state.request.body == ("navigation failed",)
     assert not root_task.done()
 
     runtime.cancel_menu()
@@ -194,10 +194,10 @@ async def test_menu_action_failure_after_session_close_does_not_reopen_menu() ->
 
     assert runtime.screen.menu.state is None
     assert await task is None
-    assert any(
-        "test domain action: ValueError: late failure" in text
-        for _style, text in runtime.document.transcript_fragments(width=80)
-    )
+    transcript = "".join(text for _style, text in runtime.document.transcript_fragments(width=80))
+    assert "test domain action" in transcript
+    assert transcript.count("late failure") == 1
+    assert "ValueError" not in transcript
 
 
 @pytest.mark.anyio

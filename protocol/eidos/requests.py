@@ -93,7 +93,9 @@ class ServerRequests:
                 on_sent()
             except Exception as error:
                 # 回复已经发出，不能因本地显示失败重发或泄露回答内容。
-                loop.call_exception_handler({"message": f"内核回复写入通知失败 ({type(error).__name__})"})
+                loop.call_exception_handler({
+                    "message": "内核回复写入通知失败", "error_type": type(error).__name__,
+                })
 
     def cancel(self, method: str = "", params: JsonObject | None = None) -> list[asyncio.Task[None]]:
         """按请求或轮次撤销，断线时撤销全部交互并丢弃迟到回执。"""

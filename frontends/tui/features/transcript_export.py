@@ -10,6 +10,7 @@ from pathlib import Path
 
 from agent.ports.presentation import ApplicationView
 from agent.ports.presentation import TextSpan
+from agent.protocol.failures import failure_message
 from frontends.terminal.text import sanitize_terminal_text
 from frontends.tui.adapters.clipboard import (
     ClipboardError,
@@ -159,10 +160,10 @@ async def _copy_export(
         markdown = exporter.render(cells)
         await copy_text_to_clipboard(markdown)
     except ClipboardError as error:
-        _present_failure(host, f"Copy failed: {error}")
+        _present_failure(host, failure_message(error, "Could not copy the transcript."))
         return None
     except ValueError as error:
-        _present_failure(host, str(error))
+        _present_failure(host, failure_message(error))
         return None
     _present_success(host, "Copied conversation to clipboard")
 
@@ -177,11 +178,7 @@ async def _write_export(
     try:
         result = await asyncio.to_thread(exporter.export, cells, path)
     except (OSError, ValueError) as error:
-        detail = sanitize_terminal_text(str(error)).strip()
-        _present_failure(
-            host,
-            f"Export failed: {detail or type(error).__name__}",
-        )
+        _present_failure(host, sanitize_terminal_text(failure_message(error, "Could not export the transcript.")))
         return None
     _present_success(host, f"Saved conversation to {result.path}")
 
@@ -318,8 +315,8 @@ def _atomic_create(path: Path, content: str) -> None:
         raise FileExistsError(
             f"could not create {path}: file already exists"
         ) from error
-    except OSError as error:
-        raise OSError(f"could not create {path}: {error}") from error
+    except FileNotFoundError as error:
+        raise OSError(f"could not create {path}: destination directory not found") from error
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)

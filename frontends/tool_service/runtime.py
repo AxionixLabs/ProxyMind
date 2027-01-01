@@ -12,6 +12,7 @@ from collections.abc import (
 from agent.domain.tool_policy import ToolFilterMode
 from agent.ports.frontend import FrontendActivityPort
 from agent.ports.process_lifecycle import ProcessLifecyclePort
+from agent.protocol.failures import failure_message
 from infrastructure.services.tool_service_environment import fetch_service_exec_env
 from infrastructure.services.runtime_context import (
     ServiceRuntimeContext,
@@ -159,7 +160,7 @@ async def start_service_runtime(
         status["state"] = "ready"
     except Exception as error:
         status["state"] = "failed"
-        status["error"] = str(error)
+        status["error"] = failure_message(error)
         observe_exception(
             "tool_service.start.failed",
             error,

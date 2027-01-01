@@ -88,11 +88,16 @@ from agent.ports.process_tools import KernelTerminalPort
 from agent.ports.transcript import TranscriptSink
 from agent.protocol.context_usage import SessionTokenUsageRecord
 from agent.protocol import ReviewIntent
+from agent.protocol.failures import (
+    KernelUnavailableError,
+    failure_message,
+)
 from agent.protocol.items import (
     AssistantTextPhase,
     select_reply,
 )
 from agent.protocol.json_value import ThawedJsonValue
+from observability import observe_exception
 from protocol.schema.stream_events import ContextCompactionEvent
 
 if typing.TYPE_CHECKING:
@@ -585,12 +590,15 @@ class NativeKernel:
                 transcript, execution,
                 client_message_id=ctx.turn_id if execution.goal is None and not self.review and not self.user_shell else None,
             )
+            failure_title = ""
             try:
                 callbacks = HostCallbacks(ctx, preferences, self.elicitation)
                 sink.host = callbacks
                 result = await self._execute(execution, callbacks, sink)
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
-                result = RunResult(status="failed", error=str(exc))
+                if isinstance(exc, KernelUnavailableError):
+                    failure_title = "本地执行内核不可用"
+                result = RunResult(status="failed", error=failure_message(exc))
             finally:
                 await sink.close_previews()
                 # 本地取消不代表内核已确认中断，预算停止则有已结算的物理轮次。
@@ -608,7 +616,8 @@ class NativeKernel:
                 ))
             elif result.error and result.status not in {"interrupted", "cancelled"}:
                 await output.presentation.emit(build_failure_view(
-                    "turn.failed", result.error, terminal_meta={"input_rejected": result.reason == "input_rejected"},
+                    "turn.failed", result.error, title=failure_title,
+                    terminal_meta={"input_rejected": result.reason == "input_rejected"},
                 ))
         except asyncio.CancelledError:
             if prepared.callbacks.interrupted:
@@ -670,7 +679,7 @@ class NativeKernel:
                     connection.refresh_servers(self.runtime, tid)
                 return result
         except (EidosError, OSError, TimeoutError) as exc:
-            return RunResult(status="failed", error=str(exc))
+            return RunResult(status="failed", error=failure_message(exc))
 
     async def _submit(
         self, client: EidosClient, tid: str,
@@ -704,10 +713,11 @@ class NativeKernel:
             return sink.submission_result
         except (EidosError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             if not client.receipts.turn(tid, key):
-                sink.submission_result = RunResult(status="failed", error=str(exc))
+                sink.submission_result = RunResult(status="failed", error=failure_message(exc))
             elif sink.submission_result.status == "reconciliation_required":
+                observe_exception("turn.reconciliation_required", exc, include_message=False)
                 sink.submission_result = RunResult(
-                    status="reconciliation_required", error=f"执行结果待对账，未自动重试 · {exc}",
+                    status="reconciliation_required", error="执行结果待对账，未自动重试。",
                 )
             return sink.submission_result
         finally:

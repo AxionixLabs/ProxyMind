@@ -190,7 +190,7 @@ async def test_show_workspace_diff_opens_git_result_in_diff_pager(
         (
             WorkspaceDiffResult(WorkspaceDiffState.READY),
             WorkspaceDiffError("git failed"),
-            "Failed to compute diff: git failed",
+            "git failed",
         ),
     ],
 )

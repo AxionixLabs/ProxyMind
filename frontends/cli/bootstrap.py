@@ -27,6 +27,7 @@ from agent.ports.presentation import (
     StyledBlock,
     TextSpan,
 )
+from agent.protocol.failures import failure_message
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
@@ -278,7 +279,7 @@ async def _confirm_tui_project_trust(
             )
         except (OSError, TypeError, ValueError) as error:
             runtime.show_directory_trust_error(
-                f"Failed to set trust for {project_trust.trust_root}: {error}"
+                failure_message(error, "Could not save the project trust setting.", location=str(project_trust.trust_root))
             )
             continue
 
@@ -327,7 +328,7 @@ async def _run_application(
     try:
         app_layout = resolve_application_layout(entry_file=entry_file)
     except ValueError as error:
-        raise AppError(f"Application entry is unsupported: {error}") from error
+        raise AppError(failure_message(error, "Application entry is unsupported.")) from error
 
     platform = app_layout.platform
     packaged = app_layout.packaged
@@ -392,7 +393,7 @@ async def _run_application(
                 tui_runtime.begin_startup_gate()
 
     except (OSError, TypeError, ValueError) as error:
-        raise AppError(f"Configuration is invalid: {error}") from error
+        raise AppError(failure_message(error, "Could not load configuration.")) from error
 
     report = RunReport(str(reports))
     power = os.cpu_count() or 1

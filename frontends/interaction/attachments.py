@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 
+from agent.protocol.failures import failure_message
 from infrastructure.errors import AppError
 
 _RESTORED_ATTACHMENT_KEY = "_restored_attachment"
@@ -218,7 +219,7 @@ class Attach(object):
                 skipped.append({
                     "local": local,
                     "filename": path.name,
-                    "error": str(error)
+                    "error": failure_message(error)
                 })
                 continue
 

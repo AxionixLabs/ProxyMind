@@ -36,10 +36,12 @@ from agent.protocol import (
     TurnCoordinates,
 )
 from agent.protocol.commands import ForkPrompt
+from agent.protocol.failures import failure_message
 from agent.protocol.json_value import ThawedJsonValue
 from infrastructure.config.runtime_paths import agent_runtime_db_path
 from infrastructure.errors import AppError
 from infrastructure.services.turn_environment import capture_active_turn_environment
+from observability import observe_exception
 from protocol.schema.identifiers import short_uid
 from .barriers import TuiForegroundTasks
 from .dispatch import (
@@ -550,7 +552,7 @@ async def _run_tui_loop(
         except AppError as error:
             if prompt_text and runtime.bind_submitted_turn(turn_id, prompt_text):
                 runtime.retract_rejected_input(turn_id)
-            runtime.queue_background_block(failure_text_block(str(error)))
+            runtime.queue_background_block(failure_text_block(failure_message(error)))
             runtime.submissions.restore_rejected_submission(draft, turn_input_control.restore_draft)
             runtime.set_turn_start_pending(False)
             continue
@@ -681,7 +683,7 @@ async def _execute_tui_review_turn(
         )
     except (OSError, RuntimeError, TypeError, ValueError) as error:
         dispatcher.application.emit(build_review_failed_view(
-            str(error).strip() or type(error).__name__,
+            failure_message(error),
         ))
         return _apply_turn_exit_request(host, runtime)
 
@@ -779,7 +781,7 @@ async def _execute_tui_review_command(
             retryable = result.value.error_details.get("retryable") is not False
     except (TypeError, ValueError) as error:
         application.emit(build_review_failed_view(
-            str(error).strip() or type(error).__name__,
+            failure_message(error),
         ))
     finally:
         runtime.set_turn_start_pending(False)
@@ -897,9 +899,10 @@ async def _finish_transcript_backtrack(
                     source="tui:backtrack-rollback",
                 )
             except Exception as rollback_error:
-                error = RuntimeError(
-                    f"{error}; rollback failed: {rollback_error}"
-                )
+                observe_exception("backtrack.rollback.failed", rollback_error, include_message=False)
+                observe_exception("backtrack.failed", error, include_message=False)
+                render_fork_failure(host, RuntimeError("Could not restore the previous session. Reopen it with /resume."))
+                return None
             render_fork_failure(host, error)
             return None
 

@@ -90,7 +90,7 @@ async def test_ps_and_stop_report_kernel_failure_without_retry():
     host.terminals.stop_all.side_effect = RuntimeError("Terminal changed")
     await manage_exec_sessions(runtime, host)
     text = fragments_text(runtime.document.blocks[-1].display_block.fragments)
-    assert "Listing failed" in text and "Connection closed" in text
+    assert text.count("Connection closed") == 1
     assert "No background terminals" not in text
     await stop_all_exec_sessions(runtime, host)
     host.terminals.stop_all.assert_awaited_once_with()

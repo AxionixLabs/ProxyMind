@@ -76,6 +76,7 @@ class Connection:
     async def _receive(self, receive: typing.Callable[[], typing.Awaitable[bytes | str]]) -> None:
         """非法消息使连接整体失效，避免将格式错误当成成功。"""
         reason = "内核连接意外结束"
+        cause: BaseException | None = None
         try:
             while line := await receive():
                 data = json.loads(line)
@@ -83,9 +84,10 @@ class Connection:
                     raise ValueError("frame")
                 self._dispatch(data)
         except (ValueError, TypeError, EidosError, OSError, asyncio.QueueFull) as exc:
-            reason = f"内核通信失败 ({type(exc).__name__})"
+            reason = "内核通信失败"
+            cause = exc
         finally:
-            self._fail(reason)
+            self._fail(reason, cause)
 
     def _dispatch(self, frame: JsonObject) -> None:
         """服务端反向调用的编号空间与本地请求独立。"""
@@ -114,14 +116,16 @@ class Connection:
             return
         raise ValueError("invalid response")
 
-    def _fail(self, reason: str) -> None:
+    def _fail(self, reason: str, cause: BaseException | None = None) -> None:
         """完成所有等待并通知上层撤销交互。"""
         if self.closed:
             return
         self.closed = True
         for future in self.pending.values():
             if not future.done():
-                future.set_exception(TransportClosedError(reason))
+                failure = TransportClosedError(reason)
+                failure.__cause__ = cause
+                future.set_exception(failure)
         self.disconnected()
 
     async def close(self) -> None:

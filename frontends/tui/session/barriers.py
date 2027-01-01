@@ -8,6 +8,7 @@ import typing
 
 from agent.ports.frontend import ActivityStatusKind
 from agent.ports.mcp_runtime import McpControlRequest
+from agent.protocol.failures import failure_message
 from infrastructure.errors import AppError
 from infrastructure.services.runtime_setup import service_runtime_asset_missing
 from observability import (
@@ -194,7 +195,7 @@ class TuiForegroundTasks(object):
         try:
             is_mcp, mcp_action = parse_mcp_command(command)
         except ValueError as error:
-            self._defer_notice(str(error))
+            self._defer_notice(failure_message(error))
             return True
 
         if not is_mcp or mcp_action is None:
@@ -205,7 +206,7 @@ class TuiForegroundTasks(object):
         try:
             request = all_mcp_request(self.host, mcp_action)
         except RuntimeError as error:
-            self._defer_notice(f"External MCP unavailable: {error}")
+            self._defer_notice(failure_message(error, "External MCP is unavailable."))
             return True
         return self.start_external_mcp(request)
 

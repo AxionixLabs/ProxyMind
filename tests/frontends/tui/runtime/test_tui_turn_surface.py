@@ -1119,6 +1119,24 @@ async def test_output_session_owns_idempotent_resource_lifecycle() -> None:
 
 
 @pytest.mark.anyio
+async def test_output_session_cleanup_does_not_replace_or_append_to_primary_error() -> None:
+    operations: list[str] = []
+    original = RuntimeError("control unavailable")
+    session = OutputSession(
+        context=_context(),
+        activity=_LifecyclePort(operations, "activity", close_error=ValueError("private cleanup detail")),
+        control=_LifecyclePort(operations, "control", open_error=original),
+        content=PassiveOutputActivity(),
+        presentation=PassiveOutputActivity(),
+    )
+    with pytest.raises(RuntimeError) as failure:
+        await session.open()
+    assert failure.value is original
+    assert str(original) == "control unavailable"
+    assert original.__notes__ == ["Output activity cleanup failed (ValueError)."]
+
+
+@pytest.mark.anyio
 async def test_output_session_open_failure_closes_activity_and_stays_unavailable() -> None:
     operations: list[str] = []
     activity = _LifecyclePort(operations, "activity")

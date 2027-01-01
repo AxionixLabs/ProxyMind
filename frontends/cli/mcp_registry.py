@@ -16,6 +16,7 @@ from urllib.parse import (
 from agent.application.mcp.oauth import McpOAuthService
 from agent.domain.mcp_authorization import McpAuthorizationStatus
 from agent.domain.mcp_oauth import McpOAuthError
+from agent.protocol.failures import failure_message
 from frontends.cli.commands import (
     McpAddCommand,
     McpGetCommand,
@@ -323,9 +324,9 @@ async def run_mcp_registry_command(
             return 0
 
     except McpOAuthError as error:
-        raise AppError(str(error)) from None
+        raise AppError(failure_message(error)) from None
     except (OSError, TypeError, ValueError) as error:
-        raise AppError(str(error)) from error
+        raise AppError(failure_message(error)) from error
 
     typing.assert_never(command)
 

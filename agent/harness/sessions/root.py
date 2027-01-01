@@ -915,7 +915,7 @@ class RootConversationSession:
         cid = str(self._state.cid or "").strip()
         sid = str(self._state.sid or "").strip()
         if not self._state.session_bound or not valid_session_ids(cid, sid):
-            raise LookupError("conversation session is not started")
+            raise LookupError("A thread must start before it can be archived.")
 
         archived = self._history.archive(cid=cid, sid=sid)
         try:

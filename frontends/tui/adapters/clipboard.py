@@ -16,6 +16,7 @@ from collections.abc import (
 from dataclasses import dataclass
 
 from metadata import const
+from observability import observe_exception
 
 
 OSC52_MAX_RAW_BYTES: typing.Final[int] = 100_000
@@ -107,55 +108,26 @@ async def _copy_text_to_clipboard_with(
     wsl_copy: ClipboardCopy,
     terminal_copy: ClipboardCopy,
 ) -> None:
-    """执行 Codex 对齐的剪贴板后端选择并保留完整错误原因。"""
-    if environment.ssh_session:
+    """按会话依次尝试可用后端，最终失败由最后一个可用后端说明。"""
+    if not environment.ssh_session:
         try:
-            await terminal_copy(text)
+            await native_copy(text)
+            return
         except ClipboardError as error:
-            label = (
-                "terminal clipboard copy failed over SSH"
-                if environment.tmux_session
-                else "OSC 52 clipboard copy failed over SSH"
-            )
-            raise ClipboardError(f"{label}: {error}") from error
-        return None
+            observe_exception("clipboard.native.failed", error, level="DEBUG", include_message=False)
 
-    try:
-        await native_copy(text)
-        return None
-    except ClipboardError as native_error:
         if environment.wsl_session:
             try:
                 await wsl_copy(text)
-                return None
-            except ClipboardError as wsl_error:
-                try:
-                    await terminal_copy(text)
-                    return None
-                except ClipboardError as terminal_error:
-                    terminal_label = (
-                        "terminal fallback"
-                        if environment.tmux_session
-                        else "OSC 52 fallback"
-                    )
-                    raise ClipboardError(
-                        f"native clipboard: {native_error}; "
-                        f"WSL fallback: {wsl_error}; "
-                        f"{terminal_label}: {terminal_error}"
-                    ) from terminal_error
+                return
+            except ClipboardError as error:
+                observe_exception("clipboard.wsl.failed", error, level="DEBUG", include_message=False)
 
-        try:
-            await terminal_copy(text)
-        except ClipboardError as terminal_error:
-            terminal_label = (
-                "terminal fallback"
-                if environment.tmux_session
-                else "OSC 52 fallback"
-            )
-            raise ClipboardError(
-                f"native clipboard: {native_error}; "
-                f"{terminal_label}: {terminal_error}"
-            ) from terminal_error
+    try:
+        await terminal_copy(text)
+    except ClipboardError as error:
+        observe_exception("clipboard.terminal.failed", error, include_message=False)
+        raise
 
 
 async def _native_clipboard_copy(text: str, *, platform_name: str) -> None:
@@ -164,14 +136,16 @@ async def _native_clipboard_copy(text: str, *, platform_name: str) -> None:
     if not commands:
         raise ClipboardError("clipboard command unavailable")
 
-    failures: list[str] = []
+    failures: list[ClipboardError] = []
     for command in commands:
         try:
             await _run_clipboard_command(command, text)
-            return None
+            return
         except ClipboardError as error:
-            failures.append(f"{command[0]}: {error}")
-    raise ClipboardError("; ".join(failures))
+            failures.append(error)
+    raise ClipboardError("No native clipboard command succeeded.") from ExceptionGroup(
+        "Clipboard commands", failures,
+    )
 
 
 def _native_clipboard_commands(platform_name: str) -> tuple[ClipboardCommand, ...]:
@@ -225,15 +199,10 @@ async def _terminal_clipboard_copy(text: str, *, tmux_session: bool) -> None:
         try:
             await _tmux_clipboard_copy(text)
             return None
-        except ClipboardError as tmux_error:
-            try:
-                await _osc52_clipboard_copy(text, tmux_session=True)
-                return None
-            except ClipboardError as osc52_error:
-                raise ClipboardError(
-                    f"tmux clipboard: {tmux_error}; "
-                    f"OSC 52 fallback: {osc52_error}"
-                ) from osc52_error
+        except ClipboardError as error:
+            observe_exception("clipboard.tmux.failed", error, level="DEBUG", include_message=False)
+            await _osc52_clipboard_copy(text, tmux_session=True)
+            return
     await _osc52_clipboard_copy(text, tmux_session=False)
 
 
@@ -265,9 +234,7 @@ async def _osc52_clipboard_copy(text: str, *, tmux_session: bool) -> None:
     try:
         await asyncio.to_thread(_write_terminal_sequence, sequence)
     except OSError as error:
-        raise ClipboardError(
-            f"failed to write OSC 52: {type(error).__name__}: {error}"
-        ) from error
+        raise ClipboardError("Could not write to the terminal clipboard. Check OSC 52 support.") from error
 
 
 def osc52_sequence(text: str, *, tmux_session: bool) -> str:
@@ -309,7 +276,7 @@ async def _run_clipboard_command(command: ClipboardCommand, text: str) -> str:
         )
         stdout, stderr = await process.communicate(text.encode(const.CHARSET))
     except OSError as error:
-        raise ClipboardError(f"{type(error).__name__}: {error}") from error
+        raise ClipboardError("Could not start the clipboard command.") from error
 
     if process.returncode != 0:
         message = _decode_process_text(stderr).strip()

@@ -889,7 +889,7 @@ async def test_hooks_menu_refreshes_after_stale_trust_request(tmp_path) -> None:
     assert [view.type for view in views] == []
     state = runtime.screen.menu.state
     assert state is not None
-    assert state.request.body == ("Failed: hook content changed",)
+    assert state.request.body == ("hook content changed",)
     runtime.cancel_menu()
     runtime.cancel_menu()
     runtime.cancel_menu()

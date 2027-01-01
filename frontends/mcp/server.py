@@ -36,6 +36,7 @@ from agent.protocol import (
     SubmitTurnCommand,
     TurnCoordinates,
 )
+from agent.protocol.failures import failure_message
 from frontends.interaction import NonInteractiveInteraction
 from frontends.output.application import NullApplicationSink
 from frontends.output.silent import create_silent_output_session
@@ -56,6 +57,7 @@ from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
 from infrastructure.platform.shell_tools import route_shell_tools
 from metadata import const
+from observability import observe_exception
 from observability.reporting import RunReport
 from protocol.schema.permissions import (
     ApprovalPolicy,
@@ -354,7 +356,8 @@ class McpServerRuntime(object):
                 else self.default_workspace
             )
         except (OSError, RuntimeError, ValueError) as error:
-            return self._failed(f"working directory is invalid: {error}")
+            observe_exception("mcp.workspace.invalid", error, include_message=False)
+            return self._failed("working directory is invalid")
         if not workspace.is_dir():
             return self._failed(f"working directory is unavailable: {workspace}")
 
@@ -499,7 +502,7 @@ class McpServerRuntime(object):
         return McpExecutionResult(
             run=RunResult(
                 status="reconciliation_required",
-                error=str(error),
+                error=failure_message(error),
             ),
             session_id=session_id,
         )

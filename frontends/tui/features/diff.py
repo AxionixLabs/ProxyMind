@@ -7,6 +7,7 @@ from pathlib import Path
 
 from prompt_toolkit.formatted_text import ANSI
 
+from agent.protocol.failures import failure_message
 from frontends.terminal.text import sanitize_terminal_text
 from frontends.tui.contracts.pager import StaticPagerRequest
 from frontends.tui.contracts.text import FormattedLine
@@ -32,7 +33,7 @@ async def show_workspace_diff(
     try:
         result = await WorkspaceDiffService().compute(cwd)
     except WorkspaceDiffError as error:
-        text = f"Failed to compute diff: {_error_detail(error)}"
+        text = sanitize_terminal_text(failure_message(error, "Could not compute the diff."))
     else:
         text = (
             result.text
@@ -149,12 +150,6 @@ def _consume_control_string(text: str, start: int) -> int:
             return index + 2
         index += 1
     return len(text)
-
-
-def _error_detail(error: BaseException) -> str:
-    """返回适合静态页面展示的单行错误详情。"""
-    detail = sanitize_terminal_text(str(error)).strip()
-    return detail or type(error).__name__
 
 
 if __name__ == '__main__':

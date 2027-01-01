@@ -699,7 +699,7 @@ class NativeSessions:
                     reserve()
                     return (await client.thread_fork(tid, params)).thread.id
             except EidosError as error:
-                raise RuntimeError(f"内核分支未确认 · {error}") from error
+                raise RuntimeError("内核未确认会话分支，请先检查会话状态。") from error
 
     async def fork_session(
         self, *, cid: str, sid: str, request_id: str,

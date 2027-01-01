@@ -47,6 +47,23 @@ async def test_run_report_separates_plain_debug_and_output_records(
     assert debug_path.read_text(encoding="utf-8") == closed_text
 
 
+def test_exception_diagnostics_preserve_cause_without_private_payload(tmp_path: Path) -> None:
+    report = RunReport(str(tmp_path), label="failure-test")
+    try:
+        try:
+            raise OSError("credential-sentinel")
+        except OSError as cause:
+            raise RuntimeError("body-sentinel") from cause
+    except RuntimeError as error:
+        observe_exception("test.failed", error, include_message=False)
+    finally:
+        report.close()
+    log = Path(report.debug_log).read_text(encoding="utf-8")
+    assert "error_type=RuntimeError" in log
+    assert "OSError" in log and "test_exception_diagnostics" in log
+    assert "sentinel" not in log
+
+
 def test_observable_events_use_stable_single_line_fields(tmp_path: Path) -> None:
     report = RunReport(str(tmp_path), label="observable-test")
 

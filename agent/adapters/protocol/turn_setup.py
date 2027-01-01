@@ -30,6 +30,7 @@ from agent.ports import (
 from agent.ports.transcript import TranscriptSink
 from agent.protocol import ReviewIntent
 from agent.protocol.commands import SteerTurnInput
+from agent.protocol.failures import failure_message
 from agent.protocol.json_value import (
     JsonValue,
     ThawedJsonValue,
@@ -159,7 +160,7 @@ async def submit_input(
     except ValueError as error:
         if client.receipts.turn(tid, key) is not None:
             raise
-        return RunResult(status="failed", reason="input_rejected", error=str(error))
+        return RunResult(status="failed", reason="input_rejected", error=failure_message(error))
     try:
         return await client.submit_once(tid, key, items, {"clientUserMessageId": key})
     except JsonRpcError as error:

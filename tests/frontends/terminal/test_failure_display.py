@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 
-from agent.ports.presentation import TextSpan
 from agent.application.views import (
     FailureView,
     RunIncompleteView,
 )
+from agent.application.views.builders.lifecycle import build_failure_view
+from agent.ports.presentation import TextSpan
+from agent.protocol.failures import failure_message
 from frontends.terminal.renderers.dispatch import (
     render_presentation_transcript_view,
     render_presentation_view,
@@ -13,12 +15,34 @@ from frontends.terminal.text_layout import text_display_width
 from frontends.terminal.renderers.failure import (
     render_failure_block,
     render_failure_display_parts,
-    render_failure_text
+    render_failure_text,
 )
+from infrastructure.errors import AppError
 
 
 def _display_text(parts: list[TextSpan]) -> str:
     return "".join(part.text for part in parts)
+
+
+def test_kernel_title_is_separate_from_machine_phase_and_diagnostic_cause() -> None:
+    reason = "缺少运行时清单，请运行 python build.py。"
+    error = AppError(reason)
+    error.__cause__ = ValueError("internal path")
+    error.add_note("cleanup diagnostics")
+    view = build_failure_view("turn.failed", failure_message(error), title="本地执行内核不可用")
+    assert str(error) == reason
+    assert view.phase == "turn.failed"
+    assert view.error == reason
+    for render in (render_presentation_view, render_presentation_transcript_view):
+        block, = render(view, terminal_width=100)
+        assert _display_text(list(block.spans)) == f"■ 本地执行内核不可用\n  └ {reason}"
+
+
+def test_failure_message_selects_one_reason_and_never_publishes_an_empty_exception_type() -> None:
+    assert failure_message(RuntimeError(" "), "Try again.") == "Try again."
+    assert failure_message(OSError(13, "Permission denied", "private")) == "Permission denied"
+    assert failure_message(ExceptionGroup("outer", [ValueError("first"), ValueError("second")])) == "first"
+    assert failure_message(ValueError("a.toml is invalid"), location="a.toml") == "a.toml is invalid"
 
 
 def test_failure_display_without_width_keeps_existing_text() -> None:

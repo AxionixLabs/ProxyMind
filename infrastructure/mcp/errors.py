@@ -8,6 +8,8 @@ from urllib.parse import (
     urlunsplit,
 )
 
+from agent.protocol.failures import failure_message
+
 _EXTERNAL_URL_PATTERN = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 _SENSITIVE_PATH_COMPONENT = re.compile(r"^[A-Za-z0-9_-]{24,}$")
 _BEARER_PATTERN = re.compile(r"\bBearer\s+[^\s,;]+", re.IGNORECASE)
@@ -36,11 +38,11 @@ def flatten_exceptions(exc: BaseException) -> typing.Iterator[BaseException]:
 def summarize_exception(exc: BaseException) -> str:
     """从异常组中挑一个经过脱敏的展示和日志摘要。"""
     for item in flatten_exceptions(exc):
-        text = redact_external_text(str(item).strip())
+        text = redact_external_text(failure_message(item, ""))
         if text:
-            return f"{type(item).__name__}: {text}"
+            return text
 
-    return type(exc).__name__
+    return "MCP operation failed."
 
 
 def redact_external_text(value: str) -> str:

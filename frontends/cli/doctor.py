@@ -14,6 +14,7 @@ from agent.ports.presentation import (
     TextStyle,
     ApplicationView,
 )
+from agent.protocol.failures import failure_message
 from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
@@ -254,7 +255,7 @@ def _config_check(context: DoctorContext) -> DoctorCheck:
             "Config",
             "fail",
             "config.toml cannot be loaded",
-            f"{type(error).__name__}: {error}",
+            failure_message(error, "Check the configuration file."),
         )
 
     config = resolution.config
@@ -349,7 +350,7 @@ def _mcp_config_check(context: DoctorContext) -> DoctorCheck:
             "External MCP",
             "fail",
             "MCP configuration is invalid",
-            str(error),
+            failure_message(error, "Check the MCP configuration."),
         )
 
     enabled = sum(server.get("enabled", True) is not False for server in servers)
@@ -491,7 +492,7 @@ def run_doctor_command(
     try:
         layout = resolve_application_layout(entry_file=entry_file)
     except ValueError as error:
-        raise AppError(f"Application entry is unsupported: {error}") from error
+        raise AppError(failure_message(error, "Application entry is unsupported.")) from error
 
     runtime_spec = None
 

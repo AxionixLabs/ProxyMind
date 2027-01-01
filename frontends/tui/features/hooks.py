@@ -15,6 +15,7 @@ from agent.ports.presentation import (
     ApplicationView
 )
 from agent.ports.presentation import TextSpan
+from agent.protocol.failures import failure_message
 from infrastructure.config.schema import ConfigValidationError
 from infrastructure.config.store import ConfigStoreError
 from ..core.models import (
@@ -643,13 +644,13 @@ def hook_failure_panel(
     on_ctrl_c: typing.Callable[[], bool] | None = None
 ) -> MenuRequest:
     """生成 Hook 操作失败的只读子面板。"""
-    message = str(error).strip() or type(error).__name__
+    message = failure_message(error)
 
     return MenuRequest(
         title="Hook operation",
         view_id=f"hooks:failure:{entry.key}",
         status=_handler_summary(entry),
-        body=(f"Failed: {message}",),
+        body=(message,),
         help_text="",
         footer_hint=CLOSE_MENU_FOOTER_HINT,
         on_ctrl_c=on_ctrl_c,
@@ -718,7 +719,7 @@ def render_hooks_failure(
     error: BaseException
 ) -> None:
     """展示 Hook 管理失败状态。"""
-    message = str(error).strip() or type(error).__name__
+    message = failure_message(error)
 
     application.emit(ApplicationView(
         type="tui.hooks.failure",
@@ -939,7 +940,7 @@ async def _run_startup_hook_trust(
                 host,
                 workspace,
                 refreshed,
-                error=f"Failed to trust hooks: {trust_error}",
+                error=failure_message(trust_error, "Could not save hook trust."),
                 trusting_all=False,
             ),
             session_id=session_id,

@@ -8,6 +8,7 @@ from prompt_toolkit.utils import get_cwidth
 
 from agent.application.agents.views import AgentSnapshot
 from agent.ports.presentation import TextSpan
+from agent.protocol.failures import failure_message
 from frontends.terminal.text import sanitize_terminal_text
 from ..core.models import (
     CLOSE_MENU_FOOTER_HINT,
@@ -287,12 +288,12 @@ def agent_failure_panel(
     error: BaseException
 ) -> MenuRequest:
     """生成子执行线程管理失败面板。"""
-    message = str(error).strip() or type(error).__name__
+    message = failure_message(error)
     return MenuRequest(
         title="Agent operation",
         view_id=f"agents:failure:{snapshot.agent_id}",
         status=snapshot.task_path,
-        body=(f"■ Failed: {_inline_text(message)}",),
+        body=(f"■ {_inline_text(message)}",),
         help_text="",
         footer_hint=CLOSE_MENU_FOOTER_HINT,
     )

@@ -270,8 +270,8 @@ class ServerManage(object):
                 start_new_session=not windows,
             )
         except Exception as e:
-            observe_exception("server.spawn.failed", e, port=self.port)
-            raise AppError(f"Spawn failed: {type(e).__name__}: {e}") from e
+            observe_exception("server.spawn.failed", e, port=self.port, include_message=False)
+            raise AppError("Could not start the local tool service. Check its installation.") from e
 
         observe("server.spawn.complete", port=self.port, pid=process.pid)
 

@@ -130,10 +130,7 @@ def ensure_config_readable(path: Path | None = None) -> Path:
         with target.open("r", encoding=const.CHARSET):
             pass
     except (ConfigStoreError, OSError) as error:
-        raise AppError(
-            f"Config path is not readable: {target} "
-            f"({type(error).__name__}: {error})"
-        ) from error
+        raise AppError(f"Config path is not readable: {target}") from error
 
     return target
 
@@ -173,18 +170,12 @@ def ensure_state_home(path: Path | None = None) -> Path:
         ensure_writable_dir(root / "history")
 
     except OSError as error:
-        raise AppError(
-            f"State home is not writable: {target} "
-            f"({type(error).__name__}: {error})"
-        ) from error
+        raise AppError(f"State home is not writable: {target}") from error
 
     try:
         _ensure_sqlite_lockable(root)
     except (OSError, sqlite3.Error) as error:
-        raise AppError(
-            f"State home is not lockable: {root} "
-            f"({type(error).__name__}: {error})"
-        ) from error
+        raise AppError(f"State home is not lockable: {root}") from error
 
     return root
 

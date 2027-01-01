@@ -94,7 +94,7 @@ def compact_failure_message(error_type: str = "", *, status_code: int = 0) -> st
         return "Failed to save the compacted context. Please try again."
     if status_code == 409:
         return "Conversation is busy or changed. Try /compact again after the current operation finishes."
-    return "Context compaction failed. Please try again."
+    return "Please retry /compact."
 
 
 if __name__ == '__main__':

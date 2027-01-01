@@ -20,6 +20,7 @@ from agent.ports.presentation import (
     TextSpan,
 )
 from agent.protocol import ConversationForkReceipt
+from agent.protocol.failures import failure_message
 from frontends.terminal.mcp_status import (
     external_mcp_status_view,
     render_mcp_status_block,
@@ -245,7 +246,7 @@ class CompactLiveStatus:
         """更新压缩失败提示。"""
         self.finish(CompactResult(
             outcome="failed",
-            message=message or "Context compaction failed. Please try again.",
+            message=message or "Please retry /compact.",
         ))
 
 
@@ -557,11 +558,7 @@ async def fork_current_conversation(
         raise
 
     except Exception as error:
-        message = str(error).strip()
-        detail = f": {message}" if message else ""
-        status.failed(
-            f"Conversation fork failed: {type(error).__name__}{detail}"
-        )
+        status.failed(failure_message(error, "Conversation fork failed. Try /fork again."))
         observe_exception(
             "conversation.fork.failed",
             error,
@@ -608,10 +605,8 @@ def render_fork_result(host: "TuiApplicationHost", status: ForkLiveStatus) -> No
 
 def render_fork_failure(host: "TuiApplicationHost", error: BaseException) -> None:
     """展示会话分支操作的未处理失败。"""
-    message = str(getattr(error, "message", "") or str(error)).strip()
-
     status = ForkLiveStatus()
-    status.failed(message or "Conversation fork failed. Try /fork again.")
+    status.failed(failure_message(error, "Conversation fork failed. Try /fork again."))
 
     render_fork_result(host, status)
 
@@ -628,16 +623,8 @@ def render_fork_interrupted(host: "TuiApplicationHost") -> None:
 
 def render_compact_failure(host: "TuiApplicationHost", error: BaseException) -> None:
     """展示上下文压缩未处理异常的最终状态。"""
-    message = str(error).strip()
-
-    detail = (
-        f": {type(error).__name__}: {message}"
-        if message
-        else f": {type(error).__name__}"
-    )
-
     status = CompactLiveStatus()
-    status.failed(f"Context compaction failed{detail}")
+    status.failed(failure_message(error, "Please retry /compact."))
 
     render_compact_result(host, status)
 
@@ -722,7 +709,7 @@ async def _copy_assistant_target(
     try:
         await copy_text_to_clipboard(target.text)
     except ClipboardError as error:
-        _present(host, failure_text_block(f"Copy failed: {error}"))
+        _present(host, failure_text_block(failure_message(error, "Could not copy the selection.")))
         _present(host, view_type="tui.gap")
         return None
 

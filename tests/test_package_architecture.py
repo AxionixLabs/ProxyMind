@@ -24,6 +24,28 @@ from tests.architecture.source_inventory import (
 )
 
 
+def test_client_does_not_interpolate_caught_exceptions_into_messages() -> None:
+    """阻止在异常处理分支中将捕获对象直接拼回另一条消息。"""
+    violations: list[str] = []
+    for path in _production_python_sources():
+        relative = path.relative_to(PROJECT_ROOT)
+        if relative.parts[0] not in {"agent", "frontends", "infrastructure", "protocol", "main.py", "composition.py"}:
+            continue
+        for handler in ast.walk(_parsed_source(path)):
+            if not isinstance(handler, ast.ExceptHandler) or not handler.name:
+                continue
+            for node in ast.walk(handler):
+                if not isinstance(node, ast.FormattedValue):
+                    continue
+                value = node.value
+                if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+                    if value.func.id in {"str", "repr"} and value.args:
+                        value = value.args[0]
+                if isinstance(value, ast.Name) and value.id == handler.name:
+                    violations.append(f"{relative}:{node.lineno}")
+    assert not violations, "raw exception interpolation:\n" + "\n".join(violations)
+
+
 def test_python_source_inventory_excludes_non_repository_directories() -> None:
     """确保架构审计不会读取虚拟环境、缓存或生成目录。"""
     violations: list[str] = []

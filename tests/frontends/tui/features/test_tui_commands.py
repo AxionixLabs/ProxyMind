@@ -432,10 +432,7 @@ async def test_preferences_browser_failure_uses_failure_status(
     assert action is DispatchAction.HANDLED
     result = next(view for view in views if view.renderable is not None)
     text = "".join(text for _style, text in result.renderable.fragments)
-    assert text == (
-        "■ Failed to open browser for http://127.0.0.1:8765/preferences: "
-        "browser unavailable"
-    )
+    assert text == "■ browser unavailable"
     assert not text.startswith("/preferences")
 
 
@@ -668,9 +665,9 @@ async def test_provider_menu_reports_config_load_failure(monkeypatch) -> None:
     action = await dispatcher.dispatch("/provider")
 
     assert action is DispatchAction.HANDLED
-    assert "Failed: config is invalid" in "".join(
-        text for _style, text in views[-2].renderable.fragments
-    )
+    rendered = "".join(text for _style, text in views[-2].renderable.fragments)
+    assert rendered.count("config is invalid") == 1
+    assert "Failed:" not in rendered
 
 
 @pytest.mark.anyio
@@ -1256,12 +1253,12 @@ async def test_archive_command_cancels_before_mutating_session(monkeypatch) -> N
     ("failure", "expected"),
     (
         (
-            LookupError("conversation session is not started"),
+            LookupError("A thread must start before it can be archived."),
             "■ A thread must start before it can be archived.",
         ),
         (
             RuntimeError("failed to archive session"),
-            "■ Failed to archive current thread: failed to archive session",
+            "■ failed to archive session",
         ),
     ),
 )
@@ -1332,7 +1329,7 @@ async def test_new_conversation_failure_uses_fresh_session_error_notice() -> Non
     )
     assert "".join(
         text for _style, text in result.renderable.fragments
-    ) == "■ Failed to start a fresh session: boom"
+    ) == "■ boom"
 
 
 @pytest.mark.anyio
@@ -1910,7 +1907,7 @@ async def test_dispatcher_routes_skills_to_the_picker(monkeypatch) -> None:
         (
             None,
             RuntimeError("process exited"),
-            "■ Local MCP failed\n  └ RuntimeError: process exited",
+            "■ Local MCP failed\n  └ process exited",
         ),
     ],
 )
@@ -2115,9 +2112,7 @@ def test_tool_service_home_failure_uses_browser_failure_status() -> None:
 
     status = next(view for view in views if view.type == "tui.tool_service.status")
     text = "".join(text for _style, text in status.renderable.fragments)
-    assert text == (
-        "■ Failed to open browser for http://127.0.0.1:9000: open failed"
-    )
+    assert text == "■ open failed"
 
 
 @pytest.mark.anyio

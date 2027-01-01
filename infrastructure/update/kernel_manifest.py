@@ -13,6 +13,10 @@ from infrastructure.errors import AppError
 from metadata import const
 
 
+class MissingKernelManifest(AppError):
+    """本地交付目录缺少清单，供启动入口区分缺失与校验失败。"""
+
+
 class KernelFile(typing.NamedTuple):
     size: int
     sha256: str
@@ -92,6 +96,8 @@ def verify_kernel_files(bundle: KernelManifest, directory: Path, assets: dict[st
 def read_manifest(directory: Path) -> bytes:
     """只从预期的交付目录读取有限大小的普通清单。"""
     path = directory / "manifest.json"
+    if not path.exists() and not path.is_symlink():
+        raise MissingKernelManifest(f"Missing runtime manifest: {path}")
     if directory.parent.is_symlink() or directory.is_symlink() or path.is_symlink() or not path.is_file():
         raise AppError(f"Invalid runtime manifest: {path}")
     with path.open("rb") as stream:

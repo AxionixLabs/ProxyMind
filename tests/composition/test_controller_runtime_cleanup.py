@@ -513,7 +513,7 @@ async def test_root_session_archive_rejects_unstarted_session() -> None:
     session, resources = _root_session()
     session.snapshot()
 
-    with pytest.raises(LookupError, match="session is not started"):
+    with pytest.raises(LookupError, match="A thread must start before it can be archived"):
         await session.archive_current()
 
     resources.event_close.assert_not_awaited()

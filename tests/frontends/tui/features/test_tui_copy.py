@@ -105,7 +105,7 @@ async def test_copy_without_response_reports_codex_message(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_copy_failure_uses_codex_error_message(monkeypatch) -> None:
+async def test_copy_failure_shows_one_reason(monkeypatch) -> None:
     host = _host("response")
     monkeypatch.setattr(
         conversation,
@@ -116,4 +116,5 @@ async def test_copy_failure_uses_codex_error_message(monkeypatch) -> None:
     await conversation.copy_whole_assistant_reply(host)
 
     rendered = str(host.views[0].renderable)
-    assert "Copy failed: blocked" in rendered
+    assert rendered.count("blocked") == 1
+    assert "Copy failed:" not in rendered

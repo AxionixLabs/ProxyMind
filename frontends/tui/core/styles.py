@@ -872,9 +872,13 @@ def failure_parts(
 
 def failure_text_block(
     text: str,
-    style: TextStyle = FAILURE_STYLE
+    style: TextStyle = FAILURE_STYLE,
+    *,
+    title: str = "",
 ) -> FragmentBlock:
-    """生成带非粗体方块标记的独立错误块。"""
+    """按需分开展示操作标题和原因，相同的标题与正文只显示一次。"""
+    if title and title != text:
+        return fragment_block(*failure_parts(title, style), TextSpan(f"\n  └ {text}", BODY_STYLE))
     return fragment_block(*failure_parts(text, style))
 
 

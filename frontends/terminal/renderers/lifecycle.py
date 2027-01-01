@@ -37,7 +37,7 @@ def render_failure_view(
     if view.input_rejected:
         return render_input_rejection(view.error, terminal_width=terminal_width, measure_width=measure_width)
     return render_failure_block(
-        view.phase,
+        view.title or view.phase,
         view.error,
         terminal_width=terminal_width,
         measure_width=measure_width,

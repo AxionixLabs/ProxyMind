@@ -12,6 +12,7 @@ from types import FrameType
 from agent.application import RuntimeServices
 from agent.application.mcp.oauth import McpOAuthService
 from agent.ports import RunRecoveryRequired
+from agent.protocol.failures import failure_message
 from frontends.tui.features.conversation import ConversationCompactorFactory
 from infrastructure.config.schema import ConfigOverride
 from infrastructure.errors import AppError
@@ -133,7 +134,7 @@ def command_requests_json(command: ParsedCommand) -> bool:
 
 def emit_entry_failure(
     command: ParsedCommand,
-    error: object,
+    error: BaseException | str,
     *,
     phase: str
 ) -> None:
@@ -141,6 +142,7 @@ def emit_entry_failure(
     from agent.ports.presentation import ApplicationView
 
     application = _entry_application(command)
+    message = failure_message(error) if isinstance(error, BaseException) else error
 
     if command_requests_json(command):
         if isinstance(error, RunRecoveryRequired):
@@ -161,14 +163,14 @@ def emit_entry_failure(
             type="json",
             renderable={
                 "type": error_type,
-                "error": str(error),
+                "error": message,
                 "phase": phase or "runtime",
                 "recoveries": recoveries,
             },
         ))
         return None
 
-    application.emit(ApplicationView(type="error", renderable=str(error)))
+    application.emit(ApplicationView(type="error", renderable=message))
 
 
 def emit_entry_interruption(command: ParsedCommand) -> None:

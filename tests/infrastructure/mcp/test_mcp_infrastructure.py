@@ -6,7 +6,20 @@ from infrastructure.config.schema import (
     ConfigValidationError,
     validate_config,
 )
-from infrastructure.mcp.settings import McpConfigError, effective_servers
+from infrastructure.mcp.errors import summarize_exception
+from infrastructure.mcp.settings import (
+    McpConfigError,
+    effective_servers,
+)
+
+
+def test_mcp_failure_shows_one_redacted_cause_without_exception_labels():
+    error = ExceptionGroup("wrapper", [
+        OSError(""),
+        RuntimeError("Connection failed: https://example.test/path?api_key=private"),
+        ValueError("secondary"),
+    ])
+    assert summarize_exception(error) == "Connection failed: https://example.test/path?<redacted>"
 
 
 def test_only_user_declared_mcp_servers_are_available():

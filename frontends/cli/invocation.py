@@ -4,6 +4,7 @@
 import argparse
 import typing
 
+from agent.protocol.failures import failure_message
 from infrastructure.config.layers import normalize_profile_name
 from infrastructure.config.schema import (
     ConfigOverride,
@@ -138,7 +139,7 @@ def extract_invocation_options(
             elif option in APPROVAL_FLAGS:
                 overrides.append(parse_config_override(f'approval_policy="{value}"'))
         except ValueError as error:
-            parser.error(str(error))
+            parser.error(failure_message(error))
         index += consumed
 
     return tuple(remaining), tuple(overrides), profile, working_directory

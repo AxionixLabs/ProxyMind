@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 # Notes: ==== Runtime ====
 
-import typing
-
 __all__ = ("AppError",)
 
 
@@ -13,13 +11,9 @@ class _ApplicationBaseError(BaseException):
 class AppError(_ApplicationBaseError):
     """描述可直接展示给调用方的应用错误。"""
 
-    def __init__(self, message: typing.Any) -> None:
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
         self.message = message
-
-    def __str__(self) -> str:
-        return f"<AppError> {self.message}"
-
-    __repr__ = __str__
 
 
 if __name__ == '__main__':

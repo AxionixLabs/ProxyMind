@@ -7,6 +7,7 @@ import typing
 from collections.abc import Coroutine
 from dataclasses import replace
 
+from agent.protocol.failures import failure_message
 from frontends.tui.contracts.menu import (
     CLOSE_MENU_FOOTER_HINT,
     STANDARD_MENU_FOOTER_HINT,
@@ -237,7 +238,7 @@ class ReviewMenuController:
             result = MenuRequest(
                 title="Unable to load review targets",
                 view_id=REVIEW_FAILURE_VIEW_ID,
-                body=(str(error).strip() or "Review targets are unavailable.",),
+                body=(failure_message(error, "Review targets are unavailable."),),
                 empty_accept_action=MenuEmptyAcceptAction.CANCEL,
                 footer_hint=CLOSE_MENU_FOOTER_HINT,
                 footer_tone=MenuFooterTone.SECONDARY,

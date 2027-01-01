@@ -10,6 +10,7 @@ from agent.ports.presentation import (
     StyledBlock,
     TextSpan
 )
+from agent.protocol.failures import failure_message
 from frontends.tool_service.runtime import (
     ensure_service_runtime_asset,
     prepare_and_start_service_runtime,
@@ -123,20 +124,6 @@ def _present_tool_service_result(
     _present(host, view_type="tui.gap")
 
 
-def _tool_service_error_detail(error: BaseException) -> str:
-    """返回工具服务操作失败时使用的简短详情。"""
-    if isinstance(error, AppError):
-        return str(error.message)
-
-    message = str(error).strip()
-
-    return (
-        f"{type(error).__name__}: {message}"
-        if message
-        else type(error).__name__
-    )
-
-
 class TuiUpgradeProgress(object):
     """把运行时下载进度映射到 TUI 动画区域。"""
 
@@ -183,7 +170,7 @@ def render_tool_service_command_failure(
 ) -> None:
     """展示工具服务命令失败结果。"""
     detail = (
-        _tool_service_error_detail(error)
+        failure_message(error)
         if isinstance(error, BaseException)
         else str(error).strip()
     )
@@ -228,7 +215,7 @@ def render_tool_service_link_failure(host: "TuiApplicationHost", error: BaseExce
     _present_tool_service_result(
         host,
         state="failed",
-        error=_tool_service_error_detail(error),
+        error=failure_message(error),
     )
 
 
@@ -256,7 +243,7 @@ def render_tool_service_stop_failure(host: "TuiApplicationHost", error: BaseExce
     _present_tool_service_result(
         host,
         state="stop_failed",
-        error=_tool_service_error_detail(error),
+        error=failure_message(error),
     )
 
 
@@ -274,13 +261,9 @@ def render_tool_service_home_result(host: "TuiApplicationHost", url: str | None)
 
 def render_tool_service_home_failure(host: "TuiApplicationHost", error: BaseException) -> None:
     """展示工具服务首页操作的失败结果。"""
-    detail = _tool_service_error_detail(error)
     _present(
         host,
-        failure_text_block(
-            f"Failed to open browser for {tool_service_runtime_home_url(host)}: "
-            f"{detail}",
-        ),
+        failure_text_block(failure_message(error, "Could not open the tool service in the browser.")),
         view_type="tui.tool_service.status",
     )
     _present(host, view_type="tui.gap")

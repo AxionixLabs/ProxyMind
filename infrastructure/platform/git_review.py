@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent.protocol.failures import failure_message
 from protocol.schema.review import (
     ReviewBaseBranchTarget,
     ReviewTarget,
@@ -335,7 +336,7 @@ class WorkspaceReviewGitService:
         except WorkspaceCommandError as error:
             raise ReviewGitError(
                 ReviewGitErrorCode.COMMAND_FAILED,
-                f"Could not {label}: {error}",
+                failure_message(error, f"Could not {label}."),
             ) from error
         if output.exit_code not in allowed_exit_codes:
             raise ReviewGitError(

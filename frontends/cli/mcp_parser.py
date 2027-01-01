@@ -17,6 +17,7 @@ from .commands import (
     OutputFormat,
 )
 from .help import CliArgumentParser
+from agent.protocol.failures import failure_message
 
 
 def split_mcp_stdio_command(
@@ -65,7 +66,7 @@ def parse_mcp_command(
         try:
             scopes = None if raw_scopes is None else normalize_oauth_scopes(tuple(raw_scopes.split(",")) if raw_scopes else ())
         except ValueError as error:
-            parser.error(str(error))
+            parser.error(failure_message(error))
         name = _optional_string(parser, values, "name")
         if name is None or not name.strip():
             parser.error("MCP server name must be non-empty")

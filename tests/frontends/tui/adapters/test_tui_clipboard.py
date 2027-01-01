@@ -97,7 +97,7 @@ async def test_local_copy_falls_back_to_terminal_after_native_failure() -> None:
 
 
 @pytest.mark.anyio
-async def test_copy_reports_all_wsl_fallback_failures() -> None:
+async def test_copy_reports_only_final_error_when_all_wsl_backends_fail() -> None:
     with pytest.raises(ClipboardError) as raised:
         await _copy_text_to_clipboard_with(
             "answer",
@@ -113,18 +113,14 @@ async def test_copy_reports_all_wsl_fallback_failures() -> None:
             ),
         )
 
-    assert str(raised.value) == (
-        "native clipboard: native unavailable; "
-        "WSL fallback: powershell unavailable; "
-        "terminal fallback: terminal blocked"
-    )
+    assert str(raised.value) == "terminal blocked"
 
 
 @pytest.mark.anyio
-async def test_ssh_copy_reports_osc52_context() -> None:
+async def test_ssh_copy_preserves_terminal_error_without_wrapping() -> None:
     with pytest.raises(
         ClipboardError,
-        match="OSC 52 clipboard copy failed over SSH: blocked",
+        match="^blocked$",
     ):
         await _copy_text_to_clipboard_with(
             "answer",

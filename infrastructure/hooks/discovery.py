@@ -21,7 +21,9 @@ from agent.domain.hooks import (
     HookTrustPolicy,
     McpToolHookHandlerConfig,
 )
+from agent.protocol.failures import failure_message
 from metadata import const
+from observability import observe_exception
 
 _MATCHER_GROUP_FIELDS = frozenset({
     "matcher",
@@ -215,10 +217,8 @@ def resolve_hook_file_source(
     try:
         contents = source_path.read_text(encoding=const.CHARSET)
     except (OSError, UnicodeError) as error:
-        _append_warning(
-            warnings,
-            f"failed to read hooks config {source_path}: {error}",
-        )
+        observe_exception("hooks.read.failed", error, path=str(source_path), include_message=False)
+        _append_warning(warnings, f"failed to read hooks config {source_path}")
         return HookSourceResolution()
 
     try:
@@ -227,11 +227,12 @@ def resolve_hook_file_source(
             parse_constant=_reject_json_constant,
         )
         hooks = _hook_file_events(document)
+    except HookConfigError as error:
+        _append_warning(warnings, failure_message(error, "Invalid hook configuration.", location=str(source_path)))
+        return HookSourceResolution()
     except (TypeError, ValueError) as error:
-        _append_warning(
-            warnings,
-            f"failed to parse hooks config {source_path}: {error}",
-        )
+        observe_exception("hooks.parse.failed", error, path=str(source_path), include_message=False)
+        _append_warning(warnings, f"failed to parse hooks config {source_path}")
         return HookSourceResolution()
 
     return resolve_hook_source(
@@ -516,10 +517,8 @@ def _normalize_matcher_group(
         try:
             re.compile(".*" if matcher in {"", "*"} else matcher)
         except re.error as error:
-            _append_warning(
-                warnings,
-                f"invalid matcher {matcher!r} in {dotted} from {source}: {error}",
-            )
+            observe_exception("hooks.matcher.invalid", error, include_message=False)
+            _append_warning(warnings, f"invalid matcher {matcher!r} in {dotted} from {source}")
             return None
 
     hooks = raw.get("hooks", [])
@@ -720,11 +719,8 @@ def _normalize_mcp_input(
         )
         normalized = json.loads(encoded)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        _append_warning(
-            warnings,
-            f"skipping mcp_tool hook in {dotted} from {source}: "
-            f"input is not stable JSON ({error})",
-        )
+        observe_exception("hooks.input.invalid", error, include_message=False)
+        _append_warning(warnings, f"skipping mcp_tool hook in {dotted} from {source}: input is not stable JSON")
         return None
 
     if not isinstance(normalized, dict):

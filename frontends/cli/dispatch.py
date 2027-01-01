@@ -20,6 +20,7 @@ from agent.protocol import (
     SubmitTurnCommand,
     TurnCoordinates,
 )
+from agent.protocol.failures import failure_message
 from agent.stores.sessions import (
     HISTORY_LIMIT,
     INTERACTIVE_HISTORY_SOURCES,
@@ -232,7 +233,7 @@ async def run_selected_command(
                 try:
                     resumed = await resume_history_session(host, record)
                 except (OSError, TypeError, ValueError) as error:
-                    raise AppError(str(error)) from error
+                    raise AppError(failure_message(error)) from error
                 if not resumed:
                     return None
                 await _run_tui_session(

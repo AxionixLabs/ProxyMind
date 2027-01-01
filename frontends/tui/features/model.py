@@ -9,6 +9,7 @@ from agent.ports.presentation import (
     ApplicationView
 )
 from agent.ports.presentation import TextSpan
+from agent.protocol.failures import failure_message
 from infrastructure.config.preferences import config_to_preferences
 from infrastructure.config.providers import DEFAULT_REASONING_EFFORT
 from infrastructure.config.session import ConfigSession
@@ -145,11 +146,7 @@ async def persist_primary_pref(
             type="tui.command",
             renderable=command_result_block(
                 command,
-                TextSpan(
-                    f"Failed: {type(pref_save_error).__name__}: "
-                    f"{pref_save_error}",
-                    FAILURE_STYLE,
-                ),
+                TextSpan(failure_message(pref_save_error, "Could not save model settings."), FAILURE_STYLE),
             ),
         ))
         application.emit(ApplicationView(type="tui.gap"))

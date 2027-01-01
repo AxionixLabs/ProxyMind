@@ -15,12 +15,14 @@ from agent.domain.mcp_elicitation import (
     ElicitationRequest,
     ElicitationResponse,
 )
+from agent.protocol.failures import failure_message
 from frontends.tui.features.mcp_elicitation import (
     QuestionAction,
     QuestionInterrupted,
     present_elicitation,
     question_history,
 )
+from observability import observe_exception
 
 from prompt_toolkit.input.base import Input
 from prompt_toolkit.output.base import Output
@@ -574,13 +576,9 @@ class TuiRuntime(object):
         if self._closing:
             return None
 
-        error_type = type(error).__name__
-        detail = sanitize_terminal_line(str(error))
-
-        description = error_type if not detail else f"{error_type}: {detail}"
-        self.queue_background_block(failure_text_block(
-            f"{label}: {description}"[:280]
-        ))
+        observe_exception("tui.runtime.failed", error, operation=label, include_message=False)
+        detail = sanitize_terminal_line(failure_message(error, label))[:280]
+        self.queue_background_block(failure_text_block(detail, title=label))
 
     def _complete_command_layout(self) -> bool:
         """消费命令结果交接标记并报告是否发生状态变化。"""
@@ -673,15 +671,13 @@ class TuiRuntime(object):
             self._report_runtime_error(action.name, error)
             return None
 
-        error_type = type(error).__name__
-        detail = sanitize_terminal_line(str(error))
-        description = error_type if not detail else f"{error_type}: {detail}"
+        description = sanitize_terminal_line(failure_message(error))
 
         self.push_menu(MenuRequest(
             title="Menu action failed",
             view_id="menu:failure:domain",
             status=sanitize_terminal_line(action.name),
-            body=(f"Failed: {description}"[:280],),
+            body=(description[:280],),
             help_text="",
             footer_hint=CLOSE_MENU_FOOTER_HINT,
         ))

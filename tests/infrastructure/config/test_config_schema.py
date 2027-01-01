@@ -22,6 +22,23 @@ from infrastructure.hooks.discovery import HOOKS_FILE_NAME
 from agent.domain.hooks import HOOK_EVENT_CONFIG_SPECS
 
 
+def test_invalid_provider_option_names_the_qualified_field_once() -> None:
+    with pytest.raises(ConfigValidationError) as failure:
+        normalize_config({"model_providers": {"demo": {"image_input": 0}}})
+    assert str(failure.value) == "model_providers.demo.image_input must be a boolean"
+
+
+def test_invalid_provider_limits_identify_both_fields_without_nested_messages() -> None:
+    with pytest.raises(ConfigValidationError) as failure:
+        normalize_config({"model_providers": {"demo": {
+            "model_context_window": 20,
+            "model_auto_compact_token_limit": 30,
+        }}})
+    assert str(failure.value) == (
+        "model_providers.demo.model_auto_compact_token_limit must be smaller than model_context_window"
+    )
+
+
 def test_unknown_config_field_is_rejected() -> None:
     with pytest.raises(ConfigValidationError, match="config.typo"):
         normalize_config({"typo": True})

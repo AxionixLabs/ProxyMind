@@ -12,6 +12,7 @@ from dataclasses import (
 from agent.application.turns.compact_result import (
     CompactEvent,
     CompactResult,
+    compact_failure_message,
 )
 from agent.domain.hooks import (
     CompactTriggerReason,
@@ -44,8 +45,8 @@ async def compact_conversation(
 
     result = CompactResult(
         outcome="failed",
-        message="Context compaction failed. Please try again.",
-        summary="Context compaction failed. Please try again.",
+        message=compact_failure_message(),
+        summary=compact_failure_message(),
         transcript_path=transcript_path,
         trigger=trigger,
         trigger_source=trigger_source,
@@ -95,10 +96,7 @@ async def compact_conversation(
                 if event.status == "failed":
                     result = CompactResult(
                         outcome="failed",
-                        message=(
-                            event.message
-                            or "Context compaction failed. Please try again."
-                        ),
+                        message=event.message or compact_failure_message(),
                         event=event,
                         summary=event.message,
                         result_source="server" if event.item_id else "fallback",
@@ -159,16 +157,14 @@ async def compact_conversation(
         raise
 
     except Exception as error:
-        message = str(error).strip()
-        detail = (
-            f": {type(error).__name__}: {message}"
-            if message
-            else f": {type(error).__name__}"
+        message = (
+            "Context compaction observation failed; outcome unknown." if attempted
+            else compact_failure_message()
         )
         result = CompactResult(
             outcome="unknown" if attempted else "failed",
-            message="Context compaction observation failed; outcome unknown." if attempted else f"Context compaction failed{detail}",
-            summary="Context compaction observation failed; outcome unknown." if attempted else f"Context compaction failed{detail}",
+            message=message,
+            summary=message,
             transcript_path=transcript_path,
             trigger=trigger,
             trigger_source=trigger_source,

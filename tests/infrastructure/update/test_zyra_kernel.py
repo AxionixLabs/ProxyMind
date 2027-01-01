@@ -18,12 +18,14 @@ from unittest.mock import (
 import pytest
 
 from agent.adapters.protocol import native_config
+from agent.protocol.failures import KernelUnavailableError
 from infrastructure.config.paths import ApplicationLayout
 from infrastructure.update import (
     kernel,
     zyra,
 )
 from infrastructure.update.kernel_manifest import (
+    MissingKernelManifest,
     kernel_platform,
     kernel_programs,
     local_kernel_cache,
@@ -222,10 +224,25 @@ async def test_offline_kernel_is_bound_to_application_and_rechecked(tmp_path, op
             await resolve("0.1.1")
         helper = expected.parent / kernel_programs(ops)[1]
         helper.write_bytes(b"corrupt")
-        with pytest.raises(ValueError, match="integrity"):
+        with pytest.raises(ValueError, match="运行时文件校验失败") as failure:
             await resolve("0.1.0")
+        assert "integrity" in str(failure.value.__cause__)
+        assert str(helper) not in str(failure.value)
         invoke.assert_not_called()
         updates.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_missing_manifest_keeps_diagnostic_path_out_of_user_message(tmp_path):
+    resolver = kernel.KernelResolver(tmp_path / "unused", tmp_path)
+    with patch.object(kernel, "observe_exception") as diagnostic:
+        with pytest.raises(KernelUnavailableError) as failure:
+            await resolver("0.1.0")
+    assert str(failure.value) == "缺少运行时清单，请运行 python build.py。"
+    cause = failure.value.__cause__
+    assert isinstance(cause, MissingKernelManifest)
+    assert str(tmp_path / "manifest.json") in str(cause)
+    diagnostic.assert_called_once_with("kernel.local.verification_failed", cause, directory=str(tmp_path))
 
 
 @pytest.mark.anyio
@@ -243,8 +260,9 @@ async def test_invalid_sibling_manifest_never_falls_back_to_cached_files(tmp_pat
     ):
         resolve = kernel.kernel_resolver(layout)
         assert resolve is not None
-        with pytest.raises(ValueError, match="Invalid runtime manifest"):
+        with pytest.raises(ValueError, match="运行时文件校验失败") as failure:
             await resolve("0.1.0")
+        assert str(failure.value.__cause__) == "Invalid runtime manifest"
         invoke.assert_not_called()
 
 

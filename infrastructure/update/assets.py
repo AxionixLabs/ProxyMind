@@ -5,6 +5,7 @@ import re
 import stat
 from pathlib import Path
 
+from agent.protocol.failures import failure_message
 from infrastructure.errors import AppError
 from infrastructure.update.installer import RuntimeInstaller
 from infrastructure.update.runtime import UpgradeProgress
@@ -39,7 +40,7 @@ class ToolServiceInstaller(RuntimeInstaller):
         try:
             await self.ensure(local=local, refresh=explicit_upgrade, progress=None if local else progress)
         except (OSError, ValueError) as error:
-            raise AppError(f"Tool service installation failed: {error}") from error
+            raise AppError(failure_message(error, "Could not install the local tool service.")) from error
         return not local
 
 

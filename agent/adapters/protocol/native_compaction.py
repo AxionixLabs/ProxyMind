@@ -20,6 +20,7 @@ from agent.adapters.protocol.native_sessions import (
     resume_thread,
 )
 from agent.application.turns.compact_result import CompactEvent
+from agent.protocol.failures import failure_message
 
 if typing.TYPE_CHECKING:
     from protocol.schema.eidos import ContextCompactionThreadItem
@@ -106,7 +107,7 @@ class NativeCompaction:
                 if attempted:
                     yield CompactEvent("unknown", cid=cid, sid=sid, message="压缩结果待确认")
                 else:
-                    yield CompactEvent("failed", cid=cid, sid=sid, message=str(exc))
+                    yield CompactEvent("failed", cid=cid, sid=sid, message=failure_message(exc))
                 return
 
         for turn in history:
