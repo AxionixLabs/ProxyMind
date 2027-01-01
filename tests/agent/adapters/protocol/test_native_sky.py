@@ -154,6 +154,16 @@ async def test_primary_generated_risk_and_readbacks(label):
     host.elicitation.request_elicitation.assert_awaited_once()
 
 
+async def test_browser_image_in_primary_session_keeps_the_next_script_available():
+    host = setup_host("origin", registered=False)
+    host.bind_sky({"env": {"SKY_SURFACES": "computer,browser", "SKY_COMPUTER_SCOPE": "desktop"}})
+    await ask(host, scope="desktop")
+    await ask(host, "origin", 1, origin="https://example.com")
+    await ask(host, "result", 2, scope="desktop", ok=True, text="")
+    await ask(host, scope="desktop", callId="next")
+    await ask(host, "result", 1, scope="desktop", callId="next", ok=True, text="42")
+
+
 async def test_primary_cross_surface_shared_variables_need_host_consent():
     host = setup_host("decline", registered=False)
     host.bind_sky({"env": {"SKY_SURFACES": "computer,browser", "SKY_COMPUTER_SCOPE": "desktop"}})

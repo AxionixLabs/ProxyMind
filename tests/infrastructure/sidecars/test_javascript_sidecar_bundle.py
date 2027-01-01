@@ -25,7 +25,7 @@ def _parse_bundle(data: bytes) -> bundle.SkyBundle:
 
 
 @pytest.mark.parametrize("field", [
-    "worker", "protocol", "sandbox", "tools", "driver", "malformed", "computer", "browser", "turn",
+    "worker", "protocol", "sandbox", "tools", "driver", "atomic", "malformed", "computer", "browser", "turn",
 ])
 def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
     root = Path(sky_receipt(tmp_path)["root"])
@@ -43,8 +43,8 @@ def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
         contract["browser"] = "page"
     elif field == "turn":
         contract["turn"] = "cell"
-    elif field == "sandbox":
-        execution["sandbox"] = True
+    elif field in ("sandbox", "atomic"):
+        execution[field] = True
     elif field == "tools":
         contract["tools"].append("computer")
     elif field == "malformed":
@@ -53,6 +53,25 @@ def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
         execution["driver"] = True
     path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(ValueError, match="host-v1") as failure:
+        sky_manifest.verify_sky_manifest(root, zyra.native_target())
+    assert not isinstance(failure.value, sky_manifest.MissingSkyMcp)
+
+
+@pytest.mark.parametrize("profiles", [False, True])
+def test_missing_execution_contract_requires_a_known_manifest(tmp_path: Path, profiles: bool) -> None:
+    root = Path(sky_receipt(tmp_path)["root"])
+    path = root / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    mcp = manifest["sky_mcp"]
+    del mcp["execution"]
+    if profiles:
+        mcp["profiles"] = {"standalone": {}, "scoped": {}}
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(sky_manifest.MissingSkyMcp):
+        sky_manifest.verify_sky_manifest(root, zyra.native_target())
+    mcp["authorization"] = "unknown"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError) as failure:
         sky_manifest.verify_sky_manifest(root, zyra.native_target())
     assert not isinstance(failure.value, sky_manifest.MissingSkyMcp)
 
@@ -111,7 +130,7 @@ async def test_only_first_use_can_install_and_bad_receipts_do_not_trigger_instal
 @pytest.mark.anyio
 @pytest.mark.parametrize("installed", [True, False])
 @pytest.mark.parametrize("compatible", [True, False])
-@pytest.mark.parametrize("legacy", [{"mcp_enabled": False}, {"authorization": None}])
+@pytest.mark.parametrize("legacy", [{"mcp_enabled": False}, {"authorization": None}, {"atomic": False}])
 async def test_legacy_sky_requires_verified_execution_candidate(tmp_path, installed, compatible, legacy):
     installer = tmp_path / zyra.INSTALLER
     installer.touch(mode=0o700)

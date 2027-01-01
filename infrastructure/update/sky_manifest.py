@@ -43,16 +43,23 @@ def _verify_mcp(manifest: JsonObject) -> None:
     if "sky_mcp" not in manifest:
         raise MissingSkyMcp("Sky manifest is missing the host-v1 MCP contract")
     mcp = manifest["sky_mcp"]
-    if isinstance(mcp, dict) and "profiles" in mcp and "execution" not in mcp:
+    core = {"protocol", "authorization", "tools", "computer", "browser", "turn"}
+    if (
+        isinstance(mcp, dict) and mcp.keys() in (core, core | {"profiles"})
+        and type(mcp["protocol"]) is int and mcp["protocol"] == 1 and mcp["tools"] == ["js", "js_reset"]
+        and mcp["authorization"] == "host-v1" and mcp["computer"] == "pixels-v1"
+        and mcp["browser"] == "tabs-v2" and mcp["turn"] == "device-v1"
+    ):
         raise MissingSkyMcp("Sky MCP is missing sandbox execution")
     execution = mcp.get("execution") if isinstance(mcp, dict) else None
+    required = {"worker": 1, "sandbox": 1, "driver": 1, "binding": 1}
     if (
         not isinstance(mcp, dict)
-        or mcp.keys() - {"protocol", "authorization", "tools", "execution", "computer", "browser", "turn"}
+        or mcp.keys() - (core | {"execution"})
         or type(mcp.get("protocol")) is not int or mcp["protocol"] != 1
         or mcp.get("tools") != ["js", "js_reset"]
         or not isinstance(execution, dict)
-        or execution != {"worker": 1, "sandbox": 1, "driver": 1, "binding": 1}
+        or execution not in (required, {**required, "atomic": 1})
         or any(type(value) is not int for value in execution.values())
     ):
         raise ValueError("Expected Sky MCP protocol 1 with host-v1 authorization")
@@ -72,6 +79,8 @@ def _verify_mcp(manifest: JsonObject) -> None:
         raise MissingSkyMcp("Sky MCP is missing the turn device budget")
     if mcp["turn"] != "device-v1":
         raise ValueError("Expected host-v1 turn contract device-v1")
+    if "atomic" not in execution:
+        raise MissingSkyMcp("Sky MCP is missing atomic operation approval")
 
 
 def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = None) -> SkyManifest:
