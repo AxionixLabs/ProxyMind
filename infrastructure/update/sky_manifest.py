@@ -35,6 +35,7 @@ class SkyManifest:
     version: str
     sha256: str
     isolated_browser: bool
+    primary_desktop: bool
 
 
 def _verify_mcp(manifest: JsonObject) -> None:
@@ -108,6 +109,7 @@ def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = No
     browser = manifest.get("browser")
     return SkyManifest(
         version, sha256,
+        primary_desktop=manifest.get("primary_desktop") is True,
         isolated_browser=isinstance(browser, dict) and browser.get("launch") == "isolated",
     )
 

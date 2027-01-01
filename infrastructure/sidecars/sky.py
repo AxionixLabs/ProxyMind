@@ -36,6 +36,7 @@ class SkyBundle:
     node: Path
     entry: Path
     isolated_browser: bool
+    primary_desktop: bool
 
     @classmethod
     def from_verified(cls, receipt: Receipt) -> "SkyBundle":
@@ -50,7 +51,7 @@ class SkyBundle:
         ):
             raise ValueError("Invalid Sky runtime paths")
         manifest = verify_sky_manifest(root, receipt.target, receipt=receipt)
-        return cls(node, entry, manifest.isolated_browser)
+        return cls(node, entry, manifest.isolated_browser, manifest.primary_desktop)
 
 
 def _validate_server(receipt: Receipt) -> None:
@@ -113,7 +114,10 @@ class SkyRuntime:
             self.bundle = await resolve_bundle(self.installer, install=True)
         env: dict[str, ThawedJsonValue] = {}
         surfaces: list[str] = []
-        if computer and sys.platform in {"win32", "darwin"}:
+        native = computer and sys.platform in {"win32", "darwin"}
+        if native and not self.bundle.primary_desktop and on_warning:
+            on_warning("Update the Sky runtime to enable primary display control.")
+        if native and self.bundle.primary_desktop:
             try:
                 if self.driver is None:
                     self.driver = DesktopRuntimeInstaller(
@@ -127,6 +131,7 @@ class SkyRuntime:
                     on_warning("Could not install or verify the desktop driver. Native app controls are unavailable this turn.")
             else:
                 env["SKY_DESKTOP_DRIVER"] = str(path)
+                env["SKY_COMPUTER_SCOPE"] = "desktop"
                 surfaces.append("computer")
         if computer and self.bundle.isolated_browser:
             env["SKY_BROWSER_LAUNCH"] = "isolated"

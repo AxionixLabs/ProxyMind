@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -26,7 +27,7 @@ from tests.fixtures.sky import sky_receipt
 @pytest.mark.anyio
 async def test_sky_connection_requires_verified_runtime_and_explicit_surfaces(tmp_path):
     runtime = sky.SkyRuntime(tmp_path)
-    bundle = sky.SkyBundle(tmp_path / NODE, tmp_path / ENTRY, isolated_browser=False)
+    bundle = sky.SkyBundle(tmp_path / NODE, tmp_path / ENTRY, isolated_browser=False, primary_desktop=True)
     driver = tmp_path / "driver"
     with (
         patch.object(sky, "installer_available", return_value=False) as available,
@@ -47,7 +48,8 @@ async def test_sky_connection_requires_verified_runtime_and_explicit_surfaces(tm
         installer.return_value.ensure = AsyncMock(return_value=driver)
         with patch.object(sky, "sys", SimpleNamespace(platform="darwin")):
             desktop = await runtime.server(enabled=True, computer=True)
-        assert desktop["env"] == {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(driver)}
+        assert desktop["env"] == {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(driver),
+                                  "SKY_COMPUTER_SCOPE": "desktop"}
         assert desktop["tools"] == plain["tools"]
         assert runtime.desktop_ready
         warning = Mock()
@@ -78,7 +80,7 @@ async def test_browser_requires_explicit_capability_and_survives_missing_native_
     ):
         installer.return_value.ensure = AsyncMock(side_effect=[driver, ValueError()])
         combined = await runtime.server(enabled=True, computer=True)
-        env = {"SKY_DESKTOP_DRIVER": str(driver), "SKY_SURFACES": "computer"}
+        env = {"SKY_DESKTOP_DRIVER": str(driver), "SKY_SURFACES": "computer", "SKY_COMPUTER_SCOPE": "desktop"}
         if launch == "isolated":
             env.update(SKY_SURFACES="computer,browser", SKY_BROWSER_LAUNCH="isolated")
         assert combined["env"] == env
@@ -123,7 +125,7 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
     root = Path(os.environ["SKY_TEST_ROOT"]).resolve()
     manifest = verify_sky_manifest(root, native_target())
     sky_runtime = sky.SkyRuntime(tmp_path)
-    sky_runtime.bundle = sky.SkyBundle(root / NODE, root / ENTRY, manifest.isolated_browser)
+    sky_runtime.bundle = sky.SkyBundle(root / NODE, root / ENTRY, manifest.isolated_browser, manifest.primary_desktop)
     with (
         patch.object(sky, "installer_available", return_value=True),
         patch.object(sky, "DesktopRuntimeInstaller") as installer,
@@ -182,7 +184,10 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_real_sky_computer_proposal_denied_before_driver_start(tmp_path):
+@pytest.mark.parametrize("primary", [False, pytest.param(True, marks=pytest.mark.skipif(
+    sys.platform == "win32", reason="Executable script fixture requires a shebang",
+))])
+async def test_real_sky_computer_proposal_denied_before_delivery(tmp_path, primary):
     if not os.environ.get("SKY_TEST_ROOT"):
         pytest.skip("Set SKY_TEST_ROOT to the staged Sky cua_node directory")
     root = Path(os.environ["SKY_TEST_ROOT"]).resolve()
@@ -194,7 +199,35 @@ async def test_real_sky_computer_proposal_denied_before_driver_start(tmp_path):
     ctx = SimpleNamespace(sid="local", turn_id="turn", agent=SimpleNamespace(agent_id="root"),
                           permissions=preset_permissions("auto"))
     host = HostCallbacks(ctx, {}, dialog)
-    config = {"env": {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(tmp_path / "unavailable")}}
+    driver = tmp_path / "driver"
+    config = {"env": {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(driver)}}
+    if primary:
+        dialog.request_elicitation.side_effect = [ElicitationResponse("decline")]
+        config["env"]["SKY_COMPUTER_SCOPE"] = "desktop"
+        driver.write_text(f"#!{sys.executable}\n" + """
+import base64
+import hashlib
+import json
+import os
+import sys
+
+jpeg = "/9j/2Q=="
+for line, action in zip(sys.stdin, ["hello", "bind", "begin_activity", "observe"]):
+    msg = json.loads(line)
+    assert msg["action"] == action
+    result = {}
+    if action == "hello":
+        result = dict(pid=os.getpid(), protocol=1, mode="host-session", authorization="host-v1",
+                      coordinateSpace="screenshot_pixels")
+    if action == "bind":
+        grant = msg["parameters"]["Grant"]
+    if action == "observe":
+        result = dict(Grant=grant, Stamp=hashlib.sha256(base64.b64decode(jpeg)).hexdigest()[:32],
+                      Width=100, Height=100, JPEG=jpeg, Nodes=[], Truncated=False, Modal=False, Busy=False,
+                      Computer=dict(Window="front", Focus="", Primary=True, Click=True, Type=False, Sample="secret"))
+    print(json.dumps(dict(v=1, id=msg["id"], ok=True, result=result)), flush=True)
+""", encoding="utf-8")
+        driver.chmod(0o700)
     host.bind_sky(config)
     host.active_turn = ("thread", "turn")
     forms = []
@@ -211,6 +244,14 @@ async def test_real_sky_computer_proposal_denied_before_driver_start(tmp_path):
     async with stdio_client(params) as streams, ClientSession(*streams, elicitation_callback=elicit) as client:
         await client.initialize()
         meta = {"callId": "device", "x-agent-runtime-turn-metadata": {"thread_id": "thread", "turn_id": "turn"}}
+        if primary:
+            reply = await client.call_tool("js", {
+                "code": "let v=await computer.observe({screenshot:true}); await v.click(10,20)",
+            }, meta=meta)
+            assert [f.get("proposal", {}).get("action") for f in forms] == [None, "observe", "click"]
+            assert reply.isError and "declined" in reply.content[0].text
+            dialog.request_elicitation.assert_awaited_once()
+            return
         reply = await client.call_tool("js", {"code": "await computer.listWindows()"}, meta=meta)
         assert reply.isError and "Desktop action declined" in reply.content[0].text
         assert [f["action"] for f in forms] == ["script", "operation"]

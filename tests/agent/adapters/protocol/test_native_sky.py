@@ -16,7 +16,7 @@ def approval(choice):
     return ElicitationResponse("accept", (("scope", choice),))
 
 
-def setup_host(*choices, preset="auto", computer=True, registered=True):
+def setup_host(*choices, preset="auto", computer=True, registered=True, primary=False):
     context = SimpleNamespace(
         sid="local", turn_id="local-turn", agent=SimpleNamespace(agent_id="root"),
         permissions=preset_permissions(preset),
@@ -29,6 +29,8 @@ def setup_host(*choices, preset="auto", computer=True, registered=True):
     ]
     if registered:
         config = {"env": {"SKY_SURFACES": "computer" if computer else ""}}
+        if primary:
+            config["env"]["SKY_COMPUTER_SCOPE"] = "desktop"
         host.bind_sky(config)
         assert config["env"]["SKY_AUTHORIZATION"] == "host-v1"
     return host
@@ -66,6 +68,25 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", d
     })
     content = {"allow": True, "receipt": ""} if expected == "accept" else None
     assert result == {"action": expected, "content": content, "_meta": None}
+
+
+async def test_primary_auto_binding_preserves_sensitive_confirmation():
+    host = setup_host("once", primary=True)
+    await ask(host, surface="computer", scope="desktop")
+    await ask(host, "observe", 1, scope="desktop")
+    await ask(host, "invoke", 2, scope="desktop", control="查看")
+    await ask(host, "screenshot", 3, scope="desktop")
+    host.elicitation.request_elicitation.assert_not_awaited()
+    await ask(host, "invoke", 4, scope="desktop", control="支付")
+    host.elicitation.request_elicitation.assert_awaited_once()
+
+
+async def test_primary_requires_matching_host_and_restricted_cell():
+    await ask(setup_host(), surface="computer", scope="desktop", expected="decline")
+    host = setup_host("once", primary=True)
+    await ask(host)
+    await ask(host, "observe", 1, scope="desktop", expected="decline")
+    host.elicitation.request_elicitation.assert_awaited_once()
 
 
 @pytest.mark.parametrize("proposal", [

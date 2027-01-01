@@ -1057,8 +1057,8 @@ async def test_desktop_skill_follows_current_workspace_capabilities(repository_r
         expected = ["bundled", "desktop"] if enabled else ["bundled"]
         assert params == {"extraRoots": [str((base / name).resolve()) for name in expected]}
     skill = (base / "desktop" / "computer-use" / "SKILL.md").read_text(encoding="utf-8")
-    assert "name: computer-use" in skill and "computer.listWindows()" in skill
-    assert "host.tool(" not in skill and "target.verify(" in skill
+    assert "name: computer-use" in skill and "computer.observe()" in skill and "computer.listWindows()" not in skill
+    assert "host.tool(" not in skill and "button.click()" in skill
 
 
 requires_desktop_cli = pytest.mark.skipif(

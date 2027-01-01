@@ -281,7 +281,10 @@ class HostCallbacks:
             raise ValueError("Invalid Sky surfaces")
         enabled = surfaces.split(",")
         server["env"] = {**env, "SKY_AUTHORIZATION": "host-v1"}
-        self._sky = SkyAuthorization("computer" in enabled, "browser" in enabled)
+        self._sky = SkyAuthorization(
+            "computer" in enabled, "browser" in enabled,
+            primary="computer" in enabled and env.get("SKY_COMPUTER_SCOPE") == "desktop",
+        )
 
     def _approval_environment(self, params: Payload) -> tuple[str, str, str]:
         """分隔宿主和云端授权，保留云端内核区分的工作区身份。"""

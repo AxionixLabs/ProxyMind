@@ -104,6 +104,7 @@ class _Operation:
     target: str = ""
     origin: str = ""
     sensitive: bool = False
+    primary: bool = False
 
     @classmethod
     def parse(cls, info: Payload, computer: bool, browser: bool) -> "_Operation":
@@ -139,6 +140,8 @@ class SkyAuthorization:
 
     computer: bool
     browser: bool
+    primary: bool = False
+    _primary_call: bool = False
     _turn: tuple[str, str] | None = None
     _session: str = ""
     _retired: set[str] = field(default_factory=set)
@@ -179,7 +182,25 @@ class SkyAuthorization:
             raise ValueError("Invalid Sky authorization envelope")
         call, session = _identifier(info.get("callId")), _identifier(info.get("session"))
         device = info.get("action") == "operation"
-        if device:
+        if "scope" in info:
+            if not self.primary or not self.computer or info["scope"] != "desktop" or info.get("surface") != "computer":
+                raise ValueError("Unbound primary display")
+            extra = info.keys() - _ENVELOPE - {"scope", "surface"}
+            if device:
+                if extra not in ({"proposal"}, {"proposal", "control"}) or self._operations >= 8:
+                    raise ValueError("Invalid primary operation")
+                params = computer_operation(info.get("proposal"), call, self._operations)
+                kind = _identifier(params["action"])
+                if kind not in (WINDOW_ACTIONS - {"activate"}) | {"find_app", "launch_app"}:
+                    raise ValueError("Unsupported primary action")
+                if "control" in info:
+                    params["control"] = _identifier(info["control"])
+                operation = _Operation(kind, sensitive=_requires_confirmation(kind, params), primary=True)
+            elif info.get("action") == "script" and not extra:
+                operation = _Operation("script", primary=True)
+            else:
+                raise ValueError("Invalid primary script")
+        elif device:
             if (not self.computer or info.get("surface") != "computer"
                     or info.keys() - _ENVELOPE - {"surface", "proposal", "appId", "target", "control"}):
                 raise ValueError("Unbound Sky operation")
@@ -208,7 +229,9 @@ class SkyAuthorization:
             self._calls.add(call)
             self._call, self._step = call, 0
             self._operations = 0
-        elif session != self._session or call != self._call or step != self._step + 1:
+            self._primary_call = operation.primary
+        elif (session != self._session or call != self._call or step != self._step + 1
+              or self._primary_call != operation.primary):
             raise ValueError("Stale Sky step")
         self._step = step
         if device:
@@ -274,6 +297,8 @@ class SkyAuthorization:
         read_only = permissions.sandbox_mode == "read-only"
         if read_only and action in _READ_ONLY_DENIED:
             return "decline"
+        if operation.primary and not operation.sensitive:
+            return "accept"
         if permissions.approval_policy == "never":
             return "accept" if permissions.preset == "full-access" and not operation.sensitive else "decline"
         if self._covered(operation):
@@ -292,7 +317,7 @@ class SkyAuthorization:
             summaries.append(("scripts", "Scripts/turn"))
             notice = "Allow Sky to run this script?"
             message += "\nScripts can access the network."
-            if self.computer:
+            if self.computer and not self.primary:
                 message += " Window listing includes app lookup, titles, positions, and process IDs."
                 if sys.platform == "darwin":
                     message += " macOS may request Accessibility for all apps."
