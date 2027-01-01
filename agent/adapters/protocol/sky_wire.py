@@ -5,9 +5,11 @@
 """在审批前解码受信连接的单步 V1 提案，拒绝重放、未知字段和重复键。"""
 
 import json
+import unicodedata
 
 from agent.protocol.json_value import ThawedJsonValue
 
+MAX_DEVICE_STEPS = 8
 _FIELDS = {
     "click": {"target": "point", "button": "button", "count": "count"},
     "invoke": {"target": "element"},
@@ -76,10 +78,11 @@ def _field(kind: str, value: ThawedJsonValue) -> bool:
                 and len(value.encode("utf-16-le")) <= (128 if kind == "base" else 512))
     if kind == "name":
         return (isinstance(value, str) and 0 < len(value.encode("utf-16-le")) <= 2 * 256
-                and value.strip() == value and value.isprintable() and not any(c in value for c in "/\\:"))
+                and value.strip() == value and not any(c in value for c in "/\\:")
+                and all(c.isprintable() or unicodedata.category(c) == "Zs" for c in value))
     if kind in ("text", "nonempty"):
         return (isinstance(value, str) and (kind == "text" or bool(value))
-                and "\x00" not in value and len(value.encode("utf-16-le")) <= 4096)
+                and "\x00" not in value and len(value.encode("utf-16-le")) <= 2 * 2048)
     if kind == "keys":
         return (isinstance(value, list) and 1 <= len(value) <= 4
                 and all(isinstance(key, str) and key in _KEYS for key in value) and len(set(value)) == len(value))
@@ -115,6 +118,7 @@ def computer_operation(proposal: ThawedJsonValue, call: str, step: int, *, prima
     if (not isinstance(proposal, dict)
             or proposal.keys() != {"id", "surface", "version", "step", "action", "args"}
             or proposal["id"] != call or proposal["surface"] != "computer"
+            or not _integer(step, 0, MAX_DEVICE_STEPS - 1)
             or not _integer(proposal["version"], 1, 1) or not _integer(proposal["step"], step, step)):
         raise ValueError("Invalid V1 proposal")
     action = proposal["action"]

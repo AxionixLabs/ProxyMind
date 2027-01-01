@@ -353,8 +353,10 @@ async def test_app_scope_needs_explicit_consent_and_is_bound_to_the_running_inst
     await ask(host, "invoke", 7, target="first", control="Next")
     assert host.elicitation.request_elicitation.await_count == 5
     await ask(host, "click", 8, target="third")
-    await ask(host, "launch_app", 9, appId="editor")
-    await ask(host, "observe", 10, target="first", appId="restarted", expected="decline")
+    await ask(host, callId="next")
+    await ask(host, "observe", 1, callId="next", target="first")
+    await ask(host, "launch_app", 2, callId="next", appId="editor")
+    await ask(host, "observe", 3, callId="next", target="first", appId="restarted", expected="decline")
     assert host.elicitation.request_elicitation.await_count == 8
 
 
@@ -407,3 +409,32 @@ async def test_concurrent_malformed_request_invalidates_pending_answer():
     await task
     await ask(host, callId="next", expected="decline")
     host.elicitation.request_elicitation.assert_awaited_once()
+
+
+@pytest.mark.parametrize("name", ["Photo Editor", "Photo\u00a0Editor", "图像\u3000编辑器", "😀" * 128])
+async def test_primary_application_name_preserves_internal_spaces(name):
+    host = setup_host(primary=True)
+    await ask(host, surface="computer", scope="desktop")
+    args = json.dumps({"action": "find_app", "name": name})
+    await ask(host, "find_app", 1, scope="desktop", proposal={"args": args})
+    host.elicitation.request_elicitation.assert_not_awaited()
+
+
+@pytest.mark.parametrize("name", [
+    "Photo\u00a0", "\u3000编辑器", "A\u200bB", "A\u2028B", "A\x00B", "A:B", "A/B", "A\\B", "😀" * 129,
+])
+async def test_primary_invalid_application_name_never_reaches_dialog(name):
+    host = setup_host(primary=True)
+    await ask(host, surface="computer", scope="desktop")
+    args = json.dumps({"action": "find_app", "name": name})
+    await ask(host, "find_app", 1, scope="desktop", proposal={"args": args}, expected="decline")
+    host.elicitation.request_elicitation.assert_not_awaited()
+
+
+async def test_primary_step_limit_precedes_sensitive_confirmation():
+    host = setup_host("once", primary=True)
+    await ask(host, surface="computer", scope="desktop")
+    for step in range(1, 9):
+        await ask(host, "observe", step, scope="desktop")
+    await ask(host, "invoke", 9, control="支付", scope="desktop", expected="decline")
+    host.elicitation.request_elicitation.assert_not_awaited()

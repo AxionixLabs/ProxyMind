@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from agent.adapters.protocol.sky_wire import (
     DESKTOP_ACTIONS,
+    MAX_DEVICE_STEPS,
     PRIMARY_READ,
     SYSTEM_ACTIONS,
     WINDOW_ACTIONS,
@@ -175,7 +176,7 @@ class SkyAuthorization:
                 raise ValueError("Unbound primary display")
             extra = info.keys() - _ENVELOPE - {"scope", "surface"}
             if device:
-                if extra not in ({"proposal"}, {"proposal", "control"}) or self._operations >= 8:
+                if extra not in ({"proposal"}, {"proposal", "control"}) or self._operations >= MAX_DEVICE_STEPS:
                     raise ValueError("Invalid primary operation")
                 params = computer_operation(info.get("proposal"), call, self._operations, primary=True)
                 kind = _identifier(params["action"])
