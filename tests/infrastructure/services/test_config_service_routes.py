@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+import json
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -9,6 +11,7 @@ from metadata import const
 from infrastructure.config.session import ConfigSession
 from infrastructure.config.store import ConfigStore
 from infrastructure.config.preferences import config_to_preferences
+from infrastructure.config.schema import parse_config_override
 from infrastructure.errors import AppError
 from infrastructure.config.providers import WIRE_APIS
 from infrastructure.services.configuration_host.app import create_app
@@ -152,7 +155,7 @@ async def test_configuration_version_uses_product_metadata(tmp_path) -> None:
     assert response.json()["version"] == const.APP_VERSION
 
 
-def test_provider_profiles_are_independent_and_secrets_are_redacted(tmp_path) -> None:
+def test_provider_choices_are_independent_and_secrets_are_redacted(tmp_path) -> None:
     store = ConfigStore(tmp_path / "config.toml")
     session = ConfigSession(store)
 
@@ -176,7 +179,9 @@ def test_provider_profiles_are_independent_and_secrets_are_redacted(tmp_path) ->
 
     update_provider(session, "claude-main", {"model": "claude-next"})
     raw = store.read_raw()["model_providers"]
-    assert store.read_raw()["profiles"]["claude-main"]["model"] == "claude-next"
+    assert store.read_raw()["model"] == "claude-next"
+    assert "model" not in raw["claude-main"]
+    assert "sk-ant-test" not in (tmp_path / "config.providers.json").read_text()
     assert raw["claude-main"]["experimental_bearer_token"] == "sk-ant-test"
     assert "openai-main" in raw
 
@@ -191,18 +196,88 @@ def test_settings_editor_inherits_effort_and_keeps_model_options_inline(tmp_path
     })
     set_active_provider(session, "work")
     assert session.load()["model_reasoning_effort"] == "high"
-    assert "model_reasoning_effort" not in store.read_raw()["profiles"]["work"]
+    assert store.read_raw()["model_reasoning_effort"] == "high"
     update_provider(session, "work", {"model_reasoning_effort": "low", "image_input": True})
     assert session.load()["model_reasoning_effort"] == "low"
     update_provider(session, "work", {"model_reasoning_effort": "high", "apply_patch": False})
     text = store.path.read_text(encoding="utf-8")
     assert text.count("model_reasoning_effort") == 1
-    assert 'work = { model_provider = "work", model = "model.1" }' in text
+    assert 'model_provider = "work"' in text
+    assert 'model = "model.1"' in text
     assert 'models."model.1" = { context_window = 8192, image_input = true, apply_patch = false }' in text
     assert "[profiles." not in text and "[model_providers.work.models" not in text
     assert "\n\n\n" not in text
     delete_provider(session, "openai-main")
     assert session.load()["model_reasoning_effort"] == "high"
+
+
+def test_inactive_edits_and_cli_overrides_do_not_leak_between_providers(tmp_path):
+    store = ConfigStore(tmp_path / "config.toml")
+    session = ConfigSession(store)
+    session.update_user({("model",): "main.1", ("model_reasoning_effort",): "low"})
+    create_provider(session, {"id": "second", "model": "second.1", "model_reasoning_effort": "high"})
+    update_provider(session, "second", {"model": "second.2"})
+    assert session.load()["model"] == "main.1"
+    overridden = ConfigSession(store, overrides=(
+        parse_config_override('model="temporary"'),
+        parse_config_override('model_reasoning_effort="xhigh"'),
+    ))
+    set_active_provider(overridden, "second")
+    assert overridden.load()["model"] == "temporary"
+    assert session.load()["model"] == "second.2"
+    assert session.load()["model_reasoning_effort"] == "high"
+    set_active_provider(ConfigSession(ConfigStore(store.path)), "openai-main")
+    raw = store.read_raw()
+    assert (raw["model"], raw["model_reasoning_effort"]) == ("main.1", "low")
+    assert "profile" not in raw and "profiles" not in raw
+    state = tmp_path / "config.providers.json"
+    assert json.loads(state.read_text()) == {
+        "openai-main": {"model": "main.1", "effort": "low"},
+        "second": {"model": "second.2", "effort": "high"},
+    }
+    delete_provider(session, "second")
+    assert "second" not in json.loads(state.read_text())
+    create_provider(session, {"id": "second"})
+    with pytest.raises(ValueError, match="incomplete"):
+        set_active_provider(session, "second")
+
+
+def test_invalid_edit_or_switch_preserves_root_and_local_memory(tmp_path):
+    store = ConfigStore(tmp_path / "config.toml")
+    session = ConfigSession(store)
+    session.update_user({("model",): "original", ("model_auto_compact_token_limit",): 5000})
+    create_provider(session, {"id": "tiny", "model": "tiny.1", "context_window": 4000})
+    state = tmp_path / "config.providers.json"
+    original = store.path.read_bytes(), state.read_bytes()
+    with pytest.raises(ValueError, match="smaller"):
+        set_active_provider(session, "tiny")
+    with pytest.raises(ValueError, match="wire_api"):
+        update_provider(session, "tiny", {"model": "other", "wire_api": "invalid"})
+    with pytest.raises(ValueError, match="model_reasoning_effort"):
+        update_provider(session, "tiny", {"model_reasoning_effort": "invalid"})
+    assert (store.path.read_bytes(), state.read_bytes()) == original
+
+
+def test_state_directory_is_separate_and_missing_effort_stays_unset(tmp_path):
+    path = tmp_path / "config.toml"
+    state = tmp_path / "state"
+    store = ConfigStore(path)
+    session = ConfigSession(store)
+    session.update_user({("model",): "main.1"}, delete_paths=[("model_reasoning_effort",)])
+    with (
+        patch("infrastructure.config.preferences.default_config_path", return_value=path),
+        patch("infrastructure.config.preferences.default_state_home", return_value=state),
+    ):
+        create_provider(session, {"id": "second", "model": "other", "model_reasoning_effort": "high"})
+        memory = state / "provider-selections.json"
+        assert memory.is_file() and not (tmp_path / "config.providers.json").exists()
+        set_active_provider(session, "second")
+        set_active_provider(ConfigSession(ConfigStore(path)), "openai-main")
+        assert "model_reasoning_effort" not in store.read_raw()
+        memory.write_bytes(b"invalid")
+        assert load_pref(session)["active_provider"] == "openai-main"
+        with pytest.raises(ValueError, match="incomplete"):
+            set_active_provider(session, "second")
 
 
 def test_incomplete_provider_cannot_be_activated(tmp_path) -> None:

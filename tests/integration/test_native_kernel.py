@@ -319,7 +319,7 @@ async def test_host_callbacks_preserve_user_choice():
 
 
 @pytest.mark.anyio
-async def test_model_profile_preserves_context_and_points_to_missing_settings(tmp_path):
+async def test_model_provider_preserves_context_and_points_to_missing_settings(tmp_path):
     runtime = NativeRuntime(Path(sys.executable), tmp_path)
     info = {"wire_api": "chat"}
     preferences = {"model_provider": "local-main", "model_providers": {"local-main": info}}
@@ -1232,7 +1232,7 @@ async def test_kernel_only_offers_questions_with_an_input_surface(tmp_path, repo
 @pytest.mark.parametrize("scenario", [
     "chat", pytest.param("javascript", marks=pytest.mark.sky_runtime), "collaboration", "mcp",
 ])
-def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tmp_path, repository_root, scenario):
+def test_installed_cli_chat_uses_root_model_without_persisting_credentials(tmp_path, repository_root, scenario):
     import tomlkit
 
     from tests.external_mcp.fixtures import (
@@ -1314,7 +1314,7 @@ def test_installed_cli_chat_uses_local_profile_without_persisting_credentials(tm
         }}}) if external else ""
         (tmp_path / "config.toml").write_text(
             'sandbox_mode = "read-only"\napproval_policy = "never"\n'
-            'profile = "work"\n[profiles.work]\nmodel_provider = "profile"\nmodel = "original"\n'
+            'model_provider = "profile"\nmodel = "original"\n'
             f'[features]\njs_repl = {str(javascript).lower()}\n'
             f'subagents = {str(javascript or collaboration).lower()}\n'
             f'request_permissions_tool = {str(javascript).lower()}\n'

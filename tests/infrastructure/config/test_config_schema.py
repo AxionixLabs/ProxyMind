@@ -48,7 +48,7 @@ def test_removed_approval_reviewer_is_rejected() -> None:
         normalize_config({"approvals_reviewer": "guardian_subagent"})
 
 
-def test_default_config_uses_only_provider_profiles(tmp_path) -> None:
+def test_default_config_uses_native_root_selection(tmp_path) -> None:
     store = ConfigStore(tmp_path / "config.toml")
 
     raw = store.read_raw()
@@ -61,16 +61,17 @@ def test_default_config_uses_only_provider_profiles(tmp_path) -> None:
     assert raw["model_reasoning_effort"] == "medium"
 
 
-@pytest.mark.parametrize("field", ["kind", "route", "api_key", "model", "reasoning_effort", "image_input"])
+@pytest.mark.parametrize("field", [
+    "kind", "route", "api_key", "model", "model_reasoning_effort", "reasoning_effort", "image_input",
+])
 def test_removed_provider_fields_are_rejected(field):
     with pytest.raises(ConfigValidationError, match=field):
         normalize_config({"model_providers": {"demo": {field: "invalid"}}})
 
 
-def test_native_model_profiles_validate_and_preserve_precise_model_ids():
+def test_native_model_selection_preserves_precise_model_ids():
     raw = {
-        "profile": "work",
-        "profiles": {"work": {"model_provider": "custom", "model": "a.2", "model_reasoning_effort": "high"}},
+        "model_provider": "custom", "model": "a.2", "model_reasoning_effort": "high",
         "model_providers": {"custom": {"wire_api": "anthropic", "models": {"a.2": {"context_window": 5000}}}},
     }
     config = normalize_config(raw)
@@ -78,8 +79,11 @@ def test_native_model_profiles_validate_and_preserve_precise_model_ids():
     assert config["model_provider"] == "custom"
     assert config["model_reasoning_effort"] == "high"
     assert config["model_providers"] == raw["model_providers"]
-    with pytest.raises(ConfigValidationError, match="profile"):
-        normalize_config({**raw, "profile": "missing"})
+    for key, value in (("profile", "work"), ("profiles", {"work": {"model": "other"}})):
+        with pytest.raises(ConfigValidationError, match="unknown config key"):
+            normalize_config({**raw, key: value})
+    with pytest.raises(ConfigValidationError):
+        parse_config_override('profiles.work.model="other"')
     with pytest.raises(ConfigValidationError, match="wire_api"):
         normalize_config({"model_providers": {"demo": {"wire_api": "messages"}}})
     with pytest.raises(ConfigValidationError, match="provider id"):
@@ -100,13 +104,12 @@ def test_profile_overlay_can_select_and_partially_override_provider(tmp_path):
     assert config["model_providers"]["claude-main"] == {"name": "Claude", "wire_api": "anthropic"}
 
 
-def test_native_profile_cli_overrides_do_not_modify_saved_selection(tmp_path):
+def test_native_cli_overrides_do_not_modify_saved_selection(tmp_path):
     store = ConfigStore(tmp_path / "config.toml")
     store.update({
-        ("profiles", "work", "model"): "saved",
-        ("profiles", "work", "model_provider"): "openai-main",
-        ("profiles", "work", "model_reasoning_effort"): "medium",
-        ("profile",): "work",
+        ("model",): "saved",
+        ("model_provider",): "openai-main",
+        ("model_reasoning_effort",): "medium",
     })
     session = ConfigSession(store, overrides=(
         parse_config_override('model="temporary"'),
@@ -115,4 +118,4 @@ def test_native_profile_cli_overrides_do_not_modify_saved_selection(tmp_path):
     assert session.load()["model"] == "temporary"
     assert session.load()["model_reasoning_effort"] == "high"
     assert ConfigSession(store).load()["model"] == "saved"
-    assert store.read_raw()["profiles"]["work"]["model_reasoning_effort"] == "medium"
+    assert store.read_raw()["model_reasoning_effort"] == "medium"

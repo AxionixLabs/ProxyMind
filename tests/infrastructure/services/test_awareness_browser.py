@@ -175,7 +175,9 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height, tm
             assert result["providers"][0]["model_reasoning_effort"] == "high"
             text = store.path.read_text(encoding="utf-8")
             assert text.count("model_reasoning_effort") == 1
-            assert 'browser-test = { model_provider = "browser-test", model = "local-test" }' in text
+            assert 'model_provider = "browser-test"' in text
+            assert 'model = "local-test"' in text
+            assert "[profiles" not in text
             assert "models.local-test = {" in text
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#models")).to_be_hidden()

@@ -180,8 +180,8 @@ function renderProviders() {
 
   const filtered = visibleProviders.length !== providers.length;
   ui.providerCount.textContent = filtered
-    ? `${visibleProviders.length} / ${providers.length} profiles`
-    : `${providers.length} ${providers.length === 1 ? "profile" : "profiles"}`;
+    ? `${visibleProviders.length} / ${providers.length} providers`
+    : `${providers.length} ${providers.length === 1 ? "provider" : "providers"}`;
 
   const visibleIds = new Set(visibleProviders.map(provider => provider.id));
   const allIds = new Set(providers.map(provider => provider.id));
@@ -450,11 +450,11 @@ async function saveProvider(event) {
       body: JSON.stringify(data)
     });
     finishProviderEditor(true,data.id);
-    setMessage("Provider Profile saved.", "ok");
+    setMessage("Provider saved.", "ok");
     showToast("Provider Saved", `${data.name || data.id} saved.`, "ok");
   } catch (error) {
-    setMessage(error.message || "Unable to save Provider Profile.", "err");
-    showToast("Save Failed", error.message || "Unable to save Provider Profile.", "err");
+    setMessage(error.message || "Unable to save Provider.", "err");
+    showToast("Save Failed", error.message || "Unable to save Provider.", "err");
   } finally {
     setOperation(null);
     if(!ui.providerEditorView.hidden)recoverControlFocus(initiating);
@@ -492,7 +492,7 @@ async function deleteProvider() {
   const provider = currentProvider();
   const confirmed = await requestConfirmation({
     title: "Delete provider?",
-    message: "This removes the Provider Profile from local configuration. This action cannot be undone.",
+    message: "This removes the Provider from local configuration. This action cannot be undone.",
     target: provider?.name && provider.name !== providerId
       ? `${provider.name} · ${providerId}`
       : providerId,
@@ -504,11 +504,11 @@ async function deleteProvider() {
   try {
     await providerRequest(`/api/pref/providers/${encodeURIComponent(providerId)}`, {method: "DELETE"});
     finishProviderEditor();
-    setMessage("Provider Profile deleted.", "ok");
+    setMessage("Provider deleted.", "ok");
     showToast("Provider Deleted", "Local configuration updated.", "ok");
   } catch (error) {
-    setMessage(error.message || "Unable to delete Provider Profile.", "err");
-    showToast("Delete Failed", error.message || "Unable to delete Provider Profile.", "err");
+    setMessage(error.message || "Unable to delete Provider.", "err");
+    showToast("Delete Failed", error.message || "Unable to delete Provider.", "err");
   } finally {
     setOperation(null);
     if(!ui.providerEditorView.hidden)recoverControlFocus(initiating);

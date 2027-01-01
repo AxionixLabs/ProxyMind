@@ -41,7 +41,7 @@ async def api_pref_load(request: Request) -> dict[str, typing.Any]:
 
 @pref_router.post(path="/api/pref/providers", include_in_schema=False)
 async def api_provider_create(request: Request) -> dict[str, typing.Any]:
-    """创建 Provider Profile。"""
+    """创建 Provider。"""
     payload = await request.json()
     config_session: ConfigSession = request.app.state.config_session
     return _provider_response(create_provider, config_session, payload)
@@ -52,7 +52,7 @@ async def api_provider_update(
     provider_id: str,
     request: Request,
 ) -> dict[str, typing.Any]:
-    """更新 Provider Profile。"""
+    """更新 Provider。"""
     payload = await request.json()
     config_session: ConfigSession = request.app.state.config_session
     return _provider_response(update_provider, config_session, provider_id, payload)
@@ -63,14 +63,14 @@ async def api_provider_delete(
     provider_id: str,
     request: Request
 ) -> dict[str, typing.Any]:
-    """删除 Provider Profile。"""
+    """删除 Provider。"""
     config_session: ConfigSession = request.app.state.config_session
     return _provider_response(delete_provider, config_session, provider_id)
 
 
 @pref_router.put(path="/api/pref/active-provider", include_in_schema=False)
 async def api_provider_activate(request: Request) -> dict[str, typing.Any]:
-    """切换当前 Provider Profile。"""
+    """切换当前 Provider。"""
     payload = await request.json()
     data = payload if isinstance(payload, dict) else {}
 

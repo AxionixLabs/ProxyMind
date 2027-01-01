@@ -4,8 +4,10 @@
 import typing
 
 from infrastructure.config.preferences import (
+    ProviderSelection,
     activate_provider,
     provider_selections,
+    remember_selection,
 )
 from infrastructure.config.providers import (
     DEFAULT_REASONING_EFFORT,
@@ -22,18 +24,18 @@ def load_pref(config_session: ConfigSession) -> dict[str, typing.Any]:
     """仅向设置页提供展示字段和凭据状态。"""
     raw = config_session.store.read_raw()
     active = config_session.load().get("model_provider", "")
-    selections = provider_selections(raw)
+    selections = provider_selections(config_session, raw)
     default_effort = raw.get("model_reasoning_effort", DEFAULT_REASONING_EFFORT)
     rows = []
     for name, info in raw.get("model_providers", {}).items():
-        _, selection = selections.get(name, ("", {}))
-        model = selection.get("model", "")
+        selection = selections[name]
+        model = selection.model
         options = info.get("models", {}).get(model, {})
         rows.append({
             "id": name, "name": info.get("name", name), "model": model,
             "wire_api": info.get("wire_api", "responses"), "base_url": info.get("base_url", ""),
-            "model_reasoning_effort": selection.get("model_reasoning_effort") or default_effort,
-            "token_configured": bool(info.get(TOKEN)), "ready": bool(model),
+            "model_reasoning_effort": selection.effort or DEFAULT_REASONING_EFFORT,
+            "token_configured": bool(info.get(TOKEN)), "ready": bool(model.strip()),
             "active": name == active,
             **{key: options[key] for key in CAPABILITIES if key in options},
         })
@@ -63,27 +65,32 @@ def _save(
     current = providers.get(name, {})
     display = clean_text(payload.get("name"), current.get("name", name))
     _validate_unique_provider_name(providers, display, excluded_id=name)
-    selection_key, selection = provider_selections(raw).get(name, (name, {}))
-    if not selection and selection_key in raw.get("profiles", {}):
-        raise ValueError("profile name already in use")
-    model = clean_text(payload.get("model", selection.get("model")))
-    default_effort = raw.get("model_reasoning_effort", DEFAULT_REASONING_EFFORT)
-    effort = payload.get("model_reasoning_effort", selection.get("model_reasoning_effort") or default_effort)
-    prefix = ("profiles", selection_key) if selection_key else ()
+    if create:
+        selection = ProviderSelection(effort=raw.get("model_reasoning_effort", DEFAULT_REASONING_EFFORT))
+    else:
+        selection = provider_selections(session, raw)[name]
+    model = payload.get("model", selection.model)
+    if not isinstance(model, str):
+        raise ValueError("model must be a string")
+    choice = ProviderSelection(
+        model.strip(),
+        payload.get("model_reasoning_effort", selection.effort),
+    )
+    model = choice.model
+    active = raw.get("model_provider") == name
     base = ("model_providers", name)
-    values = {
-        (*prefix, "model_provider"): name,
-        (*prefix, "model"): model,
+    values: dict[tuple[str, ...], object] = {
         (*base, "name"): display,
         (*base, "wire_api"): payload.get("wire_api", current.get("wire_api", "responses")),
         (*base, "base_url"): clean_text(payload.get("base_url", current.get("base_url"))),
     }
     removed = []
-    effort_path = (*prefix, "model_reasoning_effort")
-    if not selection_key or "model_reasoning_effort" not in raw or effort != default_effort:
-        values[effort_path] = effort
-    elif "model_reasoning_effort" in raw.get("profiles", {}).get(selection_key, {}):
-        removed.append(effort_path)
+    if active:
+        values[("model",)] = model
+        if choice.effort is not None:
+            values[("model_reasoning_effort",)] = choice.effort
+        elif "model_reasoning_effort" in raw:
+            removed.append(("model_reasoning_effort",))
     if payload.get("clear_token"):
         if TOKEN in current:
             removed.append((*base, TOKEN))
@@ -106,12 +113,13 @@ def _save(
             values[(limit,)] = payload[limit]
         elif limit in raw:
             removed.append((limit,))
-    session.update_user(values, delete_paths=removed)
+    with remember_selection(session, name, choice):
+        session.update_user(values, delete_paths=removed)
     return load_pref(session)
 
 
 def create_provider(config_session: ConfigSession, raw: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    """创建供应商及其模型预设。"""
+    """创建供应商并记住本机模型选择。"""
     if not isinstance(raw, dict):
         raise ValueError("invalid model settings")
     return _save(config_session, clean_text(raw.get("id")), raw, create=True)
@@ -127,40 +135,36 @@ def update_provider(
 
 
 def set_active_provider(config_session: ConfigSession, provider_id: str) -> dict[str, typing.Any]:
-    """激活现有模型预设。"""
+    """激活供应商并恢复上次选择。"""
     activate_provider(config_session, clean_text(provider_id))
     return load_pref(config_session)
 
 
 def delete_provider(config_session: ConfigSession, provider_id: str) -> dict[str, typing.Any]:
-    """移除供应商及引用它的预设，拒绝删除仍被使用的供应商。"""
+    """移除供应商及本地记忆，拒绝删除仍被使用的供应商。"""
     raw = config_session.store.read_raw()
     providers = raw.get("model_providers", {})
     if provider_id not in providers:
         raise ValueError(f"provider does not exist: {provider_id}")
-    if provider_id == config_session.load().get("model_provider") and len(providers) > 1:
+    if provider_id in {raw.get("model_provider"), config_session.load().get("model_provider")} and len(providers) > 1:
         raise ValueError("select another provider before deleting the active provider")
     paths = [("model_providers", provider_id)]
     if raw.get("model_provider") == provider_id:
-        paths.extend((key,) for key in ("model_provider", "model") if key in raw)
-    for key, profile in raw.get("profiles", {}).items():
-        if profile.get("model_provider", raw.get("model_provider")) == provider_id:
-            paths.append(("profiles", key))
-            if raw.get("profile") == key:
-                paths.append(("profile",))
-    config_session.delete_user(paths)
+        paths.extend((key,) for key in ("model_provider", "model", "model_reasoning_effort") if key in raw)
+    with remember_selection(config_session, provider_id, None):
+        config_session.delete_user(paths)
     return load_pref(config_session)
 
 
 def _validate_unique_provider_name(
-    profiles: dict[str, typing.Any],
+    providers: dict[str, typing.Any],
     name: str,
     *,
     excluded_id: str = ""
 ) -> None:
     """确保 Provider 展示名称在用户配置中唯一。"""
     normalized = name.casefold()
-    for provider_id, raw in profiles.items():
+    for provider_id, raw in providers.items():
         if provider_id == excluded_id or not isinstance(raw, dict):
             continue
         existing = clean_text(raw.get("name"), provider_id)

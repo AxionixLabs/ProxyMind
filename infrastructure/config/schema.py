@@ -101,20 +101,13 @@ def _validate_provider(name: str, raw: JsonValue) -> None:
 
 
 def _model_settings(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    """在合并配置层后解析原生模型预设，保持原生字段和供应商标识。"""
-    profiles = _as_dict(data.get("profiles"))
-    selected = data.get("profile")
-    if selected is not None and selected not in profiles:
-        raise ConfigValidationError("profile references an unknown profile")
+    """校验根级模型选择及对应供应商的能力和服务路由。"""
     providers = _as_dict(data.get("model_providers"))
     result = {key: data[key] for key in MODEL_SELECTION_FIELDS | MODEL_LIMITS if key in data}
-    if selected:
-        result.update(profiles[selected])
-    for selection in (data, *profiles.values()):
-        provider = selection.get("model_provider")
-        if provider and provider not in providers:
-            raise ConfigValidationError(f"model_provider references an unknown provider: {provider}")
-    current = providers.get(result.get("model_provider"), {})
+    provider = result.get("model_provider")
+    if provider and provider not in providers:
+        raise ConfigValidationError(f"model_provider references an unknown provider: {provider}")
+    current = providers.get(provider, {})
     capabilities = current.get("models", {}).get(result.get("model"), {})
     window = result.get("model_context_window", capabilities.get("context_window"))
     if window and result.get("model_auto_compact_token_limit", 0) >= window:
@@ -125,7 +118,7 @@ def _model_settings(data: dict[str, typing.Any]) -> dict[str, typing.Any]:
             raise ConfigValidationError(f"services.{service} requires a configured provider")
     if "images" in services and not services.get("image_model"):
         raise ConfigValidationError("services.images requires services.image_model")
-    for key in ("profile", "profiles", "model_providers", "web_search", "services"):
+    for key in ("model_providers", "web_search", "services"):
         if key in data:
             result[key] = copy.deepcopy(data[key])
     return result
@@ -177,7 +170,6 @@ STRING_CONFIG_PATHS = frozenset({
     ("model_provider",),
     ("model",),
     ("model_reasoning_effort",),
-    ("profile",),
     ("web_search",),
     ("services", "search"),
     ("services", "images"),
@@ -210,7 +202,6 @@ STRING_LIST_CONFIG_PATHS = frozenset({
 TABLE_CONFIG_PATHS = (
     ("services",),
     ("model_providers",),
-    ("profiles",),
     ("skills",),
     ("features",),
     ("mcp_servers",),
@@ -236,8 +227,6 @@ ROOT_CONFIG_FIELDS = frozenset({
     *MODEL_SELECTION_FIELDS,
     *MODEL_LIMITS,
     "web_search",
-    "profile",
-    "profiles",
     "model_providers",
     "project_root_markers",
     "services",
@@ -545,10 +534,6 @@ def validate_config_value(
         _validate_provider(path[1], provider)
         return
 
-    if len(path) == 3 and path[0] == "profiles" and path[2] in MODEL_SELECTION_FIELDS:
-        validate_config_value((path[2],), value)
-        return
-
     if path == ("mcp_servers",):
         _validate_mcp_servers(value)
         return None
@@ -666,12 +651,6 @@ def _validate_known_config(config: dict[str, typing.Any]) -> None:
             validate_config_value((field,), config[field])
     for name, provider in config.get("model_providers", {}).items():
         _validate_provider(name, provider)
-    for name, profile in config.get("profiles", {}).items():
-        if not is_valid_provider_id(name) or not isinstance(profile, dict):
-            raise ConfigValidationError("invalid model profile")
-        _validate_known_fields(profile, MODEL_SELECTION_FIELDS, f"profiles.{name}")
-        for key, value in profile.items():
-            validate_config_value(("profiles", name, key), value)
 
     mcp_servers = config.get("mcp_servers")
     if mcp_servers is not None:

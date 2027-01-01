@@ -1,6 +1,10 @@
+import tomllib
+from unittest.mock import AsyncMock
+
 import httpx
 import pytest
 
+from agent.adapters.protocol.native_config import NativeRuntime
 from infrastructure.config.preferences import config_to_preferences
 from infrastructure.config.schema import (
     ConfigValidationError,
@@ -14,9 +18,44 @@ from infrastructure.services.configuration_host.storage import (
     set_active_provider,
     update_provider,
 )
+from protocol.eidos.client import EidosClient
 
 
-def test_profile_context_settings_reach_active_preferences(tmp_path):
+@pytest.mark.anyio
+async def test_restored_root_selection_reaches_native_thread(tmp_path, repository_root):
+    binary = NativeRuntime.discover(repository_root, tmp_path).binary
+    if binary is None or not binary.is_file():
+        pytest.skip("Requires EIDOS_SERVER_BIN")
+    runtime = NativeRuntime(binary, tmp_path / "kernel")
+    path = tmp_path / "config.toml"
+    session = ConfigSession(ConfigStore(path))
+    for name, effort in (("first", "high"), ("second", "low")):
+        create_provider(session, {
+            "id": name, "model": f"{name}.1", "model_reasoning_effort": effort,
+            "base_url": "http://127.0.0.1:1/v1", "wire_api": "chat",
+            "experimental_bearer_token": "key-" + name, "context_window": 32000,
+        })
+        set_active_provider(session, name)
+    restarted = ConfigSession(ConfigStore(path))
+    set_active_provider(restarted, "first")
+    prefs = config_to_preferences(restarted.load())
+    config = await runtime.configure(str(tmp_path), prefs, None)
+    options = tomllib.loads("\n".join(config.config_overrides))
+    assert "profile" not in options and "profiles" not in options
+    assert set(options["model_providers"]) == {"first"}
+    assert "model" not in options["model_providers"]["first"]
+    assert "model_reasoning_effort" not in options["model_providers"]["first"]
+    assert "key-first" not in str(config.config_overrides)
+    assert config.thread_config["model_providers.first.experimental_bearer_token"] == "key-first"
+    assert "key-second" not in str(config.thread_config)
+    async with EidosClient(config, handler=AsyncMock(side_effect=AssertionError("unexpected callback"))) as client:
+        await client.initialize()
+        result = await client.thread_start({"cwd": str(tmp_path), "sandbox": "read-only", "approvalPolicy": "never"})
+        assert (result.model_provider, result.model) == ("first", "first.1")
+        assert result.reasoning_effort and result.reasoning_effort.root == "high"
+
+
+def test_provider_context_settings_reach_active_preferences(tmp_path):
     session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
     create_provider(session, {
         "id": "model-a", "name": "Model A", "model": "model-a",

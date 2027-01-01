@@ -779,7 +779,7 @@ class TuiCommandDispatcher(object):
         self._present()
 
     async def _switch_provider(self, *, present_on_cancel: bool = True) -> None:
-        """选择并持久化当前 Provider Profile。"""
+        """选择并持久化当前供应商。"""
         try:
             selected = await choose_provider(
                 self.runtime,

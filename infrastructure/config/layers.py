@@ -16,7 +16,6 @@ from agent.domain.hooks import (
     HookStateTable,
 )
 from infrastructure.config.schema import (
-    MODEL_SELECTION_FIELDS,
     ConfigOverride,
     apply_config_overrides,
     normalize_config,
@@ -48,8 +47,6 @@ PROJECT_CONFIG_DIR = f".{const.APP_NAME}"
 
 PROJECT_USER_ONLY_ROOTS = frozenset({
     "model",
-    "profile",
-    "profiles",
     "model_context_window",
     "model_auto_compact_token_limit",
     "model_reasoning_effort",
@@ -282,11 +279,6 @@ class ConfigResolver(object):
                 ))
             layers.append(ConfigLayer("cli", None))
 
-        # 命令行直接指定的模型选择优先于命名预设。
-        if merged.get("profile") in merged.get("profiles", {}):
-            for override in self.overrides:
-                if len(override.path) == 1 and override.path[0] in MODEL_SELECTION_FIELDS:
-                    merged["profiles"][merged["profile"]][override.path[0]] = override.value
         config = normalize_config(merged)
 
         if hook_states:

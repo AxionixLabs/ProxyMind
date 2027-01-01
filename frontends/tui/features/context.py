@@ -7,7 +7,7 @@ from pathlib import (
     PurePath,
 )
 
-from infrastructure.config.preferences import config_to_preferences
+from infrastructure.config.preferences import save_model_field
 from infrastructure.config.providers import (
     DEFAULT_REASONING_EFFORT,
     SUPPORTED_REASONING_EFFORTS,
@@ -104,7 +104,7 @@ async def save_primary_pref_field(
     field: typing.Literal["model", "model_reasoning_effort"],
     value: str
 ) -> dict[str, typing.Any]:
-    """将选择写入当前原生预设或根配置。"""
+    """只写入用户配置中的原生模型根字段。"""
     normalized = str(value or "").strip()
     if field != "model" and not normalized:
         raise ValueError(f"{field} is empty")
@@ -112,14 +112,7 @@ async def save_primary_pref_field(
     if field == "model_reasoning_effort":
         normalized = normalize_reasoning_effort(normalized)
 
-    raw = session.store.read_raw()
-    profile = raw.get("profile")
-    path = ("profiles", profile, field) if profile else (field,)
-    if profile and field == "model_reasoning_effort" and normalized == raw.get(field):
-        if field in raw["profiles"][profile]:
-            return config_to_preferences(session.delete_user([path]))
-        return config_to_preferences(session.load())
-    return config_to_preferences(session.update_user({path: normalized}))
+    return save_model_field(session, field, normalized)
 
 
 if __name__ == '__main__':

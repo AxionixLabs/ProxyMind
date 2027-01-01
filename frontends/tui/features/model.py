@@ -153,17 +153,15 @@ async def choose_provider(
     runtime: "MenuSelectionPort",
     session: ConfigSession
 ) -> str | None:
-    """从当前配置中选择一个 Provider Profile。"""
+    """从当前配置中选择供应商，显示各自上次的模型。"""
     raw = session.store.read_raw()
-    providers = raw.get("model_providers") if isinstance(raw, dict) else {}
-    profiles = providers if isinstance(providers, dict) else {}
-
-    if not profiles:
+    providers = raw.get("model_providers", {})
+    if not providers:
         return None
 
     active = str(session.load().get("model_provider") or "")
-    selections = provider_selections(raw)
-    ids = [key for key, value in profiles.items() if isinstance(value, dict)]
+    selections = provider_selections(session, raw)
+    ids = list(providers)
     selected = ids.index(active) if active in ids else 0
 
     return await runtime.select_menu(MenuRequest(
@@ -175,13 +173,12 @@ async def choose_provider(
         description_layout=MenuDescriptionLayout.STACK_BELOW_WHEN_NARROW,
         options=tuple(
             MenuOption(
-                value=profile_id,
-                label=str(profile.get("name") or profile_id),
-                detail=_provider_detail(profile, selections.get(profile_id, ("", {}))[1]),
-                is_current=profile_id == active,
+                value=provider_id,
+                label=str(provider.get("name") or provider_id),
+                detail=_provider_detail(provider, selections[provider_id].model),
+                is_current=provider_id == active,
             )
-            for profile_id, profile in profiles.items()
-            if isinstance(profile, dict)
+            for provider_id, provider in providers.items()
         ),
         selected=selected,
     ))
@@ -191,13 +188,13 @@ async def save_active_provider(
     session: ConfigSession,
     provider_id: str
 ) -> dict[str, typing.Any]:
-    """持久化当前 Provider Profile 并返回运行时偏好。"""
+    """持久化当前供应商并返回运行时偏好。"""
     return config_to_preferences(activate_provider(session, provider_id.strip()))
 
 
-def _provider_detail(provider: dict[str, typing.Any], selection: dict[str, typing.Any]) -> str:
+def _provider_detail(provider: dict[str, typing.Any], model: str) -> str:
     """生成供应商的协议和模型摘要。"""
-    return f"{provider.get('wire_api', 'responses')} · {selection.get('model') or '(incomplete)'}"
+    return f"{provider.get('wire_api', 'responses')} · {model or '(incomplete)'}"
 
 
 def render_model_effort_status(

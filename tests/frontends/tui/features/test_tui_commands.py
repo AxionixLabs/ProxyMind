@@ -223,15 +223,15 @@ async def test_cancelled_skills_menu_keeps_input_empty(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
-async def test_provider_selection_persists_active_profile(tmp_path) -> None:
+async def test_provider_selection_restores_root_fields_after_restart(tmp_path) -> None:
     store = ConfigStore(tmp_path / "config.toml")
     store.ensure()
     store.update({
         ("model_providers", "claude-main", "name"): "Claude",
         ("model_providers", "claude-main", "wire_api"): "anthropic",
-        ("profiles", "claude-main", "model_provider"): "claude-main",
-        ("profiles", "claude-main", "model"): "claude-test",
-        ("profiles", "claude-main", "model_reasoning_effort"): "high",
+        ("model_providers", "claude-main", "models", "claude-test", "context_window"): 8192,
+        ("model",): "gpt-test",
+        ("model_reasoning_effort",): "high",
     })
     session = ConfigSession(store)
     runtime = TuiRuntime()
@@ -240,20 +240,21 @@ async def test_provider_selection_persists_active_profile(tmp_path) -> None:
     selected = await choose_provider(runtime, session)
     saved = await save_active_provider(session, selected or "")
 
-    assert store.read_raw()["profile"] == "claude-main"
+    assert store.read_raw()["model_provider"] == "claude-main"
+    assert saved["model"] == "claude-test"
     assert saved["model_providers"]["claude-main"]["name"] == "Claude"
     assert saved["model_providers"]["claude-main"]["wire_api"] == "anthropic"
     await save_primary_pref_field(session, "model", "claude-new")
     await save_primary_pref_field(session, "model_reasoning_effort", "low")
     raw = store.read_raw()
-    assert raw["profiles"]["claude-main"]["model"] == "claude-new"
-    assert raw["profiles"]["claude-main"]["model_reasoning_effort"] == "low"
-    assert raw["model"] == ""
-    assert raw["model_reasoning_effort"] == "medium"
-    restored = await save_primary_pref_field(session, "model_reasoning_effort", "medium")
-    assert restored["model_reasoning_effort"] == "medium"
-    assert "model_reasoning_effort" not in store.read_raw()["profiles"]["claude-main"]
-    assert "[profiles.claude-main]" not in store.path.read_text(encoding="utf-8")
+    assert raw["model"] == "claude-new"
+    assert raw["model_reasoning_effort"] == "low"
+    assert "profiles" not in raw and "profile" not in raw
+    assert "claude-new" in (tmp_path / "config.providers.json").read_text(encoding="utf-8")
+    original = await save_active_provider(ConfigSession(ConfigStore(store.path)), "openai-main")
+    assert (original["model"], original["model_reasoning_effort"]) == ("gpt-test", "high")
+    restored = await save_active_provider(ConfigSession(ConfigStore(store.path)), "claude-main")
+    assert (restored["model"], restored["model_reasoning_effort"]) == ("claude-new", "low")
     request = runtime.select_menu.await_args.args[0]
     assert [option.value for option in request.options] == [
         "openai-main",
@@ -278,7 +279,7 @@ async def test_provider_selection_persists_active_profile(tmp_path) -> None:
 
 
 @pytest.mark.anyio
-async def test_model_commands_update_the_active_provider_profile(tmp_path) -> None:
+async def test_model_commands_update_the_native_root_selection(tmp_path) -> None:
     store = ConfigStore(tmp_path / "config.toml")
     session = ConfigSession(store)
 
@@ -289,9 +290,9 @@ async def test_model_commands_update_the_active_provider_profile(tmp_path) -> No
         "high",
     )
 
-    profile = store.read_raw()
-    assert profile["model"] == "gpt-test"
-    assert profile["model_reasoning_effort"] == "high"
+    raw = store.read_raw()
+    assert raw["model"] == "gpt-test"
+    assert raw["model_reasoning_effort"] == "high"
     assert model_pref["model"] == "gpt-test"
     assert effort_pref["model_reasoning_effort"] == "high"
 

@@ -131,11 +131,13 @@ class ConfigStore(object):
         if validate is not None:
             validate(candidate)
 
-        compact = self._compact_model_tables(document)
-        self._ensure_table_group_spacing(compact)
-        text = tomlkit.dumps(compact)
-        if compact is not document and document.body[-1][1] is document["profiles"]:
-            text = text.rstrip("\n") + "\n"
+        providers = document.get("model_providers")
+        if isinstance(providers, MutableMapping):
+            for provider in providers.values():
+                if isinstance(provider, Table):
+                    self._compact_capabilities(provider)
+        self._ensure_table_group_spacing(document)
+        text = tomlkit.dumps(document)
         try:
             if tomllib.loads(text) != candidate:
                 raise ConfigStoreError("config serialization changed the document")
@@ -203,46 +205,6 @@ class ConfigStore(object):
             inline.trivia.comment = entry.trivia.comment
             inline.trivia.comment_ws = entry.trivia.comment_ws
             provider.append(tomlkit.key(["models", name]), inline)
-
-    @classmethod
-    def _compact_model_tables(cls, document: TOMLDocument) -> TOMLDocument:
-        """将命名预设集中到供应商前的单个表中，其余配置保持原顺序。"""
-        profiles = document.get("profiles")
-        if isinstance(profiles, Table):
-            for name, entry in list(profiles.items()):
-                if isinstance(entry, InlineTable) or (
-                    isinstance(entry, Table) and not cls._has_model_comments(entry)
-                ):
-                    profiles[name] = cls._inline_model_entry(entry)
-            if profiles.is_super_table() and all(isinstance(value, InlineTable) for value in profiles.values()):
-                explicit = tomlkit.table(is_super_table=False)
-                explicit.update(profiles)
-                document["profiles"] = explicit
-                profiles = explicit
-
-        providers = document.get("model_providers")
-        if not isinstance(providers, MutableMapping):
-            return document
-        for provider in providers.values():
-            if isinstance(provider, Table):
-                cls._compact_capabilities(provider)
-
-        if not isinstance(profiles, Table) or not isinstance(providers, Table):
-            return document
-        keys = [key.key for key, _ in document.body if key is not None]
-        if keys.index("profiles") < keys.index("model_providers"):
-            return document
-        ordered = tomlkit.document()
-        for key, item in document.body:
-            if item is profiles:
-                continue
-            if item is providers:
-                ordered.append("profiles", profiles)
-            ordered.append(key, item)
-        profiles.trivia.indent = ""
-        if providers.is_super_table():
-            providers.trivia.indent = ""
-        return ordered
 
     @staticmethod
     def _set_path(
