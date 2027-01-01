@@ -24,7 +24,9 @@ def _parse_bundle(data: bytes) -> bundle.SkyBundle:
     return bundle.SkyBundle.from_verified(zyra.Receipt.parse(data, "sky", zyra.native_target()))
 
 
-@pytest.mark.parametrize("field", ["profile", "protocol", "main_session", "tools", "driver", "malformed", "computer", "browser"])
+@pytest.mark.parametrize("field", [
+    "profile", "protocol", "main_session", "tools", "driver", "malformed", "computer", "browser", "turn",
+])
 def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
     root = Path(sky_receipt(tmp_path)["root"])
     path = root / "manifest.json"
@@ -39,6 +41,8 @@ def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
         contract["computer"] = "normalized"
     elif field == "browser":
         contract["browser"] = "page"
+    elif field == "turn":
+        contract["turn"] = "cell"
     elif field == "main_session":
         profiles["scoped"]["main_session"] = 1
     elif field == "tools":
@@ -51,6 +55,16 @@ def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
     with pytest.raises(ValueError, match="host-v1") as failure:
         sky_manifest.verify_sky_manifest(root, zyra.native_target())
     assert not isinstance(failure.value, sky_manifest.MissingStandaloneMcp)
+
+
+def test_older_runtime_needs_turn_budget_upgrade(tmp_path: Path) -> None:
+    root = Path(sky_receipt(tmp_path)["root"])
+    path = root / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    del manifest["sky_mcp"]["turn"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(sky_manifest.MissingStandaloneMcp, match="turn"):
+        sky_manifest.verify_sky_manifest(root, zyra.native_target())
 
 
 @pytest.mark.parametrize("declared", [False, True])

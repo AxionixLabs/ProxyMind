@@ -47,7 +47,8 @@ def _verify_mcp(manifest: JsonObject) -> None:
     standalone = profiles.get("standalone") if isinstance(profiles, dict) else None
     scoped = profiles.get("scoped") if isinstance(profiles, dict) else None
     if (
-        not isinstance(mcp, dict) or mcp.keys() - {"protocol", "authorization", "tools", "profiles", "computer", "browser"}
+        not isinstance(mcp, dict)
+        or mcp.keys() - {"protocol", "authorization", "tools", "profiles", "computer", "browser", "turn"}
         or type(mcp.get("protocol")) is not int or mcp["protocol"] != 1
         or mcp.get("tools") != ["js", "js_reset"]
         or not isinstance(profiles, dict) or len(profiles) != 2
@@ -69,6 +70,10 @@ def _verify_mcp(manifest: JsonObject) -> None:
         raise MissingStandaloneMcp("Sky MCP is missing separate browser input approval")
     if mcp["browser"] != "tabs-v2":
         raise ValueError("Expected host-v1 browser contract tabs-v2")
+    if "turn" not in mcp:
+        raise MissingStandaloneMcp("Sky MCP is missing the turn device budget")
+    if mcp["turn"] != "device-v1":
+        raise ValueError("Expected host-v1 turn contract device-v1")
 
 
 def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = None) -> SkyManifest:

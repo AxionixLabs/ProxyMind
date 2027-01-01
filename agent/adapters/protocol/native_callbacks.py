@@ -270,6 +270,14 @@ class HostCallbacks:
     _changes: dict[tuple[str, str, str], FileChangeThreadItem] = field(default_factory=dict, init=False)
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition, init=False)
     _sky: SkyAuthorization | None = field(default=None, init=False)
+    sky_used: bool = field(default=False, init=False)
+
+    def end_turn(self) -> None:
+        """先隔离迟到的回执，再取消本轮尚未完成的设备审批。重复结束不触发连接。"""
+        active = self.active_turn
+        self.active_turn = None
+        if active is not None and self._sky is not None:
+            self._sky.revoke(active)
 
     def bind_sky(self, server: Payload) -> None:
         """仅在本地内置运行库经核验并通过重名检查后启用宿主授权。"""
@@ -452,6 +460,8 @@ class HostCallbacks:
         if active is None or active != (params.get("threadId"), params.get("turnId")):
             return declined
         sky = self._sky if params.get("serverName") == "cua_repl" else None
+        if sky is not None:
+            self.sky_used = True
         try:
             if (params.get("mode") != "form" or not isinstance(schema, dict) or params.get("task") is not None
                     or len(json.dumps(params, ensure_ascii=False).encode("utf-8")) > 65536):

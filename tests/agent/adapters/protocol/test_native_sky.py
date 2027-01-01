@@ -118,6 +118,44 @@ async def test_primary_cross_surface_shared_variables_need_host_consent():
     await ask(host, "observe", 1, scope="desktop")
     await ask(host, "origin", 2, origin="https://example.com", expected="decline")
     host.elicitation.request_elicitation.assert_awaited_once()
+    assert host.elicitation.request_elicitation.await_args.args[0].fields[0].choices == (("once", "Allow"),)
+
+
+async def test_device_budget_survives_script_and_worker_reset_until_next_physical_turn():
+    host = setup_host(primary=True)
+    for call in ("first", "second"):
+        await ask(host, surface="computer", scope="desktop", callId=call, session=call)
+        for step in range(1, 5):
+            await ask(host, "observe", step, scope="desktop", callId=call, session=call)
+    host.active_turn = tuple(list(host.active_turn))
+    await ask(host, surface="computer", scope="desktop", callId="third", session="third")
+    await ask(host, "click", 1, scope="desktop", callId="third", session="third", expected="decline")
+    host.elicitation.request_elicitation.assert_not_awaited()
+    host.active_turn = ("thread", "another")
+    await ask(host, surface="computer", scope="desktop")
+    await ask(host, "observe", 1, scope="desktop")
+
+
+async def test_end_turn_retires_pending_prompt_and_blocks_late_results():
+    host = setup_host()
+    assert not host.sky_used
+    ready = asyncio.Event()
+
+    async def wait_for_answer(*args):
+        ready.set()
+        await asyncio.Event().wait()
+
+    host.elicitation.request_elicitation.side_effect = wait_for_answer
+    async with asyncio.timeout(3):
+        pending = asyncio.create_task(ask(host, expected="cancel"))
+        await ready.wait()
+        assert host.sky_used
+        host.end_turn()
+        host.end_turn()
+        await pending
+    host.active_turn = ("thread", "turn")
+    await ask(host, callId="late", expected="decline")
+    host.elicitation.request_elicitation.assert_awaited_once()
 
 
 @pytest.mark.parametrize("proposal", [
@@ -350,7 +388,7 @@ async def test_site_never_confers_transfer_or_script_grants(action):
 
 
 async def test_app_scope_needs_explicit_consent_and_is_bound_to_the_running_instance():
-    host = setup_host("scripts", "read", "app_read", "app_capture", "app_control", "once", "once", "decline")
+    host = setup_host("scripts", "read", "app_read", "app_capture", "app_control", "once")
     await ask(host)
     await ask(host, "observe", 1, target="first")
     await ask(host, "observe", 2, target="second")
@@ -362,11 +400,18 @@ async def test_app_scope_needs_explicit_consent_and_is_bound_to_the_running_inst
     await ask(host, "invoke", 7, target="first", control="Next")
     assert host.elicitation.request_elicitation.await_count == 5
     await ask(host, "click", 8, target="third")
+    assert host.elicitation.request_elicitation.await_count == 6
+
+
+async def test_app_scope_survives_a_script_but_not_an_app_restart():
+    host = setup_host("scripts", "app_control", "once", "decline")
+    await ask(host)
+    await ask(host, "observe", 1, target="first")
     await ask(host, callId="next")
     await ask(host, "observe", 1, callId="next", target="first")
     await ask(host, "launch_app", 2, callId="next", appId="editor")
     await ask(host, "observe", 3, callId="next", target="first", appId="restarted", expected="decline")
-    assert host.elicitation.request_elicitation.await_count == 8
+    assert host.elicitation.request_elicitation.await_count == 4
 
 
 @pytest.mark.parametrize("call", [" " * 5, "bad\ncall", "x" * 129, "中" * 43])

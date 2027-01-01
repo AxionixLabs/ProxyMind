@@ -138,7 +138,9 @@ class SkyAuthorization:
     _call: str = ""
     _step: int = 0
     _operations: int = 0
+    _turn_steps: int = 0
     _pending: bool = False
+    _dialog: asyncio.Task[ElicitationResponse] | None = None
     _blocked: bool = False
     _scripts: bool = False
     _window_scope: typing.Literal["", "list", "computer"] = ""
@@ -162,6 +164,8 @@ class SkyAuthorization:
         self._turn = active
         self._blocked = True
         self._clear()
+        if self._dialog is not None:
+            self._dialog.cancel()
 
     def _admit(self, active: tuple[str, str], info: Payload) -> _Operation:
         """核对内外层身份、工作进程代次和单个脚本内的严格操作顺序。"""
@@ -201,8 +205,10 @@ class SkyAuthorization:
         step = info.get("step")
         if type(step) is not int:
             raise ValueError("Missing Sky step")
-        if self._turn is not active:
+        if self._turn != active:
+            self._clear()
             self._turn, self._session = active, ""
+            self._turn_steps = 0
             self._calls.clear()
             self._retired.clear()
             self._blocked = False
@@ -222,6 +228,9 @@ class SkyAuthorization:
             raise ValueError("Stale Sky step")
         self._step = step
         if device:
+            if self._turn_steps >= MAX_DEVICE_STEPS:
+                raise ValueError("Sky turn device budget exhausted")
+            self._turn_steps += 1
             self._operations += 1
         if self.primary and operation.action != "script":
             surface = "computer" if device else "browser"
@@ -325,10 +334,10 @@ class SkyAuthorization:
                     message += " Computer use includes listing windows, reading, capturing and controlling the first window used."
                     choices.append(("computer", "Allow scripts and computer use for this turn"))
                     summaries.append(("computer", "Control + JS/turn"))
-        elif action in {"list_windows", "find_app"}:
+        elif action in {"list_windows", "find_app"} and not operation.sensitive:
             choices.append(("list", "Allow app lookup and window listing for this turn"))
             summaries.append(("list", "Apps + windows/turn"))
-        elif action == "origin":
+        elif action == "origin" and not operation.sensitive:
             choices.append(("origin", "Allow reading this site for this turn"))
             message += "\nPage interactions, other sites, uploads, downloads and page scripts need separate approval."
         elif action == "browser_input":
@@ -360,9 +369,17 @@ class SkyAuthorization:
         )
         try:
             async with asyncio.timeout(_APPROVAL_TIMEOUT) as deadline:
-                answer = await dialog.request_elicitation(request)
+                self._dialog = asyncio.create_task(dialog.request_elicitation(request))
+                answer = await self._dialog
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                raise
+            return "cancel"
         except (TimeoutError, OSError, RuntimeError):
             return "cancel"
+        finally:
+            self._dialog = None
         if deadline.expired() or not current() or self._blocked:
             return "cancel"
         if not isinstance(answer, ElicitationResponse) or answer.action not in ("accept", "cancel", "decline"):

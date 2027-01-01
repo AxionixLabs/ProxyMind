@@ -25,7 +25,7 @@ def sky_receipt(tmp_path: Path, *, protocol: int = 1, worker_protocol: int = 1,
         "node_repl": api, "primary_desktop": True, "computer_runtime": 1,
         **({"browser": {"launch": browser_launch}} if browser_launch else {}),
         **({"sky_mcp": {
-            "protocol": 1, "computer": "pixels-v1", "browser": "tabs-v2", "tools": ["js", "js_reset"],
+            "protocol": 1, "computer": "pixels-v1", "browser": "tabs-v2", "turn": "device-v1", "tools": ["js", "js_reset"],
             **({"authorization": authorization} if authorization is not None else {}),
             "profiles": {
                 "standalone": {"entry": entry, "driver": 1},

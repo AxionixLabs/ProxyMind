@@ -671,7 +671,7 @@ class NativeKernel:
                 if result.reason == "input_rejected" and connection.initial_binding is not None:
                     connection.initial_binding.discard(tid)
                 # 普通 stdio 服务没有插件的轮次结束通知，释放使用过的会话以终止桌面活动。
-                connection.reusable = result.status == "completed" and not sink.sky_used
+                connection.reusable = result.status == "completed" and not (sink.sky_used or host.sky_used)
                 if connection.reusable and "mcp_servers" in extensions:
                     connection.refresh_servers(self.runtime, tid)
                 return result
@@ -765,7 +765,7 @@ class NativeKernel:
                     sink.source_thread = (tid, client)
         except asyncio.CancelledError:
             if sink.host is not None:
-                sink.host.active_turn = None
+                sink.host.end_turn()
             with contextlib.suppress(EidosError, OSError, ValueError):
                 async with asyncio.timeout(3):
                     # Esc 与终态可能交错，内核已无活动轮次时仍核验本次消息的实际归属。
@@ -775,7 +775,7 @@ class NativeKernel:
             raise
         finally:
             if sink.host is not None:
-                sink.host.active_turn = None
+                sink.host.end_turn()
             sink.active_input = None
             client.unregister_turn_notifications(turn_id)
 
