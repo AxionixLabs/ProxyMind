@@ -40,10 +40,16 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", d
               proposal=None, review=None, **extra):
     thread, turn = host.active_turn
     info = {
-        "version": 1, "profile": "standalone", "threadId": thread, "turnId": turn, "callId": "call", "session": "session",
+        "version": 1, "threadId": thread, "turnId": turn, "callId": "call", "session": "session",
         "action": action, "step": step, **({"appId": "editor"} if "target" in extra else {}), **extra,
     }
-    if action not in {"script", "origin", "browser", "browser_input", "page_script", "upload", "download"}:
+    if action in ("script", "result") or action == "reset" and step == 0:
+        sky = host._sky
+        info.setdefault("surface", "computer" if sky and sky.computer else "browser" if sky and sky.browser else "isolated")
+        if action != "result":
+            info.setdefault("code", "fixture" if action == "script" else "")
+            info.setdefault("timeoutMs", 30000)
+    elif action not in {"origin", "browser", "browser_input", "page_script", "upload", "download"}:
         kind = "observe" if action == "screenshot" else action
         point = {"x": 120, "y": 80}
         fields = {
@@ -558,4 +564,31 @@ async def test_primary_step_limit_precedes_sensitive_confirmation():
     for step in range(1, 9):
         await ask(host, "observe", step, scope="desktop")
     await ask(host, "invoke", 9, control="支付", scope="desktop", expected="decline")
+    host.elicitation.request_elicitation.assert_not_awaited()
+
+
+async def test_lifecycle_result_and_reset_are_bound_to_one_call():
+    host = setup_host("scripts", "scripts")
+    await ask(host)
+    await ask(host, "result", 1, ok=True, text="42")
+    await ask(host, "reset", callId="clear")
+    await ask(host, "result", 1, callId="clear", ok=True, text="Session reset")
+    await ask(host, callId="next", session="new")
+    assert host.elicitation.request_elicitation.await_count == 2
+    await ask(host, "result", 1, callId="next", session="new", ok=True, text="")
+    await ask(host, "result", 2, callId="next", session="new", ok=True, text="", expected="decline")
+
+
+@pytest.mark.parametrize("bad", [{"code": "other"}, {"timeoutMs": True}, {"surface": "browser"}, {"code": ""}])
+async def test_script_requires_matching_code_and_target(bad):
+    await ask(setup_host(preset="full-access"), expected="decline", **bad)
+
+
+async def test_primary_image_requires_a_matching_capture():
+    host = setup_host(primary=True)
+    await ask(host, scope="desktop")
+    await ask(host, "screenshot", 1, scope="desktop")
+    await ask(host, "result", 2, scope="desktop", ok=True, text="", jpeg="/9j/2Q==")
+    await ask(host, scope="desktop", callId="plain")
+    await ask(host, "result", 1, scope="desktop", callId="plain", ok=True, text="", jpeg="/9j/2Q==", expected="decline")
     host.elicitation.request_elicitation.assert_not_awaited()

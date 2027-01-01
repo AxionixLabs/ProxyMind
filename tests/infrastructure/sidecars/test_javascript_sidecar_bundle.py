@@ -25,16 +25,16 @@ def _parse_bundle(data: bytes) -> bundle.SkyBundle:
 
 
 @pytest.mark.parametrize("field", [
-    "profile", "protocol", "main_session", "tools", "driver", "malformed", "computer", "browser", "turn",
+    "worker", "protocol", "sandbox", "tools", "driver", "malformed", "computer", "browser", "turn",
 ])
 def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
     root = Path(sky_receipt(tmp_path)["root"])
     path = root / "manifest.json"
     manifest = json.loads(path.read_bytes())
     contract = manifest["sky_mcp"]
-    profiles = contract["profiles"]
-    if field == "profile":
-        profiles["scoped"]["entry"] = manifest["node_repl"]["worker"]
+    execution = contract["execution"]
+    if field == "worker":
+        execution["worker"] = manifest["node_repl"]["worker"]
     elif field == "protocol":
         contract["protocol"] = True
     elif field == "computer":
@@ -43,18 +43,18 @@ def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
         contract["browser"] = "page"
     elif field == "turn":
         contract["turn"] = "cell"
-    elif field == "main_session":
-        profiles["scoped"]["main_session"] = 1
+    elif field == "sandbox":
+        execution["sandbox"] = True
     elif field == "tools":
         contract["tools"].append("computer")
     elif field == "malformed":
         manifest["sky_mcp"] = {}
     else:
-        profiles["standalone"]["driver"] = True
+        execution["driver"] = True
     path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(ValueError, match="host-v1") as failure:
         sky_manifest.verify_sky_manifest(root, zyra.native_target())
-    assert not isinstance(failure.value, sky_manifest.MissingStandaloneMcp)
+    assert not isinstance(failure.value, sky_manifest.MissingSkyMcp)
 
 
 def test_older_runtime_needs_turn_budget_upgrade(tmp_path: Path) -> None:
@@ -63,7 +63,7 @@ def test_older_runtime_needs_turn_budget_upgrade(tmp_path: Path) -> None:
     manifest = json.loads(path.read_bytes())
     del manifest["sky_mcp"]["turn"]
     path.write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(sky_manifest.MissingStandaloneMcp, match="turn"):
+    with pytest.raises(sky_manifest.MissingSkyMcp, match="turn"):
         sky_manifest.verify_sky_manifest(root, zyra.native_target())
 
 
@@ -77,7 +77,7 @@ def test_older_runtime_needs_browser_contract_upgrade(tmp_path: Path, declared: 
     else:
         del manifest["sky_mcp"]["browser"]
     path.write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(sky_manifest.MissingStandaloneMcp, match="browser"):
+    with pytest.raises(sky_manifest.MissingSkyMcp, match="browser"):
         sky_manifest.verify_sky_manifest(root, zyra.native_target())
 
 
@@ -111,8 +111,8 @@ async def test_only_first_use_can_install_and_bad_receipts_do_not_trigger_instal
 @pytest.mark.anyio
 @pytest.mark.parametrize("installed", [True, False])
 @pytest.mark.parametrize("compatible", [True, False])
-@pytest.mark.parametrize("legacy", [{"standalone": False}, {"authorization": None}])
-async def test_legacy_sky_requires_verified_standalone_candidate(tmp_path, installed, compatible, legacy):
+@pytest.mark.parametrize("legacy", [{"mcp_enabled": False}, {"authorization": None}])
+async def test_legacy_sky_requires_verified_execution_candidate(tmp_path, installed, compatible, legacy):
     installer = tmp_path / zyra.INSTALLER
     installer.touch(mode=0o700)
     installer.write_bytes(b"test installer")
@@ -131,7 +131,7 @@ async def test_legacy_sky_requires_verified_standalone_candidate(tmp_path, insta
         else:
             with pytest.raises(RuntimeError) as failure:
                 await bundle.resolve_bundle(installer, install=True)
-            assert isinstance(failure.value.__cause__, sky_manifest.MissingStandaloneMcp)
+            assert isinstance(failure.value.__cause__, sky_manifest.MissingSkyMcp)
             assert invoke.await_args == call("prepare", candidate=None, progress=None)
 
 

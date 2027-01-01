@@ -91,25 +91,36 @@ class NativeRuntime:
         }
 
     async def turn_extensions(
-        self, cwd: str, *, bind_sky: typing.Callable[[dict[str, ThawedJsonValue]], None],
+        self, cwd: str, *, server_bin: str, bind_sky: typing.Callable[[dict[str, ThawedJsonValue]], None],
     ) -> dict[str, ThawedJsonValue]:
-        """合并本轮可用的独立 Sky 连接，保留用户配置和内核的工具发现。"""
+        """从本轮核验的内核目录绑定 Sky 沙箱执行器，保留用户配置和内核的工具发现。"""
         extensions = self.extensions(cwd)
         if self.sky_server is None:
             return extensions
         try:
             server = await self.sky_server()
+            if server is None:
+                return extensions
+            name = "agent-runtime-exec-server.exe" if sys.platform == "win32" else "agent-runtime-exec-server"
+            executor = Path(server_bin).with_name(name)
+            if not executor.is_absolute() or executor.is_symlink() or not executor.is_file():
+                raise ValueError("Missing Eidos sandbox executor")
+            env = server.get("env", {})
+            if not isinstance(env, dict):
+                raise ValueError("Invalid Sky environment")
         except (OSError, RuntimeError, ValueError):
             if self.on_warning:
                 self.on_warning(cwd, "Could not install or verify Sky. Scripts and desktop actions are disabled for this turn.")
             return extensions
-        if server is not None:
-            servers = extensions.setdefault("mcp_servers", {})
-            if not isinstance(servers, dict) or "cua_repl" in servers:
-                raise ValueError("The MCP server name cua_repl conflicts with the built-in Sky connection.")
-            server = dict(server)
-            bind_sky(server)
-            servers["cua_repl"] = server
+        servers = extensions.setdefault("mcp_servers", {})
+        if not isinstance(servers, dict) or "cua_repl" in servers:
+            raise ValueError("The MCP server name cua_repl conflicts with the built-in Sky connection.")
+        launch = {**env, "SKY_EXEC_SERVER": str(executor)}
+        if launch.get("SKY_COMPUTER_SCOPE") == "desktop":
+            launch["SKY_HOST_PID"] = str(os.getpid())
+        server = {**server, "env": launch}
+        bind_sky(server)
+        servers["cua_repl"] = server
         return extensions
 
     @classmethod

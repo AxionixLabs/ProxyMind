@@ -17,7 +17,7 @@ from infrastructure.sidecars.desktop.install import DesktopRuntimeInstaller
 from infrastructure.update.sky_manifest import (
     ENTRY,
     NODE,
-    MissingStandaloneMcp,
+    MissingSkyMcp,
     verify_sky_manifest,
 )
 from infrastructure.update.zyra import (
@@ -77,7 +77,7 @@ async def resolve_bundle(installer: Path, *, install: bool) -> SkyBundle:
             receipt = source.parse_receipt(data)
         try:
             bundle = await asyncio.to_thread(SkyBundle.from_verified, receipt)
-        except MissingStandaloneMcp:
+        except MissingSkyMcp:
             # verify 和 ensure 都可能返回已验签的旧包。只在替代版本通过宿主授权核验后切换。
             if not install:
                 raise

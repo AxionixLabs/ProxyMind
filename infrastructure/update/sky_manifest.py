@@ -24,8 +24,8 @@ WORKER = f"{MODULES}/@eidos/repl/worker.js"
 MAX_WORKER_BYTES = 64 << 20
 
 
-class MissingStandaloneMcp(ValueError):
-    """旧版运行库不能通过独立 MCP 连接向宿主逐步申请授权。"""
+class MissingSkyMcp(ValueError):
+    """旧版运行库不能通过Sky MCP 连接向宿主逐步申请授权。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,39 +39,37 @@ class SkyManifest:
 
 
 def _verify_mcp(manifest: JsonObject) -> None:
-    """核对两个固定入口。只允许缺少必要能力声明的已验证旧包尝试升级。"""
+    """核对统一执行契约。只允许缺少必要能力声明的已验证旧包尝试升级。"""
     if "sky_mcp" not in manifest:
-        raise MissingStandaloneMcp("Sky manifest is missing the host-v1 MCP contract")
+        raise MissingSkyMcp("Sky manifest is missing the host-v1 MCP contract")
     mcp = manifest["sky_mcp"]
-    profiles = mcp.get("profiles") if isinstance(mcp, dict) else None
-    standalone = profiles.get("standalone") if isinstance(profiles, dict) else None
-    scoped = profiles.get("scoped") if isinstance(profiles, dict) else None
+    if isinstance(mcp, dict) and "profiles" in mcp and "execution" not in mcp:
+        raise MissingSkyMcp("Sky MCP is missing sandbox execution")
+    execution = mcp.get("execution") if isinstance(mcp, dict) else None
     if (
         not isinstance(mcp, dict)
-        or mcp.keys() - {"protocol", "authorization", "tools", "profiles", "computer", "browser", "turn"}
+        or mcp.keys() - {"protocol", "authorization", "tools", "execution", "computer", "browser", "turn"}
         or type(mcp.get("protocol")) is not int or mcp["protocol"] != 1
         or mcp.get("tools") != ["js", "js_reset"]
-        or not isinstance(profiles, dict) or len(profiles) != 2
-        or not isinstance(standalone, dict) or type(standalone.get("driver")) is not int
-        or standalone != {"entry": ENTRY, "driver": 1}
-        or not isinstance(scoped, dict) or scoped.get("main_session") is not True
-        or scoped != {"entry": ENTRY, "main_session": True}
+        or not isinstance(execution, dict)
+        or execution != {"worker": 1, "sandbox": 1, "driver": 1, "binding": 1}
+        or any(type(value) is not int for value in execution.values())
     ):
         raise ValueError("Expected Sky MCP protocol 1 with host-v1 authorization")
     if "authorization" not in mcp:
-        raise MissingStandaloneMcp("Sky MCP is missing host-v1 authorization")
+        raise MissingSkyMcp("Sky MCP is missing host-v1 authorization")
     if mcp["authorization"] != "host-v1":
         raise ValueError("Expected Sky MCP authorization protocol host-v1")
     if "computer" not in mcp:
-        raise MissingStandaloneMcp("Sky MCP is missing the host-v1 computer contract")
+        raise MissingSkyMcp("Sky MCP is missing the host-v1 computer contract")
     if mcp["computer"] != "pixels-v1":
         raise ValueError("Expected host-v1 computer contract pixels-v1")
     if "browser" not in mcp or mcp["browser"] == "tabs-v1":
-        raise MissingStandaloneMcp("Sky MCP is missing separate browser input approval")
+        raise MissingSkyMcp("Sky MCP is missing separate browser input approval")
     if mcp["browser"] != "tabs-v2":
         raise ValueError("Expected host-v1 browser contract tabs-v2")
     if "turn" not in mcp:
-        raise MissingStandaloneMcp("Sky MCP is missing the turn device budget")
+        raise MissingSkyMcp("Sky MCP is missing the turn device budget")
     if mcp["turn"] != "device-v1":
         raise ValueError("Expected host-v1 turn contract device-v1")
 

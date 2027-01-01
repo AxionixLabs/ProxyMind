@@ -638,15 +638,15 @@ class NativeKernel:
 
         ctx = execution.context
         self.runtime.home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        extensions = (
-            self.runtime.extensions(ctx.cwd, include_mcp=False) if self.review or self.user_shell
-            else await self.runtime.turn_extensions(ctx.cwd, bind_sky=host.bind_sky)
-        )
         config = await self.runtime.configure(
             ctx.cwd, host.preferences, None,
             operation="shell" if self.user_shell else "turn",
             user_input=not self.review and not self.user_shell and host.elicitation is not None,
             features=FeatureSettings() if self.review else self.features, agents=self.agents,
+        )
+        extensions = (
+            self.runtime.extensions(ctx.cwd, include_mcp=False) if self.review or self.user_shell
+            else await self.runtime.turn_extensions(ctx.cwd, server_bin=config.server_bin, bind_sky=host.bind_sky)
         )
         if not self.review and not self.user_shell:
             extensions.update(self.runtime.service_config(config))

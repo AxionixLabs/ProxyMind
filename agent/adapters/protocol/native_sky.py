@@ -4,6 +4,7 @@
 """宿主只在当前本地轮次内记住用户明确授予的脚本和设备范围。"""
 
 import asyncio
+import base64
 import ipaddress
 import json
 import re
@@ -40,7 +41,7 @@ Payload = dict[str, ThawedJsonValue]
 Verdict = typing.Literal["accept", "cancel", "decline", "review"]
 _APPROVAL_TIMEOUT = 90
 _SITE = frozenset({"origin", "browser_input", "upload", "download", "page_script"})
-_ENVELOPE = frozenset({"version", "profile", "threadId", "turnId", "callId", "session", "step", "action"})
+_ENVELOPE = frozenset({"version", "threadId", "turnId", "callId", "session", "step", "action"})
 _READ_ONLY_DENIED = WINDOW_ACTIONS - {"observe", "screenshot"} | {
     "request_input", "launch_app", "browser_input", "upload", "download", "page_script",
 }
@@ -117,7 +118,7 @@ class _Operation:
         elif browser and action in _SITE:
             origin = _origin(info.get("origin"))
             details.discard("origin")
-        elif action != "script" and not (browser and action == "browser"):
+        elif not (browser and action == "browser"):
             raise ValueError("Unsupported Sky capability")
         if details:
             raise ValueError("Invalid Sky operation fields")
@@ -138,6 +139,8 @@ class SkyAuthorization:
     _calls: set[str] = field(default_factory=set)
     _call: str = ""
     _step: int = 0
+    _resetting: bool = False
+    _screenshot: bool = False
     _operations: int = 0
     _turn_steps: int = 0
     _pending: bool = False
@@ -170,32 +173,64 @@ class SkyAuthorization:
         if self._dialog is not None:
             self._dialog.cancel()
 
+    def _lifecycle(self, info: Payload, phase: str) -> _Operation:
+        """核验脚本、重置和结果的目标与字段，禁止借回执扩大执行范围。"""
+        surface = "computer" if self.computer else "browser" if self.browser else "isolated"
+        fields = info.keys() - _ENVELOPE - {"surface"}
+        if info.get("surface") != surface:
+            raise ValueError("Unexpected Sky surface")
+        if self.primary:
+            if not self.computer or info.get("scope") != "desktop":
+                raise ValueError("Missing primary display scope")
+            fields.discard("scope")
+        if phase == "result":
+            text = info.get("text")
+            if "jpeg" in info:
+                jpeg = info["jpeg"]
+                if (not self.primary or not self._screenshot or not isinstance(jpeg, str)
+                        or not 0 < len(jpeg) <= 1398104 or len(base64.b64decode(jpeg, validate=True)) > 1 << 20):
+                    raise ValueError("Invalid Sky image")
+                fields.discard("jpeg")
+            elif self._screenshot and info.get("ok") is True:
+                raise ValueError("Missing Sky image")
+            if (fields != {"ok", "text"} or type(info.get("ok")) is not bool
+                    or not isinstance(text, str) or len(text.encode("utf-8")) > 65536):
+                raise ValueError("Invalid Sky result")
+        else:
+            code, timeout = info.get("code"), info.get("timeoutMs")
+            if (fields != {"code", "timeoutMs"} or not isinstance(code, str) or (code == "") != (phase == "reset")
+                    or len(code.encode("utf-8")) > 8192 or type(timeout) is not int or not 1 <= timeout <= 90000):
+                raise ValueError("Invalid Sky script")
+        return _Operation(phase, primary=self.primary)
+
     def _admit(self, active: tuple[str, str], info: Payload) -> _Operation:
         """核对内外层身份、工作进程代次和单个脚本内的严格操作顺序。"""
-        if (info.get("profile") != "standalone"
+        if (not _ENVELOPE.issubset(info)
                 or type(info.get("version")) is not int or info.get("version") != 1
                 or (info.get("threadId"), info.get("turnId")) != active):
             raise ValueError("Invalid Sky authorization envelope")
         call, session = _identifier(info.get("callId")), _identifier(info.get("session"))
-        if len(call.encode("utf-8")) > 128:
+        if len(call.encode("utf-8")) > 128 or len(session.encode("utf-8")) > 128:
             raise ValueError("Oversized Sky call identifier")
-        device = info.get("action") == "operation"
-        if "scope" in info:
+        phase = _identifier(info.get("action"))
+        device = phase == "operation"
+        if phase in ("script", "reset", "result"):
+            operation = self._lifecycle(info, phase)
+        elif "scope" in info:
             if not self.primary or not self.computer or info["scope"] != "desktop" or info.get("surface") != "computer":
                 raise ValueError("Unbound primary display")
             extra = info.keys() - _ENVELOPE - {"scope", "surface"}
-            if device:
-                if extra not in ({"proposal"}, {"proposal", "control"}) or self._operations >= MAX_DEVICE_STEPS:
-                    raise ValueError("Invalid primary operation")
-                params = computer_operation(info.get("proposal"), call, self._operations, primary=True)
-                kind = _identifier(params["action"])
-                if "control" in info:
-                    params["control"] = _identifier(info["control"])
-                operation = _Operation(kind, sensitive=computer_confirmation(kind, params), primary=True)
-            elif info.get("action") == "script" and not extra:
-                operation = _Operation("script", primary=True)
-            else:
-                raise ValueError("Invalid primary script")
+            if not device or extra not in ({"proposal"}, {"proposal", "control"}) or self._operations >= MAX_DEVICE_STEPS:
+                raise ValueError("Invalid primary operation")
+            params = computer_operation(info.get("proposal"), call, self._operations, primary=True)
+            kind = _identifier(params["action"])
+            if kind == "screenshot":
+                if self._screenshot:
+                    raise ValueError("Repeated Sky capture")
+                self._screenshot = True
+            if "control" in info:
+                params["control"] = _identifier(info["control"])
+            operation = _Operation(kind, sensitive=computer_confirmation(kind, params), primary=True)
         elif device:
             if (self.primary or not self.computer or info.get("surface") != "computer"
                     or info.keys() - _ENVELOPE - {"surface", "proposal", "appId", "target", "control"}):
@@ -217,7 +252,7 @@ class SkyAuthorization:
             self._blocked = False
         if self._blocked or session in self._retired:
             raise ValueError("Revoked Sky session")
-        if operation.action == "script":
+        if phase in ("script", "reset"):
             if self.primary != operation.primary or step != 0 or call in self._calls:
                 raise ValueError("Repeated Sky script")
             if self._session != session:
@@ -227,15 +262,21 @@ class SkyAuthorization:
             self._calls.add(call)
             self._call, self._step = call, 0
             self._operations = 0
+            self._resetting = phase == "reset"
+            self._screenshot = False
         elif session != self._session or call != self._call or step != self._step + 1:
             raise ValueError("Stale Sky step")
+        elif phase == "result":
+            self._call = ""
+        elif self._resetting:
+            raise ValueError("Unexpected operation during reset")
         self._step = step
         if device:
             if self._turn_steps >= MAX_DEVICE_STEPS:
                 raise ValueError("Sky turn device budget exhausted")
             self._turn_steps += 1
             self._operations += 1
-        if self.primary and operation.action != "script":
+        if self.primary and phase not in ("script", "reset", "result"):
             surface = "computer" if device else "browser"
             if self._surfaces and surface not in self._surfaces:
                 operation = replace(operation, sensitive=True, combined=True)
@@ -265,10 +306,17 @@ class SkyAuthorization:
                     result = "accept"
                 return result
             operation = self._admit(active, info)
-            if operation.action == "reset":
+            if operation.action == "result":
+                result = "accept"
+            elif info["action"] == "reset":
+                self._clear()
+                result = "accept"
+            elif operation.action == "reset":
                 self._reset_desktop()
                 result = "accept"
             else:
+                if operation.action == "script" and info["code"] != message:
+                    raise ValueError("Sky script does not match the approval message")
                 result = await self._authorize(
                     operation, message, invocation, permissions, dialog, current,
                 )
@@ -337,10 +385,9 @@ class SkyAuthorization:
             choices.append(("scripts", "Allow scripts for this turn"))
             summaries.append(("scripts", "Scripts/turn"))
             notice = "Allow Sky to run this script?"
-            if self.browser and not self.computer:
-                message += "\nScripts run without direct network access. Browser access is authorized separately."
-            else:
-                message += "\nScripts can access the network."
+            message += "\nScripts run without direct network access."
+            if self.browser:
+                message += " Browser access is authorized separately."
             if self.computer and not self.primary:
                 message += " Window listing includes app lookup, titles, positions, and process IDs."
                 if sys.platform == "darwin":

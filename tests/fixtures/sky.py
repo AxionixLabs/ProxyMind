@@ -7,7 +7,7 @@ from infrastructure.update.zyra import native_target
 
 
 def sky_receipt(tmp_path: Path, *, protocol: int = 1, worker_protocol: int = 1,
-                extra_worker_field: bool = False, standalone: bool = True,
+                extra_worker_field: bool = False, mcp_enabled: bool = True,
                 authorization: str | None = "host-v1", browser_launch: str | None = None) -> dict[str, str]:
     """生成与发行布局相同的最小 Sky 清单、文件和回执。"""
     target = native_target()
@@ -27,11 +27,8 @@ def sky_receipt(tmp_path: Path, *, protocol: int = 1, worker_protocol: int = 1,
         **({"sky_mcp": {
             "protocol": 1, "computer": "pixels-v1", "browser": "tabs-v2", "turn": "device-v1", "tools": ["js", "js_reset"],
             **({"authorization": authorization} if authorization is not None else {}),
-            "profiles": {
-                "standalone": {"entry": entry, "driver": 1},
-                "scoped": {"entry": entry, "main_session": True},
-            },
-        }} if standalone else {}),
+            "execution": {"worker": 1, "sandbox": 1, "driver": 1, "binding": 1},
+        }} if mcp_enabled else {}),
         "files": {path: hashlib.sha256(data).hexdigest() for path, data in files.items()},
     }).encode()
     digest = hashlib.sha256(manifest).hexdigest()

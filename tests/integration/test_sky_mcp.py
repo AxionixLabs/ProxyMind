@@ -97,19 +97,24 @@ async def test_merge_keeps_external_servers_and_fails_closed_on_conflict(tmp_pat
         tmp_path, tmp_path, extension_settings=lambda _: ((), servers), sky_server=resolver, on_warning=warning,
     )
     host = HostCallbacks(SimpleNamespace(), {}, None)
-    extensions = await runtime.turn_extensions("project", bind_sky=host.bind_sky)
+    name = "agent-runtime-exec-server.exe" if sys.platform == "win32" else "agent-runtime-exec-server"
+    executor = tmp_path / name
+    binary = str(tmp_path / "eidos-server")
+    assert (await runtime.turn_extensions("project", server_bin=binary, bind_sky=host.bind_sky))["mcp_servers"] == servers
+    executor.touch()
+    extensions = await runtime.turn_extensions("project", server_bin=binary, bind_sky=host.bind_sky)
     assert extensions["mcp_servers"] == {
-        **servers, "cua_repl": {"command": "verified", "env": {"SKY_AUTHORIZATION": "host-v1"}},
+        **servers, "cua_repl": {"command": "verified", "env": {"SKY_AUTHORIZATION": "host-v1", "SKY_EXEC_SERVER": str(executor)}},
     }
     assert resolver.return_value == {"command": "verified"}
     assert "cua_repl" not in servers
     resolver.side_effect = RuntimeError("private diagnostics")
-    assert (await runtime.turn_extensions("project", bind_sky=host.bind_sky))["mcp_servers"] == servers
+    assert (await runtime.turn_extensions("project", server_bin=binary, bind_sky=host.bind_sky))["mcp_servers"] == servers
     assert "private" not in warning.call_args.args[1]
     resolver.side_effect = None
     servers["cua_repl"] = {"command": "conflict"}
     with pytest.raises(ValueError, match="cua_repl"):
-        await runtime.turn_extensions("project", bind_sky=host.bind_sky)
+        await runtime.turn_extensions("project", server_bin=binary, bind_sky=host.bind_sky)
 
 
 @pytest.mark.anyio
@@ -137,13 +142,14 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
 
     async def elicit(context, params):
         form = params.model_dump(mode="json", by_alias=True, exclude_none=True)
-        assert form["_meta"]["sky/authorization"]["profile"] == "standalone"
+        assert "profile" not in form["_meta"]["sky/authorization"]
         actions.append(form["_meta"]["sky/authorization"]["action"])
         answer = await host.answer("mcpServer/elicitation/request", {
             **form, "serverName": "cua_repl", "threadId": "thread", "turnId": "turn",
         })
         return types.ElicitResult.model_validate(answer)
 
+    config["env"]["SKY_EXEC_SERVER"] = os.environ["SKY_EXEC_SERVER"]
     params = StdioServerParameters(command=config["command"], args=config["args"], env=config["env"])
     async with stdio_client(params) as streams, ClientSession(*streams, elicitation_callback=elicit) as client:
         await client.initialize()
@@ -160,7 +166,7 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
         after = await client.call_tool("js", {"code": "nodeRepl.write(typeof value)"}, meta={**meta, "callId": "after"})
         assert not after.isError and "undefined" in after.content[0].text
         assert dialog.request_elicitation.await_count == 2
-        assert actions == ["script", "script", "script"]
+        assert actions == ["script", "result", "script", "result", "reset", "result", "script", "result"]
         if manifest.isolated_browser:
             state = await client.call_tool(
                 "js", {"code": "nodeRepl.write([typeof fetch, typeof page, typeof host, (await browser.tabs()).length])"},
@@ -240,6 +246,7 @@ for line, action in zip(sys.stdin, ["hello", "bind", "begin_activity", "observe"
         })
         return types.ElicitResult.model_validate(answer)
 
+    config["env"]["SKY_EXEC_SERVER"] = os.environ["SKY_EXEC_SERVER"]
     params = StdioServerParameters(command=str(root / NODE), args=[str(root / ENTRY), "--stdio"], env=config["env"])
     async with stdio_client(params) as streams, ClientSession(*streams, elicitation_callback=elicit) as client:
         await client.initialize()

@@ -448,11 +448,16 @@ class HostCallbacks:
         if active is None or active != (params.get("threadId"), params.get("turnId")):
             return declined
         sky = self._sky if params.get("serverName") == "cua_repl" else None
+        form_limit = 65536
         if sky is not None:
             self.sky_used = True
+            envelope = params.get("_meta")
+            request = envelope.get("sky/authorization") if isinstance(envelope, dict) else None
+            if isinstance(request, dict) and request.get("action") == "result":
+                form_limit = 4 << 20
         try:
             if (params.get("mode") != "form" or not isinstance(schema, dict) or params.get("task") is not None
-                    or len(json.dumps(params, ensure_ascii=False).encode("utf-8")) > 65536):
+                    or len(json.dumps(params, ensure_ascii=False).encode("utf-8")) > form_limit):
                 raise ValueError("Invalid MCP form")
             server = elicitation_text(params.get("serverName"), limit=256)
             if not server.strip() or not server.isprintable():
