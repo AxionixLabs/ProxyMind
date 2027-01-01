@@ -37,7 +37,7 @@ def setup_host(*choices, preset="auto", computer=True, registered=True, primary=
 
 
 async def ask(host, action="script", step=0, *, outer=None, expected="accept", device_step=None,
-              proposal=None, **extra):
+              proposal=None, review=None, **extra):
     thread, turn = host.active_turn
     info = {
         "version": 1, "profile": "standalone", "threadId": thread, "turnId": turn, "callId": "call", "session": "session",
@@ -67,10 +67,47 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", d
         "mode": "form", "threadId": thread, "turnId": turn, "serverName": "cua_repl",
         "requestedSchema": {"type": "object", "properties": {"allow": {"type": "boolean"}, "receipt": {"type": "string"}},
                             "required": ["allow", "receipt"]},
-        "_meta": {"sky/authorization": info}, "message": "fixture", **(outer or {}),
+        "_meta": {"sky/authorization": info, **({"sky/review": review} if review else {})}, "message": "fixture", **(outer or {}),
     })
+    if expected == "review":
+        assert result == {"action": "accept", "content": {"allow": False, "receipt": "auto_review"}, "_meta": None}
+        return
     content = {"allow": True, "receipt": ""} if expected == "accept" else None
     assert result == {"action": expected, "content": content, "_meta": None}
+
+
+async def test_auto_review_requires_one_matching_verdict_per_write_and_keeps_sensitive_prompt():
+    host = setup_host("decline", primary=True)
+    host.context.permissions = preset_permissions("auto", approvals_reviewer="auto_review")
+    await ask(host, scope="desktop", surface="computer", expected="review")
+    await ask(host, scope="desktop", surface="computer", review="approved")
+    await ask(host, "observe", 1, scope="desktop")
+    await ask(host, "invoke", 2, scope="desktop", control="Open", expected="review")
+    await ask(host, "invoke", 2, scope="desktop", control="Open", review="approved")
+    host.elicitation.request_elicitation.assert_not_awaited()
+    await ask(host, "invoke", 3, scope="desktop", control="Pay", expected="decline")
+    host.elicitation.request_elicitation.assert_awaited_once()
+
+
+@pytest.mark.parametrize("case", ["unsolicited", "denied", "changed", "revoke", "mode", "expired", "replay"])
+async def test_auto_review_does_not_authorize_other_requests(case):
+    host = setup_host()
+    host.context.permissions = preset_permissions("auto", approvals_reviewer="auto_review")
+    if case != "unsolicited":
+        await ask(host, expected="review")
+    if case == "revoke":
+        host._sky.revoke(host.active_turn)
+    if case == "mode":
+        host.context.permissions = preset_permissions("auto")
+    if case == "expired":
+        info, message, _ = host._sky._review
+        host._sky._review = info, message, 0
+    if case == "replay":
+        await ask(host, review="approved")
+    await ask(host, review="declined" if case == "denied" else "approved",
+              outer={"message": "changed"} if case == "changed" else None, expected="decline")
+    await ask(host, "observe", 1, target="window", expected="decline")
+    host.elicitation.request_elicitation.assert_not_awaited()
 
 
 async def test_isolated_browser_prompt_distinguishes_site_access_from_network_access():

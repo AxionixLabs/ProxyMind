@@ -1044,7 +1044,9 @@ def _send_chat_reply(handler: BaseHTTPRequestHandler, model: str, reply: dict) -
 
 
 @pytest.mark.anyio
-async def test_native_sky_catalog_approval_and_reset(tmp_path, repository_root):
+@pytest.mark.parametrize("review", ["manual", "allow", "deny"])
+async def test_native_sky_catalog_approval_and_reset(tmp_path, repository_root, review):
+    automatic = review != "manual"
     binary = NativeRuntime.discover(repository_root, tmp_path).binary
     if binary is None or not binary.is_file() or not os.environ.get("SKY_TEST_ROOT"):
         pytest.skip("Requires EIDOS_SERVER_BIN and staged SKY_TEST_ROOT")
@@ -1066,11 +1068,22 @@ async def test_native_sky_catalog_approval_and_reset(tmp_path, repository_root):
         ("js_reset", {}),
         ("js", {"code": "nodeRepl.write(typeof prior)"}),
     ]
-    catalogs, outputs = [], []
+    catalogs, outputs, reviews = [], [], []
+    if review == "deny":
+        calls = calls[:1]
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if automatic and not any(tool.get("function", {}).get("name") == "mcp__cua_repl__js"
+                                     for tool in body.get("tools", [])):
+                reviews.append(body["messages"])
+                _send_chat_reply(self, body["model"], {"role": "assistant", "content": json.dumps({
+                    "risk_level": "low" if review == "allow" else "high",
+                    "user_authorization": "high" if review == "allow" else "low",
+                    "outcome": review, "rationale": "Test review of local computation.",
+                })})
+                return
             index = len(catalogs)
             catalogs.append({
                 tool["function"]["name"]: tool["function"]["description"] for tool in body["tools"]
@@ -1093,7 +1106,8 @@ async def test_native_sky_catalog_approval_and_reset(tmp_path, repository_root):
             context = SimpleNamespace(
                 cwd=str(tmp_path), cid="client", sid="session", session_state=None, turn_id="device",
                 source="tui", agent=SimpleNamespace(agent_id="root", depth=0),
-                permissions=PermissionSettings("read-only", "on-request"),
+                permissions=PermissionSettings("workspace-write", "on-request", approvals_reviewer="auto_review")
+                if automatic else PermissionSettings("read-only", "on-request"),
             )
             host = HostCallbacks(context, {"primary": {
                 "enabled": True, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
@@ -1109,13 +1123,20 @@ async def test_native_sky_catalog_approval_and_reset(tmp_path, repository_root):
         finally:
             model.shutdown()
             worker.join()
+    if review == "deny":
+        assert len(reviews) == 1 and "prior" in json.dumps(reviews)
+        assert len(outputs) == 2 and outputs[1] and "[42,0]" not in outputs[1][-1]
+        assert "declined" in outputs[1][-1].lower()
+        return
     assert len(catalogs) == 4
     for catalog in catalogs:
         assert set(catalog) == {"mcp__cua_repl__js", "mcp__cua_repl__js_reset"}
         assert "browser.tabs()" in catalog["mcp__cua_repl__js"]
     assert "[42,0]" in outputs[1][-1] and "undefined" in outputs[3][-1], outputs
     assert host.active_turn is None and host.sky_used and sink.sky_used
-    assert dialog.request_elicitation.await_count == 2
+    assert dialog.request_elicitation.await_count == (0 if automatic else 2)
+    if automatic:
+        assert len(reviews) >= 2 and "prior" in json.dumps(reviews)
 
 
 @pytest.mark.anyio

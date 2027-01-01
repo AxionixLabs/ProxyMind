@@ -5,6 +5,7 @@
 
 import asyncio
 import ipaddress
+import json
 import re
 import sys
 import typing
@@ -36,7 +37,7 @@ from agent.ports.mcp_elicitation import McpElicitationHandler
 from agent.protocol.json_value import ThawedJsonValue
 
 Payload = dict[str, ThawedJsonValue]
-Verdict = typing.Literal["accept", "cancel", "decline"]
+Verdict = typing.Literal["accept", "cancel", "decline", "review"]
 _APPROVAL_TIMEOUT = 90
 _SITE = frozenset({"origin", "browser_input", "upload", "download", "page_script"})
 _ENVELOPE = frozenset({"version", "profile", "threadId", "turnId", "callId", "session", "step", "action"})
@@ -140,6 +141,7 @@ class SkyAuthorization:
     _operations: int = 0
     _turn_steps: int = 0
     _pending: bool = False
+    _review: tuple[str, str, float] | None = None
     _dialog: asyncio.Task[ElicitationResponse] | None = None
     _blocked: bool = False
     _scripts: bool = False
@@ -154,6 +156,7 @@ class SkyAuthorization:
 
     def _clear(self) -> None:
         """释放当前进程代次的全部授权。"""
+        self._review = None
         self._scripts = False
         self._surfaces.clear()
         self._origins.clear()
@@ -242,6 +245,7 @@ class SkyAuthorization:
     async def decide(
         self, active: tuple[str, str], current: typing.Callable[[], bool], info: Payload, message: str,
         invocation: McpInvocation, permissions: PermissionSettings, dialog: McpElicitationHandler | None,
+        review: str | None = None,
     ) -> Verdict:
         """只有当前轮次仍有效且收到明确同意时才扩大授权，拒绝和超时终止后续请求。"""
         if not current():
@@ -252,6 +256,14 @@ class SkyAuthorization:
         self._pending = True
         result: Verdict = "decline"
         try:
+            now = asyncio.get_running_loop().time()
+            if review is not None or self._review is not None and active == self._turn:
+                pending, self._review = self._review, None
+                if (review == "approved" and pending is not None and self._turn == active and not self._blocked
+                        and permissions.preset == "auto" and permissions.approvals_reviewer == "auto_review"
+                        and pending[0] == json.dumps(info, sort_keys=True) and pending[1] == message and now < pending[2]):
+                    result = "accept"
+                return result
             operation = self._admit(active, info)
             if operation.action == "reset":
                 self._reset_desktop()
@@ -260,10 +272,12 @@ class SkyAuthorization:
                 result = await self._authorize(
                     operation, message, invocation, permissions, dialog, current,
                 )
+                if result == "review":
+                    self._review = json.dumps(info, sort_keys=True), message, now + _APPROVAL_TIMEOUT
             return result
         finally:
             self._pending = False
-            if result != "accept":
+            if result not in ("accept", "review"):
                 self.revoke(active)
 
     def _covered(self, operation: _Operation) -> bool:
@@ -299,6 +313,9 @@ class SkyAuthorization:
         if read_only and (action in _READ_ONLY_DENIED or
                           operation.primary and action != "script" and action not in PRIMARY_READ):
             return "decline"
+        if (permissions.preset == "auto" and permissions.approvals_reviewer == "auto_review"
+                and not operation.sensitive and not (operation.primary and action in PRIMARY_READ)):
+            return "review"
         if operation.primary and not operation.sensitive:
             return "accept"
         if permissions.approval_policy == "never":

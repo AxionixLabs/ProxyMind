@@ -468,7 +468,10 @@ class HostCallbacks:
             meta = params.get("_meta")
             if sky is not None:
                 info = meta.get("sky/authorization") if isinstance(meta, dict) else None
-                if (environment is not None or not isinstance(meta, dict) or len(meta) != 1
+                review = meta.get("sky/review") if isinstance(meta, dict) else None
+                if (environment is not None or not isinstance(meta, dict)
+                        or meta.keys() - {"sky/authorization", "sky/review"}
+                        or "sky/review" in meta and not isinstance(review, str)
                         or not isinstance(info, dict) or schema != FORM):
                     raise ValueError("Invalid Sky authorization form")
                 message = elicitation_text(params.get("message"), limit=65536)
@@ -478,7 +481,10 @@ class HostCallbacks:
                 decision = await sky.decide(
                     active, lambda: self.active_turn is active and self._sky is sky, info,
                     message, invocation, ctx.permissions, self.elicitation,
+                    review if isinstance(review, str) else None,
                 )
+                if decision == "review":
+                    return {"action": "accept", "content": {"allow": False, "receipt": "auto_review"}, "_meta": None}
                 content = {"allow": True, "receipt": ""} if decision == "accept" else None
                 return {"action": decision, "content": content, "_meta": None}
             if meta:
