@@ -18,6 +18,7 @@ from pathlib import (
 
 from agent.adapters.protocol.native_config import HOST_CALLBACK_TIMEOUT_SEC
 from agent.adapters.protocol.native_sky import SkyAuthorization
+from agent.adapters.protocol.sky_wire import FORM
 from agent.application.mcp.elicitation import (
     elicitation_form,
     elicitation_text,
@@ -469,9 +470,7 @@ class HostCallbacks:
             if sky is not None:
                 info = meta.get("sky/authorization") if isinstance(meta, dict) else None
                 if (self.cloud_host or environment is not None or not isinstance(meta, dict) or len(meta) != 1
-                        or not isinstance(info, dict) or schema != {
-                            "type": "object", "required": ["allow"], "properties": {"allow": {"type": "boolean"}},
-                        }):
+                        or not isinstance(info, dict) or schema != FORM):
                     raise ValueError("Invalid Sky authorization form")
                 message = elicitation_text(params.get("message"), limit=65536)
                 if not message.strip():
@@ -481,7 +480,8 @@ class HostCallbacks:
                     active, lambda: self.active_turn is active and self._sky is sky, info,
                     message, invocation, ctx.permissions, self.elicitation,
                 )
-                return {"action": decision, "content": {"allow": True} if decision == "accept" else None, "_meta": None}
+                content = {"allow": True, "receipt": ""} if decision == "accept" else None
+                return {"action": decision, "content": content, "_meta": None}
             if meta:
                 if (not isinstance(meta, dict) or "sky/authorization" in meta
                         or meta.get("agent_runtime_approval_kind") != "mcp_tool_call"):

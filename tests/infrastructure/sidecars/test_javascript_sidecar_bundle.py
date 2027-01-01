@@ -24,7 +24,7 @@ def _parse_bundle(data: bytes) -> bundle.SkyBundle:
     return bundle.SkyBundle.from_verified(zyra.Receipt.parse(data, "sky", zyra.native_target()))
 
 
-@pytest.mark.parametrize("field", ["profile", "protocol", "main_session", "tools", "driver", "malformed"])
+@pytest.mark.parametrize("field", ["profile", "protocol", "main_session", "tools", "driver", "malformed", "computer"])
 def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
     root = Path(sky_receipt(tmp_path)["root"])
     path = root / "manifest.json"
@@ -35,6 +35,8 @@ def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
         profiles["standalone"]["entry"] = profiles["scoped"]["entry"]
     elif field == "protocol":
         contract["protocol"] = True
+    elif field == "computer":
+        contract["computer"] = "normalized"
     elif field == "main_session":
         profiles["scoped"]["main_session"] = 1
     elif field == "tools":

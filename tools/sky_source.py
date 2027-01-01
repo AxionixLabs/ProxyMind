@@ -11,7 +11,7 @@ from infrastructure.errors import AppError
 from tools.runtime_export import run
 
 SKY_REPOSITORY = "https://github.com/PlaxtonFlarion/Sky.git"
-SKY_REVISION = "b0d78778828f3d57967c9d9298d29ae6d1870bc1"
+SKY_REVISION = "01ebf840b004bf42ddea6869ea2a15726c25d00d"
 
 
 def checkout(stage: Path) -> Path:
@@ -26,6 +26,7 @@ def checkout(stage: Path) -> Path:
         or run(source, "git", "status", "--porcelain", capture=True)
     ):
         raise AppError("Expected a clean Sky checkout at " + SKY_REVISION)
+    run(source, sys.executable, "-I", "drivers/computer/contract.py", "mcp", str(Path(__file__).resolve().parents[1]))
     return source
 
 

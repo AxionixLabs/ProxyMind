@@ -14,6 +14,12 @@ from dataclasses import (
 )
 from urllib.parse import urlsplit
 
+from agent.adapters.protocol.sky_wire import (
+    DESKTOP_ACTIONS,
+    SYSTEM_ACTIONS,
+    WINDOW_ACTIONS,
+    computer_operation,
+)
 from agent.application.mcp.elicitation import elicitation_text
 from agent.domain.mcp_elicitation import (
     ElicitationField,
@@ -28,15 +34,9 @@ from agent.protocol.json_value import ThawedJsonValue
 Payload = dict[str, ThawedJsonValue]
 Verdict = typing.Literal["accept", "cancel", "decline"]
 _APPROVAL_TIMEOUT = 90
-_WINDOW = frozenset({
-    "activate", "observe", "screenshot", "invoke", "set_value", "type_text",
-    "press_key", "click", "move", "drag", "scroll",
-})
-_PERMISSIONS = frozenset({"permission_settings", "permission_recheck"})
-_DESKTOP = _PERMISSIONS | {"list_windows", "reset", "find_app", "launch_app", "request_input"}
 _SITE = frozenset({"origin", "upload", "download", "page_script"})
 _ENVELOPE = frozenset({"version", "profile", "threadId", "turnId", "callId", "session", "step", "action"})
-_READ_ONLY_DENIED = _WINDOW - {"observe", "screenshot"} | {
+_READ_ONLY_DENIED = WINDOW_ACTIONS - {"observe", "screenshot"} | {
     "request_input", "launch_app", "upload", "download", "page_script",
 }
 _SENSITIVE = re.compile(
@@ -78,15 +78,13 @@ def _origin(value: ThawedJsonValue) -> str:
 
 def _requires_confirmation(action: str, info: Payload) -> bool:
     """无法从原生控件判断用途的输入和可能提交或外发的操作不沿用窗口授权。"""
-    if action in _PERMISSIONS or action in {
+    if action in SYSTEM_ACTIONS or action in {
         "click", "drag", "type_text", "page_script", "upload", "download", "request_input", "launch_app",
     }:
         return True
     if action == "press_key":
         keys = info.get("keys")
-        if not isinstance(keys, list) or not 1 <= len(keys) <= 4 or not all(
-            isinstance(key, str) and re.fullmatch("[A-Z0-9_]{1,16}", key) for key in keys
-        ):
+        if not isinstance(keys, list):
             raise ValueError("Invalid Sky keys")
         return len(keys) != 1 or keys[0] not in (
             "LEFT", "RIGHT", "UP", "DOWN", "TAB", "HOME", "END", "PAGEUP", "PAGEDOWN",
@@ -113,7 +111,7 @@ class _Operation:
         action = _identifier(info.get("action"))
         details = info.keys() - _ENVELOPE
         app = target = origin = ""
-        if computer and action in _WINDOW:
+        if computer and action in WINDOW_ACTIONS:
             app = _identifier(info.get("appId"))
             target = _identifier(info.get("target"))
             details -= {"appId", "target"}
@@ -121,7 +119,7 @@ class _Operation:
                 details.discard("control")
             if action == "press_key":
                 details.discard("keys")
-        elif computer and action in _DESKTOP:
+        elif computer and action in DESKTOP_ACTIONS:
             if action == "launch_app":
                 app = _identifier(info.get("appId"))
                 details.discard("appId")
@@ -147,6 +145,7 @@ class SkyAuthorization:
     _calls: set[str] = field(default_factory=set)
     _call: str = ""
     _step: int = 0
+    _operations: int = 0
     _pending: bool = False
     _blocked: bool = False
     _scripts: bool = False
@@ -179,7 +178,16 @@ class SkyAuthorization:
                 or (info.get("threadId"), info.get("turnId")) != active):
             raise ValueError("Invalid Sky authorization envelope")
         call, session = _identifier(info.get("callId")), _identifier(info.get("session"))
-        operation = _Operation.parse(info, self.computer, self.browser)
+        device = info.get("action") == "operation"
+        if device:
+            if (not self.computer or info.get("surface") != "computer"
+                    or info.keys() - _ENVELOPE - {"surface", "proposal", "appId", "target", "control"}):
+                raise ValueError("Unbound Sky operation")
+            params = computer_operation(info.get("proposal"), call, self._operations)
+            facts = {k: v for k, v in info.items() if k in ("appId", "target", "control")}
+            operation = _Operation.parse({**facts, **params}, True, False)
+        else:
+            operation = _Operation.parse(info, False, self.browser)
         step = info.get("step")
         if type(step) is not int:
             raise ValueError("Missing Sky step")
@@ -199,9 +207,12 @@ class SkyAuthorization:
                 self._clear()
             self._calls.add(call)
             self._call, self._step = call, 0
+            self._operations = 0
         elif session != self._session or call != self._call or step != self._step + 1:
             raise ValueError("Stale Sky step")
         self._step = step
+        if device:
+            self._operations += 1
         return operation
 
     async def decide(

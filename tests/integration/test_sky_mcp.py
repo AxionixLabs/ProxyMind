@@ -181,5 +181,45 @@ async def test_real_sky_stdio_with_kernel_metadata_and_host_form(tmp_path):
         assert dialog.request_elicitation.await_count == (3 if manifest.isolated_browser else 2)
 
 
+@pytest.mark.anyio
+async def test_real_sky_computer_proposal_denied_before_driver_start(tmp_path):
+    if not os.environ.get("SKY_TEST_ROOT"):
+        pytest.skip("Set SKY_TEST_ROOT to the staged Sky cua_node directory")
+    root = Path(os.environ["SKY_TEST_ROOT"]).resolve()
+    verify_sky_manifest(root, native_target())
+    dialog = AsyncMock()
+    dialog.request_elicitation.side_effect = [
+        ElicitationResponse("accept", (("scope", "once"),)), ElicitationResponse("decline"),
+    ]
+    ctx = SimpleNamespace(sid="local", turn_id="turn", agent=SimpleNamespace(agent_id="root"),
+                          permissions=preset_permissions("auto"))
+    host = HostCallbacks(ctx, {}, dialog)
+    config = {"env": {"SKY_SURFACES": "computer", "SKY_DESKTOP_DRIVER": str(tmp_path / "unavailable")}}
+    host.bind_sky(config)
+    host.active_turn = ("thread", "turn")
+    forms = []
+
+    async def elicit(context, params):
+        form = params.model_dump(mode="json", by_alias=True, exclude_none=True)
+        forms.append(form["_meta"]["sky/authorization"])
+        answer = await host.answer("mcpServer/elicitation/request", {
+            **form, "serverName": "cua_repl", "threadId": "thread", "turnId": "turn",
+        })
+        return types.ElicitResult.model_validate(answer)
+
+    params = StdioServerParameters(command=str(root / NODE), args=[str(root / ENTRY), "--stdio"], env=config["env"])
+    async with stdio_client(params) as streams, ClientSession(*streams, elicitation_callback=elicit) as client:
+        await client.initialize()
+        meta = {"callId": "device", "x-agent-runtime-turn-metadata": {"thread_id": "thread", "turn_id": "turn"}}
+        reply = await client.call_tool("js", {"code": "await computer.listWindows()"}, meta=meta)
+        assert reply.isError and "Desktop action declined" in reply.content[0].text
+        assert [f["action"] for f in forms] == ["script", "operation"]
+        assert forms[1]["proposal"] == {
+            "version": 1, "id": "device", "surface": "computer", "step": 0,
+            "action": "list_windows", "args": '{"action":"list_windows"}',
+        }
+        assert dialog.request_elicitation.await_count == 2
+
+
 if __name__ == '__main__':
     pass

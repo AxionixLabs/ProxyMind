@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -33,18 +34,50 @@ def setup_host(*choices, preset="auto", computer=True, registered=True):
     return host
 
 
-async def ask(host, action="script", step=0, *, outer=None, expected="accept", **extra):
+async def ask(host, action="script", step=0, *, outer=None, expected="accept", device_step=None,
+              proposal=None, **extra):
     thread, turn = host.active_turn
     info = {
         "version": 1, "profile": "standalone", "threadId": thread, "turnId": turn, "callId": "call", "session": "session",
         "action": action, "step": step, **({"appId": "editor"} if "target" in extra else {}), **extra,
     }
+    if action not in {"script", "origin", "browser", "page_script", "upload", "download"}:
+        kind = "observe" if action == "screenshot" else action
+        point = {"x": 120, "y": 80}
+        fields = {
+            "observe": {"screenshot": action == "screenshot"}, "find_app": {"name": "Editor"},
+            "invoke": {"target": {"element": 0}}, "set_value": {"target": {"element": 1}, "text": "ok"},
+            "type_text": {"text": "ok"}, "click": {"target": point, "button": "left", "count": 1},
+            "move": {"target": point, "durationMs": 0},
+            "drag": {"start": point, "end": {"x": 2, "y": 1}, "durationMs": 150},
+        }.get(kind, {})
+        if kind == "press_key" and "keys" in info:
+            fields["keys"] = info.pop("keys")
+        info.update(action="operation", surface="computer", proposal={
+            "version": 1, "surface": "computer", "id": info["callId"], "action": kind,
+            "step": step - 1 if device_step is None else device_step,
+            "args": json.dumps({"action": kind, **fields}), **(proposal or {}),
+        })
     result = await host.answer("mcpServer/elicitation/request", {
         "mode": "form", "threadId": thread, "turnId": turn, "serverName": "cua_repl",
-        "requestedSchema": {"type": "object", "properties": {"allow": {"type": "boolean"}}, "required": ["allow"]},
+        "requestedSchema": {"type": "object", "properties": {"allow": {"type": "boolean"}, "receipt": {"type": "string"}},
+                            "required": ["allow", "receipt"]},
         "_meta": {"sky/authorization": info}, "message": "fixture", **(outer or {}),
     })
-    assert result == {"action": expected, "content": {"allow": True} if expected == "accept" else None, "_meta": None}
+    content = {"allow": True, "receipt": ""} if expected == "accept" else None
+    assert result == {"action": expected, "content": content, "_meta": None}
+
+
+@pytest.mark.parametrize("proposal", [
+    {"version": True}, {"step": True}, {"step": 1}, {"id": "foreign"}, {"surface": "browser"},
+    {"action": "observe"}, {"args": '{"op":"listWindows"}'},
+    {"args": '{"action":"click","action":"list_windows"}'}, {"args": '{"action":"list_windows","extra":true}'},
+])
+async def test_invalid_device_proposal_fails_before_prompt(proposal):
+    host = setup_host("list")
+    await ask(host)
+    await ask(host, "list_windows", 1, proposal=proposal, expected="decline")
+    host.elicitation.request_elicitation.assert_awaited_once()
 
 
 async def test_system_permission_recheck_remains_interactive_with_a_turn_grant():
@@ -287,9 +320,9 @@ async def test_reset_clears_app_grants_but_not_unrelated_site_grants():
     await ask(host)
     await ask(host, "observe", 1, target="win")
     await ask(host, "origin", 2, origin="https://example.org")
-    await ask(host, "reset", 3)
+    await ask(host, "reset", 3, device_step=1)
     await ask(host, "origin", 4, origin="https://example.org")
-    await ask(host, "observe", 5, target="win", expected="decline")
+    await ask(host, "observe", 5, target="win", device_step=2, expected="decline")
     assert host.elicitation.request_elicitation.await_count == 4
 
 
