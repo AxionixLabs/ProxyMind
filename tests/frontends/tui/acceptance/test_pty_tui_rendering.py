@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -127,68 +128,6 @@ def test_slash_completion_wraps_and_keeps_selected_description_visible_in_real_t
     (tmp_path / "slash-frames.txt").write_text("\n\n".join(frames), encoding="utf-8")
 
 
-@pytest.mark.parametrize("scenario,columns", [("computer", 100), ("computer", 60), ("computer_static", 80)])
-def test_computer_activity_animation_and_terminal_handoff(tmp_path: Path, scenario: str, columns: int) -> None:
-    facts_path = tmp_path / "facts.json"
-    frames = []
-    with _spawn_render_scenario(scenario, facts_path, size=TerminalSize(rows=30, columns=columns)) as terminal:
-        for stage, expected in (
-            ("computer_one_running", "Inspecting window"),
-            ("computer_approval", "Inspecting window"),
-            ("computer_one_completed", "Captured screenshot"),
-            ("computer_two_running", "Clicking"),
-            ("computer_two_completed", "stale_observation"),
-            ("computer_group_completed", "Used computer · 2 actions"),
-            ("computer_interrupt_ready", "Typing text"),
-        ):
-            _wait_for_stage(facts_path, stage)
-            snapshot = terminal.wait_for_screen_text(expected)
-            text = snapshot.visible_text
-            assert "private-window-reference" not in text and "HIDDEN INPUT" not in text
-            if stage not in {"computer_group_completed", "computer_interrupt_ready"}:
-                assert text.count("Using computer") == 1 and "Used computer" not in text
-            row = next(i for i, line in enumerate(snapshot.visible_lines) if "Using computer" in line or "Used computer" in line)
-            line = snapshot.visible_lines[row]
-            column = line.index("computer")
-            title_cell = terminal.screen.cell(row, column)
-            samples = []
-            dot_styles = []
-            dot_column = line.index("•")
-            for _ in range(28 if stage in {"computer_one_running", "computer_two_running"} else 6):
-                time.sleep(0.055)
-                current = terminal.screen.snapshot()
-                samples.append(current.visible_lines[row])
-                dot = terminal.screen.cell(row, dot_column)
-                dot_styles.append((dot.foreground, dot.background, dot.bold))
-                assert terminal.screen.cell(row, column).foreground == title_cell.foreground
-                assert terminal.screen.cell(row, column).background == title_cell.background
-            assert len(set(samples)) == 1
-            if stage in {"computer_one_running", "computer_two_running"}:
-                if scenario == "computer":
-                    assert len(set(dot_styles)) >= 8
-                    assert {bold for _fg, _bg, bold in dot_styles} == {False}
-                else:
-                    assert len(set(dot_styles)) == 1
-            if stage == "computer_approval":
-                assert len(set(dot_styles)) == 1
-                assert "• Using computer" in samples[-1]
-            assert "Thinking" not in terminal.screen.snapshot().visible_text
-            frames.append(f"[{stage}]\n{terminal.screen.snapshot().visible_text}")
-            _acknowledge(facts_path, stage)
-        terminal.send_key(PtyKey.CTRL_C)
-        facts = _wait_for_stage(facts_path, "computer_interrupted")
-        interrupted = terminal.wait_for_screen_text("1 interrupted")
-        assert "Using computer" not in interrupted.visible_text
-        assert "Thinking" not in interrupted.visible_text
-        assert "1 failed" in _screen_archive(interrupted)
-        assert _detail(facts, "tty") == {"stdin": True, "stdout": True}
-        frames.append(f"[computer_interrupted]\n{interrupted.visible_text}")
-        (tmp_path / "computer-frames.txt").write_text("\n\n".join(frames), encoding="utf-8")
-        terminal.save_failure_artifacts(tmp_path / "terminal-recording")
-        _acknowledge(facts_path, "computer_interrupted")
-        assert terminal.wait_for_exit(timeout=10) == 0
-
-
 @pytest.mark.parametrize("scenario,columns", [("tool_calls", 100), ("tool_calls", 60), ("tool_calls_static", 80)])
 def test_tool_calls_update_in_place_and_handoff_without_title_flash(tmp_path: Path, scenario: str, columns: int) -> None:
     facts_path = tmp_path / "facts.json"
@@ -266,16 +205,16 @@ def test_continuous_handoffs_keep_one_animation_owner_in_real_tty(tmp_path: Path
     with _spawn_render_scenario("handoffs", facts_path, size=TerminalSize(rows=38, columns=columns)) as terminal:
         for stage, expected in (
             ("handoff_tool", "query='one'"),
-            ("handoff_late_computer", "Captured screenshot"),
+            ("handoff_late_sky", "Captured screenshot"),
             ("handoff_retry", "Retrying"),
             ("handoff_approval", "Calling remote_tool"),
             ("handoff_retry_restored", "Retrying"),
             ("handoff_resumed", "Calling remote_tool"),
             ("handoff_same_name", "Calling remote_tool"),
             ("handoff_resize", "query='two'"),
-            ("handoff_computer_start", "Using computer"),
+            ("handoff_sky_start", "cua_repl.js"),
             ("handoff_late_generic", "BACKFILLED RESULT"),
-            ("handoff_reviewing", "reviewing result"),
+            ("handoff_reviewing", "Thinking"),
             ("handoff_body", "HANDOFF body after tools"),
             ("handoff_cancel_paused", "query='cancel'"),
             ("handoff_cancel_ready", "query='cancel'"),
@@ -299,16 +238,23 @@ def test_continuous_handoffs_keep_one_animation_owner_in_real_tty(tmp_path: Path
                     terminal.wait_for_screen_text(expected)
             samples = []
             dot_styles = []
-            breathing = stage in {"handoff_tool", "handoff_resumed", "handoff_same_name", "handoff_resize", "handoff_reviewing", "handoff_cancel_ready", "handoff_late_computer", "handoff_late_generic"}
+            breathing = stage in {"handoff_tool", "handoff_resumed", "handoff_same_name", "handoff_resize", "handoff_reviewing", "handoff_cancel_ready", "handoff_late_sky", "handoff_late_generic"}
+            marker = {
+                "handoff_late_generic": "• Inspecting window · Running",
+                "handoff_reviewing": "• Thinking",
+            }.get(stage, "• Calling")
             for _ in range(36 if breathing else 6):
                 time.sleep(0.055)
                 snapshot = terminal.screen.snapshot()
-                samples.append(snapshot.visible_text)
+                visible = snapshot.visible_text
+                if stage == "handoff_reviewing":
+                    visible = re.sub(r"Thinking \(\d+s •", "Thinking (Ns •", visible)
+                samples.append(visible)
                 for row, line in enumerate(snapshot.visible_lines):
-                    if "• Calling" in line or "• Using computer" in line:
+                    if marker in line:
                         dot = terminal.screen.cell(row, line.index("•"))
                         dot_styles.append((dot.foreground, dot.background, dot.bold))
-                assert "Thinking" not in snapshot.visible_text
+                assert ("Thinking" in snapshot.visible_text) == (stage == "handoff_reviewing")
                 title_rows = [i for i, line in enumerate(snapshot.visible_lines) if "remote_tool" in line]
                 for row in title_rows:
                     column = snapshot.visible_lines[row].index("remote_tool")
@@ -324,15 +270,15 @@ def test_continuous_handoffs_keep_one_animation_owner_in_real_tty(tmp_path: Path
                 if stage == "handoff_same_name":
                     assert "Called remote_tool" in snapshot.visible_text
                     assert snapshot.visible_text.count("Calling remote_tool") == 1
-                if stage == "handoff_late_computer":
+                if stage == "handoff_late_sky":
                     assert "1 unconfirmed" not in snapshot.visible_text
-                    assert snapshot.visible_text.count("Used computer") == 1
+                    assert snapshot.visible_text.count("Inspecting window · Completed") == 1
                     assert "Calling remote_tool" in snapshot.visible_text
                 if stage == "handoff_late_generic":
-                    assert snapshot.visible_text.count("Using computer") == 1
+                    assert snapshot.visible_text.count("Inspecting window · Running") == 1
                     assert "Calling remote_tool" not in snapshot.visible_text
                 if stage == "handoff_terminal":
-                    assert all(label not in snapshot.visible_text for label in ("Calling", "Using computer", "LATE RESULT"))
+                    assert all(label not in snapshot.visible_text for label in ("Calling", "Running", "LATE SCRIPT", "LATE RESULT"))
             if breathing:
                 if len(set(samples)) != 1:
                     (tmp_path / "unstable-frames.txt").write_text(
@@ -358,9 +304,10 @@ def test_continuous_handoffs_keep_one_animation_owner_in_real_tty(tmp_path: Path
             assert isinstance(frame, dict)
             text = frame["text"]
             assert isinstance(text, str)
-            assert "Thinking" not in text
+            if frame["stage"] not in {"handoff_late_generic", "handoff_reviewing"}:
+                assert "Thinking" not in text
             if frame["stage"] == "handoff_terminal":
-                assert all(label not in text for label in ("Calling", "Using computer", "Retrying", "LATE RESULT"))
+                assert all(label not in text for label in ("Calling", "Running", "Retrying", "LATE SCRIPT", "LATE RESULT"))
         (tmp_path / "handoff-frames.txt").write_text("\n\n".join(snapshots), encoding="utf-8")
         terminal.save_failure_artifacts(tmp_path / "terminal-recording")
 
@@ -704,7 +651,7 @@ def test_resize_storm_reflows_stream_at_final_geometry(tmp_path: Path) -> None:
         _acknowledge(facts_path, "resize_ready")
 
         facts = _wait_for_stage(facts_path, "resize_final")
-        snapshot = terminal.wait_for_screen_text("RESIZE ROW 17")
+        terminal.wait_for_screen_text("RESIZE ROW 17")
         final_size = TerminalSize(rows=14, columns=52)
         assert _detail(facts, "terminal_width") == _expected_tui_width(final_size)
         assert _detail(facts, "terminal_height") == 14

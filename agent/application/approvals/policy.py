@@ -56,6 +56,11 @@ def approval_decisions(
     approval: dict[str, typing.Any] | None = None
 ) -> list[ApprovalDecisionValue]:
     """返回审批请求声明的可用决策集合。"""
+    kind = str(approval.get("kind") or "command").strip() if isinstance(approval, dict) else "command"
+    allowed_for_kind = TOOL_APPROVAL_DECISIONS_BY_KIND.get(kind)
+    if allowed_for_kind is None:
+        raise ValueError(f"unsupported approval kind: {kind}")
+
     if isinstance(approval, dict) and "available_decisions" in approval:
         raw_decisions = approval.get("available_decisions")
         if not isinstance(raw_decisions, (list, tuple)):
@@ -64,14 +69,6 @@ def approval_decisions(
 
         seen: set[str] = set()
 
-        kind = str(approval.get("kind") or "command").strip()
-
-        allowed_for_kind = (
-            frozenset({"accept", "decline", "cancel"})
-            if kind == "computer" else TOOL_APPROVAL_DECISIONS_BY_KIND.get(kind)
-        )
-        if allowed_for_kind is None:
-            raise ValueError(f"unsupported approval kind: {kind}")
         kernel_mcp = kind == "mcp_tool_call" and approval.get("kernel_approval") is True
 
         for raw_decision in raw_decisions:
@@ -115,7 +112,6 @@ def approval_decisions(
             ]
         return decisions
 
-    kind = str(approval.get("kind") or "command") if isinstance(approval, dict) else "command"
     kind_defaults: dict[str, list[ApprovalDecisionValue]] = {
         "request_permissions": [
             "grantForTurn",
@@ -124,7 +120,6 @@ def approval_decisions(
             "decline",
         ],
         "mcp_tool_call": ["accept", "decline", "cancel"],
-        "computer": ["accept", "decline", "cancel"],
     }
     decisions = list(kind_defaults.get(kind, DEFAULT_APPROVAL_DECISIONS))
     if kind == "command" and approval_execpolicy_amendment(approval) is not None:

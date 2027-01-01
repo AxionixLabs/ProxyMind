@@ -148,6 +148,30 @@ async def test_pending_command_previews_do_not_survive_turn_completion():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("live", [False, True])
+async def test_sky_script_has_one_record_after_native_turn_reconciliation(native_screen, live):
+    runtime, sink = native_screen
+    args = {"title": "Inspecting window", "code": "await target.observe()"}
+    item = {"type": "mcpToolCall", "server": "cua_repl", "tool": "js", "id": "sky", "arguments": args}
+    done = api.ThreadItem.model_validate({
+        **item, "status": "completed", "result": {"content": [{"type": "text", "text": "Observed"}]},
+    })
+    if live:
+        started = api.ThreadItem.model_validate({**item, "status": "inProgress"})
+        await sink.project_item(started, completed=False)
+        assert "Inspecting window · Running" in document_text(runtime.document)
+        await sink.project_item(done, completed=True)
+    await sink.finish(api.Turn(id="turn", status="completed", items=[done]))
+    entries = sink.transcript.append.call_args_list
+    assert [entry.args[0] for entry in entries] == ["tool.started", "tool.completed"]
+    assert all(entry.kwargs["payload"]["name"] == "cua_repl_js" for entry in entries)
+    screen = document_text(runtime.document)
+    assert screen.count("Inspecting window · Completed") == 1
+    assert "Running" not in screen and "Using computer" not in screen
+    assert "Observed" in transcript_text(runtime.document)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("live", [False, True])
 async def test_native_search_and_image_view_have_one_visible_record_per_call(native_screen, live):
     runtime, sink = native_screen
     items = [

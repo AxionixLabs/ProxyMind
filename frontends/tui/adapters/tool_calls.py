@@ -190,7 +190,7 @@ class ToolCallPresentation:
             self.render(None)
         self.output.runtime.activity.bind_tool_renderer(self)
 
-    def render(self, phase: float | None, *, tool_id: str = "", reviewing: bool = False) -> bool:
+    def render(self, phase: float | None, *, tool_id: str = "") -> bool:
         """只在调用仍待结果时消费当前前景帧；暂停时保持静态标记。"""
         if self._terminal:
             return False

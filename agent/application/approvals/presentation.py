@@ -191,7 +191,7 @@ def build_approval_presentation(
 
     if decisions is None:
         resolved_decisions: tuple[ApprovalDecisionValue, ...] = tuple(
-            approval_decisions(normalized)
+            approval_decisions({**normalized, "kind": resolved_kind})
         )
     else:
         resolved_decisions = decisions
@@ -348,6 +348,8 @@ def approval_request_kind(payload: dict[str, typing.Any]) -> ApprovalRequestKind
     if raw_kind in {"mcp", "mcp_elicitation", "mcp_tool_call"}:
         return "mcp_tool_call"
 
+    if raw_kind:
+        raise ValueError(f"unsupported approval kind: {raw_kind}")
     tool = _text(payload.get("tool")).lower()
     if tool in {"shell_command", "exec_command"}:
         return "command"

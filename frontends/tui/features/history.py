@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import asyncio
+import json
 import typing
 from dataclasses import dataclass
 from functools import partial
@@ -45,7 +46,10 @@ from frontends.terminal.renderers.lifecycle import (
     render_compaction_failed,
     render_compaction_observation_stopped,
 )
-from frontends.terminal.renderers.computer import ComputerAction
+from frontends.terminal.renderers.computer_history import (
+    ComputerAction,
+    render_computer_history,
+)
 from frontends.terminal.renderers.call import (
     ToolCallSnapshot,
     call_raw_text,
@@ -70,13 +74,13 @@ from frontends.tui.contracts.resume import (
 )
 from protocol.schema.identifiers import valid_session_ids
 from ..adapters.markdown import render_tui_assistant_markdown
-from ..adapters.computer import render_computer_fragment
 from ..adapters.tool_calls import (
     render_call_fragment,
     uses_inline_call,
 )
 from ..adapters.presentation import render_presentation_fragment_block
 from ..core.document import TranscriptBlock
+from ..core.models import FragmentBlock
 from ..core.styles import (
     MUTED_STYLE,
     failure_text_block,
@@ -368,7 +372,7 @@ def _render_replay_blocks(
         is_computer = entry.event in {"tool.started", "tool.completed", "tool.failed"} and entry.payload.get("name") == "computer"
         if computer_entries and (not is_computer or entry.turn_id != computer_entries[-1].turn_id):
             blocks.append(_computer_history_block(
-                computer_entries, terminal_width, hyperlinks, terminal_capabilities,
+                computer_entries, terminal_width, terminal_capabilities,
                 interrupted=computer_entries[-1].turn_id in interrupted_turns,
             ))
             computer_entries.clear()
@@ -422,7 +426,7 @@ def _render_replay_blocks(
 
     if computer_entries:
         blocks.append(_computer_history_block(
-            computer_entries, terminal_width, hyperlinks, terminal_capabilities,
+            computer_entries, terminal_width, terminal_capabilities,
             interrupted=computer_entries[-1].turn_id in interrupted_turns,
         ))
     return tuple(blocks)
@@ -431,14 +435,14 @@ def _render_replay_blocks(
 def _computer_history_block(
     entries: list[TranscriptEntry],
     width: int,
-    hyperlinks: bool,
     capabilities: TerminalCapabilities,
     *,
     interrupted: bool = False,
 ) -> TranscriptBlock:
     """恢复相邻桌面调用为静态摘要，按身份配对结果并保留完整原始记录。"""
     actions: dict[tuple[str, int], ComputerAction] = {}
-    records: list[TranscriptBlock] = []
+    records: list[str] = []
+    transcript: list[str] = []
     for index, entry in enumerate(entries):
         payload = entry.payload
         value = payload.get("call_id")
@@ -454,21 +458,32 @@ def _computer_history_block(
         previous = actions.get(key)
         if previous is None or ok is not None:
             actions[key] = ComputerAction(
-                call_id, action if isinstance(action, str) else "", screenshot, ok,
+                action if isinstance(action, str) else "", screenshot, ok,
                 error if isinstance(error, str) and ok is False else "",
                 ("interrupted" if interrupted else "unconfirmed") if ok is None else "",
                 effect=effect if ok and action == "set_value" and isinstance(effect, str) else "",
             )
-        records.extend(_tool_blocks(entry, terminal_width=width, hyperlinks=hyperlinks, terminal_capabilities=capabilities))
-    renderer = partial(
-        render_computer_fragment, tuple(actions.values()), True, "",
-        monochrome=capabilities.color_support.render_level is TerminalColorLevel.NONE,
-    )
-    transcript = "\n\n".join("".join(text for _, text in item.transcript_block.fragments) for item in records)
-    raw = "\n\n".join(item.raw_text or "" for item in records)
+        details = [json.dumps(arguments, ensure_ascii=False, indent=2)] if arguments else []
+        if ok is not None:
+            details.append(result.text)
+            if result.data:
+                details.append(json.dumps(result.data, ensure_ascii=False, indent=2))
+        raw = sanitize_terminal_text("\n".join(details))
+        records.append(raw)
+        heading = "Computer action started" if ok is None else "Used computer" if ok else "Computer action failed"
+        transcript.append(f"{heading}\n{raw}")
+    snapshot = tuple(actions.values())
+
+    def renderer(columns: int) -> FragmentBlock:
+        """按当前终端宽度回放历史摘要，不恢复实时工具状态。"""
+        return styled_fragment_block(render_computer_history(
+            snapshot, terminal_width=columns, measure_width=get_cwidth,
+            monochrome=capabilities.color_support.render_level is TerminalColorLevel.NONE,
+        ))
+
     return TranscriptBlock(
-        display_block=renderer(width), transcript_block=text_block(transcript),
-        kind="operation", source=entries[0], raw_text=raw,
+        display_block=renderer(width), transcript_block=text_block("\n\n".join(transcript)),
+        kind="operation", source=entries[0], raw_text="\n\n".join(records),
         display_renderer=renderer, display_render_width=width,
     )
 

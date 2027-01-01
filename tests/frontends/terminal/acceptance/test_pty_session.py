@@ -140,7 +140,7 @@ def test_pty_session_handles_large_input_and_output_concurrently() -> None:
     source = (
         "import hashlib,sys,threading; "
         + _raw_input_setup_source()
-        + "\ndef emit():\n"
+        + "print('INPUT-READY', flush=True)\ndef emit():\n"
         " for index in range(2048):\n"
         "  print(f'OUT-{index:04d}-'+'y'*64,flush=True)\n"
         "thread=threading.Thread(target=emit); thread.start(); data=bytearray()\n"
@@ -151,6 +151,8 @@ def test_pty_session_handles_large_input_and_output_concurrently() -> None:
     )
 
     with _spawn_python(source) as session:
+        # 子进程切入原始模式时可能清空已排队的输入。
+        session.wait_for_output("INPUT-READY", timeout=10.0)
         session.write(payload)
         session.wait_for_output(f"DIGEST={digest}", timeout=10.0)
         session.wait_for_output("IO-TAIL", timeout=10.0)

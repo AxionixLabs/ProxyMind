@@ -638,68 +638,6 @@ async def _run_idle_resize(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
         await _checkpoint(facts, f"{stage}_resized")
 
 
-async def _run_computer(runtime: TuiRuntime, facts: ScenarioFacts, *, animate: bool) -> None:
-    """以真实终端时钟、输入和画布验收相邻桌面调用与中断收束。"""
-    runtime.append_submitted_query("COMPUTER visual acceptance", _SURFACE.turn_id)
-    runtime.set_execution_active(True)
-    session = create_tui_output_session("", context=_SURFACE, runtime=runtime, animate=animate)
-    await session.open()
-    scope = {"surface_id": _SURFACE.surface_id, "turn_id": _SURFACE.turn_id}
-    interrupted = asyncio.Event()
-
-    def interrupt() -> InterruptDisposition:
-        """记录真实 Ctrl-C 到达产品输入层后的中断请求。"""
-        interrupted.set()
-        return InterruptDisposition.CONSUMED
-
-    runtime.bind_interrupt_handler(interrupt)
-    reader = asyncio.create_task(runtime.read_message(PromptContext(model="pty-model")))
-    try:
-        for call_id, action in (("one", "observe"), ("two", "click")):
-            await session.activity.emit(ToolStarted(**scope, tool_id=call_id, tool_kind="client", name="computer"))
-            await session.presentation.emit(build_tool_start_view(
-                "computer", {"action": action, "window": "private-window-reference", "screenshot": True}, call_id=call_id,
-            ))
-            await _checkpoint(facts, f"computer_{call_id}_running")
-            if call_id == "one":
-                await runtime.begin_approval_session()
-                await _checkpoint(facts, "computer_approval")
-                await runtime.end_approval_session()
-            await session.presentation.emit(build_native_tool_result_view(
-                "computer", {"action": action, "screenshot": True}, ok=call_id == "one",
-                data={"image": {"width": 100, "height": 60}, "tree": {"nodes": [{"name": "COMPUTER FULL DETAIL"}]}} if call_id == "one" else {"error": "stale_observation"},
-                call_id=call_id,
-            ))
-            await session.activity.emit(ToolCompleted(**scope, tool_id=call_id, tool_kind="client", name="computer"))
-            await _checkpoint(facts, f"computer_{call_id}_completed")
-
-        identity = ResponseIdentity(_SURFACE.turn_id, 1, 1, 1)
-        await session.activity.emit(AssistantBuffered(**scope, identity=identity, item_id="computer-answer", phase="commentary"))
-        await session.content.emit(AssistantTextDelta("COMPUTER result explained\n", identity, item_id="computer-answer", phase="commentary"))
-        await session.control.settle_stream()
-        _record_document(facts, runtime)
-        await _checkpoint(facts, "computer_group_completed")
-        await session.content.emit(AssistantSegmentCompleted(identity=identity, item_id="computer-answer", phase="commentary"))
-        await session.activity.emit(AssistantSettled(**scope, identity=identity, item_id="computer-answer", phase="commentary"))
-
-        await session.activity.emit(ToolStarted(**scope, tool_id="three", tool_kind="client", name="computer"))
-        await session.presentation.emit(build_tool_start_view("computer", {"action": "type_text", "text": "HIDDEN INPUT"}, call_id="three"))
-        await _checkpoint(facts, "computer_interrupt_ready")
-        await asyncio.wait_for(interrupted.wait(), timeout=10)
-        await session.activity.emit(TurnTerminal(**scope, status="interrupted"))
-        await session.close()
-        _record_document(facts, runtime)
-        facts.set_detail("tty", {"stdin": sys.stdin.isatty(), "stdout": sys.stdout.isatty()})
-        await _checkpoint(facts, "computer_interrupted")
-    finally:
-        reader.cancel()
-        await asyncio.gather(reader, return_exceptions=True)
-        runtime.bind_interrupt_handler(None)
-        await session.close()
-        runtime.end_terminal_progress()
-        runtime.set_execution_active(False)
-
-
 async def _run_tool_calls(runtime: TuiRuntime, facts: ScenarioFacts, *, animate: bool) -> None:
     """在真实 TTY 中观察普通工具原位结果、审批、模型等待和中断交接。"""
     runtime.append_submitted_query("TOOL visual acceptance", _SURFACE.turn_id)
@@ -767,6 +705,7 @@ async def _run_tool_calls(runtime: TuiRuntime, facts: ScenarioFacts, *, animate:
 
 async def _run_handoffs(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
     """连续记录真实 renderer 帧，覆盖工具身份、审批、恢复、正文与中断交接。"""
+    script = {"title": "Inspecting window", "code": "await target.observe({screenshot: true})"}
     runtime.append_submitted_query("HANDOFF visual acceptance", _SURFACE.turn_id)
     runtime.set_execution_active(True)
     session = create_tui_output_session("", context=_SURFACE, runtime=runtime)
@@ -814,18 +753,18 @@ async def _run_handoffs(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
     runtime.bind_interrupt_handler(interrupt)
     reader = asyncio.create_task(runtime.read_message(PromptContext(model="pty-model")))
     try:
-        await session.activity.emit(ToolStarted(**scope, tool_id="earlier-desktop", tool_kind="client", name="computer"))
-        earlier_desktop = build_tool_start_view("computer", {"action": "observe"}, call_id="earlier-desktop")
+        await session.activity.emit(ToolStarted(**scope, tool_id="earlier-desktop", tool_kind="builtin", name="cua_repl_js"))
+        earlier_desktop = build_tool_start_view("cua_repl_js", script, call_id="earlier-desktop")
         await session.presentation.emit(earlier_desktop)
         await session.activity.emit(ToolStarted(**scope, tool_id="one", tool_kind="client", name="remote_tool"))
         await session.presentation.emit(build_tool_start_view("remote_tool", {"query": "one"}, call_id="one"))
         await checkpoint("handoff_tool")
-        desktop_result = build_native_tool_result_view("computer", {"action": "observe"}, ok=True, data={"image": {}}, call_id="earlier-desktop")
+        desktop_result = build_native_tool_result_view("cua_repl_js", script, ok=True, text="Captured screenshot", call_id="earlier-desktop")
         await session.presentation.emit(desktop_result)
-        await session.activity.emit(ToolCompleted(**scope, tool_id="earlier-desktop", tool_kind="client", name="computer"))
+        await session.activity.emit(ToolCompleted(**scope, tool_id="earlier-desktop", tool_kind="builtin", name="cua_repl_js"))
         await session.presentation.emit(earlier_desktop)
         await session.presentation.emit(desktop_result)
-        await checkpoint("handoff_late_computer")
+        await checkpoint("handoff_late_sky")
         await session.activity.emit(RetryChanged(**scope, state="started", presentation_epoch=1, round=1, attempt=1))
         await checkpoint("handoff_retry")
         await runtime.begin_approval_session()
@@ -852,18 +791,18 @@ async def _run_handoffs(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
         await session.activity.emit(ToolStarted(**scope, tool_id="earlier-tool", tool_kind="client", name="remote_tool"))
         earlier_tool = build_tool_start_view("remote_tool", {"query": "backfill"}, call_id="earlier-tool")
         await session.presentation.emit(earlier_tool)
-        await session.activity.emit(ToolStarted(**scope, tool_id="desktop", tool_kind="client", name="computer"))
-        await checkpoint("handoff_computer_start")
-        await session.presentation.emit(build_tool_start_view("computer", {"action": "observe"}, call_id="desktop"))
+        await session.activity.emit(ToolStarted(**scope, tool_id="desktop", tool_kind="builtin", name="cua_repl_js"))
+        await checkpoint("handoff_sky_start")
+        await session.presentation.emit(build_tool_start_view("cua_repl_js", script, call_id="desktop"))
         tool_result = build_generic_tool_result_view("remote_tool", "BACKFILLED RESULT", ok=True, call_id="earlier-tool")
         await session.presentation.emit(tool_result)
         await session.activity.emit(ToolCompleted(**scope, tool_id="earlier-tool", tool_kind="client", name="remote_tool"))
         await session.presentation.emit(earlier_tool)
         await session.presentation.emit(tool_result)
         await checkpoint("handoff_late_generic")
-        await session.presentation.emit(build_native_tool_result_view("computer", {"action": "observe"}, ok=True, data={"image": {}}, call_id="desktop"))
+        await session.presentation.emit(build_native_tool_result_view("cua_repl_js", script, ok=True, text="Captured screenshot", call_id="desktop"))
         await session.activity.emit_batch((
-            ToolCompleted(**scope, tool_id="desktop", tool_kind="client", name="computer"),
+            ToolCompleted(**scope, tool_id="desktop", tool_kind="builtin", name="cua_repl_js"),
             ModelWaitRequested(**scope, revision=3, reason="tool_result"),
         ))
         await checkpoint("handoff_reviewing")
@@ -884,7 +823,7 @@ async def _run_handoffs(runtime: TuiRuntime, facts: ScenarioFacts) -> None:
         stage[0] = "handoff_terminal"
         await session.activity.emit(TurnTerminal(**scope, status="interrupted"))
         await session.close()
-        await session.presentation.emit(build_tool_start_view("computer", {"action": "click"}, call_id="late"))
+        await session.presentation.emit(build_tool_start_view("cua_repl_js", {"code": "await target.observe()", "title": "LATE SCRIPT"}, call_id="late"))
         await session.presentation.emit(build_generic_tool_result_view("remote_tool", "LATE RESULT", ok=True, call_id="cancel"))
         await checkpoint("handoff_terminal")
         facts.set_detail("frames", frames)
@@ -926,8 +865,6 @@ async def _run(scenario: str, facts_path: Path) -> None:
             await _run_handoffs(runtime, facts)
         elif scenario in {"tool_calls", "tool_calls_static"}:
             await _run_tool_calls(runtime, facts, animate=scenario == "tool_calls")
-        elif scenario in {"computer", "computer_static"}:
-            await _run_computer(runtime, facts, animate=scenario == "computer")
         elif scenario == "terminal_status":
             await _run_terminal_status(runtime, facts)
         elif scenario == "first_frame":

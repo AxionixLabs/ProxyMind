@@ -29,10 +29,7 @@ from frontends.terminal.semantic_styles import (
     TerminalSemanticRole,
     semantic_text_style,
 )
-from frontends.terminal.text_layout import (
-    clip_display_text,
-    text_display_width,
-)
+from frontends.terminal.text_layout import text_display_width
 from frontends.terminal.shell_cell import (
     ShellCellState,
     project_shell_receipt,
@@ -60,10 +57,6 @@ from frontends.terminal.traces.native import (
 )
 from frontends.terminal.traces.render import render_tool_trace_parts
 from ..formatting import format_duration_ms
-from .computer import (
-    computer_action,
-    render_computer_activity,
-)
 
 TRANSCRIPT_SUCCESS_STYLE = semantic_text_style(
     TerminalSemanticRole.SUCCESS,
@@ -145,10 +138,6 @@ def render_tool_start_view(
     if summary is not None:
         return summary
     spec = tool_display_spec(view.name)
-
-    if spec.kind is ToolDisplayKind.COMPUTER:
-        return render_computer_activity((computer_action(view),), finished=False,
-                                       terminal_width=terminal_width, measure_width=measure_width)
 
     title = _display_title(
         render_tool_start_trace(
@@ -266,10 +255,6 @@ def render_native_tool_result_view(
             TextSpan(title, semantic_text_style(TerminalSemanticRole.ATTENTION)),
         )),)
     spec = tool_display_spec(view.name)
-    if spec.kind is ToolDisplayKind.COMPUTER:
-        return (render_computer_activity((computer_action(view),), finished=True,
-                                        terminal_width=terminal_width, measure_width=measure_width,
-                                        monochrome=syntax_theme is SyntaxTheme.NONE),)
     if spec.kind is ToolDisplayKind.JAVASCRIPT:
         return (render_javascript_result_view(
             view,
@@ -436,9 +421,6 @@ def render_native_tool_result_transcript_view(view: NativeToolResultView) -> tup
     if view.status == "declined":
         return (StyledBlock(plain_text=_declined_command(view)),)
     spec = tool_display_spec(view.name)
-    if spec.kind is ToolDisplayKind.COMPUTER:
-        return (_transcript_block("Used computer" if view.ok else "Computer action failed",
-                                  "\n".join(part for part in (_json_text(view.arguments), view.text, _json_text(view.data)) if part)),)
     if spec.kind is ToolDisplayKind.JAVASCRIPT:
         return (render_javascript_result_transcript_view(view),)
 
@@ -501,9 +483,6 @@ def render_native_tool_result_raw_text(view: NativeToolResultView) -> tuple[str,
     if view.status == "declined":
         return (_declined_command(view),)
     spec = tool_display_spec(view.name)
-    if spec.kind is ToolDisplayKind.COMPUTER:
-        return ("\n".join(part for part in (_json_text(view.arguments), view.text, _json_text(view.data)) if part),)
-
     if spec.kind is ToolDisplayKind.JAVASCRIPT:
         return (render_javascript_result_raw_text(view),)
 

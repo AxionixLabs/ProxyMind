@@ -68,7 +68,7 @@ from frontends.terminal.mcp_status import (
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("indicator", ["thinking", "tool", "computer"])
+@pytest.mark.parametrize("indicator", ["thinking", "tool"])
 async def test_activity_breathing_recovers_from_stall_without_skipping_brightness_ramp(indicator):
     activity = TuiActivity(
         set_renderable=lambda _block: None,
@@ -107,7 +107,7 @@ async def test_thinking_preserves_title_sweep_and_breathing_phase_across_tool_ha
         assert len({block.fragments[2:10] for block in frames}) > 4
         phase = activity._activity_breath.cycle
         indicator = activity.breathing_indicator()
-        for kind in ("tool", "computer", "thinking"):
+        for kind in ("tool", "thinking"):
             await activity.show_turn_surface(kind, tool_id="one")
             assert activity._wait_block(0.0).fragments[0] == indicator
             assert activity._activity_breath.cycle == phase
@@ -119,7 +119,6 @@ async def test_thinking_preserves_title_sweep_and_breathing_phase_across_tool_ha
 @pytest.mark.parametrize("indicator,model_wait,expected_rate", [
     ("thinking", False, 1 / 1.8),
     ("tool", False, 1 / 1.35),
-    ("computer", True, 1 / 1.8),
     ("retrying", False, 1 / 1.8),
 ])
 async def test_foreground_clock_selects_breathing_rhythm_and_freezes_during_retry(indicator, model_wait, expected_rate):
@@ -219,7 +218,7 @@ async def test_activity_composition_merges_inline_and_status_invalidations() -> 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("level", list(TerminalColorLevel))
-@pytest.mark.parametrize("indicator", ["thinking", "tool", "computer", "reviewing", "retrying", "terminal", "compacting"])
+@pytest.mark.parametrize("indicator", ["thinking", "tool", "reviewing", "retrying", "terminal", "compacting"])
 async def test_static_turn_surface_preserves_semantics_without_motion(level, indicator):
     activity = TuiActivity(
         set_renderable=lambda _block: None,

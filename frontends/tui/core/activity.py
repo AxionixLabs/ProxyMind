@@ -69,7 +69,6 @@ ActivitySlotKey = typing.Literal[
 ]
 TurnSurfaceIndicator = typing.Literal[
     "tool",
-    "computer",
     "reviewing",
     "thinking",
     "retrying",
@@ -85,8 +84,8 @@ class InlineToolActivityRenderer(typing.Protocol):
     finish 收束当前会话，非空 status 来自已知 Turn 终态；未知结果不能改写为成功。
     """
 
-    def render(self, phase: float | None, *, tool_id: str = "", reviewing: bool = False) -> bool:
-        """按调用身份消费工具帧；reviewing 只表示没有工具 lease 的模型等待。"""
+    def render(self, phase: float | None, *, tool_id: str = "") -> bool:
+        """按调用身份消费工具帧。"""
         ...
 
     def finish(self, status: str = "") -> None:
@@ -332,7 +331,6 @@ class TuiActivity(object):
     ) -> None:
         """在同一前景槽中投影 Turn 的唯一活动提示。"""
         if indicator not in {
-            "computer",
             "tool",
             "reviewing",
             "thinking",
@@ -659,12 +657,9 @@ class TuiActivity(object):
 
     def _wait_block(self, phase: float) -> FragmentBlock:
         """按当前连接状态生成等待帧。"""
-        if self._turn_surface_indicator in {"tool", "computer"}:
-            if self._turn_surface_indicator == "computer":
-                title = ((prompt_style(ACTION_TOOL_CALL_STYLE), "Using computer"),)
-            else:
-                action, separator, name = self._turn_surface_title.partition(" ")
-                title = ((prompt_style(ACTION_TOOL_CALL_STYLE), action), ("", separator + name))
+        if self._turn_surface_indicator == "tool":
+            action, separator, name = self._turn_surface_title.partition(" ")
+            title = ((prompt_style(ACTION_TOOL_CALL_STYLE), action), ("", separator + name))
             return FragmentBlock((
                 self.breathing_indicator(),
                 ("", " "),
@@ -788,7 +783,7 @@ class TuiActivity(object):
                     or (
                         foreground is not None
                         and not foreground.frozen
-                        and self._turn_surface_indicator in {"tool", "computer", "thinking"}
+                        and self._turn_surface_indicator in {"tool", "thinking"}
                     )
                 ):
                     # 卡顿后限制视觉追赶，活动耗时仍使用下方未裁剪的真实增量。
@@ -843,7 +838,7 @@ class TuiActivity(object):
             or (
                 bool(synchronous_hooks)
                 and not foreground.frozen
-                and self._turn_surface_indicator in {"tool", "computer", "thinking"}
+                and self._turn_surface_indicator in {"tool", "thinking"}
             )
         )
         hook_block = None
@@ -865,7 +860,7 @@ class TuiActivity(object):
         inline_tools = (
             foreground is not None
             and not hook_owns_foreground
-            and self._turn_surface_indicator in {"computer", "tool", "thinking"}
+            and self._turn_surface_indicator in {"tool", "thinking"}
         )
         if not inline_tools:
             for renderer in self._tool_renderers:
@@ -878,7 +873,6 @@ class TuiActivity(object):
                     consumed = renderer.render(
                         None if slot.frozen else slot.phase,
                         tool_id=self._turn_surface_tool_id,
-                        reviewing=self._turn_surface_model_wait,
                     ) or consumed
                 if consumed:
                     if hook_block is not None:

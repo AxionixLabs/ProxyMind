@@ -269,7 +269,7 @@ async def test_javascript_without_result_matches_replay_and_seals_the_call(tmp_p
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("completed", [False, True])
-@pytest.mark.parametrize("name,title", [("remote_tool", "Calling remote_tool"), ("next_tool", "Calling next_tool"), ("computer", "Using computer"), ("shell_command", "Thinking")])
+@pytest.mark.parametrize("name,title", [("remote_tool", "Calling remote_tool"), ("next_tool", "Calling next_tool"), ("cua_repl_js", "cua_repl.js"), ("shell_command", "Thinking")])
 async def test_new_tool_activity_cannot_be_consumed_by_previous_call(completed, name, title):
     runtime = TuiRuntime()
     session = create_tui_output_session("", context=CONTEXT, runtime=runtime)
@@ -278,7 +278,7 @@ async def test_new_tool_activity_cannot_be_consumed_by_previous_call(completed, 
         await _start(session, "one")
         if completed:
             await session.presentation.emit(build_generic_tool_result_view("remote_tool", "done", ok=True, call_id="one"))
-        await session.activity.emit(ToolStarted(**SCOPE, tool_id="two", tool_kind="client", name=name))
+        await session.activity.emit(ToolStarted(**SCOPE, tool_id="two", tool_kind="builtin" if name == "cua_repl_js" else "client", name=name))
         assert title in _text(runtime.screen.activity_block)
         if not completed:
             assert _text(runtime.document.active_block).startswith("• Calling remote_tool")
@@ -288,15 +288,15 @@ async def test_new_tool_activity_cannot_be_consumed_by_previous_call(completed, 
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("name", ["remote_tool", "computer"])
+@pytest.mark.parametrize("name", ["remote_tool", "cua_repl_js"])
 async def test_steer_submission_settles_tools_once_before_next_query(name):
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
     session = create_tui_output_session("", context=CONTEXT, runtime=runtime)
     await session.open()
     try:
-        await session.activity.emit(ToolStarted(**SCOPE, tool_id="one", tool_kind="client", name=name))
-        await session.presentation.emit(ToolStartView(name, {"action": "observe"}, "one"))
+        await session.activity.emit(ToolStarted(**SCOPE, tool_id="one", tool_kind="builtin" if name == "cua_repl_js" else "client", name=name))
+        await session.presentation.emit(ToolStartView(name, {"code": "await target.observe()"} if name == "cua_repl_js" else {}, "one"))
         runtime._present_interrupt_submission(TuiSubmission(value="NEXT QUERY", editable_text="NEXT QUERY", paste_store={}))
         lease = runtime.activity.lease("wait")
         await session.activity.emit(TurnTerminal(**SCOPE, status="interrupted"))
@@ -306,7 +306,7 @@ async def test_steer_submission_settles_tools_once_before_next_query(name):
         assert runtime.document.blocks[-1].raw_text == "NEXT QUERY"
         previous = _text(runtime.document.blocks[0].display_block)
         assert "unconfirmed" in previous.lower()
-        assert "Calling" not in previous and "Using computer" not in previous
+        assert "Calling" not in previous and "Running" not in previous
         assert runtime.document.active_block is None
     finally:
         await session.close()
@@ -314,15 +314,15 @@ async def test_steer_submission_settles_tools_once_before_next_query(name):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("name,title", [("remote_tool", "Calling"), ("computer", "Using computer")])
+@pytest.mark.parametrize("name,title", [("remote_tool", "Calling"), ("cua_repl_js", "cua_repl.js")])
 async def test_interrupted_tool_does_not_reopen_fallback_while_waiting_for_terminal(name, title):
     runtime = TuiRuntime()
     runtime.set_execution_active(True)
     session = create_tui_output_session("", context=CONTEXT, runtime=runtime)
     await session.open()
     try:
-        await session.activity.emit(ToolStarted(**SCOPE, tool_id="one", tool_kind="client", name=name))
-        await session.presentation.emit(ToolStartView(name, {"action": "observe"}, "one"))
+        await session.activity.emit(ToolStarted(**SCOPE, tool_id="one", tool_kind="builtin" if name == "cua_repl_js" else "client", name=name))
+        await session.presentation.emit(ToolStartView(name, {"code": "await target.observe()"} if name == "cua_repl_js" else {}, "one"))
         assert runtime.activity.lease("wait") is not None
         runtime.begin_interrupt_settlement()
         runtime.prepare_interrupted_presentation()
@@ -339,17 +339,17 @@ async def test_interrupted_tool_does_not_reopen_fallback_while_waiting_for_termi
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("name,title", [("remote_tool", "Calling"), ("computer", "Using computer")])
+@pytest.mark.parametrize("name,title", [("remote_tool", "Calling"), ("cua_repl_js", "cua_repl.js")])
 async def test_tool_title_style_is_stable_before_and_after_presentation(name, title):
     runtime = TuiRuntime()
     session = create_tui_output_session("", context=CONTEXT, runtime=runtime)
     await session.open()
     try:
-        await session.activity.emit(ToolStarted(**SCOPE, tool_id="one", tool_kind="client", name=name))
+        await session.activity.emit(ToolStarted(**SCOPE, tool_id="one", tool_kind="builtin" if name == "cua_repl_js" else "client", name=name))
         status = runtime.screen.activity_block
         assert status is not None
         before = next(style for style, text in status.fragments if title in text)
-        await session.presentation.emit(ToolStartView(name, {"action": "observe"}, "one"))
+        await session.presentation.emit(ToolStartView(name, {"code": "await target.observe()"} if name == "cua_repl_js" else {}, "one"))
         active = runtime.document.active_block
         assert active is not None
         after = next(style for style, text in active.fragments if title in text)
@@ -469,7 +469,6 @@ def test_output_control_initializes_runtime_before_tool_renderers():
     output = TuiOutputControl("", runtime=runtime, animate=False)
     try:
         assert output.runtime is runtime
-        assert output.computer.output is output
         assert output.tool_calls.output is output
     finally:
         runtime.screen.application.before_render -= output._sync_stream_width

@@ -247,7 +247,7 @@ async def _run_tool_breathing(runtime: TuiRuntime, facts: ScenarioFacts, *, canc
         screen = application.renderer.last_rendered_screen
         for cells in screen.data_buffer.values():
             line = "".join(cells[column].char for column in sorted(cells))
-            label = next((label for label in ("Thinking", "Calling remote_tool", "Using computer") if label in line), None)
+            label = next((label for label in ("Thinking", "Calling remote_tool", "Inspecting window · Running") if label in line), None)
             if label is None:
                 continue
             dot = cells[line.index(label) - 2]
@@ -280,8 +280,9 @@ async def _run_tool_breathing(runtime: TuiRuntime, facts: ScenarioFacts, *, canc
             ModelWaitRequested(**scope, revision=2, reason="tool_result"),
         ))
         await _checkpoint(runtime, facts, "breathing_thinking_returned")
-        await session.activity.emit(ToolStarted(**scope, tool_id="breath", tool_kind="client", name="computer"))
-        await session.presentation.emit(build_tool_start_view("computer", {"action": "observe"}, call_id="breath"))
+        script = {"title": "Inspecting window", "code": "await target.observe({screenshot: true})"}
+        await session.activity.emit(ToolStarted(**scope, tool_id="breath", tool_kind="builtin", name="cua_repl_js"))
+        await session.presentation.emit(build_tool_start_view("cua_repl_js", script, call_id="breath"))
         await _checkpoint(runtime, facts, "breathing_execution")
         # 模拟慢回调占用主循环，核对恢复帧不会跳过整段渐亮过程。
         time.sleep(0.25)
@@ -290,16 +291,15 @@ async def _run_tool_breathing(runtime: TuiRuntime, facts: ScenarioFacts, *, canc
         await runtime.begin_approval_session()
         await _checkpoint(runtime, facts, "breathing_approval")
         await session.presentation.emit(ApprovalView(
-            approval={"tool": "computer", "call_id": "breath"}, decision="accept", state="approved",
+            approval={"tool": "mcp_tool_call", "kind": "mcp_tool_call", "call_id": "breath"}, decision="accept", state="approved",
         ))
         await _checkpoint(runtime, facts, "breathing_approval_recorded")
         await runtime.end_approval_session()
         await session.presentation.emit(build_native_tool_result_view(
-            "computer", {"action": "observe"}, ok=True, data={"tree": {"nodes": []}}, call_id="breath",
+            "cua_repl_js", script, ok=True, text="Captured screenshot", call_id="breath",
         ))
-        await _checkpoint(runtime, facts, "breathing_result_ready")
         await session.activity.emit_batch((
-            ToolCompleted(**scope, tool_id="breath", tool_kind="client", name="computer"),
+            ToolCompleted(**scope, tool_id="breath", tool_kind="builtin", name="cua_repl_js"),
             ModelWaitRequested(**scope, revision=3, reason="tool_result"),
         ))
         await _checkpoint(runtime, facts, "breathing_review")

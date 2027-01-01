@@ -826,7 +826,7 @@ async def _run_interrupt_feedback(
         for cells in screen.data_buffer.values():
             line = "".join(cells[column].char for column in sorted(cells))
             if any(label in line for label in (
-                "Thinking", "Calling", "Using computer", "Reconnecting", "Retrying", "Waiting",
+                "Thinking", "Calling", "Inspecting window · Running", "Reconnecting", "Retrying", "Waiting",
                 "LATE OUTPUT MUST STAY HIDDEN", "long-running command",
             )):
                 stale_frames.append(line)
@@ -843,11 +843,12 @@ async def _run_interrupt_feedback(
             await session.content.emit(AssistantTextDelta(
                 "partial response\n", identity, item_id="item-feedback",
             ))
-        elif phase in {"tool", "computer"}:
-            name = "computer" if phase == "computer" else "remote_tool"
-            await activity.tool_started("call-feedback", "client", name=name)
+        elif phase in {"tool", "sky"}:
+            name = "cua_repl_js" if phase == "sky" else "remote_tool"
+            await activity.tool_started("call-feedback", "builtin" if phase == "sky" else "client", name=name)
             await session.presentation.emit(build_tool_start_view(
-                name, {"action": "observe"}, call_id="call-feedback",
+                name, {"title": "Inspecting window", "code": "await target.observe()"} if phase == "sky" else {},
+                call_id="call-feedback",
             ))
         elif phase == "provider_retry":
             await activity.provider_retry_started(presentation_epoch=1, round_no=1, attempt=2)

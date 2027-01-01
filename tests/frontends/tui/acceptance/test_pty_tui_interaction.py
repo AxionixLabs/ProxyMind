@@ -126,7 +126,7 @@ def _details(facts: dict[str, ThawedJsonValue]) -> dict[str, ThawedJsonValue]:
 
 
 @pytest.mark.parametrize("phase", (
-    "early", "thinking", "streaming", "tool", "computer", "provider_retry",
+    "early", "thinking", "streaming", "tool", "sky", "provider_retry",
     "terminal_wait", "slow_ack", "response_lost", "timeout",
     "scrollback", "resize",
 ))
@@ -171,7 +171,7 @@ def test_ctrl_c_feedback_precedes_remote_settlement(
             assert screen.count("next after interrupt") == 1
             assert screen.count("third query") == 1
             for stale in (
-                "Thinking", "Calling", "Using computer", "Reconnecting", "Retrying", "Waiting",
+                "Thinking", "Calling", "Inspecting window · Running", "Reconnecting", "Retrying", "Waiting",
                 "LATE OUTPUT MUST STAY HIDDEN", "long-running command",
             ):
                 assert stale not in screen

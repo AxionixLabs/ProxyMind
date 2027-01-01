@@ -46,6 +46,30 @@ def test_history_restores_kernel_plan_and_step_states():
     assert "✔ inspect" in fragments_text(blocks[1].display_renderer(40).fragments)
 
 
+@pytest.mark.parametrize("action,data,ok,label", [
+    ("observe", {}, True, "Inspected window"),
+    ("observe", {"image": {}}, True, "Captured screenshot"),
+    ("set_value", {"effect": "unverifiable"}, True, "Text replacement unconfirmed"),
+    ("set_value", {"effect": "mismatch"}, True, "Text differs from requested value"),
+    ("set_value", {"effect": "confirmed"}, True, "Verified text replacement"),
+    ("click", {"error": "stale_observation"}, False, "Failed: Clicking · stale_observation"),
+])
+def test_desktop_history_keeps_evidence_and_reflows_without_exposing_input(action, data, ok, label):
+    entry = TranscriptEntry(
+        timestamp="t", event="tool.completed" if ok else "tool.failed", session_id="s", turn_id="t", actor="tool",
+        payload={"call_id": "old", "name": "computer", "arguments": {"action": action, "text": "PRIVATE INPUT"},
+                 "ok": ok, "result": {"ok": ok, "text": "FULL DETAIL", "data": data, "attachments": []}},
+    )
+    block, = history._render_replay_blocks((entry,), terminal_width=80)
+    summary = fragments_text(block.display_block.fragments)
+    assert label in summary
+    assert "PRIVATE INPUT" not in summary and "FULL DETAIL" not in summary
+    assert "FULL DETAIL" in block.raw_text and "PRIVATE INPUT" in block.raw_text
+    for width in (1, 12, 32):
+        lines = fragments_text(block.display_renderer(width).fragments).splitlines()
+        assert all(get_cwidth(line) <= width for line in lines)
+
+
 def test_computer_history_groups_adjacent_calls_without_losing_payloads():
     entries = []
     for call_id, action in (("one", "observe"), ("two", "click")):

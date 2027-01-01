@@ -11,6 +11,8 @@ from agent.application.views.tool_display import (
 def test_javascript_display_policy_is_shared_across_layers() -> None:
     spec = tool_display_spec("cua_repl_js")
 
+    assert "computer" not in NATIVE_TOOL_NAMES
+    assert tool_display_spec("computer").kind is ToolDisplayKind.GENERIC
     assert spec.kind is ToolDisplayKind.JAVASCRIPT
     assert spec.display_name == "cua_repl.js"
     assert tool_display_spec("cua_repl_js_reset").display_name == "cua_repl.js_reset"

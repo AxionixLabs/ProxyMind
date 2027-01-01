@@ -126,13 +126,12 @@ def test_activity_breathing_rhythm_and_color_depth_in_real_tty(tmp_path, theme, 
             ("breathing_execution", 3.1, 1.35),
             ("breathing_approval", 0.25, None),
             ("breathing_approval_recorded", 0.25, None),
-            ("breathing_result_ready", 3.1, 1.35),
             ("breathing_review", 3.9, 1.8),
         ):
             _wait_for_stage(facts_path, stage)
-            thinking = stage in {"breathing_thinking", "breathing_thinking_returned"}
-            label = "Thinking" if thinking else "Calling remote_tool" if stage == "breathing_calling" else "Using computer"
-            snapshot = terminal.wait_for_screen_text("reviewing result" if stage == "breathing_review" else label)
+            thinking = stage in {"breathing_thinking", "breathing_thinking_returned", "breathing_review"}
+            label = "Thinking" if thinking else "Calling remote_tool" if stage == "breathing_calling" else "Inspecting window · Running"
+            snapshot = terminal.wait_for_screen_text(label)
             row = next(index for index, line in enumerate(snapshot.visible_lines) if label in line)
             line = snapshot.visible_lines[row]
             dot_column = line.index("•")
@@ -176,20 +175,23 @@ def test_activity_breathing_rhythm_and_color_depth_in_real_tty(tmp_path, theme, 
             assert frame["glyph"] == "•" and not frame["bold"] and not frame["dim"]
         assert _details(facts)["injected_stall_seconds"] == 0.25
         if minimum_colors == 20:
+            # PTY 可合并多个重绘。逐帧亮度用真实 renderer 帧，采样屏幕核对颜色和周期。
+            rendered_colors = {frame["color"].lower() for frame in frames}
             greens = [int(frame["color"][2:4], 16) for frame in frames]
             assert max(abs(right - left) for left, right in zip(greens, greens[1:])) < 45
-        terminal.wait_for_screen_text("Used computer")
+            for stage, samples in recordings.items():
+                assert all(color.lower() in rendered_colors for _, color in samples), stage
+        terminal.wait_for_screen_text("Inspecting window · Completed")
         terminal.save_failure_artifacts(tmp_path / "breathing-recording")
         _acknowledge(facts_path, "breathing_finished")
         assert terminal.wait_for_exit(timeout=10) == 0
     if minimum_colors == 20 and theme in {"dark", "light"}:
         for stage, period in (
             ("breathing_thinking", 1.8), ("breathing_calling", 1.35), ("breathing_thinking_returned", 1.8),
-            ("breathing_execution", 1.35), ("breathing_result_ready", 1.35), ("breathing_review", 1.8),
+            ("breathing_execution", 1.35), ("breathing_review", 1.8),
         ):
             samples = recordings[stage]
             green = [int(color[2:4], 16) for _elapsed, color in samples]
-            assert max(abs(right - left) for left, right in zip(green, green[1:])) < 45, stage
             peak = max(green) if theme == "dark" else min(green)
             peaks = [samples[index][0] for index in range(1, len(samples)) if green[index] == peak and green[index - 1] != peak]
             assert len(peaks) >= 2, stage
@@ -218,10 +220,14 @@ def test_tool_breathing_ctrl_c_stays_hidden_while_terminal_is_delayed(tmp_path):
             _acknowledge(facts_path, stage)
         for stage in (
             "breathing_execution", "breathing_approval", "breathing_approval_recorded",
-            "breathing_result_ready", "breathing_review", "breathing_cancel_ready",
+            "breathing_review", "breathing_cancel_ready",
         ):
             _wait_for_stage(facts_path, stage)
-            terminal.wait_for_screen_text("Using computer")
+            if stage in {"breathing_review", "breathing_cancel_ready"}:
+                terminal.wait_for_screen_text("Inspecting window · Completed")
+                terminal.wait_for_screen_text("Thinking")
+            else:
+                terminal.wait_for_screen_text("Inspecting window · Running")
             _acknowledge(facts_path, stage)
         terminal.send_key(PtyKey.CTRL_C)
         facts = _wait_for_stage(facts_path, "breathing_cancel_pending")
@@ -229,12 +235,12 @@ def test_tool_breathing_ctrl_c_stays_hidden_while_terminal_is_delayed(tmp_path):
         assert _details(facts)["old_animation_hidden"] is True
         for _ in range(10):
             time.sleep(0.04)
-            assert "Using computer" not in terminal.screen.snapshot().visible_text
+            assert "Thinking" not in terminal.screen.snapshot().visible_text
         _acknowledge(facts_path, "breathing_cancel_pending")
         _wait_for_stage(facts_path, "breathing_finished")
         for _ in range(5):
             time.sleep(0.04)
-            assert "Using computer" not in terminal.screen.snapshot().visible_text
+            assert "Thinking" not in terminal.screen.snapshot().visible_text
         terminal.save_failure_artifacts(tmp_path / "breathing-cancel-recording")
         _acknowledge(facts_path, "breathing_finished")
         assert terminal.wait_for_exit(timeout=10) == 0

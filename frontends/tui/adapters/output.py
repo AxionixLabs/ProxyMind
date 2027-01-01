@@ -24,7 +24,6 @@ from .markdown import (
     TuiMarkdownStreamRenderer,
     render_tui_assistant_markdown,
 )
-from .computer import ComputerPresentation
 from .tool_calls import ToolCallPresentation
 from ..core.assistant import TuiAssistantStream
 from ..core.document import (
@@ -87,7 +86,6 @@ class TuiOutputControl(OutputControlPort):
         self.surface_context = surface_context
         self.animate = bool(animate)
         # 展示适配器读取已绑定的运行时及冻结能力，不依赖半初始化对象。
-        self.computer = ComputerPresentation(self)
         self.tool_calls = ToolCallPresentation(self)
         self._assistant_visible_sink = assistant_visible
         self._assistant_visible_event: AssistantVisible | None = None
@@ -711,7 +709,6 @@ class TuiOutputControl(OutputControlPort):
                 await self.record_writer.close()
                 raise
         self.runtime.activity.bind_tool_renderer(self.tool_calls)
-        self.runtime.activity.bind_tool_renderer(self.computer)
 
     async def _approval_presentation_changed(self, active: bool) -> None:
         """把真实人工审批批次的占用交给当前会话的唯一活动所有者。"""
@@ -741,7 +738,6 @@ class TuiOutputControl(OutputControlPort):
         """提交当前内容并关闭记录。"""
         _ = blink
         try:
-            self.computer.finish()
             self.tool_calls.finish()
             await self._commit_current()
             await self.record_writer.close()
@@ -785,7 +781,6 @@ class TuiOutputControl(OutputControlPort):
         """先提交前段正文和工作分隔线，避免清除下一 Item 的可见性绑定。"""
         if self.runtime.turn_output_suppressed:
             return None
-        self.computer.suspend()
         self.tool_calls.suspend()
         await self._append_pending_separator(elapsed_sec=None)
 
@@ -927,7 +922,6 @@ class TuiOutputControl(OutputControlPort):
         """提交当前工具和 assistant 正文，为新的动态展示保留当前位置。"""
         if self.runtime.turn_output_suppressed:
             return None
-        self.computer.suspend()
         self.tool_calls.suspend()
         self.assistant.discard_boundary()
         await self._commit_current()

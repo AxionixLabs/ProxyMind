@@ -27,7 +27,6 @@ from agent.application.views.contracts import (
     PresentationSink,
     PresentationView,
 )
-from agent.ports.presentation import StyledBlock
 from frontends.terminal.capabilities import (
     DEGRADED_TERMINAL_CAPABILITIES,
     TerminalCapabilities,
@@ -390,15 +389,8 @@ class TuiPresentationSink(PresentationSink):
             await self._flush_all_terminal_waits()
             await self.output.tool_calls.emit(view)
             return
-        if isinstance(view, (ToolStartView, NativeToolResultView)) and view.name == "computer":
-            await self._flush_all_terminal_waits()
-            await self.output.computer.emit(view)
-            return
         if not isinstance(view, (ApprovalView, ApprovalReviewView, ProgressView)):
             self.output.tool_calls.suspend()
-        if isinstance(view, (ApprovalView, ApprovalReviewView)) and self.output.computer.retain_approval(view):
-            return
-        self.output.computer.suspend()
         if isinstance(view, ContextCompactionView) and view.status != "in_progress":
             if (view.turn_id, view.item_id) in self._compaction_terminals:
                 return
@@ -446,7 +438,6 @@ class TuiPresentationSink(PresentationSink):
 
     async def flush_terminal_waits_before_assistant_output(self) -> None:
         """在助手正文开始前提交后台终端等待记录。"""
-        self.output.computer.suspend()
         self.output.tool_calls.suspend()
         await self._flush_all_terminal_waits()
 

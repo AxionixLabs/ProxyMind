@@ -16,6 +16,12 @@ from frontends.terminal.renderers.approval import render_approval_view
 from metadata import const
 
 
+@pytest.mark.parametrize("options", [{}, {"available_decisions": ["accept", "decline"]}])
+def test_retired_desktop_approval_cannot_fall_back_to_command(options):
+    with pytest.raises(ValueError, match="unsupported approval kind"):
+        build_approval_request({"kind": "computer", "tool": "computer", **options})
+
+
 def test_command_payload_is_normalized_to_exec_presentation() -> None:
     presentation = build_approval_presentation({
         "id": "approval-command",
