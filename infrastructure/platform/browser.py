@@ -14,7 +14,7 @@ async def open_browser_url(url: str) -> bool:
         return False
     if sys.platform == "win32":
         try:
-            os.startfile(url)
+            await asyncio.to_thread(os.startfile, url)
             return True
         except OSError:
             return False

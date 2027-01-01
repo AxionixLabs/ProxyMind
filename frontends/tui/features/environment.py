@@ -106,6 +106,7 @@ async def sign_in(
 ) -> bool:
     """启动时检查登录并恢复执行位置，环境菜单复用相同的登录和重试流程。"""
     method: LoginMethod | None = None
+    challenge: SignInRequired | None = None
     while True:
         error = ""
         body: tuple[str, ...] = ()
@@ -114,11 +115,16 @@ async def sign_in(
             result = await _connect(runtime, environment, method, restore=restore)
         except EnvironmentSwitchError as failure:
             error = sanitize_terminal_line(str(failure))
+            challenge = None
+        else:
+            if isinstance(result, SignInRequired):
+                challenge = result
+            elif result or not restore or method is None:
+                return result
+        if challenge is None:
             options = (MenuOption("retry", "Retry"),)
         else:
-            if isinstance(result, bool):
-                return result
-            body = (result.origin,)
+            body = (challenge.origin,)
             options = (
                 MenuOption("browser", "Sign in with browser", "Open the browser on this device"),
                 MenuOption("device", "Sign in with device code", "Use a browser on another device"),
@@ -130,6 +136,7 @@ async def sign_in(
         selected = await runtime.select_menu(MenuRequest(
             title="Sign in" if restore else "Cloud",
             view_id="env:cloud",
+            selected=int(challenge is not None and method == "device"),
             body=body,
             body_wrap=True,
             status=error,

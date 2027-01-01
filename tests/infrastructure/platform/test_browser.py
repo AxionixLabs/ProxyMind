@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+import threading
 
 import pytest
 from unittest.mock import (
@@ -20,6 +21,29 @@ async def test_windows_browser_launch_or_manual_fallback(failure: bool) -> None:
     ) as start:
         assert await open_browser_url("https://example.test/authorize") is not failure
         start.assert_called_once_with("https://example.test/authorize")
+
+
+@pytest.mark.anyio
+async def test_windows_shell_launch_does_not_block_cancellation():
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def launch(url):
+        loop.call_soon_threadsafe(started.set)
+        release.wait(3)
+
+    with patch("infrastructure.platform.browser.sys.platform", "win32"), patch(
+        "infrastructure.platform.browser.os.startfile", create=True, side_effect=launch,
+    ):
+        task = asyncio.create_task(open_browser_url("https://example.test/authorize"))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 1)
+        finally:
+            release.set()
 
 
 @pytest.mark.anyio

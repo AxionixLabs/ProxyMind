@@ -23,6 +23,12 @@ from protocol.client.cloud_auth import (
 )
 
 ORIGIN = "https://agent.example.test:8443"
+METADATA = {
+    "issuer": ORIGIN, "authorization_endpoint": ORIGIN + "/oauth/authorize",
+    "device_authorization_endpoint": ORIGIN + "/oauth/device/code",
+    "token_endpoint": ORIGIN + "/oauth/token", "scopes_supported": ["eidos.connect"],
+    "code_challenge_methods_supported": ["S256"],
+}
 DEVICE = {
     "verification_uri": ORIGIN + "/device", "device_code": "private-device-code",
     "user_code": "ABCD-2345", "interval": 5, "expires_in": 600,
@@ -39,7 +45,23 @@ def auth(tmp_path: Path) -> CloudAuth:
 
 
 @pytest.fixture
-def post():
+def discovery():
+    original = httpx.AsyncClient.get
+    response = mock.AsyncMock(return_value=httpx.Response(200, json=METADATA))
+
+    async def get(client, url, **kwargs):
+        if isinstance(url, str) and url.startswith("http://127.0.0.1:"):
+            return await original(client, url, **kwargs)
+        assert url == "/.well-known/oauth-authorization-server"
+        assert str(client.base_url).rstrip("/") == ORIGIN and not client.follow_redirects
+        return await response()
+
+    with mock.patch.object(httpx.AsyncClient, "get", get):
+        yield response
+
+
+@pytest.fixture
+def post(discovery):
     with mock.patch.object(httpx.AsyncClient, "post", autospec=True) as sender:
         yield sender
 
@@ -53,6 +75,32 @@ def test_only_accept_https_dns_sources(invalid):
     with pytest.raises(CloudAuthError) as error:
         normalize_origin(invalid)
     assert "secret" not in str(error.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["browser", "device"])
+@pytest.mark.parametrize("response", [
+    httpx.Response(401, json={"details": {"code": "authentication_required", "message": "private-message"}}),
+    httpx.Response(302, headers={"Location": "https://private-redirect.test"}),
+    httpx.Response(200, text="private-html"),
+    httpx.Response(200, json=METADATA | {"issuer": "https://private-issuer.test"}),
+    httpx.Response(200, json=METADATA | {"authorization_endpoint": "https://private-authorize.test"}),
+    httpx.Response(200, json=METADATA | {"code_challenge_methods_supported": []}),
+])
+async def test_unavailable_gateway_never_launches_or_waits_for_login(auth, discovery, post, method, response):
+    discovery.return_value = response
+    prompt = mock.Mock()
+    with mock.patch("infrastructure.config.cloud_auth.open_browser_url") as launch:
+        with pytest.raises(CloudAuthError, match="Eidos gateway") as failure:
+            await auth.login(ORIGIN, method, prompt)
+    if response.status_code == 401:
+        assert "HTTP 401" in str(failure.value)
+    assert "private-" not in str(failure.value)
+    discovery.assert_awaited_once()
+    launch.assert_not_awaited()
+    prompt.assert_not_called()
+    post.assert_not_awaited()
+    assert await auth.token(ORIGIN) is None
 
 
 @pytest.mark.anyio

@@ -57,6 +57,18 @@ class Credentials(BaseModel):
     expires_at: int
 
 
+class _LoginMetadata(BaseModel):
+    """核对终端登录服务的公开能力，所有请求仍使用用户选定的固定来源。"""
+
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+    issuer: str
+    authorization_endpoint: str
+    device_authorization_endpoint: str
+    token_endpoint: str
+    scopes_supported: list[str]
+    code_challenge_methods_supported: list[str]
+
+
 class _TokenResponse(BaseModel):
     """仅接收当前终端范围的短期令牌。"""
 
@@ -111,6 +123,32 @@ async def _client(origin: str) -> typing.AsyncIterator[httpx.AsyncClient]:
         raise CloudAuthError("Cannot reach the sign-in server. Check your network and server address.") from None
     except ValidationError:
         raise CloudAuthError(_INVALID) from None
+
+
+async def _check_login_service(client: httpx.AsyncClient) -> None:
+    """在打开浏览器或申请设备码前确认当前来源提供公开的终端登录服务。"""
+    origin = str(client.base_url).rstrip("/")
+    response = await client.get("/.well-known/oauth-authorization-server")
+    if response.status_code != 200:
+        raise CloudAuthError(
+            f"Terminal sign-in unavailable at {origin} (HTTP {response.status_code}). "
+            "Check the Eidos gateway in Preferences > Service."
+        )
+    try:
+        metadata = _LoginMetadata.model_validate_json(response.content)
+    except ValidationError:
+        raise CloudAuthError(
+            "Invalid terminal sign-in metadata. Check the Eidos gateway in Preferences > Service."
+        ) from None
+    if (
+        metadata.issuer != origin
+        or metadata.authorization_endpoint != origin + "/oauth/authorize"
+        or metadata.device_authorization_endpoint != origin + "/oauth/device/code"
+        or metadata.token_endpoint != origin + "/oauth/token"
+        or _SCOPE not in metadata.scopes_supported
+        or "S256" not in metadata.code_challenge_methods_supported
+    ):
+        raise CloudAuthError("Incompatible terminal sign-in service. Check the Eidos gateway in Preferences > Service.")
 
 
 async def _post(client: httpx.AsyncClient, path: str, **fields: str) -> httpx.Response:
@@ -281,6 +319,7 @@ async def authorize(
     """在可取消的登录范围内展示一次提示，保存成功后结束等待。"""
     try:
         async with _client(origin) as client, asyncio.timeout(600):
+            await _check_login_service(client)
             if method == "device":
                 save(await _device(client, show))
             elif method == "browser":

@@ -175,6 +175,47 @@ async def test_startup_login_uses_preferences_and_can_be_cancelled(method):
 
 
 @pytest.mark.anyio
+async def test_startup_escape_cancels_each_wait_and_returns_to_methods():
+    cancelled = []
+
+    async def connect(method, show, *, restore):
+        assert restore
+        if method is None:
+            return SignInRequired(SERVER)
+        show(SignInPrompt(LINK, "TEST-CODE" if method == "device" else ""))
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(method)
+
+    with create_pipe_input() as terminal:
+        install_enhanced_vt_parser(terminal)
+        runtime = TuiRuntime(input_obj=terminal, output_obj=DummyOutput())
+        runtime.begin_startup_gate()
+        await runtime.open()
+        environment = SimpleNamespace(connect=AsyncMock(side_effect=connect))
+        task = asyncio.create_task(sign_in(runtime, environment, restore=True))
+        try:
+            await _menu(runtime, "env:cloud", SERVER)
+            for index, keys in enumerate(("\r", "\x1b[B\r")):
+                terminal.send_text(keys)
+                await _menu(runtime, "env:waiting", LINK)
+                terminal.send_text("\x1b")
+                choices = await _menu(runtime, "env:cloud", SERVER)
+                assert choices.selected == index
+                assert LINK not in str(choices.body)
+                assert runtime.startup_gate_active
+            assert cancelled == ["browser", "device"]
+            assert environment.connect.await_count == 3
+            terminal.send_text("\x1b")
+            assert not await asyncio.wait_for(task, 2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await runtime.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("starting", [False, True])
 async def test_escape_cancels_pending_login_and_preserves_local_draft(starting):
     dispatcher = _dispatcher()
