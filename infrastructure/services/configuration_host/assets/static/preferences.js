@@ -313,7 +313,7 @@ function openProviderEditor(providerId = "") {
   fieldValue("provider-name", provider?.name || "");
   ui.wireApi.value = provider?.wire_api || "responses";
   fieldValue("provider-model", provider?.model || "");
-  fieldValue("provider-effort", provider?.model_reasoning_effort || "medium");
+  fieldValue("provider-effort", provider?.model_reasoning_effort || prefState.model_reasoning_effort || "medium");
   fieldValue("provider-api-key", providerEditor.apiKeyMaskActive ? "********" : "");
   fieldValue("provider-base-url", provider?.base_url || "");
   fieldValue("provider-context-window", provider?.context_window ?? "");

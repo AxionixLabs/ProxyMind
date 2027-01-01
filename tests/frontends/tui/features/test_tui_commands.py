@@ -250,6 +250,10 @@ async def test_provider_selection_persists_active_profile(tmp_path) -> None:
     assert raw["profiles"]["claude-main"]["model_reasoning_effort"] == "low"
     assert raw["model"] == ""
     assert raw["model_reasoning_effort"] == "medium"
+    restored = await save_primary_pref_field(session, "model_reasoning_effort", "medium")
+    assert restored["model_reasoning_effort"] == "medium"
+    assert "model_reasoning_effort" not in store.read_raw()["profiles"]["claude-main"]
+    assert "[profiles.claude-main]" not in store.path.read_text(encoding="utf-8")
     request = runtime.select_menu.await_args.args[0]
     assert [option.value for option in request.options] == [
         "openai-main",

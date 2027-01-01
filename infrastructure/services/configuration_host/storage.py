@@ -23,6 +23,7 @@ def load_pref(config_session: ConfigSession) -> dict[str, typing.Any]:
     raw = config_session.store.read_raw()
     active = config_session.load().get("model_provider", "")
     selections = provider_selections(raw)
+    default_effort = raw.get("model_reasoning_effort", DEFAULT_REASONING_EFFORT)
     rows = []
     for name, info in raw.get("model_providers", {}).items():
         _, selection = selections.get(name, ("", {}))
@@ -31,13 +32,18 @@ def load_pref(config_session: ConfigSession) -> dict[str, typing.Any]:
         rows.append({
             "id": name, "name": info.get("name", name), "model": model,
             "wire_api": info.get("wire_api", "responses"), "base_url": info.get("base_url", ""),
-            "model_reasoning_effort": selection.get("model_reasoning_effort") or DEFAULT_REASONING_EFFORT,
+            "model_reasoning_effort": selection.get("model_reasoning_effort") or default_effort,
             "token_configured": bool(info.get(TOKEN)), "ready": bool(model),
             "active": name == active,
             **{key: options[key] for key in CAPABILITIES if key in options},
         })
-    return {"active_provider": active, "providers": rows, "wire_apis": list(WIRE_APIS),
-            "model_auto_compact_token_limit": raw.get("model_auto_compact_token_limit")}
+    return {
+        "active_provider": active,
+        "providers": rows,
+        "wire_apis": list(WIRE_APIS),
+        "model_reasoning_effort": default_effort,
+        "model_auto_compact_token_limit": raw.get("model_auto_compact_token_limit"),
+    }
 
 
 def _save(
@@ -61,18 +67,23 @@ def _save(
     if not selection and selection_key in raw.get("profiles", {}):
         raise ValueError("profile name already in use")
     model = clean_text(payload.get("model", selection.get("model")))
-    effort = payload.get("model_reasoning_effort", selection.get("model_reasoning_effort") or DEFAULT_REASONING_EFFORT)
+    default_effort = raw.get("model_reasoning_effort", DEFAULT_REASONING_EFFORT)
+    effort = payload.get("model_reasoning_effort", selection.get("model_reasoning_effort") or default_effort)
     prefix = ("profiles", selection_key) if selection_key else ()
     base = ("model_providers", name)
     values = {
         (*prefix, "model_provider"): name,
         (*prefix, "model"): model,
-        (*prefix, "model_reasoning_effort"): effort,
         (*base, "name"): display,
         (*base, "wire_api"): payload.get("wire_api", current.get("wire_api", "responses")),
         (*base, "base_url"): clean_text(payload.get("base_url", current.get("base_url"))),
     }
     removed = []
+    effort_path = (*prefix, "model_reasoning_effort")
+    if not selection_key or "model_reasoning_effort" not in raw or effort != default_effort:
+        values[effort_path] = effort
+    elif "model_reasoning_effort" in raw.get("profiles", {}).get(selection_key, {}):
+        removed.append(effort_path)
     if payload.get("clear_token"):
         if TOKEN in current:
             removed.append((*base, TOKEN))
@@ -131,7 +142,7 @@ def delete_provider(config_session: ConfigSession, provider_id: str) -> dict[str
         raise ValueError("select another provider before deleting the active provider")
     paths = [("model_providers", provider_id)]
     if raw.get("model_provider") == provider_id:
-        paths.extend((key,) for key in ("model_provider", "model", "model_reasoning_effort") if key in raw)
+        paths.extend((key,) for key in ("model_provider", "model") if key in raw)
     for key, profile in raw.get("profiles", {}).items():
         if profile.get("model_provider", raw.get("model_provider")) == provider_id:
             paths.append(("profiles", key))

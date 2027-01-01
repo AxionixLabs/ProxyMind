@@ -101,8 +101,10 @@ def awareness_url(tmp_path):
 
 
 @pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
-def test_awareness_domains_and_real_config_save(awareness_url, width, height):
+def test_awareness_domains_and_real_config_save(awareness_url, width, height, tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
+    store = ConfigStore(tmp_path / "config.toml")
+    store.update({("model_reasoning_effort",): "high"})
     with playwright.sync_playwright() as runner:
         browser = runner.chromium.launch()
         try:
@@ -120,6 +122,7 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             playwright.expect(page.locator("#provider-editor")).to_be_visible()
             fill_property(page, "provider-name", "Browser Test")
             fill_property(page, "provider-model", "local-test")
+            playwright.expect(page.locator("#provider-effort")).to_have_value("high")
             fill_property(page, "provider-api-key", "test-only-secret")
             capacity = page.locator('[data-property-group="capacity"]')
             playwright.expect(page.locator("#provider-context-window")).to_be_hidden()
@@ -169,6 +172,11 @@ def test_awareness_domains_and_real_config_save(awareness_url, width, height):
             assert result["model_auto_compact_token_limit"] == 90000
             assert result["providers"][0]["image_input"] is True
             assert result["providers"][0]["apply_patch"] is False
+            assert result["providers"][0]["model_reasoning_effort"] == "high"
+            text = store.path.read_text(encoding="utf-8")
+            assert text.count("model_reasoning_effort") == 1
+            assert 'browser-test = { model_provider = "browser-test", model = "local-test" }' in text
+            assert "models.local-test = {" in text
             page.keyboard.press("Escape")
             playwright.expect(page.locator("#models")).to_be_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

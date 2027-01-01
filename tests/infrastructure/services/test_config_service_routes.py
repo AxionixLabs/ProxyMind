@@ -19,6 +19,7 @@ from infrastructure.services.configuration_host.page import (
 )
 from infrastructure.services.configuration_host.storage import (
     create_provider,
+    delete_provider,
     load_pref,
     set_active_provider,
     update_provider,
@@ -180,6 +181,30 @@ def test_provider_profiles_are_independent_and_secrets_are_redacted(tmp_path) ->
     assert "openai-main" in raw
 
 
+def test_settings_editor_inherits_effort_and_keeps_model_options_inline(tmp_path) -> None:
+    store = ConfigStore(tmp_path / "config.toml")
+    session = ConfigSession(store)
+    session.update_user({("model_reasoning_effort",): "high"})
+    assert load_pref(session)["model_reasoning_effort"] == "high"
+    create_provider(session, {
+        "id": "work", "name": "Work", "model": "model.1", "context_window": 8192,
+    })
+    set_active_provider(session, "work")
+    assert session.load()["model_reasoning_effort"] == "high"
+    assert "model_reasoning_effort" not in store.read_raw()["profiles"]["work"]
+    update_provider(session, "work", {"model_reasoning_effort": "low", "image_input": True})
+    assert session.load()["model_reasoning_effort"] == "low"
+    update_provider(session, "work", {"model_reasoning_effort": "high", "apply_patch": False})
+    text = store.path.read_text(encoding="utf-8")
+    assert text.count("model_reasoning_effort") == 1
+    assert 'work = { model_provider = "work", model = "model.1" }' in text
+    assert 'models."model.1" = { context_window = 8192, image_input = true, apply_patch = false }' in text
+    assert "[profiles." not in text and "[model_providers.work.models" not in text
+    assert "\n\n\n" not in text
+    delete_provider(session, "openai-main")
+    assert session.load()["model_reasoning_effort"] == "high"
+
+
 def test_incomplete_provider_cannot_be_activated(tmp_path) -> None:
     session = ConfigSession(ConfigStore(tmp_path / "config.toml"))
     create_provider(session, {
@@ -288,6 +313,8 @@ async def test_model_preferences_do_not_expose_service_settings(tmp_path):
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         snapshot = (await client.get("/api/pref")).json()["data"]
-        assert set(snapshot) == {"active_provider", "wire_apis", "providers", "model_auto_compact_token_limit"}
+        assert set(snapshot) == {
+            "active_provider", "wire_apis", "providers", "model_reasoning_effort", "model_auto_compact_token_limit",
+        }
         assert (await client.get("/api/service-config")).status_code == 404
         assert (await client.put("/api/pref", json={})).status_code == 405

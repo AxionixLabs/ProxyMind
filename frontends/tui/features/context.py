@@ -112,8 +112,13 @@ async def save_primary_pref_field(
     if field == "model_reasoning_effort":
         normalized = normalize_reasoning_effort(normalized)
 
-    profile = session.store.read_raw().get("profile")
+    raw = session.store.read_raw()
+    profile = raw.get("profile")
     path = ("profiles", profile, field) if profile else (field,)
+    if profile and field == "model_reasoning_effort" and normalized == raw.get(field):
+        if field in raw["profiles"][profile]:
+            return config_to_preferences(session.delete_user([path]))
+        return config_to_preferences(session.load())
     return config_to_preferences(session.update_user({path: normalized}))
 
 

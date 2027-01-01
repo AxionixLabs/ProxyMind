@@ -4,6 +4,7 @@
 import contextlib
 import os
 import tempfile
+import tomllib
 import typing
 from collections.abc import (
     Callable,
@@ -15,6 +16,8 @@ import tomlkit
 from tomlkit.items import (
     AoT,
     Comment,
+    InlineTable,
+    Null,
     Table,
     Whitespace,
 )
@@ -124,14 +127,21 @@ class ConfigStore(object):
         for path, value in values.items():
             self._set_path(document, path, value)
 
-        self._ensure_table_group_spacing(document)
-
         candidate = dict(document.unwrap())
-
         if validate is not None:
             validate(candidate)
-        self._write_text(tomlkit.dumps(document))
 
+        compact = self._compact_model_tables(document)
+        self._ensure_table_group_spacing(compact)
+        text = tomlkit.dumps(compact)
+        if compact is not document and document.body[-1][1] is document["profiles"]:
+            text = text.rstrip("\n") + "\n"
+        try:
+            if tomllib.loads(text) != candidate:
+                raise ConfigStoreError("config serialization changed the document")
+        except tomllib.TOMLDecodeError as error:
+            raise ConfigStoreError("config serialization produced invalid TOML") from error
+        self._write_text(text)
         return candidate
 
     def delete(
@@ -141,19 +151,98 @@ class ConfigStore(object):
         validate: Callable[[dict[str, object]], None] | None = None
     ) -> dict[str, object]:
         """校验候选文档后删除指定点路径并保留其他格式。"""
-        document = self.read_document()
+        return self.update({}, delete_paths=paths, validate=validate)
 
-        for path in paths:
-            self._delete_path(document, path)
+    @staticmethod
+    def _inline_model_entry(entry: Table | InlineTable) -> InlineTable:
+        """重建单行配置，避免给已解析的内联表增删字段时遗留错误的分隔符。"""
+        inline = tomlkit.inline_table()
+        if entry:
+            inline.append(None, tomlkit.ws(" "))
+            inline.update(entry.unwrap())
+            inline.append(None, tomlkit.ws(" "))
+        return inline
 
-        self._ensure_table_group_spacing(document)
-        candidate = dict(document.unwrap())
+    @staticmethod
+    def _has_model_comments(table: Table) -> bool:
+        """保留手写表头和字段注释，避免折叠时丢失说明。"""
+        return bool(table.trivia.comment) or any(
+            isinstance(item, Comment) or (key is not None and item.trivia.comment)
+            for key, item in table.value.body
+        )
 
-        if validate is not None:
-            validate(candidate)
-        self._write_text(tomlkit.dumps(document))
+    @classmethod
+    def _compact_capabilities(cls, provider: Table) -> None:
+        """将能力写为供应商内的点键，带版本号的模型名称始终作为单个键处理。"""
+        models = provider.get("models")
+        if not isinstance(models, MutableMapping) or not models:
+            return
+        entries = list(models.items())
+        body = provider.value.body
+        if all(isinstance(entry, InlineTable) for _, entry in entries) and any(
+            key is not None and key.key == "models" and key.is_dotted() for key, _ in body
+        ):
+            for name, entry in entries:
+                models[name] = cls._inline_model_entry(entry)
+            return
+        if isinstance(models, Table) and cls._has_model_comments(models):
+            return
+        if any(
+            not isinstance(entry, (Table, InlineTable))
+            or isinstance(entry, Table) and cls._has_model_comments(entry)
+            for _, entry in entries
+        ):
+            return
+        # 移除子表前的空行，保留容器中其他键的位置索引。
+        for index, (key, _) in enumerate(body):
+            if index and key is not None and key.key == "models" and isinstance(body[index - 1][1], Whitespace):
+                body[index - 1] = None, Null()
+        del provider["models"]
+        for name, entry in entries:
+            inline = cls._inline_model_entry(entry)
+            inline.trivia.comment = entry.trivia.comment
+            inline.trivia.comment_ws = entry.trivia.comment_ws
+            provider.append(tomlkit.key(["models", name]), inline)
 
-        return candidate
+    @classmethod
+    def _compact_model_tables(cls, document: TOMLDocument) -> TOMLDocument:
+        """将命名预设集中到供应商前的单个表中，其余配置保持原顺序。"""
+        profiles = document.get("profiles")
+        if isinstance(profiles, Table):
+            for name, entry in list(profiles.items()):
+                if isinstance(entry, InlineTable) or (
+                    isinstance(entry, Table) and not cls._has_model_comments(entry)
+                ):
+                    profiles[name] = cls._inline_model_entry(entry)
+            if profiles.is_super_table() and all(isinstance(value, InlineTable) for value in profiles.values()):
+                explicit = tomlkit.table(is_super_table=False)
+                explicit.update(profiles)
+                document["profiles"] = explicit
+                profiles = explicit
+
+        providers = document.get("model_providers")
+        if not isinstance(providers, MutableMapping):
+            return document
+        for provider in providers.values():
+            if isinstance(provider, Table):
+                cls._compact_capabilities(provider)
+
+        if not isinstance(profiles, Table) or not isinstance(providers, Table):
+            return document
+        keys = [key.key for key, _ in document.body if key is not None]
+        if keys.index("profiles") < keys.index("model_providers"):
+            return document
+        ordered = tomlkit.document()
+        for key, item in document.body:
+            if item is profiles:
+                continue
+            if item is providers:
+                ordered.append("profiles", profiles)
+            ordered.append(key, item)
+        profiles.trivia.indent = ""
+        if providers.is_super_table():
+            providers.trivia.indent = ""
+        return ordered
 
     @staticmethod
     def _set_path(
@@ -203,11 +292,8 @@ class ConfigStore(object):
                 body,
             ):
                 continue
-            previous_body = previous.value.body
-            if (
-                previous_body
-                and isinstance(previous_body[-1][1], Whitespace)
-            ):
+            last = next((item for _, item in reversed(previous.value.body) if not isinstance(item, Null)), None)
+            if isinstance(last, Whitespace):
                 continue
             if "\n" not in following.trivia.indent:
                 following.trivia.indent = f"\n{following.trivia.indent}"

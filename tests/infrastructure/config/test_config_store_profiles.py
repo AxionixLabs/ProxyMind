@@ -5,6 +5,9 @@
 
 import json
 import os
+import tomllib
+from unittest.mock import patch
+
 import pytest
 from infrastructure.config.schema import (
     ConfigValidationError,
@@ -37,6 +40,66 @@ def test_invalid_update_does_not_replace_user_document(tmp_path) -> None:
         })
 
     assert store.path.read_text(encoding="utf-8") == original
+
+
+def test_model_tables_stay_compact_across_updates_and_deletions(tmp_path) -> None:
+    store = ConfigStore(tmp_path / "config.toml")
+    original = (
+        'profile = "work"\n\n'
+        '[model_providers.main]\nname = "Main"\nexperimental_bearer_token = "test-only"\n\n'
+        '[model_providers.main.models."a.b"]\ncontext_window = 8192\napply_patch = true\n\n'
+        '[features]\ncomputer = false # user setting\n\n'
+        '[profiles.work]\nmodel_provider = "main"\nmodel = "a.b"\n\n'
+        '[profiles.home]\nmodel_provider = "main"\nmodel = "other"\n'
+    )
+    store.path.write_text(original, encoding="utf-8")
+    store.update({})
+    compact = store.path.read_text(encoding="utf-8")
+    assert tomllib.loads(compact) == tomllib.loads(original)
+    assert compact.index("[profiles]") < compact.index("[model_providers.main]") < compact.index("[features]")
+    assert 'work = { model_provider = "main", model = "a.b" }' in compact
+    assert 'models."a.b" = { context_window = 8192, apply_patch = true }' in compact
+    assert "# user setting" in compact
+    assert "\n\n\n" not in compact
+
+    store.update({
+        ("profiles", "work", "model_reasoning_effort"): "low",
+        ("model_providers", "main", "models", "a.b", "image_input"): False,
+        ("model_providers", "main", "models", "new/2.0", "context_window"): 4096,
+    })
+    store.delete([("model_providers", "main", "models", "a.b", "apply_patch")])
+    updated = store.path.read_text(encoding="utf-8")
+    assert "[profiles." not in updated and "[model_providers.main.models" not in updated
+    assert 'models."new/2.0" = { context_window = 4096 }' in updated
+    raw = tomllib.loads(updated)
+    assert raw["profiles"]["work"]["model_reasoning_effort"] == "low"
+    assert raw["model_providers"]["main"]["models"]["a.b"] == {"context_window": 8192, "image_input": False}
+    store.update({("features", "computer"): False})
+    assert store.path.read_text(encoding="utf-8") == updated
+
+
+def test_manual_model_comments_survive_unrelated_saves(tmp_path) -> None:
+    store = ConfigStore(tmp_path / "config.toml")
+    store.path.write_text(
+        '[profiles.work]\nmodel = "a" # pinned\n\n'
+        '[model_providers.main]\nname = "Main"\n\n'
+        '[model_providers.main.models.a]\n# local limit\ncontext_window = 4096\n',
+        encoding="utf-8",
+    )
+    store.update({("features", "computer"): False})
+    text = store.path.read_text(encoding="utf-8")
+    assert 'model = "a" # pinned' in text
+    assert "# local limit\ncontext_window = 4096" in text
+
+
+@pytest.mark.parametrize("rendered", ["[profiles", 'model = "different"'])
+def test_failed_round_trip_leaves_config_intact(tmp_path, rendered) -> None:
+    store = ConfigStore(tmp_path / "config.toml")
+    original = store.ensure().read_bytes()
+    with patch("infrastructure.config.store.tomlkit.dumps", return_value=rendered):
+        with pytest.raises(ConfigStoreError, match="serialization"):
+            store.update({("model",): "test"})
+    assert store.path.read_bytes() == original
 
 
 def test_config_store_keeps_blank_lines_between_table_sections(
