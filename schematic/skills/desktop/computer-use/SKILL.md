@@ -20,16 +20,7 @@ description: 通过 cua_repl.js 操作本机应用和隔离浏览器。用于启
 
 ## 启动或切换本机应用
 
-有 `computer` 时，启动应用不需要先读取任何窗口。用用户指定的本机应用名替换 `name`。
-
-```js
-var app = await computer.findApp(name);
-if (app) nodeRepl.write(await app.launch());
-else nodeRepl.write("No matching application");
-```
-
-仅在唯一匹配时启动。核对结果，`effect` 为 `confirmed` 才能确认已激活。
-没有匹配或名称有歧义时，请用户确认名称。只需要启动时不要读取其他窗口标题或截图。
+应用操作遵循本轮工具声明。用 `await computer.findApp(name)` 按准确名称查找，仅在唯一匹配时调用 `await app.launch()`。只启动应用时无需读取窗口或截图。核验激活结果，有歧义时请用户确认名称。
 
 ## 操作主屏幕
 

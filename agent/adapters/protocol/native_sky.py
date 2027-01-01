@@ -140,14 +140,13 @@ class SkyAuthorization:
     _pending: bool = False
     _blocked: bool = False
     _scripts: bool = False
-    _list: bool = False
-    _first_window: bool = False
+    _window_scope: typing.Literal["", "list", "computer"] = ""
     _access: dict[tuple[str, str], str] = field(default_factory=dict)
     _origins: set[str] = field(default_factory=set)
 
     def _reset_desktop(self) -> None:
         """撤销窗口和列举权限，不影响当前脚本的执行状态。"""
-        self._list = self._first_window = False
+        self._window_scope = ""
         self._access.clear()
 
     def _clear(self) -> None:
@@ -258,15 +257,15 @@ class SkyAuthorization:
     def _covered(self, operation: _Operation) -> bool:
         """按运行实例和窗口分别匹配权限，站点授权不覆盖文件传输和页面脚本。"""
         action = operation.action
-        if operation.target and self._first_window:
-            self._first_window = False
+        if operation.target and self._window_scope == "computer":
+            self._window_scope = "list"
             self._access[operation.app, operation.target] = "control"
         if operation.sensitive:
             return False
         if action == "script":
             return self._scripts
         if action in {"list_windows", "find_app"}:
-            return self._list
+            return bool(self._window_scope)
         if action == "origin":
             return operation.origin in self._origins
         if operation.target:
@@ -370,8 +369,7 @@ class SkyAuthorization:
         if choice in ("scripts", "list", "computer") and action == "script":
             self._scripts = True
         if choice in ("list", "computer"):
-            self._list = True
-            self._first_window = choice == "computer"
+            self._window_scope = "computer" if choice == "computer" else "list"
         if choice == "origin":
             self._origins.add(operation.origin)
         if isinstance(choice, str) and operation.target and choice != "once":

@@ -11,7 +11,7 @@ from infrastructure.errors import AppError
 from tools.runtime_export import run
 
 SKY_REPOSITORY = "https://github.com/PlaxtonFlarion/Sky.git"
-SKY_REVISION = "eee00b9eb77182291e61a543f9ce65314167a7cd"
+SKY_REVISION = "cc7cdab8ac5774b09e14e113ebe0b6b8e564c9a3"
 
 
 def checkout(stage: Path) -> Path:

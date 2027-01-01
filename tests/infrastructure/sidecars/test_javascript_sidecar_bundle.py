@@ -32,7 +32,7 @@ def test_reject_mismatched_sky_contract(tmp_path: Path, field: str) -> None:
     contract = manifest["sky_mcp"]
     profiles = contract["profiles"]
     if field == "profile":
-        profiles["standalone"]["entry"] = profiles["scoped"]["entry"]
+        profiles["scoped"]["entry"] = manifest["node_repl"]["worker"]
     elif field == "protocol":
         contract["protocol"] = True
     elif field == "computer":

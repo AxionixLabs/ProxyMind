@@ -29,7 +29,7 @@ def sky_receipt(tmp_path: Path, *, protocol: int = 1, worker_protocol: int = 1,
             **({"authorization": authorization} if authorization is not None else {}),
             "profiles": {
                 "standalone": {"entry": entry, "driver": 1},
-                "scoped": {"entry": worker, "main_session": True},
+                "scoped": {"entry": entry, "main_session": True},
             },
         }} if standalone else {}),
         "files": {path: hashlib.sha256(data).hexdigest() for path, data in files.items()},

@@ -54,7 +54,7 @@ def _verify_mcp(manifest: JsonObject) -> None:
         or not isinstance(standalone, dict) or type(standalone.get("driver")) is not int
         or standalone != {"entry": ENTRY, "driver": 1}
         or not isinstance(scoped, dict) or scoped.get("main_session") is not True
-        or scoped != {"entry": WORKER, "main_session": True}
+        or scoped != {"entry": ENTRY, "main_session": True}
     ):
         raise ValueError("Expected Sky MCP protocol 1 with host-v1 authorization")
     if "authorization" not in mcp:
