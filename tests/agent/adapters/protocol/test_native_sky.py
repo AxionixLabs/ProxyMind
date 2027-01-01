@@ -47,6 +47,9 @@ async def ask(host, action="script", step=0, *, outer=None, expected="accept", d
         kind = "observe" if action == "screenshot" else action
         point = {"x": 120, "y": 80}
         fields = {
+            "verify_state": {"text": "Saved"}, "changes": {"base": ""},
+            "set_state": {"target": {"element": 0}, "field": "checked", "value": True},
+            "invoke_menu": {"path": ["File", "Delete"]},
             "observe": {"screenshot": action == "screenshot"}, "find_app": {"name": "Editor"},
             "invoke": {"target": {"element": 0}}, "set_value": {"target": {"element": 1}, "text": "ok"},
             "type_text": {"text": "ok"}, "click": {"target": point, "button": "left", "count": 1},
@@ -83,9 +86,28 @@ async def test_primary_auto_binding_preserves_sensitive_confirmation():
 
 async def test_primary_requires_matching_host_and_restricted_cell():
     await ask(setup_host(), surface="computer", scope="desktop", expected="decline")
+    host = setup_host(primary=True)
+    await ask(host, expected="decline")
+    host.elicitation.request_elicitation.assert_not_awaited()
+
+
+@pytest.mark.parametrize("label", ["PayNow", "SendMessage", "DeleteAccount", "确认支付"])
+async def test_primary_generated_risk_and_readbacks(label):
     host = setup_host("once", primary=True)
-    await ask(host)
-    await ask(host, "observe", 1, scope="desktop", expected="decline")
+    await ask(host, surface="computer", scope="desktop")
+    for step, action in enumerate(("verify_state", "window_state", "changes"), 1):
+        await ask(host, action, step, scope="desktop")
+    host.elicitation.request_elicitation.assert_not_awaited()
+    await ask(host, "invoke", 4, scope="desktop", control=label)
+    host.elicitation.request_elicitation.assert_awaited_once()
+
+
+async def test_primary_cross_surface_shared_variables_need_host_consent():
+    host = setup_host("decline", registered=False)
+    host.bind_sky({"env": {"SKY_SURFACES": "computer,browser", "SKY_COMPUTER_SCOPE": "desktop"}})
+    await ask(host, surface="computer", scope="desktop")
+    await ask(host, "observe", 1, scope="desktop")
+    await ask(host, "origin", 2, origin="https://example.com", expected="decline")
     host.elicitation.request_elicitation.assert_awaited_once()
 
 

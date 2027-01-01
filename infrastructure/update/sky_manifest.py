@@ -109,7 +109,8 @@ def verify_sky_manifest(root: Path, target: str, *, receipt: Receipt | None = No
     browser = manifest.get("browser")
     return SkyManifest(
         version, sha256,
-        primary_desktop=manifest.get("primary_desktop") is True,
+        primary_desktop=(manifest.get("primary_desktop") is True and type(manifest.get("computer_runtime")) is int
+                         and manifest["computer_runtime"] == 1),
         isolated_browser=isinstance(browser, dict) and browser.get("launch") == "isolated",
     )
 

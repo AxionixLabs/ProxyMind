@@ -11,13 +11,16 @@ import typing
 from dataclasses import (
     dataclass,
     field,
+    replace,
 )
 from urllib.parse import urlsplit
 
 from agent.adapters.protocol.sky_wire import (
     DESKTOP_ACTIONS,
+    PRIMARY_READ,
     SYSTEM_ACTIONS,
     WINDOW_ACTIONS,
+    computer_confirmation,
     computer_operation,
 )
 from agent.application.mcp.elicitation import elicitation_text
@@ -39,12 +42,6 @@ _ENVELOPE = frozenset({"version", "profile", "threadId", "turnId", "callId", "se
 _READ_ONLY_DENIED = WINDOW_ACTIONS - {"observe", "screenshot"} | {
     "request_input", "launch_app", "upload", "download", "page_script",
 }
-_SENSITIVE = re.compile(
-    r"\b(send|submit|purchase|buy|pay|transfer|delete|erase|remove|publish|sign in|password|"
-    r"confirm|authorize|upload|download|install|share|allow|grant|checkout|order)\b|"
-    r"发送|提交|购买|付款|支付|转账|删除|清空|移除|发布|登录|密码|确认|授权|上传|下载|安装|分享|允许|下单",
-    re.IGNORECASE,
-)
 
 
 def _identifier(value: ThawedJsonValue) -> str:
@@ -78,21 +75,9 @@ def _origin(value: ThawedJsonValue) -> str:
 
 def _requires_confirmation(action: str, info: Payload) -> bool:
     """无法从原生控件判断用途的输入和可能提交或外发的操作不沿用窗口授权。"""
-    if action in SYSTEM_ACTIONS or action in {
-        "click", "drag", "type_text", "page_script", "upload", "download", "request_input", "launch_app",
-    }:
+    if action in SYSTEM_ACTIONS or action in {"page_script", "upload", "download", "request_input", "launch_app"}:
         return True
-    if action == "press_key":
-        keys = info.get("keys")
-        if not isinstance(keys, list):
-            raise ValueError("Invalid Sky keys")
-        return len(keys) != 1 or keys[0] not in (
-            "LEFT", "RIGHT", "UP", "DOWN", "TAB", "HOME", "END", "PAGEUP", "PAGEDOWN",
-        )
-    if action in {"invoke", "set_value"}:
-        label = elicitation_text(info.get("control", ""), limit=1024)
-        return not label.strip() or bool(_SENSITIVE.search(label))
-    return False
+    return action in WINDOW_ACTIONS and action != "activate" and computer_confirmation(action, info)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +90,7 @@ class _Operation:
     origin: str = ""
     sensitive: bool = False
     primary: bool = False
+    combined: bool = False
 
     @classmethod
     def parse(cls, info: Payload, computer: bool, browser: bool) -> "_Operation":
@@ -117,6 +103,8 @@ class _Operation:
             target = _identifier(info.get("target"))
             details -= {"appId", "target"}
             if action in {"invoke", "set_value"}:
+                if "control" in info:
+                    _identifier(info["control"])
                 details.discard("control")
             if action == "press_key":
                 details.discard("keys")
@@ -141,7 +129,7 @@ class SkyAuthorization:
     computer: bool
     browser: bool
     primary: bool = False
-    _primary_call: bool = False
+    _surfaces: set[str] = field(default_factory=set)
     _turn: tuple[str, str] | None = None
     _session: str = ""
     _retired: set[str] = field(default_factory=set)
@@ -165,6 +153,7 @@ class SkyAuthorization:
     def _clear(self) -> None:
         """释放当前进程代次的全部授权。"""
         self._scripts = False
+        self._surfaces.clear()
         self._origins.clear()
         self._reset_desktop()
 
@@ -189,19 +178,17 @@ class SkyAuthorization:
             if device:
                 if extra not in ({"proposal"}, {"proposal", "control"}) or self._operations >= 8:
                     raise ValueError("Invalid primary operation")
-                params = computer_operation(info.get("proposal"), call, self._operations)
+                params = computer_operation(info.get("proposal"), call, self._operations, primary=True)
                 kind = _identifier(params["action"])
-                if kind not in (WINDOW_ACTIONS - {"activate"}) | {"find_app", "launch_app"}:
-                    raise ValueError("Unsupported primary action")
                 if "control" in info:
                     params["control"] = _identifier(info["control"])
-                operation = _Operation(kind, sensitive=_requires_confirmation(kind, params), primary=True)
+                operation = _Operation(kind, sensitive=computer_confirmation(kind, params), primary=True)
             elif info.get("action") == "script" and not extra:
                 operation = _Operation("script", primary=True)
             else:
                 raise ValueError("Invalid primary script")
         elif device:
-            if (not self.computer or info.get("surface") != "computer"
+            if (self.primary or not self.computer or info.get("surface") != "computer"
                     or info.keys() - _ENVELOPE - {"surface", "proposal", "appId", "target", "control"}):
                 raise ValueError("Unbound Sky operation")
             params = computer_operation(info.get("proposal"), call, self._operations)
@@ -220,7 +207,7 @@ class SkyAuthorization:
         if self._blocked or session in self._retired:
             raise ValueError("Revoked Sky session")
         if operation.action == "script":
-            if step != 0 or call in self._calls:
+            if self.primary != operation.primary or step != 0 or call in self._calls:
                 raise ValueError("Repeated Sky script")
             if self._session != session:
                 self._retired.add(self._session)
@@ -229,13 +216,16 @@ class SkyAuthorization:
             self._calls.add(call)
             self._call, self._step = call, 0
             self._operations = 0
-            self._primary_call = operation.primary
-        elif (session != self._session or call != self._call or step != self._step + 1
-              or self._primary_call != operation.primary):
+        elif session != self._session or call != self._call or step != self._step + 1:
             raise ValueError("Stale Sky step")
         self._step = step
         if device:
             self._operations += 1
+        if self.primary and operation.action != "script":
+            surface = "computer" if device else "browser"
+            if self._surfaces and surface not in self._surfaces:
+                operation = replace(operation, sensitive=True, combined=True)
+            self._surfaces.add(surface)
         return operation
 
     async def decide(
@@ -295,7 +285,8 @@ class SkyAuthorization:
         """按实际动作匹配能力，敏感动作只接受单次确认，窗口授权不可转移。"""
         action = operation.action
         read_only = permissions.sandbox_mode == "read-only"
-        if read_only and action in _READ_ONLY_DENIED:
+        if read_only and (action in _READ_ONLY_DENIED or
+                          operation.primary and action != "script" and action not in PRIMARY_READ):
             return "decline"
         if operation.primary and not operation.sensitive:
             return "accept"
@@ -308,6 +299,8 @@ class SkyAuthorization:
         choices = [("once", "Allow")]
         summaries: list[tuple[str, str]] = []
         notice = ""
+        if operation.combined:
+            message = "Allow this turn to share script variables between the browser and desktop?\n" + message
         if operation.origin:
             message = f"{action.replace('_', ' ').capitalize()} · {operation.origin}\n{message}"
         if operation.app:

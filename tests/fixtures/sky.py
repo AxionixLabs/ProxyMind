@@ -22,7 +22,7 @@ def sky_receipt(tmp_path: Path, *, protocol: int = 1, worker_protocol: int = 1,
     manifest = json.dumps({
         "protocol": protocol, "version": "0.1.0", "platform": platform, "arch": arch,
         "node_modules": "bin/node_modules", "node_path": node, "mcp_entry": entry,
-        "node_repl": api, "primary_desktop": True,
+        "node_repl": api, "primary_desktop": True, "computer_runtime": 1,
         **({"browser": {"launch": browser_launch}} if browser_launch else {}),
         **({"sky_mcp": {
             "protocol": 1, "computer": "pixels-v1", "tools": ["js", "js_reset"],

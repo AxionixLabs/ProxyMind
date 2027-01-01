@@ -27,6 +27,19 @@ _FIELDS = {
     "permission_settings": {},
     "permission_recheck": {},
 }
+_PRIMARY_FIELDS = {
+    "verify_state": {"text": "query"},
+    "window_state": {},
+    "changes": {"base": "base"},
+    "invoke_menu": {"path": "path"},
+    "replace_text": {"text": "text"},
+    "set_state": {"target": "element", "field": "state", "value": "boolean"},
+}
+_PRIMARY = frozenset(["click", "invoke", "set_value", "move", "drag", "scroll", "press_key", "type_text", "observe", "find_app", "launch_app", "verify_state", "window_state", "changes", "invoke_menu", "replace_text", "set_state"])
+_PRIMARY_CONTROL = frozenset(["invoke", "set_value", "set_state"])
+_NAVIGATION = frozenset(["LEFT", "RIGHT", "UP", "DOWN", "TAB", "HOME", "END", "PAGEUP", "PAGEDOWN"])
+_SENSITIVE = ["send", "submit", "purchase", "buy", "pay", "transfer", "delete", "erase", "remove", "publish", "login", "password", "confirm", "authorize", "upload", "download", "install", "share", "allow", "grant", "checkout", "order", "发送", "提交", "购买", "付款", "支付", "转账", "删除", "清空", "移除", "发布", "登录", "密码", "确认", "授权", "上传", "下载", "安装", "分享", "允许", "下单", "sign in", "signin"]
+PRIMARY_READ = frozenset(["observe", "screenshot", "find_app", "verify_state", "window_state", "changes"])
 _KEYS = frozenset(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "CTRL", "ALT", "SHIFT", "WIN", "ENTER", "TAB", "ESC", "SPACE", "BACKSPACE", "DELETE", "HOME", "END", "LEFT", "UP", "RIGHT", "DOWN", "PAGEUP", "PAGEDOWN"])
 WINDOW_ACTIONS = frozenset(["click", "invoke", "set_value", "move", "drag", "scroll", "press_key", "type_text", "observe", "activate", "screenshot"])
 SYSTEM_ACTIONS = frozenset(["permission_settings", "permission_recheck"])
@@ -52,6 +65,15 @@ def _field(kind: str, value: ThawedJsonValue) -> bool:
     """按契约生成的参数类型校验，不赋予执行权限。"""
     if kind == "boolean":
         return type(value) is bool
+    if kind == "state":
+        return value in ("checked", "selected", "expanded")
+    if kind == "path":
+        return (isinstance(value, list) and 1 <= len(value) <= 8 and all(
+            isinstance(part, str) and part.strip() and len(part.encode("utf-16-le")) <= 256 for part in value
+        ))
+    if kind in ("base", "query"):
+        return (isinstance(value, str) and (kind == "base" or bool(value))
+                and len(value.encode("utf-16-le")) <= (128 if kind == "base" else 512))
     if kind == "name":
         return (isinstance(value, str) and 0 < len(value.encode("utf-16-le")) <= 2 * 256
                 and value.strip() == value and value.isprintable() and not any(c in value for c in "/\\:"))
@@ -75,7 +97,20 @@ def _field(kind: str, value: ThawedJsonValue) -> bool:
     return kind == "delta" and _integer(value, -20, 20)
 
 
-def computer_operation(proposal: ThawedJsonValue, call: str, step: int) -> dict[str, ThawedJsonValue]:
+def computer_confirmation(action: str, info: dict[str, ThawedJsonValue]) -> bool:
+    """只计算风险，不授予权限。控件名称必须来自驱动。"""
+    if action in PRIMARY_READ or action in ("move", "scroll"):
+        return False
+    if action in _PRIMARY_CONTROL:
+        label = info.get("control")
+        return not isinstance(label, str) or not label.strip() or any(term in label.lower() for term in _SENSITIVE)
+    if action == "press_key":
+        keys = info.get("keys")
+        return not (isinstance(keys, list) and len(keys) == 1 and isinstance(keys[0], str) and keys[0] in _NAVIGATION)
+    return True
+
+
+def computer_operation(proposal: ThawedJsonValue, call: str, step: int, *, primary: bool = False) -> dict[str, ThawedJsonValue]:
     """只提取审批需要的动作与按键，宿主保留权限和生命周期管理。"""
     if (not isinstance(proposal, dict)
             or proposal.keys() != {"id", "surface", "version", "step", "action", "args"}
@@ -84,12 +119,13 @@ def computer_operation(proposal: ThawedJsonValue, call: str, step: int) -> dict[
         raise ValueError("Invalid V1 proposal")
     action = proposal["action"]
     raw = proposal["args"]
-    if not isinstance(action, str) or action not in _FIELDS or not isinstance(raw, str):
+    if not isinstance(action, str) or action not in (_PRIMARY if primary else _FIELDS) or not isinstance(raw, str):
         raise ValueError("Unsupported computer operation")
+    fields = _PRIMARY_FIELDS[action] if action in _PRIMARY_FIELDS else _FIELDS[action]
     params = json.loads(raw, object_pairs_hook=_fields)
     if (not isinstance(params, dict) or params.get("action") != action
-            or params.keys() != {"action", *_FIELDS[action]}
-            or not all(_field(kind, params[key]) for key, kind in _FIELDS[action].items())
+            or params.keys() != {"action", *fields}
+            or not all(_field(kind, params[key]) for key, kind in fields.items())
             or action == "scroll" and not (params["deltaX"] or params["deltaY"])):
         raise ValueError("Unexpected operation parameters")
     if action == "press_key":
