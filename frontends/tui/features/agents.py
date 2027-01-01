@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import typing
+from functools import partial
 
 from prompt_toolkit.utils import get_cwidth
 
@@ -11,7 +12,6 @@ from frontends.terminal.text import sanitize_terminal_text
 from ..core.models import (
     CLOSE_MENU_FOOTER_HINT,
     FragmentBlock,
-    MenuActionKind,
     MenuDescriptionLayout,
     MenuOption,
     MenuRequest,
@@ -44,14 +44,8 @@ async def manage_agents(
     root_session_id = current_agent_root_session_id(host)
     snapshots = await _agent_snapshots(host, root_session_id)
 
-    def root_menu(items: tuple[AgentSnapshot, ...]) -> MenuRequest:
-        return agent_list_menu(
-            items,
-            root_session_id=root_session_id,
-            on_agent_selected=open_agent_menu,
-        )
-
-    def open_agent_menu(snapshot: AgentSnapshot) -> None:
+    def agent_actions(snapshot: AgentSnapshot) -> MenuRequest:
+        """为当前快照构造操作菜单，实际操作由运行时延迟执行。"""
 
         def run_agent_action(action: typing.Any) -> None:
             """启动子执行线程菜单后台操作。"""
@@ -71,24 +65,17 @@ async def manage_agents(
             runtime.emit_menu_action(
                 lambda: run_agent_action(action),
                 name="tui agent menu action",
-                kind=MenuActionKind.DOMAIN,
             )
 
-        def push_agent_menu() -> None:
-            """压入子执行线程操作菜单。"""
-            runtime.push_menu(agent_detail_menu(
-                snapshot,
-                root_session_id=root_session_id,
-                on_action=start_agent_action,
-            ))
-
-        runtime.emit_menu_action(
-            push_agent_menu,
-            name="tui agent navigation",
-            kind=MenuActionKind.NAVIGATION,
+        return agent_detail_menu(
+            snapshot,
+            root_session_id=root_session_id,
+            on_action=start_agent_action,
         )
 
-    await runtime.select_menu(root_menu(snapshots))
+    await runtime.select_menu(agent_list_menu(
+        snapshots, root_session_id=root_session_id, agent_actions=agent_actions,
+    ))
 
 
 async def _run_agent_action(
@@ -155,7 +142,7 @@ def agent_list_menu(
     snapshots: tuple[AgentSnapshot, ...],
     *,
     root_session_id: str = "",
-    on_agent_selected: typing.Callable[[AgentSnapshot], None] | None = None
+    agent_actions: typing.Callable[[AgentSnapshot], MenuRequest] | None = None
 ) -> MenuRequest:
     """生成当前根会话的子执行线程列表。"""
     ordered = _tree_ordered_snapshots(snapshots)
@@ -175,12 +162,8 @@ def agent_list_menu(
                 f"• {snapshot.task_path}"
             ),
             detail=f"{snapshot.agent_id} · {snapshot.status}",
-            on_select=(
-                lambda selected=snapshot: on_agent_selected(selected)
-                if on_agent_selected is not None
-                else None
-            ),
-            dismiss_on_select=on_agent_selected is None,
+            child_menu=partial(agent_actions, snapshot) if agent_actions is not None else None,
+            dismiss_on_select=agent_actions is None,
         ))
 
     return MenuRequest(

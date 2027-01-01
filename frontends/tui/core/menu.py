@@ -17,6 +17,7 @@ from frontends.terminal.text import (
 )
 from frontends.tui.contracts.keyboard import enhanced_key_token
 from frontends.tui.contracts.menu import (
+    CLOSE_MENU_FOOTER_HINT,
     MenuEmptyAcceptAction,
     MenuFooterCommand,
     MenuFooterHint,
@@ -214,31 +215,21 @@ class TuiMenu(object):
         """在刷新或查询变化后把选中项限制在过滤结果内。"""
         state.selected = normalized_filtered_selection(state)
 
-    @staticmethod
-    def state_dismisses_after_child_accept(state: MenuState) -> bool:
-        """返回指定菜单状态的父级关闭标记。"""
-        return state.dismiss_after_child_accept
-
-    @staticmethod
-    def clear_state_child_dismissal(state: MenuState) -> None:
-        """清除指定菜单状态的父级关闭标记。"""
-        state.dismiss_after_child_accept = False
-
     async def request(self, request: MenuRequest) -> typing.Any:
-        """显示根菜单并等待其完成。"""
-        if self.active:
-            return await self.push(request)
-
+        """等待本次请求，任务取消只撤下它拥有的菜单及其子页。"""
         future = self.push(request)
-        session_id = self.active_session_id
         try:
             return await future
         finally:
-            if (
-                session_id is not None
-                and self.session_is_active(session_id)
-            ):
-                await self.close()
+            if future.cancelled():
+                self._dismiss_request(future)
+
+    def _dismiss_request(self, future: asyncio.Future[typing.Any]) -> None:
+        """按等待对象定位原视图，避免误关随后打开的同名菜单。"""
+        for index, view in enumerate(self._menu_views()):
+            if view.state.future is future:
+                self._dismiss_from(index)
+                return
 
     async def close(self) -> None:
         """取消全部菜单并恢复输入焦点。"""
@@ -326,8 +317,9 @@ class TuiMenu(object):
         self._update_query(current.query + pasted)
         return True
 
-    def push(self, request: MenuRequest) -> asyncio.Future[typing.Any]:
-        """压入一个子菜单并返回只属于该 view 的 future。"""
+    def push(self, request: MenuRequest, *, submit_to_parent: bool = False) -> asyncio.Future[typing.Any]:
+        """压入菜单，提交结果是否传给父级只由本次入栈的视图持有。"""
+        on_open = request.on_open
         request = self._prepare_request(request)
         base_footer_hint = request.footer_hint
         request = request_for_tab(request)
@@ -353,7 +345,7 @@ class TuiMenu(object):
             future=future,
             selected=selected,
             session_id=session_id,
-            dismiss_after_child_accept=False,
+            submit_to_parent=submit_to_parent,
             completion=None,
             result=None,
             query=initial_query,
@@ -364,6 +356,22 @@ class TuiMenu(object):
         )
         ensure_selection_visible(state, visible_rows=self.VISIBLE_ROWS)
         self._view_stack.push(MenuView(self, state))
+        if on_open is not None:
+            view_id = request.view_id
+
+            def refresh(updated: MenuRequest) -> None:
+                """只刷新这一次入栈的页面，保留输入和等待结果。"""
+                if future.done() or state.request.view_id != view_id:
+                    return
+                if generation_is_current(state, updated):
+                    self._replace_state_request(state, updated)
+                    self.invalidate()
+
+            try:
+                on_open(refresh)
+            except BaseException:
+                self._dismiss_request(future)
+                raise
         return future
 
     def fragments(self) -> StyleAndTextTuples:
@@ -556,34 +564,18 @@ class TuiMenu(object):
             if str(view_id).strip()
         }
 
-        views = self._menu_views()
+        for index, view in enumerate(self._menu_views()):
+            if view.view_id() in targets and (session_id is None or view.session_id() == session_id):
+                return self._dismiss_from(index)
+        return 0
 
-        index = next(
-            (
-                index
-                for index, view in enumerate(views)
-                if (
-                view.state.request.view_id in targets
-                and (
-                    session_id is None
-                    or view.state.session_id == session_id
-                )
-            )
-            ),
-            None,
-        )
-
-        if index is None:
-            return 0
-        dismissed = len(views) - index
-
-        while (
-            self._active_menu_view() is not None
-            and len(self._menu_views()) > index
-        ):
-            self._settle_current(None, ViewCompletion.CANCELLED)
-        if self.active:
-            self.state.dismiss_after_child_accept = False
+    def _dismiss_from(self, index: int) -> int:
+        """由栈顶向下取消至目标层，保留下方等待者。"""
+        dismissed = 0
+        while len(self._menu_views()) > index:
+            if self._settle_current(None, ViewCompletion.CANCELLED) is None:
+                break
+            dismissed += 1
         return dismissed
 
     def finish(self, value: typing.Any) -> None:
@@ -593,15 +585,13 @@ class TuiMenu(object):
     def cancel(self) -> None:
         """取消当前菜单并回到父菜单或输入区。"""
         state = self.state
-        if state is not None and state.request.page is not None and state.request.page.confirmation:
-            self.finish("back")
+        if state is None:
             return
-        if state is not None and self._close_editor(state):
+        if state.request.page is not None and state.request.page.confirmation:
+            self._complete(state, "back", ViewCompletion.CANCELLED)
             return
-        if state is not None and state.request.cancel_value is not None:
-            self.finish(state.request.cancel_value)
-        else:
-            self._complete(state, None, ViewCompletion.CANCELLED)
+        if not self._close_editor(state):
+            self._complete(state, state.request.cancel_value, ViewCompletion.CANCELLED)
 
     def _submit_text_input(self, state: MenuState) -> bool:
         """按请求的空值和空白规则提交当前文本输入。"""
@@ -753,12 +743,6 @@ class TuiMenu(object):
         editor = self.editor_keymap
         cursor = state.query_cursor
 
-        if (
-            key_action_matches(self.keymap.cancel, sequence)
-            and state.request.allow_cancel
-        ):
-            self.cancel()
-            return True
         if key_action_matches(self.keymap.interrupt, sequence):
             return self.on_ctrl_c(state)
         if key_action_matches(self.keymap.accept, sequence):
@@ -886,11 +870,12 @@ class TuiMenu(object):
             return self._insert_query_text(state, data)
         return False
 
-    def handle_key_event(self, event: typing.Any) -> bool:
-        """处理统一 view 协议传入的单个按键事件。"""
-        state = self.state
-        if state is None:
+    def handle_key_event(self, event: typing.Any, state: MenuState | None = None) -> bool:
+        """只向栈顶菜单分发按键，忽略已经关闭或被遮挡的视图事件。"""
+        current = self.state
+        if current is None or (state is not None and state is not current):
             return False
+        state = current
 
         key_sequence = tuple(
             getattr(event, "key_sequence", ()) or ()
@@ -905,8 +890,14 @@ class TuiMenu(object):
         normalized_sequence = tuple(
             getattr(key_press, "key", key_press)
             for key_press in key_sequence
-        ) or ((data,) if data else (key,))
+        ) or (key if key is not None else data,)
 
+        if key_action_matches(self.keymap.cancel, normalized_sequence):
+            if not state.request.allow_cancel:
+                return False
+            self._mark_interacted(state)
+            self.cancel()
+            return True
         if state.request.page is not None and self._handle_page_key(state, normalized_sequence, key, data):
             return True
         text_input_result = self._handle_text_input_sequence(
@@ -971,11 +962,6 @@ class TuiMenu(object):
             self._update_query(delete_previous_query_word(state.query))
         elif key in (Keys.BracketedPaste,) and state.request.searchable:
             self.handle_paste(data, state)
-        elif (
-            key_action_matches(self.keymap.cancel, normalized_sequence)
-            and state.request.allow_cancel
-        ):
-            self.cancel()
         elif key_action_matches(self.keymap.interrupt, normalized_sequence):
             return self.on_ctrl_c(state)
         elif key_action_matches(self.keymap.accept, normalized_sequence):
@@ -1029,7 +1015,7 @@ class TuiMenu(object):
         if key_action_matches(self.keymap.interrupt, sequence):
             return self.on_ctrl_c(state)
         if page.confirmation:
-            if key == Keys.ControlH or key_action_matches(self.keymap.cancel, sequence):
+            if key == Keys.ControlH:
                 self.cancel()
             elif data in ("1", "2"):
                 self._set_selection(int(data) - 1)
@@ -1378,13 +1364,9 @@ class TuiMenu(object):
         ):
             self._show_page(state, page.advance(value))
             return
-        self._settle_current(value, completion)
-
-        if completion is ViewCompletion.ACCEPTED:
-            while self.active and self.state.dismiss_after_child_accept:
-                self._settle_current(value, ViewCompletion.ACCEPTED)
-        elif self.active:
-            self.state.dismiss_after_child_accept = False
+        settled = self._settle_current(value, completion)
+        while completion is ViewCompletion.ACCEPTED and settled is not None and settled.submit_to_parent:
+            settled = self._settle_current(value, completion)
 
     def _settle_current(
         self,
@@ -1489,12 +1471,25 @@ class TuiMenu(object):
             return None
         if option.edit_on_select and self._open_editor(state, index):
             return
+        if option.child_menu is not None:
+            state.selected = index
+            ensure_selection_visible(state, visible_rows=self.VISIBLE_ROWS)
+            try:
+                child = option.child_menu()
+                self.push(child, submit_to_parent=option.dismiss_on_select)
+            except (OSError, RuntimeError, TypeError, ValueError) as error:
+                self.push(MenuRequest(
+                    title="Menu navigation failed",
+                    view_id="menu:failure:navigation",
+                    status=option.label,
+                    body=(f"Failed: {type(error).__name__}: {sanitize_terminal_line(str(error))}"[:280],),
+                    footer_hint=CLOSE_MENU_FOOTER_HINT,
+                ))
+            return
         if option.on_select is not None:
             option.on_select()
         if option.dismiss_on_select and self.state is state:
             self._complete(state, option.value, ViewCompletion.ACCEPTED)
-        elif option.dismiss_parent_on_child_accept:
-            state.dismiss_after_child_accept = True
         self.invalidate()
 
     def _visible_options(
@@ -1557,9 +1552,9 @@ class TuiMenu(object):
                 state.request.options,
                 filtered_indices(state),
             ):
-                # 非 dismiss 选项可复用空格执行 toggle；普通菜单仍保持原语义。
+                # 空格可进入子页或切换开关，不能直接提交普通选项。
                 option = state.request.options[state.selected]
-                if not option.dismiss_on_select:
+                if option.child_menu is not None or not option.dismiss_on_select:
                     self._choose_index(state.selected)
 
         @bind_key_action(
@@ -1965,11 +1960,7 @@ class TuiMenu(object):
                 else:
                     self._update_query(state.query + data)
 
-        @bind_key_action(bindings, self.keymap.cancel, eager=True)
-        def _(_event) -> None:
-            state = self.state
-            if state is not None and state.request.allow_cancel:
-                self.cancel()
+        bind_key_action(bindings, self.keymap.cancel, eager=True)(self.handle_key_event)
 
         @bind_key_action(bindings, self.keymap.interrupt)
         def _(_event) -> None:

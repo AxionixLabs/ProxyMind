@@ -52,10 +52,6 @@ class BottomPaneView(typing.Protocol):
 
     def result(self) -> typing.Any: ...
 
-    def dismiss_after_child_accept(self) -> bool: ...
-
-    def clear_dismiss_after_child_accept(self) -> None: ...
-
 
 class BottomPaneViewStack(object):
     """保存选择视图对象并在栈深变化时通知宿主。"""

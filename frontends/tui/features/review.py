@@ -14,11 +14,11 @@ from frontends.tui.contracts.menu import (
     MenuEmptyAcceptAction,
     MenuFooterTone,
     MenuOption,
+    MenuRefresh,
     MenuRequest,
     MenuRowDisplay,
     MenuTextInputMode,
 )
-from frontends.tui.contracts.views import ViewIdentity
 from protocol.schema.review import (
     ReviewBaseBranchTarget,
     ReviewCommitTarget,
@@ -81,14 +81,10 @@ ReviewMenuResult: typing.TypeAlias = ReviewTarget | None
 
 
 class ReviewMenuRuntimePort(typing.Protocol):
-    """定义 Review 菜单控制器使用的 view 栈和任务所有权边界。"""
+    """运行时拥有根菜单和目录查询任务，控制器只提供请求与异步结果。"""
 
     async def select_menu(self, request: MenuRequest) -> ReviewMenuResult:
         """打开根菜单并返回唯一目标或取消结果。"""
-        ...
-
-    def push_menu(self, request: MenuRequest) -> None:
-        """在当前菜单会话中压入子视图。"""
         ...
 
     def start_background_task(
@@ -98,14 +94,6 @@ class ReviewMenuRuntimePort(typing.Protocol):
         name: str,
     ) -> asyncio.Task[None]:
         """托管与 TUI 生命周期一致的目录查询任务。"""
-        ...
-
-    def active_menu_view_identity(self) -> ViewIdentity | None:
-        """返回当前栈顶菜单的稳定身份。"""
-        ...
-
-    def update_menu(self, request: MenuRequest) -> None:
-        """原地刷新当前目录选择器，保留加载期间的搜索输入。"""
         ...
 
 
@@ -151,42 +139,26 @@ class ReviewMenuController:
             row_display=MenuRowDisplay.WRAPPED,
             column_width_mode=MenuColumnWidthMode.AUTO_VISIBLE,
             options=(
-                MenuOption(
-                    _ReviewNavigation.BASE_BRANCH,
-                    "Review against a base branch",
-                    "(PR Style)",
-                    compact_label="Base branch",
-                    on_select=lambda: self._start_catalog_load("branch"),
-                    dismiss_on_select=False,
-                    dismiss_parent_on_child_accept=True,
-                ),
+                self._catalog_option("branch"),
                 MenuOption(
                     ReviewUncommittedTarget(),
                     "Review uncommitted changes",
                     compact_label="Uncommitted",
                 ),
-                MenuOption(
-                    _ReviewNavigation.COMMIT,
-                    "Review a commit",
-                    compact_label="Commit",
-                    on_select=lambda: self._start_catalog_load("commit"),
-                    dismiss_on_select=False,
-                    dismiss_parent_on_child_accept=True,
-                ),
+                self._catalog_option("commit"),
                 MenuOption(
                     _ReviewNavigation.CUSTOM,
                     "Custom review instructions",
                     compact_label="Custom",
-                    on_select=self._open_custom_prompt,
-                    dismiss_on_select=False,
-                    dismiss_parent_on_child_accept=True,
+                    child_menu=self._custom_prompt,
                 ),
             ),
         )
 
-    def _open_custom_prompt(self) -> None:
-        """压入由共享菜单编辑器拥有的多行自定义指令视图。"""
-        self._runtime.push_menu(MenuRequest(
+    @staticmethod
+    def _custom_prompt() -> MenuRequest:
+        """构造由共享菜单编辑器拥有的多行自定义指令视图。"""
+        return MenuRequest(
             title="Custom review instructions",
             view_id=REVIEW_CUSTOM_VIEW_ID,
             surface_style="",
@@ -200,10 +172,10 @@ class ReviewMenuController:
             footer_hint=STANDARD_MENU_FOOTER_HINT,
             show_option_gutter=False,
             separate_options=False,
-        ))
+        )
 
-    def _start_catalog_load(self, kind: typing.Literal["branch", "commit"]) -> None:
-        """同步接管后续搜索按键，后台只负责填充该选择器的候选。"""
+    def _catalog_option(self, kind: typing.Literal["branch", "commit"]) -> MenuOption:
+        """目录选择器入栈后再启动与该视图身份绑定的查询。"""
         branch = kind == "branch"
         picker = MenuRequest(
             title="Select a base branch" if branch else "Select a commit to review",
@@ -219,19 +191,26 @@ class ReviewMenuController:
             row_display=MenuRowDisplay.WRAPPED,
             column_width_mode=MenuColumnWidthMode.AUTO_VISIBLE,
         )
-        self._runtime.push_menu(replace(picker, status="Loading…", search_empty_text=""))
-        identity = self._runtime.active_menu_view_identity()
-        if identity is None or identity.view_id != picker.view_id:
-            return
-        self._runtime.start_background_task(
-            self._load_catalog(identity, picker),
-            name=f"review {kind} catalog",
+
+        def start_load(refresh: MenuRefresh) -> None:
+            """仅在选择器已经接管按键时启动后台查询。"""
+            self._runtime.start_background_task(
+                self._load_catalog(picker, refresh),
+                name=f"review {kind} catalog",
+            )
+
+        return MenuOption(
+            _ReviewNavigation.BASE_BRANCH if branch else _ReviewNavigation.COMMIT,
+            "Review against a base branch" if branch else "Review a commit",
+            "(PR Style)" if branch else "",
+            compact_label="Base branch" if branch else "Commit",
+            child_menu=lambda: replace(picker, status="Loading…", search_empty_text="", on_open=start_load),
         )
 
-    async def _load_catalog(self, identity: ViewIdentity, picker: MenuRequest) -> None:
+    async def _load_catalog(self, picker: MenuRequest, refresh: MenuRefresh) -> None:
         """只更新发起查询的视图，关闭或重新打开后的迟到结果失效。"""
         try:
-            if identity.view_id == REVIEW_BRANCH_VIEW_ID:
+            if picker.view_id == REVIEW_BRANCH_VIEW_ID:
                 catalog = await self._catalog.branch_catalog(self._workspace)
                 current = catalog.current_branch or "(detached HEAD)"
                 options = tuple(
@@ -263,8 +242,7 @@ class ReviewMenuController:
                 footer_hint=CLOSE_MENU_FOOTER_HINT,
                 footer_tone=MenuFooterTone.SECONDARY,
             )
-        if self._runtime.active_menu_view_identity() == identity:
-            self._runtime.update_menu(result)
+        refresh(result)
 
 
 def _is_review_target(value: ReviewMenuResult) -> bool:

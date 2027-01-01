@@ -300,12 +300,10 @@ def render_mcp_status(host: "TuiApplicationHost", request: McpControlRequest | N
     _present(host, view_type="tui.gap")
 
 
-def _push_service_actions(
-    runtime: TuiRuntime, snapshot: McpRuntimeSnapshot, service: McpServiceSnapshot,
-) -> None:
-    """把冻结的原始配置键带入共享菜单栈，返回时保留父级选择和滚动位置。"""
+def _service_actions(snapshot: McpRuntimeSnapshot, service: McpServiceSnapshot) -> MenuRequest:
+    """使用冻结的原始配置键生成服务操作菜单。"""
     target = McpSingleService(service.config_key)
-    runtime.push_menu(MenuRequest(
+    return MenuRequest(
         title=f"External MCP · {sanitize_terminal_line(service.config_key)}",
         view_id="mcp:service",
         status=_service_detail(service),
@@ -320,7 +318,7 @@ def _push_service_actions(
             )
             for action, detail in MCP_MENU_ACTIONS
         ),
-    ))
+    )
 
 
 async def choose_mcp_action(runtime: TuiRuntime, host: "TuiApplicationHost") -> McpControlRequest | None:
@@ -343,9 +341,7 @@ async def choose_mcp_action(runtime: TuiRuntime, host: "TuiApplicationHost") -> 
                 value=McpSingleService(service.config_key),
                 label=sanitize_terminal_line(service.config_key),
                 detail=_service_detail(service),
-                on_select=partial(_push_service_actions, runtime, snapshot, service),
-                dismiss_on_select=False,
-                dismiss_parent_on_child_accept=True,
+                child_menu=partial(_service_actions, snapshot, service),
             )
             for service in services
         ),

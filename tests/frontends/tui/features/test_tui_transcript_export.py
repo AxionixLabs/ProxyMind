@@ -250,6 +250,14 @@ async def test_export_conversation_matches_codex_file_menu_and_workspace(
     assert filename.surface_horizontal_inset == 0
     assert filename.initial_query == "session-sid_export_123.md"
     assert filename.text_input_mode is MenuTextInputMode.SINGLE_LINE
+    assert menu.handle_key_event(SimpleNamespace(key="escape", data=""))
+    assert menu.state.request is destination
+    assert menu.selected_index() == 1
+    assert not task.done()
+    assert not views
+    assert not list(tmp_path.iterdir())
+    menu._choose_index(1)
+    assert menu.state.query == filename.initial_query
     menu._update_query("custom.md")
     assert menu._submit_text_input(menu.state)
     await task
@@ -323,7 +331,7 @@ async def test_export_menu_surfaces_match_codex_layout() -> None:
         get_width=lambda: 80,
     )
 
-    destination_result = menu.push(_destination_menu(lambda: None))
+    destination_result = menu.push(_destination_menu(None))
     assert fragments_text(menu.fragments()) == (
         "  Export conversation\n"
         "  Save the complete conversation as Markdown\n\n"
@@ -396,7 +404,7 @@ async def test_filename_menu_exposes_real_cursor_only_while_editing() -> None:
     assert await filename_task is None
 
     destination_task = asyncio.create_task(
-        runtime.select_menu(_destination_menu(lambda: None))
+        runtime.select_menu(_destination_menu(None))
     )
     await asyncio.sleep(0)
 

@@ -689,7 +689,7 @@ async def test_menu_stack_keeps_parent_until_child_finishes() -> None:
 
 
 @pytest.mark.anyio
-async def test_menu_child_accept_can_dismiss_marked_parent() -> None:
+async def test_menu_child_accept_can_submit_to_parent() -> None:
     menu = TuiMenu(
         invalidate=lambda: None,
         focus_menu=lambda: None,
@@ -697,20 +697,18 @@ async def test_menu_child_accept_can_dismiss_marked_parent() -> None:
         get_width=lambda: 80,
     )
 
-    def open_child() -> None:
-        menu.push(MenuRequest(
+    def open_child() -> MenuRequest:
+        return MenuRequest(
             title="Child",
             options=(MenuOption("done", "Done"),),
-        ))
+        )
 
     root_task = asyncio.create_task(menu.request(MenuRequest(
         title="Root",
         options=(MenuOption(
             "open",
             "Open",
-            on_select=open_child,
-            dismiss_on_select=False,
-            dismiss_parent_on_child_accept=True,
+            child_menu=open_child,
         ),),
     )))
     await asyncio.sleep(0)
@@ -753,7 +751,7 @@ async def test_menu_bulk_dismiss_returns_zero_when_no_view_id_matches() -> None:
 
 
 @pytest.mark.anyio
-async def test_menu_child_cancel_clears_parent_completion_marker() -> None:
+async def test_menu_child_cancel_cannot_submit_or_dismiss_parent() -> None:
     menu = TuiMenu(
         invalidate=lambda: None,
         focus_menu=lambda: None,
@@ -761,20 +759,19 @@ async def test_menu_child_cancel_clears_parent_completion_marker() -> None:
         get_width=lambda: 80,
     )
 
-    def open_child() -> None:
-        menu.push(MenuRequest(
+    def open_child() -> MenuRequest:
+        return MenuRequest(
             title="Child",
             options=(MenuOption("done", "Done"),),
-        ))
+            cancel_value="cancel",
+        )
 
     root_task = asyncio.create_task(menu.request(MenuRequest(
         title="Root",
         options=(MenuOption(
             "open",
             "Open",
-            on_select=open_child,
-            dismiss_on_select=False,
-            dismiss_parent_on_child_accept=True,
+            child_menu=open_child,
         ),),
     )))
     await asyncio.sleep(0)
@@ -787,7 +784,8 @@ async def test_menu_child_cancel_clears_parent_completion_marker() -> None:
     assert child_state is not None
     assert child_state.completion is ViewCompletion.CANCELLED
     assert root_state is not None
-    assert not root_state.dismiss_after_child_accept
+    assert child_state.result == "cancel"
+    assert not root_state.future.done()
     assert menu.state is root_state
 
     menu.cancel()

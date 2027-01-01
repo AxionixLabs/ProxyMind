@@ -3,7 +3,10 @@
 
 import asyncio
 import typing
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    replace,
+)
 
 from agent.ports.environment import (
     EnvironmentSwitchError,
@@ -12,6 +15,7 @@ from agent.ports.environment import (
     SignInPrompt,
 )
 from frontends.terminal.text import sanitize_terminal_line
+from ..contracts.menu import MenuRefresh
 from ..core.models import (
     STANDARD_MENU_FOOTER_HINT,
     MenuDescriptionLayout,
@@ -27,13 +31,6 @@ from ..core.models import (
 if typing.TYPE_CHECKING:
     from ..runtime.ports import MenuSelectionPort
 
-    class _EnvironmentMenuPort(MenuSelectionPort, typing.Protocol):
-        """由 TUI 运行时在一次环境选择中维护菜单栈，地址页取消时恢复原菜单。"""
-
-        def push_menu(self, request: MenuRequest) -> None:
-            """同步压入子菜单，让后续按键交给新视图。"""
-            ...
-
 
 @dataclass(frozen=True, slots=True, repr=False)
 class _ServerAddress:
@@ -42,16 +39,9 @@ class _ServerAddress:
     url: str
 
 
-def _server_option(
-    runtime: "_EnvironmentMenuPort",
-    value: str,
-    label: str,
-    detail: str = "",
-    *,
-    current: str | None = None,
-) -> MenuOption:
-    """把地址编辑器作为子菜单打开，只有提交地址才完成父菜单。"""
-    editor = MenuRequest(
+def _server_editor(current: str | None = None) -> MenuRequest:
+    """构造不写入主输入历史的地址输入页。"""
+    return MenuRequest(
         title="Cloud server",
         view_id="env:server",
         status="Enter a trusted HTTPS address.",
@@ -65,12 +55,6 @@ def _server_option(
         show_option_gutter=False,
         separate_options=False,
         surface_horizontal_inset=0,
-    )
-    return MenuOption(
-        value, label, detail,
-        on_select=lambda: runtime.push_menu(editor),
-        dismiss_on_select=False,
-        dismiss_parent_on_child_accept=True,
     )
 
 
@@ -107,23 +91,20 @@ async def _connect(
     method: LoginMethod | None,
 ) -> bool | None:
     """并行等待连接与取消，返回空值表示用户关闭了临时菜单。"""
-    updates: asyncio.Queue[SignInPrompt | None] = asyncio.Queue()
-    connection = asyncio.create_task(
-        environment.switch_cloud(server_url, method, updates.put_nowait),
-        name="cloud sign-in",
-    )
-    menu = asyncio.create_task(runtime.select_menu(_waiting_menu(None)))
-    prompt = asyncio.create_task(updates.get())
+    ready: asyncio.Future[MenuRefresh] = asyncio.get_running_loop().create_future()
+
+    async def connect() -> bool:
+        """等待取消入口就绪，再用同一个菜单展示授权和启动状态。"""
+        refresh = await ready
+        return await environment.switch_cloud(
+            server_url, method, lambda item: refresh(_waiting_menu(item, starting=item is None)),
+        )
+
+    waiting = replace(_waiting_menu(None), on_open=ready.set_result)
+    menu = asyncio.create_task(runtime.select_menu(waiting))
+    connection = asyncio.create_task(connect(), name="cloud sign-in")
     try:
-        while not connection.done() and not menu.done():
-            await asyncio.wait((connection, menu, prompt), return_when=asyncio.FIRST_COMPLETED)
-            if connection.done() or menu.done():
-                break
-            item = prompt.result()
-            menu.cancel()
-            await asyncio.gather(menu, return_exceptions=True)
-            menu = asyncio.create_task(runtime.select_menu(_waiting_menu(item, starting=item is None)))
-            prompt = asyncio.create_task(updates.get())
+        await asyncio.wait((connection, menu), return_when=asyncio.FIRST_COMPLETED)
         if not connection.done():
             menu.result()
             connection.cancel()
@@ -134,12 +115,11 @@ async def _connect(
     finally:
         menu.cancel()
         connection.cancel()
-        prompt.cancel()
-        await asyncio.gather(menu, connection, prompt, return_exceptions=True)
+        await asyncio.gather(menu, connection, return_exceptions=True)
 
 
 async def _cloud_menu(
-    runtime: "_EnvironmentMenuPort",
+    runtime: "MenuSelectionPort",
     environment: ExecutionEnvironment,
     server: str,
 ) -> bool:
@@ -168,7 +148,7 @@ async def _cloud_menu(
             )
         else:
             options = (MenuOption("connect", "Retry" if error else "Reconnect"),)
-        options += (_server_option(runtime, "change", "Change server", current=saved),)
+        options += (MenuOption("change", "Change server", child_menu=lambda: _server_editor(saved)),)
         if server == saved and action != "sign-in":
             options += (MenuOption("sign-out", "Sign out", "Revoke access and use Local"),)
         selected = await runtime.select_menu(MenuRequest(
@@ -194,7 +174,7 @@ async def _cloud_menu(
 
 
 async def choose_environment(
-    runtime: "_EnvironmentMenuPort",
+    runtime: "MenuSelectionPort",
     environment: ExecutionEnvironment,
 ) -> bool:
     """选择执行位置，取消菜单或重复选择本地时保持原会话。"""
@@ -202,7 +182,7 @@ async def choose_environment(
     saved = environment.server_url
     cloud = (
         MenuOption("cloud", "Cloud", saved, is_current=remote)
-        if saved else _server_option(runtime, "cloud", "Cloud", "Connect to a server")
+        if saved else MenuOption("cloud", "Cloud", "Connect to a server", child_menu=_server_editor)
     )
     selected = await runtime.select_menu(MenuRequest(
         title="Execution environment",

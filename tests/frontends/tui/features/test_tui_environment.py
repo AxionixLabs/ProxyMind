@@ -207,11 +207,13 @@ async def test_escape_cancels_pending_login_and_preserves_local_draft(starting):
         await _menu(runtime, "env:cloud")
         runtime.screen.menu.finish("browser")
         await _menu(runtime, "env:waiting", LINK)
+        sign_in = runtime.screen.menu.state
         if starting:
             authorized.set()
             waiting = await _menu(runtime, "env:waiting", "Retrying automatically")
             assert waiting.title == "Starting cloud environment…"
             assert LINK not in str(waiting.body)
+            assert runtime.screen.menu.state is sign_in
         _press(runtime, Keys.Escape)
         assert await asyncio.wait_for(task, 2) is DispatchAction.HANDLED
         assert cancelled.is_set()

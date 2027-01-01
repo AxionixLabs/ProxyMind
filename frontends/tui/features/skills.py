@@ -35,7 +35,7 @@ _SKILL_MANAGE_FOOTER: typing.Final[MenuFooterHint] = MenuFooterHint(
             (MenuShortcutAction.TOGGLE, MenuShortcutAction.ACCEPT),
             "to toggle",
         ),
-        MenuFooterCommand((MenuShortcutAction.CANCEL,), "to close"),
+        MenuFooterCommand((MenuShortcutAction.CANCEL,), "to go back"),
     ),
     separator="; ",
 )
@@ -57,7 +57,7 @@ async def choose_skill(
         runtime.open_skill_search()
 
 
-def _root_request(manage: typing.Callable[[], None]) -> MenuRequest:
+def _root_request(manage: typing.Callable[[], MenuRequest]) -> MenuRequest:
     """构造 `/skills` 一级动作菜单。"""
     return MenuRequest(
         title="Skills",
@@ -76,7 +76,7 @@ def _root_request(manage: typing.Callable[[], None]) -> MenuRequest:
                 label="Enable/Disable Skills",
                 compact_label="Manage",
                 detail="Enable or disable skills.",
-                on_select=manage,
+                child_menu=manage,
                 dismiss_on_select=False,
             ),
         ),
@@ -87,8 +87,8 @@ def _manage_skills(
     runtime: SkillRuntimePort,
     config_session: ConfigSession,
     all_skills: tuple[SkillSpec, ...]
-) -> None:
-    """打开可搜索的启用状态菜单并自动保存每次切换。"""
+) -> MenuRequest:
+    """生成可搜索的启用状态菜单并自动保存每次切换。"""
     config = config_session.load()
 
     selection = SkillSelection.parse(config.get("skills"))
@@ -112,9 +112,7 @@ def _manage_skills(
         runtime.input_model.set_skills(SkillSelection.parse(saved.get("skills")).selected(all_skills))
         runtime.update_menu(_manage_request(all_skills, enabled_state, toggle))
 
-    runtime.update_menu(
-        _manage_request(all_skills, enabled_state, toggle)
-    )
+    return _manage_request(all_skills, enabled_state, toggle)
 
 
 def _manage_request(

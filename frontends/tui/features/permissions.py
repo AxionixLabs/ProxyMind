@@ -19,7 +19,6 @@ from agent.ports.presentation import (
 )
 from metadata import const
 from ..core.models import (
-    MenuActionKind,
     MenuOption,
     MenuRequest,
     STANDARD_MENU_FOOTER_HINT
@@ -131,20 +130,6 @@ def _permission_confirmation_menu(
     )
 
 
-def _queue_permission_confirmation(
-    runtime: "TuiRuntime",
-    settings: PermissionSettings
-) -> None:
-    """把权限确认子菜单排入当前菜单会话。"""
-    runtime.emit_menu_action(
-        lambda: runtime.push_menu(
-            _permission_confirmation_menu(runtime, settings),
-        ),
-        name="tui permissions navigation",
-        kind=MenuActionKind.NAVIGATION,
-    )
-
-
 def _permission_menu_value(value: typing.Any) -> PermissionMenuValue | None:
     """验证菜单返回值是否为权限预设标识。"""
     if value == "read-only":
@@ -181,20 +166,12 @@ async def choose_permissions_mode(
 
         requires_confirmation = menu_value == "full-access"
 
-        def open_confirmation() -> None:
-            """打开 Full Access 的二次确认菜单。"""
-            _queue_permission_confirmation(runtime, settings)
-
         return MenuOption(
             value=menu_value,
             label=option_label,
             compact_label={"ask-for-approval": "Ask me", "approve-for-me": "Auto review"}.get(menu_value, ""),
             detail=option_detail,
-            on_select=(
-                open_confirmation if requires_confirmation else None
-            ),
-            dismiss_on_select=not requires_confirmation,
-            dismiss_parent_on_child_accept=requires_confirmation,
+            child_menu=(lambda: _permission_confirmation_menu(runtime, settings)) if requires_confirmation else None,
             is_current=settings == current,
         )
 

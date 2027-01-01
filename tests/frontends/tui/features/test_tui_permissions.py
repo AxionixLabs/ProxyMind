@@ -126,8 +126,7 @@ async def test_full_access_opens_confirmation_child_and_applies_mode(
     root = runtime.screen.menu.state
     assert root is not None
     assert root.request.view_id == "permissions:root"
-    assert root.request.options[3].dismiss_on_select is False
-    assert root.request.options[3].dismiss_parent_on_child_accept is True
+    assert root.request.options[3].child_menu is not None
 
     runtime.screen.menu._choose_index(3)
     await asyncio.sleep(0)
@@ -185,10 +184,10 @@ async def test_permissions_confirmation_escape_returns_to_root(
 
     runtime.screen.menu._set_selection(3)
     runtime.screen.menu._choose_index(3)
-    await asyncio.sleep(0)
     assert runtime.screen.menu.active_view_id() == "permissions:confirm:full-access"
 
-    runtime.cancel_menu()
+    assert runtime.screen.menu.handle_key_event(SimpleNamespace(key="escape", data=""))
+    await asyncio.sleep(0)
     assert runtime.screen.menu.active_view_id() == "permissions:root"
     assert runtime.screen.menu.state is not None
     assert runtime.screen.menu.state.selected == 3

@@ -2,6 +2,7 @@
 # Notes: ==== Runtime ====
 
 import typing
+from functools import partial
 from pathlib import Path
 
 from agent.application.hooks.catalog import (
@@ -18,7 +19,6 @@ from infrastructure.config.schema import ConfigValidationError
 from infrastructure.config.store import ConfigStoreError
 from ..core.models import (
     CLOSE_MENU_FOOTER_HINT,
-    MenuActionKind,
     MenuColumnWidthMode,
     MenuDescriptionLayout,
     MenuFooterCommand,
@@ -149,27 +149,6 @@ def _refresh_catalog(
         return fallback
 
 
-def _push_hook_list(
-    runtime: "TuiRuntime",
-    host: HookUiHostPort,
-    workspace: Path,
-    catalog: HookCatalogSnapshot,
-    event: str
-) -> None:
-    """压入指定事件的 Hook 列表。"""
-    runtime.emit_menu_action(
-        lambda: runtime.push_menu(_hook_list_request(
-            runtime,
-            host,
-            workspace,
-            catalog,
-            event,
-        )),
-        name="tui hook navigation",
-        kind=MenuActionKind.NAVIGATION,
-    )
-
-
 def _detail_line(label: str, value: str) -> str:
     """生成对齐的详情行。"""
     return f"{label:<{max(10, len(label) + 1)}}{value}"
@@ -251,7 +230,6 @@ def _hook_list_request(
         runtime.emit_menu_action(
             start_action,
             name="tui hook menu action",
-            kind=MenuActionKind.DOMAIN,
         )
 
     def selected_hook() -> HookCatalogEntry | None:
@@ -448,7 +426,7 @@ def _hook_root_request(
     """生成带有事件导航回调的 Hook 根菜单。"""
     return hook_event_menu(
         catalog,
-        on_event=lambda event: _push_hook_list(
+        event_menu=lambda event: _hook_list_request(
             runtime,
             host,
             workspace,
@@ -468,7 +446,7 @@ def _hook_root_request(
 def hook_event_menu(
     catalog: HookCatalogSnapshot,
     *,
-    on_event: typing.Callable[[str], None] | None = None,
+    event_menu: typing.Callable[[str], MenuRequest] | None = None,
     on_trust: typing.Callable[[], None] | None = None,
     on_ctrl_c: typing.Callable[[], bool] | None = None
 ) -> MenuRequest:
@@ -571,12 +549,8 @@ def hook_event_menu(
                     else ("class:tui-menu.label", "class:tui-menu.detail",
                           "class:tui-menu.detail", "class:tui-menu.detail")
                 ),
-                on_select=(
-                    lambda event_value=item.event: on_event(event_value)
-                    if on_event is not None
-                    else None
-                ),
-                dismiss_on_select=on_event is None,
+                child_menu=partial(event_menu, item.event) if event_menu is not None else None,
+                dismiss_on_select=event_menu is None,
             )
             for item in catalog.events
         ),

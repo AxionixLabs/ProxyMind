@@ -116,9 +116,6 @@ class _Runtime:
             return result
         return None
 
-    def push_menu(self, request: MenuRequest) -> None:
-        self.menu.push(request)
-
     def start_background_task(
         self,
         coroutine: Coroutine[None, None, None],
@@ -128,12 +125,6 @@ class _Runtime:
         task = asyncio.create_task(coroutine, name=name)
         self.tasks.append(task)
         return task
-
-    def active_menu_view_identity(self):
-        return self.menu.active_view_identity()
-
-    def update_menu(self, request: MenuRequest) -> None:
-        self.menu.update(request)
 
 
 def _event(key, data: str = ""):

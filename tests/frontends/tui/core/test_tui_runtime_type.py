@@ -15,7 +15,6 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from frontends.runtime import PassiveFrontendRuntime
 from frontends.tui.core.models import (
     FragmentBlock,
-    MenuActionKind,
     MenuOption,
     MenuRequest,
 )
@@ -144,24 +143,20 @@ async def test_stale_menu_action_cannot_run_in_replacement_session() -> None:
 
 
 @pytest.mark.anyio
-async def test_menu_action_failure_opens_child_and_keeps_current_root() -> None:
+async def test_menu_navigation_failure_opens_child_and_keeps_current_root() -> None:
     runtime = TuiRuntime()
+
+    def fail() -> MenuRequest:
+        raise ValueError("navigation failed")
+
     root_task = asyncio.create_task(runtime.select_menu(MenuRequest(
         title="Root",
         view_id="root",
-        options=(MenuOption("root", "Root"),),
+        options=(MenuOption("root", "test navigation", child_menu=fail),),
     )))
     await asyncio.sleep(0)
 
-    def fail() -> None:
-        raise ValueError("navigation failed")
-
-    assert runtime.emit_menu_action(
-        fail,
-        name="test navigation",
-        kind=MenuActionKind.NAVIGATION,
-    )
-    await asyncio.sleep(0)
+    runtime.screen.menu._choose_index(0)
 
     state = runtime.screen.menu.state
     assert state is not None
@@ -194,7 +189,6 @@ async def test_menu_action_failure_after_session_close_does_not_reopen_menu() ->
     assert runtime.emit_menu_action(
         close_then_fail,
         name="test domain action",
-        kind=MenuActionKind.DOMAIN,
     )
     await asyncio.sleep(0)
 
@@ -204,6 +198,51 @@ async def test_menu_action_failure_after_session_close_does_not_reopen_menu() ->
         "test domain action: ValueError: late failure" in text
         for _style, text in runtime.document.transcript_fragments(width=80)
     )
+
+
+@pytest.mark.anyio
+async def test_cancelling_nested_request_removes_its_children_and_keeps_the_parent() -> None:
+    runtime = TuiRuntime()
+    menu = runtime.screen.menu
+    root = menu.push(MenuRequest("Root", view_id="same", body=("Root",)))
+    nested = asyncio.create_task(runtime.select_menu(MenuRequest(
+        "Nested", view_id="same", body=("Nested",),
+    )))
+    await asyncio.sleep(0)
+    assert menu.state.request.title == "Nested"
+    leaf = menu.push(MenuRequest("Leaf", body=("Leaf",)))
+    nested.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await nested
+    assert leaf.done() and leaf.result() is None
+    assert menu.state.future is root
+    assert runtime.screen.bottom_pane.is_active("menu")
+    menu.cancel()
+    assert runtime.screen.bottom_pane.input_visible
+    await runtime.close()
+
+
+@pytest.mark.anyio
+async def test_menu_refresh_belongs_only_to_the_open_view_even_after_reentry() -> None:
+    runtime = TuiRuntime()
+    menu = runtime.screen.menu
+    updates = []
+    editor = MenuRequest("Loading", view_id="results", searchable=True, on_open=updates.append)
+    root = menu.push(MenuRequest("Root", options=(MenuOption("open", "Open", child_menu=lambda: editor),)))
+    menu._choose_index(0)
+    menu.cancel()
+    menu._choose_index(0)
+    assert menu.handle_paste("draft")
+    updates[0](MenuRequest("Stale", view_id="results", searchable=True))
+    assert menu.state.request.title == "Loading"
+    updates[1](MenuRequest("Ready", view_id="results", searchable=True))
+    assert menu.state.request.title == "Ready"
+    assert menu.state.query == "draft"
+    assert len(updates) == 2
+    menu.cancel()
+    assert not root.done()
+    menu.cancel()
+    await runtime.close()
 
 
 @pytest.mark.anyio
@@ -402,8 +441,6 @@ async def test_menu_view_protocol_exposes_completion_and_routing_contract() -> N
     assert view.selected_index() == 0
     assert view.active_tab_id() is None
     assert not view.is_complete()
-    assert not view.dismiss_after_child_accept()
-    view.clear_dismiss_after_child_accept()
     assert view.handle_key_event(SimpleNamespace(key="down", data=""))
     assert menu.state is not None
     assert menu.state.selected == 0
@@ -463,9 +500,12 @@ async def test_stale_parent_view_cannot_route_input_to_child() -> None:
 
     assert not root_view.on_ctrl_c()
     assert not root_view.handle_paste("root")
+    assert not root_view.handle_key_event(SimpleNamespace(key="escape", data="\x1b"))
     assert runtime.screen.menu.active_view_id() == "child"
 
-    runtime.cancel_menu()
+    assert child_view.handle_key_event(SimpleNamespace(key="escape", data="\x1b"))
+    assert not child_view.handle_key_event(SimpleNamespace(key="escape", data="\x1b"))
+    assert runtime.screen.menu.active_view_id() == "root"
     runtime.cancel_menu()
     assert await child_future is None
     assert await root_future is None

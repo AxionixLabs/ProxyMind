@@ -86,7 +86,6 @@ from .models import (
     CLOSE_MENU_FOOTER_HINT,
     FragmentBlock,
     MenuAction,
-    MenuActionKind,
     MenuRequest,
     StaticPagerRequest,
     TranscriptBacktrackRequest,
@@ -678,15 +677,9 @@ class TuiRuntime(object):
         detail = sanitize_terminal_line(str(error))
         description = error_type if not detail else f"{error_type}: {detail}"
 
-        title = (
-            "Menu navigation failed"
-            if action.kind is MenuActionKind.NAVIGATION
-            else "Menu action failed"
-        )
-
         self.push_menu(MenuRequest(
-            title=title,
-            view_id=f"menu:failure:{action.kind.value}",
+            title="Menu action failed",
+            view_id="menu:failure:domain",
             status=sanitize_terminal_line(action.name),
             body=(f"Failed: {description}"[:280],),
             help_text="",
@@ -876,16 +869,14 @@ class TuiRuntime(object):
         action: typing.Callable[[], None],
         *,
         name: str = "tui menu action",
-        kind: MenuActionKind = MenuActionKind.DOMAIN
     ) -> bool:
-        """把菜单导航或业务动作排到下一次事件循环。"""
+        """把菜单业务操作排到下一次事件循环，忽略已经关闭的会话。"""
         if self._closing:
             return False
         self._menu_actions.append(MenuAction(
             action,
             name=name,
             session_id=self.screen.menu.active_session_id,
-            kind=kind,
         ))
         if not self._menu_action_scheduled:
             self._menu_action_scheduled = True

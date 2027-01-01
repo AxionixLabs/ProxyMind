@@ -203,7 +203,12 @@ async def test_manage_agents_back_returns_to_agent_list() -> None:
     task = asyncio.create_task(manage_agents(runtime, host))
     await _wait_for_menu(runtime, "Sub-agents")
     runtime.screen.menu._choose_index(1)
-    await _wait_for_menu(runtime, "Agent actions")
+    assert runtime.screen.menu.state.request.title == "Agent actions"
+    assert runtime.screen.menu.handle_key_event(SimpleNamespace(key="escape", data=""))
+    await asyncio.sleep(0)
+    assert runtime.screen.menu.state.request.title == "Sub-agents"
+    assert runtime.screen.menu.selected_index() == 1
+    runtime.screen.menu._choose_index(1)
     runtime.screen.menu._choose_index(1)
 
     await _wait_for_menu(runtime, "Sub-agents")

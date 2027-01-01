@@ -87,9 +87,7 @@ async def export_conversation(
     path = requested_path.strip()
 
     if not path:
-        destination = await runtime.select_menu(_destination_menu(
-            lambda: runtime.update_menu(_filename_prompt(host.conversation.sid)),
-        ))
+        destination = await runtime.select_menu(_destination_menu(host.conversation.sid))
         if destination == "clipboard":
             await _copy_export(host, exporter, cells)
             return None
@@ -107,7 +105,7 @@ def _runtime_cells(runtime: "TuiRuntime") -> tuple[TranscriptBlock, ...]:
     return (*snapshot.committed_cells, *live_cells)
 
 
-def _destination_menu(save: typing.Callable[[], None]) -> MenuRequest:
+def _destination_menu(session_id: str | None) -> MenuRequest:
     """返回与 Codex 文案和排列一致的导出目的地菜单。"""
     return MenuRequest(
         title="Export conversation",
@@ -125,8 +123,7 @@ def _destination_menu(save: typing.Callable[[], None]) -> MenuRequest:
                 value="file",
                 label="Save to file",
                 detail="Choose a Markdown filename",
-                on_select=save,
-                dismiss_on_select=False,
+                child_menu=lambda: _filename_prompt(session_id),
             ),
         ),
     )

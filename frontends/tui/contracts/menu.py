@@ -42,12 +42,6 @@ class MenuTextInputMode(str, Enum):
     MULTILINE = "multiline"
 
 
-class MenuActionKind(str, Enum):
-    """区分菜单导航事件和领域操作事件。"""
-    NAVIGATION = "navigation"
-    DOMAIN = "domain"
-
-
 class MenuEmptyAcceptAction(str, Enum):
     """描述菜单没有可选结果时确认键的行为。"""
     CANCEL = "cancel"
@@ -80,6 +74,7 @@ class MenuFooterHint:
 
 
 MenuFooterValue: typing.TypeAlias = str | MenuFooterHint
+MenuRefresh: typing.TypeAlias = typing.Callable[["MenuRequest"], None]
 
 STANDARD_MENU_FOOTER_HINT: typing.Final[MenuFooterHint] = MenuFooterHint(
     commands=(
@@ -103,13 +98,17 @@ CLOSE_MENU_FOOTER_HINT: typing.Final[MenuFooterHint] = MenuFooterHint(
 
 @dataclass(frozen=True, slots=True)
 class MenuOption(object):
-    """描述运行期选择菜单中的一项。"""
+    """描述菜单选项。子菜单工厂只构造请求，由控制器同步入栈，普通操作使用 on_select。
+
+    dismiss_on_select 决定本项直接选中或子菜单提交时是否完成当前菜单。
+    子菜单取消只恢复本层，不提交选项值。
+    """
     value: typing.Any
     label: str
     detail: str = ""
     on_select: typing.Callable[[], None] | None = None
     dismiss_on_select: bool = True
-    dismiss_parent_on_child_accept: bool = False
+    child_menu: typing.Callable[[], "MenuRequest"] | None = None
     disabled: bool = False
     disabled_reason: str = ""
     selected_detail: str = ""
@@ -142,11 +141,10 @@ class MenuTab(object):
 
 @dataclass(frozen=True, slots=True)
 class MenuAction(object):
-    """描述一次需要在菜单事件边界执行的动作。"""
+    """描述一次需要在下一次事件循环执行的菜单业务操作。"""
     callback: typing.Callable[[], None]
     name: str = "tui menu action"
     session_id: int | None = None
-    kind: MenuActionKind = MenuActionKind.DOMAIN
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +173,11 @@ class MenuPage:
 
 @dataclass(frozen=True, slots=True)
 class MenuRequest(object):
-    """描述运行期内嵌菜单及生命周期回调；标题可使用按宽度换行的样式片段。"""
+    """描述运行期内嵌菜单。on_open 只在入栈时调用一次。
+
+    回调可启动异步工作，在同一事件循环用收到的刷新函数更新本页。
+    页面关闭后刷新失效，不能借此打开新页面或提交选择。
+    """
     title: str | FormattedLine
     options: tuple[MenuOption, ...] = ()
     body: tuple[str, ...] = ()
@@ -184,6 +186,7 @@ class MenuRequest(object):
     help_text: str = ""
     view_id: str | None = None
     generation: int = 0
+    on_open: typing.Callable[[MenuRefresh], None] | None = None
     searchable: bool = False
     text_input_mode: MenuTextInputMode = MenuTextInputMode.NONE
     text_input_max_rows: int = 1

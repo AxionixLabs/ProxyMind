@@ -38,19 +38,13 @@ class MenuViewOwner(typing.Protocol):
 
     def selected_index(self, state: typing.Any) -> int | None: ...
 
-    def handle_key_event(self, event: typing.Any) -> bool: ...
+    def handle_key_event(self, event: typing.Any, state: "MenuState") -> bool: ...
 
     def on_ctrl_c(self, state: typing.Any) -> bool: ...
 
     def handle_paste(self, text: str, state: typing.Any) -> bool: ...
 
     def result(self, state: typing.Any) -> typing.Any: ...
-
-    @staticmethod
-    def state_dismisses_after_child_accept(state: typing.Any) -> bool: ...
-
-    @staticmethod
-    def clear_state_child_dismissal(state: typing.Any) -> None: ...
 
 
 @dataclass(slots=True)
@@ -61,7 +55,7 @@ class MenuState(object):
     future: asyncio.Future[typing.Any]
     selected: int
     session_id: int
-    dismiss_after_child_accept: bool
+    submit_to_parent: bool
     completion: ViewCompletion | None
     result: typing.Any
     query: str
@@ -123,7 +117,7 @@ class MenuView(object):
 
     def handle_key_event(self, event: typing.Any) -> bool:
         """把按键交给菜单局部绑定处理。"""
-        return self.owner.handle_key_event(event)
+        return self.owner.handle_key_event(event, self.state)
 
     def on_ctrl_c(self) -> bool:
         return self.owner.on_ctrl_c(self.state)
@@ -140,14 +134,6 @@ class MenuView(object):
 
     def result(self) -> typing.Any:
         return self.owner.result(self.state)
-
-    def dismiss_after_child_accept(self) -> bool:
-        """返回子菜单成功后是否继续关闭当前父菜单。"""
-        return self.owner.state_dismisses_after_child_accept(self.state)
-
-    def clear_dismiss_after_child_accept(self) -> None:
-        """清除子菜单取消后遗留的父级关闭标记。"""
-        self.owner.clear_state_child_dismissal(self.state)
 
 
 if __name__ == '__main__':

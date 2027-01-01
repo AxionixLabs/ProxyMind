@@ -177,7 +177,7 @@ async def test_manage_skills_toggles_persist_and_refresh_input_snapshot(
     assert tuple(
         command.description
         for command in manage_request.footer_hint.commands
-    ) == ("to toggle", "to close")
+    ) == ("to toggle", "to go back")
     assert manage_request.search_help_text == "Type to search skills"
     assert manage_request.search_prompt_prefix == "> "
     assert manage_request.search_prompt_style == (
@@ -201,6 +201,9 @@ async def test_manage_skills_toggles_persist_and_refresh_input_snapshot(
     assert runtime.input_model.skills == (skill,)
     assert menu.state.query == "APP"
     menu.cancel()
+    assert menu.active_view_id() == "skills:root"
+    assert menu.selected_index() == 1
+    menu.cancel()
     await task
 
 
@@ -220,6 +223,8 @@ async def test_reenable_only_selected_skill_preserves_allowlist(tmp_path):
     option.on_select()
     assert runtime.input_model.skills == (first,)
     assert session.load()["skills"]["enabled"] == ["first"]
+    menu.cancel()
+    assert menu.active_view_id() == "skills:root"
     menu.cancel()
     await task
 
@@ -251,7 +256,7 @@ async def test_manage_skills_uses_compact_search_layout_and_empty_state(
         "  > ",
         "\u203a [x] Browser  通过截图测试灯具业务。",
         "  ",
-        "  Press space or enter to toggle; esc to close",
+        "  Press space or enter to toggle; esc to go back",
     ))
 
     menu._update_query("q")
@@ -264,7 +269,7 @@ async def test_manage_skills_uses_compact_search_layout_and_empty_state(
         "  > q",
         "  no matches",
         "  ",
-        "  Press space or enter to toggle; esc to close",
+        "  Press space or enter to toggle; esc to go back",
     ))
     assert ("class:tui-menu.search.placeholder", "> ") in fragments
     assert ("class:tui-menu.search", "q") in fragments

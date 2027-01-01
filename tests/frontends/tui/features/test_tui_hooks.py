@@ -496,7 +496,7 @@ async def test_hooks_browser_opens_and_returns_to_review_event(tmp_path) -> None
     )
     task = asyncio.create_task(menu.request(hook_event_menu(
         catalog,
-        on_event=lambda event: menu.push(hook_list_menu(catalog, event)),
+        event_menu=lambda event: hook_list_menu(catalog, event),
     )))
     await asyncio.sleep(0)
 
@@ -555,11 +555,12 @@ async def test_hooks_browser_escape_returns_to_events_before_closing(
     task = asyncio.create_task(manage_hooks(runtime, host))
     await _wait_for_menu(runtime, "Hooks")
     runtime.screen.menu._choose_index(0)
-    await _wait_for_menu(runtime, "PreToolUse hooks")
+    assert runtime.screen.menu.active_view_id() == "hooks:list:PreToolUse"
 
     assert runtime.screen.menu.handle_key_event(
         SimpleNamespace(key="escape", data="")
     )
+    await asyncio.sleep(0)
     await _wait_for_menu(runtime, "Hooks")
     assert runtime.screen.menu.active
 
