@@ -24,6 +24,7 @@ from tools import sky_source
 
 
 BASE = "https://downloads.invalid"
+PIN = "a" * 40
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +62,8 @@ def test_default_build_produces_complete_manual_release(tmp_path, ops, machine):
         patch.object(release, "run") as run,
         patch.object(release, "prepare_kernel", return_value=kernel) as prepare_kernel,
         patch.object(release, "check_server"),
-        patch.object(release, "prepare_script", return_value=tmp_path / "sky"),
+        patch.object(sky_source, "resolve", return_value=PIN) as resolve,
+        patch.object(release, "prepare_script", return_value=tmp_path / "sky") as script,
         patch.object(release.runtime_rg, "prepare", return_value=tmp_path / "rg"),
         patch.object(release, "prepare_installer", return_value=runtime) as prepare,
         patch.object(release, "verify_installer", return_value="digest") as verify_installer,
@@ -73,6 +75,9 @@ def test_default_build_produces_complete_manual_release(tmp_path, ops, machine):
     ):
         build.main([])
     prepare_kernel.assert_called_once_with(tmp_path)
+    resolve.assert_called_once_with()
+    assert script.call_args.args[2] == PIN
+    assert next((tmp_path / "artifacts/release").glob("*/*/sky-revision.txt")).read_text().strip() == PIN
     verify_installer.assert_called_once_with(ops, kernel.bundle, runtime.installer)
     assert set(prepare.call_args.args[1]) == {"kernel", "sky", "rg"}
     assert prepare.call_args.args[3] is publisher.return_value
@@ -83,33 +88,52 @@ def test_default_build_produces_complete_manual_release(tmp_path, ops, machine):
     export.assert_called_once_with(tmp_path / "artifacts/r2", publisher.return_value, runtime.artifacts)
 
 
+def test_sky_main_and_explicit_revision():
+    with patch.object(sky_source, "run", return_value=PIN + "\trefs/heads/main") as git:
+        assert sky_source.resolve({}) == PIN
+        git.assert_called_once_with(sky_source.ROOT, "git", "ls-remote", "--exit-code", "--refs",
+                                    sky_source.SKY_REPOSITORY, "refs/heads/main", capture=True)
+        assert sky_source.resolve({"SKY_REVISION": "f"*40}) == "f"*40
+        for bad in ("main", "", "0"*40, "f"*39, "F"*40):
+            with pytest.raises(AppError):
+                sky_source.resolve({"SKY_REVISION": bad})
+        assert git.call_count == 1
+        git.return_value = PIN + "\trefs/heads/other"
+        with pytest.raises(AppError):
+            sky_source.resolve({})
+
+
 @pytest.mark.parametrize(("revision", "status"), [
-    (sky_source.SKY_REVISION, ""), ("0" * 40, ""), (sky_source.SKY_REVISION, " M package-lock.json"),
+    (PIN, ""), ("0" * 40, ""), (PIN, " M package-lock.json"),
 ])
 def test_sky_build_only_runs_on_a_clean_pinned_checkout(tmp_path, revision, status):
     with (
-        patch.object(sky_source, "run", side_effect=["", "", "", revision, status, ""]) as git,
+        patch.object(sky_source, "_repository", return_value=tmp_path.as_uri()) as repository,
+        patch.object(sky_source, "run", side_effect=["", "", "", "", revision, status, "", revision, status]) as git,
         patch.object(release, "run") as run,
     ):
-        if revision == sky_source.SKY_REVISION and not status:
-            assert release.prepare_script(tmp_path, None) == tmp_path / "Sky/dist/cua_node"
-            assert git.call_args.args[3:] == ("drivers/computer/contract.py", "mcp", str(Path(sky_source.__file__).resolve().parents[1]))
+        if revision == PIN and not status:
+            assert release.prepare_script(tmp_path, None, PIN) == tmp_path / "Sky/dist/cua_node"
+            assert git.call_args_list[6].args[3:] == ("drivers/computer/contract.py", "mcp", str(Path(sky_source.__file__).resolve().parents[1]))
+            assert git.call_args.args[1:] == ("git", "status", "--porcelain")
             assert [item.args[1] for item in run.call_args_list] == ["npm", "npm", "node"]
             assert "tests/standalone.test.mjs" in run.call_args.args
         else:
             with pytest.raises(AppError, match="clean Sky checkout"):
-                release.prepare_script(tmp_path, None)
+                release.prepare_script(tmp_path, None, PIN)
             run.assert_not_called()
     assert all(item.args[0] == tmp_path / "Sky" for item in git.call_args_list + run.call_args_list)
-    assert git.call_args_list[1].args[-2:] == (sky_source.SKY_REPOSITORY, sky_source.SKY_REVISION)
+    repository.assert_called_once_with(PIN)
+    assert git.call_args_list[1].args[-2:] == (tmp_path.as_uri(), PIN)
+    assert git.call_args_list[2].args[2:] == ("fsck", "--strict", "--no-reflogs", PIN)
 
 
 def test_worker_entry_must_be_pinned_before_packing(tmp_path):
     receipt = sky_receipt(tmp_path)
     with patch.object(release, "run") as prepare:
-        dist = release.prepare_script(tmp_path, receipt["root"])
+        dist = release.prepare_script(tmp_path, receipt["root"], None)
         with pytest.raises(AppError, match="absolute"):
-            release.prepare_script(tmp_path, "relative")
+            release.prepare_script(tmp_path, "relative", None)
         prepare.assert_not_called()
     channel = feed.Channel(BASE, "sky", receipt["target"])
     publisher = feed.Publisher(BASE, Ed25519PrivateKey.generate())

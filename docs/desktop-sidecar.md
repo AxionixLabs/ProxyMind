@@ -80,7 +80,7 @@ Sky 独立管理驱动的启动、协议握手、输入校验和回收。接口�
 python build.py cua
 ```
 
-默认组件版本为 `0.2.0`。脚本从 `tools/sky_source.py` 固定的 Sky 提交检出
+默认组件版本为 `0.2.0`。脚本从本次构建解析的 Sky main 或 `SKY_REVISION` 指定的完整提交检出
 `drivers/computer`，调用包内 `build_windows.py` 运行 Swift 测试并编译 release 版本。
 启动握手使用隔离的运行环境。宿主还会校验程序与 16 个 DLL 的 x64 原生 PE 标头、
 截图和输入能力、坐标单位以及空活动关闭。发行目录包含 `desktop-sidecar.exe`、Swift 与 VC
@@ -97,7 +97,7 @@ python -m pytest tests/infrastructure/sidecars/desktop tests/distribution/test_d
 ## macOS
 
 Swift 原生实现位于 Sky 的 `drivers/computer`，最低 macOS 14.2，仅支持 ARM64。
-构建需要可读取 Sky 的 Git。打包脚本按 `tools/sky_source.py` 中的固定提交检出源码，
+构建需要可读取 Sky 的 Git。打包脚本按[同一版本选择规则](maintainer-guide.md)检出源码，
 自动运行包内 Swift 测试，再按 macOS 14.2 部署目标构建 `desktop-sidecar`。签名前将许可、源码地址、提交号以及对应的
 `SkyComputer-source.zip` 放入 `DesktopSidecar.app/Contents/Resources/`。
 构建基线为 Xcode 26.3 / Swift 6.2.4；运行成品使用系统框架，不需要 Swift 或 .NET SDK。

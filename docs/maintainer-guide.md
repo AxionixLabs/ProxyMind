@@ -29,7 +29,11 @@
 
 在两个平台使用同一提交和 `metadata/const.py` 中相同的 `APP_VERSION`。同级目录保留 `../Eidos`、`../Zyra`。准备 Git、Node.js 24.22 以上的 24.x、npm、Rust 工具链及本机编译工具。Windows 还需能运行 `ISCC.exe` 的 Inno Setup，macOS 使用系统磁盘工具，安装了 `create-dmg` 时会采用定制背景。
 
-运行 `python build.py`。脚本复用通过校验的内核，必要时从源码编译。构建在临时目录检出 `tools/sky_source.py` 中 `SKY_REVISION` 指定的 Sky 提交，核对提交与工作区后按锁文件安装依赖、构建并测试。维护者需要对 Sky 仓库有读取权限。搜索工具从 `.cache/runtime-rg/` 复用或下载锁定版本，核对压缩包和程序摘要。已有可信输入时可以用绝对路径 `EIDOS_BUILD_DIST`、`SKY_DIST`、`RG_ARCHIVE` 分别指定完整内核目录、脚本发行目录和搜索工具压缩包。`SKY_DIST` 跳过源码检出和构建，制包前仍核验对应平台的清单和工作进程摘要。
+运行 `python build.py`。脚本复用通过校验的内核，必要时从源码编译。默认只解析一次 Sky 远程 `refs/heads/main`。Git 对象按提交号缓存在 `.cache/sky/`，在独立目录检出并核对提交、工作区和契约。源码构建将本次提交号写入发行目录的 `sky-revision.txt`。
+
+设置环境变量 `SKY_REVISION` 为完整的 40 位小写提交 SHA 可以重建指定版本，清除后恢复跟随 main。远程解析失败会停止构建。客户端和 `python build.py cua` 属于独立构建，如需配套发行，给两个命令传入同一个 `SKY_REVISION`。
+
+维护者需要对 Sky 仓库有读取权限。搜索工具从 `.cache/runtime-rg/` 复用或下载锁定版本，核对压缩包和程序摘要。已有可信输入时可以用绝对路径 `EIDOS_BUILD_DIST`、`SKY_DIST`、`RG_ARCHIVE` 分别指定完整内核目录、脚本发行目录和搜索工具压缩包。`SKY_DIST` 跳过源码检出和构建，制包前仍核验对应平台的清单和工作进程摘要。
 
 构建脚本自动编译 Zyra，将下载地址、公钥、最低序号和发行基线编入安装器。安装器与客户端主程序同目录，随系统安装包和 npm 平台包一起分发。维护者不需要单独编译、上传或发布 Zyra。macOS 客户端使用本地临时签名，不包含 Developer ID 签名或公证。
 

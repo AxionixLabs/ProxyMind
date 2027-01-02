@@ -112,18 +112,21 @@ def check_server(ops: str, stage: Path, version: str) -> None:
         raise AppError("Manifest and native server versions differ")
 
 
-def prepare_script(stage: Path, prebuilt: str | None) -> Path:
+def prepare_script(stage: Path, prebuilt: str | None, revision: str | None) -> Path:
     """采用指定的离线发行目录，或在独立工作区构建固定提交并验证宿主工作进程。"""
     if prebuilt:
         dist = Path(prebuilt)
         if not dist.is_absolute():
             raise AppError("SKY_DIST must be absolute")
         return dist
-    source = sky_source.checkout(stage)
+    if revision is None:
+        raise AppError("Missing Sky build revision")
+    source = sky_source.checkout(stage, revision)
     run(source, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
     run(source, "npm", "run", "build")
     run(source, "node", "--test", "--test-timeout=30000",
         "tests/host-worker.test.mjs", "tests/standalone.test.mjs")
+    sky_source.verify_checkout(source, revision)
     return source / "dist/cua_node"
 
 
@@ -292,9 +295,13 @@ def release(ops: str, machine: str) -> None:
     if not re.fullmatch(r"\d+\.\d+\.\d+", const.APP_VERSION):
         raise AppError("Expected a stable client version")
     publisher = runtime_export.local_publisher(ops, os.environ)
+    prebuilt = os.environ.get("SKY_DIST")
+    revision = None if prebuilt else sky_source.resolve()
     folder = ROOT / "artifacts/release" / const.APP_VERSION
     folder.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix=f"{ops}-", dir=folder))
+    if revision is not None:
+        (out / "sky-revision.txt").write_text(revision + "\n", encoding="ascii")
     print(f"发行目录 {out}", flush=True)
 
     run(ROOT / "npm", "npm", "run", "sync:product")
@@ -306,7 +313,7 @@ def release(ops: str, machine: str) -> None:
     with tempfile.TemporaryDirectory(prefix="pika-release-") as stage:
         inputs = {
             "kernel": kernel.source,
-            "sky": prepare_script(Path(stage), os.environ.get("SKY_DIST")),
+            "sky": prepare_script(Path(stage), prebuilt, revision),
             "rg": runtime_rg.prepare(ops, out / "rg", os.environ.get("RG_ARCHIVE")),
         }
         runtime = prepare_installer(

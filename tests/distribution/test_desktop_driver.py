@@ -24,6 +24,9 @@ from tools import (
 )
 
 
+PIN = "d" * 40
+
+
 @pytest.fixture
 def driver_tools():
     def invoke(package, python, isolated, script, *args):
@@ -32,19 +35,19 @@ def driver_tools():
             assert Path(args[0]).is_file()
             return
         assert script == "contract.py"
-        assert args[0] == "swift" and args[2] == "--archive" and args[4:] == ("--revision", sky_source.SKY_REVISION)
+        assert args[0] == "swift" and args[2] == "--archive" and args[4:] == ("--revision", PIN)
         assert Path(args[1]) == package.resolve()
         with zipfile.ZipFile(args[3], "x") as output:
             output.comment = f"{sky_source.SKY_REPOSITORY}\n{args[-1]}".encode("ascii")
             output.write(package / "Package.swift", "drivers/computer/Package.swift")
 
-    with patch.object(sky_source, "run", side_effect=invoke) as tools:
+    with patch.object(sky_source, "resolve", return_value=PIN), patch.object(sky_source, "run", side_effect=invoke) as tools:
         yield tools
 
 
 def test_macos_build_runs_sky_tests_then_signs_original_bundle(tmp_path, driver_tools):
     destination = tmp_path / "release"
-    source = f"{sky_source.SKY_REPOSITORY}\n{sky_source.SKY_REVISION}"
+    source = f"{sky_source.SKY_REPOSITORY}\n{PIN}"
     identity = "Developer ID Application: Pika (TEAMID)"
     commands = []
 
@@ -158,7 +161,7 @@ def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, fail
         assert result == runtime_release.validate(target, target.folder)
         assert result.version == "0.2.0" and result.arch == "x64"
         runtime = target.folder / "runtime"
-        assert (runtime / "SOURCE.txt").read_text().splitlines() == [sky_source.SKY_REPOSITORY, sky_source.SKY_REVISION]
+        assert (runtime / "SOURCE.txt").read_text().splitlines() == [sky_source.SKY_REPOSITORY, PIN]
         with zipfile.ZipFile(runtime / "SkyComputer-source.zip") as archive:
             assert archive.read("drivers/computer/Package.swift") == b"package"
         assert set(result.files) == {path.name for path in desktop_runtime_files(runtime)}
