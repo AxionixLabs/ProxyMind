@@ -64,8 +64,8 @@ nodeRepl.write(await button.click());
 ## 私有 IPC v1
 
 Sky 独立管理驱动的启动、协议握手、输入校验和回收。接口定义在 Sky 的
-[驱动契约](https://github.com/PlaxtonFlarion/Sky/blob/main/drivers/computer/contract.py)。
-在固定版本的 Sky 工作树执行 `python drivers/computer/contract.py mcp <宿主根目录> --write` 更新审批请求绑定。构建时检查生成文件一致性。宿主负责审批策略，动作参数、截图像素和操作结果由 Sky 统一处理。
+[驱动契约](https://github.com/PlaxtonFlarion/Sky/blob/main/drivers/computer/contract.mts)。
+使用 Node 24.22 在固定版本的 Sky 工作树执行 `node drivers/computer/contract.mts mcp <宿主根目录> --write` 更新审批请求绑定。构建时检查生成文件一致性。宿主负责审批策略，动作参数、截图像素和操作结果由 Sky 统一处理。
 
 ## 构建与验证
 
@@ -81,7 +81,7 @@ python build.py cua
 ```
 
 默认组件版本为 `0.2.0`。脚本从本次构建解析的 Sky main 或 `SKY_REVISION` 指定的完整提交检出
-`drivers/computer`，调用包内 `build_windows.py` 运行 Swift 测试并编译 release 版本。
+`drivers/computer`，调用包内 `node build_windows.mts` 运行 Swift 测试并编译 release 版本。
 启动握手使用隔离的运行环境。宿主还会校验程序与 16 个 DLL 的 x64 原生 PE 标头、
 截图和输入能力、坐标单位以及空活动关闭。发行目录包含 `desktop-sidecar.exe`、Swift 与 VC
 运行库、`LICENSE.md`、`SOURCE.txt` 和对应的 `SkyComputer-source.zip`。

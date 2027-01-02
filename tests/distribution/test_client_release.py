@@ -114,7 +114,7 @@ def test_sky_build_only_runs_on_a_clean_pinned_checkout(tmp_path, revision, stat
     ):
         if revision == PIN and not status:
             assert release.prepare_script(tmp_path, None, PIN) == tmp_path / "Sky/dist/cua_node"
-            assert git.call_args_list[6].args[3:] == ("drivers/computer/contract.py", "mcp", str(Path(sky_source.__file__).resolve().parents[1]))
+            assert git.call_args_list[6].args[1:] == ("node", "--no-addons", "drivers/computer/contract.mts", "mcp", str(Path(sky_source.__file__).resolve().parents[1]))
             assert git.call_args.args[1:] == ("git", "status", "--porcelain")
             assert [item.args[1] for item in run.call_args_list] == ["npm", "npm", "node"]
             assert "tests/standalone.test.mjs" in run.call_args.args

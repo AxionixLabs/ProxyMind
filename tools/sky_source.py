@@ -80,7 +80,7 @@ def checkout(stage: Path, revision: str) -> Path:
     run(source, "git", "fsck", "--strict", "--no-reflogs", revision)
     run(source, "git", "checkout", "--quiet", "--detach", revision)
     verify_checkout(source, revision)
-    run(source, sys.executable, "-I", "drivers/computer/contract.py", "mcp", str(ROOT))
+    run(source, "node", "--no-addons", "drivers/computer/contract.mts", "mcp", str(ROOT))
     return source
 
 
@@ -92,7 +92,7 @@ def prepare_driver(stage: Path, resources: Path) -> Path:
     resources.mkdir(parents=True)
     source = f"{SKY_REPOSITORY}\n{revision}"
     (resources / "SOURCE.txt").write_text(source + "\n", encoding="utf-8", newline="\n")
-    run(package, sys.executable, "-I", "contract.py", "swift", str(package.resolve()),
+    run(package, "node", "--no-addons", "contract.mts", "swift", str(package.resolve()),
         "--archive", str((resources / "SkyComputer-source.zip").resolve()), "--revision", revision)
     shutil.copy2(package / "LICENSE.md", resources)
     return package
@@ -100,7 +100,7 @@ def prepare_driver(stage: Path, resources: Path) -> Path:
 
 def verify_driver(package: Path, executable: Path) -> None:
     """使用同一固定提交的探针核对驱动进程的三种会话边界。"""
-    run(package, sys.executable, "-I", "verify_protocol.py", str(executable.resolve()))
+    run(package, "node", "--no-addons", "verify_protocol.mts", str(executable.resolve()))
 
 
 if __name__ == '__main__':

@@ -4,7 +4,6 @@
 """构建正式 Windows x64 桌面组件，在打包前用 Sky 协议复验。"""
 
 import shutil
-import sys
 import tempfile
 from pathlib import Path
 
@@ -23,7 +22,7 @@ def build(runtime: Path) -> None:
         stage = Path(temporary)
         notices = stage / "notices"
         package = sky_source.prepare_driver(stage, notices)
-        run(package, sys.executable, "-I", "build_windows.py", "--output", str(runtime))
+        run(package, "node", "--no-addons", "build_windows.mts", "--output", str(runtime))
         if (runtime / "LICENSE.md").read_bytes() != (notices / "LICENSE.md").read_bytes():
             raise AppError("Sky desktop license mismatch")
         for name in ("SOURCE.txt", "SkyComputer-source.zip"):

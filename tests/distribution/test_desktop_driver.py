@@ -29,12 +29,12 @@ PIN = "d" * 40
 
 @pytest.fixture
 def driver_tools():
-    def invoke(package, python, isolated, script, *args):
-        assert (python, isolated) == (sys.executable, "-I")
-        if script == "verify_protocol.py":
+    def invoke(package, node, isolated, script, *args):
+        assert (node, isolated) == ("node", "--no-addons")
+        if script == "verify_protocol.mts":
             assert Path(args[0]).is_file()
             return
-        assert script == "contract.py"
+        assert script == "contract.mts"
         assert args[0] == "swift" and args[2] == "--archive" and args[4:] == ("--revision", PIN)
         assert Path(args[1]) == package.resolve()
         with zipfile.ZipFile(args[3], "x") as output:
@@ -86,7 +86,7 @@ def test_macos_build_runs_sky_tests_then_signs_original_bundle(tmp_path, driver_
                                    "--identity", identity, "--notary-profile", "profile"]),
     ):
         macos.main()
-    assert driver_tools.call_args.args[3] == "verify_protocol.py"
+    assert driver_tools.call_args.args[3] == "verify_protocol.mts"
     assert commands[0][:2] == ("swift", "test")
     assert commands[1][-2:] == ("--product", "desktop-sidecar")
     target = commands[1].index("-target")
@@ -125,9 +125,9 @@ def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, fail
     package.mkdir(parents=True)
     (package / "LICENSE.md").write_bytes(b"license")
     (package / "Package.swift").write_bytes(b"package")
-    def run(directory, python, isolated, script, option, output):
+    def run(directory, node, isolated, script, option, output):
         assert directory == package
-        assert (python, isolated, script, option) == (sys.executable, "-I", "build_windows.py", "--output")
+        assert (node, isolated, script, option) == ("node", "--no-addons", "build_windows.mts", "--output")
         stage = Path(output)
         assert stage.is_dir() and not list(stage.iterdir())
         for name, content in windows_driver().items():
@@ -148,7 +148,7 @@ def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, fail
                 archive = driver_tools.side_effect
 
                 def refuse_probe(*args):
-                    if args[3] == "verify_protocol.py":
+                    if args[3] == "verify_protocol.mts":
                         raise AppError("protocol mismatch")
                     return archive(*args)
 
@@ -165,4 +165,4 @@ def test_windows_release_requires_checked_sky_driver_and_protocol(tmp_path, fail
         with zipfile.ZipFile(runtime / "SkyComputer-source.zip") as archive:
             assert archive.read("drivers/computer/Package.swift") == b"package"
         assert set(result.files) == {path.name for path in desktop_runtime_files(runtime)}
-    assert driver_tools.call_args.args[3] == "verify_protocol.py"
+    assert driver_tools.call_args.args[3] == "verify_protocol.mts"
